@@ -740,6 +740,10 @@ impl ApplicationHandler<UserEvent> for App {
             // slide needs a rebuild every frame it runs, and one more when it has ended.
             self.force_dirty = true;
         }
+        if self.scene_motion_frame(Instant::now()) {
+            // Built from the clock on the CPU: a rebuild per frame, and one when it has ended.
+            self.force_dirty = true;
+        }
         if active {
             if self.toast_fading(Instant::now()) {
                 self.toast_was_animating = true;

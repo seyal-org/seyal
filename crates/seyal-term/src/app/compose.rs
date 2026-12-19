@@ -61,6 +61,32 @@ impl App {
                 .is_some_and(|(_, _, at)| now.saturating_duration_since(*at) < motion::SLIDE_OUT)
     }
 
+    /// True while an animation that is built into the scene from the clock is running: the
+    /// header controls, the tab tray, a tooltip, an inbox row leaving, a dialog dropping in, or a
+    /// popover's chevron. The GPU does not move these; the scene must be rebuilt for each frame.
+    fn scene_motion(&self, now: Instant) -> bool {
+        self.small_motion(now)
+            || self
+                .strip
+                .as_ref()
+                .is_some_and(|s| self.motion_allowed() && s.opened.elapsed() < motion::DROP)
+            || self
+                .popover_transition
+                .is_some_and(|(started, opening)| started.elapsed() < self.popover_span(opening))
+    }
+
+    /// Whether this tick must rebuild the scene for a clock-driven animation: true for every
+    /// frame it runs and once more when it has ended (that frame draws it at rest). Idle, and
+    /// with motion off, it is false.
+    pub(super) fn scene_motion_frame(&mut self, now: Instant) -> bool {
+        if self.scene_motion(now) {
+            self.scene_motion_settled = false;
+            true
+        } else {
+            !std::mem::replace(&mut self.scene_motion_settled, true)
+        }
+    }
+
     pub(super) fn active_transition(&self) -> bool {
         let pane = self
             .transition

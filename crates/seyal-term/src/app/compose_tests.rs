@@ -637,6 +637,117 @@ fn a_workspace_slide_asks_for_frames_and_one_rebuild_after_it_ends_then_none() {
     assert!(!app.ws_slide_pending());
 }
 
+/// Clears every clock-driven animation source.
+fn quiet_scene_motion(app: &mut App) {
+    app.header_reveal.borrow_mut().clear();
+    app.tray_at = None;
+    app.inbox_leaving = None;
+    app.strip = None;
+    app.popover_transition = None;
+    app.hints.tip.set(None, Instant::now());
+}
+
+#[test]
+fn each_clock_driven_animation_forces_rebuilds_while_active_once_after_then_none() {
+    let (mut app, _) = app_with_real_tabs(1);
+    (app.animations, app.reduced_motion) = (true, false);
+    (app.os_reduced_motion, app.os_high_contrast) = (false, false);
+    quiet_scene_motion(&mut app);
+    assert!(
+        !app.scene_motion_frame(Instant::now()),
+        "idle draws nothing"
+    );
+
+    let entry = || panels::InboxEntry {
+        group: panels::Group::NeedsYou,
+        source: 0,
+        title: String::new(),
+        detail: String::new(),
+        age: String::new(),
+        state: "blocked",
+        program: String::new(),
+        tile: panels::Tile::Program,
+        evidence: String::new(),
+        acts: Vec::new(),
+        primary: panels::Act::Show,
+    };
+    let strip = |pane: &str| match pane_close::plan(
+        &pane_close::Facts {
+            pane: pane.to_owned(),
+            name: "api".into(),
+            program: Some("node".into()),
+            undo_secs: 10,
+            reopen_key: "Cmd+Shift+T".into(),
+            ..Default::default()
+        },
+        true,
+    ) {
+        pane_close::Plan::Ask(s) => *s,
+        pane_close::Plan::Now { .. } => panic!("a running program asks"),
+    };
+    // (name, start it at `at`)
+    type Start =
+        fn(&mut App, Instant, &dyn Fn(&str) -> pane_close::Strip, &dyn Fn() -> panels::InboxEntry);
+    let sources: [(&str, Start); 6] = [
+        ("the header controls fading", |app, at, _, _| {
+            app.header_reveal
+                .borrow_mut()
+                .insert("p".to_owned(), (true, at));
+        }),
+        ("the tab tray dropping in", |app, at, _, _| {
+            app.tray_at = Some(at);
+        }),
+        ("a tooltip arriving", |app, at, _, _| {
+            app.hints.tip.set(Some(chrome::Tool::NewTab), at);
+            app.hints.tip.tick(Duration::ZERO, at);
+        }),
+        ("an inbox row sliding out", |app, at, _, entry| {
+            app.inbox_leaving = Some((entry(), [0.0; 4], at));
+        }),
+        ("a dialog dropping in", |app, at, strip, _| {
+            let mut strip = strip("p");
+            strip.opened = at;
+            app.strip = Some(strip);
+        }),
+        ("a popover turning its chevron", |app, at, _, _| {
+            app.popover_transition = Some((at, true));
+        }),
+    ];
+    for (name, start) in sources {
+        quiet_scene_motion(&mut app);
+        let now = Instant::now();
+        start(&mut app, now, &strip, &entry);
+        assert!(app.scene_motion_frame(now), "{name}: a frame is owed");
+        assert!(
+            app.scene_motion_frame(now),
+            "{name}: and every frame it runs"
+        );
+        // Past its span nothing is moving, but the scene still shows it part way until one
+        // more rebuild draws it at rest.
+        quiet_scene_motion(&mut app);
+        start(&mut app, now - Duration::from_secs(5), &strip, &entry);
+        assert!(
+            app.scene_motion_frame(Instant::now()),
+            "{name}: the closing rebuild"
+        );
+        assert!(!app.scene_motion_frame(Instant::now()), "{name}: then none");
+        assert!(
+            !app.scene_motion_frame(Instant::now()),
+            "{name}: idle again"
+        );
+
+        // Reduced motion snaps: none of them runs a frame.
+        app.reduced_motion = true;
+        quiet_scene_motion(&mut app);
+        start(&mut app, Instant::now(), &strip, &entry);
+        assert!(
+            !app.scene_motion_frame(Instant::now()),
+            "{name}: reduced motion"
+        );
+        app.reduced_motion = false;
+    }
+}
+
 #[test]
 fn a_workspace_without_tabs_shows_an_empty_state_whose_button_makes_a_tab() {
     let (mut app, _) = app_with_real_tabs(1);

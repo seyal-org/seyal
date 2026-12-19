@@ -91,6 +91,7 @@ Sizes:
 Each component lists its states: default, hover, selected, keyboard focus, disabled, busy, failure, and narrow or overflow.
 
 - **Workspace button** (title bar): orb in the workspace colour, name, host subtitle, a pip with the waiting count of *other* workspaces, and a chevron. It opens the workspace dropdown.
+- **Jump to anything** (title bar): 190 x 32 pt, radius 11, `tray` fill (`hover` under the pointer), a 14 pt search glyph, 12.5 pt text and the palette chord at the right (11 pt), all in `text-3`. It sits 8 pt before the bell and opens the command palette (the same open-palette action as the shortcut). It hides when the bar lacks room beside the workspace button, and title-bar tabs keep their room before it does; it takes no hold-⌘ badge because it shows its chord.
 - **Workspace dropdown:**
   - "Filter or create…" field
   - rows grouped by host, each with a check for current, orb, name, waiting pip and ⌥⌘1–9
@@ -115,7 +116,7 @@ Each component lists its states: default, hover, selected, keyboard focus, disab
   - Add Host…, which runs the existing `host.add`.
   - Open SSH Pane Here….
 - **Menus, palette, dialogs, sheets:** tier 3 cards with the accent menu lens on the selected or hovered row, keyboard hints right-aligned, destructive confirmations as alert dialogs with Cancel focused, and Settings as a sheet (⌘,).
-- **Hold-⌘ hints:** holding ⌘ for `ui.shortcut_hints_delay_ms` shows key badges on actionable chrome. Any other input cancels them. Placement: a title-bar control or tab carries its badge at its top right corner (rising above the glyph, never over it; the workspace button 14 pt out), a sidebar row at its right edge, vertically centred, a rail tile at its top right corner; badges stay inside the window and never overlap.
+- **Hold-⌘ hints:** holding ⌘ for `ui.shortcut_hints_delay_ms` shows key badges on actionable chrome. Any other input cancels them. Placement: a title-bar control or tab carries its badge at its top right corner (rising above the glyph, never over it; the workspace button 14 pt out), a sidebar row on its tile (the left, where a badge covers no title, subtitle or chip; the right edge is where chips sit), a rail tile at its top right corner; a badge that would touch the bell's count pip hangs below its own button; badges stay inside the window and never overlap each other or a pip.
 
 ## 6. Motion
 

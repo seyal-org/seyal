@@ -240,6 +240,8 @@ impl App {
             Tool::Attention if self.overlay == Overlay::Bell => self.set_overlay(Overlay::None),
             Tool::Attention => self.show_notifications(),
             Tool::NewTab => self.new_tab(),
+            // The same palette the menu's Command Palette item and its shortcut open.
+            Tool::Jump => self.open_palette_list(""),
             Tool::TabClose(id) => self.confirm_action("tab.close", "tab", id),
             Tool::Tab(id) => {
                 let target = accessibility::NavigationTarget::Tab(id.clone());

@@ -445,6 +445,9 @@ pub(in crate::app) fn draw_sidebar_with(
         }
     }
     state.slide_spans[1].set((rows_start, scene.len()));
+    if let Some((rect, hidden)) = layout.more {
+        super::rail_more_tile(scene, rect, hidden, colors);
+    }
     if layout.scroll_area[2] > 0.0 && layout.scroll_area[3] > 0.0 {
         // The list scrolls: fades where rows hide and a thumb (K8), over the sidebar's own fill.
         let shown = layout

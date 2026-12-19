@@ -734,20 +734,19 @@ fn seven_tabs_fit_at_1180_in_content_sized_capsules_without_overflow() {
 }
 
 #[test]
-fn the_title_bar_has_no_jump_field_in_either_tab_placement() {
+fn the_title_bar_has_the_jump_field_in_either_tab_placement() {
     for titlebar in [true, false] {
         let mut app = app_with_tabs(3);
         app.panels.tabs_titlebar = titlebar;
         let width = 1180.0;
         let mut scene = UiScene::default();
-        Toolbar::new(&app, width).draw(&mut scene, &app, width, app.chrome_colors());
-        for text in scene.texts() {
-            assert!(
-                text.text != "Jump to anything" && !text.text.contains('P'),
-                "titlebar={titlebar}: {}",
-                text.text
-            );
-        }
+        let toolbar = Toolbar::new(&app, width);
+        assert!(toolbar.has_jump(), "titlebar={titlebar}");
+        toolbar.draw(&mut scene, &app, width, app.chrome_colors());
+        assert!(
+            scene.texts().iter().any(|t| t.text == "Jump to anything"),
+            "titlebar={titlebar}"
+        );
     }
 }
 

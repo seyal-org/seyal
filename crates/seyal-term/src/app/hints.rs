@@ -376,6 +376,10 @@ impl App {
                 ));
             }
         }
+        // Where the bell's count pip is drawn (see `chrome.rs`), when there is a count.
+        let pip = toolbar_rect(toolbar, &Tool::Attention)
+            .filter(|_| self.attention_count() > 0)
+            .map(|bell| [bell[0] + bell[2] - 16.0, bell[1] - 3.0, 20.0, 20.0]);
         for (tool, command) in [
             (Tool::Sidebar, Command::CompactSidebar),
             (Tool::Panel, Command::ToggleChanges),
@@ -392,10 +396,11 @@ impl App {
                 } else {
                     6.0
                 };
-                out.push((
-                    corner_badge(rect, reach, HINT_RISE, &chord, geometry.viewport),
-                    chord,
-                ));
+                let mut center = corner_badge(rect, reach, HINT_RISE, &chord, geometry.viewport);
+                if let Some(pip) = pip.filter(|_| !matches!(tool, Tool::Attention)) {
+                    center = clear_of_pip(center, &chord, rect, pip);
+                }
+                out.push((center, chord));
             }
         }
         // The workspace button: the workspace's quick slot. Its name runs to the button's right
@@ -448,6 +453,29 @@ fn row_badge(row: [f32; 4], chord: String) -> ([f32; 2], String) {
         chord
     };
     ([tile[0] + tile[2] * 0.5, tile[1] + tile[3] * 0.5], chord)
+}
+
+/// A badge that would sit on the bell's count pip hangs below its own button instead, where it
+/// covers neither the pip nor the glyph.
+fn clear_of_pip(center: [f32; 2], chord: &str, button: [f32; 4], pip: [f32; 4]) -> [f32; 2] {
+    if overlaps(badge_rect(center, chord), pip) {
+        [
+            center[0],
+            button[1] + button[3] + 2.0 + kit::HINT_BADGE_HEIGHT * 0.5,
+        ]
+    } else {
+        center
+    }
+}
+
+/// The rect of a badge centred at `center`.
+fn badge_rect(center: [f32; 2], chord: &str) -> [f32; 4] {
+    let (w, h) = (badge_width(chord), kit::HINT_BADGE_HEIGHT);
+    [center[0] - w * 0.5, center[1] - h * 0.5, w, h]
+}
+
+fn overlaps(a: [f32; 4], b: [f32; 4]) -> bool {
+    a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3]
 }
 
 /// How far a badge rises above the top edge of a title-bar control.
@@ -652,6 +680,27 @@ mod tests {
         );
         let (a, b) = (rect_of(spread[0].0, g), rect_of(spread[1].0, chord));
         assert!(!overlap(a, b) && !overlap(b, pill));
+    }
+
+    #[test]
+    fn a_badge_that_would_cover_the_bell_count_pip_hangs_below_its_button() {
+        let bell = [2000.0, 12.0, 30.0, 30.0];
+        let pip = [bell[0] + bell[2] - 16.0, bell[1] - 3.0, 20.0, 20.0];
+        let panel = [2038.0, 12.0, 30.0, 30.0];
+        let bounds = [0.0, 0.0, 2070.0, 740.0];
+        let g = "\u{21e7}\u{2318}G";
+        let on_pip = corner_badge(panel, 6.0, HINT_RISE, g, bounds);
+        assert!(overlap(rect_of(on_pip, g), pip), "the fixture collides");
+        let moved = clear_of_pip(on_pip, g, panel, pip);
+        let badge = rect_of(moved, g);
+        assert!(!overlap(badge, pip));
+        assert!(
+            badge[1] >= panel[1] + panel[3],
+            "below the button, not on its glyph"
+        );
+        // One that does not touch the pip stays where it is.
+        let far = corner_badge([100.0, 12.0, 30.0, 30.0], 6.0, HINT_RISE, g, bounds);
+        assert_eq!(clear_of_pip(far, g, panel, pip), far);
     }
 
     #[test]

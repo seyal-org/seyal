@@ -28,10 +28,11 @@ const PAD: f32 = 8.0;
 const RAIL_ROW: f32 = 44.0;
 /// The most the rail's section keeps while the tab list is long (agents, processes, "+N").
 const RAIL_MIN_ROWS: usize = 4;
-/// The least the tab list keeps, whatever the section wants: a heading and two rows (the rail:
-/// two items and the "+").
+/// The least the tab list keeps, whatever the section wants: a heading and two rows.
 const TABS_KEEP: f32 = 130.0;
-const RAIL_TABS_KEEP: f32 = 210.0;
+/// The rail's least: three items, the "+N" tile and the "+", so its agents and processes (two
+/// items and their own "+N" tile) share a short window with the tabs instead of taking it.
+const RAIL_TABS_KEEP: f32 = 306.0;
 /// The line under an overflowing list that says how many rows are out of view.
 const MORE_CUE: f32 = 20.0;
 /// How far the divider's grab area reaches above and below the section's top edge.
@@ -337,6 +338,27 @@ impl PanelsState {
         }
     }
 
+    /// Where a thing runs, as the person names it: workspace, tab and pane.
+    pub(in crate::app) fn place_trail(&self, place: &Place) -> String {
+        let tab = self.navigator.iter().find_map(|row| match row {
+            NavigatorRow::Tab(tab) if tab.id == place.tab => Some(tab.title.clone()),
+            _ => None,
+        });
+        let pane = self
+            .pane_metadata(&place.pane)
+            .map(|row| row.title.clone())
+            .filter(|title| !title.is_empty() && Some(title) != tab.as_ref());
+        [
+            self.workspace_name(&place.workspace).map(str::to_owned),
+            tab.filter(|tab| !tab.is_empty()),
+            pane,
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" \u{203a} ")
+    }
+
     fn process_detail(&self, item: &BgItem) -> String {
         let age = super::bell::age_text(item.secs);
         [
@@ -485,24 +507,7 @@ pub(in crate::app) fn draw_agents(
             draw_rail_agent(scene, rect, item, state, pointer, colors, appearance);
         }
         if let Some((rect, hidden)) = layout.more {
-            // What did not fit: a tile that counts it.
-            let size = 32.0;
-            let tile = [
-                rect[0] + (rect[2] - size) * 0.5,
-                rect[1] + (rect[3] - size) * 0.5,
-                size,
-                size,
-            ];
-            shape(scene, tile, 9.0, tokens::tray(colors.dark), NONE);
-            scene.text(UiText {
-                rect: tile,
-                text: format!("+{hidden}"),
-                size: 11.0,
-                color: tokens::text_secondary(colors.dark),
-                weight: true,
-                align_center: true,
-                ..Default::default()
-            });
+            rail_more_tile(scene, rect, hidden, colors);
         }
         if let Some(rect) = layout.empty {
             // Nothing runs: a faint tile marks where agents will appear.
@@ -586,6 +591,33 @@ pub(in crate::app) fn draw_agents(
             false,
         );
     }
+}
+
+/// What did not fit on the rail: a tile that counts it, centred in `rect`.
+pub(in crate::app) fn rail_more_tile(
+    scene: &mut UiScene,
+    rect: Rect,
+    hidden: usize,
+    colors: ChromeColors,
+) {
+    use crate::app::tokens;
+    let size = 32.0;
+    let tile = [
+        rect[0] + (rect[2] - size) * 0.5,
+        rect[1] + (rect[3] - size.min(rect[3])) * 0.5,
+        size,
+        size.min(rect[3]),
+    ];
+    shape(scene, tile, 9.0, tokens::tray(colors.dark), NONE);
+    scene.text(UiText {
+        rect: tile,
+        text: format!("+{hidden}"),
+        size: 11.0,
+        color: tokens::text_secondary(colors.dark),
+        weight: true,
+        align_center: true,
+        ..Default::default()
+    });
 }
 
 fn draw_rail_agent(

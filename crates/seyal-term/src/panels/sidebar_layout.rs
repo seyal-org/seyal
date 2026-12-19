@@ -36,6 +36,8 @@ const CHILD_GAP: f32 = 2.0;
 pub(in crate::app) const RAIL_ITEM: f32 = 64.0;
 const RAIL_PAD: f32 = 9.0;
 const RAIL_GAP: f32 = 4.0;
+/// The rail's "+N" tile that ends a tab list with rows out of view: its slot, under the last row.
+pub(in crate::app) const RAIL_MORE: f32 = 40.0;
 
 // ----------------------------------------------------------------- layout
 
@@ -53,6 +55,8 @@ pub(in crate::app) struct SidebarLayout {
     pub total: usize,
     /// Where the scrolling rows are, under any pinned owner; empty when nothing scrolls.
     pub scroll_area: Rect,
+    /// The rail's "+N" tile under a list that overflows: where, and how many tabs are out of view.
+    pub more: Option<(Rect, usize)>,
     /// The pinned agents and processes section under the tab list.
     pub agents: super::AgentsLayout,
     /// The host chip (the tile on the rail) under the section; empty when the sidebar is too short.
@@ -207,8 +211,14 @@ pub(in crate::app) fn sidebar_layout_with(
     let (first, visible, shown, pinned) = if everything_fits {
         (0, row_count.max(capacity), row_count, None)
     } else {
-        // One tab row's room stays free for the pinned owner of the first scrolled row.
-        let room = (available - tab_height - CHILD_GAP).max(0.0);
+        // One tab row's room stays free for the pinned owner of the first scrolled row; the rail
+        // keeps the slot of its "+N" tile instead.
+        let room = if rail {
+            available - RAIL_MORE - RAIL_GAP
+        } else {
+            available - tab_height - CHILD_GAP
+        }
+        .max(0.0);
         let mut used = 0.0;
         let mut count = 0;
         for i in (0..row_count).rev() {
@@ -227,7 +237,7 @@ pub(in crate::app) fn sidebar_layout_with(
         };
         let visible = fit(first, room).max(1);
         // Without a pinned tab the held-back room is used too.
-        let shown = if pinned.is_some() {
+        let shown = if pinned.is_some() || rail {
             visible
         } else {
             fit(first, available)
@@ -250,7 +260,14 @@ pub(in crate::app) fn sidebar_layout_with(
         rows.push(([x + pad, cursor, inner, row_height], index));
         cursor += row_height;
     }
+    let mut more = None;
     if rail {
+        if scrolls {
+            let hidden = row_count.saturating_sub(rows.len());
+            let at = [x + pad, cursor + RAIL_GAP, inner, RAIL_MORE];
+            more = Some((at, hidden));
+            cursor = at[1] + at[3];
+        }
         let top = if rows.is_empty() {
             rows_top
         } else {
@@ -258,8 +275,10 @@ pub(in crate::app) fn sidebar_layout_with(
         };
         add = [x + (w - add_size) * 0.5, top, add_size, add_size];
     }
+    // The scroll cues span the sidebar's width, so the thumb sits in the margin beside the rows
+    // and never over a row's content or selection.
     let scroll_area = if scrolls && !rail {
-        [x + pad, scroll_top, inner, (cursor - scroll_top).max(0.0)]
+        [x, scroll_top, w, (cursor - scroll_top).max(0.0)]
     } else {
         [0.0; 4]
     };
@@ -272,6 +291,7 @@ pub(in crate::app) fn sidebar_layout_with(
         first,
         total: row_count,
         scroll_area,
+        more,
         agents: Default::default(),
         host: [0.0; 4],
     }

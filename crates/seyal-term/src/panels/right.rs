@@ -298,7 +298,8 @@ pub(in crate::app) fn act_background(activity: &Activity) -> Vec<ActRow> {
             } else {
                 job.label.clone()
             };
-            let age = activity_age(job.secs);
+            // A job that has just started has no age to show yet.
+            let age = (job.secs >= 5).then(|| super::bell::age_text(job.secs));
             ActRow {
                 tile: Some(job.program.clone())
                     .filter(|p| !p.is_empty())
@@ -306,10 +307,11 @@ pub(in crate::app) fn act_background(activity: &Activity) -> Vec<ActRow> {
                 name: label,
                 chip: Some(("Running".into(), ChipTone::Run)),
                 age: None,
-                sub: match &job.owner {
-                    Some(owner) => format!("{owner} · {age}"),
-                    None => age,
-                },
+                sub: [job.owner.clone(), age]
+                    .into_iter()
+                    .flatten()
+                    .collect::<Vec<_>>()
+                    .join(" \u{b7} "),
                 place: job.place.clone(),
             }
         })
@@ -415,7 +417,22 @@ impl PanelsState {
     /// The Activity rows as the panel lists them: agents, then background work.
     pub(crate) fn act_rows(&self) -> Vec<ActRow> {
         let mut rows = self.act_agents.clone();
-        rows.extend(act_background(&self.activity));
+        // A background job says where it runs (workspace, tab and pane), then who started it and
+        // for how long.
+        rows.extend(act_background(&self.activity).into_iter().map(|mut row| {
+            let trail = row
+                .place
+                .as_ref()
+                .map(|place| self.place_trail(place))
+                .unwrap_or_default();
+            row.sub = match (trail.is_empty(), row.sub.is_empty()) {
+                (false, false) => format!("{trail} \u{b7} {}", row.sub),
+                (false, true) => trail,
+                (true, false) => row.sub,
+                (true, true) => "Just started".to_owned(),
+            };
+            row
+        }));
         rows
     }
 
@@ -1161,19 +1178,23 @@ fn draw_activity(
             ActItem::Row(n) => {
                 selectable_shown += 1;
                 let Some(row) = rows.get(*n) else { continue };
-                let selected = *n == state.act_sel;
-                // The row shows what its pane shows: that pane's tile and "name · workspace".
+                // No row is selected until the keyboard is used here (as in Files and Changes).
+                let selected = keyed && *n == state.act_sel;
+                // The row shows what its pane shows: that pane's tile and, for an agent,
+                // "name · workspace" (a background job's subtitle says where it runs).
                 let mut shown = row.clone();
                 if let Some(place) = &row.place {
                     if let Some(tile) = state.pane_tile(&place.pane) {
                         shown.tile = Some(tile.to_owned());
                     }
-                    if let Some(workspace) = state.workspace_name(&place.workspace) {
+                    if *n < state.act_agents.len()
+                        && let Some(workspace) = state.workspace_name(&place.workspace)
+                    {
                         shown.name = format!("{} \u{b7} {workspace}", row.name);
                     }
                 }
                 draw_act_row(scene, at, &shown, selected || contains(at, pointer), colors);
-                if keyed && selected {
+                if selected {
                     ring = Some(at);
                 }
             }

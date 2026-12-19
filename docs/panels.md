@@ -10,7 +10,7 @@ window side; both have tests).
 | Sidebar: the active workspace's tabs, with the active tab's panes nested under it. Click **+** in its header to open a new tab. | `layout.get`, `panel.state`, `tab.create`, `tab.activate`, `workspace.collapse`, `pane.reveal` | ⌘\ / Ctrl+Shift+\ |
 | Host chip in the sidebar footer (a tile on the rail) and the Connections popover it opens: this Mac, then saved hosts, live first, each with a state (Connected, Connecting, Lost, Host key rejected, Failed, Saved) and its actions: Focus (a pane on that host), Open Pane, Connect, Reconnect, Retry; Add Host opens the palette form and Open SSH Pane Here opens the `remote.session` form, then attaches the new session beside the focused pane. A pane on another host shows a location chip (name and state) in its header. State is the saved host's managed connection (`error.code` `connection_dropped` is Lost, `host_key` is Host key rejected); a pane's host comes from the `host` of its `panel.state` row (set by `remote.session`). Retry sends `host.connect` with `force:true` and trusts no key | `host.list`, `host.status`, `host.connect`, `remote.session`, `pane.attach`, `pane.focus`, `host.add`, `panel.state` | ⌘⇧K / Ctrl+Shift+K |
 | Right panel, Changes: status letters (A M D R), the selected file's diff (bounded, printable text only, added/removed lines tinted); Enter or a second click opens the diff in a **new pane** that pages it (`q` closes it) | `changes.get`, `diff.view` | ⌘⇧G / Ctrl+Shift+G |
-| Right panel, Activity: the agents (blocked, working, done, failed) and the background jobs, each with a tile, status chip and subtitle; click or Enter jumps to its pane | `agent.list`, `panel.state`, `pane.reveal` | ⌘⌥0 / Ctrl+Alt+0 |
+| Right panel, Activity: the agents (blocked, working, done, failed) and the background jobs, each with a tile, status chip and subtitle (a background job's subtitle is where it runs, workspace, tab and pane, then how long); no row is filled in until the keyboard moves into the list; click or Enter jumps to its pane | `agent.list`, `panel.state`, `pane.reveal` | ⌘⌥0 / Ctrl+Alt+0 |
 | Right panel, Files: the pane's folder; Enter opens a folder or **types the file's quoted name** into the terminal (never runs it); Backspace/← goes up | `files.list`, `session.insert_path` | ⌘⇧O / Ctrl+Shift+O |
 | Show or hide any of them | `panel.toggle {panel: sidebar\|right\|changes\|files\|activity, on?}` (settings `ui.sidebar`, `ui.right_panel`, `ui.right_panel_width`) | the keys above; the top-bar buttons; × in the panel |
 | Bell: agents that need input or finished, across every workspace, with a count; click or Enter jumps there | `agent.list`, `agent.focus` | ⌘J jumps to the next blocked agent (`attention.jump`) |
@@ -79,10 +79,19 @@ window side; both have tests).
   fewer of them (close and expand first) rather than a second row, and a pane that does not show them gives
   their room to the title and path.
 - **Hold-key hints.** The tab number badges sit over each sidebar row's tile, so they cover no title,
-  subtitle or status chip; the bell's badge stops short of its count.
+  subtitle or status chip; the bell's badge stops short of its count, and a badge that would still touch
+  the count (the right-panel button's) hangs below its button. No badge overlaps another badge or a pip.
+- **Jump to anything.** The title bar has a 190 x 32 pt field (tray fill, search glyph, the palette chord at
+  its right) before the bell. A click runs the same open-palette action as the shortcut and the menu. It
+  hides when the bar lacks room beside the workspace button, and tabs in the title bar keep their room
+  before it does.
+- **Rail overflow.** When the rail has more tabs than its share of the height, the list ends in a "+N" tile
+  (the wheel scrolls it) and the agents and processes keep their own share, with their own "+N" tile.
+- **Scroll cues.** A scrolling tab list draws its thumb in the sidebar's margin beside the rows, never over a
+  row's content or selection.
 - **Rail and width.** `ui.sidebar = collapsed` is a rail about 80 pt wide: one process tile per tab with a
   short label under it, the status dot on the tile and the active tab on the lens. Click selects a tab;
-  right-click opens its menu. Drag the sidebar's right edge to resize it; narrower than about 150 pt it
+  right-click opens its menu. Drag the sidebar's right edge to resize it; narrower than about 210 pt it
   snaps to the rail, and dragging the rail's edge out past that expands it. Double-click the edge to return
   to the default width (`ui.sidebar_width`, 41 cells, about 256 pt).
 - **Tab labels.** Automatic names use **Terminal 1**, **Terminal 2**, and so on in workspace order.
@@ -113,7 +122,7 @@ window side; both have tests).
 - **Auto-show.** `ui.right_panel = auto` shows the right panel while the focused pane has an
   agent or its repository has changes.
 - **Narrow windows** never ignore a request. The terminal card keeps at least 320 pt after the gaps and margins around it. When both panels do not
-  fit, they shrink toward their minimums first (the sidebar to 150 pt, the right panel to 240 pt); then the
+  fit, they shrink toward their minimums first (the sidebar to 210 pt, where its rows, chips and footer stay readable, the right panel to 240 pt); then the
   full sidebar becomes the compact rail, with its agent and process tiles, when the rail, the right panel at its
   minimum and the terminal all fit; otherwise the panel you asked for last keeps its room and the other one
   steps aside (its setting is kept, and it returns when there is room or the other closes). Only the layout

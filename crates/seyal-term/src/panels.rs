@@ -33,7 +33,9 @@ use sidebar_layout::{SidebarLayout, sidebar_layout_with};
 mod agents;
 #[path = "panels/bell.rs"]
 mod bell;
-pub(super) use agents::{AGENTS_DEFAULT, AgentsLayout, Item as AgentItem, draw_agents};
+pub(super) use agents::{
+    AGENTS_DEFAULT, AgentsLayout, Item as AgentItem, draw_agents, rail_more_tile,
+};
 #[cfg(test)]
 #[path = "panels/tests.rs"]
 mod tests;
@@ -51,9 +53,10 @@ const NONE: UiColor = [0; 4];
 
 /// How far nested pane rows sit in from their tab row.
 const SIDEBAR_CHILD_INSET: f32 = 24.0;
-/// The rail's width, and the width below which dragging the sidebar snaps to it.
+/// The rail's width, and the width below which dragging the sidebar snaps to it: the narrowest
+/// full sidebar, where its rows (title, chip, footer) and the section header still fit.
 pub(super) const RAIL_WIDTH: f32 = 80.0;
-pub(super) const RAIL_SNAP: f32 = 150.0;
+pub(super) const RAIL_SNAP: f32 = SIDEBAR_MIN_WIDTH;
 const MAX_DIFF_LINES: usize = 4000;
 const MAX_LINE_CHARS: usize = 400;
 const MAX_ENTRIES: usize = 500;
@@ -135,8 +138,9 @@ impl CardPad {
 
 /// The least room the terminal keeps, in points.
 pub(super) const MIN_TERMINAL: f32 = 320.0;
-/// The narrowest full sidebar (below it the sidebar is the rail).
-pub(super) const SIDEBAR_MIN_WIDTH: f32 = 150.0;
+/// The narrowest full sidebar (below it the sidebar is the rail): the "Agents & processes"
+/// header with its count and chevron, a tab row with its chip, and the host footer fit in it.
+pub(super) const SIDEBAR_MIN_WIDTH: f32 = 210.0;
 
 /// Lays the panels out in a window. The settings are wanted widths, never rewritten: the layout
 /// shrinks the panels toward their minimums first, then turns the full sidebar into the rail,

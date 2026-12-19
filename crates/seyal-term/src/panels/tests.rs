@@ -661,7 +661,7 @@ fn activity_draws_agent_and_background_rows_under_captions() {
             "Done · review ready",
             "cargo test",
             "Running",
-            "dev · 9m",
+            "dev · 9m ago",
         ] {
             assert!(has(&texts, want), "{want} missing from {texts:?}");
         }
@@ -1895,4 +1895,136 @@ fn the_rail_lists_agents_and_processes_and_counts_what_does_not_fit() {
     let layout = few.sidebar_view([0.0, 0.0, RAIL_WIDTH, 700.0]).agents;
     assert!(layout.more.is_none());
     assert_eq!(layout.rows.len(), 4);
+}
+
+#[test]
+fn a_full_sidebar_never_shows_narrower_than_its_readable_minimum() {
+    // The header ("Agents & processes" with its count and chevron), a row with its chip and
+    // the host footer need this much; below it the rail takes over.
+    const { assert!(SIDEBAR_MIN_WIDTH >= 200.0) };
+    assert_eq!(RAIL_SNAP, SIDEBAR_MIN_WIDTH);
+    for window in (560..1500).step_by(10) {
+        let window = window as f32;
+        for right in [false, true] {
+            let p = plan(window, ask(true, right, right));
+            if p.left > 0.0 && !p.rail {
+                assert!(p.left >= SIDEBAR_MIN_WIDTH, "{window}: {p:?}");
+            }
+        }
+    }
+    // About 760 pt wide with the right panel open: the rail, not a squeezed sidebar.
+    let p = plan(760.0, ask(true, true, false));
+    assert!(p.rail && p.left == RAIL_WIDTH && p.right >= 240.0, "{p:?}");
+    assert!(card_width(760.0, p) >= MIN_TERMINAL - 0.01, "{p:?}");
+}
+
+#[test]
+fn the_agents_header_fits_the_narrowest_full_sidebar() {
+    use crate::app::kit::{Weight, text_width_w};
+    // Left pad 14, title, 10 gap, a two digit count, then the chevron centred 20 in from the
+    // right edge (about 4 pt either side).
+    let title = text_width_w("Agents & processes", 11.5, Weight::Semibold);
+    let count = text_width_w("10", 11.5, Weight::Regular);
+    let end_of_count = 14.0 + title + 10.0 + count;
+    let chevron_left = SIDEBAR_MIN_WIDTH - 20.0 - 6.0;
+    assert!(
+        end_of_count + 4.0 <= chevron_left,
+        "{end_of_count} vs {chevron_left}"
+    );
+}
+
+#[test]
+fn a_rail_tab_list_that_overflows_ends_in_a_counted_tile_and_keeps_every_tab_reachable() {
+    let rect = [0.0, 0.0, RAIL_WIDTH, 330.0];
+    let metrics = SidebarMetrics {
+        rail: true,
+        ..SidebarMetrics::default()
+    };
+    let layout = sidebar_layout_with(rect, 7, 0, metrics, &|_| None);
+    let (more, hidden) = layout.more.expect("a counted tile");
+    assert_eq!(hidden, 7 - layout.rows.len());
+    assert!(hidden > 0 && layout.rows.len() >= 2, "{layout:?}");
+    let last = layout.rows.last().unwrap().0;
+    assert!(more[1] >= last[1] + last[3], "under the last item");
+    assert!(
+        layout.add[1] >= more[1] + more[3],
+        "the + stays under the tile"
+    );
+    assert!(
+        layout.add[1] + layout.add[3] <= rect[3],
+        "inside the sidebar"
+    );
+    // Scrolling moves the window: the last tab can be brought into view.
+    let end = sidebar_layout_with(rect, 7, 99, metrics, &|_| None);
+    assert_eq!(end.rows.last().map(|(_, i)| *i), Some(6));
+    // A list that fits has no tile.
+    let few = sidebar_layout_with([0.0, 0.0, RAIL_WIDTH, 600.0], 4, 0, metrics, &|_| None);
+    assert!(few.more.is_none() && few.rows.len() == 4);
+}
+
+#[test]
+fn the_scroll_thumb_sits_in_the_margin_beside_the_rows() {
+    let rect = [0.0, 52.0, 256.0, 300.0];
+    let layout = sidebar_layout_with(rect, 16, 0, SidebarMetrics::default(), &|_| None);
+    let area = layout.scroll_area;
+    assert_eq!((area[0], area[2]), (rect[0], rect[2]), "spans the sidebar");
+    let rows_right = layout
+        .rows
+        .iter()
+        .map(|(r, _)| r[0] + r[2])
+        .fold(0.0, f32::max);
+    // The thumb is 3 pt wide, 3 pt in from the area's right edge (kit::scroll_affordance).
+    let thumb_left = area[0] + area[2] - 3.0 - crate::app::kit::THUMB_WIDTH;
+    assert!(
+        thumb_left >= rows_right,
+        "{thumb_left} vs rows end {rows_right}"
+    );
+}
+
+#[test]
+fn the_rail_shares_its_height_between_tabs_and_agents_with_a_cue_on_each() {
+    let mut state = busy(5, 6);
+    state.sidebar_on = true;
+    state.rail = true;
+    let rect = [0.0, 0.0, RAIL_WIDTH, 560.0];
+    let layout = state.sidebar_view(rect);
+    assert!(state.rail_shown());
+    assert!(layout.agents.rows.len() >= 2, "agents get a share");
+    assert!(layout.agents.more.is_some(), "and say what is out of view");
+    if layout.total > layout.rows.len() {
+        assert!(layout.more.is_some(), "tabs out of view are counted");
+    }
+}
+
+#[test]
+fn activity_background_rows_say_where_they_run_and_show_no_selection_until_the_keyboard() {
+    let rect = [700.0, 52.0, 308.0, 560.0];
+    let mut state = PanelsState::new();
+    state.mode = RightMode::Activity;
+    state
+        .workspace_names
+        .insert("w1".to_owned(), "seyal".to_owned());
+    state.activity = parse_activity(&json!({"activity":{"agents":[],"background":[
+        {"label":"cargo test","secs":1,"pane":"p0","tab":"t1","workspace":"w1"},
+        {"label":"cargo build","secs":540,"pane":"p0","tab":"t1","workspace":"w1"},
+        {"label":"orphan","secs":1}]}}));
+    let rows = state.act_rows();
+    assert_eq!(rows[0].sub, "seyal", "where, and no age for a new job");
+    assert_eq!(rows[1].sub, "seyal \u{b7} 9m ago");
+    assert_eq!(rows[2].sub, "Just started");
+    assert!(rows.iter().all(|row| row.sub != "now"));
+    // The first row is not filled in on open; the keyboard selects it.
+    let drawn = |state: &PanelsState| {
+        let mut scene = UiScene::default();
+        draw_right(&mut scene, rect, state, [0.0, 0.0], colors(false));
+        scene.len()
+    };
+    state.act_sel = 0;
+    let quiet = drawn(&state);
+    state.act_sel = 99;
+    assert_eq!(drawn(&state), quiet, "no wash on the first row");
+    state.act_sel = 0;
+    state.focus = Some(PanelFocus::Right);
+    state.keyboard_focus = true;
+    assert!(drawn(&state) > quiet, "the keyboard shows the selection");
 }

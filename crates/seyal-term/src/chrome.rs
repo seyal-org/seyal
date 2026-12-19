@@ -244,6 +244,54 @@ pub(super) fn icon(scene: &mut UiScene, center: Point, kind: Icon, color: UiColo
     }
 }
 
+/// The "Jump to anything" field: a tray-filled capsule with a search glyph, its text and the
+/// palette chord at the right.
+fn draw_jump(scene: &mut UiScene, [x, y, w, h]: Rect, hot: bool, colors: ChromeColors) {
+    let t3 = super::tokens::text_tertiary(colors.dark);
+    shape(
+        scene,
+        [x, y, w, h],
+        11.0,
+        if hot {
+            super::tokens::hover(colors.dark)
+        } else {
+            super::tokens::tray(colors.dark)
+        },
+        NONE,
+    );
+    icon(scene, [x + 11.0 + 7.0, y + h * 0.5], Icon::Search, t3);
+    let chord = super::kit::format_chord(JUMP_CHORD, super::kit::MAC);
+    let chord_w = super::kit::text_width(&chord, 11.0) + 4.0;
+    label(
+        scene,
+        [
+            x + 11.0 + 14.0 + 8.0,
+            y,
+            (w - 10.0 - chord_w - 33.0 - 8.0).max(0.0),
+            h,
+        ],
+        "Jump to anything",
+        12.5,
+        t3,
+        false,
+    );
+    label(
+        scene,
+        [x + w - 10.0 - chord_w, y, chord_w, h],
+        &chord,
+        11.0,
+        t3,
+        false,
+    );
+}
+
+/// The palette's shortcut as the key table writes it (the field shows it, formatted).
+const JUMP_CHORD: &str = if cfg!(target_os = "macos") {
+    "cmd+shift+p"
+} else {
+    "ctrl+shift+p"
+};
+
 /// An icon button: the hover wash only under the pointer; `lit` (an open popover or a shown
 /// panel) darkens the icon.
 fn button(scene: &mut UiScene, rect: Rect, kind: Icon, hot: bool, lit: bool, colors: ChromeColors) {
@@ -272,6 +320,8 @@ pub(super) enum Tool {
     Attention,
     Panel,
     NewTab,
+    /// The "Jump to anything" field: opens the command palette.
+    Jump,
     Tab(String),
     TabClose(String),
 }
@@ -279,6 +329,12 @@ pub(super) enum Tool {
 /// Icon buttons in the title bar are 30 pt squares, centred on the bar.
 const BUTTON: f32 = 30.0;
 const BUTTON_GAP: f32 = 2.0;
+/// The "Jump to anything" field (the approved design): 190 x 32 pt before the bell, 8 pt from it.
+pub(super) const JUMP_WIDTH: f32 = 190.0;
+const JUMP_HEIGHT: f32 = 32.0;
+const JUMP_GAP: f32 = 8.0;
+/// The room kept between the workspace button and the field.
+const JUMP_CLEAR: f32 = 24.0;
 const BAR_PAD_RIGHT: f32 = 14.0;
 /// A capsule's padding (left, right) around its tile, name and the room kept for the close
 /// button; the gap between those parts.
@@ -343,7 +399,31 @@ pub(super) fn tabs_in_titlebar(app: &App) -> bool {
 }
 
 impl Toolbar {
+    /// The title bar's controls. The "Jump to anything" field shows when the bar has room for it
+    /// beside the workspace button; tabs in the title bar keep priority over it.
     pub(crate) fn new(app: &App, width: f32) -> Self {
+        let with = Self::build(app, width, true);
+        if !with.has_jump() || !tabs_in_titlebar(app) {
+            return with;
+        }
+        let without = Self::build(app, width, false);
+        let shown = |bar: &Self| bar.window.map_or(0, |(_, count, _)| count);
+        if shown(&without) > shown(&with)
+            || (without.control_rect(&Tool::NewTab).is_some()
+                && with.control_rect(&Tool::NewTab).is_none())
+        {
+            without
+        } else {
+            with
+        }
+    }
+
+    /// Whether the "Jump to anything" field is in the bar.
+    pub(crate) fn has_jump(&self) -> bool {
+        self.control_rect(&Tool::Jump).is_some()
+    }
+
+    pub(crate) fn build(app: &App, width: f32, jump: bool) -> Self {
         let mut controls = Vec::new();
         let pointer = app.logical_pointer();
         // Left: the sidebar toggle, then the workspace button (traffic lights come before).
@@ -369,7 +449,11 @@ impl Toolbar {
         }
         if let Some(at) = place(&mut tools_left, BUTTON, left_end + 8.0) {
             controls.push((centered(at, BUTTON, BUTTON), Tool::Attention));
-            tools_left -= 8.0;
+            tools_left -= JUMP_GAP;
+            if jump && let Some(at) = place(&mut tools_left, JUMP_WIDTH, left_end + JUMP_CLEAR) {
+                controls.push((centered(at, JUMP_WIDTH, JUMP_HEIGHT), Tool::Jump));
+                tools_left -= JUMP_GAP;
+            }
         }
         if !tabs_in_titlebar(app) {
             return Self {
@@ -596,6 +680,10 @@ impl Toolbar {
                             ..UiText::default()
                         });
                     }
+                    continue;
+                }
+                Tool::Jump => {
+                    draw_jump(scene, rect, hot, colors);
                     continue;
                 }
                 Tool::Panel => Icon::PanelRight,
