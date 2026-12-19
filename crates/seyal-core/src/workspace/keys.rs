@@ -8,37 +8,34 @@ use std::{collections::BTreeMap, path::Path, sync::Arc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-/// Actions that decide who may do what, or change settings a person owns. A key runs its action
-/// with the window's own authority, so these are never bound to one (they would otherwise let a
-/// caller that may only edit keys run them with values it chose).
-const SETTLES_ITSELF: &[&str] = &[
-    "settings.set",
-    "settings.reset",
-    "config.reload",
-    "config.reload_if_changed",
-    "config.init",
-    "request.answer",
-    "request.cancel",
-    "keys.bind",
-    "keys.unbind",
-    "keys.reset",
-    "privacy.delete",
-    "token.issue",
-    "core.stop",
-    "core.shutdown",
-    "state.rollback",
-];
+use crate::policy::{self, Effect, Policy};
+use crate::runtime::{ACTIONS, ActionSpec, CallResult, Runtime, err, params};
 
-/// Whether `action` may never be bound to a key, by a caller or by the config file: it holds
-/// `approve` or `admin`, or is one of [`SETTLES_ITSELF`].
+/// Families a person owns: anything in them that is not a plain read is refused, new actions
+/// included.
+const OWNED: &[&str] = &["settings.", "config.", "keys."];
+
+/// Whether `action` may never be bound to a key, by a caller, the config file or the saved
+/// bindings. A key runs its action with the window's own authority, so a binding would let
+/// whoever wrote it run the action with values they chose.
 pub(crate) fn key_refused(action: &str) -> bool {
-    SETTLES_ITSELF.contains(&action)
-        || ACTIONS
-            .iter()
-            .any(|x| x.name == action && matches!(x.scope, "approve" | "admin"))
+    ACTIONS
+        .iter()
+        .find(|x| x.name == action)
+        .is_none_or(|x| refused(x, policy::of(x)))
 }
 
-use crate::runtime::{ACTIONS, CallResult, Runtime, err, params};
+/// The rule behind [`key_refused`], read from the policy table so that a new action is covered
+/// without being named here. An action with no policy is refused.
+fn refused(spec: &ActionSpec, policy: Option<Policy>) -> bool {
+    policy.is_none_or(|p| {
+        p.effect == Effect::Authority
+            || matches!(p.scope, "approve" | "admin")
+            || (p.effect != Effect::Observe && OWNED.iter().any(|f| spec.name.starts_with(f)))
+            // Dismissing a request settles it, and the table rates it an ordinary change.
+            || spec.name == "request.cancel"
+    })
+}
 
 const DEFAULTS: &[(&str, &str)] = &[
     ("ctrl+shift+t", "tab.create"),
@@ -301,7 +298,15 @@ impl Registry {
             {
                 Some("the action no longer exists".to_string())
             } else {
-                None
+                o.binding
+                    .as_ref()
+                    .filter(|b| key_refused(&b.action))
+                    .map(|b| {
+                        format!(
+                            "{} cannot be bound to a key: it changes settings, approvals or access",
+                            b.action
+                        )
+                    })
             };
             match why {
                 None => {
@@ -692,6 +697,32 @@ impl Runtime {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A new action is judged by its policy alone: nothing here names these.
+    #[test]
+    fn a_new_action_is_refused_by_its_policy_not_by_name() {
+        let judge = |name: &'static str, scope: &'static str, effect: Option<Effect>| {
+            let spec = ActionSpec {
+                name,
+                description: "new",
+                scope,
+                params: "{}",
+            };
+            refused(
+                &spec,
+                effect.map(|effect| Policy {
+                    effect,
+                    ..Policy::dynamic(scope)
+                }),
+            )
+        };
+        assert!(judge("brand.trust", "control", Some(Effect::Authority)));
+        assert!(judge("brand.wipe", "admin", Some(Effect::Destroy)));
+        assert!(judge("settings.import", "control", Some(Effect::Mutate)));
+        assert!(judge("brand.unrated", "control", None));
+        assert!(!judge("settings.history", "read", Some(Effect::Observe)));
+        assert!(!judge("brand.tidy", "control", Some(Effect::Mutate)));
+    }
 
     #[test]
     fn sequences_are_bounded_and_each_step_is_safe() {
