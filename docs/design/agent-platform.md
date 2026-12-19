@@ -90,4 +90,4 @@ qualification (needs a real Bob install) → T-runs. Briefs in `docs/tasks/agent
 - Remote-host agents: drivers keep transport abstract (stdio over a local process or an SSH
   channel); qualification follows REMOTE work.
 
-Managed child runs and native subagents are distinct identities and authority domains (ADR-0007/0008); missing evidence remains unknown, not ready. Profile-driven workflows are an optional experiment over these same actions, not another runtime (see agent-orchestration.md).
+Managed child runs and native subagents are distinct identities and authority domains (ADR-0007/0008); missing evidence remains unknown, not ready. [Portable agent teams and optional workflows](agent-teams.md) is a proposed post-Foundation design refinement over these same actions, not another runtime: configurable local teams, arbitrary roles and member bindings, optional recipes, bounded ad hoc orchestration. No profession or lead is required; no changed acceptance or delivery order.
