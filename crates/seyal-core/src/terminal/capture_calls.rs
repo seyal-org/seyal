@@ -272,6 +272,18 @@ impl Runtime {
                             e
                         }
                     })?;
+                let parent = self.open_dir_in(&dir.to_string_lossy(), &self.read_roots())?;
+                use std::os::unix::fs::MetadataExt;
+                let metadata = f.metadata().map_err(|e| err("io", e.to_string()))?;
+                let identity = (metadata.dev(), metadata.ino());
+                let name = path.file_name().and_then(|n| n.to_str()).ok_or_else(|| {
+                    err("invalid_params", "capture path must have a UTF-8 file name")
+                })?;
+                let held = rustix::fs::statat(&parent, name, rustix::fs::AtFlags::SYMLINK_NOFOLLOW)
+                    .map_err(|e| err("denied", e.to_string()))?;
+                if held.st_dev as u64 != identity.0 || held.st_ino as u64 != identity.1 {
+                    return Err(err("denied", "capture file changed during creation"));
+                }
                 if let Some(n) = path.file_name().and_then(|n| n.to_str()) {
                     let r = capture::index_add(self, &dir, n, crate::agents::now_ms());
                     self.st.note_side_write("capture_index", &r);
@@ -283,6 +295,8 @@ impl Runtime {
                     id.into(),
                     capture::Active {
                         path: path.clone(),
+                        parent,
+                        identity,
                         max,
                         redact,
                         progress,
@@ -318,12 +332,17 @@ impl Runtime {
                     let g = a.progress.locked();
                     (g.bytes, g.truncated)
                 };
-                if p["delete"].as_bool().unwrap_or(false) {
-                    let _ = std::fs::remove_file(&a.path);
-                }
+                let deleted = p["delete"].as_bool().unwrap_or(false)
+                    && a.path.file_name().is_some_and(|name| {
+                        self.unlink_held(
+                            &a.parent,
+                            &name.to_string_lossy(),
+                            a.identity,
+                        )
+                    });
                 self.emit("capture.stopped", json!({"session": id, "bytes": bytes}));
                 Ok(
-                    json!({"session": id, "bytes": bytes, "truncated": truncated, "deleted": p["delete"].as_bool().unwrap_or(false)}),
+                    json!({"session": id, "bytes": bytes, "truncated": truncated, "deleted": deleted}),
                 )
             }
             "capture.prune" => {

@@ -334,7 +334,11 @@ fn capture_and_config_init_cannot_be_pointed_outside_the_root() {
             .is_ok()
     );
     assert!(f.root.join("sub/.seyal-captures").is_file());
-    let _ = f.rt.call("capture.stop", json!({"session": sid}));
+    let stopped =
+        f.rt.call("capture.stop", json!({"session": sid, "delete": true}))
+            .unwrap();
+    assert_eq!(stopped["deleted"], true);
+    assert!(!f.root.join("sub/cap.log").exists());
     assert!(
         f.rt.call(
             "config.init",

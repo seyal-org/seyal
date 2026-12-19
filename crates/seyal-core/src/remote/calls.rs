@@ -276,12 +276,27 @@ impl Runtime {
                     copy::upload_file(&t, f, need(&p, "remote_path")?, &o)
                 } else {
                     let local = self.authorize_write(Path::new(local))?;
+                    let parent_path = local.parent().ok_or_else(|| err("invalid_params", "local_path must name a file"))?;
+                    let parent = self.open_dir_in(&parent_path.to_string_lossy(), &self.read_roots())?;
+                    let target = local.file_name().ok_or_else(|| err("invalid_params", "local_path must name a file"))?.to_string_lossy().into_owned();
                     let part = self
                         .open_write(&copy::part_path(&local), crate::roots::Create::AppendRead)?;
-                    copy::download_with(&t, need(&p, "remote_path")?, &local, part, &o, &|a, b| {
-                        self.rename_within(a, b)
-                            .map_err(|e| std::io::Error::other(e.message))
-                    })
+                    use std::os::unix::fs::MetadataExt;
+                    let meta = part.metadata().map_err(|e| err("io", e.to_string()))?;
+                    let identity = (meta.dev(), meta.ino());
+                    let part_name = copy::part_path(&local).file_name().unwrap().to_string_lossy().into_owned();
+                    let parent_for_exists = &parent;
+                    copy::download_with_ops(
+                        &t,
+                        need(&p, "remote_path")?,
+                        &local,
+                        part,
+                        &o,
+                        &|| rustix::fs::statat(parent_for_exists, target.as_str(), rustix::fs::AtFlags::SYMLINK_NOFOLLOW).is_ok(),
+                        &|| { let _ = self.unlink_held(&parent, &part_name, identity); },
+                        &|_, _| self.publish_held(&parent, &part_name, &target, identity, o.overwrite)
+                            .map_err(|e| std::io::Error::other(e.message)),
+                    )
                 };
                 r.map_err(|e| {
                     let f = ssh::classify(&e);

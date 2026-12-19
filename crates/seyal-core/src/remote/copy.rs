@@ -211,12 +211,27 @@ pub fn download_with(
     t: &dyn Transport,
     remote: &str,
     local: &Path,
-    mut f: File,
+    f: File,
     o: &Opts,
     finish: &dyn Fn(&Path, &Path) -> std::io::Result<()>,
 ) -> R<Value> {
+    download_with_ops(t, remote, local, f, o, &|| local.exists(), &|| {
+        let _ = std::fs::remove_file(part_path(local));
+    }, finish)
+}
+
+pub fn download_with_ops(
+    t: &dyn Transport,
+    remote: &str,
+    local: &Path,
+    mut f: File,
+    o: &Opts,
+    exists: &dyn Fn() -> bool,
+    discard: &dyn Fn(),
+    finish: &dyn Fn(&Path, &Path) -> std::io::Result<()>,
+) -> R<Value> {
     check_remote_path(remote)?;
-    if !o.overwrite && local.exists() {
+    if !o.overwrite && exists() {
         return Err(format!(
             "{} exists; pass overwrite:true to replace it",
             local.display()
@@ -272,7 +287,7 @@ pub fn download_with(
     f.flush().map_err(|e| e.to_string())?;
     let (local_h, n) = hash_prefix(&mut f, None).map_err(|e| e.to_string())?;
     if n != size || remote_hash(t, remote, None, o.timeout)? != local_h {
-        let _ = std::fs::remove_file(&part);
+        discard();
         return Err("checksum mismatch; partial discarded".into());
     }
     finish(&part, local).map_err(|e| e.to_string())?;

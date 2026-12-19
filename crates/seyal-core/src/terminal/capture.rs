@@ -231,6 +231,8 @@ impl Writer {
 
 pub(crate) struct Active {
     pub path: std::path::PathBuf,
+    pub parent: std::fs::File,
+    pub identity: (u64, u64),
     pub max: u64,
     pub redact: bool,
     pub progress: Arc<Mutex<Progress>>,
@@ -272,11 +274,14 @@ pub(crate) fn index_add(
     if name.contains(['\n', '\r']) {
         return Ok(());
     }
-    let mut entries = index_read(rt, dir);
+    let parent = rt
+        .open_dir_in(&dir.to_string_lossy(), &rt.read_roots())
+        .map_err(|e| std::io::Error::other(e.message))?;
+    let mut entries = index_read(rt, &parent, dir);
     entries.retain(|e| e.0 != name);
     entries.push((name.to_string(), at_ms));
     entries.drain(..entries.len().saturating_sub(INDEX_MAX));
-    index_write(rt, dir, &entries)
+    index_write(rt, &parent, dir, &entries)
 }
 
 /// An index entry must be one plain file name: no separator, no `.` or `..`, not the index. An
@@ -291,9 +296,10 @@ fn plain_name(n: &str) -> bool {
 
 pub(crate) fn index_read(
     rt: &crate::runtime::Runtime,
+    parent: &std::fs::File,
     dir: &std::path::Path,
 ) -> Vec<(String, u64)> {
-    let Ok(mut f) = rt.open_read(&dir.join(INDEX).to_string_lossy()) else {
+    let Ok(mut f) = rt.read_named_held(parent, &dir.join(INDEX), INDEX) else {
         return vec![];
     };
     let mut t = String::new();
@@ -311,6 +317,7 @@ pub(crate) fn index_read(
 
 fn index_write(
     rt: &crate::runtime::Runtime,
+    parent: &std::fs::File,
     dir: &std::path::Path,
     entries: &[(String, u64)],
 ) -> std::io::Result<()> {
@@ -321,7 +328,7 @@ fn index_write(
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
     let temp = format!("{INDEX}.tmp-{:x}-{:x}", std::process::id(), NEXT_TEMP.fetch_add(1, Ordering::Relaxed));
-    rt.atomic_write_in(dir, &temp, INDEX, body.as_bytes())
+    rt.atomic_write_held(parent, dir, &temp, INDEX, body.as_bytes())
         .map_err(|e| std::io::Error::other(e.message))
 }
 
@@ -335,7 +342,10 @@ pub(crate) fn expired(
     now_ms: u64,
     active: &[std::path::PathBuf],
 ) -> Vec<String> {
-    let mut entries = index_read(rt, dir);
+    let Ok(parent) = rt.open_dir_in(&dir.to_string_lossy(), &rt.read_roots()) else {
+        return vec![];
+    };
+    let mut entries = index_read(rt, &parent, dir);
     entries.sort_by_key(|e| e.1);
     let n = entries.len();
     entries
@@ -356,16 +366,20 @@ pub(crate) fn remove(
     dir: &std::path::Path,
     names: &[String],
 ) -> (Vec<String>, std::io::Result<()>) {
+    let parent = match rt.open_dir_in(&dir.to_string_lossy(), &rt.read_roots()) {
+        Ok(parent) => parent,
+        Err(e) => return (vec![], Err(std::io::Error::other(e.message))),
+    };
     let mut gone = vec![];
     for n in names {
         // Through the directory descriptor, by plain name, never a store (see `unlink_in`).
-        if plain_name(n) && rt.unlink_in(dir, n) {
+        if plain_name(n) && rt.unlink_named_held(&parent, &dir.join(n), n) {
             gone.push(n.clone());
         }
     }
-    let mut entries = index_read(rt, dir);
+    let mut entries = index_read(rt, &parent, dir);
     entries.retain(|e| !gone.contains(&e.0));
-    let r = index_write(rt, dir, &entries);
+    let r = index_write(rt, &parent, dir, &entries);
     (gone, r)
 }
 

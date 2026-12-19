@@ -179,6 +179,8 @@ const STORES: &[&str] = &[
     "service",
     // The one-writer lock (`statelock.rs`): replacing it lets a second runtime take the directory.
     "state.lock",
+    "crashes.jsonl",
+    "crashes.jsonl.tmp",
 ];
 
 /// Files in a state directory that Seyal itself reads and applies without being asked (the
@@ -219,6 +221,114 @@ fn store_name_refused(root: &Path, first: &str, second: Option<&str>, write: boo
 }
 
 impl Runtime {
+    pub(crate) fn unlink_held(
+        &self,
+        dir: &File,
+        name: &str,
+        expected: (u64, u64),
+    ) -> bool {
+        let mut c = Path::new(name).components();
+        if !matches!(c.next(), Some(Component::Normal(_))) || c.next().is_some() {
+            return false;
+        }
+        use rustix::fs::{AtFlags, FileType, statat, unlinkat};
+        let Ok(st) = statat(dir, name, AtFlags::SYMLINK_NOFOLLOW) else {
+            return false;
+        };
+        if FileType::from_raw_mode(st.st_mode) != FileType::RegularFile {
+            return false;
+        }
+        let Ok(fd) = open_at(dir.as_fd(), OsStr::new(name), libc::O_RDONLY | libc::O_NONBLOCK, 0)
+        else {
+            return false;
+        };
+        let file = File::from(fd);
+        use std::os::unix::fs::MetadataExt;
+        let Ok(m) = file.metadata() else { return false };
+        if (m.dev(), m.ino()) != expected || self.refuse_writable_file(&file).is_err() {
+            return false;
+        }
+        unlinkat(dir, name, AtFlags::empty()).is_ok()
+    }
+
+    pub(crate) fn read_named_held(&self, dir: &File, path: &Path, name: &str) -> Result<File, ErrorBody> {
+        self.refuse_state(path)?;
+        let fd = open_at(dir.as_fd(), OsStr::new(name), libc::O_RDONLY | libc::O_NONBLOCK, 0)
+            .map_err(|e| err("io", e.to_string()))?;
+        let file = File::from(fd);
+        let metadata = file.metadata().map_err(|e| err("io", e.to_string()))?;
+        if !metadata.is_file() {
+            return Err(denied_race());
+        }
+        self.refuse_store_file(&file)?;
+        Ok(file)
+    }
+
+    pub(crate) fn unlink_named_held(&self, dir: &File, path: &Path, name: &str) -> bool {
+        if self.refuse_state_write(path).is_err() {
+            return false;
+        }
+        use rustix::fs::{AtFlags, FileType, statat, unlinkat};
+        let Ok(st) = statat(dir, name, AtFlags::SYMLINK_NOFOLLOW) else { return false };
+        if FileType::from_raw_mode(st.st_mode) != FileType::RegularFile { return false; }
+        let Ok(file) = self.read_named_held(dir, path, name) else { return false };
+        self.refuse_writable_file(&file).is_ok()
+            && unlinkat(dir, name, AtFlags::empty()).is_ok()
+    }
+
+    pub(crate) fn publish_held(
+        &self,
+        dir: &File,
+        part: &str,
+        target: &str,
+        identity: (u64, u64),
+        overwrite: bool,
+    ) -> Result<(), ErrorBody> {
+        use rustix::fs::{AtFlags, FileType, RenameFlags, renameat_with, statat};
+        fn valid(name: &str) -> bool {
+            let mut c = Path::new(name).components();
+            matches!(c.next(), Some(Component::Normal(_))) && c.next().is_none()
+        }
+        if !valid(part) || !valid(target) {
+            return Err(err("invalid_params", "names must be plain file names"));
+        }
+        let st = statat(dir, part, AtFlags::SYMLINK_NOFOLLOW)
+            .map_err(|e| err("denied", e.to_string()))?;
+        if FileType::from_raw_mode(st.st_mode) != FileType::RegularFile {
+            return Err(denied_race());
+        }
+        let fd = open_at(dir.as_fd(), OsStr::new(part), libc::O_RDONLY | libc::O_NONBLOCK, 0)
+            .map_err(|e| err("denied", e.to_string()))?;
+        let file = File::from(fd);
+        use std::os::unix::fs::MetadataExt;
+        let m = file.metadata().map_err(|e| err("io", e.to_string()))?;
+        if (m.dev(), m.ino()) != identity {
+            return Err(err("denied", "partial file changed during transfer"));
+        }
+        self.refuse_writable_file(&file)?;
+        match statat(dir, target, AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(dst) => {
+                if FileType::from_raw_mode(dst.st_mode) != FileType::RegularFile {
+                    return Err(denied_race());
+                }
+                if !overwrite {
+                    return Err(err("conflict", "the destination already exists"));
+                }
+                let fd = open_at(dir.as_fd(), OsStr::new(target), libc::O_RDONLY | libc::O_NONBLOCK, 0)
+                    .map_err(|e| err("denied", e.to_string()))?;
+                self.refuse_writable_file(&File::from(fd))?;
+            }
+            Err(e) if std::io::Error::from(e).kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(err("denied", e.to_string())),
+        }
+        if overwrite {
+            renameat_with(dir, part, dir, target, RenameFlags::empty())
+        } else {
+            renameat_with(dir, part, dir, target, RenameFlags::NOREPLACE)
+        }
+        .map_err(|e| err("io", std::io::Error::from(e).to_string()))
+    }
+
     /// Canonical authorized roots: `files.roots` plus the state directory, minus Seyal's own
     /// stores inside it (see `refuse_state`).
     pub fn read_roots(&self) -> Vec<PathBuf> {
@@ -394,13 +504,14 @@ impl Runtime {
         if !one_name || name.contains('\0') {
             return false;
         }
-        let Ok(canon) = std::fs::canonicalize(dir) else {
+        let Ok((root, rel)) = Self::under(&dir.to_string_lossy(), &self.read_roots()) else {
             return false;
         };
-        if self.refuse_state(&canon.join(name)).is_err() {
+        let canon = root.join(rel);
+        if self.refuse_state_write(&canon.join(name)).is_err() {
             return false;
         }
-        let Ok(held) = self.open_dir_in(&canon.to_string_lossy(), &self.read_roots()) else {
+        let Ok(held) = open_dir_below(&root, canon.strip_prefix(&root).unwrap_or(&canon)) else {
             return false;
         };
         use rustix::fs::{AtFlags, FileType, statat, unlinkat};
@@ -409,6 +520,12 @@ impl Runtime {
             Err(e) => return std::io::Error::from(e).kind() == std::io::ErrorKind::NotFound,
         };
         if FileType::from_raw_mode(st.st_mode) != FileType::RegularFile {
+            return false;
+        }
+        let Ok(fd) = open_at(held.as_fd(), OsStr::new(name), libc::O_RDONLY | libc::O_NONBLOCK, 0) else {
+            return false;
+        };
+        if self.refuse_writable_file(&File::from(fd)).is_err() {
             return false;
         }
         unlinkat(&held, name, AtFlags::empty()).is_ok()
@@ -599,11 +716,20 @@ impl Runtime {
         if !valid(temp) || !valid(target) {
             return Err(err("invalid_params", "names must be plain file names"));
         }
-        let (root, rel) = Self::under(&dir.to_string_lossy(), &self.read_roots())?;
-        let canon_dir = root.join(&rel);
-        self.refuse_state_write(&canon_dir.join(temp))?;
-        self.refuse_state_write(&canon_dir.join(target))?;
-        let held = open_dir_below(&root, &rel).map_err(|e| err("io", e.to_string()))?;
+        let held = self.open_dir_in(&dir.to_string_lossy(), &self.read_roots())?;
+        self.atomic_write_held(&held, dir, temp, target, bytes)
+    }
+
+    pub(crate) fn atomic_write_held(
+        &self,
+        held: &File,
+        dir: &Path,
+        temp: &str,
+        target: &str,
+        bytes: &[u8],
+    ) -> Result<(), ErrorBody> {
+        self.refuse_state_write(&dir.join(temp))?;
+        self.refuse_state_write(&dir.join(target))?;
         let fd = open_at(
             held.as_fd(),
             OsStr::new(temp),
@@ -615,11 +741,11 @@ impl Runtime {
         let result = (|| {
             std::io::Write::write_all(&mut file, bytes).map_err(|e| err("io", e.to_string()))?;
             file.sync_all().map_err(|e| err("io", e.to_string()))?;
-            rustix::fs::renameat(&held, temp, &held, target)
+            rustix::fs::renameat(held, temp, held, target)
                 .map_err(|e| err("io", std::io::Error::from(e).to_string()))
         })();
         if result.is_err() {
-            let _ = rustix::fs::unlinkat(&held, temp, rustix::fs::AtFlags::empty());
+            let _ = rustix::fs::unlinkat(held, temp, rustix::fs::AtFlags::empty());
         }
         result
     }
