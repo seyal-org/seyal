@@ -511,6 +511,10 @@ impl Runtime {
                 let placed = self.place_agent(&a.name, &argv, &a.place)?;
                 let (sid, pane) = (placed.session, placed.pane);
                 let now = Instant::now();
+                // Detection may have recorded this program between its start and here. The one
+                // that was started on purpose is the record; the guess goes. Read before the
+                // agents lock is taken: detection takes these two locks in the other order.
+                let detected = self.observed_agents.locked().get(&sid).cloned();
                 // Re-check the name where we insert; a concurrent start loses and cleans up.
                 let mut agents = self.agents.locked();
                 if agents.contains_key(&a.name) {
@@ -524,13 +528,18 @@ impl Runtime {
                     }
                     return Err(err("conflict", format!("agent {} already exists", a.name)));
                 }
+                let replaced = detected
+                    .filter(|n| agents.get(n).is_some_and(|x| x.session == sid))
+                    .inspect(|n| {
+                        agents.remove(n);
+                    });
                 agents.insert(
                     a.name.clone(),
                     Agent {
                         name: a.name.clone(),
                         kind: a.kind,
                         pane,
-                        session: sid,
+                        session: sid.clone(),
                         parent: a.parent,
                         role: a.role,
                         lifetime: a.lifetime,
@@ -544,6 +553,13 @@ impl Runtime {
                     },
                 );
                 drop(agents); // agent_json takes the same lock
+                if let Some(n) = replaced {
+                    self.observed_agents.locked().remove(&sid);
+                    self.emit(
+                        "agent.removed",
+                        json!({"agent": n, "source": "observed", "replaced_by": a.name}),
+                    );
+                }
                 self.emit("agent.started", json!({"agent": a.name}));
                 let session = self.agents.locked().get(&a.name).map(|x| x.session.clone());
                 self.note_owned("agent", &a.name, session);
