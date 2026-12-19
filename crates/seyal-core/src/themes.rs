@@ -352,8 +352,10 @@ impl Runtime {
     /// A theme by name: built-in or saved.
     fn theme_named(&self, name: &str) -> Result<Theme, crate::proto::ErrorBody> {
         match name {
-            "dark" => Ok(Theme::seyal_dark()),
-            "light" => Ok(Theme::seyal_light()),
+            "dark" | "graphite" => Ok(Theme::seyal_dark()),
+            "light" | "porcelain" => Ok(Theme::seyal_light()),
+            "sand" => Ok(Theme::seyal_sand()),
+            "aurora" => Ok(Theme::seyal_aurora()),
             n if name_ok(n) => {
                 let d = self
                     .themes_dir()
@@ -384,7 +386,10 @@ impl Runtime {
                     let name = a
                         .name
                         .ok_or_else(|| err("invalid_params", "saving needs a name"))?;
-                    if !name_ok(&name) || matches!(name.as_str(), "dark" | "light") {
+                    if !name_ok(&name) || matches!(
+                        name.as_str(),
+                        "dark" | "light" | "graphite" | "porcelain" | "sand" | "aurora"
+                    ) {
                         return Err(err(
                             "invalid_params",
                             "name is 1..40 of [a-zA-Z0-9_-] and not a built-in",
@@ -413,7 +418,7 @@ impl Runtime {
             }
             "theme.list" => {
                 let saved = self.saved_themes();
-                Ok(json!({"builtin": ["dark", "light"], "saved": saved,
+                Ok(json!({"builtin": ["dark", "light", "sand", "aurora"], "saved": saved,
                     "preview": self.st.preview.locked().clone()}))
             }
             "theme.preview" => {
@@ -442,11 +447,11 @@ impl Runtime {
                 if a.config {
                     return self.apply_portable_theme(&name);
                 }
-                if !matches!(name.as_str(), "auto" | "shell") {
+                if !matches!(name.as_str(), "auto" | "shell" | "app") {
                     self.theme_named(&name)?;
                 }
                 let (key, other, value) =
-                    if matches!(name.as_str(), "auto" | "dark" | "light" | "shell") {
+                    if matches!(name.as_str(), "auto" | "app" | "dark" | "light" | "shell") {
                         ("term.theme", "term.theme_file", name.clone())
                     } else {
                         let d = self.themes_dir().unwrap_or_default();
@@ -482,10 +487,10 @@ impl Runtime {
     }
 
     fn apply_portable_theme(&self, name: &str) -> CallResult {
-        if !matches!(name, "auto" | "dark" | "light" | "shell") {
+        if !matches!(name, "app" | "auto" | "dark" | "light" | "shell") {
             return Err(err(
                 "invalid_params",
-                "a TOML terminal theme is auto, dark, light or shell",
+                "a TOML terminal theme is app, auto, dark, light or shell",
             ));
         }
         let _gate = crate::userconfig_edit::gate();
@@ -527,7 +532,8 @@ impl Runtime {
 
     /// The colours in force and where they come from: the preview, (in auto mode) the saved theme
     /// for the reported appearance, an explicit theme file, else `term.theme`: a built-in, the
-    /// theme followed from the user's terminal config or the system (`auto`), or none (`shell`).
+    /// theme followed from the user's terminal config or the system (`auto`), the window theme
+    /// (`app`, the default) or none (`shell`).
     pub(crate) fn effective_choice(
         &self,
         dark: Option<bool>,
@@ -561,6 +567,21 @@ impl Runtime {
         }
         match self.setting_str("term.theme").as_str() {
             "shell" => Ok((None, "shell")),
+            "app" => {
+                // The window theme chosen for the appearance in force: `ui.appearance` when it
+                // is light or dark, else the one a client reports, else the system's.
+                let dark = match self.setting_str("ui.appearance").as_str() {
+                    "light" => false,
+                    "dark" => true,
+                    _ => dark.unwrap_or_else(crate::system_theme::system_is_dark),
+                };
+                let palette = self.setting_str(if dark {
+                    "ui.dark_palette"
+                } else {
+                    "ui.light_palette"
+                });
+                Ok((Some(self.theme_named(&palette)?), "app"))
+            }
             "auto" => {
                 let (t, source, _) = crate::system_theme::detect(dark);
                 Ok((

@@ -96,6 +96,7 @@ fn every_registry_setting_is_reachable_and_sections_come_from_core() {
             "Workspaces",
             "Shortcuts",
             "Agents",
+            "Browser",
             "Notifications",
             "Privacy",
             "Advanced"
@@ -1411,11 +1412,11 @@ fn the_sheet_follows_the_fingers_exactly_in_physical_pixels() {
     app.viewport_size = (2600, 1640);
     app.cell = (16.0, 34.0);
     app.setup_layout();
-    goto(&mut app, "Shortcuts");
+    goto(&mut app, "Interface");
     let built = app.settings_built().unwrap();
     let total: f32 = built.heights.iter().sum();
     let max = total - built.rows_h;
-    assert!(max > 100.0, "the Keyboard page is longer than the window");
+    assert!(max > 100.0, "the Interface page is longer than the window");
     assert_eq!(content_offset(&app), 0.0);
     // Fingers up 60 physical pixels (natural scrolling gives a negative delta): the content
     // moves 30 points toward its end, at scale 2.
@@ -1770,9 +1771,12 @@ fn accepting_a_consent_puts_focus_on_the_control_the_row_really_has() {
         Target::CopyToml("update.release_source".into())
     );
     // A switch still gets its switch.
-    app.settings_set("mcp.grant", json!(true));
+    app.settings_set("timeline.snapshots", json!(true));
     app.settings_activate(Target::ConsentAccept);
-    assert_eq!(sheet(&app).focus, Target::Toggle("mcp.grant".into()));
+    assert_eq!(
+        sheet(&app).focus,
+        Target::Toggle("timeline.snapshots".into())
+    );
 }
 
 #[test]
@@ -1846,8 +1850,8 @@ fn chips_add_remove_and_never_repeat_a_family() {
 #[test]
 fn a_slider_drag_writes_once_on_release_and_a_consent_slider_asks_first() {
     let mut app = open();
-    goto(&mut app, "Interface");
-    let key = "ui.sidebar_width";
+    goto(&mut app, "Terminal");
+    let key = "term.font_size";
     let before = value(&app, key);
     reveal(&mut app, &Target::Slider(key.into()));
     let hit = app
@@ -1966,7 +1970,7 @@ fn discovered_selects_render_with_the_machine_choices_and_keep_the_default() {
     for (page, key, none) in [
         ("General", "shell.program", "Login shell"),
         ("Notifications", "notify.sound_done", "None"),
-        ("Agents", "browser.executable", "Automatic"),
+        ("Browser", "browser.executable", "Automatic"),
     ] {
         goto(&mut app, page);
         let s = sheet(&app).model.get(key).unwrap().clone();
@@ -2100,18 +2104,14 @@ fn the_page_data_is_read_off_the_click_path_and_pages_say_loading_until_it_lands
     assert!(
         page_texts(&mut app)
             .iter()
-            .any(|t| t.contains("Loading agent programs"))
+            .any(|t| t.contains("Looking for agent programs"))
     );
     app.settings_page_data();
     assert!(!sheet(&app).page_loading);
-    assert!(!sheet(&app).integrations.is_empty());
-    // Programs found are rows; those not found are one line, and no path is printed.
+    // The detected programs are one line of names; no path is printed.
     let all = page_texts(&mut app).join("\n");
     assert!(!all.contains("Found at"), "{all}");
-    assert!(
-        sheet(&app).integrations.iter().all(|i| i.installed) || all.contains("Not found here:"),
-        "{all}"
-    );
+    assert!(all.contains("Found on this machine"), "{all}");
 }
 
 #[test]
@@ -2194,9 +2194,9 @@ fn a_description_wraps_to_two_lines_and_only_longer_text_is_cut() {
     );
 }
 
-/// Page widths to check: the normal floating sheet (620 pt wide, `NAV_WIDTH` navigator, 20 pt
+/// Page widths to check: the normal floating sheet (680 pt wide, `NAV_WIDTH` navigator, 20 pt
 /// page padding each side), and a 610 pt window's sheet.
-const SHEET_PAGE_W: f32 = 620.0 - super::draw::NAV_WIDTH - 40.0;
+const SHEET_PAGE_W: f32 = 680.0 - super::draw::NAV_WIDTH - 40.0;
 const NARROWEST_PAGE_W: f32 = 610.0 - super::draw::NAV_WIDTH - 40.0;
 
 #[test]
@@ -2286,7 +2286,7 @@ fn the_tab_placement_control_and_the_hint_delay_slider_sit_beside_their_text() {
         for item in sheet.model.section_items(&sec.id, &data) {
             if let model::Item::Row(row) = item {
                 let key = &sheet.model.settings[row.members[0]].key;
-                if key == "ui.tabs" || key == "ui.shortcut_hints_delay_ms" {
+                if key == "ui.tabs" {
                     seen += 1;
                     let layout = super::rows::row_layout(sheet, &row, SHEET_PAGE_W, true);
                     assert!(layout.inline, "{} stacks at the normal width", row.title);
@@ -2296,7 +2296,7 @@ fn the_tab_placement_control_and_the_hint_delay_slider_sit_beside_their_text() {
             }
         }
     }
-    assert_eq!(seen, 2);
+    assert_eq!(seen, 1);
 }
 
 #[test]
@@ -2369,9 +2369,9 @@ fn the_sidebar_width_is_shown_in_points_like_the_right_panel_width() {
 }
 
 #[test]
-fn the_sheet_is_620_by_600_centred_and_shrinks_to_fit_a_small_window() {
+fn the_sheet_is_680_by_600_centred_and_shrinks_to_fit_a_small_window() {
     use super::draw::sheet_rect;
-    assert_eq!(sheet_rect([1180.0, 740.0]), [280.0, 64.0, 620.0, 600.0]);
+    assert_eq!(sheet_rect([1180.0, 740.0]), [250.0, 64.0, 680.0, 600.0]);
     assert_eq!(sheet_rect([610.0, 600.0]), [16.0, 16.0, 578.0, 568.0]);
     let app = open();
     let built = app.settings_built().unwrap();
@@ -2392,4 +2392,34 @@ fn a_click_on_the_scrim_closes_the_sheet() {
     app.pointer = (5.0, 5.0);
     app.settings_click();
     assert!(!app.settings_open());
+}
+
+/// Blurry text is text sampled between pixels. A settled sheet is drawn with no transform (the
+/// popover progress is exactly 1, the scale-and-slide of opening and closing is off), and every
+/// text starts on a whole device pixel at every display scale, as the main window's text does.
+#[test]
+fn a_settled_sheet_has_the_identity_transform_and_pixel_aligned_text() {
+    let mut app = open();
+    app.popover_transition = None;
+    assert_eq!(app.popover_progress(Instant::now()), (1.0, true));
+    assert_eq!(app.popover_raw_progress(Instant::now()), (1.0, true));
+    for scale in [1.0_f32, 1.5, 2.0, 3.0] {
+        app.scale = scale;
+        for section in ["General", "Interface", "Themes", "Terminal", "Agents"] {
+            goto(&mut app, section);
+            let mut scene = UiScene::default();
+            app.draw_settings(&mut scene);
+            assert!(!scene.texts().is_empty());
+            for t in scene.texts() {
+                for origin in [t.rect[0], t.rect[1]] {
+                    let device = origin * scale;
+                    assert!(
+                        (device - device.round()).abs() < 1e-3,
+                        "{:?} starts at {origin} pt = {device} px at scale {scale} ({section})",
+                        t.text
+                    );
+                }
+            }
+        }
+    }
 }

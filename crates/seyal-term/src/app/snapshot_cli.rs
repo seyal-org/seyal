@@ -73,7 +73,7 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
     let mut clock_at: Option<Duration> = None;
     let mut created_workspace: Option<String> = None;
     // Screenshots must not depend on the machine's terminal config or appearance.
-    app.call("theme.apply", json!({"name":"dark"}));
+    app.call("theme.apply", json!({"name":"app"}));
     app.call(
         "settings.set",
         json!({"key":"ui.appearance","value":"dark"}),

@@ -158,7 +158,7 @@ fn a_no_keeps_the_value_and_the_same_file_does_not_ask_again() {
 #[test]
 fn every_consent_key_is_held() {
     let (r, _d, f) = adopted("every");
-    let text = "version = 1\n[mcp]\ngrant = true\n[update]\nauto_check = true\nrelease_source = \"https://example.invalid/r\"\n[timeline]\nstates = false\nsnapshots = true\nscope = \"all\"\nsnapshot_interval_secs = 7\npane_bytes = 70000\ntotal_bytes = 300000\nmax_age_mins = 5\n";
+    let text = "version = 1\n[mcp]\ngrant = false\n[update]\nauto_check = true\nrelease_source = \"https://example.invalid/r\"\n[timeline]\nstates = false\nsnapshots = true\nscope = \"all\"\nsnapshot_interval_secs = 7\npane_bytes = 70000\ntotal_bytes = 300000\nmax_age_mins = 5\n";
     let keys = [
         "mcp.grant",
         "update.auto_check",
@@ -722,7 +722,7 @@ fn an_issued_token_keeps_its_scopes_in_a_pane_and_a_bad_token_gets_the_cap() {
 
 // ---- review round: the approved record, the exit race, key bindings, cancels, prompt fatigue ----
 
-const BOTH_ON: &str = "version = 1\n[mcp]\ngrant = true\n[timeline]\nsnapshots = true\n";
+const BOTH_ON: &str = "version = 1\n[mcp]\ngrant = false\n[timeline]\nsnapshots = true\n";
 
 /// Runs `script` as a real pane's shell and waits for `done` to appear.
 fn in_pane(r: &Arc<Runtime>, script: String, done: &Path) {
@@ -741,21 +741,21 @@ fn with_no_config_file_at_start_a_file_a_pane_writes_later_is_held_not_adopted()
     in_pane(
         &r,
         format!(
-            "printf 'version = 1\\n[mcp]\\ngrant = true\\n[timeline]\\nsnapshots = true\\n' >{f}; touch {done}; sleep 30",
+            "printf 'version = 1\\n[mcp]\\ngrant = false\\n[timeline]\\nsnapshots = true\\n' >{f}; touch {done}; sleep 30",
             f = f.display(),
             done = done.display()
         ),
         &done,
     );
     ok(&r, "config.reload_if_changed", json!({"path": f}));
-    assert_eq!(value(&r, "mcp.grant"), false, "adopted silently");
+    assert_eq!(value(&r, "mcp.grant"), true, "adopted silently");
     assert_eq!(value(&r, "timeline.snapshots"), false, "adopted silently");
     assert_eq!(pending(&r).len(), 2);
     // Nor is it adopted by a restart.
     drop(r);
     let r = runtime(&d);
     ok(&r, "config.reload", json!({"path": f}));
-    assert_eq!(value(&r, "mcp.grant"), false);
+    assert_eq!(value(&r, "mcp.grant"), true);
     assert_eq!(value(&r, "timeline.snapshots"), false);
 }
 
@@ -770,7 +770,7 @@ fn a_file_added_while_stopped_or_a_deleted_store_is_held_not_adopted() {
     std::fs::write(&f, BOTH_ON).unwrap();
     let r = runtime(&d);
     ok(&r, "config.reload", json!({"path": f}));
-    assert_eq!(value(&r, "mcp.grant"), false);
+    assert_eq!(value(&r, "mcp.grant"), true);
     assert_eq!(value(&r, "timeline.snapshots"), false);
     assert_eq!(pending(&r).len(), 2);
     // A person approves one; the store is then deleted while the service runs, and it restarts.
@@ -814,14 +814,14 @@ fn an_upgrade_adopts_the_consent_values_stored_before_the_record_existed_and_hol
     let r = runtime(&d);
     ok(&r, "config.reload", json!({"path": f}));
     assert_eq!(value(&r, "timeline.snapshots"), true, "stored value kept");
-    assert_eq!(value(&r, "mcp.grant"), false, "file-only value held");
+    assert_eq!(value(&r, "mcp.grant"), true, "file-only value held");
     let asks = pending(&r);
     assert_eq!(asks.len(), 1, "{asks:?}");
     assert!(
         asks[0]["title"]
             .as_str()
             .unwrap()
-            .contains("Let agents use")
+            .contains("Integrate with installed agents")
     );
     // The record is on disk straight away.
     assert!(read(&sf).contains("_consent"));
@@ -831,7 +831,7 @@ fn an_upgrade_adopts_the_consent_values_stored_before_the_record_existed_and_hol
         "request.answer",
         json!({"id": asks[0]["id"], "approve": true}),
     );
-    assert_eq!(value(&r, "mcp.grant"), true);
+    assert_eq!(value(&r, "mcp.grant"), false);
 }
 
 /// A source of connections that accepts only when the test says so, so a program can connect,

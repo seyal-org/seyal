@@ -1029,6 +1029,11 @@ fn bindings(r: &Arc<Runtime>) -> Vec<Value> {
         .unwrap()
         .clone()
 }
+/// Key sequences are not in the default table (a person asks for them: the `prefix` preset or
+/// their own `keys.bind`); these tests exercise the sequence engine with the preset installed.
+fn with_sequences(r: &Arc<Runtime>) {
+    ok(r, "keys.preset", json!({"name": "prefix"}));
+}
 fn find(r: &Arc<Runtime>, ctx: &str, chord: &str) -> Option<Value> {
     bindings(r)
         .into_iter()
@@ -1038,10 +1043,15 @@ fn find(r: &Arc<Runtime>, ctx: &str, chord: &str) -> Option<Value> {
 #[test]
 fn prefix_first_defaults_follow_the_prefix_setting_and_aliases() {
     let r = rt();
-    let b = find(&r, "global", "ctrl+b c").expect("prefixed default");
+    assert!(
+        find(&r, "global", "ctrl+b c").is_none(),
+        "no sequence is in the default table"
+    );
+    with_sequences(&r);
+    let b = find(&r, "global", "ctrl+b c").expect("prefixed binding");
     assert_eq!(
         (b["action"].as_str(), b["default"].as_bool()),
-        (Some("tab.create"), Some(true))
+        (Some("tab.create"), Some(false))
     );
     assert_eq!(
         find(&r, "global", "ctrl+b 3").unwrap()["params"],
@@ -1051,13 +1061,12 @@ fn prefix_first_defaults_follow_the_prefix_setting_and_aliases() {
         find(&r, "global", "ctrl+b left").unwrap()["action"],
         "pane.focus_directional"
     );
-    // Two aliases: both reach the same defaults.
+    // Two aliases: both are prefixes.
     ok(
         &r,
         "settings.set",
         json!({"key": "keys.prefix", "value": "ctrl+a, ctrl+b"}),
     );
-    assert!(find(&r, "global", "ctrl+a c").is_some() && find(&r, "global", "ctrl+b c").is_some());
     assert_eq!(
         ok(&r, "keys.list", json!({}))["prefixes"],
         json!(["ctrl+a", "ctrl+b"])
@@ -1067,7 +1076,6 @@ fn prefix_first_defaults_follow_the_prefix_setting_and_aliases() {
         "settings.set",
         json!({"key": "keys.prefix", "value": "ctrl+g"}),
     );
-    assert!(find(&r, "global", "ctrl+b c").is_none());
     // Bad prefixes are refused, and plain typing keys can never be a prefix.
     assert_eq!(
         code(
@@ -1099,16 +1107,15 @@ fn prefix_first_defaults_follow_the_prefix_setting_and_aliases() {
         ),
         "invalid_params"
     );
-    // Unbinding a prefixed default is remembered; reset brings it back.
-    ok(&r, "keys.unbind", json!({"chord": "ctrl+g c"}));
-    assert!(find(&r, "global", "ctrl+g c").is_none());
-    ok(&r, "keys.reset", json!({"chord": "ctrl+g c"}));
-    assert!(find(&r, "global", "ctrl+g c").is_some());
+    // A user's sequence can be unbound again.
+    ok(&r, "keys.unbind", json!({"chord": "ctrl+g q"}));
+    assert!(find(&r, "global", "ctrl+g q").is_none());
 }
 
 #[test]
 fn explain_lists_next_steps_modes_repeat_and_timeouts() {
     let r = rt();
+    with_sequences(&r);
     let e = ok(&r, "keys.explain", json!({"chord": "Ctrl+B"}));
     assert_eq!(e["prefix"], true);
     assert!(
@@ -1212,7 +1219,8 @@ fn command_bindings_are_argv_and_indexed_actions_carry_their_index() {
         ),
         "invalid_params"
     );
-    // The indexed default really selects that tab.
+    // The indexed binding really selects that tab.
+    with_sequences(&r);
     let ws = workspace(&r, "w");
     let (t1, _, _) = tab(&r, &ws, "a");
     let _ = tab(&r, &ws, "b");
@@ -1291,6 +1299,7 @@ fn doctor_reports_shadowed_sequences_collisions_terminal_limits_and_ignored_entr
     )
     .unwrap();
     let r = Runtime::with_state(Some(dir.join("layout.json")));
+    with_sequences(&r);
     ok(
         &r,
         "keys.bind",
@@ -1709,7 +1718,7 @@ fn themes_save_preview_revert_apply_and_follow_the_appearance() {
     assert_eq!(ok(&r, "theme.resolve", json!({}))["theme"], saved["theme"]);
     assert_eq!(
         ok(&r, "settings.get", json!({"key": "term.theme"}))["value"],
-        "auto",
+        "app",
         "nothing saved"
     );
     let rv = ok(&r, "theme.revert", json!({}));

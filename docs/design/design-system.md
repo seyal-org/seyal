@@ -15,6 +15,8 @@ Seyal stays terminal-first. The chrome is calm, tactile and quick, with soft dep
    - None of them reuses another's colour role.
 4. **Motion explains, then stops.** Animate only the indicator that moves, never terminal content. Idle draws zero frames.
 5. **Everything is data.** Process icons, finishes, names and key bindings come from documented defaults that the user can extend or override.
+6. **One human-facing option, full control in config.** The Settings window asks only for the important, relevant choices. Each one changes the whole app consistently (a theme colours the chrome, the pane cards and the terminal text together), and the best defaults are picked for everything else. Every finer setting stays available in the TOML config. A setting that is expert tuning is marked `hidden` in the presentation metadata (it stays settable, searchable by key and documented), and a setting that only matters beside another carries `applies_when`.
+7. **Agents can understand every key without reading the code.** Every setting has a typed schema row with its description, default, allowed values and an example line, reachable through `settings.list` (`seyalctl settings.list`, with `"presentation": true` for the window's view), `config.print` and the configuration reference. A new setting is not done until `description`, `allowed` and `example` read correctly for it.
 
 ## 2. Finishes (semantic tokens)
 

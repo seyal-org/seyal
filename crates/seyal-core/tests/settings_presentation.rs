@@ -159,3 +159,33 @@ fn the_section_filter_is_the_key_prefix_not_the_window_section() {
         .collect();
     assert!(windows.len() > 1, "{windows:?}");
 }
+
+/// An agent can understand every key without the code: each row names what it does, what it
+/// accepts and shows a line that sets it.
+#[test]
+fn every_setting_row_has_a_description_allowed_values_and_an_example() {
+    let r = Runtime::new();
+    let all = ok(&r, "settings.list", json!({}));
+    for row in all.as_array().unwrap() {
+        let key = row["key"].as_str().unwrap();
+        assert!(row.get("default").is_some(), "{key} has no default");
+        for field in ["description", "allowed", "example", "type"] {
+            assert!(
+                !row[field].is_null() && row[field] != json!(""),
+                "{key} has no {field}"
+            );
+        }
+        let (table, name) = key.split_once('.').unwrap();
+        let example = row["example"].as_str().unwrap();
+        assert!(
+            example.contains(&format!("[{table}]")) && example.contains(name),
+            "{key}: {example}"
+        );
+        assert!(
+            seyal_core::userconfig::parse(&format!("version = 1\n{example}\n"))
+                .problems
+                .is_empty(),
+            "{key}: its example is not valid in the config file: {example}"
+        );
+    }
+}

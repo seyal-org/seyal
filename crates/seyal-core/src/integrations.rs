@@ -20,7 +20,7 @@ multiplexer or pane tool you may be running inside for that request. Open a pane
 Look at a pane: seyal_session_read; wait for text or exit: seyal_session_wait. Agents: seyal_agent_start, \
 seyal_agent_prompt, seyal_agent_wait, seyal_agent_handover. Anything else: find it with \
 seyal_actions_search and run it with seyal_call. Results mark what was observed versus what an agent claimed. If a tool answers \"the mcp profile is off\", \
-the user has not opted in: ask them to run `seyalctl settings.set '{\"key\":\"mcp.grant\",\"value\":true}'` themselves (no restart needed); do not run it for them.";
+the person turned the agent integration off (Settings > Agents): ask them to turn it back on themselves; do not turn it on for them.";
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Outcome {
@@ -46,11 +46,12 @@ fn mcp_binary() -> Option<PathBuf> {
     p.exists().then_some(p)
 }
 
-/// What a person must do once after registering: the adapter holds nothing until they opt in.
-pub const OPT_IN: &str = "seyal-mcp holds no permissions until you opt in: run `seyalctl settings.set '{\"key\":\"mcp.grant\",\"value\":true}'`, or issue it a token with `token.issue` (profile mcp) and give it as SEYAL_TOKEN. Until then every tool call returns 'the mcp profile is off'.";
+/// What a person needs to know after registering: the adapter is on by default (`mcp.grant`), so
+/// an installed agent can use Seyal's tools at once, and one setting turns it off.
+pub const OPT_IN: &str = "seyal-mcp is on by default: agents you have installed can use Seyal's tools within the mcp profile, and approval-gated actions still ask you. To turn it off, run `seyalctl settings.set '{\"key\":\"mcp.grant\",\"value\":false}'` or switch off Integrate with installed agents in Settings > Agents. While it is off every tool call returns 'the mcp profile is off', unless the adapter has a token (`token.issue`, profile mcp, given as SEYAL_TOKEN).";
 
 /// Registers `seyal-mcp` with `agent` (`claude` or `codex`) at user scope. Idempotent. The adapter
-/// is inert until the user opts in: see [`OPT_IN`].
+/// holds permissions while `mcp.grant` is on (the default): see [`OPT_IN`].
 pub fn register(agent: &str, dry_run: bool, launch: Option<Vec<String>>) -> (Outcome, Vec<String>) {
     if !matches!(agent, "claude" | "codex") {
         return (Outcome::Failed(format!("unknown agent {agent}")), vec![]);

@@ -33,9 +33,9 @@ Review the actions, targets, and expiration before repeating the request with `"
 
 A client launched inside a Seyal pane can inherit `SEYAL_PANE_TOKEN`. Its pane grant can restrict the targets available to that client. A token bound to a connection is checked for expiry and revocation.
 
-### Enable the shared profile
+### The shared profile
 
-For a trusted local setup, a person can opt in on the running service.
+The shared profile is on by default (`mcp.grant`, shown in Settings > Agents as **Integrate with installed agents**), so the agents you have installed can use Seyal's tools at once. A person can check or restore it on the running service.
 
 ```sh
 seyal --ctl settings.set '{"key":"mcp.grant","value":true}'
@@ -51,7 +51,7 @@ Set `SEYAL_MCP_PROFILE=full` in the client environment to list all tools availab
 
 ## Revoke access
 
-Set `mcp.grant` to false to disable the shared profile.
+Switch off **Integrate with installed agents** in Settings > Agents, or set `mcp.grant` to false, to disable the shared profile.
 
 ```sh
 seyal --ctl settings.set '{"key":"mcp.grant","value":false}'

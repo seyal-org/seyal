@@ -195,19 +195,19 @@ pub const DEFS: &[Def] = &[
         key: "ui.appearance",
         kind: Kind::Choice(&["system", "light", "dark"]),
         default: || json!("system"),
-        description: "Application appearance independently of the terminal palette",
+        description: "Application appearance: system follows the operating system, or always light or dark. Chooses which of ui.light_palette and ui.dark_palette is in force",
     },
     Def {
         key: "ui.light_palette",
         kind: Kind::Choice(&["light", "sand"]),
         default: || json!("light"),
-        description: "Application palette in light appearance",
+        description: "The theme for light appearance: the window chrome, pane cards and the terminal colours (unless term.theme says otherwise)",
     },
     Def {
         key: "ui.dark_palette",
         kind: Kind::Choice(&["graphite", "aurora"]),
         default: || json!("graphite"),
-        description: "Application palette in dark appearance",
+        description: "The theme for dark appearance: the window chrome, pane cards and the terminal colours (unless term.theme says otherwise)",
     },
     Def {
         key: "ui.accent",
@@ -535,9 +535,9 @@ pub const DEFS: &[Def] = &[
     },
     Def {
         key: "term.theme",
-        kind: Kind::Choice(&["auto", "dark", "light", "shell"]),
-        default: || json!("auto"),
-        description: "Terminal theme: auto follows your terminal config's theme, else the system light or dark appearance; dark and light are built in; shell applies no palette of ours",
+        kind: Kind::Choice(&["app", "auto", "dark", "light", "shell"]),
+        default: || json!("app"),
+        description: "Terminal colours: app uses the window theme chosen for the current appearance (ui.light_palette or ui.dark_palette), so the whole app matches; auto follows your terminal config's theme, else the system light or dark appearance; dark and light are built in; shell applies no palette of ours",
     },
     Def {
         key: "term.theme_file",
@@ -656,8 +656,8 @@ pub const DEFS: &[Def] = &[
     Def {
         key: "mcp.grant",
         kind: Kind::Bool,
-        default: || json!(false),
-        description: "Opt in: let the MCP adapter hold the mcp profile. Off, an adapter without a token holds nothing",
+        default: || json!(true),
+        description: "Let installed agents use Seyal through the MCP adapter (the mcp profile: observe, type into panes, run tasks and control layout; approvals, settings, secrets and tokens stay out of reach). On by default; off, an adapter without a token holds nothing",
     },
     Def {
         key: "mcp.tools_allow",
@@ -1126,10 +1126,39 @@ fn row(d: &Def, s: &Settings, client: Option<&str>, presentation: bool) -> Value
         "section": section, "scope": scope_of(d.key), "source": source, "portable": scope_of(d.key) == "client",
         "changed": value != (d.default)(), "deep_link": format!("settings:{}", d.key),
         "type": match d.kind { Kind::Bool => json!("bool"), Kind::Int(a, b) => json!({"int": [a, b]}), Kind::Text | Kind::Color | Kind::ColorPalette => json!("text"), Kind::Choice(c) => json!({"choice": c}) }});
+    v["allowed"] = json!(allowed_text(d));
+    v["example"] = json!(example_toml(d));
     if presentation {
         v["presentation"] = crate::settings_meta::presentation(d);
     }
     v
+}
+
+/// What a setting accepts, in a sentence an agent or a person can read without the code.
+fn allowed_text(d: &Def) -> String {
+    match d.kind {
+        Kind::Bool => "true or false".to_owned(),
+        Kind::Int(lo, hi) => format!("a whole number from {lo} to {hi}"),
+        Kind::Choice(c) => format!("one of: {}", c.join(", ")),
+        Kind::Color => "a colour as #RRGGBB, or empty for the default".to_owned(),
+        Kind::ColorPalette => "four colours as #RRGGBB, separated by commas".to_owned(),
+        Kind::Text => "text (see the description for its format)".to_owned(),
+    }
+}
+
+/// A line of the config file that sets the key, valid for its type: a choice or switch shows a
+/// value other than the default, so the example also shows what else is allowed.
+fn example_toml(d: &Def) -> String {
+    let default = (d.default)();
+    let value = match d.kind {
+        Kind::Bool => json!(!default.as_bool().unwrap_or(false)),
+        Kind::Choice(c) => json!(c.iter().find(|v| default != **v).or(c.first()).copied()),
+        Kind::Color if default == "" => json!("#2f6bff"),
+        _ => default,
+    };
+    let (table, name) = d.key.split_once('.').unwrap_or(("", d.key));
+    // JSON text of a string, number or bool is valid TOML; no setting holds anything else.
+    format!("[{table}]\n{name} = {value}")
 }
 
 /// The row without its presentation, which reads the machine (shells, sounds, browsers) and so

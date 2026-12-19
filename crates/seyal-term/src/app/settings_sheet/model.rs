@@ -332,7 +332,8 @@ pub(super) enum Item {
         help: String,
         section: String,
     },
-    Integration(Integration),
+    /// Names of the agent programs found on this machine, and whether the list is still loading.
+    Detected(Vec<String>, bool),
     /// The filter field above the bindings.
     BindingFilter,
     Binding(Binding),
@@ -512,37 +513,6 @@ impl Model {
             }
         }
         let mut items: Vec<Item> = Vec::new();
-        if section == "agents" {
-            items.push(Item::Card("Integrations".to_owned()));
-            // Programs found are rows; the ones not found are one line, not a row each.
-            items.extend(
-                data.integrations
-                    .iter()
-                    .filter(|i| i.installed)
-                    .cloned()
-                    .map(Item::Integration),
-            );
-            let missing: Vec<String> = data
-                .integrations
-                .iter()
-                .filter(|i| !i.installed)
-                .map(|i| super::draw::integration_name(&i.kind))
-                .collect();
-            if !missing.is_empty() {
-                items.push(Item::Note(format!(
-                    "Not found here: {}.",
-                    missing.join(", ")
-                )));
-            }
-            if data.integrations.is_empty() {
-                items.push(Item::Note(if data.loading {
-                    "Loading agent programs\u{2026}".to_owned()
-                } else {
-                    "No agent programs were listed. Integrations appear here when Seyal can read the inventory."
-                        .to_owned()
-                }));
-            }
-        }
         for (title, rows) in cards {
             // A card of one row named as the card needs no second heading over it.
             let heading = if rows.len() == 1 && rows[0].title == title {
@@ -555,6 +525,17 @@ impl Model {
                 let key = self.settings[row.members[0]].key.clone();
                 items.push(Item::Row(row));
                 match key.as_str() {
+                    // The agents found on this machine, from the PATH and the detection
+                    // manifest, shown under the one integration switch. Per-agent details
+                    // (resume, hooks) are in the config file and `integration.inventory`.
+                    "mcp.grant" => items.push(Item::Detected(
+                        data.integrations
+                            .iter()
+                            .filter(|i| i.installed)
+                            .map(|i| super::draw::integration_name(&i.kind))
+                            .collect(),
+                        data.loading && data.integrations.is_empty(),
+                    )),
                     "term.font_ligatures" => items.push(Item::Preview(Preview::Font)),
                     "term.cursor_blink" => items.push(Item::Preview(Preview::Cursor)),
                     "ui.pane_signals" => items.push(Item::Preview(Preview::Signals)),
@@ -567,6 +548,12 @@ impl Model {
                     }),
                     _ => {}
                 }
+            }
+            if section == "themes" && title == "Theme" {
+                items.push(Item::Note(
+                    "The theme for the system's appearance is marked In use now. Seyal switches to the other when the system does. The terminal follows the theme too."
+                        .to_owned(),
+                ));
             }
             if section == "general" && title == "Updates" {
                 items.push(Item::Card("Configuration file".to_owned()));

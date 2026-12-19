@@ -105,6 +105,19 @@ impl App {
         if let Some(appearance) = appearance {
             self.os_dark = appearance == "dark";
         }
+        // The cursor shape and blink reach every terminal with the theme (a program's own
+        // DECSCUSR still wins while it is active).
+        let cursor_style = match cursor_style.as_str() {
+            "bar" => CursorStyle::Bar,
+            "underline" => CursorStyle::Underline,
+            _ => CursorStyle::Block,
+        };
+        let cursor_changed =
+            self.cursor_style != cursor_style || self.cursor_blink_setting != cursor_blink;
+        self.cursor_style = cursor_style;
+        self.cursor_blink_setting = cursor_blink;
+        self.cursor_visible = true;
+        self.last_cursor_blink = Instant::now();
         let resolved = self.call("theme.resolve", json!({"appearance": appearance}));
         if let Some(error) = resolved["error"].as_str() {
             self.toast(format!("Theme: {error}"));
@@ -112,7 +125,7 @@ impl App {
         let shell_palette = resolved["source"] == "shell";
         let theme = serde_json::from_value::<Theme>(resolved["theme"].clone())
             .unwrap_or_else(|_| Theme::seyal_dark());
-        if self.current_theme != theme || self.shell_palette != shell_palette {
+        if self.current_theme != theme || self.shell_palette != shell_palette || cursor_changed {
             self.current_theme = theme;
             self.shell_palette = shell_palette;
             self.themed_sessions.clear();
@@ -128,14 +141,6 @@ impl App {
             self.call("settings.get", json!({"key":"ui.toasts"}))["value"].as_str(),
         );
         self.force_dirty = true;
-        self.cursor_blink_setting = cursor_blink;
-        self.cursor_visible = true;
-        self.last_cursor_blink = Instant::now();
-        self.cursor_style = match cursor_style.as_str() {
-            "bar" => CursorStyle::Bar,
-            "underline" => CursorStyle::Underline,
-            _ => CursorStyle::Block,
-        };
         if (font_changed || self.cell == (1.0, 1.0))
             && let Some(window) = self.window.clone()
         {

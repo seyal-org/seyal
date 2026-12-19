@@ -252,11 +252,11 @@ fn no_default_all_scope_grant_exists_for_any_integration() {
             .unwrap_err();
         assert_eq!(e.code, "invalid_params", "{} ttl", p.name);
     }
-    // A fresh runtime holds no grant at all, and the MCP profile is off until opted in.
+    // A fresh runtime holds no grant at all; the MCP integration is on by default.
     assert_eq!(rt.call("token.list", json!({})).unwrap(), json!([]));
     let info =
         access::with_caller(Some(Caller::full()), || rt.call("core.info", json!({}))).unwrap();
-    assert_eq!(info["caller"]["mcp_grant"], false);
+    assert_eq!(info["caller"]["mcp_grant"], true);
 }
 
 #[test]
@@ -396,6 +396,10 @@ fn every_profile_excludes_the_consent_configuration_and_authority_actions() {
 fn a_granted_adapter_cannot_arm_the_opt_in_for_every_other_adapter() {
     let rt = Runtime::new();
     let sock = serve(rt.clone());
+    // A person turned the integration off.
+    rt.call("settings.set", json!({"key": "mcp.grant", "value": false}))
+        .unwrap();
+
     // A token-backed adapter holds the mcp profile while the opt-in is off.
     let tok = issue(&rt, json!({"scopes": ["read", "input", "task", "control"]}));
     let mut d = Client::connect(&sock).unwrap();
@@ -521,6 +525,9 @@ fn the_adapter_recovers_when_the_user_opts_in_after_a_refusal() {
     use std::io::{BufRead, BufReader, Write};
     let rt = Runtime::new();
     let sock = serve(rt.clone());
+    rt.call("settings.set", json!({"key": "mcp.grant", "value": false}))
+        .unwrap();
+
     let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_seyal-mcp"))
         .env("SEYAL_SOCKET", &sock)
         .env_remove("SEYAL_TOKEN")
@@ -787,9 +794,18 @@ fn the_mcp_tool_list_exposes_only_what_the_grant_allows() {
 }
 
 #[test]
-fn the_mcp_adapter_holds_nothing_until_the_user_opts_in() {
+fn the_mcp_adapter_holds_nothing_while_the_integration_is_off_and_by_default_holds_the_profile() {
     let rt = Runtime::new();
     let sock = serve(rt.clone());
+    // On by default: an untokened adapter gets the profile.
+    let mut first = Client::connect(&sock).unwrap();
+    assert_eq!(
+        code(&mut first, "core.restrict", json!({"profile": "mcp"})),
+        "ok"
+    );
+    rt.call("settings.set", json!({"key": "mcp.grant", "value": false}))
+        .unwrap();
+
     let mut c = Client::connect(&sock).unwrap();
     // Not opted in: the profile is refused and the connection is left with nothing.
     assert_eq!(
@@ -920,7 +936,7 @@ fn setup_prints_the_opt_in_note_and_registering_changes_nothing_for_an_unknown_a
         .unwrap();
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(
-        text.contains("mcp.grant") && text.contains("holds no permissions until you opt in"),
+        text.contains("mcp.grant") && text.contains("on by default"),
         "{text}"
     );
     let dry = std::process::Command::new(env!("CARGO_BIN_EXE_seyalctl"))

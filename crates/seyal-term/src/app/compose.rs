@@ -549,8 +549,10 @@ impl App {
                     })
                 });
                 cursor_transform = pane_transform;
-                s.cursor_blink = self.cursor_blink_setting;
-                s.cursor_style = self.cursor_style;
+                // What the focused terminal reports: the settings' shape and blink, or what its
+                // program asked for with DECSCUSR while that is active.
+                s.cursor_blink = snap.screen.cursor_blink;
+                s.cursor_style = snap.screen.cursor_style;
                 s.title = snap.screen.title.clone();
             } else if let Some(cursor) = snap.screen.cursor
                 && usize::from(cursor.x) < cw

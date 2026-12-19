@@ -662,6 +662,8 @@ impl App {
             config_saves: self.saves_portable_preferences("settings.set"),
             now: Instant::now(),
             motion: self.motion_allowed(),
+            scale: self.scale,
+            cursor_on: self.cursor_visible,
         }
     }
 
@@ -1808,6 +1810,23 @@ impl App {
     }
 
     /// Whether a frame is due only because a control is still moving (idle means no frames).
+    /// Whether the open sheet shows the cursor preview with blinking on: the page that holds it
+    /// is up (no search over it) and the setting is on.
+    pub(super) fn settings_cursor_preview_blinks(&self) -> bool {
+        self.settings_sheet.as_ref().is_some_and(|sheet| {
+            sheet.query.is_empty()
+                && sheet
+                    .model
+                    .sections()
+                    .get(sheet.section)
+                    .is_some_and(|s| s.id == "terminal")
+                && sheet
+                    .model
+                    .get("term.cursor_blink")
+                    .is_some_and(|s| s.is_on())
+        })
+    }
+
     pub(super) fn settings_animating(&self) -> bool {
         // Frames while a font list waits for its scan, so it fills in when the scan ends.
         self.settings_sheet.as_ref().is_some_and(|s| {
@@ -2246,6 +2265,9 @@ fn bindings_from(
     let mut bindings: Vec<Binding> = key_bindings
         .iter()
         .filter(|b| b["available"] != false)
+        // A key sequence (a chord, a space, then more) is set in the config file: the window
+        // lists the chords that run an action at once.
+        .filter(|b| b["chord"].as_str().is_some_and(|c| !c.contains(' ')))
         .filter_map(|b| {
             let action = b["action"].as_str()?.to_owned();
             let title = titles

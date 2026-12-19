@@ -93,9 +93,13 @@ automation name scripts use). `actions.search` also returns `shortcuts` from the
 (`needs_scope`, `needs_context`, `nothing_to_reopen`, `only_one_tab`, `only_one_pane`) and accepts
 `visibility: [..]` to filter.
 
-**Theme**: `term.theme = "auto"` (default) follows Ghostty's config (`theme = light:X,dark:Y`, theme files, colour lines),
-else the system appearance (macOS `defaults`, GNOME `gsettings`); Term reports its window appearance and reacts to changes.
-`dark` and `light` are built in. `shell` uses the terminal engine's defaults. Set `term.theme_file` to a theme file
+**Theme**: one theme colours the whole app. `ui.light_palette` (`light`, shown as Porcelain, or `sand`) is the theme for light
+appearance and `ui.dark_palette` (`graphite` or `aurora`) the theme for dark appearance; the one for the appearance in force
+colours the chrome, the pane cards and the terminal's text, cursor, selection and ANSI colours together. That is
+`term.theme = "app"` (the default). The terminal palette can still be set apart in the file: `auto` follows Ghostty's config
+(`theme = light:X,dark:Y`, theme files, colour lines), else the system appearance (macOS `defaults`, GNOME `gsettings`);
+`dark`, `light`, `sand` and `aurora` are built in (`graphite` and `porcelain` are other names for `dark` and `light`).
+`shell` uses the terminal engine's defaults. Term reports its window appearance and reacts to changes. Set `term.theme_file` to a theme file
 in any format accepted by `theme.import`. Default ANSI palettes are tested for 4.5:1 contrast on the default background.
 
 Ghostty-format colour files support RGB foreground, background and cursor, named colours, all 256 palette indices,
@@ -103,8 +107,8 @@ and `palette-generate` / `palette-harmonious` through the pinned libghostty-vt 0
 take precedence over generated ones. Cursor colours that depend on the cell and other UI-specific options are
 outside the terminal colour import. [Ghostty colour option reference](https://ghostty.org/docs/config/reference#palette)
 
-**Appearance** is independent of the terminal palette. Set `ui.appearance` to `system`, `light` or `dark`.
-The window finish is `ui.light_palette` (`light`, shown as Porcelain, or `sand`) and `ui.dark_palette` (`graphite` or `aurora`); Settings > Themes > Finish shows a swatch for each. Use `ui.accent`,
+**Appearance**: `ui.appearance` is `system` (default), `light` or `dark`; Settings does not ask for it (it shows one theme for
+each appearance and marks the one in use). Settings > Themes shows a swatch for each theme. Use `ui.accent`,
 `ui.workspace_colors` and the `ui.status_*` keys to override the supplied colours.
 Right-click a workspace and choose **Change Color…** to set an individual workspace swatch.
 See [workspace navigation](panels.md) for labels, status colours and rename shortcuts.
@@ -209,10 +213,10 @@ table or from the website's settings reference, or when a default differs.
 
 | Key | Default | Saved by the Settings window to | What it does |
 | --- | --- | --- | --- |
-| `ui.appearance` | `"system"` | config file | Application appearance independently of the terminal palette |
+| `ui.appearance` | `"system"` | config file | Application appearance: system follows the operating system, or always light or dark. Chooses which of ui.light_palette and ui.dark_palette is in force |
 | `ui.font` | `"system"` | config file | The interface font for menus, labels and tabs: `system` (the platform interface face), or family names separated by commas; the first installed one is used, then the platform default. Changes apply live. On macOS `system` is the system's variable face, drawn at the optical size of each text (its point size, at least the face's smallest cut), so small text uses the open text cut and large headings the display cut; the other platforms use the first installed of their usual faces, then the platform sans-serif |
-| `ui.light_palette` | `"light"` | config file | Application palette in light appearance |
-| `ui.dark_palette` | `"graphite"` | config file | Application palette in dark appearance |
+| `ui.light_palette` | `"light"` | config file | The theme for light appearance: the window chrome, pane cards and the terminal colours (unless term.theme says otherwise) |
+| `ui.dark_palette` | `"graphite"` | config file | The theme for dark appearance: the window chrome, pane cards and the terminal colours (unless term.theme says otherwise) |
 | `ui.accent` | `""` | config file | Application accent override (#RRGGBB), or empty for the palette default |
 | `ui.workspace_colors` | `"#3662e3,#439288,#ca3a31,#883ae1"` | config file | Four workspace swatches in order, repeated across additional workspaces |
 | `ui.status_working` | `"#3662e3"` | config file | Colour for verified agent activity |
@@ -231,7 +235,7 @@ table or from the website's settings reference, or when a default differs.
 
 | Key | Default | Saved by the Settings window to | What it does |
 | --- | --- | --- | --- |
-| `term.theme` | `"auto"` | config file | Terminal theme: auto follows your terminal config's theme, else the system light or dark appearance; dark and light are built in; shell applies no palette of ours |
+| `term.theme` | `"app"` | config file | Terminal colours: app uses the window theme chosen for the current appearance (ui.light_palette or ui.dark_palette), so the whole app matches; auto follows your terminal config's theme, else the system light or dark appearance; dark and light are built in; shell applies no palette of ours |
 | `term.font_style` | `"normal"` | config file | Terminal font style |
 | `term.font_ligatures` | `false` | config file | Enable standard and contextual font ligatures |
 | `term.line_height` | `100` | config file | Line height as a percentage of the font default |
@@ -323,7 +327,7 @@ table or from the website's settings reference, or when a default differs.
 | `timeline.max_age_mins` | `60` | app data | Minutes a state segment or snapshot is kept (needs consent: a person must change it) |
 | `update.last_check_status` | `""` | Seyal writes it | UTC date (YYYY.MM.DD) of the latest automatic update check; it keeps the check to once a day (a record, not a preference) (read only) |
 | `update.auto_check` | `false` | app data | At most once a day on start, look for a newer Seyal release (one request to the release source, no identifier sent). Off unless you turn it on; "update: check for updates" in the palette checks on request (needs consent: a person must change it) |
-| `mcp.grant` | `false` | app data | Opt in: let the MCP adapter hold the mcp profile. Off, an adapter without a token holds nothing (needs consent: a person must change it) |
+| `mcp.grant` | `true` | app data | Let installed agents use Seyal through the MCP adapter (the mcp profile). On by default; off, an adapter without a token holds nothing (needs consent: a person must change it; see [agent integration](design/agent-integration-default.md)) |
 | `clipboard.remote_write` | `false` | app data | Allow clipboard writes that come from a remote origin |
 
 ### Keyboard

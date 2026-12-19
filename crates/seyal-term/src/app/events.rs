@@ -117,11 +117,16 @@ impl ApplicationHandler<UserEvent> for App {
         }
         self.start_automatic_update_check();
         #[cfg(feature = "embedded")]
-        if self
-            .rt
-            .call("settings.get", json!({"key":"integrations.auto_register"}))
-            .ok()
-            .is_some_and(|value| value["value"].as_bool().unwrap_or(true))
+        // One human switch, Integrate with installed agents (`mcp.grant`), also decides whether
+        // the tool server is registered; `integrations.auto_register` is the finer TOML control.
+        if ["integrations.auto_register", "mcp.grant"]
+            .iter()
+            .all(|key| {
+                self.rt
+                    .call("settings.get", json!({ "key": key }))
+                    .ok()
+                    .is_some_and(|value| value["value"].as_bool().unwrap_or(true))
+            })
         {
             let proxy = proxy.clone();
             match std::env::current_exe() {
@@ -696,18 +701,32 @@ impl ApplicationHandler<UserEvent> for App {
             self.last_announcement_at = Instant::now();
             self.force_dirty = true;
         }
-        let cursor_should_blink = self.cursor_blink_setting
-            && self.motion_allowed()
-            && self.window_focused
-            && !self.window_occluded
-            && self.overlay == Overlay::None
-            && self
+        // The pane cursor blinks when the focused pane's cursor does (the setting, or what its
+        // program asked for with DECSCUSR); the preview in Settings blinks with the setting. Both
+        // stand still for reduced motion, and nothing is scheduled while neither is showing.
+        let blink_wanted = match self.overlay {
+            Overlay::None => self
                 .screen
                 .as_ref()
-                .is_some_and(|screen| screen.cursor.is_some());
+                .is_some_and(|screen| screen.cursor.is_some() && screen.cursor_blink),
+            Overlay::Settings => self.settings_cursor_preview_blinks(),
+            _ => false,
+        };
+        let cursor_should_blink =
+            blink_wanted && self.motion_allowed() && self.window_focused && !self.window_occluded;
         if cursor_should_blink && self.last_cursor_blink.elapsed() >= Duration::from_millis(500) {
             self.cursor_visible = !self.cursor_visible;
             self.last_cursor_blink = Instant::now();
+            if self.overlay == Overlay::Settings {
+                self.force_dirty = true;
+            }
+            if let Some(w) = &self.window {
+                w.request_redraw();
+            }
+        } else if !cursor_should_blink && !self.cursor_visible {
+            // A cursor that stopped blinking (setting off, reduced motion) is left lit.
+            self.cursor_visible = true;
+            self.force_dirty = true;
             if let Some(w) = &self.window {
                 w.request_redraw();
             }

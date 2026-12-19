@@ -27,9 +27,9 @@ const RAIL_WIDTH: f32 = 56.0;
 /// The strip under the page: where settings are saved, and the names switch.
 const FOOTER_H: f32 = 34.0;
 const NAV_ROW: f32 = 30.0;
-/// The floating sheet of the approved design: 620 x 600 pt, 64 pt below the top of the window.
+/// The floating sheet of the approved design: 680 x 600 pt, 64 pt below the top of the window.
 /// A smaller window gets the sheet that fits, `SHEET_MARGIN` from every edge.
-const SHEET_W: f32 = 620.0;
+const SHEET_W: f32 = 680.0;
 const SHEET_H: f32 = 600.0;
 const SHEET_TOP: f32 = 64.0;
 const SHEET_MARGIN: f32 = 16.0;
@@ -186,6 +186,10 @@ pub(super) struct Out<'a> {
     pub(super) now: Instant,
     pub(super) anims: &'a [Anim],
     pub(super) motion: bool,
+    /// Device pixels per point: text origins sit on this grid, as the main window's do.
+    pub(super) scale: f32,
+    /// The text cursor of a preview is in its lit half of the blink.
+    pub(super) cursor_on: bool,
     /// A tooltip for the control under the pointer: where, and what it says.
     pub(super) tip: Option<(UiRect, String)>,
     /// Draw focus rings: only while the keyboard drives the window, never after a click.
@@ -368,6 +372,14 @@ impl Out<'_> {
         }
     }
 
+    /// `rect` with its origin moved onto the device pixel grid (never more than half a pixel), so
+    /// text starts on a whole pixel exactly where the main window's does.
+    fn aligned(&self, rect: UiRect) -> UiRect {
+        let grid = self.scale.max(1.0);
+        let snap = |v: f32| (v * grid).round() / grid;
+        [snap(rect[0]), snap(rect[1]), rect[2], rect[3]]
+    }
+
     fn faded(&self, color: UiColor) -> UiColor {
         if self.alpha >= 1.0 {
             color
@@ -390,6 +402,7 @@ impl Out<'_> {
         bold: bool,
         align: u8,
     ) {
+        let rect = self.aligned(rect);
         if self.outside(rect) {
             return;
         }
@@ -428,6 +441,7 @@ impl Out<'_> {
         (color, hint_color): (UiColor, UiColor),
         size: f32,
     ) {
+        let rect = self.aligned(rect);
         if !typed.is_empty() {
             if !focused || self.outside(rect) {
                 self.text(rect, typed, color, size, false);
@@ -679,6 +693,10 @@ pub(super) struct Env {
     pub now: Instant,
     /// Whether animation may run (`motion_allowed`).
     pub motion: bool,
+    /// Device pixels per point of the window.
+    pub scale: f32,
+    /// The blink phase of the pane cursor, which the cursor preview follows.
+    pub cursor_on: bool,
 }
 
 pub(super) fn build(sheet: &SettingsSheet, env: &Env, scene: Option<&mut UiScene>) -> Built {
@@ -729,7 +747,7 @@ fn item_height(sheet: &SettingsSheet, item: &Item, width: f32, config_saves: boo
         Item::Card(_) => TITLE_H,
         Item::Row(row) => row_layout(sheet, row, width, config_saves).height,
         Item::Action { help, .. } | Item::Link { help, .. } => plain_height(help, width),
-        Item::Integration(i) => plain_height(&integration_help(i), width),
+        Item::Detected(names, _) => detected_height(names, width),
         Item::BindingFilter => 56.0,
         Item::Binding(_) => MIN_ROW,
         Item::Preview(p) => preview_height(*p),
@@ -737,16 +755,30 @@ fn item_height(sheet: &SettingsSheet, item: &Item, width: f32, config_saves: boo
     }
 }
 
-fn integration_help(i: &super::model::Integration) -> String {
-    let mut parts: Vec<&str> = vec![if i.resume {
-        "Can resume a session"
-    } else {
-        "Launch only"
-    }];
-    if i.hook_snippet {
-        parts.push("Lifecycle hooks available");
+/// Pills of the agents found, wrapped into lines of the card's inner width.
+fn detected_lines(names: &[String], width: f32) -> Vec<Vec<(usize, f32)>> {
+    let inner = width - 2.0 * PAD_X;
+    let mut lines: Vec<Vec<(usize, f32)>> = Vec::new();
+    let mut x = 0.0;
+    for (i, name) in names.iter().enumerate() {
+        let w = tw(name, 12.5) + 36.0;
+        match lines.last_mut() {
+            Some(line) if x + w <= inner => line.push((i, w)),
+            _ => {
+                lines.push(vec![(i, w)]);
+                x = 0.0;
+            }
+        }
+        x += w + 8.0;
     }
-    parts.join(" \u{b7} ")
+    lines
+}
+
+fn detected_height(names: &[String], width: f32) -> f32 {
+    if names.is_empty() {
+        return MIN_ROW - 6.0;
+    }
+    28.0 + detected_lines(names, width).len() as f32 * 34.0 + 6.0
 }
 
 /// `full` lays every item out from the start of the content, none cut, so each control's place in
@@ -782,6 +814,8 @@ pub(super) fn build_with(
         now: env.now,
         anims: &sheet.anims,
         motion: env.motion,
+        scale: env.scale,
+        cursor_on: env.cursor_on,
         tip: None,
         rings: sheet.keyboard_focus,
     };
@@ -1125,28 +1159,56 @@ pub(super) fn build_with(
                         base,
                     );
                 }
-                Item::Integration(i) => {
-                    if previous_in_card {
-                        hairline(&mut out, cx0, y, col_w);
+                Item::Detected(names, loading) => {
+                    hairline(&mut out, cx0, y, col_w);
+                    if names.is_empty() {
+                        let text = if *loading {
+                            "Looking for agent programs\u{2026}"
+                        } else {
+                            "No agent programs found on this machine yet."
+                        };
+                        out.text(
+                            [cx0 + PAD_X, y, col_w - 2.0 * PAD_X, h],
+                            text,
+                            c.muted,
+                            12.0,
+                            false,
+                        );
+                    } else {
+                        out.text(
+                            [cx0 + PAD_X, y + 8.0, col_w - 2.0 * PAD_X, 16.0],
+                            "Found on this machine",
+                            c.muted,
+                            11.5,
+                            false,
+                        );
+                        let mut py = y + 28.0;
+                        for line in detected_lines(names, col_w) {
+                            let mut px = cx0 + PAD_X;
+                            for (i, w) in line {
+                                let pill = [px, py, w, 26.0];
+                                out.shape(pill, mix(c.surface, c.accent, 0.12), [0; 4], 13.0, 0.0);
+                                out.shape(
+                                    [px + 11.0, py + 9.0, 8.0, 8.0],
+                                    c.accent,
+                                    [0; 4],
+                                    4.0,
+                                    0.0,
+                                );
+                                out.text(
+                                    [px + 26.0, py, w - 26.0, 26.0],
+                                    &names[i],
+                                    c.text,
+                                    12.5,
+                                    false,
+                                );
+                                px += w + 8.0;
+                            }
+                            py += 34.0;
+                        }
+                        out.notes
+                            .push(format!("Agents found: {}", names.join(", ")));
                     }
-                    let name = integration_name(&i.kind);
-                    plain_text(
-                        &mut out,
-                        [cx0, y, col_w, h],
-                        &name,
-                        &integration_help(i),
-                        110.0,
-                    );
-                    let word = if i.installed { "Detected" } else { "Not found" };
-                    let badge = [cx0 + col_w - PAD_X - 92.0, y + (h - 24.0) * 0.5, 92.0, 24.0];
-                    out.shape(
-                        badge,
-                        mix(c.surface, if i.installed { c.accent } else { c.text }, 0.12),
-                        [0; 4],
-                        12.0,
-                        0.0,
-                    );
-                    out.text_aligned(badge, word, c.text, 12.0, false, 1);
                 }
                 Item::BindingFilter => {
                     let field = [cx0 + PAD_X, y + 10.0, col_w - 2.0 * PAD_X, 36.0];

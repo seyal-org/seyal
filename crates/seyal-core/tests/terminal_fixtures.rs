@@ -867,6 +867,59 @@ fn bracketed_paste_follows_the_live_mode_and_keeps_multiline_text_intact() {
     );
 }
 
+#[test]
+fn the_cursor_settings_are_the_default_of_every_terminal_and_change_live() {
+    let r = rt();
+    let c = |sid: &str| {
+        let v = screen(&r, sid);
+        (
+            v["cursor_style"].as_str().unwrap().to_string(),
+            v["cursor_blink"].as_bool().unwrap(),
+        )
+    };
+    ok(
+        &r,
+        "settings.set",
+        json!({"key": "term.cursor_style", "value": "bar"}),
+    );
+    ok(
+        &r,
+        "settings.set",
+        json!({"key": "term.cursor_blink", "value": false}),
+    );
+    let s = draw(&r, 20, 4, "x");
+    assert_eq!(
+        c(&s),
+        ("bar".into(), false),
+        "a new terminal starts with the settings"
+    );
+    // A program's own choice wins while it lasts; resetting goes back to the setting.
+    let own = draw(&r, 20, 4, r"\033[3 q");
+    assert_eq!(c(&own), ("underline".into(), true));
+    let back = draw(&r, 20, 4, r"\033[3 q\033[0 q");
+    assert_eq!(c(&back), ("bar".into(), false));
+    // A change reaches the terminals that already run.
+    ok(
+        &r,
+        "session.theme",
+        json!({"session": s, "cursor_style": "underline", "cursor_blink": true}),
+    );
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while c(&s) != ("underline".to_string(), true) && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(c(&s), ("underline".into(), true));
+    assert_eq!(
+        r.call(
+            "session.theme",
+            json!({"session": s, "cursor_style": "star"})
+        )
+        .unwrap_err()
+        .code,
+        "invalid_params"
+    );
+}
+
 // ---- CORE-017: cursor ------------------------------------------------------------------------------
 
 #[test]

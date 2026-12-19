@@ -138,8 +138,17 @@ fn theme_setting_auto_follows_shell_applies_none_and_explicit_choices_win() {
     let resolve = |p: Value| ok(&r, "theme.resolve", p);
     assert_eq!(
         ok(&r, "settings.get", json!({"key": "term.theme"}))["value"],
-        "auto",
-        "following the user's terminal theme is the default"
+        "app",
+        "the app's own theme is the default"
+    );
+    let app = resolve(json!({"appearance": "light"}));
+    assert_eq!(app["source"], "app", "{app}");
+    assert_eq!(app["theme"]["background"], json!([255, 255, 255]), "{app}");
+    // `auto` follows the user's terminal config, else the system appearance.
+    ok(
+        &r,
+        "settings.set",
+        json!({"key": "term.theme", "value": "auto"}),
     );
     let auto = resolve(json!({"appearance": "light"}));
     assert!(

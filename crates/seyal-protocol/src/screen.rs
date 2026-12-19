@@ -357,6 +357,33 @@ impl Theme {
     }
 }
 
+impl Theme {
+    /// Sand: the warm light finish's terminal colours. The pane card is the finish's surface, the
+    /// text its ink and the cursor its accent; the colour palette is the light one.
+    pub fn seyal_sand() -> Theme {
+        let c = |hex: u32| Rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8);
+        Theme {
+            foreground: c(0x4f463c),
+            background: c(0xfffcf6),
+            cursor: c(0xa85923),
+            accent: c(0xa85923),
+            ..Theme::seyal_light()
+        }
+    }
+
+    /// Aurora: the blue-green dark finish's terminal colours, on the same footing as Sand.
+    pub fn seyal_aurora() -> Theme {
+        let c = |hex: u32| Rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8);
+        Theme {
+            foreground: c(0xd9e4ee),
+            background: c(0x131c27),
+            cursor: c(0x68d1bf),
+            accent: c(0x68d1bf),
+            ..Theme::seyal_dark()
+        }
+    }
+}
+
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 pub type Result<T> = std::result::Result<T, Error>;
 

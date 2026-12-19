@@ -254,6 +254,24 @@ pub(super) fn section_icon(out: &mut Out, rect: UiRect, id: &str, ink: UiColor) 
                 0.0,
             );
         }
+        "browser" => {
+            // A globe: a ring, a meridian and the equator.
+            out.shape(
+                [x + 5.0 * u, y + 5.0 * u, 14.0 * u, 14.0 * u],
+                [0; 4],
+                ink,
+                7.0 * u,
+                0.0,
+            );
+            out.shape(
+                [x + 9.5 * u, y + 5.0 * u, 5.0 * u, 14.0 * u],
+                [0; 4],
+                ink,
+                2.5 * u,
+                0.0,
+            );
+            bar(out, 5.0, 11.2, 14.0, 1.6);
+        }
         "notifications" => {
             out.shape(
                 [x + 7.0 * u, y + 5.0 * u, 10.0 * u, 11.0 * u],
@@ -582,7 +600,11 @@ pub(super) fn draw_preview(out: &mut Out, sheet: &SettingsSheet, p: Preview, rec
                 "underline" => [cx, rect[1] + 27.0, 10.0, 2.5],
                 _ => [cx, rect[1] + 9.0, 10.0, 20.0],
             };
-            out.shape(cur, c.text, [0; 4], 1.0, 0.0);
+            // The same blink the panes' cursor has: lit and dark each half second, steady when
+            // the setting is off or motion is.
+            if !blink || out.cursor_on || !out.motion {
+                out.shape(cur, c.text, [0; 4], 1.0, 0.0);
+            }
             let word = format!(
                 "{} cursor, {}",
                 match style {

@@ -5,7 +5,7 @@ description: Find configuration keys and inspect the values your runtime uses.
 
 ## Inspect your settings
 
-Run `seyal --ctl settings.list` to inspect runtime values and `seyal --ctl config print` to inspect the configuration. Add `--changed` to the latter command to focus on settings changed from defaults. The [example TOML](https://github.com/seyal-org/seyal/blob/v2026.12.16/docs/config.example.toml) lists the settings supported by the repository version.
+Settings asks only for the choices that matter and picks good defaults for the rest; every finer setting is here and in your config file. Each setting is described completely, for people and for agents: `seyal --ctl settings.list` returns, for every key, its type, description, default, allowed values (`allowed`) and an example line for the config file (`example`), so an agent never needs the source. Run `seyal --ctl settings.list` to inspect runtime values and `seyal --ctl config print` to inspect the configuration. Add `--changed` to the latter command to focus on settings changed from defaults. The [example TOML](https://github.com/seyal-org/seyal/blob/v2026.12.16/docs/config.example.toml) lists the settings supported by the repository version.
 
 ## All settings
 
@@ -17,10 +17,10 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 
 | Key | Default | Use |
 | --- | --- | --- |
-| `ui.appearance` | `"system"` | Follow the system, or always use light or dark chrome. The terminal palette is chosen separately. |
+| `ui.appearance` | `"system"` | Follow the system, or always use light or dark. Settings shows one theme per appearance and marks the one in use, so it does not ask for this. |
 | `ui.font` | `"system"` | The interface font for menus, labels and tabs: `system` (the platform interface face), or family names separated by commas, the first installed one used. |
-| `ui.light_palette` | `"light"` | The finish of the window chrome in light appearance: `light` (shown as Porcelain) or `sand`. |
-| `ui.dark_palette` | `"graphite"` | The finish of the window chrome in dark appearance: `graphite` or `aurora`. |
+| `ui.light_palette` | `"light"` | The theme for light appearance: `light` (shown as Porcelain) or `sand`. It colours the sidebar, tabs, pane cards and the terminal text, cursor, selection and colours. |
+| `ui.dark_palette` | `"graphite"` | The theme for dark appearance: `graphite` or `aurora`. It colours the whole app like the light one. |
 | `ui.accent` | `""` | Highlight colour for selection and focus. Empty uses the palette's own accent. |
 | `ui.workspace_colors` | `"#3662e3,#439288,#ca3a31,#883ae1"` | Used on tab stripes, focus outlines and the sidebar only. Status colours never use these. |
 | `ui.status_working` | `"#3662e3"` | Colour for verified agent activity. |
@@ -39,7 +39,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 
 | Key | Default | Use |
 | --- | --- | --- |
-| `term.theme` | `"auto"` | Which colours the terminal uses, independent of the window appearance. |
+| `term.theme` | `"app"` | Which colours the terminal uses: `app` (the window theme for the current appearance, so the whole app matches), `auto` (your terminal config's theme, else the system appearance), `dark`, `light`, or `shell` (the terminal engine's defaults). Settings has no separate choice; set it here to keep a different terminal palette. |
 | `term.font_style` | `"normal"` | Normal or italic terminal text. |
 | `term.font_ligatures` | `false` | Join characters such as -> into one symbol when the font supports it. |
 | `term.line_height` | `100` | Row height as a percentage of the font's own. |
@@ -131,7 +131,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `timeline.max_age_mins` | `60` | Older state changes and screens are deleted automatically. Only you can change it: a program needs your approval. (Not in release 2026.12.16) |
 | `update.last_check_status` | `""` | Date of the latest automatic update check. A record, not a preference. Seyal writes it; you cannot set it. |
 | `update.auto_check` | `false` | Once a day, ask the release address whether a newer Seyal exists. It sends nothing else. Only you can change it: a program needs your approval. |
-| `mcp.grant` | `false` | Allow the tool server to offer agents Seyal's actions. Off, agents cannot drive Seyal. Only you can change it: a program needs your approval. |
+| `mcp.grant` | `true` | Let installed agents use Seyal's tools through the tool server: on by default. Off, agents cannot drive Seyal. Only you can change it: a program needs your approval. Settings > Agents shows it as **Integrate with installed agents**. |
 | `clipboard.remote_write` | `false` | Allow clipboard writes that come from a remote host. |
 
 ### Keyboard

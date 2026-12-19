@@ -1299,8 +1299,12 @@ struct Out {
             pixel.y -= travel * (1.0 - view.popover.z);
             grow = mix(select(0.95, 0.97, drop_mode), 1.0, view.popover.z);
         }
-        // Leaving is a plain fade to .97, with no slide.
-        pixel = view.popover.xy + (pixel - view.popover.xy) * grow;
+        // Leaving is a plain fade to .97, with no slide. A settled surface is not transformed at
+        // all (multiplying by 1.0 around an origin still rounds), so its text stays on whole
+        // pixels exactly as the window's own does.
+        if grow != 1.0 {
+            pixel = view.popover.xy + (pixel - view.popover.xy) * grow;
+        }
     }
     var o: Out;
     o.position = vec4<f32>(pixel / view.size.xy * vec2<f32>(2, -2) + vec2<f32>(-1, 1), 0, 1);

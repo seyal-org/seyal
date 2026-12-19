@@ -65,11 +65,11 @@ version = 1
 # tab_hover_delay_ms = 600
 # Text size of interface text (sidebar, tabs, popovers) in points (whole number 8 to 32)
 # text_size = 12
-# Application appearance independently of the terminal palette (one of system, light, dark)
+# Application appearance: system follows the operating system, or always light or dark. Chooses which of ui.light_palette and ui.dark_palette is in force (one of system, light, dark)
 # appearance = "system"
-# Application palette in light appearance (one of light, sand)
+# The theme for light appearance: the window chrome, pane cards and the terminal colours (unless term.theme says otherwise) (one of light, sand)
 # light_palette = "light"
-# Application palette in dark appearance (one of graphite, aurora)
+# The theme for dark appearance: the window chrome, pane cards and the terminal colours (unless term.theme says otherwise) (one of graphite, aurora)
 # dark_palette = "graphite"
 # Application accent override (#RRGGBB), or empty for the palette default (an RGB hex colour or empty text)
 # accent = ""
@@ -187,8 +187,8 @@ version = 1
 # font_ligatures = false
 # Line height as a percentage of the font default (whole number 80 to 200)
 # line_height = 100
-# Terminal theme: auto follows your terminal config's theme, else the system light or dark appearance; dark and light are built in; shell applies no palette of ours (one of auto, dark, light, shell)
-# theme = "auto"
+# Terminal colours: app uses the window theme chosen for the current appearance (ui.light_palette or ui.dark_palette), so the whole app matches; auto follows your terminal config's theme, else the system light or dark appearance; dark and light are built in; shell applies no palette of ours (one of app, auto, dark, light, shell)
+# theme = "app"
 # Path to a terminal colour theme in any format accepted by theme.import (text)
 # theme_file = ""
 # fixed uses term.theme; auto follows the appearance a client reports (one of fixed, auto)
@@ -243,8 +243,8 @@ version = 1
 [mcp]
 # Tools the MCP server offers agents: a short curated set, or every action (one of curated, full)
 # profile = "curated"
-# Opt in: let the MCP adapter hold the mcp profile. Off, an adapter without a token holds nothing (true or false)
-# grant = false
+# Let installed agents use Seyal through the MCP adapter (the mcp profile: observe, type into panes, run tasks and control layout; approvals, settings, secrets and tokens stay out of reach). On by default; off, an adapter without a token holds nothing (true or false)
+# grant = true
 # Extra action names (comma separated) to expose as MCP tools in the curated profile (text)
 # tools_allow = ""
 # MCP tool names (comma separated) to hide from agents (text)

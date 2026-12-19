@@ -44,6 +44,16 @@ const COPY_TOML_W: f32 = 92.0;
 const HELP_LINES_BESIDE: usize = 4;
 const HELP_LINES_STACKED: usize = 2;
 
+/// The window themes: a tile of each is marked while its appearance is the one in force.
+pub(super) fn is_theme_key(key: &str) -> bool {
+    matches!(key, "ui.light_palette" | "ui.dark_palette")
+}
+
+/// Height of a line of tiles with their labels; a theme tile has a second caption line.
+fn tile_pitch(key: &str) -> f32 {
+    TILE_H + if is_theme_key(key) { 50.0 } else { 34.0 }
+}
+
 /// Where one row puts its pieces, relative to the row's top left corner.
 pub(super) struct RowLayout {
     pub text_w: f32,
@@ -108,7 +118,7 @@ fn control_size(
         Ctl::Tiles => {
             let per = (((width + TILE_GAP) / (TILE_W + TILE_GAP)) as usize).max(1);
             let lines = s.options.len().div_ceil(per).max(1);
-            (width, lines as f32 * (TILE_H + 34.0) - 8.0, true)
+            (width, lines as f32 * tile_pitch(&s.key) - 8.0, true)
         }
         Ctl::Select => (
             (s.options
@@ -745,7 +755,7 @@ fn draw_tiles(out: &mut Out, s: &Setting, r: UiRect, active: bool) {
     let per = (((r[2] + TILE_GAP) / (TILE_W + TILE_GAP)) as usize).max(1);
     for (i, (v, label)) in s.options.iter().enumerate() {
         let x = r[0] + (i % per) as f32 * (TILE_W + TILE_GAP);
-        let y = r[1] + (i / per) as f32 * (TILE_H + 34.0);
+        let y = r[1] + (i / per) as f32 * tile_pitch(&s.key);
         let tile = [x, y, TILE_W, TILE_H];
         let on = *v == s.value;
         // The ring grows in around the chosen tile while the change is fresh.
@@ -785,6 +795,19 @@ fn draw_tiles(out: &mut Out, s: &Setting, r: UiRect, active: bool) {
             on,
             1,
         );
+        // The theme of the appearance in force says so: the window follows the system between
+        // the light and the dark one.
+        if on && is_theme_key(&s.key) && (s.key == "ui.dark_palette") == c.dark {
+            out.text_aligned(
+                [x - 6.0, y + TILE_H + 24.0, TILE_W + 12.0, 16.0],
+                "In use now",
+                c.accent,
+                11.0,
+                true,
+                1,
+            );
+            out.notes.push(format!("{label} is the theme in use now"));
+        }
         out.hit(
             [x, y, TILE_W, TILE_H + 28.0],
             Target::Option(s.key.clone(), i),

@@ -649,7 +649,7 @@ fn handle_inner(
                     Some(_) if name == "mcp" && acc.token.is_none() && !rt.mcp_grant_enabled() => {
                         refused = Some((
                             "denied",
-                            "the mcp profile is off: nothing is granted until a person opts in (a person sets mcp.grant true with seyalctl, or issues a token with profile mcp); the adapter re-checks on its next call, no restart needed".to_string(),
+                            "the mcp profile is off: a person turned the agent integration off (mcp.grant false), so nothing is granted until they turn it on again (Settings > Agents, or seyalctl) or issue a token with profile mcp; the adapter re-checks on its next call, no restart needed".to_string(),
                         ));
                     }
                     Some(p) => {

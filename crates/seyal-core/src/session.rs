@@ -70,6 +70,10 @@ enum Msg {
     CellSize(u32, u32),
     Image(u32, mpsc::Sender<Option<crate::engine::api::Image>>),
     Theme(Option<Theme>),
+    /// The cursor shape and blink a program has not overridden with DECSCUSR.
+    Cursor(crate::engine::api::CursorStyle, bool),
+    /// The same as `Cursor` before the terminal has shown anything: not a screen change.
+    StartCursor(crate::engine::api::CursorStyle, bool),
     /// The palette a session starts with: not a change anyone needs to see (no repaint, never counts as activity).
     StartTheme(Theme),
     Focus(bool),
@@ -497,6 +501,15 @@ impl Session {
     pub fn set_theme(&self, theme: Option<Theme>) {
         self.send(Msg::Theme(theme));
     }
+    /// The cursor shape and blink the terminal uses until its program asks for another (DECSCUSR);
+    /// a program that resets to the default gets this one.
+    pub fn set_default_cursor(&self, style: crate::engine::api::CursorStyle, blink: bool) {
+        self.send(Msg::Cursor(style, blink));
+    }
+    /// `set_default_cursor` for a session just created (it counts as no change of its screen).
+    pub fn set_start_cursor(&self, style: crate::engine::api::CursorStyle, blink: bool) {
+        self.send(Msg::StartCursor(style, blink));
+    }
     pub fn focus(&self, focused: bool) {
         self.send(Msg::Focus(focused));
     }
@@ -898,6 +911,13 @@ fn run(
                 }
                 Msg::StartTheme(t) => {
                     let _ = engine.set_theme(Some(&t));
+                }
+                Msg::Cursor(style, blink) => {
+                    let _ = engine.set_default_cursor(style, blink);
+                    dirty = true;
+                }
+                Msg::StartCursor(style, blink) => {
+                    let _ = engine.set_default_cursor(style, blink);
                 }
                 Msg::Focus(f) => {
                     let b = engine.focus_report(f);

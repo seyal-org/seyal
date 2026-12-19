@@ -46,9 +46,9 @@ pub const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "session.theme",
-        description: "Set a terminal's default colours (what programs see when they ask); a missing or null theme restores the engine default",
+        description: "Set a terminal's default colours (what programs see when they ask); a missing or null theme restores the engine default. Also sets its default cursor shape and blink (the term.cursor_style and term.cursor_blink settings), which a program may override with DECSCUSR",
         scope: "input",
-        params: "{session, theme?:{foreground,background,cursor,accent,ansi:[16 x [r,g,b]],palette?}}",
+        params: "{session, theme?:{foreground,background,cursor,accent,ansi:[16 x [r,g,b]],palette?}, cursor_style?:block|bar|underline, cursor_blink?:bool}",
     },
 ];
 
@@ -263,9 +263,19 @@ impl Runtime {
                 struct A {
                     session: String,
                     theme: Option<crate::engine::api::Theme>,
+                    /// block, bar or underline: the shape until the program asks for another.
+                    cursor_style: Option<String>,
+                    cursor_blink: Option<bool>,
                 }
                 let a: A = params(p)?;
-                self.get(&a.session)?.set_theme(a.theme);
+                let session = self.get(&a.session)?;
+                session.set_theme(a.theme);
+                if let Some(style) = a.cursor_style {
+                    session.set_default_cursor(
+                        cursor_style_named(&style)?,
+                        a.cursor_blink.unwrap_or(true),
+                    );
+                }
                 Ok(json!({"session": a.session}))
             }
             other => Err(err("unknown_method", format!("no action {other}"))),
@@ -331,5 +341,21 @@ impl Runtime {
             }
             sync.bell.wait_after(seen, deadline - now);
         }
+    }
+}
+
+/// The shape a `term.cursor_style` value names.
+pub(crate) fn cursor_style_named(
+    name: &str,
+) -> Result<crate::engine::api::CursorStyle, crate::proto::ErrorBody> {
+    use crate::engine::api::CursorStyle;
+    match name {
+        "block" => Ok(CursorStyle::Block),
+        "bar" => Ok(CursorStyle::Bar),
+        "underline" => Ok(CursorStyle::Underline),
+        _ => Err(err(
+            "invalid_params",
+            "cursor_style is block, bar or underline",
+        )),
     }
 }
