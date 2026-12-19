@@ -88,48 +88,11 @@ fn setup() -> Option<Live> {
             dir.join("other").to_str()?,
         ],
     )?;
-    // Sweep containers left by earlier runs (they also expire on their own after 15 minutes).
-    if let Some(old) = sh(
-        "docker",
-        &[
-            "ps",
-            "-q",
-            "--filter",
-            "name=seyal-live-",
-            "--filter",
-            "status=running",
-        ],
-    ) {
-        let _ = old;
-        for line in sh(
-            "docker",
-            &[
-                "ps",
-                "--format",
-                "{{.Names}} {{.RunningFor}}",
-                "--filter",
-                "name=seyal-live-",
-            ],
-        )
-        .unwrap_or_default()
-        .lines()
-        {
-            if let Some(n) = line.split_whitespace().next() {
-                let pid: Option<u32> = n.rsplit('-').next().and_then(|p| p.parse().ok());
-                let alive = pid.is_some_and(|p| {
-                    Command::new("kill")
-                        .args(["-0", &p.to_string()])
-                        .stderr(Stdio::null())
-                        .status()
-                        .is_ok_and(|s| s.success())
-                });
-                if !alive {
-                    let _ = sh("docker", &["rm", "-f", n]);
-                }
-            }
-        }
-    }
-    let cname = format!("seyal-live-{}", std::process::id());
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_nanos();
+    let cname = format!("seyal-live-{}-{nonce}", std::process::id());
     sh(
         "docker",
         &[
@@ -149,13 +112,15 @@ fn setup() -> Option<Live> {
             "MaxStartups=100:30:200",
         ],
     )?;
-    let mapped = sh("docker", &["port", &cname, "22/tcp"])?;
-    let port: u16 = mapped.lines().next()?.rsplit(':').next()?.parse().ok()?;
-    let live = Live {
+    // Own only the container created by this invocation, including setup failures below.
+    let mut live = Live {
         dir: dir.clone(),
-        port,
+        port: 0,
         cname: cname.clone(),
     };
+    let mapped = sh("docker", &["port", &cname, "22/tcp"])?;
+    let port: u16 = mapped.lines().next()?.rsplit(':').next()?.parse().ok()?;
+    live.port = port;
     sh(
         "docker",
         &[
@@ -209,6 +174,7 @@ fn setup() -> Option<Live> {
     .ok()?;
     // an endpoint whose key nobody has ever approved: the known_hosts file is empty
     std::fs::write(dir.join("known_hosts_empty"), "").ok()?;
+    std::fs::write(dir.join("known_hosts_resolution"), "").ok()?;
     let conf = |name: &str, kh: &str| {
         format!(
             "Host {name}\n  HostName 127.0.0.1\n  Port {port}\n  User tester\n  IdentityFile {}\n  IdentitiesOnly yes\n  UserKnownHostsFile {}\n  StrictHostKeyChecking yes\n  LogLevel ERROR\n",
@@ -221,6 +187,7 @@ fn setup() -> Option<Live> {
         conf("livebox", "known_hosts")
             + &conf("forgedbox", "known_hosts_forged")
             + &conf("unknownbox", "known_hosts_empty")
+            + &conf("resolutionbox", "known_hosts_resolution")
             // ssh's own default policy (ask), which BatchMode turns into a refusal.
             + &conf("askbox", "known_hosts_empty").replace("  StrictHostKeyChecking yes\n", "")
             + &format!(
@@ -481,6 +448,18 @@ fn live_unknown_host_key_is_refused_and_nothing_is_added_to_known_hosts() {
         std::fs::read_to_string(l.dir.join("known_hosts_empty")).unwrap(),
         ""
     );
+}
+
+#[test]
+fn live_unknown_host_key_succeeds_after_explicit_known_hosts_resolution() {
+    let l = need_live!();
+    let (r, _d) = rt("trustresolve");
+    let h = add(&r, "resolve", "resolutionbox", json!({}));
+    let e = r.call("host.connect", json!({"host_id": h})).unwrap_err();
+    assert_eq!(e.code, "host_key", "{e:?}");
+    let approved = std::fs::read_to_string(l.dir.join("known_hosts")).unwrap();
+    std::fs::write(l.dir.join("known_hosts_resolution"), approved).unwrap();
+    ok(&r, "host.connect", json!({"host_id": h, "force": true}));
 }
 
 #[test]
