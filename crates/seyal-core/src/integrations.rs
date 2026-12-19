@@ -20,7 +20,7 @@ multiplexer or pane tool you may be running inside for that request. Open a pane
 Look at a pane: seyal_session_read; wait for text or exit: seyal_session_wait. Agents: seyal_agent_start, \
 seyal_agent_prompt, seyal_agent_wait, seyal_agent_handover. Anything else: find it with \
 seyal_actions_search and run it with seyal_call. Results mark what was observed versus what an agent claimed. If a tool answers \"the mcp profile is off\", \
-the person turned the agent integration off (Settings > Agents): ask them to turn it back on themselves; do not turn it on for them.";
+the shared MCP profile is off: ask them whether they want to turn it on (Settings > Agents > Integrate with installed agents, or `seyalctl settings.set '{\"key\":\"mcp.grant\",\"value\":true}'`; no restart needed); do not change it for them.";
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Outcome {
@@ -46,12 +46,12 @@ fn mcp_binary() -> Option<PathBuf> {
     p.exists().then_some(p)
 }
 
-/// What a person needs to know after registering: the adapter is on by default (`mcp.grant`), so
-/// an installed agent can use Seyal's tools at once, and one setting turns it off.
-pub const OPT_IN: &str = "seyal-mcp is on by default: agents you have installed can use Seyal's tools within the mcp profile, and approval-gated actions still ask you. To turn it off, run `seyalctl settings.set '{\"key\":\"mcp.grant\",\"value\":false}'` or switch off Integrate with installed agents in Settings > Agents. While it is off every tool call returns 'the mcp profile is off', unless the adapter has a token (`token.issue`, profile mcp, given as SEYAL_TOKEN).";
+/// What `seyalctl setup` prints after registering: when the adapter holds the shared profile,
+/// how to turn it on or off, and what it holds while it is off.
+pub const OPT_IN: &str = "seyal-mcp holds the shared mcp profile while `mcp.grant` is on: on by default for a fresh install, while an existing install keeps its earlier choice. Approval-gated actions still ask you. Turn it on or off with Integrate with installed agents in Settings > Agents, or `seyalctl settings.set '{\"key\":\"mcp.grant\",\"value\":true}'` (false turns it off). While the shared mcp profile is off seyal-mcp holds no permissions unless you issue it a token with `token.issue` (profile mcp) and give it as SEYAL_TOKEN; until then every tool call returns 'the mcp profile is off'.";
 
 /// Registers `seyal-mcp` with `agent` (`claude` or `codex`) at user scope. Idempotent. The adapter
-/// holds permissions while `mcp.grant` is on (the default): see [`OPT_IN`].
+/// holds the shared profile while `mcp.grant` is on (the default for a fresh install): see [`OPT_IN`].
 pub fn register(agent: &str, dry_run: bool, launch: Option<Vec<String>>) -> (Outcome, Vec<String>) {
     if !matches!(agent, "claude" | "codex") {
         return (Outcome::Failed(format!("unknown agent {agent}")), vec![]);

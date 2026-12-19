@@ -1,7 +1,11 @@
 //! Validated settings. Every setting is declared once (key, type, default, description) so the CLI,
 //! MCP and terminal settings UI all discover and validate the same way. Persisted as JSON.
 
-use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -674,7 +678,7 @@ pub const DEFS: &[Def] = &[
         key: "mcp.grant",
         kind: Kind::Bool,
         default: || json!(true),
-        description: "Let installed agents use Seyal through the MCP adapter (the mcp profile: observe, type into panes, run tasks and control layout; approvals, settings, secrets and tokens stay out of reach). On by default; off, an adapter without a token holds nothing",
+        description: "Let installed agents use Seyal through the MCP adapter (the mcp profile: observe, type into panes, run tasks and control layout; approvals, settings, secrets and tokens stay out of reach). On by default for a fresh install; an existing install keeps its earlier choice. Off, an adapter without a token holds nothing",
     },
     Def {
         key: "mcp.tools_allow",
@@ -976,8 +980,22 @@ pub struct Settings {
 /// On-disk schema of settings.json (0 was the bare map).
 pub const STORE_SCHEMA: u32 = 1;
 
+fn path_exists_or_unreadable(path: &Path) -> bool {
+    match std::fs::metadata(path) {
+        Ok(_) => true,
+        Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+    }
+}
+
 impl Settings {
+    /// Load a settings store, treating any durable store file as an existing installation.
     pub fn load(file: Option<PathBuf>) -> Settings {
+        let existing = file.as_ref().is_some_and(|f| path_exists_or_unreadable(f));
+        Self::load_for_install(file, existing)
+    }
+
+    /// Loads settings using evidence captured before startup may create state files.
+    pub(crate) fn load_for_install(file: Option<PathBuf>, existing_install: bool) -> Settings {
         let mut s = Settings {
             values: BTreeMap::new(),
             file,
@@ -997,7 +1015,11 @@ impl Settings {
             loaded = payload.unwrap_or_default();
         }
         let record = loaded.remove(crate::consent::STORE_KEY);
-        let had_store = s.file.is_some() && !loaded.is_empty() || record.is_some();
+        let had_store = existing_install
+            || s.file
+                .as_ref()
+                .is_some_and(|f| path_exists_or_unreadable(f))
+            || record.is_some();
         // Unknown or invalid stored values are dropped, never trusted.
         for (k, v) in loaded {
             if DEFS
@@ -1013,13 +1035,14 @@ impl Settings {
         // store from before the record existed (it holds values, no record) adopts the
         // consent values it already stores, once.
         s.consent = match record {
-            Some(c) => crate::consent::Consent::from_store(&c),
+            Some(c) => crate::consent::Consent::from_store(&c, had_store),
             None => crate::consent::Consent::adopting(&s.values, had_store),
         };
-        // A consent setting the person never set keeps the value they approved when its
-        // default has changed since (an upgrade does not turn the MCP integration on).
-        for (k, v) in s.consent.pinned(&s.values) {
-            s.values.insert(k, v);
+        // Consent is the effective value when an older store had no explicit setting. Pin it
+        // in the shared value map so `get` and runtime authorization cannot fall through to a
+        // newer default after restart.
+        if let Some(v) = s.consent.approved.get("mcp.grant") {
+            s.values.insert("mcp.grant".into(), v.clone());
         }
         s
     }
@@ -1033,15 +1056,35 @@ impl Settings {
         {
             return Some((v.clone(), "client"));
         }
-        Some(match self.values.get(key) {
-            Some(v) => (v.clone(), "shared"),
-            None => ((d.default)(), "default"),
-        })
+        Some(
+            match self.values.get(key).or_else(|| {
+                if key == "mcp.grant" {
+                    self.consent.approved.get(key)
+                } else {
+                    None
+                }
+            }) {
+                Some(v) => (v.clone(), "shared"),
+                None => ((d.default)(), "default"),
+            },
+        )
     }
 
     pub fn get(&self, key: &str) -> Option<Value> {
         let d = DEFS.iter().find(|d| d.key == key)?;
-        Some(self.values.get(key).cloned().unwrap_or_else(d.default))
+        Some(
+            self.values
+                .get(key)
+                .cloned()
+                .or_else(|| {
+                    if key == "mcp.grant" {
+                        self.consent.approved.get(key).cloned()
+                    } else {
+                        None
+                    }
+                })
+                .unwrap_or_else(d.default),
+        )
     }
 
     /// Records a change for the writer and returns its number (`Runtime::flush_settings` writes

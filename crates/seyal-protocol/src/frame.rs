@@ -133,6 +133,15 @@ impl From<FrameError> for io::Error {
 }
 
 impl FrameError {
+    /// What a receiver answers when it cannot read a frame (id 0, then it closes): this error's
+    /// code (`invalid_params` when the link itself failed) and `bad frame: ...`.
+    pub fn refusal(&self) -> ErrorBody {
+        let code = self
+            .code()
+            .map_or_else(|| "invalid_params".to_string(), |c| c.as_str().to_string());
+        ErrorBody::new(code, format!("bad frame: {self}"))
+    }
+
     /// True when `e` (from [`write_frame`]) is a refusal to send an oversized frame; nothing was
     /// written, so the stream is still usable.
     pub fn is_too_large(e: &io::Error) -> bool {
@@ -253,6 +262,65 @@ pub fn read_frame_gated(
     serde_json::from_slice(&body)
         .map(Some)
         .map_err(|e| FrameError::Malformed(e.to_string()))
+}
+
+/// The receiver's checks on a request's bytes, applied before the bytes exist: the size of the
+/// frame body under [`CONTROL_FRAME_BYTES`](crate::limits::CONTROL_FRAME_BYTES) (only a capped
+/// prefix is ever serialized, so the `len` of a refusal is where it crossed the limit, not the
+/// whole size) and nesting within [`MAX_JSON_DEPTH`] (the byte scan the reader runs). The request
+/// is measured with the id at `u32::MAX`, the widest a connection's ids take in practice: a
+/// request this accepts fits the wire whatever id carries it. A peer that numbers from 1 may send
+/// up to 9 bytes more and still be read.
+pub fn check_request(method: &str, params: &Value) -> Result<(), FrameError> {
+    #[derive(Serialize)]
+    struct Borrowed<'a> {
+        id: u64,
+        method: &'a str,
+        params: &'a Value,
+    }
+    let req = Borrowed {
+        id: u64::from(u32::MAX),
+        method,
+        params,
+    };
+    let wire = encode_frame(&req, crate::limits::CONTROL_FRAME_BYTES).map_err(|e| {
+        match e.into_inner().map(|i| i.downcast::<FrameError>()) {
+            Some(Ok(f)) => *f,
+            Some(Err(other)) => FrameError::Malformed(other.to_string()),
+            None => FrameError::Malformed("request could not be serialized".into()),
+        }
+    })?;
+    if crate::limits::json_too_deep(&wire[4..], MAX_JSON_DEPTH) {
+        return Err(FrameError::Malformed(format!(
+            "nesting deeper than {MAX_JSON_DEPTH}"
+        )));
+    }
+    Ok(())
+}
+
+/// Why a request is not sent (see [`screen_request`]).
+#[derive(Debug)]
+pub enum Unsent {
+    /// Over the control frame: the sender refuses it as a frame error ([`FrameError::TooLarge`]).
+    TooLarge(FrameError),
+    /// Answered as the service would answer it, with this error.
+    Refused(ErrorBody),
+}
+
+/// Every check a request passes before it is sent, in the order the service applies them: the
+/// frame reader first (a body over the control frame, then nesting too deep, before the method is
+/// known), then the one-user-input-message limit of the call itself. A request refused here is
+/// refused the same way by the daemon. The socket client and the in-process adapter both call this.
+pub fn screen_request(method: &str, params: &Value) -> Result<(), Unsent> {
+    match check_request(method, params) {
+        Ok(()) => {}
+        Err(e @ FrameError::TooLarge { .. }) => return Err(Unsent::TooLarge(e)),
+        Err(e) => return Err(Unsent::Refused(e.refusal())),
+    }
+    match crate::limits::input_too_large(method, params) {
+        Some(n) => Err(Unsent::Refused(crate::limits::input_refusal(method, n))),
+        None => Ok(()),
+    }
 }
 
 /// [`read_frame_typed`] with `io::Error` for callers that only need the transport view.

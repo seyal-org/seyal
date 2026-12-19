@@ -79,11 +79,12 @@ against policy:
     seyalctl session.wait '{"session":"s1","contains":"hi"}'
 
 MCP: point an MCP client at `seyal-mcp` (stdio); `seyalctl setup [claude|codex] [--dry-run]`
-registers it with installed clients (`seyal-term` also does at start). The integration is on by
-default (`mcp.grant`; Settings > Agents, "Integrate with installed agents"); turn it off with
-`seyalctl settings.set '{"key":"mcp.grant","value":false}'`, and each tool call then answers
-"the mcp profile is off" unless the adapter has a token (`SEYAL_TOKEN`). Narrow it further with
-`SEYAL_SCOPES=read,input`. See [`docs/mcp-permissions.md`](docs/mcp-permissions.md).
+registers it with installed clients (`seyal-term` also does at start). Registration grants
+nothing: fresh installs enable the scoped shared MCP profile; existing installations keep their
+previous choice. It is shown in Settings > Agents as "Integrate with installed agents"; turn it
+off there or with `seyalctl settings.set '{"key":"mcp.grant","value":false}'`, or provide an
+explicit scoped token (`SEYAL_TOKEN`). Narrow it further with `SEYAL_SCOPES=read,input`.
+See [`docs/mcp-permissions.md`](docs/mcp-permissions.md). (Not in release 2026.12.16)
 
 ## Data, security, limits
 

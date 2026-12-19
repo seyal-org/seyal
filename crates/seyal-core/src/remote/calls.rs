@@ -278,12 +278,50 @@ impl Runtime {
                     copy::upload_file(&t, f, need(&p, "remote_path")?, &o)
                 } else {
                     let local = self.authorize_write(Path::new(local))?;
-                    let part = self
-                        .open_write(&copy::part_path(&local), crate::roots::Create::AppendRead)?;
-                    copy::download_with(&t, need(&p, "remote_path")?, &local, part, &o, &|a, b| {
-                        self.rename_within(a, b)
+                    let parent_path = local
+                        .parent()
+                        .ok_or_else(|| err("invalid_params", "local_path must name a file"))?;
+                    let parent = self.hold_write_parent(parent_path)?;
+                    let target = local
+                        .file_name()
+                        .ok_or_else(|| err("invalid_params", "local_path must name a file"))?
+                        .to_string_lossy()
+                        .into_owned();
+                    let part_path = copy::part_path(&local);
+                    let part_os = part_path
+                        .file_name()
+                        .ok_or_else(|| err("invalid_params", "local_path must name a file"))?;
+                    let part = self.open_write_held(
+                        &parent,
+                        parent_path,
+                        part_os,
+                        crate::roots::Create::AppendRead,
+                    )?;
+                    use std::os::unix::fs::MetadataExt;
+                    let meta = part.metadata().map_err(|e| err("io", e.to_string()))?;
+                    let identity = (meta.dev(), meta.ino());
+                    let part_name = part_os.to_string_lossy().into_owned();
+                    let parent_for_exists = &parent;
+                    let exists = || {
+                        rustix::fs::statat(
+                            parent_for_exists,
+                            target.as_str(),
+                            rustix::fs::AtFlags::SYMLINK_NOFOLLOW,
+                        )
+                        .is_ok()
+                    };
+                    let discard = || self.unlink_held(&parent, &part_name, identity);
+                    let finish = |_: &std::path::Path, _: &std::path::Path| {
+                        self.publish_held(&parent, &part_name, &target, identity, o.overwrite)
                             .map_err(|e| std::io::Error::other(e.message))
-                    })
+                    };
+                    let ops = copy::DownloadOps {
+                        exists: &exists,
+                        discard: &discard,
+                        finish: &finish,
+                    };
+                    copy::download_with_ops(&t, need(&p, "remote_path")?, &local, part, &o, &ops)
+                        .map_err(|e| e.to_string())
                 };
                 r.map_err(|e| {
                     let f = ssh::classify(&e);

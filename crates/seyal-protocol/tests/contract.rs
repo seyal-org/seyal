@@ -5,7 +5,8 @@ use std::io::Cursor as Bytes;
 
 use serde_json::{Value, json};
 use seyal_protocol::{
-    ErrorCode, Frame, FrameError, Hello, MAX_FRAME_BYTES, Offer, read_frame, read_frame_typed,
+    ErrorCode, Frame, FrameError, Hello, MAX_FRAME_BYTES, Offer, Request, Unsent, check_request,
+    limits::CONTROL_FRAME_BYTES, read_frame, read_frame_max, read_frame_typed, screen_request,
     version::negotiate, write_frame,
 };
 
@@ -162,4 +163,98 @@ fn negotiation_fixtures_hold_for_the_contract_rules() {
             (want, got) => panic!("{name}: wanted {want:?}, got {got:?}"),
         }
     }
+}
+
+/// The params of a `bad_requests.json` case, built as the fixture describes.
+fn bad_request_params(c: &Value) -> Value {
+    let mut p = c.get("params").cloned().unwrap_or_else(|| json!({}));
+    if let Some(n) = c["params_nest"].as_u64() {
+        let mut v = Value::Null;
+        for _ in 0..n {
+            v = Value::Array(vec![v]);
+        }
+        p["x"] = v;
+    }
+    if let Some(n) = c["params_text_bytes"].as_u64() {
+        p[c["text_key"].as_str().unwrap()] = Value::String("x".repeat(n as usize));
+    }
+    p
+}
+
+/// `check_request` (what an in-process adapter applies) refuses exactly what the request reader
+/// (what the socket service applies) refuses, with the same code, for every request fixture.
+#[test]
+fn check_request_agrees_with_the_request_reader_on_every_fixture() {
+    for c in cases("bad_requests.json") {
+        let name = c["name"].as_str().unwrap();
+        let (method, params) = (c["method"].as_str().unwrap(), bad_request_params(&c));
+        let checked = check_request(method, &params);
+        let body = serde_json::to_vec(&Request {
+            id: 1,
+            method: method.into(),
+            params,
+        })
+        .unwrap();
+        let read = read_frame_max(&mut Bytes::new(encode(&body, None)), CONTROL_FRAME_BYTES);
+        let (a, b) = (
+            checked.as_ref().err().and_then(FrameError::code),
+            read.as_ref().err().and_then(FrameError::code),
+        );
+        assert_eq!(a, b, "{name}: {checked:?} / {read:?}");
+        // What the sender does: refuse, answer as the service would, or send it for the service
+        // to decide.
+        let (method, params) = (method, bad_request_params(&c));
+        match (screen_request(method, &params), c.get("refused")) {
+            (Err(Unsent::TooLarge(FrameError::TooLarge { max, .. })), Some(_)) => {
+                assert_eq!(max, CONTROL_FRAME_BYTES, "{name}")
+            }
+            (Err(Unsent::Refused(e)), None) => {
+                assert_eq!(e.code, c["error"].as_str().unwrap(), "{name}");
+                let part = c["message_contains"].as_str().unwrap_or("");
+                assert!(
+                    part.contains("nesting") || part.contains("bulk.transfer"),
+                    "{name}: only frame and input limits are refused before sending: {e}"
+                );
+                assert!(e.message.contains(part), "{name}: {e}");
+            }
+            (Ok(()), None) => {
+                let part = c["message_contains"].as_str().unwrap_or("");
+                assert!(
+                    !part.contains("nesting") && !part.contains("bulk.transfer"),
+                    "{name}"
+                );
+            }
+            (got, _) => panic!("{name}: {got:?}"),
+        }
+    }
+}
+
+#[test]
+fn check_request_holds_the_control_frame_and_depth_limits_exactly() {
+    // Body of a request is the params plus a fixed envelope; find the largest string that fits.
+    let fits = |n: usize| check_request("m", &json!({"s": "x".repeat(n)})).is_ok();
+    let edge = (0..CONTROL_FRAME_BYTES).rev().find(|&n| fits(n)).unwrap();
+    assert!(
+        CONTROL_FRAME_BYTES - edge < 64,
+        "only the envelope is outside the limit"
+    );
+    match check_request("m", &json!({"s": "x".repeat(edge + 1)})) {
+        Err(FrameError::TooLarge { len, max }) => assert!(len > max && max == CONTROL_FRAME_BYTES),
+        other => panic!("{other:?}"),
+    }
+    // Depth: envelope and params object are two levels; 62 arrays reach 64 exactly.
+    let nest = |n: usize| {
+        let mut v = Value::Null;
+        for _ in 0..n {
+            v = Value::Array(vec![v]);
+        }
+        json!({ "x": v })
+    };
+    assert!(check_request("m", &nest(62)).is_ok());
+    assert!(matches!(
+        check_request("m", &nest(63)),
+        Err(FrameError::Malformed(_))
+    ));
+    // Brackets inside text are not nesting.
+    assert!(check_request("m", &json!({"s": "[".repeat(1000)})).is_ok());
 }

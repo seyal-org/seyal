@@ -1190,7 +1190,7 @@ fn every_adapter_applies_the_same_scope_and_target_checks() {
         .unwrap()
         .to_string();
     let sock = serve(rt.clone());
-    // 0. With the integration turned off an adapter holds nothing (F09: mcp.grant).
+    // Exercise the explicit opt-out path before checking the same adapter after re-enable.
     rt.call("settings.set", json!({"key": "mcp.grant", "value": false}))
         .unwrap();
     let r = mcp(&sock, &[], &[("session_list", json!({}))]);

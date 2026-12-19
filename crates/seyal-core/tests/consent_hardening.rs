@@ -30,7 +30,132 @@ fn dir(name: &str) -> PathBuf {
 }
 
 fn runtime(d: &Path) -> Arc<Runtime> {
-    Runtime::with_state(Some(d.join("layout.json")))
+    let r = Runtime::with_state(Some(d.join("layout.json")));
+    // Most tests exercise file consent starting from the historical off preference.
+    ok(
+        &r,
+        "settings.set",
+        json!({"key":"mcp.grant", "value":false}),
+    );
+    r
+}
+
+#[test]
+fn fresh_install_gets_shared_mcp_profile_but_existing_empty_store_keeps_legacy_opt_out() {
+    let fresh = dir("mcp-fresh-default");
+    let r = Runtime::with_state(Some(fresh.join("layout.json")));
+    assert_eq!(value(&r, "mcp.grant"), true);
+    drop(r);
+
+    let existing = dir("mcp-existing-empty");
+    std::fs::write(existing.join("layout.json"), "{}").unwrap();
+    let r = Runtime::with_state(Some(existing.join("layout.json")));
+    assert_eq!(value(&r, "mcp.grant"), false);
+    drop(r);
+    let r = Runtime::with_state(Some(existing.join("layout.json")));
+    assert_eq!(value(&r, "mcp.grant"), false);
+}
+
+#[test]
+fn settings_deletion_keeps_approved_mcp_value_before_and_after_restart() {
+    let d = dir("mcp-delete-settings");
+    let r = Runtime::with_state(Some(d.join("layout.json")));
+    ok(
+        &r,
+        "settings.set",
+        json!({"key":"mcp.grant", "value":false}),
+    );
+    ok(
+        &r,
+        "privacy.delete",
+        json!({"what":["settings"], "confirm":"delete"}),
+    );
+    assert_eq!(value(&r, "mcp.grant"), false);
+    drop(r);
+    let r = Runtime::with_state(Some(d.join("layout.json")));
+    assert_eq!(value(&r, "mcp.grant"), false);
+    ok(&r, "settings.reset", json!({"key":"mcp.grant"}));
+    assert_eq!(
+        value(&r, "mcp.grant"),
+        true,
+        "a person's explicit reset uses the current default"
+    );
+}
+
+#[test]
+fn explicit_mcp_choice_survives_restart_in_both_directions() {
+    for choice in [true, false] {
+        let d = dir(if choice {
+            "mcp-restart-on"
+        } else {
+            "mcp-restart-off"
+        });
+        let path = d.join("layout.json");
+        let r = Runtime::with_state(Some(path.clone()));
+        assert_eq!(value(&r, "mcp.grant"), true);
+        ok(
+            &r,
+            "settings.set",
+            json!({"key":"mcp.grant", "value":choice}),
+        );
+        drop(r);
+        let r = Runtime::with_state(Some(path));
+        assert_eq!(value(&r, "mcp.grant"), choice);
+    }
+}
+
+#[test]
+fn incomplete_or_invalid_legacy_consent_record_fails_closed_to_off() {
+    for replacement in [None, Some(json!("bad"))] {
+        let d = dir("mcp-partial-record");
+        let path = d.join("layout.json");
+        let r = Runtime::with_state(Some(path.clone()));
+        ok(
+            &r,
+            "settings.set",
+            json!({"key":"mcp.grant", "value":false}),
+        );
+        drop(r);
+        let sf = d.join("settings.json");
+        let mut envelope: Value = serde_json::from_slice(&std::fs::read(&sf).unwrap()).unwrap();
+        envelope["data"]
+            .as_object_mut()
+            .unwrap()
+            .remove("mcp.grant");
+        let approved = envelope["data"]["_consent"]["approved"]
+            .as_object_mut()
+            .unwrap();
+        match replacement {
+            Some(v) => {
+                approved.insert("mcp.grant".into(), v);
+            }
+            None => {
+                approved.remove("mcp.grant");
+            }
+        }
+        std::fs::write(&sf, envelope.to_string()).unwrap();
+        let r = Runtime::with_state(Some(path));
+        assert_eq!(value(&r, "mcp.grant"), false);
+    }
+}
+
+#[test]
+fn approved_consent_record_wins_over_a_conflicting_stored_mcp_value() {
+    let d = dir("mcp-consent-authority");
+    let path = d.join("layout.json");
+    let r = Runtime::with_state(Some(path.clone()));
+    ok(
+        &r,
+        "settings.set",
+        json!({"key":"mcp.grant", "value":false}),
+    );
+    drop(r);
+    let sf = d.join("settings.json");
+    let mut envelope: Value = serde_json::from_slice(&std::fs::read(&sf).unwrap()).unwrap();
+    envelope["data"]["mcp.grant"] = json!(true);
+    std::fs::write(&sf, envelope.to_string()).unwrap();
+    let r = Runtime::with_state(Some(path));
+    assert_eq!(value(&r, "mcp.grant"), false);
 }
 
 fn until<T>(what: &str, mut f: impl FnMut() -> Option<T>) -> T {
@@ -158,7 +283,7 @@ fn a_no_keeps_the_value_and_the_same_file_does_not_ask_again() {
 #[test]
 fn every_consent_key_is_held() {
     let (r, _d, f) = adopted("every");
-    let text = "version = 1\n[mcp]\ngrant = false\n[update]\nauto_check = true\nrelease_source = \"https://example.invalid/r\"\n[timeline]\nstates = false\nsnapshots = true\nscope = \"all\"\nsnapshot_interval_secs = 7\npane_bytes = 70000\ntotal_bytes = 300000\nmax_age_mins = 5\n";
+    let text = "version = 1\n[mcp]\ngrant = true\n[update]\nauto_check = true\nrelease_source = \"https://example.invalid/r\"\n[timeline]\nstates = false\nsnapshots = true\nscope = \"all\"\nsnapshot_interval_secs = 7\npane_bytes = 70000\ntotal_bytes = 300000\nmax_age_mins = 5\n";
     let keys = [
         "mcp.grant",
         "update.auto_check",
@@ -722,7 +847,7 @@ fn an_issued_token_keeps_its_scopes_in_a_pane_and_a_bad_token_gets_the_cap() {
 
 // ---- review round: the approved record, the exit race, key bindings, cancels, prompt fatigue ----
 
-const BOTH_ON: &str = "version = 1\n[mcp]\ngrant = false\n[timeline]\nsnapshots = true\n";
+const BOTH_ON: &str = "version = 1\n[mcp]\ngrant = true\n[timeline]\nsnapshots = true\n";
 
 /// Runs `script` as a real pane's shell and waits for `done` to appear.
 fn in_pane(r: &Arc<Runtime>, script: String, done: &Path) {
@@ -741,21 +866,21 @@ fn with_no_config_file_at_start_a_file_a_pane_writes_later_is_held_not_adopted()
     in_pane(
         &r,
         format!(
-            "printf 'version = 1\\n[mcp]\\ngrant = false\\n[timeline]\\nsnapshots = true\\n' >{f}; touch {done}; sleep 30",
+            "printf 'version = 1\\n[mcp]\\ngrant = true\\n[timeline]\\nsnapshots = true\\n' >{f}; touch {done}; sleep 30",
             f = f.display(),
             done = done.display()
         ),
         &done,
     );
     ok(&r, "config.reload_if_changed", json!({"path": f}));
-    assert_eq!(value(&r, "mcp.grant"), true, "adopted silently");
+    assert_eq!(value(&r, "mcp.grant"), false, "adopted silently");
     assert_eq!(value(&r, "timeline.snapshots"), false, "adopted silently");
     assert_eq!(pending(&r).len(), 2);
     // Nor is it adopted by a restart.
     drop(r);
     let r = runtime(&d);
     ok(&r, "config.reload", json!({"path": f}));
-    assert_eq!(value(&r, "mcp.grant"), true);
+    assert_eq!(value(&r, "mcp.grant"), false);
     assert_eq!(value(&r, "timeline.snapshots"), false);
 }
 
@@ -770,7 +895,7 @@ fn a_file_added_while_stopped_or_a_deleted_store_is_held_not_adopted() {
     std::fs::write(&f, BOTH_ON).unwrap();
     let r = runtime(&d);
     ok(&r, "config.reload", json!({"path": f}));
-    assert_eq!(value(&r, "mcp.grant"), true);
+    assert_eq!(value(&r, "mcp.grant"), false);
     assert_eq!(value(&r, "timeline.snapshots"), false);
     assert_eq!(pending(&r).len(), 2);
     // A person approves one; the store is then deleted while the service runs, and it restarts.
@@ -809,14 +934,8 @@ fn an_upgrade_adopts_the_consent_values_stored_before_the_record_existed_and_hol
     let mut env: Value = serde_json::from_str(&std::fs::read_to_string(&sf).unwrap()).unwrap();
     env["data"].as_object_mut().unwrap().remove("_consent");
     std::fs::write(&sf, env.to_string()).unwrap();
-    // The file asks for what was stored and, besides, for a grant that was never stored. An
-    // older store that never set the grant lived with it off (its default then), so the
-    // integration stays off and the file's "on" is held.
-    std::fs::write(
-        &f,
-        "version = 1\n[mcp]\ngrant = true\n[timeline]\nsnapshots = true\n",
-    )
-    .unwrap();
+    // The file asks for what was stored and, besides, for a grant that was never stored.
+    std::fs::write(&f, BOTH_ON).unwrap();
     let r = runtime(&d);
     ok(&r, "config.reload", json!({"path": f}));
     assert_eq!(value(&r, "timeline.snapshots"), true, "stored value kept");
@@ -858,15 +977,20 @@ fn an_upgrade_never_turns_the_agent_integration_on_for_a_record_that_had_it_off(
     data.remove("mcp.grant");
     data["_consent"]["approved"]["mcp.grant"] = json!(false);
     std::fs::write(&sf, env.to_string()).unwrap();
-    let r = runtime(&d);
+    let r = Runtime::with_state(Some(d.join("layout.json")));
     assert_eq!(value(&r, "mcp.grant"), false, "the approved value stands");
     // A config file that says off matches it: nothing is held, and it stays off.
     std::fs::write(&f, "version = 1\n[mcp]\ngrant = false\n").unwrap();
     ok(&r, "config.reload", json!({"path": f}));
     assert_eq!(value(&r, "mcp.grant"), false);
     assert!(pending(&r).is_empty(), "{:?}", pending(&r));
+    // A config file that says on is held for a person, and the integration stays off.
+    std::fs::write(&f, "version = 1\n[mcp]\ngrant = true\n").unwrap();
+    ok(&r, "config.reload", json!({"path": f}));
+    assert_eq!(value(&r, "mcp.grant"), false);
+    assert_eq!(pending(&r).len(), 1);
     // A fresh install gets the default.
-    let fresh = runtime(&dir("grant-fresh"));
+    let fresh = Runtime::with_state(Some(dir("grant-fresh").join("layout.json")));
     assert_eq!(value(&fresh, "mcp.grant"), true);
 }
 

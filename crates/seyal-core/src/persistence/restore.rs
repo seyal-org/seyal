@@ -8,7 +8,10 @@
 
 use crate::platform::on_path;
 use crate::sync::LockExt;
-use std::{path::Path, sync::Arc};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -185,6 +188,70 @@ fn hist_file(rt: &Runtime, session: &str) -> Result<std::path::PathBuf, crate::p
         })
 }
 
+fn history_deleted_through(rt: &Runtime) -> Option<PathBuf> {
+    rt.more
+        .dir
+        .as_ref()
+        .map(|d| d.join("history-deleted-through"))
+}
+
+fn session_number(session: &str) -> Option<u64> {
+    session.strip_prefix('s')?.parse().ok()
+}
+
+fn deleted_through(rt: &Runtime) -> std::io::Result<u64> {
+    let Some(path) = history_deleted_through(rt) else {
+        return Ok(0);
+    };
+    match std::fs::read_to_string(path) {
+        Ok(s) => s
+            .trim()
+            .parse()
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(0),
+        Err(e) => Err(e),
+    }
+}
+
+impl Runtime {
+    /// Deletes saved text and durably suppresses automatic saves for every session ID issued so far.
+    /// IDs are monotonic and never reused, including after restart (session-hwm).
+    pub(crate) fn delete_saved_history(&self) -> std::io::Result<()> {
+        let _guard = self
+            .more
+            .history_gate
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let max_assigned = self.last_assigned_session_id();
+        self.more
+            .history_epoch
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        let Some(marker) = history_deleted_through(self) else {
+            return Ok(());
+        };
+        let prior = deleted_through(self)?;
+        let through = prior.max(max_assigned);
+        write_durable(&marker, through.to_string().as_bytes())?;
+        if let Some(dir) = &self.more.dir {
+            let history = dir.join("history");
+            if let Err(e) = std::fs::remove_dir_all(&history)
+                && e.kind() != std::io::ErrorKind::NotFound
+            {
+                return Err(e);
+            }
+            if history.exists() {
+                return Err(std::io::Error::other(
+                    "saved history directory remains after deletion",
+                ));
+            }
+            if let Some(parent) = history.parent() {
+                std::fs::File::open(parent).and_then(|f| f.sync_all())?;
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Control characters (including ESC) never reach the emulator from stored text.
 fn sanitize(line: &str) -> String {
     clip(
@@ -193,7 +260,7 @@ fn sanitize(line: &str) -> String {
     )
 }
 
-fn save_one(rt: &Arc<Runtime>, session: &str) -> CallResult {
+fn save_one(rt: &Arc<Runtime>, session: &str, explicit: bool) -> CallResult {
     let (enabled, max) = {
         let d = rt.more.d.locked();
         (
@@ -207,11 +274,22 @@ fn save_one(rt: &Arc<Runtime>, session: &str) -> CallResult {
             "history is off; enable with history.policy {enabled:true}",
         ));
     }
+    let epoch = rt
+        .more
+        .history_epoch
+        .load(std::sync::atomic::Ordering::Acquire);
+    let through = deleted_through(rt).map_err(|e| err("io", e.to_string()))?;
+    if !explicit && session_number(session).is_some_and(|n| n <= through) {
+        return Err(err(
+            "disabled",
+            "automatic history saving is suppressed after privacy deletion",
+        ));
+    }
     let file = hist_file(rt, session)?;
     // Scrollback and screen, oldest first; the newest `max` lines are kept.
     let text = rt
         .get(session)?
-        .history_text(0, usize::MAX, false, false)?
+        .history_text(0, usize::MAX, false, true)?
         .map(|t| t.0)
         .ok_or_else(|| err("unavailable", "terminal engine is not running"))?;
     let literals = rt.redactions();
@@ -225,6 +303,26 @@ fn save_one(rt: &Arc<Runtime>, session: &str) -> CallResult {
     let skip = lines.len().saturating_sub(max);
     let lines: Vec<String> = lines.into_iter().skip(skip).collect();
     let doc = json!({"schema": 1, "session": session, "saved_at_ms": now_ms(), "lines": lines, "visible_screen_only": false, "scrollback": true});
+    let _guard = rt
+        .more
+        .history_gate
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if rt
+        .more
+        .history_epoch
+        .load(std::sync::atomic::Ordering::Acquire)
+        != epoch
+    {
+        return Err(err("conflict", "history changed during save"));
+    }
+    let through = deleted_through(rt).map_err(|e| err("io", e.to_string()))?;
+    if !explicit && session_number(session).is_some_and(|n| n <= through) {
+        return Err(err(
+            "disabled",
+            "automatic history saving is suppressed after privacy deletion",
+        ));
+    }
     write_durable(&file, doc.to_string().as_bytes()).map_err(|e| err("io", e.to_string()))?;
     Ok(
         json!({"session": session, "lines": lines.len(), "saved_at_ms": doc["saved_at_ms"], "source": "observed"}),
@@ -282,7 +380,7 @@ pub fn save_all(rt: &Arc<Runtime>) {
     }
     let ids: Vec<String> = rt.sessions.locked().keys().cloned().collect();
     for s in ids {
-        let _ = save_one(rt, &s);
+        let _ = save_one(rt, &s, false);
     }
 }
 
@@ -358,10 +456,13 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
         "history.save" => {
             if p["all"].as_bool() == Some(true) {
                 let ids: Vec<String> = rt.sessions.locked().keys().cloned().collect();
-                let saved: Vec<Value> = ids.iter().filter_map(|s| save_one(rt, s).ok()).collect();
+                let saved: Vec<Value> = ids
+                    .iter()
+                    .filter_map(|s| save_one(rt, s, true).ok())
+                    .collect();
                 return Ok(json!({"saved": saved}));
             }
-            save_one(rt, str_arg(&p, "session")?)
+            save_one(rt, str_arg(&p, "session")?, true)
         }
         "history.get" => {
             let s = str_arg(&p, "session")?;
@@ -397,6 +498,14 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             if p["confirm"] != "clear" {
                 return Err(err("confirm_required", "repeat with confirm:\"clear\""));
             }
+            let _guard = rt
+                .more
+                .history_gate
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            rt.more
+                .history_epoch
+                .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
             let mut n = 0;
             if p["all"].as_bool() == Some(true) {
                 if let Some(d) = rt.st.dir.as_ref().map(|d| d.join("more").join("history"))

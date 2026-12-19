@@ -333,7 +333,7 @@ table or from the website's settings reference, or when a default differs.
 | `timeline.max_age_mins` | `60` | app data | Minutes a state segment or snapshot is kept (needs consent: a person must change it) |
 | `update.last_check_status` | `""` | Seyal writes it | UTC date (YYYY.MM.DD) of the latest automatic update check; it keeps the check to once a day (a record, not a preference) (read only) |
 | `update.auto_check` | `false` | app data | At most once a day on start, look for a newer Seyal release (one request to the release source, no identifier sent). Off unless you turn it on; "update: check for updates" in the palette checks on request (needs consent: a person must change it) |
-| `mcp.grant` | `true` | app data | Let installed agents use Seyal through the MCP adapter (the mcp profile). On by default; off, an adapter without a token holds nothing (needs consent: a person must change it; see [agent integration](design/agent-integration-default.md)) |
+| `mcp.grant` | `true` | app data | Let an untokened local MCP adapter hold the scoped mcp profile (Settings > Agents, "Integrate with installed agents"). Fresh installs default on; existing installations preserve their approved choice. Off, it holds nothing (needs consent: a person must change it; see [agent integration](design/agent-integration-default.md)) (Not in release 2026.12.16) |
 | `clipboard.remote_write` | `false` | app data | Allow clipboard writes that come from a remote origin |
 
 ### Keyboard

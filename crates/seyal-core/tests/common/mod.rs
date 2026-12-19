@@ -56,6 +56,81 @@ fn is_root(dir: &Path) -> bool {
     dir.is_absolute() && plain(dir, true) && plain(&dir.join(MARKER), false)
 }
 
+/// Puts a stub `ssh` first on PATH once for the calling test binary (the tests are hermetic:
+/// nothing real is contacted). The stub records that it started, per host, in
+/// [`ssh_started`]`(host)` (a host of the form `stubhost-<letters, digits, dashes>`), then sleeps
+/// far longer than any test. One marker per host, so two tests in one binary never see each
+/// other's. Returns its directory.
+pub fn stub_ssh() -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    let dir = root().join("stubbin");
+    ONCE.call_once(|| {
+        std::fs::create_dir_all(&dir).unwrap();
+        let sh = dir.join("ssh");
+        std::fs::write(
+            &sh,
+            format!(
+                "#!/bin/sh\nfor a in \"$@\"; do case \"$a\" in stubhost-*) touch '{}'/started-\"$a\";; esac; done\nexec sleep 60\n",
+                dir.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&sh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let path = format!(
+            "{}:{}",
+            dir.display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        // SAFETY: runs once, before any test thread of this binary reads PATH for ssh; the
+        // process environment is only read afterwards.
+        unsafe { std::env::set_var("PATH", path) };
+    });
+    dir
+}
+
+/// The file the stub `ssh` creates when it is started for `host` (see [`stub_ssh`]).
+pub fn ssh_started(host: &str) -> PathBuf {
+    root().join("stubbin").join(format!("started-{host}"))
+}
+
+/// Joins `h`, failing the test if the thread has not ended within `within`: a thread that should
+/// have been woken by shutdown must fail the test, not make it wait out its own long timeout.
+pub fn join_within<T: Send + 'static>(
+    h: std::thread::JoinHandle<T>,
+    within: std::time::Duration,
+) -> T {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(h.join());
+    });
+    match rx.recv_timeout(within) {
+        Ok(Ok(v)) => v,
+        Ok(Err(_)) => panic!("the thread panicked"),
+        Err(_) => panic!("the thread did not end within {within:?}"),
+    }
+}
+
+/// A runtime error is a cancellation (the outside wait was ended by shutdown), not a refusal.
+pub fn is_cancelled(code: &str, message: &str) -> bool {
+    format!("{code} {message}")
+        .to_lowercase()
+        .contains("cancel")
+}
+
+/// A plugin action that was stopped before it finished: a run reported as timed out or with no
+/// exit status, or an error naming a cancellation or a timeout. A completed run (a status) and a
+/// refusal do not count.
+pub fn plugin_was_stopped<E: std::fmt::Debug>(out: &Result<serde_json::Value, E>) -> bool {
+    match out {
+        Ok(v) => v["timed_out"] == serde_json::json!(true) || v["status"].is_null(),
+        Err(e) => {
+            let t = format!("{e:?}").to_lowercase();
+            t.contains("cancel") || t.contains("timed out") || t.contains("timeout")
+        }
+    }
+}
+
 /// A process-unique counter value for naming directories and sockets (clock-derived names
 /// collide when parallel tests start within one clock tick).
 pub fn unique_id() -> u64 {

@@ -245,7 +245,7 @@ version = 1
 [mcp]
 # Tools the MCP server offers agents: a short curated set, or every action (one of curated, full)
 # profile = "curated"
-# Let installed agents use Seyal through the MCP adapter (the mcp profile: observe, type into panes, run tasks and control layout; approvals, settings, secrets and tokens stay out of reach). On by default; off, an adapter without a token holds nothing (true or false)
+# Let installed agents use Seyal through the MCP adapter (the mcp profile: observe, type into panes, run tasks and control layout; approvals, settings, secrets and tokens stay out of reach). On by default for a fresh install; an existing install keeps its earlier choice. Off, an adapter without a token holds nothing (true or false)
 # grant = true
 # Extra action names (comma separated) to expose as MCP tools in the curated profile (text)
 # tools_allow = ""

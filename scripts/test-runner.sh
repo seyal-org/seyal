@@ -46,7 +46,23 @@ stop_ours() {
         sleep 0.1
     done
 }
-trap 'stop_ours; exit 130' INT TERM # the EXIT trap above then removes the root
+stop_ssh_fixture() {
+    cidfile="$root/live-ssh.cid"
+    if [ -f "$cidfile" ]; then
+        cid=$(cat "$cidfile")
+        case "$cid" in
+            *[!0-9a-fA-F]*|'') ;;
+            *)
+                if [ "${#cid}" -eq 64 ] && command -v docker >/dev/null 2>&1; then
+                    if ! docker stop -t 2 "$cid" >/dev/null 2>&1; then
+                        echo "test-runner: could not stop owned SSH fixture $cid" >&2
+                    fi
+                fi
+                ;;
+        esac
+    fi
+}
+trap 'stop_ours; stop_ssh_fixture; exit 130' INT TERM
 rc=0
 # ZDOTDIR is where zsh looks for its startup files instead of HOME, so an inherited one would
 # make a shell started by a test read the caller's real configuration. It follows HOME here.
@@ -55,6 +71,7 @@ XDG_STATE_HOME="$root/state" XDG_CONFIG_HOME="$root/cfg" XDG_CACHE_HOME="$root/c
 SEYAL_STATE_DIR="$root/state" SEYAL_SOCKET="$root/run/core.sock" \
     "$@" || rc=$?
 stop_ours
+stop_ssh_fixture
 # Tests that returned early because a tool or service is missing record a line through
 # common::skipped. cargo hides passing output, so say it here and append to $SEYAL_SKIP_LOG
 # (set by scripts/test.sh) for the run-wide count.

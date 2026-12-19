@@ -240,3 +240,155 @@ fn a_subscription_over_the_real_daemon_resumes_without_loss_across_a_drop() {
     assert!(!take(&mut sub), "and stays on that connection");
     assert_eq!(seen, (0..9).collect::<Vec<_>>());
 }
+
+/// The params of a `bad_requests.json` case, built as the fixture describes.
+fn bad_request_params(c: &Value) -> Value {
+    let mut p = c.get("params").cloned().unwrap_or_else(|| json!({}));
+    if let Some(n) = c["params_nest"].as_u64() {
+        let mut v = Value::Null;
+        for _ in 0..n {
+            v = Value::Array(vec![v]);
+        }
+        p["x"] = v;
+    }
+    if let Some(n) = c["params_text_bytes"].as_u64() {
+        p[c["text_key"].as_str().unwrap()] = Value::String("x".repeat(n as usize));
+    }
+    p
+}
+
+/// What the typed client got for a bad request, in a form both boundaries can be compared on.
+#[derive(Debug, PartialEq)]
+enum Refusal {
+    /// Not sent: refused by the sender's frame limit (code, limit).
+    NotSent(&'static str, usize),
+    /// Answered by the service: stable code and message.
+    Service(String, String),
+}
+
+#[test]
+fn every_bad_request_is_refused_the_same_way_at_both_boundaries() {
+    let mut outcomes: Vec<Vec<(String, Refusal)>> = vec![];
+    for mut side in sides("badreq") {
+        let mut out = vec![];
+        for c in fixture("bad_requests.json") {
+            let name = c["name"].as_str().unwrap().to_string();
+            let got = side.call(c["method"].as_str().unwrap(), bad_request_params(&c));
+            let refusal = match got {
+                Err(ClientError::Frame(seyal_protocol::FrameError::TooLarge { len, max })) => {
+                    assert!(len > max, "{name}: {len} {max}");
+                    Refusal::NotSent("too_large", max)
+                }
+                Err(ClientError::Service(e)) => Refusal::Service(e.code, e.message),
+                other => panic!("{name}: neither refused nor a service error: {other:?}"),
+            };
+            match (&refusal, c.get("refused"), c.get("error")) {
+                (Refusal::NotSent(code, max), Some(want), None) => {
+                    assert_eq!(code, want, "{name}");
+                    assert_eq!(*max, seyal_protocol::limits::CONTROL_FRAME_BYTES, "{name}");
+                }
+                (Refusal::Service(code, message), None, Some(want)) => {
+                    assert_eq!(code, want, "{name}: {message}");
+                    if let Some(part) = c["message_contains"].as_str() {
+                        assert!(message.contains(part), "{name}: {message}");
+                    }
+                }
+                _ => panic!("{name}: wanted {c}, got {refusal:?}"),
+            }
+            // The boundary still serves the next caller.
+            assert_eq!(
+                side.call("core.info", json!({})).unwrap()["protocol"],
+                1,
+                "{name}"
+            );
+            out.push((name, refusal));
+        }
+        outcomes.push(out);
+    }
+    assert_eq!(outcomes[0], outcomes[1], "embedded and daemon refuse alike");
+    assert!(outcomes[0].len() >= 10, "the corpus is not trivially empty");
+}
+
+/// The window's local backend (`Runtime::call_within_class`) refuses an oversized or too deep
+/// request with the stable code the socket gives, before the action runs.
+#[test]
+fn the_local_backend_refuses_what_the_socket_cannot_deliver_before_running_it() {
+    let rt = runtime("badreq-local");
+    let big =
+        json!({"session": "s404", "name": "x".repeat(seyal_protocol::limits::CONTROL_FRAME_BYTES)});
+    let e = rt.call_within_class("session.rename", big).unwrap_err();
+    assert_eq!(e.kind(), ErrorCode::TooLarge, "{e}");
+    let mut deep = Value::Null;
+    for _ in 0..63 {
+        deep = Value::Array(vec![deep]);
+    }
+    let e = rt
+        .call_within_class("core.info", json!({ "x": deep }))
+        .unwrap_err();
+    assert_eq!(e.kind(), ErrorCode::InvalidParams, "{e}");
+    assert!(e.message.contains("nesting deeper than 64"), "{e}");
+    // A refused request never reached the action: the session still does not exist, and an
+    // in-limit request with the same intent is answered by the action itself.
+    let e = rt
+        .call_within_class("session.rename", json!({"session": "s404", "name": "x"}))
+        .unwrap_err();
+    assert_eq!(e.code, "not_found", "{e}");
+}
+
+/// One connection and one adapter, kept across every refusal: nothing over a limit is sent, so
+/// a refused request costs neither boundary its link, and both refuse with the same outcome.
+#[test]
+fn a_refused_request_keeps_the_same_connection_serving_at_both_boundaries() {
+    let [e, d] = sides("keep");
+    let Side::Daemon(path) = d else {
+        unreachable!()
+    };
+    let Side::Embedded(mut emb) = e else {
+        unreachable!()
+    };
+    let mut conn = Client::connect(&path).unwrap();
+    let mut deep = Value::Null;
+    for _ in 0..63 {
+        deep = Value::Array(vec![deep]);
+    }
+    let big = "x".repeat(seyal_protocol::limits::CONTROL_FRAME_BYTES);
+    let cases = [
+        ("core.info", json!({ "x": deep })),
+        ("session.rename", json!({"session": "s404", "name": big})),
+        ("session.paste", json!({"session": "s1", "text": big})),
+    ];
+    for (method, params) in cases {
+        let a = format!("{:?}", conn.call_checked(method, params.clone()));
+        let b = format!("{:?}", emb.call_checked(method, params));
+        assert_eq!(a, b, "{method}");
+        assert_eq!(
+            conn.info().unwrap().protocol,
+            1,
+            "{method}: same connection"
+        );
+        assert_eq!(emb.info().unwrap().protocol, 1, "{method}");
+    }
+}
+
+/// An oversized input refused at the in-process boundary, before `Runtime::call`, is still counted
+/// in `core.health`, as it is when a socket peer sends it. The counter is process-wide and other
+/// tests in this binary refuse inputs too, so only an increase is asserted.
+#[test]
+fn a_refused_input_is_counted_at_the_embedded_boundary() {
+    let rt = runtime("counted");
+    let count = |rt: &Arc<Runtime>| {
+        rt.call("core.health", json!({})).unwrap()["limits"]["inputs_too_large"]
+            .as_u64()
+            .unwrap()
+    };
+    let before = count(&rt);
+    let refused = Embedded(rt.clone())
+        .call_checked(
+            "session.paste",
+            json!({"session": "s1", "text": "x".repeat(20_000)}),
+        )
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(refused.code, "too_large");
+    assert!(count(&rt) > before, "the refusal was not counted");
+}

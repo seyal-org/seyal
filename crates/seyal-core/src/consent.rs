@@ -58,7 +58,7 @@ pub(crate) struct Consent {
 }
 
 impl Consent {
-    pub(crate) fn from_store(v: &Value) -> Consent {
+    pub(crate) fn from_store(v: &Value, had_store: bool) -> Consent {
         let pick = |name: &str| -> BTreeMap<String, Value> {
             v[name]
                 .as_object()
@@ -72,9 +72,13 @@ impl Consent {
                 .map(|(k, val)| (k.clone(), val.clone()))
                 .collect()
         };
+        let mut approved = pick("approved");
+        if had_store && !approved.get("mcp.grant").is_some_and(Value::is_boolean) {
+            approved.insert("mcp.grant".into(), json!(false));
+        }
         Consent {
             initialised: true,
-            approved: pick("approved"),
+            approved,
             denied: pick("denied"),
             ..Default::default()
         }
@@ -90,8 +94,9 @@ impl Consent {
                 let d = def(k)?;
                 let v = match stored.get(*k) {
                     Some(v) if had_store => v.clone(),
-                    // An older store that never set it lived with the default of its time.
-                    None if had_store => previous_default(k).unwrap_or_else(d.default),
+                    // Existing installations predate the fresh-install MCP default. An
+                    // absent value there represented the old implicit opt-in choice: off.
+                    _ if *k == "mcp.grant" && had_store => json!(false),
                     _ => (d.default)(),
                 };
                 Some(((*k).to_owned(), v))
@@ -103,21 +108,6 @@ impl Consent {
             unsaved: true,
             ..Default::default()
         }
-    }
-
-    /// The live values a person never set, for the consent keys whose default changed since
-    /// their record: the approved value stands (an upgrade never turns a consent setting on by
-    /// itself). A key that still has its approved value as default keeps following it.
-    pub(crate) fn pinned(&self, stored: &BTreeMap<String, Value>) -> Vec<(String, Value)> {
-        CONSENT_KEYS
-            .iter()
-            .filter(|k| !stored.contains_key(**k))
-            .filter_map(|k| {
-                let approved = self.approved.get(*k)?;
-                let default = (def(k)?.default)();
-                (*approved != default).then(|| ((*k).to_owned(), approved.clone()))
-            })
-            .collect()
     }
 
     pub(crate) fn to_store(&self) -> Value {
@@ -164,12 +154,6 @@ fn def(key: &str) -> Option<&'static crate::settings::Def> {
 
 fn label_of(key: &str) -> (String, &'static str) {
     def(key).map_or_else(|| (key.to_owned(), ""), crate::settings_meta::search_text)
-}
-
-/// The default a consent key had before it last changed, for stores written then. `mcp.grant`
-/// was off by default until the agent integration became default-on.
-fn previous_default(key: &str) -> Option<Value> {
-    (key == "mcp.grant").then_some(json!(false))
 }
 
 impl Runtime {

@@ -574,13 +574,10 @@ fn handle_inner(
                 }
                 // Garbage, truncation, oversize or no budget: say so once (id 0: no request could
                 // be read), then close. The body was never read, so the stream cannot go on.
-                let code = e
-                    .code()
-                    .map_or_else(|| "invalid_params".to_string(), |c| c.as_str().to_string());
                 let until = std::time::Instant::now() + frame_timeout();
                 let _ = write_frame(
                     &mut Deadline { conn, until },
-                    &failure(0, &code, format!("bad frame: {e}")),
+                    &Response::failure(0, e.refusal()),
                 );
                 return Ok(());
             }
@@ -649,7 +646,7 @@ fn handle_inner(
                     Some(_) if name == "mcp" && acc.token.is_none() && !rt.mcp_grant_enabled() => {
                         refused = Some((
                             "denied",
-                            "the mcp profile is off: a person turned the agent integration off (mcp.grant false), so nothing is granted until they turn it on again (Settings > Agents, or seyalctl) or issue a token with profile mcp; the adapter re-checks on its next call, no restart needed".to_string(),
+                            "the mcp profile is off (mcp.grant false): nothing is granted until a person turns it on (Settings > Agents, or seyalctl) or issues a token with profile mcp; the adapter re-checks on its next call, no restart needed".to_string(),
                         ));
                     }
                     Some(p) => {
