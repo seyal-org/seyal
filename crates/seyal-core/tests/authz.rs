@@ -630,6 +630,32 @@ fn the_api_schema_publishes_every_actions_policy_and_the_policy_revision() {
     }
 }
 
+/// Decision on #27 (docs/security.md): a result is plain JSON for every action. `revision` does not
+/// cover results, so a typed one must not appear without changing that decision, this test and the
+/// hash together.
+#[test]
+fn every_result_is_declared_as_plain_json_and_nothing_more() {
+    let rt = Runtime::new();
+    rt.register_untargeted_action(
+        ActionSpec {
+            name: "app.echo",
+            description: "an application action",
+            scope: "read",
+            params: "{}",
+        },
+        Ok,
+    )
+    .unwrap();
+    let s = rt.call("api.schema", json!({})).unwrap();
+    let methods = s["methods"].as_array().unwrap();
+    assert_eq!(methods.len(), ACTIONS.len() + 1);
+    assert!(methods.iter().any(|m| m["name"] == "app.echo"));
+    for m in methods {
+        assert_eq!(m["result"], json!({"type": "json"}), "{}", m["name"]);
+    }
+    assert_eq!(s["envelope"]["response"]["result"], "json");
+}
+
 // ---- embedded and daemon boundaries apply the same classification ----
 
 #[test]

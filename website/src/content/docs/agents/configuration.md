@@ -27,7 +27,7 @@ Ask the running Seyal, never a remembered list. Settings differ between versions
 
    `presentation` holds `label` ("Cursor shape"), `control` (`segmented`), `section`, `help`, `consent` and `readonly`.
 
-3. For the exact shape of an action, use `api.schema` with the action name. It returns the inputs, the scope the caller needs and whether the action changes anything.
+3. For the exact shape of an action, use `api.schema` with the action name. It returns the inputs, the scope the caller needs and whether the action changes anything. The result is always listed as `json`: its fields are not declared, so check that a field is there before you use it.
 
    ```sh
    seyal --ctl api.schema '{"action":"config.validate"}'
