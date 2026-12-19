@@ -138,7 +138,21 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
     let danger: UiColor = colors.chrome.danger;
     super::dialog_surface(scene, l.panel, colors);
     text(scene, l.title, d.title(), colors.primary, 17.0, true);
-    text(scene, l.summary, d.summary(), colors.muted, 13.0, false);
+    for (n, line) in l.summary_lines.iter().enumerate() {
+        text(
+            scene,
+            [
+                l.summary[0],
+                l.summary[1] + 18.0 * n as f32,
+                l.summary[2],
+                20.0,
+            ],
+            line,
+            colors.muted,
+            13.0,
+            false,
+        );
+    }
 
     // The table: caption row, rows, "and N more".
     let top = l.head[1];
@@ -178,7 +192,7 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
         text(
             scene,
             column(inset(m, 12.0, 0.0), 0.0, m[2]),
-            format!("and {} more", d.more),
+            format!("and {} more", l.more_count),
             colors.muted,
             12.5,
             false,
@@ -205,14 +219,21 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
         14.5,
         true,
     );
-    text(
-        scene,
-        [l.keep[0] + 18.0, l.keep[1] + 36.0, l.keep[2] - 36.0, 20.0],
-        Dialog::KEEP_NOTE,
-        crate::app::tokens::ON_LENS_MUTED,
-        12.5,
-        false,
-    );
+    for (n, line) in l.keep_lines.iter().enumerate() {
+        text(
+            scene,
+            [
+                l.keep[0] + 18.0,
+                l.keep[1] + 36.0 + 20.0 * n as f32,
+                l.keep[2] - 36.0,
+                20.0,
+            ],
+            line,
+            crate::app::tokens::ON_LENS_MUTED,
+            12.5,
+            false,
+        );
+    }
     choice(
         scene,
         l.stop,
@@ -228,7 +249,7 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
         14.5,
         true,
     );
-    for (n, line) in d.stop_lines().iter().enumerate() {
+    for (n, line) in l.stop_lines.iter().enumerate() {
         text(
             scene,
             [
