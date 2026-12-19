@@ -46,6 +46,10 @@ Search the action palette for **Pane Headers** and choose **Pane Headers: Single
 
 Drag the pane header onto another pane's edge to split there, or onto its center to swap. Drop it on a tab to move it into that tab. Drag a tab along the tab strip to reorder it. These moves preserve the underlying shell.
 
+## Pop a pane out
+
+When a tab has more than one pane, each pane header has a **Pop Out** button (two overlapping squares), also **Cmd+Option+O** (Ctrl+Alt+O elsewhere). The pane lifts out of the tiling and floats above the other panes as a card. Drag its header to move it, or drag an edge or corner to resize it; it stays inside the tab and keeps a usable minimum size. Press the same button (now **Pop In**) or the same shortcut to return it to its place in the tiling. The shell keeps running the whole time. There is one floating pane per tab, and the button is hidden when a tab has a single pane. The palette's **Pop Out Pane** does the same.
+
 ## Choose a layout scheme
 
 Use the palette to look for columns, master stack, balance, or rotate. Columns arrange panes side by side, while master stack gives one pane more space and groups the others beside it. Use the palette's resize action or drag a divider to change how space is shared.

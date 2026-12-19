@@ -13,6 +13,12 @@ pub(super) const HEADER_HEIGHT: f32 = 42.0;
 const HEADER_TEXT_GAP: f32 = 4.0;
 pub(super) const PANE_CONTROL_SIZE: f32 = 24.0;
 pub(super) const PANE_CONTROL_COUNT: usize = 4;
+/// Pop Out sits left of the four standard controls and is the first to go: it needs this much
+/// header width (the four others at 230 plus one more control and the margin before the title).
+pub(super) const POP_OUT_MIN_WIDTH: f32 = 270.0;
+/// The least a floating pane's card is drawn at, in points (clamped to the pane grid), so its
+/// header keeps every control and its terminal a usable grid.
+pub(super) const FLOAT_MIN_SIZE: [f32; 2] = [280.0, 170.0];
 
 /// How many header controls a header of this width has, always in one row (the last ones win:
 /// close, then expand). Narrower headers have fewer rather than wrapping onto a second row, so
@@ -129,6 +135,39 @@ impl Geometry {
         [left, top, (right - left).max(0.0), self.viewport[3] - top]
     }
 
+    /// A floating pane's fractions of the pane grid, widened to the least card size and kept
+    /// inside the grid. This is what every drawing, hit test and terminal size uses for it, so a
+    /// small window never shrinks the card past a usable size.
+    pub(crate) fn float_rect(self, rect: Rect) -> Rect {
+        let [_, _, w, h] = self.workspace;
+        let rect = rect.map(|v| if v.is_finite() { v } else { 0.0 });
+        if w <= 0.0 || h <= 0.0 {
+            return rect;
+        }
+        let rw = rect[2].max(FLOAT_MIN_SIZE[0] / w).clamp(0.0, 1.0);
+        let rh = rect[3].max(FLOAT_MIN_SIZE[1] / h).clamp(0.0, 1.0);
+        [
+            rect[0].clamp(0.0, 1.0 - rw),
+            rect[1].clamp(0.0, 1.0 - rh),
+            rw,
+            rh,
+        ]
+    }
+
+    /// The rectangle a pane view is shown at, in fractions of the pane grid.
+    pub(crate) fn view_rect(self, view: &PaneView) -> Rect {
+        if view.floating {
+            self.float_rect(view.rect)
+        } else {
+            view.rect
+        }
+    }
+
+    /// The geometry of a pane view, a floating one at its clamped size.
+    pub(crate) fn view(self, view: &PaneView) -> PaneGeometry {
+        self.pane(self.view_rect(view))
+    }
+
     pub(crate) fn pane(self, rect: Rect) -> PaneGeometry {
         let [x, y, w, h] = self.workspace;
         // A non-finite fraction from a client counts as 0, so no clamp sees a NaN bound.
@@ -214,8 +253,17 @@ impl Geometry {
         if !contains(self.workspace, pointer) {
             return None;
         }
-        for (index, first) in views.iter().enumerate() {
-            for second in views.iter().skip(index + 1) {
+        // A floating card sits over the tiles; it has no dividers and hides the ones under it.
+        let tiles: Vec<&PaneView> = views.iter().filter(|view| !view.floating).collect();
+        let over_card = views
+            .iter()
+            .filter(|view| view.floating)
+            .any(|view| contains(self.pane(self.float_rect(view.rect)).card, pointer));
+        if over_card {
+            return None;
+        }
+        for (index, first) in tiles.iter().enumerate() {
+            for second in tiles.iter().skip(index + 1) {
                 for (axis, origin, length) in [(0, x, w), (1, y, h)] {
                     let across = 1 - axis;
                     let (a, b) = if first.rect[axis] <= second.rect[axis] {

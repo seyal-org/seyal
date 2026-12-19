@@ -8,6 +8,7 @@ description: "Find the default shortcuts and inspect your effective bindings."
 | New workspace | Cmd+N |
 | New tab | Cmd+T |
 | Split right / down | Cmd+D / Cmd+Shift+D |
+| Pop the focused pane out to float, or back in | Cmd+Option+O |
 | Search terminal scrollback | Cmd+F |
 | Open the action palette | Cmd+Shift+P |
 | Switch the sidebar between full and rail | Cmd+Backslash |

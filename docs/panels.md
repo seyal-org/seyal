@@ -74,10 +74,11 @@ window side; both have tests).
   tabs to the sidebar) or the workspace button or a workspace row (rename, Show in Finder, copy ID,
   a row of colour swatches, Close Workspace in red).
 - **Pane headers** keep one row. The title is never cut while it fits; the path gives way first (its start
-  is elided), then the status chip drops its word and becomes a coloured dot. The controls (split, expand,
+  is elided), then the status chip drops its word and becomes a coloured dot. The controls (pop out, split, expand,
   close) show on the focused pane and the one under the pointer, in one row at the right; a narrow header has
   fewer of them (close and expand first) rather than a second row, and a pane that does not show them gives
   their room to the title and path.
+- **Floating pane.** With more than one pane in the tab, a header's **Pop Out** control (`pane.float_toggle`; ⌘⌥O / Ctrl+Alt+O) lifts that pane out of the tiling to float above it as a card with the floating elevation and the focus ring. Core stores one floating pane per tab and its rectangle as fractions of the tab area (`pane.float_rect`), so it survives window resizes and a restart; the pane keeps its place in the split tree, so **Pop In** (`pane.dock`) returns it exactly where it was. Closing the other tiles docks it. A pop-out or pop-in glides over `fast` like any layout change and is instant under reduced motion; dragging the header or an edge draws only while the pointer moves. A tab with one pane has nothing to pop out of: the control is absent and the action is refused.
 - **Hold-key hints.** The tab number badges sit over each sidebar row's tile, so they cover no title,
   subtitle or status chip; the bell's badge stops short of its count, and a badge that would still touch
   the count (the right-panel button's) hangs below its button. No badge overlaps another badge or a pip.

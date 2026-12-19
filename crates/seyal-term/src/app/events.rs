@@ -609,6 +609,7 @@ impl ApplicationHandler<UserEvent> for App {
             WindowEvent::CursorLeft { .. }
                 if self.pane_drag.is_none()
                     && self.resize_drag.is_none()
+                    && self.float_drag.is_none()
                     && self.sidebar_drag.is_none()
                     && self.right_drag.is_none() =>
             {

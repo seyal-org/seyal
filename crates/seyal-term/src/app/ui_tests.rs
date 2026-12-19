@@ -8,11 +8,13 @@ fn multifocus_copy_targets_only_selected_visible_panes() {
             pane: "p1".into(),
             session: "s1".into(),
             rect: [0.0, 0.0, 0.5, 1.0],
+            floating: false,
         },
         PaneView {
             pane: "p2".into(),
             session: "s2".into(),
             rect: [0.5, 0.0, 0.5, 1.0],
+            floating: false,
         },
     ];
     let layout = json!({"model":{"panes":[{"id":"p2","selected":true}]}});
@@ -329,11 +331,13 @@ fn divider_hit_testing_detects_vertical_and_horizontal_seams() {
             pane: "one".into(),
             session: "s1".into(),
             rect: [0.0, 0.0, 0.5, 1.0],
+            floating: false,
         },
         PaneView {
             pane: "two".into(),
             session: "s2".into(),
             rect: [0.5, 0.0, 0.5, 1.0],
+            floating: false,
         },
     ];
     assert_eq!(
@@ -1566,7 +1570,7 @@ fn drawn_controls(app: &App, view: &PaneView) -> usize {
         colors,
     );
     let shapes = scene.shapes();
-    chrome::header_buttons(header)
+    chrome::header_buttons(header, false)
         .filter(|([x, y, w, h], _)| {
             shapes.iter().any(|s| {
                 s.rect[0] >= *x - 1.0
@@ -1586,11 +1590,13 @@ fn header_controls_are_drawn_only_on_the_focused_and_the_hovered_pane() {
             pane: "p0".into(),
             session: "s0".into(),
             rect: [0.0, 0.0, 0.5, 1.0],
+            floating: false,
         },
         PaneView {
             pane: "p1".into(),
             session: "s1".into(),
             rect: [0.5, 0.0, 0.5, 1.0],
+            floating: false,
         },
     ];
     app.viewport_size = (1200, 720);
@@ -1613,7 +1619,7 @@ fn header_controls_are_drawn_only_on_the_focused_and_the_hovered_pane() {
     // Hidden or not, every pane keeps its four hit targets.
     for view in &app.views {
         let header = app.geometry().pane(view.rect).header;
-        assert_eq!(chrome::header_buttons(header).count(), 4);
+        assert_eq!(chrome::header_buttons(header, false).count(), 4);
     }
 }
 

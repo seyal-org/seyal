@@ -290,6 +290,26 @@ struct PaneView {
     pane: String,
     session: String,
     rect: [f32; 4],
+    /// Popped out of the tiling: drawn as a card above the tiles, at `rect` (Core's fractions).
+    floating: bool,
+}
+/// A floating card being moved or resized by the pointer.
+struct FloatDrag {
+    pane: String,
+    grab: mouse::FloatGrab,
+    /// The pointer when the press landed, in points.
+    origin: Point,
+    /// The card's fractions of the pane grid when the press landed.
+    start: [f32; 4],
+    moved: bool,
+}
+/// How many panes a tab's split tree (Core's JSON node) holds.
+fn tree_pane_count(node: &Value) -> usize {
+    match node["type"].as_str() {
+        Some("pane") => 1,
+        Some("split") => tree_pane_count(&node["a"]) + tree_pane_count(&node["b"]),
+        _ => 0,
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum DividerAxis {
@@ -473,6 +493,9 @@ struct App {
     pane_drag_start: Option<Point>,
     pane_drag_moved: bool,
     resize_drag: Option<DividerDrag>,
+    float_drag: Option<FloatDrag>,
+    /// How many panes the shown tab holds (a zoomed tab shows one but still has them all).
+    tab_pane_count: usize,
     sidebar_drag: Option<panel_ctl::SidebarDrag>,
     right_drag: Option<panel_ctl::RightDrag>,
     last_right_edge_click: Option<Instant>,
@@ -818,6 +841,8 @@ impl App {
             pane_drag_start: None,
             pane_drag_moved: false,
             resize_drag: None,
+            float_drag: None,
+            tab_pane_count: 0,
             sidebar_drag: None,
             right_drag: None,
             last_right_edge_click: None,
@@ -1152,6 +1177,8 @@ impl App {
             std::mem::replace(&mut self.tab, t["id"].as_str().unwrap_or("").to_owned());
         self.focused = t["focus"].as_str().unwrap_or("").to_owned();
         let mut vs = vec![];
+        let floating = t["floating"]["pane"].as_str().map(str::to_owned);
+        self.tab_pane_count = tree_pane_count(&t["root"]);
         if let Some(rs) = l["rects"][&self.tab].as_array() {
             for r in rs {
                 let id = r["pane"].as_str().unwrap_or("");
@@ -1169,6 +1196,7 @@ impl App {
                             a[2].as_f64().unwrap_or(1.) as f32,
                             a[3].as_f64().unwrap_or(1.) as f32,
                         ],
+                        floating: floating.as_deref() == Some(id) && t["zoomed"].is_null(),
                     });
                 }
             }
@@ -1210,6 +1238,7 @@ impl App {
             }
         } else if self.motion_allowed()
             && self.resize_drag.is_none()
+            && self.float_drag.is_none()
             && self
                 .views
                 .iter()
@@ -1590,6 +1619,20 @@ impl App {
             params["argv"] = json!(["/bin/sh", "-i"]);
         }
         self.create_tab(params);
+    }
+
+    /// The pane popped out of the tiling in the shown tab, if any.
+    fn floating_pane(&self) -> Option<&str> {
+        self.views
+            .iter()
+            .find(|view| view.floating)
+            .map(|view| view.pane.as_str())
+    }
+
+    /// Whether a pane's header offers Pop Out: only when the tab holds another pane. `Some`
+    /// carries whether the pane floats now (the control then reads Pop In).
+    fn pop_out_state(&self, pane: &str) -> Option<bool> {
+        (self.tab_pane_count >= 2).then(|| self.floating_pane() == Some(pane))
     }
 
     fn zoomed(&self, pane: &str) -> bool {

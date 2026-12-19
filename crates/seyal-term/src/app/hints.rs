@@ -230,6 +230,7 @@ impl App {
         if self.overlay != Overlay::None
             || self.pane_drag.is_some()
             || self.resize_drag.is_some()
+            || self.float_drag.is_some()
             || self.sidebar_drag.is_some()
             || self.right_drag.is_some()
             || self.tab_drag.is_some()

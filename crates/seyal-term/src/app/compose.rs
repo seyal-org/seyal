@@ -392,6 +392,7 @@ impl App {
         let rows = viewport_rows.min(storage_limit);
         let storage_clipped = rows != viewport_rows;
         let blank = Cell::default();
+        let blank_cell = blank.clone();
         s.rows = vec![vec![blank.clone(); cols]; rows];
         let mut gs = Vec::new();
         let mut accessible_panes = Vec::new();
@@ -409,9 +410,10 @@ impl App {
                 super::tab_jump::title_of(self, tab, index)
             });
         let mut focused_card = None;
+        let mut float_card: Option<[f32; 4]> = None;
         // An unfocused pane's cursor: a hollow cell, as the focused pane's would be if it lost
         // the focus. Drawn over the text in the chrome layer, so it costs no cell instance.
-        let mut hollow_cursors: Vec<([f32; 4], [f32; 4])> = Vec::new();
+        let mut hollow_cursors: Vec<([f32; 4], [f32; 4], bool)> = Vec::new();
         for view in &self.views {
             let Some((screen, generation)) = self.rt.screen(&view.session) else {
                 continue;
@@ -426,9 +428,42 @@ impl App {
             }
             let snap = ScreenSnap { screen, generation };
             gs.push((view.session.clone(), snap.generation));
-            let pane = geometry.pane(view.rect);
+            let pane = geometry.view(view);
             if view.pane == self.focused && self.views.len() > 1 {
                 focused_card = Some(pane.card);
+            }
+            if view.floating {
+                // The card covers whatever tiles lie under it: their cells go. Around it, up to
+                // the reach of its shadow and focus ring, only blank cells go (an opaque blank
+                // cell would hide both), so the tiles' text stays.
+                const HALO: f32 = 40.0;
+                let cover = pane.card;
+                float_card = Some(cover);
+                let cells = |origin: f32, length: f32, cell: f32, count: usize| {
+                    let start = ((origin - HALO) * self.scale / cell).floor().max(0.0) as usize;
+                    let end = ((origin + length + HALO) * self.scale / cell)
+                        .ceil()
+                        .max(0.0) as usize;
+                    (start.min(count)..end.min(count)).collect::<Vec<_>>()
+                };
+                let (cw_pt, ch_pt) = (self.cell.0 / self.scale, self.cell.1 / self.scale);
+                for yy in cells(cover[1], cover[3], self.cell.1, rows) {
+                    for xx in cells(cover[0], cover[2], self.cell.0, cols) {
+                        let (left, top) = (xx as f32 * cw_pt, yy as f32 * ch_pt);
+                        let under = left < cover[0] + cover[2]
+                            && left + cw_pt > cover[0]
+                            && top < cover[1] + cover[3]
+                            && top + ch_pt > cover[1];
+                        let cell = &s.rows[yy][xx];
+                        let blank = cell.text.trim().is_empty() && cell.bg == s.background;
+                        if under || blank {
+                            let at = yy * cols + xx;
+                            s.rows[yy][xx] = blank_cell.clone();
+                            cell_transforms[at] = identity;
+                            cell_offsets[at] = None;
+                        }
+                    }
+                }
             }
             let [x, y] = pane.slot;
             let [cw, ch] = pane.size;
@@ -457,6 +492,11 @@ impl App {
                 colors,
                 card_body,
                 Some(colors.pane_edge(edge_status, self.appearance.signals)),
+                if view.floating {
+                    super::tokens::Elevation::Floating
+                } else {
+                    super::tokens::Elevation::Card
+                },
             );
             let model_pane = self.last_layout["model"]["panes"]
                 .as_array()
@@ -476,6 +516,7 @@ impl App {
                 id: view.pane.clone(),
                 screen: Arc::clone(&snap.screen),
                 header: pane.header,
+                pop_out: self.pop_out_state(&view.pane),
                 zoomed: self.zoomed(&view.pane),
                 title: title.to_owned(),
                 tab: active_tab_title.clone(),
@@ -622,6 +663,7 @@ impl App {
                         self.cell.1 / self.scale,
                     ],
                     motion,
+                    view.floating,
                 ));
             }
         }
@@ -637,7 +679,17 @@ impl App {
         let toolbar = Toolbar::new(self, logical_width);
         toolbar.draw(&mut chrome, self, logical_width, colors);
         if self.overlay == Overlay::None {
-            for (rect, motion) in hollow_cursors {
+            for (rect, motion, on_card) in hollow_cursors {
+                // A cursor under the floating card is hidden by it.
+                if float_card.is_some_and(|card| {
+                    rect[0] < card[0] + card[2]
+                        && rect[0] + rect[2] > card[0]
+                        && rect[1] < card[1] + card[3]
+                        && rect[1] + rect[3] > card[1]
+                }) && !on_card
+                {
+                    continue;
+                }
                 let mut ink = colors.accent;
                 ink[3] = 210;
                 chrome.set_pane_transform(motion);
@@ -659,7 +711,7 @@ impl App {
             let [r, g, b, _] = colors.accent;
             chrome::shape(
                 &mut chrome,
-                geometry.pane(view.rect).card,
+                geometry.view(view).card,
                 8.0,
                 [r, g, b, 40],
                 colors.accent,
@@ -668,7 +720,7 @@ impl App {
         if let Some((target, edge)) = &self.drop_preview
             && let Some(view) = self.views.iter().find(|view| &view.pane == target)
         {
-            let rect = pane_drop_indicator(geometry.pane(view.rect).card, edge);
+            let rect = pane_drop_indicator(geometry.view(view).card, edge);
             let [r, g, b, _] = colors.accent;
             chrome::shape(&mut chrome, rect, 8.0, [r, g, b, 57], colors.accent);
         }
@@ -719,7 +771,7 @@ impl App {
         if let Some(link) = &self.hover_link
             && let Some(view) = self.views.iter().find(|v| v.session == link.session)
         {
-            let pane = geometry.pane(view.rect);
+            let pane = geometry.view(view);
             for &(x, y, len) in &link.spans {
                 let r = geometry.span_rect(&pane, x, y, len);
                 chrome::shape(
@@ -737,7 +789,7 @@ impl App {
             if let Some((row, start, len)) = find.hit
                 && let Some(view) = self.views.iter().find(|v| v.session == find.session)
             {
-                let pane = geometry.pane(view.rect);
+                let pane = geometry.view(view);
                 let r = geometry.span_rect(&pane, start, row, len.max(1));
                 let [cr, cg, cb, _] = colors.accent;
                 chrome::shape(&mut chrome, r, 2.0, [cr, cg, cb, 70], colors.accent);
@@ -892,6 +944,7 @@ impl App {
             draw_overlay(self, &mut chrome, logical_width, logical_height);
         } else if self.pane_drag.is_none()
             && self.resize_drag.is_none()
+            && self.float_drag.is_none()
             && self.pane_progress(Instant::now()) >= 1.0
             && let Some((pane, rect, control)) = self.header_control_at(self.logical_pointer())
         {
@@ -900,7 +953,7 @@ impl App {
                 rect,
                 &format!(
                     "{}  ·  {}",
-                    control.label(self.zoomed(pane)),
+                    control.label_for(self.zoomed(pane), self.floating_pane() == Some(pane)),
                     control.shortcut()
                 ),
                 geometry.viewport,

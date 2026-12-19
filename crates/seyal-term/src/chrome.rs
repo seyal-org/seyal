@@ -3,8 +3,8 @@ use super::{
     appearance::{HeaderDensity, PaneSignals, Status},
     gpu::{Motion, UiColor, UiScene, UiShape, UiText},
     scene::{
-        HEADER_HEIGHT, PANE_CONTROL_COUNT, PANE_CONTROL_SIZE, Point, Rect, TITLE_HEIGHT, contains,
-        pane_control_count,
+        HEADER_HEIGHT, PANE_CONTROL_COUNT, PANE_CONTROL_SIZE, POP_OUT_MIN_WIDTH, Point, Rect,
+        TITLE_HEIGHT, contains, pane_control_count,
     },
     tabstrip::{CLOSE_SIZE, TAB_GAP, TAB_MAX_WIDTH, TAB_MIN_ACTIVE, TAB_MIN_WIDTH},
 };
@@ -111,6 +111,8 @@ pub(super) enum Icon {
     Zoom,
     Restore,
     Close,
+    /// Two overlapping squares: a pane lifting out of the tiling.
+    PopOut,
 }
 
 /// A down chevron turned by `turn` (0 is down, 1 is up) about `center`, for a disclosure that
@@ -259,6 +261,19 @@ pub(super) fn icon(scene: &mut UiScene, center: Point, kind: Icon, color: UiColo
                 let length = (far - near).abs() + 1.2;
                 bar(scene, [x0 - 0.6, -direction * far - 0.6, length, 1.2]);
                 bar(scene, [direction * far - 0.6, y0 - 0.6, 1.2, length]);
+            }
+        }
+        Icon::PopOut => {
+            // A square behind and one in front, each an outline, offset toward the corner.
+            for (dx, dy) in [(-2.0, -2.0), (2.0, 2.0)] {
+                scene.shape(UiShape {
+                    rect: [x + dx - 4.5, y + dy - 4.5, 9.0, 9.0],
+                    border: color,
+                    border_width: Some(1.3),
+                    radii: [2.0; 4],
+                    snap: true,
+                    ..Default::default()
+                });
             }
         }
         // A light 11 pt cross (1.4 pt stroke): a dismiss mark, not a control, so it never reads
@@ -918,14 +933,26 @@ pub(super) enum PaneControl {
     SplitDown,
     Zoom,
     Close,
+    /// Lifts the pane out of the tiling, or puts it back (Pop In). Only on a tab with more than
+    /// one pane, and the first control to drop out of a narrow header.
+    PopOut,
 }
 
 impl PaneControl {
     pub(crate) const ALL: [Self; PANE_CONTROL_COUNT] =
         [Self::SplitRight, Self::SplitDown, Self::Zoom, Self::Close];
 
+    /// The control's name for the pane's state: zoomed or not, floating or tiled.
+    pub(crate) fn label_for(self, zoomed: bool, floating: bool) -> &'static str {
+        match self {
+            Self::PopOut if floating => "Pop in pane",
+            other => other.label(zoomed),
+        }
+    }
+
     pub(crate) fn label(self, zoomed: bool) -> &'static str {
         match self {
+            Self::PopOut => "Pop out pane",
             Self::SplitRight => "Split right",
             Self::SplitDown => "Split down",
             Self::Zoom if zoomed => "Restore split view",
@@ -941,6 +968,7 @@ impl PaneControl {
                 Self::SplitDown => "⇧⌘D",
                 Self::Zoom => "⌘Z",
                 Self::Close => "⌘W",
+                Self::PopOut => "⌘⌥O",
             }
         } else {
             match self {
@@ -949,6 +977,7 @@ impl PaneControl {
                 // Ctrl+Shift+Z reopens a closed pane, so zoom is the header double-click.
                 Self::Zoom => "double-click header",
                 Self::Close => "Ctrl+Shift+W",
+                Self::PopOut => "Ctrl+Alt+O",
             }
         }
         .to_owned()
@@ -961,20 +990,32 @@ impl PaneControl {
             Self::Zoom if zoomed => Icon::Restore,
             Self::Zoom => Icon::Zoom,
             Self::Close => Icon::Close,
+            Self::PopOut => Icon::PopOut,
         }
     }
 }
 
 /// The controls of a header, in one row at its right edge. A narrow header has fewer of them
-/// (see [`pane_control_count`]); they never wrap onto a second row.
-pub(super) fn header_buttons([x, y, w, h]: Rect) -> impl Iterator<Item = (Rect, PaneControl)> {
+/// (see [`pane_control_count`]); they never wrap onto a second row. `pop_out` adds Pop Out (Pop
+/// In while floating) at the left end of the row, where it is the first to drop out.
+pub(super) fn header_buttons(
+    [x, y, w, h]: Rect,
+    pop_out: bool,
+) -> impl Iterator<Item = (Rect, PaneControl)> {
     let size = PANE_CONTROL_SIZE;
-    let count = pane_control_count(w);
+    let standard = pane_control_count(w);
+    let mut controls: Vec<PaneControl> = PaneControl::ALL
+        .into_iter()
+        .skip(PANE_CONTROL_COUNT - standard)
+        .collect();
+    if pop_out && standard == PANE_CONTROL_COUNT && w >= POP_OUT_MIN_WIDTH {
+        controls.insert(0, PaneControl::PopOut);
+    }
+    let count = controls.len();
     let top = ((HEADER_HEIGHT - size) * 0.5).max(0.0);
     let margin = (w - count as f32 * size).clamp(0.0, 6.0);
-    PaneControl::ALL
+    controls
         .into_iter()
-        .skip(PANE_CONTROL_COUNT - count)
         .enumerate()
         .filter_map(move |(col, control)| {
             let left = w - margin - (count - col) as f32 * size;
@@ -1084,6 +1125,7 @@ pub(super) fn card(
     colors: ChromeColors,
     body: UiColor,
     edge: Option<UiColor>,
+    elevation: super::tokens::Elevation,
 ) {
     if bounds[2] <= 0.0 || bounds[3] <= 0.0 {
         return;
@@ -1102,7 +1144,7 @@ pub(super) fn card(
         border: color,
         border_width: Some(width),
         radii: [colors.metrics.pane_radius; 4],
-        shadows: super::tokens::elevation(super::tokens::Elevation::Card, colors.dark),
+        shadows: super::tokens::elevation(elevation, colors.dark),
         ..Default::default()
     });
 }
@@ -1126,7 +1168,7 @@ pub(super) fn controls_visible(app: &App, view: &PaneView, card: Rect) -> bool {
     if view.pane == app.focused {
         return true;
     }
-    let pane = app.geometry().pane(view.rect);
+    let pane = app.geometry().view(view);
     app.overlay == Overlay::None
         && contains(card, app.pane_pointer(view, &pane, app.logical_pointer()))
 }
@@ -1246,9 +1288,10 @@ pub(super) fn header(
             ..Default::default()
         });
     }
-    let pane = app.geometry().pane(view.rect);
+    let pane = app.geometry().view(view);
     let pointer = app.pane_pointer(view, &pane, app.logical_pointer());
     let zoomed = app.zoomed(&view.pane);
+    let pop_out = app.pop_out_state(&view.pane);
     let mut right = x + w - 8.0;
     // The pane controls are tertiary ink on every pane, focused or not.
     let color = super::tokens::text_tertiary(colors.dark);
@@ -1257,7 +1300,7 @@ pub(super) fn header(
     let reveal = app.controls_reveal(&view.pane, wanted);
     let show_controls = reveal > 0.0;
     let controls_start = scene.len();
-    for (rect, control) in header_buttons(bounds) {
+    for (rect, control) in header_buttons(bounds, pop_out.is_some()) {
         // Room is reserved only while the controls are (or are about to be) shown: a pane
         // without them gives the title and path the whole header.
         if wanted {
@@ -1817,6 +1860,7 @@ mod tests {
                     colors,
                     NONE,
                     Some(edge),
+                    crate::app::tokens::Elevation::Card,
                 );
                 let shapes = scene.shapes();
                 assert_eq!(shapes.len(), 1);
@@ -1842,7 +1886,7 @@ mod tests {
         for width in [480, 240, 200, 150, 112, 88, 66, 44] {
             let geometry = Geometry::new((width, 400), 1.0, (8.0, 16.0));
             let [x, y, w, h] = geometry.pane([0.0, 0.0, 1.0, 1.0]).header;
-            let buttons = header_buttons([x, y, w, h]).collect::<Vec<_>>();
+            let buttons = header_buttons([x, y, w, h], false).collect::<Vec<_>>();
             assert_eq!(buttons.len(), pane_control_count(w));
             assert!(buttons.len() <= previous, "fewer controls as it narrows");
             previous = buttons.len();
@@ -1881,7 +1925,7 @@ mod tests {
             let pane = geometry
                 .with_appearance(appearance)
                 .pane([0.5, 0.5, 0.5, 0.5]);
-            let current = header_buttons(pane.header).collect::<Vec<_>>();
+            let current = header_buttons(pane.header, false).collect::<Vec<_>>();
             assert_eq!(current.len(), 4);
             if let Some(previous) = &buttons {
                 assert!(previous == &current);
@@ -1898,7 +1942,7 @@ mod tests {
             .with_appearance(appearance)
             .pane([0.5, 0.5, 0.5, 0.5]);
         assert_eq!(hidden.header[3], 0.0);
-        assert_eq!(header_buttons(hidden.header).count(), 0);
+        assert_eq!(header_buttons(hidden.header, false).count(), 0);
         assert_eq!(
             hidden.content[1] - hidden.card[1],
             appearance.metrics.pane_padding

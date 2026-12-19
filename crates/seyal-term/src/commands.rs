@@ -314,6 +314,7 @@ impl App {
             }
             Command::Find => self.open_find(),
             Command::ReopenClosed => self.action("pane.reopen", json!({})),
+            Command::PopOutPane => self.action("pane.float_toggle", json!({"pane":self.focused})),
             Command::ToggleBroadcast => match self.rt.call("tab.broadcast", json!({})) {
                 Ok(v) => {
                     let on = v["broadcast"] == true;

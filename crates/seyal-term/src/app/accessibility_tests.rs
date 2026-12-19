@@ -6,6 +6,7 @@ fn accessible_test_pane(screen: Screen) -> AccessiblePane {
         id: "pane-1".into(),
         screen: Arc::new(screen),
         header: [10.0, 20.0, 350.0, 42.0],
+        pop_out: None,
         zoomed: false,
         title: "Shell".into(),
         tab: "Terminal".into(),
