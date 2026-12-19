@@ -414,14 +414,11 @@ mod tests {
     fn a_fifo_is_refused_at_once() {
         let h = Home::new("fifo");
         let fifo = h.0.join(".claude/projects/p/pipe.jsonl");
-        rustix::fs::mknodat(
-            rustix::fs::CWD,
-            &fifo,
-            rustix::fs::FileType::Fifo,
-            rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR,
-            0,
-        )
-        .unwrap();
+        let made = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap();
+        assert!(made.success(), "mkfifo");
         // Nothing has the other end open: opening it for reading blocking would hang forever.
         assert_eq!(
             read_claude(&h, fifo.to_str().unwrap(), 1),
@@ -568,7 +565,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(got.entries.len(), 1);
-        assert!(!got.entries[0].contains(&secret), "{:?}", got.entries);
+        assert!(!got.entries[0].contains(secret), "{:?}", got.entries);
         assert!(!got.entries[0].to_lowercase().contains("customliteral"));
         assert!(got.entries[0].contains("[redacted]"));
 
