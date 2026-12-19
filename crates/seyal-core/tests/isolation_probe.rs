@@ -73,3 +73,39 @@ fn setup_tells_the_user_the_integrations_are_not_isolated() {
         "{text}"
     );
 }
+
+#[test]
+fn isolation_run_confines_child_to_reported_platform_mechanism() {
+    let rt = Runtime::new();
+    let caps = rt.call("isolation.capabilities", json!({})).unwrap();
+    if caps["supported"] != true {
+        assert_eq!(
+            rt.call("isolation.run", json!({"argv": ["/usr/bin/true"]}))
+                .unwrap_err()
+                .code,
+            "unsupported"
+        );
+        return;
+    }
+    if cfg!(target_os = "linux") {
+        let host_net = std::fs::read_link("/proc/self/ns/net").unwrap();
+        let run = rt
+            .call(
+                "isolation.run",
+                json!({"argv": ["/bin/readlink", "/proc/self/ns/net"], "network": false}),
+            )
+            .unwrap();
+        let id = run["job"].as_str().unwrap();
+        let waited = rt
+            .call("job.wait", json!({"job": id, "timeout_ms": 10000}))
+            .unwrap();
+        assert_eq!(waited["state"], "succeeded", "{waited}");
+        let output = rt.call("job.output", json!({"job": id})).unwrap();
+        let child_net = output["text"].as_str().unwrap().trim();
+        assert!(
+            child_net.starts_with("net:[") && child_net.ends_with(']'),
+            "{output}"
+        );
+        assert_ne!(child_net, host_net.to_string_lossy());
+    }
+}
