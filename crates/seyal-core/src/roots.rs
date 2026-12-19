@@ -1,9 +1,10 @@
 //! Where file-reading actions may read, and where capture may write.
 //!
 //! Authorized roots are the directories an admin set with `files.roots`, plus the state
-//! directory. A path is canonicalized (symlinks resolved) before the check, and the canonical
-//! path is what callers open, so a symlink inside a root cannot lead outside it. With no roots
-//! set only the state directory is readable.
+//! directory. A path is canonicalized to identify its authorized root, then that root is opened
+//! from `/` by descriptor without following any component; the remaining names are walked below
+//! the held root descriptor without following links. With no roots set only the state directory
+//! is readable.
 
 use std::{
     ffi::OsStr,
@@ -31,6 +32,30 @@ fn open_at(dir: BorrowedFd<'_>, name: &OsStr, flags: i32, mode: u32) -> std::io:
     )?)
 }
 
+/// Opens an absolute directory from a stable `/` descriptor. Every component, including the
+/// configured root itself and its ancestors, is opened without following symlinks.
+fn open_absolute_dir(path: &Path) -> std::io::Result<OwnedFd> {
+    use rustix::fs::{open, Mode, OFlags, RawMode};
+    if !path.is_absolute() {
+        return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
+    }
+    let mut cur = open(
+        "/",
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        Mode::from_bits_truncate(0 as RawMode),
+    )?;
+    for component in path.components() {
+        match component {
+            Component::RootDir => {}
+            Component::Normal(name) => {
+                cur = open_at(cur.as_fd(), name, libc::O_RDONLY | libc::O_DIRECTORY, 0)?;
+            }
+            _ => return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput)),
+        }
+    }
+    Ok(cur)
+}
+
 /// Opens `rel` below the directory `root`, one component at a time, each opened with
 /// `O_NOFOLLOW`: a symlink anywhere below the root (including one swapped in after the path was
 /// checked) fails the open instead of being followed out of the root. The last component is
@@ -43,7 +68,7 @@ fn open_below(root: &Path, rel: &Path, last_flags: i32, mode: u32) -> std::io::R
             _ => Err(std::io::Error::from(std::io::ErrorKind::InvalidInput)),
         })
         .collect::<Result<_, _>>()?;
-    let rootfd = File::open(root)?;
+    let rootfd = open_absolute_dir(root)?;
     let Some((last, dirs)) = comps.split_last() else {
         return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
     };
@@ -110,15 +135,6 @@ pub enum Create {
     Append,
     /// Like `Append`, readable too (a resumable partial is hashed before it is extended).
     AppendRead,
-}
-
-/// Opens a directory without following a final link.
-fn open_below_dir(dir: &Path) -> std::io::Result<File> {
-    use std::os::unix::fs::OpenOptionsExt;
-    std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
-        .open(dir)
 }
 
 fn denied_race() -> ErrorBody {
@@ -377,7 +393,7 @@ impl Runtime {
         if self.refuse_state(&canon.join(name)).is_err() {
             return false;
         }
-        let Ok(held) = open_below_dir(&canon) else {
+        let Ok(held) = self.open_dir_in(&canon.to_string_lossy(), &self.read_roots()) else {
             return false;
         };
         use rustix::fs::{AtFlags, FileType, statat, unlinkat};
@@ -458,7 +474,12 @@ impl Runtime {
         let (root, rel) = Self::under(path, roots)?;
         self.refuse_state(&root.join(&rel))?;
         if rel.as_os_str().is_empty() {
-            return File::open(&root).map_err(|e| err("io", e.to_string()));
+            return open_absolute_dir(&root)
+                .map(File::from)
+                .map_err(|e| match e.raw_os_error() {
+                    Some(libc::ELOOP | libc::ENOTDIR | libc::EMLINK) => denied_race(),
+                    _ => err("io", e.to_string()),
+                });
         }
         open_below(&root, &rel, libc::O_RDONLY | libc::O_DIRECTORY, 0)
             .map(File::from)
@@ -542,16 +563,19 @@ impl Runtime {
         if from.parent() != Some(dir) {
             return Err(err("invalid_params", "rename stays within one directory"));
         }
-        // Both ends are judged as typed, and an existing destination by what it is on disk.
+        // Open and hold the authorized parent before checking either entry. All entry checks and
+        // the rename then refer to this same directory, even if its path is replaced meanwhile.
         let canon_dir =
             std::fs::canonicalize(dir).map_err(|_| err("not_found", "directory does not exist"))?;
         self.refuse_state_write(&canon_dir.join(a))?;
         self.refuse_state_write(&canon_dir.join(b))?;
-        // By metadata, without following a link or opening anything: a FIFO there must not block.
-        if let Ok(dest) = std::fs::symlink_metadata(canon_dir.join(b)) {
-            self.refuse_writable_identity(&dest)?;
-        }
         let held = self.open_dir_in(&dir.to_string_lossy(), &self.read_roots())?;
+        // Inspect an existing destination relative to the held parent. Nonblocking open avoids
+        // hanging on a FIFO; O_NOFOLLOW means a link is never traversed.
+        if let Ok(fd) = open_at(held.as_fd(), b, libc::O_RDONLY | libc::O_NONBLOCK, 0) {
+            let dest = File::from(fd);
+            self.refuse_writable_file(&dest)?;
+        }
         rustix::fs::renameat(&held, a, &held, b)
             .map_err(|e| err("io", std::io::Error::from(e).to_string()))
     }
@@ -581,5 +605,32 @@ impl Runtime {
             return Err(err("denied", "the target is a symlink"));
         }
         Ok(full)
+    }
+}
+
+#[cfg(test)]
+mod fs_confinement_tests {
+    use super::open_absolute_dir;
+    use std::{fs, os::unix::fs::symlink, time::SystemTime};
+
+    #[test]
+    fn absolute_root_walk_rejects_symlink_ancestors_and_opens_real_roots() {
+        let suffix = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let base = std::env::current_dir()
+            .unwrap()
+            .join(format!("target/seyal-fs-confine-{suffix}"));
+        let actual = base.join("actual");
+        let alias = base.join("alias");
+        fs::create_dir_all(&actual).unwrap();
+        symlink(&actual, &alias).unwrap();
+
+        assert!(open_absolute_dir(&actual).is_ok());
+        assert!(open_absolute_dir(&alias.join("child")).is_err());
+
+        fs::remove_file(alias).unwrap();
+        fs::remove_dir_all(base).unwrap();
     }
 }
