@@ -1016,6 +1016,11 @@ impl Settings {
             Some(c) => crate::consent::Consent::from_store(&c),
             None => crate::consent::Consent::adopting(&s.values, had_store),
         };
+        // A consent setting the person never set keeps the value they approved when its
+        // default has changed since (an upgrade does not turn the MCP integration on).
+        for (k, v) in s.consent.pinned(&s.values) {
+            s.values.insert(k, v);
+        }
         s
     }
 

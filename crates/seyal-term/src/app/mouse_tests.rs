@@ -1316,6 +1316,27 @@ fn float_drag_math_keeps_the_card_inside_with_a_minimum_size() {
 }
 
 #[test]
+fn a_drag_whose_card_was_docked_elsewhere_ends_at_the_first_refusal() {
+    let mut app = wide_window();
+    let (_, right) = two_panes(&mut app);
+    app.call("pane.float", json!({"pane":right}));
+    app.refresh_layout();
+    app.transition = None;
+    let at = app.geometry().view(&view(&app, &right)).header;
+    mv!(app, [at[0] + 30.0, at[1] + 20.0]);
+    press(&mut app);
+    assert!(app.float_drag.is_some());
+    // Another client docks the card while the button is still down.
+    app.rt.call("pane.dock", json!({"pane":right})).unwrap();
+    mv!(app, [at[0] - 90.0, at[1] + 35.0]);
+    assert!(app.float_drag.is_none(), "the drag ends at the refusal");
+    // Further moves before the button comes up do nothing more.
+    mv!(app, [at[0] - 120.0, at[1] + 45.0]);
+    release(&mut app);
+    assert!(!view(&app, &right).floating);
+}
+
+#[test]
 fn header_drag_moves_and_edge_drag_resizes_through_the_action_and_the_shell_survives() {
     let mut app = wide_window();
     let (_, right) = two_panes(&mut app);

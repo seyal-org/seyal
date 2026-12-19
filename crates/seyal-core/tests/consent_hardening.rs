@@ -809,12 +809,18 @@ fn an_upgrade_adopts_the_consent_values_stored_before_the_record_existed_and_hol
     let mut env: Value = serde_json::from_str(&std::fs::read_to_string(&sf).unwrap()).unwrap();
     env["data"].as_object_mut().unwrap().remove("_consent");
     std::fs::write(&sf, env.to_string()).unwrap();
-    // The file asks for what was stored and, besides, for a grant that was never stored.
-    std::fs::write(&f, BOTH_ON).unwrap();
+    // The file asks for what was stored and, besides, for a grant that was never stored. An
+    // older store that never set the grant lived with it off (its default then), so the
+    // integration stays off and the file's "on" is held.
+    std::fs::write(
+        &f,
+        "version = 1\n[mcp]\ngrant = true\n[timeline]\nsnapshots = true\n",
+    )
+    .unwrap();
     let r = runtime(&d);
     ok(&r, "config.reload", json!({"path": f}));
     assert_eq!(value(&r, "timeline.snapshots"), true, "stored value kept");
-    assert_eq!(value(&r, "mcp.grant"), true, "file-only value held");
+    assert_eq!(value(&r, "mcp.grant"), false, "file-only value held");
     let asks = pending(&r);
     assert_eq!(asks.len(), 1, "{asks:?}");
     assert!(
@@ -831,7 +837,37 @@ fn an_upgrade_adopts_the_consent_values_stored_before_the_record_existed_and_hol
         "request.answer",
         json!({"id": asks[0]["id"], "approve": true}),
     );
+    assert_eq!(value(&r, "mcp.grant"), true);
+}
+
+#[test]
+fn an_upgrade_never_turns_the_agent_integration_on_for_a_record_that_had_it_off() {
+    let d = dir("grant-upgrade");
+    let f = d.join("config.toml");
+    let r = runtime(&d);
+    ok(
+        &r,
+        "settings.set",
+        json!({"key": "timeline.snapshots", "value": true}),
+    );
+    drop(r);
+    // As a build with the grant off by default left it: approved off, no stored value.
+    let sf = d.join("settings.json");
+    let mut env: Value = serde_json::from_str(&std::fs::read_to_string(&sf).unwrap()).unwrap();
+    let data = env["data"].as_object_mut().unwrap();
+    data.remove("mcp.grant");
+    data["_consent"]["approved"]["mcp.grant"] = json!(false);
+    std::fs::write(&sf, env.to_string()).unwrap();
+    let r = runtime(&d);
+    assert_eq!(value(&r, "mcp.grant"), false, "the approved value stands");
+    // A config file that says off matches it: nothing is held, and it stays off.
+    std::fs::write(&f, "version = 1\n[mcp]\ngrant = false\n").unwrap();
+    ok(&r, "config.reload", json!({"path": f}));
     assert_eq!(value(&r, "mcp.grant"), false);
+    assert!(pending(&r).is_empty(), "{:?}", pending(&r));
+    // A fresh install gets the default.
+    let fresh = runtime(&dir("grant-fresh"));
+    assert_eq!(value(&fresh, "mcp.grant"), true);
 }
 
 /// A source of connections that accepts only when the test says so, so a program can connect,

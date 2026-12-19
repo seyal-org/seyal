@@ -23,12 +23,14 @@ fn matches(marker: &str, name: &str) -> bool {
     }
 }
 
-/// The glyph of the nearest folder, from `cwd` up to the repository root (a folder holding
-/// `.git`) or `home` (never looked at itself), that holds a marker file. Within a folder the
-/// earlier marker wins. At most `MAX_DIRS` folders and `MAX_ENTRIES` entries each are read.
+/// The glyph of the nearest folder, from `cwd` up to `project` (the project's top folder, as
+/// Core finds it from `ui.project_markers`; searched itself) or `home` (never looked at itself),
+/// that holds a marker file. Within a folder the earlier marker wins. At most `MAX_DIRS` folders
+/// and `MAX_ENTRIES` entries each are read.
 pub(crate) fn find(
     cwd: &Path,
     home: Option<&Path>,
+    project: Option<&Path>,
     markers: &[(String, String)],
 ) -> Option<String> {
     if markers.is_empty() {
@@ -40,16 +42,12 @@ pub(crate) fn find(
             return None;
         }
         let mut best: Option<usize> = None;
-        let mut repository_root = false;
         if let Ok(entries) = std::fs::read_dir(dir) {
             for entry in entries.take(MAX_ENTRIES).flatten() {
                 let name = entry.file_name();
                 let Some(name) = name.to_str() else {
                     continue;
                 };
-                if name == ".git" {
-                    repository_root = true;
-                }
                 if let Some(index) = markers.iter().position(|(marker, _)| matches(marker, name)) {
                     best = Some(best.map_or(index, |b| b.min(index)));
                 }
@@ -58,7 +56,7 @@ pub(crate) fn find(
         if let Some(index) = best {
             return Some(markers[index].1.clone());
         }
-        if repository_root {
+        if project == Some(dir) {
             return None;
         }
         dir = dir.parent()?;
@@ -114,7 +112,7 @@ mod tests {
     }
 
     #[test]
-    fn the_nearest_folder_with_a_marker_wins_and_the_repository_root_stops_the_search() {
+    fn the_nearest_folder_with_a_marker_wins_and_the_project_top_stops_the_search() {
         let root = scratch("nearest");
         let repo = root.join("repo");
         let sub = repo.join("web/src");
@@ -122,7 +120,9 @@ mod tests {
         fs::create_dir_all(repo.join(".git")).unwrap();
         fs::write(repo.join("Cargo.toml"), "").unwrap();
         fs::write(repo.join("web/package.json"), "").unwrap();
-        let find = |cwd: &Path| find(cwd, Some(&root), &markers());
+        // Core reports the repository as the project while it has its marker folder.
+        let project = std::cell::RefCell::new(Some(repo.clone()));
+        let find = |cwd: &Path| find(cwd, Some(&root), project.borrow().as_deref(), &markers());
         assert_eq!(
             find(&sub).as_deref(),
             Some("node"),
@@ -140,7 +140,11 @@ mod tests {
         // Above the repository root is never searched.
         fs::write(root.join("go.mod"), "").unwrap();
         assert_eq!(find(&sub).as_deref(), Some("git"));
+        // Above the project's top folder is never searched, whatever marks it.
         fs::remove_dir_all(repo.join(".git")).unwrap();
+        assert_eq!(find(&sub), None, "the project top stops it");
+        *project.borrow_mut() = None;
+        fs::remove_file(root.join("go.mod")).unwrap();
         assert_eq!(find(&sub), None, "the home folder is not searched");
         fs::write(root.join("main.tf"), "").unwrap();
         let other = root.join("infra");
@@ -164,16 +168,16 @@ mod tests {
         fs::create_dir_all(&deep).unwrap();
         fs::write(root.join("Cargo.toml"), "").unwrap();
         assert_eq!(
-            find(&deep, None, &markers()),
+            find(&deep, None, None, &markers()),
             None,
             "too far up to be found"
         );
         assert_eq!(
-            find(&root, Some(&root), &markers()),
+            find(&root, Some(&root), None, &markers()),
             None,
             "home itself shows the shell"
         );
-        assert_eq!(find(&deep, None, &[]), None);
+        assert_eq!(find(&deep, None, None, &[]), None);
         let _ = fs::remove_dir_all(&root);
     }
 

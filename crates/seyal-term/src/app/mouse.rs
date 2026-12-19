@@ -405,10 +405,14 @@ impl App {
             .rt
             .call("pane.float_rect", json!({"pane":pane,"rect":rect}))
         {
+            // Said once: the card is gone or docked (another client, a close), so the drag ends
+            // here rather than failing again on every move until the button comes up.
             self.toast(format!("Could not move the pane: {}", error.message));
-        } else {
+            self.end_float_drag();
             self.refresh_layout();
+            return;
         }
+        self.refresh_layout();
         self.force_dirty = true;
         self.sync();
     }

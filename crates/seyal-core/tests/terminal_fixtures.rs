@@ -335,6 +335,19 @@ fn imported_extended_colours_apply_to_a_live_pty_without_losing_cells() {
     let (red, green, blue, ..) = rgb(&cell(&r, &sid, 0, 3));
     assert_eq!((red, green, blue), (5, 10, 15));
 
+    // A refused call changes nothing: the bad cursor shape is caught before the theme goes.
+    assert_eq!(
+        r.call(
+            "session.theme",
+            json!({"session": sid, "theme": null, "cursor_style": "star"})
+        )
+        .unwrap_err()
+        .code,
+        "invalid_params"
+    );
+    thread::sleep(Duration::from_millis(200));
+    assert_eq!(rgb(&cell(&r, &sid, 0, 0)).0, 18, "theme kept");
+
     ok(&r, "session.theme", json!({"session": sid, "theme": null}));
     until("extended palette removed", || {
         rgb(&cell(&r, &sid, 0, 0)).0 == 255

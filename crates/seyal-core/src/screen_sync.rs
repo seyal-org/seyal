@@ -269,12 +269,15 @@ impl Runtime {
                 }
                 let a: A = params(p)?;
                 let session = self.get(&a.session)?;
+                // Checked before anything changes: a refused call changes nothing.
+                let cursor = a
+                    .cursor_style
+                    .as_deref()
+                    .map(cursor_style_named)
+                    .transpose()?;
                 session.set_theme(a.theme);
-                if let Some(style) = a.cursor_style {
-                    session.set_default_cursor(
-                        cursor_style_named(&style)?,
-                        a.cursor_blink.unwrap_or(true),
-                    );
+                if let Some(style) = cursor {
+                    session.set_default_cursor(style, a.cursor_blink.unwrap_or(true));
                 }
                 Ok(json!({"session": a.session}))
             }

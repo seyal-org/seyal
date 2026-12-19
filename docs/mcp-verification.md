@@ -1,6 +1,6 @@
 # MCP adapter: what is tested
 
-`seyal-mcp` (and `seyal-term --mcp`) speak MCP over stdio. Methods handled (`crates/seyal-core/src/mcp.rs`): `initialize`, `ping`, `tools/list`, `tools/call`, `resources/list` and `prompts/list` (both empty), `shutdown`. Tools are generated from the action registry with JSON schemas; the adapter holds the `mcp` profile only after an opt-in ([permissions](mcp-permissions.md)).
+`seyal-mcp` (and `seyal-term --mcp`) speak MCP over stdio. Methods handled (`crates/seyal-core/src/mcp.rs`): `initialize`, `ping`, `tools/list`, `tools/call`, `resources/list` and `prompts/list` (both empty), `shutdown`. Tools are generated from the action registry with JSON schemas; the adapter holds the `mcp` profile while `mcp.grant` is on (the default for a new install) or with a token ([permissions](mcp-permissions.md)).
 
 | Area | Test |
 |---|---|

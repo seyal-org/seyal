@@ -35,7 +35,7 @@ A client launched inside a Seyal pane can inherit `SEYAL_PANE_TOKEN`. Its pane g
 
 ### The shared profile
 
-The shared profile is on by default (`mcp.grant`, shown in Settings > Agents as **Integrate with installed agents**), so the agents you have installed can use Seyal's tools at once. A person can check or restore it on the running service.
+The shared profile is on by default on a new install (`mcp.grant`, shown in Settings > Agents as **Integrate with installed agents**), so the agents you have installed can use Seyal's tools at once. An upgrade keeps an existing install's choice: if it was off, it stays off until you turn it on. A person can check or restore it on the running service.
 
 ```sh
 seyal --ctl settings.set '{"key":"mcp.grant","value":true}'

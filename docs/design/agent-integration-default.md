@@ -14,7 +14,7 @@ Nothing about the gates changes. Approval gates for destructive and approval-req
 - `mcp.grant` is a consent key: a config file edit or an action without the `approve` scope is held and asks a person ([consent hardening](consent-hardening.md)).
 - Remote hosts stay outside the profile unless a token names them. Approval gates (`gate.require`, push confirmation) still ask a person.
 - Narrowing still works: `SEYAL_SCOPES` in the client's environment, and tokens with their own scopes and expiry.
-- A value a person already stored (on or off) is kept; only a fresh install gets the new default.
+- A value a person already stored (on or off) is kept; only a fresh install gets the new default. The store keeps only explicit values, so an existing install with none would otherwise read the new default: on load, a consent key with no stored value whose approved value differs from today's default keeps the approved value (`Consent::pinned`), and a store from before the consent record that never set the grant is adopted as off, its default then (`previous_default`).
 
 ## Why
 

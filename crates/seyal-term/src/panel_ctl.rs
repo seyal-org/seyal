@@ -442,7 +442,8 @@ impl App {
                 let cwd = row.cwd.as_deref().filter(|cwd| cwd.starts_with('/'));
                 match cwd {
                     Some(cwd) if context && manifest.is_shell(&program) => {
-                        self.folder_tile(cwd, &manifest).unwrap_or(program)
+                        let project = row.project.clone();
+                        self.folder_tile(cwd, project, &manifest).unwrap_or(program)
                     }
                     _ => program,
                 }
@@ -463,10 +464,11 @@ impl App {
     }
 
     /// The `:glyph` token of the project `cwd` is in, from the cache; a lookup is started when the
-    /// answer is missing or stale.
+    /// answer is missing or stale. The search stops at `project`, the top folder Core found.
     fn folder_tile(
         &mut self,
         cwd: &str,
+        project: Option<String>,
         manifest: &super::process_manifest::Manifest,
     ) -> Option<String> {
         let token = |glyph: &str| format!("{}{glyph}", super::process_manifest::GLYPH_TOKEN);
@@ -479,7 +481,12 @@ impl App {
         let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
         let key = cwd.to_owned();
         let search = move || {
-            super::tile_context::find(std::path::Path::new(&key), home.as_deref(), &markers)
+            super::tile_context::find(
+                std::path::Path::new(&key),
+                home.as_deref(),
+                project.as_deref().map(std::path::Path::new),
+                &markers,
+            )
         };
         let Some(proxy) = self.proxy.clone() else {
             // No event loop (a headless run): ask here; the lookup reads a few folders.
