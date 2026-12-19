@@ -17,7 +17,7 @@ You should see `Seyal is ready` in the pane.
 
 ## 2. Split the pane
 
-Press **Cmd+D** to split right, or **Cmd+Shift+D** to split down. Click the new pane and run `pwd`. Each pane is its own shell. Press **Cmd+T**, or the **+** in the tab strip, for a new tab.
+Press **Cmd+D** to split right, or **Cmd+Shift+D** to split down. Click the new pane and run `pwd`. Each pane is its own shell. Press **Cmd+T**, or the **+** next to the tabs, for a new tab.
 
 ## 3. Find an action by name
 

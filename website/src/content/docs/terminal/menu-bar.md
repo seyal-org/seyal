@@ -26,7 +26,7 @@ Seyal adds no shortcuts to its menus: none of its items shows or registers one, 
 
 One exception comes from macOS, not Seyal. macOS adds Enter Full Screen (⌃⌘F) to the View menu, and Emoji & Symbols (⌃⌘Space) and Start Dictation to the Edit menu, and the menu receives a key press before Seyal's own key bindings do. By default nothing changes (⌃⌘F is already Seyal's full-screen key and does the same thing), but if you bind ⌃⌘F or ⌃⌘Space to something else in `[keys]`, macOS takes that chord first and your binding will not run. Pick another chord for those. Whether Start Dictation and Emoji & Symbols work with Seyal's text input has not been verified. Your keys are listed in [Keyboard shortcuts](/start/keyboard/).
 
-**Settings…** has no key. ⌘, already means "previous workspace" in Seyal.
+**Settings…** shows no key in the menu, like every Seyal menu item, but **Cmd+,** (**Ctrl+,** on Linux) opens it. (**Not in release 2026.12.16**) In the release no key opens Settings.
 
 ## The menu-bar icon
 

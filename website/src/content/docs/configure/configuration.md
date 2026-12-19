@@ -44,7 +44,7 @@ Palette preferences, sidebar width, and workspace colors save to the active TOML
 stow --target="$HOME" seyal
 ```
 
-The example below sets a dark app with the Aurora palette, workspaces-only navigation, and a separate terminal theme. Its named color applies to each workspace called **Infrastructure**.
+The example below sets a dark app with the Aurora palette, a sidebar that lists every workspace with its tabs, and a separate terminal theme. Its named color applies to each workspace called **Infrastructure**.
 
 ```toml
 version = 1

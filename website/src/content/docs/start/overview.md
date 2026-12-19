@@ -20,7 +20,7 @@ Terminal tabs end with their window, and it is hard to tell which of several pan
 - **Keep shells alive.** Close the window and reopen it to return to the same running shells. If the service itself stops, Seyal restores the layout with fresh shells. [Session state](/terminal/session-state/)
 - **Arrange work.** Workspaces, tabs, and split panes, with a navigable workspace tree. [Layouts](/terminal/layout/)
 - **Find an action.** Press **Cmd+Shift+P** to search every action by name. [Keyboard](/start/keyboard/)
-- **See what needs you.** When an agent reports that it is waiting, or Seyal recognizes it, the sidebar and bell show it, and **Cmd+J** jumps to it. [Notifications](/terminal/notifications/)
+- **See what needs you.** When an agent reports that it is waiting, or Seyal recognizes it, the sidebar and bell show it, and **Cmd+J** jumps to it (on the development branch, also to a pane with a pending request). [Notifications](/terminal/notifications/)
 - **Review changes.** Show changed files and a diff beside the terminal in a Git checkout. [Worktrees and diffs](/terminal/git-review/)
 - **Script it.** The same actions are available from `seyal --ctl`, a local socket, and MCP. [CLI](/reference/cli/)
 

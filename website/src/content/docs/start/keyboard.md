@@ -8,15 +8,19 @@ description: "Find the default shortcuts and inspect your effective bindings."
 | New workspace | Cmd+N |
 | New tab | Cmd+T |
 | Split right / down | Cmd+D / Cmd+Shift+D |
-| Pop the focused pane out to float, or back in | Cmd+Option+O |
+| Pop the focused pane out to float, or back in (not in release 2026.12.16) | Cmd+Option+O |
 | Search terminal scrollback | Cmd+F |
 | Open the action palette | Cmd+Shift+P |
 | Open Settings (Ctrl+, on Linux; not in release 2026.12.16) | Cmd+, |
-| Switch the sidebar between full and rail | Cmd+Backslash |
-| Show or hide the sidebar | Cmd+Option+Backslash |
+| Switch the sidebar between full and rail (not in release 2026.12.16; there it shows or hides the sidebar) | Cmd+Backslash |
+| Show or hide the sidebar (not in release 2026.12.16) | Cmd+Option+Backslash |
+| Open or close the notifications inbox (not in release 2026.12.16) | Cmd+Shift+B |
+| Open or close Connections (not in release 2026.12.16) | Cmd+Shift+K |
+| Open or close Activity (agents and background work) | Cmd+Option+0 |
+| Reopen the last closed pane | Cmd+Shift+T |
 | Rename the pane / tab / workspace | Ctrl+Shift+F2 / Ctrl+Shift+F3 / Ctrl+Shift+F4 |
 | Show changes / files | Cmd+Shift+G / Cmd+Shift+O |
-| Jump to a blocked agent | Cmd+J |
+| Jump to a blocked agent, or a pane with a pending request (the request part is not in release 2026.12.16) | Cmd+J |
 | Inspect effective shortcuts | Cmd+? |
 
 Use the palette for actions such as resizing, moving panes, or choosing a layout. See the [complete keyboard reference](https://github.com/seyal-org/seyal/blob/v2026.12.16/docs/term-keys.md).

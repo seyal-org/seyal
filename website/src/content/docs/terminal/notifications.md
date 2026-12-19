@@ -5,6 +5,8 @@ description: Find blocked agents, finished work, and recent changes.
 
 ## Check the bell
 
+**Not in release 2026.12.16.** In the release the bell opens a list of agents that need input or have finished, and **Cmd+J** cycles through blocked agents only. The inbox below is on the development branch.
+
 Click the bell, or press **Cmd+Shift+B** (**Ctrl+Shift+B** on Linux and Windows), to open the inbox. The number on the bell is how many entries need you. The inbox has three groups:
 
 - **Needs you** lists requests, agents waiting for input and problems. A request has **Review**, which opens the full request where you can allow it, and **Reject**, which answers no at once. An agent has **Show**.
@@ -50,7 +52,7 @@ For scripts and headless clients, `attention.list` shows blocked agents and pend
 
 ## Review activity and changes
 
-Press **Cmd+Option+0** to open the Activity view of the right panel: your agents (needs input, working, done, failed) and background work, each with a status chip. Click a row, or select it with the arrow keys and press **Enter**, to jump to its pane. Press the shortcut again to close it. Use the Changes view for the diff. Use the pane and repository output to verify a completed task before relying on its results.
+Press **Cmd+Option+0** to open the Activity view of the right panel: your agents (needs input, working, done, failed) and background work, each with a status chip. (**Not in release 2026.12.16**) In the release, **Cmd+Option+0** opens background activity, changes and review views. Click a row, or select it with the arrow keys and press **Enter**, to jump to its pane. Press the shortcut again to close it. Use the Changes view for the diff. Use the pane and repository output to verify a completed task before relying on its results.
 
 See [how agent status works](/agents/).
 

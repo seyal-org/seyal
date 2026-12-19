@@ -22,18 +22,18 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `ui.light_palette` | `"light"` | The theme for light appearance: `light` (shown as Porcelain) or `sand`. It colours the sidebar, tabs, pane cards and the terminal text, cursor, selection and colours. |
 | `ui.dark_palette` | `"graphite"` | The theme for dark appearance: `graphite` or `aurora`. It colours the whole app like the light one. |
 | `ui.accent` | `""` | Highlight colour for selection and focus. Empty uses the palette's own accent. |
-| `ui.workspace_colors` | `"#3662e3,#439288,#ca3a31,#883ae1"` | Used on tab stripes, focus outlines and the sidebar only. Status colours never use these. |
+| `ui.workspace_colors` | `"#3662e3,#439288,#ca3a31,#883ae1"` | Used on tab stripes, focus outlines and the sidebar only. Status colours never use these. (**Not in release 2026.12.16**) On the development branch, only on each workspace's dot in the title-bar dropdown and the sidebar. |
 | `ui.status_working` | `"#3662e3"` | Colour for verified agent activity. |
-| `ui.status_waiting` | `"#e08a1e"` | Colour for an agent waiting for input or approval. |
-| `ui.status_running` | `"#2fa14a"` | Colour for a running command or a successful finish. |
-| `ui.status_failed` | `"#d9453b"` | Colour for a verified failure. |
+| `ui.status_waiting` | `"#e08a1e"` | Colour for an agent waiting for input or approval. (**Not in release 2026.12.16**) The release default is `"#cc7c2e"`. |
+| `ui.status_running` | `"#2fa14a"` | Colour for a running command or a successful finish. (**Not in release 2026.12.16**) The release default is `"#4ca154"`. |
+| `ui.status_failed` | `"#d9453b"` | Colour for a verified failure. (**Not in release 2026.12.16**) The release default is `"#ca3a31"`. |
 | `ui.status_idle` | `"#97a2b6"` | Colour for a verified idle agent. These are the light-finish defaults; the dark finishes use brighter ones until you set a colour, and a colour you set applies to both. |
 | `ui.text_size` | `12` | Size of sidebar, tabs and dialogs. Does not change terminal text. |
 | `term.font_family` | `"monospace"` | The font used inside every pane. Needs a monospaced font. |
 | `term.font_size` | `14` | Size of terminal text. |
 | `ui.pane_header` | `"minimal"` | What the one-row pane header shows after the title: `minimal` the folder, `compact` the program, `detailed` both. The header is one row in every mode. |
 | `term.animations` | `true` | Animate panes and popovers. |
-| `term.reduced_motion` | `false` | Turn animations off: tab and workspace switches, menus, lenses, toasts and panel resizing then jump straight to their end. Seyal also follows the system setting. |
+| `term.reduced_motion` | `false` | Turn animations off: tab and workspace switches, menus, lenses, toasts and panel resizing then jump straight to their end. Seyal also follows the system setting, and stops animations while the system's increased contrast is on. |
 
 ### Terminal
 
@@ -61,8 +61,8 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `ui.tabs` | `"sidebar"` | Where the active workspace's tabs are listed: in the sidebar or in the title bar (`titlebar`). Settings shows one **Tab placement** control, Sidebar, Rail or Title bar, which sets this and `ui.sidebar` together. With the tabs in the title bar the sidebar stays and shows only the agents and processes section. **Not in release 2026.12.16.** |
 | `ui.sidebar_mode` | `"panes"` | What the sidebar lists: the active workspace's tabs (`tabs`), those tabs with the active tab's panes under it (`panes`), or every workspace with its tabs nested under it (`workspaces`). The Settings window shows it only while Tab placement is Sidebar. **Not in release 2026.12.16**: the release lists workspaces, their tabs and panes. |
 | `ui.sidebar_width` | `41` | Width of the expanded sidebar, in steps of about 6 points (41 is about 256 points). Settings shows it in points. **Not in release 2026.12.16**: the default is 41 here and 32 in the release. |
-| `ui.sidebar_padding` | `14` | Space at the sides of the sidebar rows. |
-| `ui.sidebar_spacing` | `2` | Space between sidebar rows. |
+| `ui.sidebar_padding` | `14` | Space at the sides of the sidebar rows. (**Not in release 2026.12.16**) The release default is `7`. |
+| `ui.sidebar_spacing` | `2` | Space between sidebar rows. (**Not in release 2026.12.16**) The release default is `7`. |
 | `ui.agents_height` | `224` | Height of the Agents & processes section under the tabs. Drag its divider to change it. |
 | `ui.agents_collapsed` | `false` | Fold the Agents & processes section to its header. |
 | `ui.shortcut_hints` | `true` | Hold the command key alone to show each tab, workspace and button's shortcut as a small badge. Any other key, a click or leaving the window hides them. |
@@ -77,11 +77,11 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `ui.process_icons_context` | `true` | A shell at its prompt takes the tile of the project it is in (Rust, Node, Python, Go, Ruby, Java, container, cloud or git), found from marker files in its folder or the ones above it. The subtitle stays the folder and the program. |
 | `ui.process_icons` | `""` | Extra process-icon entries separated by semicolons: a glyph (`shell git build agent test logs folder bench node remote vm python go ruby java k8s editor db monitor cloud container run`), a `#RRGGBB` colour and program names, for example `git #ef6a3a jj; test #2fa36b mytests`. `@marker FILE glyph` lines choose a shell's tile from files in its folder and `@launcher NAME [WORD...]` lines name programs that run another, such as `uv run`. Yours come before the shipped list; a program in no entry gets a run glyph in a hue taken from its name. |
 | `ui.show_pane_status` | `true` | Show verified agent status in pane headers. |
-| `ui.pane_padding` | `18` | Space between a pane's side edges and its text. The bottom keeps 4 less. |
-| `ui.pane_gap` | `10` | Space between split panes. |
+| `ui.pane_padding` | `18` | Space between a pane's side edges and its text. The bottom keeps 4 less. (**Not in release 2026.12.16**) The release default is `10`. |
+| `ui.pane_gap` | `10` | Space between split panes. (**Not in release 2026.12.16**) The release default is `2`. |
 | `ui.border_width` | `1` | Thickness of pane and sidebar borders. |
 | `ui.corner_radius` | `5` | Roundness of selections and controls. |
-| `ui.pane_radius` | `14` | Roundness of pane corners. |
+| `ui.pane_radius` | `14` | Roundness of pane corners. (**Not in release 2026.12.16**) The release default is `0`. |
 | `ui.window_inset` | `5` | Margin around the panes so rounded window corners do not clip them. 0 turns it off. (Not in release 2026.12.16) |
 | `mux.last_tab_behavior` | `"keep_empty"` | Keep an empty workspace, or end its session. |
 | `mux.undo_close_secs` | `10` | How long a closed pane's session is kept so you can reopen it. |
@@ -139,7 +139,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 
 | Key | Default | Use |
 | --- | --- | --- |
-| `keys.prefix` | `"ctrl+b"` | Chord that starts a key sequence. Separate several with commas. |
+| `keys.prefix` | `"ctrl+b"` | Chord that starts a key sequence. Separate several with commas. (**Not in release 2026.12.16**) Sequences such as `ctrl+b d` are no longer bound by default; choose **Keyboard Shortcut Style…** (`keys.preset`, preset `prefix`) to install them. |
 | `keys.sequence_timeout_ms` | `900` | How long a started sequence waits for its next key. |
 | `keys.repeat_ms` | `600` | How long a repeatable binding stays armed after it ran. 0 never repeats. |
 | `palette.keep_advanced` | `false` | Keep advanced commands in the command palette when you open it again. (Not in release 2026.12.16) |
