@@ -24,6 +24,22 @@ const ON_DESCENDANT: &[(&str, &str)] = &[
     ("agent.focus", "agent"),
 ];
 
+/// Whether [`Runtime::spawn_gate`] decides `method` for a pane's own agent.
+pub(crate) fn decided_by_spawn(method: &str) -> bool {
+    matches!(
+        method,
+        "agent.start"
+            | "agent.handover"
+            | "agent.handovers"
+            | "agent.result"
+            | "agent.delegation"
+            | "agent.wait"
+            | "approval.request"
+            | "approval.status"
+            | "approval.run"
+    ) || ON_DESCENDANT.iter().any(|(m, _)| *m == method)
+}
+
 impl Runtime {
     fn owns_agent(&self, session: &str, name: &str) -> bool {
         let child = self.agents.locked().get(name).map(|a| a.session.clone());
@@ -39,19 +55,7 @@ impl Runtime {
         params: &Value,
     ) -> Option<Result<(), ErrorBody>> {
         let (pane, session) = crate::access::spawn_source(caller)?;
-        let handled = matches!(
-            method,
-            "agent.start"
-                | "agent.handover"
-                | "agent.handovers"
-                | "agent.result"
-                | "agent.delegation"
-                | "agent.wait"
-                | "approval.request"
-                | "approval.status"
-                | "approval.run"
-        ) || ON_DESCENDANT.iter().any(|(m, _)| *m == method);
-        if !handled {
+        if !decided_by_spawn(method) {
             return None;
         }
         let denied = |m: String| Some(Err(err("denied", m)));
