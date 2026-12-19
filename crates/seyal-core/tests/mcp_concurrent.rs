@@ -1,0 +1,332 @@
+//! The MCP stdio adapter does not let one request hold up the ones behind it (#134): a long
+//! `agent.wait` runs on its own daemon connection, so a quick call on the same stdio stream is
+//! answered while it is still waiting. No daemon is involved; the "daemon" is a scripted call.
+//!
+//! Nothing here depends on timing: a blocked call is released by something the test observes (a
+//! reply line, another call), and a lost wake-up would show as a failed assertion, not a hang
+//! (every wait has a generous bound).
+use std::{
+    collections::VecDeque,
+    io::{BufRead, Cursor, Read, Write},
+    sync::{
+        Arc, Condvar, Mutex,
+        atomic::{AtomicUsize, Ordering::SeqCst},
+    },
+    time::{Duration, Instant},
+};
+
+use serde_json::{Value, json};
+use seyal_core::mcp::{CallFn, serve_concurrent};
+
+const BOUND: Duration = Duration::from_secs(30);
+
+/// A one-shot latch a blocked call waits on.
+#[derive(Clone, Default)]
+struct Latch(Arc<(Mutex<bool>, Condvar)>);
+impl Latch {
+    fn release(&self) {
+        *self.0.0.lock().unwrap() = true;
+        self.0.1.notify_all();
+    }
+    /// True if released within the bound.
+    fn wait(&self) -> bool {
+        let g = self.0.0.lock().unwrap();
+        let (g, _) = self
+            .0
+            .1
+            .wait_timeout_while(g, BOUND, |released| !*released)
+            .unwrap();
+        *g
+    }
+}
+
+/// Collects output; `on_line` sees each complete reply line as it is flushed.
+struct Out {
+    buf: Arc<Mutex<Vec<u8>>>,
+    seen: usize,
+    on_line: Box<dyn Fn(&Value) + Send>,
+    fail: bool,
+}
+impl Out {
+    fn new(on_line: impl Fn(&Value) + Send + 'static) -> (Out, Arc<Mutex<Vec<u8>>>) {
+        let buf = Arc::new(Mutex::new(Vec::new()));
+        let out = Out {
+            buf: buf.clone(),
+            seen: 0,
+            on_line: Box::new(on_line),
+            fail: false,
+        };
+        (out, buf)
+    }
+}
+impl Write for Out {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        if self.fail {
+            return Err(std::io::Error::other("peer closed"));
+        }
+        self.buf.lock().unwrap().extend_from_slice(b);
+        Ok(b.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        let text = String::from_utf8(self.buf.lock().unwrap().clone()).unwrap();
+        for l in text.lines().skip(self.seen) {
+            // Every line is whole JSON, never a fragment of two replies.
+            (self.on_line)(&serde_json::from_str(l).expect("a whole reply line"));
+        }
+        self.seen = text.lines().count();
+        Ok(())
+    }
+}
+
+fn replies(buf: &Arc<Mutex<Vec<u8>>>) -> Vec<Value> {
+    String::from_utf8(buf.lock().unwrap().clone())
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect()
+}
+
+fn tool(id: u64, name: &str) -> String {
+    format!(
+        "{}\n",
+        json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":name,"arguments":{}}})
+    )
+}
+fn ping(id: u64) -> String {
+    format!("{}\n", json!({"jsonrpc":"2.0","id":id,"method":"ping"}))
+}
+fn ids(r: &[Value]) -> Vec<u64> {
+    r.iter().map(|v| v["id"].as_u64().unwrap()).collect()
+}
+fn text(r: &Value) -> String {
+    r["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+#[test]
+fn a_quick_call_is_answered_while_a_long_wait_is_still_running() {
+    let release = Latch::default();
+    let factory = {
+        let release = release.clone();
+        move || -> CallFn {
+            let release = release.clone();
+            Box::new(move |action: &str, _| match action {
+                // The wait ends only when the quick call has run: if requests were handled one
+                // at a time it would never be released.
+                "agent.wait" => Ok(json!({"released": release.wait()})),
+                _ => {
+                    release.release();
+                    Ok(json!({"quick": true}))
+                }
+            })
+        }
+    };
+    let (out, buf) = Out::new(|_| {});
+    let input = [tool(1, "seyal_agent_wait"), tool(2, "seyal_agent_list")].concat();
+    serve_concurrent(&mut Cursor::new(input.into_bytes()), out, 4, factory).unwrap();
+    let r = replies(&buf);
+    assert_eq!(ids(&r), [2, 1], "the quick reply comes first: {r:?}");
+    assert!(text(&r[1]).contains("\"released\": true"), "{r:?}");
+}
+
+#[test]
+fn ping_and_initialize_are_answered_while_every_worker_is_busy() {
+    let release = Latch::default();
+    let factory = {
+        let release = release.clone();
+        move || -> CallFn {
+            let release = release.clone();
+            Box::new(move |_, _| Ok(json!({"released": release.wait()})))
+        }
+    };
+    // The ping reply is what releases the blocked call.
+    let (out, buf) = Out::new({
+        let release = release.clone();
+        move |v| {
+            if v["id"] == 2 {
+                release.release();
+            }
+        }
+    });
+    let input = [tool(1, "seyal_agent_wait"), ping(2)].concat();
+    serve_concurrent(&mut Cursor::new(input.into_bytes()), out, 1, factory).unwrap();
+    let r = replies(&buf);
+    assert_eq!(ids(&r), [2, 1], "{r:?}");
+    assert!(text(&r[1]).contains("\"released\": true"), "{r:?}");
+}
+
+#[test]
+fn past_the_in_flight_limit_a_request_is_refused_at_once_not_queued() {
+    let release = Latch::default();
+    let factory = {
+        let release = release.clone();
+        move || -> CallFn {
+            let release = release.clone();
+            Box::new(move |_, _| Ok(json!({"released": release.wait()})))
+        }
+    };
+    // The refusal is what releases the one running request.
+    let (out, buf) = Out::new({
+        let release = release.clone();
+        move |v| {
+            if v["error"]["code"] == -32000 {
+                release.release();
+            }
+        }
+    });
+    let input = [tool(1, "seyal_agent_wait"), tool(2, "seyal_agent_list")].concat();
+    serve_concurrent(&mut Cursor::new(input.into_bytes()), out, 1, factory).unwrap();
+    let r = replies(&buf);
+    assert_eq!(ids(&r), [2, 1], "{r:?}");
+    assert_eq!(r[0]["error"]["code"], -32000, "{r:?}");
+    assert!(text(&r[1]).contains("\"released\": true"), "{r:?}");
+}
+
+/// Input that gives out the next request only once every earlier request has been answered, as
+/// a client that waits for each reply does.
+struct Lockstep {
+    pending: VecDeque<Vec<u8>>,
+    cur: Vec<u8>,
+    pos: usize,
+    delivered: usize,
+    answered: Arc<AtomicUsize>,
+}
+impl Read for Lockstep {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        let n = {
+            let b = self.fill_buf()?;
+            let n = b.len().min(out.len());
+            out[..n].copy_from_slice(&b[..n]);
+            n
+        };
+        self.consume(n);
+        Ok(n)
+    }
+}
+impl BufRead for Lockstep {
+    fn fill_buf(&mut self) -> std::io::Result<&[u8]> {
+        if self.pos >= self.cur.len() {
+            let Some(next) = self.pending.pop_front() else {
+                return Ok(&[]);
+            };
+            let end = Instant::now() + BOUND;
+            while self.answered.load(SeqCst) < self.delivered {
+                assert!(Instant::now() < end, "a reply never came");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            self.delivered += 1;
+            self.cur = next;
+            self.pos = 0;
+        }
+        Ok(&self.cur[self.pos..])
+    }
+    fn consume(&mut self, n: usize) {
+        self.pos += n;
+    }
+}
+
+#[test]
+fn a_client_that_waits_for_each_reply_uses_one_connection() {
+    let made = Arc::new(AtomicUsize::new(0));
+    let factory = {
+        let made = made.clone();
+        move || -> CallFn {
+            made.fetch_add(1, SeqCst);
+            Box::new(|_, _| Ok(json!({"ok": true})))
+        }
+    };
+    let answered = Arc::new(AtomicUsize::new(0));
+    let (out, buf) = Out::new({
+        let answered = answered.clone();
+        move |_| {
+            answered.fetch_add(1, SeqCst);
+        }
+    });
+    let mut input = Lockstep {
+        pending: (1..=6)
+            .map(|i| tool(i, "seyal_agent_list").into_bytes())
+            .collect(),
+        cur: vec![],
+        pos: 0,
+        delivered: 0,
+        answered,
+    };
+    serve_concurrent(&mut input, out, 8, factory).unwrap();
+    assert_eq!(ids(&replies(&buf)), [1, 2, 3, 4, 5, 6]);
+    assert_eq!(
+        made.load(SeqCst),
+        1,
+        "one request at a time needs one connection"
+    );
+}
+
+#[test]
+fn each_concurrent_request_gets_its_own_connection_and_its_own_reply() {
+    let made = Arc::new(AtomicUsize::new(0));
+    let release = Latch::default();
+    let factory = {
+        let (made, release) = (made.clone(), release.clone());
+        move || -> CallFn {
+            made.fetch_add(1, SeqCst);
+            let release = release.clone();
+            Box::new(move |_, _| Ok(json!({"released": release.wait()})))
+        }
+    };
+    // Three requests are running at once when the third reply is not yet possible: release them
+    // all once a ping sent after them has been answered.
+    let (out, buf) = Out::new({
+        let release = release.clone();
+        move |v| {
+            if v["id"] == 4 {
+                release.release();
+            }
+        }
+    });
+    let input = [
+        tool(1, "seyal_agent_wait"),
+        tool(2, "seyal_agent_wait"),
+        tool(3, "seyal_agent_wait"),
+        ping(4),
+    ]
+    .concat();
+    serve_concurrent(&mut Cursor::new(input.into_bytes()), out, 8, factory).unwrap();
+    let r = replies(&buf);
+    let mut got = ids(&r);
+    assert_eq!(got.remove(0), 4, "the ping is answered first: {r:?}");
+    got.sort_unstable();
+    assert_eq!(got, [1, 2, 3], "every request is answered once");
+    assert_eq!(made.load(SeqCst), 3);
+}
+
+#[test]
+fn a_closed_output_ends_the_server_with_the_write_error() {
+    let (mut out, _) = Out::new(|_| {});
+    out.fail = true;
+    let input: String = (1..=50).map(ping).collect();
+    let e = serve_concurrent(
+        &mut Cursor::new(input.into_bytes()),
+        out,
+        4,
+        || -> CallFn { Box::new(|_, _| Ok(json!({}))) },
+    )
+    .unwrap_err();
+    assert_eq!(e.to_string(), "peer closed");
+}
+
+#[test]
+fn an_oversized_line_is_refused_and_reading_goes_on() {
+    let (out, buf) = Out::new(|_| {});
+    let mut input = vec![b'x'; seyal_core::mcp::MAX_LINE_BYTES + 1];
+    input.push(b'\n');
+    input.extend_from_slice(ping(7).as_bytes());
+    serve_concurrent(&mut Cursor::new(input), out, 4, || -> CallFn {
+        Box::new(|_, _| Ok(json!({})))
+    })
+    .unwrap();
+    let r = replies(&buf);
+    assert_eq!(r.len(), 2, "{r:?}");
+    assert_eq!(r[0]["error"]["code"], -32600);
+    assert_eq!(r[1]["id"], 7);
+}

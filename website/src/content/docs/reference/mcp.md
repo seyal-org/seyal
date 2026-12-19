@@ -49,6 +49,12 @@ Ask the MCP client to use `tools/list` and try a read action such as listing the
 
 Set `SEYAL_MCP_PROFILE=full` in the client environment to list all tools available to the caller. This changes discovery only. If calls report that the MCP profile is off, check the selected runtime, token or shared grant, and requested scope.
 
+## Long waits and concurrent calls
+
+**Not in release 2026.12.16.** A long call such as `seyal_agent_wait` no longer holds up the calls behind it on the same stdio connection. The adapter works on up to 8 requests at once, each on its own connection to Seyal, and answers them in the order they finish. Match replies to requests by their JSON-RPC `id`. A client that waits for each reply still uses one connection. The grant applies to every one of these connections.
+
+**Not in release 2026.12.16.** While 8 requests are already running, a ninth is refused at once with JSON-RPC error `-32000` ("8 requests are already running; wait for one to finish") rather than queued. Retry it after one finishes. `initialize` and `ping` are always answered.
+
 ## Revoke access
 
 Set `mcp.grant` to false to disable the shared profile.

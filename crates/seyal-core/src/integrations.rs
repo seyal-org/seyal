@@ -197,75 +197,90 @@ pub fn ensure_running(
     Err("could not start Seyal (is seyal-term or seyald installed next to seyal-mcp?)".into())
 }
 
-/// Runs the MCP server on stdio until stdin closes. `app` is what to start when no Seyal is
-/// listening (the terminal app, normally); None means look next to this program.
-pub fn mcp_stdio(app: Option<std::path::PathBuf>) -> anyhow::Result<()> {
-    use crate::{client::Client, mcp, server};
+/// One connection's worth of adapter state: the daemon client and whether it has been restricted.
+/// Connecting is serialized across connections, so two requests arriving together while nothing
+/// is listening start Seyal once.
+fn adapter_call(socket: std::path::PathBuf, app: Option<std::path::PathBuf>) -> crate::mcp::CallFn {
+    use crate::client::Client;
     use serde_json::Value;
-    let socket = std::env::var_os("SEYAL_SOCKET")
-        .map(Into::into)
-        .unwrap_or_else(|| server::discover().socket);
+    static CONNECT: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let mut client: Option<Client> = None;
     let mut restricted = false;
-    let mut call = |action: &str, params: Value| -> Result<Value, String> {
-        if client.is_none() {
-            // Nothing listening: start Seyal (the app if installed) so "open a pane" just works.
-            if std::env::var_os("SEYAL_SOCKET").is_none()
-                && let Err(e) = ensure_running(std::time::Duration::from_secs(15), app.clone())
+    Box::new(
+        move |action: &str, params: Value| -> Result<Value, String> {
+            if client.is_none() {
+                let _one_at_a_time = CONNECT.lock().unwrap_or_else(|e| e.into_inner());
+                // Nothing listening: start Seyal (the app if installed) so "open a pane" just works.
+                if std::env::var_os("SEYAL_SOCKET").is_none()
+                    && let Err(e) = ensure_running(std::time::Duration::from_secs(15), app.clone())
+                {
+                    return Err(e);
+                }
+                client =
+                    Some(Client::connect(&socket).map_err(|e| {
+                        format!("cannot reach seyald at {}: {e}", socket.display())
+                    })?);
+            }
+            // An agent adapter is not a person: by default it holds read, input, task and control, never
+            // admin or approve (it cannot approve its own requests, change roots, issue tokens).
+            // SEYAL_SCOPES can only narrow that; SEYAL_TOKEN presents a scoped token
+            // whose scopes and targets (sessions, panes, hosts) then bind this adapter too.
+            if let Some(c) = client.as_mut()
+                && !restricted
             {
-                return Err(e);
+                // Inside a pane, its own token (the one the CLI uses) binds this adapter too.
+                if let Some(t) = std::env::var("SEYAL_TOKEN")
+                    .ok()
+                    .or_else(|| std::env::var("SEYAL_PANE_TOKEN").ok())
+                {
+                    c.call("core.auth", serde_json::json!({"token": t}))
+                        .map_err(|e| e.to_string())?;
+                }
+                // The adapter holds the `mcp` profile (profiles.rs): its scopes and the actions they
+                // resolve to, never remote hosts, tokens, plugins, secrets or approvals. Without a
+                // token the daemon grants it only once the user opted in (`mcp.grant`).
+                // SEYAL_SCOPES can only narrow it further, never widen it.
+                let mut restrict = serde_json::json!({"profile": "mcp"});
+                if let Ok(sc) = std::env::var("SEYAL_SCOPES") {
+                    let list: Vec<&str> = sc.split(',').map(str::trim).collect();
+                    restrict["scopes"] = serde_json::json!(list);
+                }
+                if let Err(e) = c.call("core.restrict", restrict) {
+                    // Refused (not opted in): this connection now holds nothing. Drop it so the next
+                    // call reconnects and asks again; turning the opt-in on then just works.
+                    client = None;
+                    return Err(e.to_string());
+                }
+                restricted = true;
             }
-            client = Some(
-                Client::connect(&socket)
-                    .map_err(|e| format!("cannot reach seyald at {}: {e}", socket.display()))?,
-            );
-        }
-        // An agent adapter is not a person: by default it holds read, input, task and control, never
-        // admin or approve (it cannot approve its own requests, change roots, issue tokens).
-        // SEYAL_SCOPES can only narrow that; SEYAL_TOKEN presents a scoped token
-        // whose scopes and targets (sessions, panes, hosts) then bind this adapter too.
-        if let Some(c) = client.as_mut()
-            && !restricted
-        {
-            // Inside a pane, its own token (the one the CLI uses) binds this adapter too.
-            if let Some(t) = std::env::var("SEYAL_TOKEN")
-                .ok()
-                .or_else(|| std::env::var("SEYAL_PANE_TOKEN").ok())
-            {
-                c.call("core.auth", serde_json::json!({"token": t}))
-                    .map_err(|e| e.to_string())?;
-            }
-            // The adapter holds the `mcp` profile (profiles.rs): its scopes and the actions they
-            // resolve to, never remote hosts, tokens, plugins, secrets or approvals. Without a
-            // token the daemon grants it only once the user opted in (`mcp.grant`).
-            // SEYAL_SCOPES can only narrow it further, never widen it.
-            let mut restrict = serde_json::json!({"profile": "mcp"});
-            if let Ok(sc) = std::env::var("SEYAL_SCOPES") {
-                let list: Vec<&str> = sc.split(',').map(str::trim).collect();
-                restrict["scopes"] = serde_json::json!(list);
-            }
-            if let Err(e) = c.call("core.restrict", restrict) {
-                // Refused (not opted in): this connection now holds nothing. Drop it so the next
-                // call reconnects and asks again; turning the opt-in on then just works.
+            let r = match client.as_mut() {
+                Some(c) => c.call(action, params).map_err(|e| e.to_string()),
+                None => Err("not connected to seyald".to_string()),
+            };
+            if r.as_ref().is_err_and(|e| e.contains("daemon closed")) {
                 client = None;
-                return Err(e.to_string());
+                restricted = false;
             }
-            restricted = true;
-        }
-        let r = match client.as_mut() {
-            Some(c) => c.call(action, params).map_err(|e| e.to_string()),
-            None => Err("not connected to seyald".to_string()),
-        };
-        if r.as_ref().is_err_and(|e| e.contains("daemon closed")) {
-            client = None;
-            restricted = false;
-        }
-        r
-    };
+            r
+        },
+    )
+}
+
+/// Runs the MCP server on stdio until stdin closes. `app` is what to start when no Seyal is
+/// listening (the terminal app, normally); None means look next to this program.
+///
+/// Requests run concurrently, each on its own daemon connection (see
+/// [`mcp::serve_concurrent`]), so one long wait does not delay the calls behind it.
+pub fn mcp_stdio(app: Option<std::path::PathBuf>) -> anyhow::Result<()> {
+    use crate::{mcp, server};
+    let socket: std::path::PathBuf = std::env::var_os("SEYAL_SOCKET")
+        .map(Into::into)
+        .unwrap_or_else(|| server::discover().socket);
     // Bounded lines: nothing past `mcp::MAX_LINE_BYTES` is buffered, however the peer behaves.
-    Ok(mcp::serve_lines(
+    Ok(mcp::serve_concurrent(
         &mut std::io::stdin().lock(),
-        &mut std::io::stdout().lock(),
-        &mut call,
+        std::io::stdout(),
+        mcp::MAX_IN_FLIGHT,
+        || adapter_call(socket.clone(), app.clone()),
     )?)
 }
