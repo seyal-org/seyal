@@ -900,7 +900,15 @@ fn turning_the_opt_in_off_cuts_off_a_connected_adapter() {
     assert_eq!(code(&mut d, "session.list", json!({})), "ok");
     rt.call("settings.set", json!({"key": "mcp.grant", "value": false}))
         .unwrap();
-    assert_eq!(code(&mut d, "session.list", json!({})), "auth_failed");
+    let err = d.call("session.list", json!({})).unwrap_err().to_string();
+    // The switch may be off without anyone turning it off (an upgrade keeps an old install off),
+    // so the reply says the profile is off, which agents are told to relay, and blames no one.
+    assert!(
+        err.starts_with("auth_failed")
+            && err.contains("mcp profile is off")
+            && !err.contains("user turned"),
+        "{err}"
+    );
     // A token-backed adapter is unaffected: its token is its grant.
     let t = issue(&rt, json!({"scopes": ["read"]}));
     let mut e = Client::connect(&sock).unwrap();

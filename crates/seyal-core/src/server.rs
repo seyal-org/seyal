@@ -602,7 +602,7 @@ fn handle_inner(
             failure(
                 req.id,
                 "auth_failed",
-                "the user turned mcp.grant off; this connection no longer holds the mcp profile (the adapter re-checks on its next call)".into(),
+                "the mcp profile is off (mcp.grant is now false), so this connection no longer holds it; a person can turn it on in Settings > Agents or with seyalctl, and the adapter re-checks on its next call".into(),
             )
         } else if stale {
             if let Some(t) = acc.token.clone() {
@@ -637,7 +637,7 @@ fn handle_inner(
             }
         } else if req.method == "core.restrict" {
             // A profile (F09) narrows to its scopes and resolved actions; an untokened `mcp`
-            // adapter holds it only when the user turned `mcp.grant` on, else it holds nothing.
+            // adapter holds it only while `mcp.grant` is on, else it holds nothing.
             let profile = req.params["profile"].as_str();
             let mut refused = None;
             if let Some(name) = profile {
