@@ -685,10 +685,15 @@ pub(super) enum CapSurface {
 
 pub(super) const CAP_HEIGHT: f32 = 18.0;
 
-/// The width of a cap showing `chord` (already formatted): padding 5 each side, at least square.
+/// The width of a cap showing `chord` (already formatted): the chord measured in the face it is
+/// drawn in, padding 5 each side, at least square. A per-character estimate cut wide glyphs
+/// (`^⇧W` showed as `^⇧…`).
 pub(super) fn keycap_width(chord: &str) -> f32 {
-    (10.0 + chord.chars().count() as f32 * 6.6).max(CAP_HEIGHT)
+    (10.0 + text_width_w(chord, CAP_TEXT, Weight::Regular)).max(CAP_HEIGHT)
 }
+
+/// The size of a keycap's chord text.
+const CAP_TEXT: f32 = 11.0;
 
 /// Draws one cap for the whole chord with its left edge at `left`, centred on `mid_y`. Returns the
 /// width, so a caller can lay caps and labels out, or right-align with [`keycap_width`].
@@ -711,7 +716,7 @@ pub(super) fn keycap(
         scene,
         rect,
         chord,
-        11.0,
+        CAP_TEXT,
         ink,
         Weight::Regular,
         Align::Center,

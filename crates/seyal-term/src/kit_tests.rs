@@ -740,3 +740,16 @@ fn the_subtitle_gap_after_a_menu_title_is_constant() {
         .fold((f32::MAX, f32::MIN), |(a, b), g| (a.min(*g), b.max(*g)));
     assert!(max - min < 0.01, "gaps vary: {gaps:?}");
 }
+
+#[test]
+fn a_keycap_is_wide_enough_for_its_whole_chord() {
+    // Wide glyphs (W, M, the modifier symbols) must not be cut to an ellipsis.
+    for chord in ["^⇧W", "⌃⌥⇧M", "Ctrl+Shift+W", "esc", "↵"] {
+        let room = keycap_width(chord) - 10.0;
+        assert!(
+            room >= text_width_w(chord, 11.0, Weight::Regular),
+            "{chord}: {room}"
+        );
+    }
+    assert_eq!(keycap_width("K").max(CAP_HEIGHT), keycap_width("K"));
+}
