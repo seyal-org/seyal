@@ -215,9 +215,18 @@ pub fn download_with(
     o: &Opts,
     finish: &dyn Fn(&Path, &Path) -> std::io::Result<()>,
 ) -> R<Value> {
-    download_with_ops(t, remote, local, f, o, &|| local.exists(), &|| {
-        let _ = std::fs::remove_file(part_path(local));
-    }, finish)
+    let ops = DownloadOps {
+        exists: &|| local.exists(),
+        discard: &|| std::fs::remove_file(part_path(local)).is_ok(),
+        finish,
+    };
+    download_with_ops(t, remote, local, f, o, &ops)
+}
+
+pub struct DownloadOps<'a> {
+    pub exists: &'a dyn Fn() -> bool,
+    pub discard: &'a dyn Fn() -> bool,
+    pub finish: &'a dyn Fn(&Path, &Path) -> std::io::Result<()>,
 }
 
 pub fn download_with_ops(
@@ -226,12 +235,10 @@ pub fn download_with_ops(
     local: &Path,
     mut f: File,
     o: &Opts,
-    exists: &dyn Fn() -> bool,
-    discard: &dyn Fn(),
-    finish: &dyn Fn(&Path, &Path) -> std::io::Result<()>,
+    ops: &DownloadOps<'_>,
 ) -> R<Value> {
     check_remote_path(remote)?;
-    if !o.overwrite && exists() {
+    if !o.overwrite && (ops.exists)() {
         return Err(format!(
             "{} exists; pass overwrite:true to replace it",
             local.display()
@@ -287,10 +294,13 @@ pub fn download_with_ops(
     f.flush().map_err(|e| e.to_string())?;
     let (local_h, n) = hash_prefix(&mut f, None).map_err(|e| e.to_string())?;
     if n != size || remote_hash(t, remote, None, o.timeout)? != local_h {
-        discard();
-        return Err("checksum mismatch; partial discarded".into());
+        return Err(if (ops.discard)() {
+            "checksum mismatch; partial discarded".into()
+        } else {
+            "checksum mismatch; partial retained because cleanup was refused".into()
+        });
     }
-    finish(&part, local).map_err(|e| e.to_string())?;
+    (ops.finish)(&part, local).map_err(|e| e.to_string())?;
     Ok(
         json!({"complete": true, "bytes": size, "total": size, "resumed_from": resumed_from,
         "sha256": local_h, "verified": true}),

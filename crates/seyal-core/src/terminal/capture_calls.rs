@@ -253,15 +253,18 @@ impl Runtime {
                     }
                     None => vec![],
                 };
-                let f = self
-                    .open_write(
-                        &path,
-                        if p["overwrite"].as_bool().unwrap_or(false) {
-                            crate::roots::Create::Truncate
-                        } else {
-                            crate::roots::Create::New
-                        },
-                    )
+                let parent = self.open_dir_in(&dir.to_string_lossy(), &self.read_roots())?;
+                let name = path.file_name().ok_or_else(|| err("invalid_params", "path must name a file"))?;
+                let f = self.open_write_held(
+                    &parent,
+                    &dir,
+                    name,
+                    if p["overwrite"].as_bool().unwrap_or(false) {
+                        crate::roots::Create::Truncate
+                    } else {
+                        crate::roots::Create::New
+                    },
+                )
                     .map_err(|e| {
                         if e.code == "conflict" {
                             err(
@@ -272,7 +275,6 @@ impl Runtime {
                             e
                         }
                     })?;
-                let parent = self.open_dir_in(&dir.to_string_lossy(), &self.read_roots())?;
                 use std::os::unix::fs::MetadataExt;
                 let metadata = f.metadata().map_err(|e| err("io", e.to_string()))?;
                 let identity = (metadata.dev(), metadata.ino());
@@ -281,7 +283,7 @@ impl Runtime {
                 })?;
                 let held = rustix::fs::statat(&parent, name, rustix::fs::AtFlags::SYMLINK_NOFOLLOW)
                     .map_err(|e| err("denied", e.to_string()))?;
-                if held.st_dev as u64 != identity.0 || held.st_ino as u64 != identity.1 {
+                if held.st_dev as u64 != identity.0 || held.st_ino != identity.1 {
                     return Err(err("denied", "capture file changed during creation"));
                 }
                 if let Some(n) = path.file_name().and_then(|n| n.to_str()) {
