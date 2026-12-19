@@ -108,6 +108,8 @@ pub struct Runtime {
     pub(crate) requests: Mutex<crate::requests::Requests>,
     pub(crate) pane_tree: crate::lockrank::Ranked<crate::pane_spawn::Tree>,
     pub(crate) pane_spawn_serial: Mutex<()>,
+    /// Programs being started that are not yet recorded (`pane_peer::Starting`).
+    pub(crate) starting: crate::pane_peer::Starting,
     pub(crate) approvals: Mutex<crate::approvals::Approvals>,
     pub(crate) request_cv: std::sync::Condvar,
     pub(crate) plugins: Mutex<crate::plugins::Plugins>,
@@ -385,6 +387,7 @@ impl Runtime {
                 "pane_tree",
             ),
             pane_spawn_serial: Mutex::default(),
+            starting: Default::default(),
             approvals: Mutex::new(Default::default()),
             request_cv: std::sync::Condvar::new(),
             plugins: Mutex::new(Default::default()),

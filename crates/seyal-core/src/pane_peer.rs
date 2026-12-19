@@ -176,23 +176,79 @@ fn session_and_group(pid: i32) -> Option<(i32, i32)> {
     Some((s.as_raw_nonzero().get(), g.as_raw_nonzero().get()))
 }
 
+/// Programs Core is starting whose process is not yet a root: a pane shell runs from the moment
+/// it is forked, before its session is recorded, and a job before its pid is stored. A start
+/// holds a [`Starting::begin`] guard from just before the fork until the process is recorded, and
+/// [`classify`] waits for the starts in flight before it reads the roots, so a program that
+/// connects in its first moments is placed like any other. Without it, such a program would be
+/// taken for an outside client (fail open).
+#[derive(Default)]
+pub(crate) struct Starting {
+    n: std::sync::Mutex<usize>,
+    cv: std::sync::Condvar,
+}
+
+/// One start in flight; ends when dropped (after the process is recorded, or the start failed).
+pub(crate) struct Started<'a>(&'a Starting);
+
+impl Starting {
+    pub(crate) fn begin(&self) -> Started<'_> {
+        *self.n.locked() += 1;
+        Started(self)
+    }
+
+    /// Waits up to `max` until no start is in flight. False when some still are.
+    fn settle(&self, max: std::time::Duration) -> bool {
+        let (n, _) = self
+            .cv
+            .wait_timeout_while(self.n.locked(), max, |n| *n > 0)
+            .unwrap_or_else(crate::sync::recover);
+        *n == 0
+    }
+}
+
+impl Drop for Started<'_> {
+    fn drop(&mut self) {
+        let mut n = self.0.n.locked();
+        *n = n.saturating_sub(1);
+        if *n == 0 {
+            self.0.cv.notify_all();
+        }
+    }
+}
+
+/// How long a connection waits for starts in flight (a fork and an insert: milliseconds).
+const SETTLE_MAX: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// Places the process id the system reports for a connection. `None` means outside every pane
 /// and job (the window, a shell in another terminal) or no panes or jobs exist at all. When
 /// panes or jobs exist and the peer cannot be placed (it already exited, or the process table
 /// cannot be read), it is capped like a program inside: failing open would let a program that
 /// exits right after connecting keep the connection with full scopes.
 pub(crate) fn classify(rt: &Arc<Runtime>, peer: Option<u32>) -> Option<Origin> {
+    classify_within(rt, peer, SETTLE_MAX)
+}
+
+fn classify_within(
+    rt: &Arc<Runtime>,
+    peer: Option<u32>,
+    settle: std::time::Duration,
+) -> Option<Origin> {
+    if peer == Some(std::process::id()) {
+        return None;
+    }
+    // A program being started may already be the peer: it must be a root before it is placed.
+    // Starts that do not finish in time leave nothing to call outside: fail closed.
+    let settled = rt.starting.settle(settle);
+    let outside = || (!settled).then_some(Origin::Unplaced);
     let roots = roots(rt);
     if roots.is_empty() {
-        return None;
+        return outside();
     }
     let Some(peer) = peer.and_then(|p| i32::try_from(p).ok()) else {
         // A platform that cannot name the peer cannot place it either.
         return cfg!(any(target_os = "linux", target_os = "macos")).then_some(Origin::Unplaced);
     };
-    if peer as u32 == std::process::id() {
-        return None;
-    }
     let Some((sid, pgid)) = session_and_group(peer) else {
         return Some(Origin::Unplaced);
     };
@@ -203,16 +259,17 @@ pub(crate) fn classify(rt: &Arc<Runtime>, peer: Option<u32>) -> Option<Origin> {
     {
         return Some(r.origin.clone());
     }
-    if known_outside(peer, sid, pgid) {
+    if settled && known_outside(peer, sid, pgid) {
         return None;
     }
     let (found, seen) = walk(&roots, peer, &mut probe);
     match found {
         Walk::Inside(o) => Some(o),
-        Walk::Outside => {
+        Walk::Outside if settled => {
             remember_outside(&seen);
             None
         }
+        Walk::Outside => Some(Origin::Unplaced),
         Walk::Unplaced => Some(Origin::Unplaced),
     }
 }
@@ -425,5 +482,29 @@ mod tests {
         );
         // This very process (the embedding application) is never capped.
         assert_eq!(classify(&rt, Some(std::process::id())), None);
+    }
+
+    #[test]
+    fn a_connection_during_a_start_waits_for_it_and_is_capped_if_it_never_ends() {
+        let rt = Runtime::new();
+        let other = std::os::unix::process::parent_id();
+        let quick = std::time::Duration::from_millis(50);
+        // No pane or job yet, but one is being started: its program may be the peer.
+        let start = rt.starting.begin();
+        assert_eq!(
+            classify_within(&rt, Some(other), quick),
+            Some(Origin::Unplaced)
+        );
+        // Once the start is recorded, the same connection is placed as usual.
+        let t = std::time::Instant::now();
+        std::thread::scope(|sc| {
+            sc.spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                drop(start);
+            });
+            assert_eq!(classify_within(&rt, Some(other), SETTLE_MAX), None);
+        });
+        assert!(t.elapsed() >= std::time::Duration::from_millis(100));
+        assert_eq!(classify_within(&rt, Some(other), quick), None);
     }
 }
