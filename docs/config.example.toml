@@ -219,8 +219,8 @@ version = 1
 [mcp]
 # Tools the MCP server offers agents: a short curated set, or every action (one of curated, full)
 # profile = "curated"
-# Opt in: let the MCP adapter hold the mcp profile. Off, an adapter without a token holds nothing (true or false)
-# grant = false
+# Let an untokened MCP adapter hold the scoped mcp profile. Off, it holds nothing (true or false)
+# grant = true
 # Extra action names (comma separated) to expose as MCP tools in the curated profile (text)
 # tools_allow = ""
 # MCP tool names (comma separated) to hide from agents (text)

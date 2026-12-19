@@ -46,15 +46,17 @@ pub(super) fn record_panics(role: &'static str) {
             .location()
             .map(|l| format!("{}:{}", l.file(), l.line()));
         let thread = std::thread::current().name().map(str::to_owned);
-        let entry = record(role, location.as_deref(), thread.as_deref(), &message);
-        let _ = append(&crash_file(), &entry, MAX_RECORDS);
+        if seyal_core::redact::panic_literals_loaded() {
+            let entry = record(role, location.as_deref(), thread.as_deref(), &message);
+            let _ = append(&crash_file(), &entry, MAX_RECORDS);
+        }
         previous(info);
     }));
 }
 
 /// One panic as a record: masked secrets, home shortened to `~`, message bounded.
 fn record(role: &str, location: Option<&str>, thread: Option<&str>, message: &str) -> Value {
-    let clean = |s: &str| shorten_home(&seyal_core::redact::scrub(s, &[]));
+    let clean = |s: &str| shorten_home(&seyal_core::redact::scrub_panic_text(s));
     let message: String = clean(message).chars().take(MAX_MESSAGE).collect();
     let at_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -63,7 +65,7 @@ fn record(role: &str, location: Option<&str>, thread: Option<&str>, message: &st
         "at_ms": at_ms,
         "version": env!("CARGO_PKG_VERSION"),
         "role": role,
-        "thread": thread,
+        "thread": thread.map(clean),
         "location": location.map(clean),
         "message": message,
     })
@@ -108,6 +110,25 @@ fn read_records(path: &Path) -> Vec<Value> {
         .collect()
 }
 
+fn redact_json_strings(rt: &Runtime, value: Value) -> Value {
+    match value {
+        Value::String(s) => json!(rt.redact_text(&s)),
+        Value::Array(items) => Value::Array(
+            items
+                .into_iter()
+                .map(|item| redact_json_strings(rt, item))
+                .collect(),
+        ),
+        Value::Object(items) => Value::Object(
+            items
+                .into_iter()
+                .map(|(key, value)| (rt.redact_text(&key), redact_json_strings(rt, value)))
+                .collect(),
+        ),
+        other => other,
+    }
+}
+
 /// The adapter a window renders with, as the window reports it to the service.
 pub(super) fn gpu_json(info: &wgpu::AdapterInfo, hardware: bool) -> Value {
     json!({
@@ -137,6 +158,14 @@ pub(super) fn sanitize_gpu(gpu: &Value) -> Option<Value> {
 
 /// Registers `app.diagnostics` on the service's runtime.
 pub(super) fn install(rt: &Arc<Runtime>, windows: Arc<Windows>) -> Result<(), ErrorBody> {
+    install_at(rt, windows, crash_file())
+}
+
+fn install_at(
+    rt: &Arc<Runtime>,
+    windows: Arc<Windows>,
+    crash_path: PathBuf,
+) -> Result<(), ErrorBody> {
     let weak = Arc::downgrade(rt);
     rt.register_untargeted_action(
         ActionSpec {
@@ -151,7 +180,9 @@ pub(super) fn install(rt: &Arc<Runtime>, windows: Arc<Windows>) -> Result<(), Er
                 message: "service is stopping".into(),
             })?;
             let core = rt.call("diagnostics.bundle", json!({}))?;
-            let gpus = windows.gpus();
+            let gpus = redact_json_strings(&rt, json!(windows.gpus()));
+            let gpus_empty = gpus.as_array().is_none_or(Vec::is_empty);
+            let crashes = redact_json_strings(&rt, json!(read_records(&crash_path)));
             Ok(json!({
                 "schema": "seyal.app-diagnostics/1",
                 "client": {
@@ -159,11 +190,11 @@ pub(super) fn install(rt: &Arc<Runtime>, windows: Arc<Windows>) -> Result<(), Er
                     "platform": std::env::consts::OS,
                     "arch": std::env::consts::ARCH,
                     "windows": gpus,
-                    "gpu_note": if gpus.is_empty() { "no window is attached: open one for its GPU adapter" } else { "the adapter each attached window renders with" },
+                    "gpu_note": if gpus_empty { "no window is attached: open one for its GPU adapter" } else { "the adapter each attached window renders with" },
                 },
-                "crashes": read_records(&crash_file()),
+                "crashes": crashes,
                 "core": core,
-                "privacy": "local only; secrets masked and home shortened best effort; review before sharing",
+                "privacy": "local only; built-in and configured secrets masked and home shortened best effort; review before sharing",
             }))
         },
     )
@@ -181,7 +212,7 @@ mod tests {
     }
 
     #[test]
-    fn records_mask_secrets_and_bound_the_message() {
+    fn records_mask_configured_secrets_and_bound_the_message() {
         let long = format!("token=abc123secret {}", "x".repeat(500));
         let r = record("window", Some("src/a.rs:1"), Some("main"), &long);
         let m = r["message"].as_str().unwrap();
@@ -189,6 +220,111 @@ mod tests {
         assert!(m.chars().count() <= MAX_MESSAGE);
         assert_eq!(r["role"], "window");
         assert_eq!(r["location"], "src/a.rs:1");
+    }
+
+    #[test]
+    fn diagnostics_export_masks_configured_crash_and_gpu_values() {
+        let path = temp("export");
+        let rt = Runtime::with_state(Some(path.with_file_name("layout.json")));
+        rt.call(
+            "privacy.config",
+            json!({"redact": ["CUSTOM_EXPORT_MARKER"]}),
+        )
+        .unwrap();
+        // An older row can predate the current masking rules.
+        let entry = json!({
+            "role": "legacy-test",
+            "message": "legacy-message CUSTOM_EXPORT_MARKER",
+        });
+        append(&path, &entry, MAX_RECORDS).unwrap();
+        let windows = Arc::new(Windows::default());
+        windows.report(
+            "synthetic",
+            PathBuf::from("/tmp/synthetic.sock"),
+            false,
+            None,
+            Some(json!({"name": "GPU-CUSTOM_EXPORT_MARKER", "driver_info": "driver CUSTOM_EXPORT_MARKER"})),
+        );
+        install_at(&rt, windows, path.clone()).unwrap();
+        let exported = rt.call("app.diagnostics", json!({})).unwrap();
+        assert_eq!(exported["crashes"][0]["role"], "legacy-test");
+        assert_eq!(exported["crashes"][0]["message"], "legacy-message ***");
+        assert_eq!(exported["client"]["windows"][0]["id"], "synthetic");
+        assert_eq!(exported["client"]["windows"][0]["gpu"]["name"], "GPU-***");
+        assert!(
+            !exported.to_string().contains("CUSTOM_EXPORT_MARKER"),
+            "{exported}"
+        );
+        let _ = crate::test_support::remove_own(path.parent().unwrap());
+    }
+
+    #[test]
+    fn panic_hook_subprocess_masks_stderr_and_persisted_record() {
+        const MARKER: &str = "PANIC-HOOK-CUSTOM-MARKER-82f1";
+        const CHILD: &str = "SEYAL_DIAGNOSTICS_PANIC_CHILD";
+        let test_name =
+            "app::diagnostics::tests::panic_hook_subprocess_masks_stderr_and_persisted_record";
+        if let Ok(mode) = std::env::var(CHILD) {
+            if mode != "omit" {
+                let state = std::env::var_os("SEYAL_STATE_DIR").unwrap();
+                let state = PathBuf::from(state);
+                let config = if mode == "invalid" {
+                    "[".to_owned()
+                } else {
+                    json!([MARKER]).to_string()
+                };
+                std::fs::write(state.join("privacy.json"), config).unwrap();
+                let _runtime = Runtime::with_state(Some(state.join("layout.json")));
+                assert_eq!(
+                    seyal_core::redact::panic_literals_loaded(),
+                    mode != "invalid"
+                );
+            }
+            seyal_core::redact::install_panic_hook();
+            record_panics("subprocess-test");
+            panic!("diagnostic payload {MARKER}");
+        }
+        let run_child = |mode: &str, path: &Path| {
+            std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", test_name, "--nocapture"])
+                .env(CHILD, mode)
+                .env("SEYAL_STATE_DIR", path.parent().unwrap())
+                .output()
+                .unwrap()
+        };
+        let path = temp("panic-loaded");
+        let out = run_child("loaded", &path);
+        assert!(
+            !out.status.success(),
+            "child panic test unexpectedly passed"
+        );
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !stderr.contains(MARKER),
+            "raw marker reached stderr: {stderr}"
+        );
+        assert!(
+            stderr.contains("***"),
+            "redacted panic missing from stderr: {stderr}"
+        );
+        let records = read_records(&path);
+        assert_eq!(records.len(), 1, "{records:?}");
+        assert!(!records[0].to_string().contains(MARKER), "{records:?}");
+        assert!(records[0]["message"].as_str().unwrap().contains("***"));
+        let _ = crate::test_support::remove_own(path.parent().unwrap());
+        for mode in ["omit", "invalid"] {
+            let path = temp(mode);
+            let omitted = run_child(mode, &path);
+            let omitted_stderr = String::from_utf8_lossy(&omitted.stderr);
+            assert!(!omitted.status.success());
+            assert!(!omitted_stderr.contains(MARKER), "{omitted_stderr}");
+            assert!(
+                omitted_stderr.contains("payload and backtrace omitted"),
+                "{omitted_stderr}"
+            );
+            assert!(!path.exists(), "unqualified panic persisted a row");
+            let _ = crate::test_support::remove_own(path.parent().unwrap());
+        }
     }
 
     #[test]

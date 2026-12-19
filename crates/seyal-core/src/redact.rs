@@ -96,35 +96,60 @@ pub(crate) fn redact_line(line: &str) -> String {
 /// The patterns `privacy.config` names, for the panic hook (a process-wide copy: the hook cannot
 /// reach a runtime). Kept current by the runtime that owns the configuration; with several
 /// runtimes in one process the last to change its patterns wins.
-static PANIC_LITERALS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+static PANIC_LITERALS: std::sync::Mutex<Option<Vec<String>>> = std::sync::Mutex::new(None);
+
+/// Masks a process-level diagnostic with the last runtime's configured patterns. If that
+/// configuration is unavailable, built-in credential masking still applies.
+pub fn scrub_panic_text(text: &str) -> String {
+    let literals = PANIC_LITERALS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    let Some(literals) = literals else {
+        return redact(text);
+    };
+    mask_literals(&redact(text), &literals, "***")
+}
 
 /// Sets the configured redaction patterns the panic hook masks besides the built-in shapes.
 pub fn set_panic_literals(list: Vec<String>) {
+    set_panic_configuration(Some(list));
+}
+
+pub(crate) fn set_panic_configuration(list: Option<Vec<String>>) {
     *PANIC_LITERALS.lock().unwrap_or_else(|e| e.into_inner()) = list;
+}
+
+pub fn panic_literals_loaded() -> bool {
+    PANIC_LITERALS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .is_some()
 }
 
 /// The text of a panic as the daemon prints it: thread, place and message, with the message passed
 /// through [`redact`] and the configured patterns (a panic message can carry a credential someone
 /// formatted into it), then the backtrace when `RUST_BACKTRACE` asks for one.
 pub fn panic_text(thread: &str, place: Option<(&str, u32)>, payload: &dyn std::any::Any) -> String {
+    if !panic_literals_loaded() {
+        return "thread '<omitted>' panicked: (payload and backtrace omitted; local redaction configuration unavailable)".into();
+    }
     let msg = payload
         .downcast_ref::<&str>()
         .map(|s| s.to_string())
         .or_else(|| payload.downcast_ref::<String>().cloned())
         .unwrap_or_else(|| "(non-text panic payload)".into());
     let at = place.map_or(String::new(), |(f, l)| format!(" at {f}:{l}"));
-    let literals = PANIC_LITERALS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .clone();
+    let thread = scrub_panic_text(thread);
+    let at = scrub_panic_text(&at);
     let mut out = format!(
         "thread '{thread}' panicked{at}:\n{}",
-        mask_literals(&redact(&msg), &literals, "***")
+        scrub_panic_text(&msg)
     );
     let bt = std::backtrace::Backtrace::capture();
     if bt.status() == std::backtrace::BacktraceStatus::Captured {
         out.push_str("\nstack backtrace:\n");
-        out.push_str(&mask_literals(&redact(&bt.to_string()), &literals, "***"));
+        out.push_str(&scrub_panic_text(&bt.to_string()));
     } else {
         out.push_str("\nnote: run with `RUST_BACKTRACE=1` for a backtrace");
     }

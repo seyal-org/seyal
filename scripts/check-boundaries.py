@@ -32,7 +32,10 @@ EMBEDDED = {
     "integrations::ensure_registered",
     "integrations::mcp_stdio",
     "runtime::ActionSpec",
-    "redact::scrub",  # the panic recorder masks credentials with the same function as Core's diagnostics
+    # The embedded Term panic recorder uses the same loaded mask as Core.
+    "redact::install_panic_hook",
+    "redact::panic_literals_loaded",
+    "redact::scrub_panic_text",
     "runtime::Runtime",
     "server::serve",
     "server::serve_new",

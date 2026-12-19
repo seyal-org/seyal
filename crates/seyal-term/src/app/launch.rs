@@ -3,6 +3,12 @@ use super::*;
 pub(crate) fn run() {
     let mut args = std::env::args().skip(1).collect::<Vec<_>>();
     #[cfg(feature = "embedded")]
+    seyal_core::redact::install_panic_hook();
+    #[cfg(not(feature = "embedded"))]
+    std::panic::set_hook(Box::new(|_| {
+        eprintln!("panic: privacy configuration unavailable; payload and backtrace omitted");
+    }));
+    #[cfg(feature = "embedded")]
     diagnostics::record_panics(match args.first().map(String::as_str) {
         Some("--service") => "service",
         Some("--ctl") => "ctl",

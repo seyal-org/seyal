@@ -61,15 +61,96 @@ fn core_info_reports_the_sandbox_probe_and_never_claims_managed_callers_are_isol
 
 #[test]
 fn setup_tells_the_user_the_integrations_are_not_isolated() {
+    let rt = Runtime::new();
+    let info = rt.call("core.info", json!({})).unwrap();
+    let status = info["isolation"]["sandbox"]["status"].as_str().unwrap();
+    let mechanism = info["isolation"]["sandbox"]["mechanism"]
+        .as_str()
+        .unwrap_or("none");
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_seyalctl"))
         .args(["setup", "no-such-agent"])
         .output()
         .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(
         text.contains("isolation:")
             && text.contains("not isolated from it")
-            && text.contains("OS sandbox"),
+            && text.contains(&format!(
+                "OS sandbox for isolation.run children here: {status} ({mechanism})"
+            )),
         "{text}"
     );
+}
+
+#[test]
+fn isolation_run_confines_child_to_reported_platform_mechanism() {
+    let rt = Runtime::new();
+    let caps = rt.call("isolation.capabilities", json!({})).unwrap();
+    if caps["supported"] != true {
+        let before = rt.call("job.list", json!({})).unwrap();
+        assert_eq!(
+            rt.call("isolation.run", json!({"argv": ["/usr/bin/true"]}))
+                .unwrap_err()
+                .code,
+            "unsupported"
+        );
+        assert_eq!(rt.call("job.list", json!({})).unwrap(), before);
+        return;
+    }
+    if cfg!(target_os = "linux") {
+        let host_net = std::fs::read_link("/proc/self/ns/net").unwrap();
+        let run = rt
+            .call(
+                "isolation.run",
+                json!({"argv": ["readlink", "/proc/self/ns/net"], "network": false}),
+            )
+            .unwrap();
+        assert_eq!(run["isolated"], true);
+        assert_eq!(run["mechanism"], caps["mechanism"]);
+        let id = run["job"].as_str().unwrap();
+        let waited = rt
+            .call("job.wait", json!({"job": id, "timeout_ms": 10000}))
+            .unwrap();
+        assert_eq!(waited["state"], "succeeded", "{waited}");
+        let output = rt.call("job.output", json!({"job": id})).unwrap();
+        let child_net = output["text"].as_str().unwrap().trim();
+        assert!(
+            child_net.starts_with("net:[") && child_net.ends_with(']'),
+            "{output}"
+        );
+        assert_ne!(child_net, host_net.to_string_lossy());
+    } else if cfg!(target_os = "macos") {
+        let root = common::unique_dir("isolation-probe");
+        std::fs::create_dir_all(&root).unwrap();
+        let ok_dir = root.join("allowed");
+        let bad_dir = root.join("forbidden");
+        std::fs::create_dir_all(&ok_dir).unwrap();
+        std::fs::create_dir_all(&bad_dir).unwrap();
+        let ok_dir = std::fs::canonicalize(ok_dir).unwrap();
+        let bad_dir = std::fs::canonicalize(bad_dir).unwrap();
+        let script = "printf a > \"$1\" && ! printf b > \"$2\"";
+        let run = rt
+            .call(
+                "isolation.run",
+                json!({
+                    "argv": ["/bin/sh", "-c", script, "isolation-probe", ok_dir.join("f").to_str().unwrap(), bad_dir.join("f").to_str().unwrap()],
+                    "write_paths": [ok_dir.to_str().unwrap()]
+                }),
+            )
+            .unwrap();
+        let id = run["job"].as_str().unwrap();
+        let waited = rt
+            .call("job.wait", json!({"job": id, "timeout_ms": 10000}))
+            .unwrap();
+        assert_eq!(waited["state"], "succeeded", "{waited}");
+        assert!(ok_dir.join("f").exists(), "allowed path is writable");
+        assert!(!bad_dir.join("f").exists(), "other paths are not");
+        assert!(run["limits"].as_array().unwrap().len() >= 2);
+        common::remove_own(&root).unwrap();
+    }
 }

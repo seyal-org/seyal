@@ -72,6 +72,9 @@ pub struct State {
     pub(crate) inflight: Mutex<std::collections::HashSet<String>>,
     /// JSON type of the last successful result per action (capability registry evidence).
     pub(crate) observed: std::sync::RwLock<std::collections::HashMap<String, &'static str>>,
+    /// Serializes saved-history writes with privacy deletion and invalidates in-flight snapshots.
+    pub(crate) history_gate: Mutex<()>,
+    pub(crate) history_epoch: std::sync::atomic::AtomicU64,
     /// Orders `more.json` snapshots (taken under `d`); see `save`.
     save_ticket: std::sync::atomic::AtomicU64,
     /// Highest ticket written; held only around the file write (a leaf lock).
@@ -103,6 +106,8 @@ impl State {
             rlive: Mutex::default(),
             inflight: Mutex::default(),
             observed: Default::default(),
+            history_gate: Mutex::new(()),
+            history_epoch: std::sync::atomic::AtomicU64::new(0),
             save_ticket: std::sync::atomic::AtomicU64::new(0),
             save_written: crate::lockrank::Ranked::new(
                 crate::lockrank::rank::MORE_SAVE_WRITTEN,
