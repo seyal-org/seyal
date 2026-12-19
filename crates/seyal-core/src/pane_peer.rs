@@ -178,10 +178,10 @@ fn session_and_group(pid: i32) -> Option<(i32, i32)> {
 
 /// Programs Core is starting whose process is not yet a root: a pane shell runs from the moment
 /// it is forked, before its session is recorded, and a job before its pid is stored. A start
-/// holds a [`Starting::begin`] guard from just before the fork until the process is recorded, and
-/// [`classify`] waits for the starts in flight before it reads the roots, so a program that
-/// connects in its first moments is placed like any other. Without it, such a program would be
-/// taken for an outside client (fail open).
+/// holds a [`Starting::begin`] guard from just before the fork until the process is recorded.
+/// When [`classify`] would answer "outside", it first waits for the starts handed out before it
+/// looked and places the peer again, so a program that connects in its first moments is placed
+/// like any other. Without it, such a program would be taken for an outside client (fail open).
 #[derive(Default)]
 pub(crate) struct Starting {
     st: std::sync::Mutex<Tickets>,
@@ -280,8 +280,10 @@ fn classify_within(
 
 enum Placed {
     At(Origin),
-    /// Found outside a moment ago: a program started since cannot be this process, which has a
-    /// session and group of its own (see `known_outside`).
+    /// Found outside a moment ago, checked against the process's current session and group: a
+    /// program being started has a session (a pane) or group (a job) of its own, so it matches
+    /// only through a pid reused within `OUTSIDE_TTL`, which the cache already takes as
+    /// negligible.
     KnownOutside,
     /// Outside every root read now, with the processes seen.
     Outside(Vec<i32>),
@@ -579,30 +581,67 @@ mod tests {
     fn starts_that_begin_after_a_connection_do_not_hold_it_back() {
         let rt = Runtime::new();
         let other = std::os::unix::process::parent_id();
-        let ms = std::time::Duration::from_millis;
         let early = rt.starting.begin();
-        let (tx, rx) = std::sync::mpsc::channel::<()>();
-        let t = std::time::Instant::now();
+        // The connection looks while only `early` runs; `late` begins after it and outlasts
+        // `early`: an unbroken stream of starts.
+        let mark = rt.starting.mark();
+        let late = rt.starting.begin();
         std::thread::scope(|sc| {
-            let rt = &rt;
             sc.spawn(move || {
-                // A start that begins while the connection waits, and outlasts the one it waits
-                // for: an unbroken stream of starts.
-                std::thread::sleep(ms(200));
-                let late = rt.starting.begin();
-                std::thread::sleep(ms(100));
+                std::thread::sleep(std::time::Duration::from_millis(100));
                 drop(early);
-                let _ = rx.recv_timeout(std::time::Duration::from_secs(30));
-                drop(late);
             });
-            assert_eq!(classify_within(rt, Some(other), SETTLE_MAX), None);
-            assert!(t.elapsed() < SETTLE_MAX, "it waited for the later start");
-            // A connection made now must wait for the later start too, and is capped meanwhile.
-            assert_eq!(
-                classify_within(rt, Some(other), ms(50)),
-                Some(Origin::Unplaced)
+            assert!(
+                rt.starting.settle(mark, SETTLE_MAX),
+                "it waited for the later start"
             );
-            tx.send(()).unwrap();
         });
+        // A connection that looks now must wait for `late` too, and is capped meanwhile.
+        let quick = std::time::Duration::from_millis(50);
+        assert_eq!(
+            classify_within(&rt, Some(other), quick),
+            Some(Origin::Unplaced)
+        );
+        drop(late);
+        assert_eq!(classify_within(&rt, Some(other), quick), None);
+    }
+
+    #[test]
+    fn an_ancestor_in_a_pane_session_is_inside_whatever_the_outside_cache_says() {
+        // 300's parent 200 shows neither the pane's group nor its terminal, but is in the pane
+        // shell's session (100).
+        let t = rows("200 1 200 ??\n300 200 300 ??\n");
+        let roots = [pane(100, Some("ttys001"))];
+        let mut p = |pid: i32| match t.iter().find(|r| r.pid == pid) {
+            Some(r) => Probe::Row(Row {
+                pid: r.pid,
+                ppid: r.ppid,
+                pgid: r.pgid,
+                tty: r.tty.clone(),
+            }),
+            None => Probe::Gone,
+        };
+        let mut ids = |pid: i32| (pid == 200).then_some((100, 200));
+        // Even with 200 remembered as outside (a reused pid), the pane comes first.
+        outside_cache()
+            .locked()
+            .insert(200, (100, 200, std::time::Instant::now()));
+        let found = walk(&roots, 300, &mut p, &mut ids).0;
+        outside_cache().locked().remove(&200);
+        assert!(matches!(found, Walk::Inside(Origin::Pane { .. })));
+    }
+
+    #[test]
+    fn a_pane_still_being_created_is_named_by_its_reserved_id() {
+        let rt = Runtime::new();
+        let argv = ["/bin/sh".to_string(), "-c".into(), "sleep 30".into()];
+        let session = rt.new_session(&argv, None, None).unwrap();
+        let reserved = rt.model.locked().reserve_pane(&session);
+        let origins: Vec<Origin> = roots(&rt).into_iter().map(|r| r.origin).collect();
+        assert!(origins.contains(&Origin::Pane {
+            session: session.clone(),
+            pane: Some(reserved),
+        }));
+        rt.end_session(&session);
     }
 }
