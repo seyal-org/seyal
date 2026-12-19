@@ -268,6 +268,23 @@ pub fn observe(screen_text: &str) -> State {
     }
 }
 
+/// Default for `agent.settle_ms`: how long a screen that matches nothing must stand still before
+/// it reads as idle. Longer than one tick of an on-screen timer that redraws once a second.
+pub const SETTLE_DEFAULT_MS: u64 = 1500;
+
+/// An observed `Idle` is only a screen that matched no work or prompt text; that is not evidence
+/// the agent has stopped, since a busy agent can draw a spinner or timer with none of the words
+/// `observe` knows. Such a screen reads `Unknown` until it has stood still for `settle`, so a
+/// screen that is still changing is never called idle. `None` (no change ever seen) carries no
+/// sign of motion. Blocked, working and unknown pass through, and a reported state is not
+/// touched here: an agent that says it is idle is believed over this check.
+pub fn settle_idle(observed: State, quiet: Option<Duration>, settle: Duration) -> State {
+    match (observed, quiet) {
+        (State::Idle, Some(q)) if q < settle => State::Unknown,
+        _ => observed,
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Report {
     pub state: State,
@@ -501,6 +518,23 @@ mod tests {
         assert_eq!(observe("Select language (press enter):"), State::Blocked);
         // Generic prompts needing interaction are blocked
         assert_eq!(observe("Press any key to continue"), State::Blocked);
+    }
+
+    #[test]
+    fn an_unrecognised_screen_is_unknown_until_it_has_stood_still() {
+        let settle = Duration::from_millis(1500);
+        let ms = |n| Some(Duration::from_millis(n));
+        // Still changing, or changed a moment ago: not idle, not known.
+        assert_eq!(settle_idle(State::Idle, ms(0), settle), State::Unknown);
+        assert_eq!(settle_idle(State::Idle, ms(1499), settle), State::Unknown);
+        // Quiet for the whole window: idle.
+        assert_eq!(settle_idle(State::Idle, ms(1500), settle), State::Idle);
+        // No change ever seen: nothing suggests motion.
+        assert_eq!(settle_idle(State::Idle, None, settle), State::Idle);
+        // Recognised states are never softened or promoted.
+        for s in [State::Blocked, State::Working, State::Unknown, State::Done] {
+            assert_eq!(settle_idle(s, ms(0), settle), s);
+        }
     }
 
     #[test]

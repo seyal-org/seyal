@@ -25,6 +25,12 @@
 - `agent.state` is emitted when the pair (state, wait kind) changes, so approval turning into a
   question is announced. `state` stays as it was for clients that ignore `wait`.
 - `agent.wait` is unchanged: `idle` with background work still counts as settled.
+- A screen that shows no work or prompt text Seyal recognises is not taken for idle at once: a busy
+  agent can draw a spinner or timer made of words Seyal does not know. Such a screen reads
+  `unknown` until it has stood still for `agent.settle_ms` (default 1500, range 200 to 30000),
+  then `idle`. `unknown` is not ready and not finished: `agent.wait` (default targets), prompt
+  delivery and handover wait for it. A screen that keeps changing never settles. A state the agent
+  reports itself (`idle` from a hook) is not delayed by this.
 - Any report expires after the report TTL (120 s by default), so a crashed agent does not show
   "working" for ever. A pending approval or question lasts longer, up to the ceiling
   `agent.wait_max_secs` (default 900, range 60 to 86400), because a person may take minutes to

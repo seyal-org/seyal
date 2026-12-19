@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use crate::{
     agent::{
         Agent, Lifetime, Limits, Report, Source, State, WaitIn, exit_failure, observe, resolve,
-        resolve_at, valid_name, wait_for,
+        resolve_at, settle_idle, valid_name, wait_for,
     },
     engine::api::{Key, KeyPress, Mods},
     runtime::{CallResult, Runtime, err, params, screen_text},
@@ -111,6 +111,12 @@ fn report_in_force(
 }
 
 impl Runtime {
+    /// How long a screen that matches nothing must stand still before it reads idle
+    /// (`agent.settle_ms`).
+    pub(crate) fn settle_window(&self) -> Duration {
+        Duration::from_millis(self.setting_int("agent.settle_ms").clamp(200, 30_000) as u64)
+    }
+
     /// How long reports last now: the report TTL and the ceiling for a pending approval.
     pub(crate) fn report_limits(&self) -> Limits {
         let secs = self.setting_int("agent.wait_max_secs").clamp(60, 86_400) as u64;
@@ -178,7 +184,7 @@ impl Runtime {
         let snap = session.snapshot();
         let text = screen_text(&snap.screen);
         let (now, lim) = (Instant::now(), self.report_limits());
-        let observed = observe(&text);
+        let observed = settle_idle(observe(&text), session.quiet_for(), self.settle_window());
         let identity = report.as_ref().map(|r| (r.at, r.seq));
         let (report, ended) = report_in_force(
             session.shell_at_prompt(),
