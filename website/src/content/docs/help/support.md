@@ -14,3 +14,5 @@ For a vulnerability, use the [private reporting instructions](https://github.com
 The default runtime state directory is `~/.local/state/seyal-next`. The default configuration file is `~/.config/seyal/config.toml`. Seyal does not collect telemetry or analytics. The optional update check described in [Update Seyal](/help/updates/) makes one request to GitHub’s latest-release address (or the address you set in `update.release_source`), only when you ask or opt in. Commands, agents, plugins, hooks, browser sessions, and configured integrations can make network requests. See the [security and data reference](https://github.com/seyal-org/seyal/blob/v2026.12.16/docs/security.md).
 
 Check [troubleshooting](/help/troubleshooting/) and [updates](/help/updates/) for recovery steps.
+
+Diagnostics shared for a bug report are generated locally with `app.diagnostics`. Crash records and attached-window GPU details use built-in secret masking and configured `privacy.config` literals; home paths in crash records are shortened. Masking is best effort, so read the report before sharing it.

@@ -98,6 +98,16 @@ pub(crate) fn redact_line(line: &str) -> String {
 /// runtimes in one process the last to change its patterns wins.
 static PANIC_LITERALS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
+/// Masks a process-level diagnostic with the last runtime's configured patterns. If that
+/// configuration is unavailable, built-in credential masking still applies.
+pub fn scrub_panic_text(text: &str) -> String {
+    let literals = PANIC_LITERALS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    mask_literals(&redact(text), &literals, "***")
+}
+
 /// Sets the configured redaction patterns the panic hook masks besides the built-in shapes.
 pub fn set_panic_literals(list: Vec<String>) {
     *PANIC_LITERALS.lock().unwrap_or_else(|e| e.into_inner()) = list;
@@ -113,18 +123,14 @@ pub fn panic_text(thread: &str, place: Option<(&str, u32)>, payload: &dyn std::a
         .or_else(|| payload.downcast_ref::<String>().cloned())
         .unwrap_or_else(|| "(non-text panic payload)".into());
     let at = place.map_or(String::new(), |(f, l)| format!(" at {f}:{l}"));
-    let literals = PANIC_LITERALS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .clone();
     let mut out = format!(
         "thread '{thread}' panicked{at}:\n{}",
-        mask_literals(&redact(&msg), &literals, "***")
+        scrub_panic_text(&msg)
     );
     let bt = std::backtrace::Backtrace::capture();
     if bt.status() == std::backtrace::BacktraceStatus::Captured {
         out.push_str("\nstack backtrace:\n");
-        out.push_str(&mask_literals(&redact(&bt.to_string()), &literals, "***"));
+        out.push_str(&scrub_panic_text(&bt.to_string()));
     } else {
         out.push_str("\nnote: run with `RUST_BACKTRACE=1` for a backtrace");
     }

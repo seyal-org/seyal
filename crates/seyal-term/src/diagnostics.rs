@@ -54,7 +54,7 @@ pub(super) fn record_panics(role: &'static str) {
 
 /// One panic as a record: masked secrets, home shortened to `~`, message bounded.
 fn record(role: &str, location: Option<&str>, thread: Option<&str>, message: &str) -> Value {
-    let clean = |s: &str| shorten_home(&seyal_core::redact::scrub(s, &[]));
+    let clean = |s: &str| shorten_home(&seyal_core::redact::scrub_panic_text(s));
     let message: String = clean(message).chars().take(MAX_MESSAGE).collect();
     let at_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -108,6 +108,26 @@ fn read_records(path: &Path) -> Vec<Value> {
         .collect()
 }
 
+fn redact_json_strings(rt: &Runtime, value: Value) -> Value {
+    match value {
+        Value::String(s) => serde_json::from_str(&rt.redact_text(&json!(s).to_string()))
+            .unwrap_or_else(|_| json!(rt.redact_text(&s))),
+        Value::Array(items) => Value::Array(
+            items
+                .into_iter()
+                .map(|item| redact_json_strings(rt, item))
+                .collect(),
+        ),
+        Value::Object(items) => Value::Object(
+            items
+                .into_iter()
+                .map(|(key, value)| (key, redact_json_strings(rt, value)))
+                .collect(),
+        ),
+        other => other,
+    }
+}
+
 /// The adapter a window renders with, as the window reports it to the service.
 pub(super) fn gpu_json(info: &wgpu::AdapterInfo, hardware: bool) -> Value {
     json!({
@@ -151,7 +171,9 @@ pub(super) fn install(rt: &Arc<Runtime>, windows: Arc<Windows>) -> Result<(), Er
                 message: "service is stopping".into(),
             })?;
             let core = rt.call("diagnostics.bundle", json!({}))?;
-            let gpus = windows.gpus();
+            let gpus = redact_json_strings(&rt, json!(windows.gpus()));
+            let gpus_empty = gpus.as_array().is_none_or(Vec::is_empty);
+            let crashes = redact_json_strings(&rt, json!(read_records(&crash_file())));
             Ok(json!({
                 "schema": "seyal.app-diagnostics/1",
                 "client": {
@@ -159,11 +181,11 @@ pub(super) fn install(rt: &Arc<Runtime>, windows: Arc<Windows>) -> Result<(), Er
                     "platform": std::env::consts::OS,
                     "arch": std::env::consts::ARCH,
                     "windows": gpus,
-                    "gpu_note": if gpus.is_empty() { "no window is attached: open one for its GPU adapter" } else { "the adapter each attached window renders with" },
+                    "gpu_note": if gpus_empty { "no window is attached: open one for its GPU adapter" } else { "the adapter each attached window renders with" },
                 },
-                "crashes": read_records(&crash_file()),
+                "crashes": crashes,
                 "core": core,
-                "privacy": "local only; secrets masked and home shortened best effort; review before sharing",
+                "privacy": "local only; built-in and configured secrets masked and home shortened best effort; review before sharing",
             }))
         },
     )
@@ -181,7 +203,7 @@ mod tests {
     }
 
     #[test]
-    fn records_mask_secrets_and_bound_the_message() {
+    fn records_mask_configured_secrets_and_bound_the_message() {
         let long = format!("token=abc123secret {}", "x".repeat(500));
         let r = record("window", Some("src/a.rs:1"), Some("main"), &long);
         let m = r["message"].as_str().unwrap();
@@ -189,6 +211,41 @@ mod tests {
         assert!(m.chars().count() <= MAX_MESSAGE);
         assert_eq!(r["role"], "window");
         assert_eq!(r["location"], "src/a.rs:1");
+    }
+
+    #[test]
+    fn diagnostics_export_masks_configured_crash_and_gpu_values() {
+        let rt = Arc::new(Runtime::with_state(Some(
+            crate::test_support::root().join("diagnostics-export-state.json"),
+        )));
+        rt.call(
+            "privacy.config",
+            json!({"redact": ["CUSTOM_EXPORT_MARKER"]}),
+        )
+        .unwrap();
+        let path = temp("export");
+        let entry = record(
+            "window",
+            Some("src/CUSTOM_EXPORT_MARKER.rs:4"),
+            Some("panic-CUSTOM_EXPORT_MARKER"),
+            "message CUSTOM_EXPORT_MARKER",
+        );
+        append(&path, &entry, MAX_RECORDS).unwrap();
+        let windows = Arc::new(Windows::default());
+        windows.report(
+            "synthetic",
+            PathBuf::from("/tmp/synthetic.sock"),
+            false,
+            None,
+            Some(json!({"name": "GPU-CUSTOM_EXPORT_MARKER", "driver_info": "driver CUSTOM_EXPORT_MARKER"})),
+        );
+        install(&rt, windows).unwrap();
+        let exported = rt.call("app.diagnostics", json!({})).unwrap();
+        assert!(
+            !exported.to_string().contains("CUSTOM_EXPORT_MARKER"),
+            "{exported}"
+        );
+        let _ = crate::test_support::remove_own(path.parent().unwrap());
     }
 
     #[test]
