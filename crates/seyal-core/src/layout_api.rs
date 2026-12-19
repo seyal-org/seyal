@@ -108,6 +108,30 @@ pub(crate) const SPECS: &[ActionSpec] = &[
         params: "{pane?}",
     },
     ActionSpec {
+        name: "pane.float",
+        description: "Pop a pane out of the tiling to float above it as a card (one per tab; a tab with one pane refuses). rect is [x, y, width, height] as fractions of the tab, clamped inside it with a minimum size; without it the card sits over the pane's own tile. The shell keeps running; the pane keeps its place in the tiling for pane.dock",
+        scope: "control",
+        params: "{pane, rect?:[x,y,w,h]}",
+    },
+    ActionSpec {
+        name: "pane.dock",
+        description: "Return a floating pane to its place in the tiling; the shell keeps running",
+        scope: "control",
+        params: "{pane}",
+    },
+    ActionSpec {
+        name: "pane.float_rect",
+        description: "Move or resize the floating pane (what dragging its header or edges does); rect is [x, y, width, height] as fractions of the tab, clamped inside it with a minimum size, and the stored rect is returned",
+        scope: "control",
+        params: "{pane, rect:[x,y,w,h]}",
+    },
+    ActionSpec {
+        name: "pane.float_toggle",
+        description: "Pop a pane out of the tiling, or dock it when it already floats; defaults to the focused pane",
+        scope: "control",
+        params: "{pane?}",
+    },
+    ActionSpec {
         name: "pane.resize_edge",
         description: "Move the shared border on one side of a pane by cells (what dragging a border does); both sides keep the minimum size and the cells actually moved are reported",
         scope: "control",
@@ -192,6 +216,7 @@ struct A {
     cols: Option<u16>,
     rows: Option<u16>,
     min_cells: Option<u16>,
+    rect: Option<[f32; 4]>,
 }
 
 fn need<T>(v: Option<T>, what: &str) -> Result<T, ErrorBody> {
@@ -394,6 +419,44 @@ impl Runtime {
                 }
                 drop(model);
                 changed(json!({"pane": pane, "tab": tab, "zoomed": on}))
+            }
+            "pane.float" => {
+                let pane = need(a.pane, "pane")?;
+                let mut model = self.model.locked();
+                let rect = model.float_pane(&pane, a.rect).map_err(le)?;
+                let tab = model.tab_id_of_pane(&pane);
+                drop(model);
+                changed(json!({"pane": pane, "tab": tab, "floating": true, "rect": rect}))
+            }
+            "pane.dock" => {
+                let pane = need(a.pane, "pane")?;
+                let mut model = self.model.locked();
+                model.dock_pane(&pane).map_err(le)?;
+                let tab = model.tab_id_of_pane(&pane);
+                drop(model);
+                changed(json!({"pane": pane, "tab": tab, "floating": false}))
+            }
+            "pane.float_rect" => {
+                let pane = need(a.pane, "pane")?;
+                let rect = self
+                    .model
+                    .locked()
+                    .set_float_rect(&pane, need(a.rect, "rect")?)
+                    .map_err(le)?;
+                changed(json!({"pane": pane, "rect": rect}))
+            }
+            "pane.float_toggle" => {
+                let mut model = self.model.locked();
+                let pane = match a.pane {
+                    Some(p) => p,
+                    None => model
+                        .focused_pane()
+                        .ok_or_else(|| err("invalid_state", "no focused pane to pop out"))?,
+                };
+                let floating = model.toggle_float(&pane).map_err(le)?;
+                let tab = model.tab_id_of_pane(&pane);
+                drop(model);
+                changed(json!({"pane": pane, "tab": tab, "floating": floating}))
             }
             "pane.resize_edge" => {
                 let min = a.min_cells.unwrap_or_else(|| {

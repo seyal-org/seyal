@@ -8,11 +8,13 @@ fn multifocus_copy_targets_only_selected_visible_panes() {
             pane: "p1".into(),
             session: "s1".into(),
             rect: [0.0, 0.0, 0.5, 1.0],
+            floating: false,
         },
         PaneView {
             pane: "p2".into(),
             session: "s2".into(),
             rect: [0.5, 0.0, 0.5, 1.0],
+            floating: false,
         },
     ];
     let layout = json!({"model":{"panes":[{"id":"p2","selected":true}]}});
@@ -329,11 +331,13 @@ fn divider_hit_testing_detects_vertical_and_horizontal_seams() {
             pane: "one".into(),
             session: "s1".into(),
             rect: [0.0, 0.0, 0.5, 1.0],
+            floating: false,
         },
         PaneView {
             pane: "two".into(),
             session: "s2".into(),
             rect: [0.5, 0.0, 0.5, 1.0],
+            floating: false,
         },
     ];
     assert_eq!(
@@ -683,7 +687,16 @@ fn many_tabs_keep_a_minimum_width_and_overflow_into_a_list() {
     let toolbar = Toolbar::new(&app, 900.0);
     let slots = toolbar.tab_slots();
     assert!(slots.len() < 40 && !slots.is_empty());
-    assert!(slots.iter().all(|(r, _)| r[2] >= tabstrip::TAB_MIN_WIDTH));
+    // Every capsule holds its minimum along the strip; only an edge one is cut where it shows.
+    let strip = toolbar.strip().expect("a strip");
+    assert_eq!(strip.spans.len(), 40);
+    assert!(
+        strip
+            .spans
+            .iter()
+            .all(|(_, w)| *w >= tabstrip::TAB_MIN_WIDTH - 0.01)
+    );
+    assert!(strip.max_offset() > 0.0, "the strip scrolls");
     // The "+" and "\u{22ef}" buttons follow the tray, outside it.
     let tray = toolbar.tray().expect("a tray");
     let more = toolbar.sessions_button().expect("the overflow button");
@@ -728,9 +741,9 @@ fn seven_tabs_fit_at_1180_in_content_sized_capsules_without_overflow() {
         widths.iter().any(|w| (w - widths[0]).abs() > 1.0),
         "capsules follow their content, not one equal width: {widths:?}"
     );
-    // The active capsule is at least as wide as its name.
-    assert!(widths[2] >= kit::text_width("a-much-longer-tab-name", 13.0));
-    assert!(widths.iter().all(|w| *w >= tabstrip::TAB_MIN_WIDTH));
+    // The active capsule keeps room for its close button, and none is narrower than its minimum.
+    assert!(widths[2] >= tabstrip::TAB_MIN_ACTIVE - 0.01);
+    assert!(widths.iter().all(|w| *w >= tabstrip::TAB_MIN_WIDTH - 0.01));
 }
 
 #[test]
@@ -1557,7 +1570,7 @@ fn drawn_controls(app: &App, view: &PaneView) -> usize {
         colors,
     );
     let shapes = scene.shapes();
-    chrome::header_buttons(header)
+    chrome::header_buttons(header, false)
         .filter(|([x, y, w, h], _)| {
             shapes.iter().any(|s| {
                 s.rect[0] >= *x - 1.0
@@ -1577,11 +1590,13 @@ fn header_controls_are_drawn_only_on_the_focused_and_the_hovered_pane() {
             pane: "p0".into(),
             session: "s0".into(),
             rect: [0.0, 0.0, 0.5, 1.0],
+            floating: false,
         },
         PaneView {
             pane: "p1".into(),
             session: "s1".into(),
             rect: [0.5, 0.0, 0.5, 1.0],
+            floating: false,
         },
     ];
     app.viewport_size = (1200, 720);
@@ -1604,7 +1619,7 @@ fn header_controls_are_drawn_only_on_the_focused_and_the_hovered_pane() {
     // Hidden or not, every pane keeps its four hit targets.
     for view in &app.views {
         let header = app.geometry().pane(view.rect).header;
-        assert_eq!(chrome::header_buttons(header).count(), 4);
+        assert_eq!(chrome::header_buttons(header, false).count(), 4);
     }
 }
 
@@ -1617,6 +1632,7 @@ fn tile_row(process: &str, cwd: &str, argv: &str) -> panels::PaneRow {
         folder: "f".into(),
         cwd: Some(cwd.into()),
         repo: None,
+        project: None,
         branch: None,
         focused: true,
         agent: None,

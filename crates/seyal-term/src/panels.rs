@@ -275,6 +275,8 @@ pub(super) struct PaneRow {
     pub folder: String,
     pub cwd: Option<String>,
     pub repo: Option<String>,
+    /// The project folder Core found above the pane's directory (its `ui.project_markers`).
+    pub project: Option<String>,
     pub branch: Option<String>,
     pub focused: bool,
     pub agent: Option<AgentChip>,
@@ -377,6 +379,7 @@ pub(super) fn pane_rows(state: &Value) -> Vec<PaneRow> {
                 workspace: opt(&row["workspace"], 64).unwrap_or_default(),
                 cwd: opt(&row["cwd"], 4096),
                 repo: opt(&row["repo"], 4096),
+                project: opt(&row["project"], 4096),
                 branch: opt(&row["branch"], 80),
                 focused: row["focused"] == true,
                 pane,

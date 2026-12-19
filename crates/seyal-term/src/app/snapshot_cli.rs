@@ -240,16 +240,21 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 "right" => app.open_workspace_row_menu(),
                 "down" if app.link_modifier_held() => app.press_with_modifier(),
                 "down" => {
-                    if !app.activate_toolbar_at_pointer() && !app.begin_divider_drag() {
+                    if !app.activate_toolbar_at_pointer()
+                        && !app.begin_float_drag()
+                        && !app.begin_divider_drag()
+                    {
                         app.begin_pane_drag_at_pointer();
                     }
                 }
                 "move" if app.tab_drag.is_some() => app.update_tab_drag(),
                 "move" if app.resize_drag.is_some() => app.update_divider_drag(),
+                "move" if app.float_drag.is_some() => app.update_float_drag(),
                 "move" if app.pane_drag.is_some() => app.update_pane_drag_at_pointer(),
                 "move" => app.update_hover_link(),
                 "up" if app.tab_drag.is_some() => app.finish_tab_drag(),
                 "up" if app.resize_drag.is_some() => app.end_divider_drag(),
+                "up" if app.float_drag.is_some() => app.end_float_drag(),
                 "up" => app.finish_pane_drag_at_pointer(),
                 _ => return Err(format!("unknown mouse event {kind}")),
             }

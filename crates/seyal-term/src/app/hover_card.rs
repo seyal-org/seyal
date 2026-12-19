@@ -257,7 +257,7 @@ pub(super) fn draw(
             scene.text(UiText {
                 rect: [x + w - PAD - right_w, row_y, right_w, ROW - 4.0],
                 text: right,
-                color: tokens::text_tertiary(dark),
+                color: tokens::text_secondary(dark),
                 size: 11.0,
                 align_right: true,
                 ellipsize_middle: true,
@@ -272,7 +272,7 @@ pub(super) fn draw(
             [x + PAD, row_y, w - 2.0 * PAD, MORE],
             &format!("+{} more", card.panes.len() - MAX_ROWS),
             11.5,
-            tokens::text_tertiary(dark),
+            tokens::text_secondary(dark),
             false,
         );
     }

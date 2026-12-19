@@ -549,7 +549,7 @@ pub(super) fn draw_location(
             [x + 22.0 + name + 6.0, top, word_w, height],
             &format!("\u{b7} {word}"),
             11.0,
-            tokens::text_tertiary(colors.dark),
+            tokens::text_secondary(colors.dark),
             false,
         );
     }

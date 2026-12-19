@@ -51,6 +51,30 @@ description = "Fill the tab with this pane, or restore the split."
 group = "Panes"
 visibility = "primary"
 
+["pane.float_toggle"]
+title = "Pop Out Pane"
+description = "Float this pane above the tiling, or dock it back."
+group = "Panes"
+visibility = "primary"
+
+["pane.float"]
+title = "Pop Out Pane (Set)"
+description = "Float a specific pane above the tiling."
+group = "Panes"
+visibility = "automation"
+
+["pane.dock"]
+title = "Dock Floating Pane"
+description = "Return a floating pane to its place in the tiling."
+group = "Panes"
+visibility = "automation"
+
+["pane.float_rect"]
+title = "Move or Resize Floating Pane"
+description = "Set where the floating pane sits, as fractions of the tab."
+group = "Panes"
+visibility = "automation"
+
 ["pane.zoom"]
 title = "Zoom Pane (Set)"
 description = "Zoom or unzoom a specific pane."

@@ -452,6 +452,7 @@ const META: &[Meta] = &[
     m("term.title_template", "advanced", "Configuration file only", "Pane title text", "What a pane's title says. Use {title}, {cwd}, {cwd_base}, {session}, {workspace}, {tab}, {host}.").f(),
     m("mux.column_presets", "advanced", "Configuration file only", "Column widths to cycle through", "Widths, 0.2 to 1.0 of the tab, that cycle-columns steps through. Separate them with commas.").f(),
     m("term.font_fallback", "advanced", "Configuration file only", "Extra font", "One more font to try for characters the terminal font lacks.").f(),
+    m("ui.project_markers", "advanced", "Configuration file only", "Project marker names", "Names, separated by commas, that mark a project's top folder. A tab you have not renamed is named after it.").f(),
     m("agents.wrappers", "advanced", "Configuration file only", "Extra programs that start agents", "Launcher programs that start an agent, so Seyal still recognises it. Separate them with commas.").f(),
     m("activity.ignore", "advanced", "Configuration file only", "Programs to leave out of background activity", "Programs the inbox's Working group skips, such as helpers an agent starts. Separate them with commas.").f(),
     m("mcp.tools_allow", "advanced", "Configuration file only", "Extra tools to offer", "Actions to add to the short list, separated by commas.").f(),
@@ -702,7 +703,7 @@ mod tests {
 
     /// The config-file-only list the owner approved, plus the legacy single fallback font that
     /// `term.font_fallbacks` replaces in the window.
-    const CONFIG_ONLY: [&str; 17] = [
+    const CONFIG_ONLY: [&str; 18] = [
         "update.release_source",
         "ui.process_icons",
         "workspace.name_adjectives",
@@ -711,6 +712,7 @@ mod tests {
         "term.title_template",
         "mux.column_presets",
         "term.font_fallback",
+        "ui.project_markers",
         "agents.wrappers",
         "activity.ignore",
         "mcp.tools_allow",

@@ -11,10 +11,17 @@ fn find_border<'a>(
     pane: &str,
     want: Dir,
     in_first: bool,
+    float: Option<&str>,
 ) -> Option<(&'a mut f32, [f32; 4])> {
     let Node::Split { dir, ratio, a, b } = node else {
         return None;
     };
+    // A split holding the floating pane is no border: the other child has all of its room.
+    let is_float = |n: &Node| matches!(n, Node::Pane { pane } if Some(pane.as_str()) == float);
+    if is_float(a) || is_float(b) {
+        let rest = if is_float(a) { b } else { a };
+        return find_border(rest, rect, pane, want, in_first, float);
+    }
     let in_a = {
         let mut v = Vec::new();
         a.panes(&mut v);
@@ -33,9 +40,9 @@ fn find_border<'a>(
     };
     // Prefer the nearest border: look inside the child holding the pane first.
     let inner = if in_a {
-        find_border(a, ra, pane, want, in_first)
+        find_border(a, ra, pane, want, in_first, float)
     } else {
-        find_border(b, rb, pane, want, in_first)
+        find_border(b, rb, pane, want, in_first, float)
     };
     match inner {
         Some(found) => Some(found),
@@ -108,6 +115,10 @@ impl Model {
                 if let Some(r) = &t.root {
                     shape(r, &mut s);
                 }
+                if let Some(f) = t.live_float() {
+                    s.push('~');
+                    s.push_str(&f.pane);
+                }
                 (t.id.clone(), s)
             })
             .collect()
@@ -121,6 +132,7 @@ impl Model {
         before: &std::collections::BTreeMap<String, String>,
         default_autobalance: bool,
     ) {
+        self.heal_floats();
         let now = self.shapes();
         for (id, shape) in &now {
             if before.get(id) == Some(shape) {
@@ -447,11 +459,24 @@ impl Model {
             }
         };
         let t = self.tab_mut(&tab_id)?;
+        let float = t.live_float().map(|f| f.pane.clone());
+        if float.as_deref() == Some(pane) {
+            return Err(LayoutError::Invalid(
+                "a floating pane has no shared border; use pane.float_rect".into(),
+            ));
+        }
         let root = t
             .root
             .as_mut()
             .ok_or_else(|| LayoutError::Invalid("pane is not tiled".into()))?;
-        let (ratio, rect) = find_border(root, [0., 0., 1., 1.], pane, want_dir, in_first)
+        let (ratio, rect) = find_border(
+            root,
+            [0., 0., 1., 1.],
+            pane,
+            want_dir,
+            in_first,
+            float.as_deref(),
+        )
             .ok_or_else(|| {
                 LayoutError::Invalid(
                     "that edge is the edge of the tab, it has no shared border".into(),

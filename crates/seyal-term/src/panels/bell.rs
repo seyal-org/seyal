@@ -557,16 +557,13 @@ fn draw_inbox_row(
 ) {
     let surface = kit::surface_fill(colors);
     let need_color = colors.status_color(Status::AwaitingInput);
-    let (t2, t3) = (
-        tokens::text_secondary(colors.dark),
-        tokens::text_tertiary(colors.dark),
-    );
+    let t2 = tokens::text_secondary(colors.dark);
     if e.group == Group::NeedsYou {
         shape(
             scene,
             r,
             12.0,
-            with_alpha(need_color, if colors.dark { 30 } else { 26 }),
+            with_alpha(need_color, tokens::NEEDS_ROW_ALPHA),
             NONE,
         );
     }
@@ -606,7 +603,7 @@ fn draw_inbox_row(
         [r[0] + r[2] - 66.0, r[1] + 8.0, 56.0, 16.0],
         &e.age,
         11.0,
-        t3,
+        t2,
         false,
     );
     let detail_color = match e.state {

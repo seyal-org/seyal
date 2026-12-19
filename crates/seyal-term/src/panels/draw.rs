@@ -238,7 +238,7 @@ fn draw_pane_row(
             [x + w - info_w - 8.0, y, info_w, h],
             &text,
             text_size - 1.0,
-            crate::app::tokens::text_tertiary(colors.dark),
+            crate::app::tokens::text_secondary(colors.dark),
             false,
         );
     }

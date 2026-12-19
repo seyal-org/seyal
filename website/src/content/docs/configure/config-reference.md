@@ -27,7 +27,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `ui.status_waiting` | `"#e08a1e"` | Colour for an agent waiting for input or approval. |
 | `ui.status_running` | `"#2fa14a"` | Colour for a running command or a successful finish. |
 | `ui.status_failed` | `"#d9453b"` | Colour for a verified failure. |
-| `ui.status_idle` | `"#97a2b6"` | Colour for a verified idle agent. |
+| `ui.status_idle` | `"#97a2b6"` | Colour for a verified idle agent. These are the light-finish defaults; the dark finishes use brighter ones until you set a colour, and a colour you set applies to both. |
 | `ui.text_size` | `12` | Size of sidebar, tabs and dialogs. Does not change terminal text. |
 | `term.font_family` | `"monospace"` | The font used inside every pane. Needs a monospaced font. |
 | `term.font_size` | `14` | Size of terminal text. |
@@ -57,6 +57,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | Key | Default | Use |
 | --- | --- | --- |
 | `ui.sidebar` | `"expanded"` | Show the sidebar in full, as a rail of tab tiles (`collapsed`, called Rail in Settings), or hide it. Shown, it always lists agents and background processes under the tabs. **Not in release 2026.12.16**: the rail, and the sidebar listing tabs instead of workspaces. |
+| `ui.project_markers` | `".git,.hg,.jj,.svn"` | Names that mark the top folder of a project, separated by commas. A tab you have not renamed is named after the project its terminal is in, so `cd docs` inside `my-app` keeps the tab called `my-app`. Without a marker the tab uses the folder name. **Not in release 2026.12.16.** |
 | `ui.tabs` | `"sidebar"` | Where the active workspace's tabs are listed: in the sidebar or in the title bar (`titlebar`). Settings shows one **Tab placement** control, Sidebar, Rail or Title bar, which sets this and `ui.sidebar` together. With the tabs in the title bar the sidebar stays and shows only the agents and processes section. **Not in release 2026.12.16.** |
 | `ui.sidebar_mode` | `"panes"` | Whether the sidebar lists the active tab's panes under it. The Settings window shows it only while Tab placement is Sidebar. **Not in release 2026.12.16**: the release lists workspaces, their tabs and panes. |
 | `ui.sidebar_width` | `41` | Width of the expanded sidebar, in steps of about 6 points (41 is about 256 points). Settings shows it in points. **Not in release 2026.12.16**: the default is 41 here and 32 in the release. |

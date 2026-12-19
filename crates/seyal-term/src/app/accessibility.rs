@@ -6,6 +6,9 @@ pub(super) struct AccessiblePane {
     pub(super) id: String,
     pub(super) screen: Arc<Screen>,
     pub(super) header: Rect,
+    /// Whether Pop Out is offered (more than one pane in the tab), and if so whether the pane
+    /// floats now.
+    pub(super) pop_out: Option<bool>,
     pub(super) zoomed: bool,
     /// What the pane is called to a reader (already plain text; escaped again on the way out).
     pub(super) title: String,
@@ -158,6 +161,7 @@ pub(super) fn accessibility_tree(
         id: name,
         screen,
         header,
+        pop_out,
         zoomed,
         title,
         tab,
@@ -183,6 +187,9 @@ pub(super) fn accessibility_tree(
         if *zoomed {
             state.push("Zoomed".to_owned());
         }
+        if *pop_out == Some(true) {
+            state.push("Floating above the tiles".to_owned());
+        }
         if let Some(process) = process_description {
             state.push(safe_text(process, 160));
         }
@@ -192,10 +199,10 @@ pub(super) fn accessibility_tree(
             .collect();
         let mut pane_children = Vec::new();
         let mut controls = Vec::new();
-        for ([x, y, w, h], control) in chrome::header_buttons(*header) {
+        for ([x, y, w, h], control) in chrome::header_buttons(*header, pop_out.is_some()) {
             let id = NodeId(base + PANE_CONTROL_ID_OFFSET + control as u64);
             let mut button = Node::new(Role::Button);
-            button.set_label(control.label(*zoomed));
+            button.set_label(control.label_for(*zoomed, *pop_out == Some(true)));
             button.set_keyboard_shortcut(control.shortcut());
             button.add_action(Action::Click);
             let px = |coord: f32| f64::from(coord * scale);
@@ -1057,7 +1064,10 @@ impl AccessibilityIds {
     pub(super) fn pane_control(&self, target: NodeId) -> Option<(&str, PaneControl)> {
         let base = (target.0 >> 32) << 32;
         let index = target.0.checked_sub(base + PANE_CONTROL_ID_OFFSET)?;
-        let control = *PaneControl::ALL.get(index as usize)?;
+        let control = PaneControl::ALL
+            .into_iter()
+            .chain([PaneControl::PopOut])
+            .find(|control| *control as u64 == index)?;
         self.panes
             .iter()
             .find_map(|(pane, &id)| (id == base).then_some((pane.as_str(), control)))

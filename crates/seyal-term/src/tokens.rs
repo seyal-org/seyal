@@ -70,9 +70,146 @@ pub(crate) fn raised_shape(rect: super::gpu::UiRect, radius: f32, dark: bool) ->
     }
 }
 
-/// Text on the menu lens: white, with hints and icons at 85% white (the approved menu lens).
+/// Text on the menu lens: white, with hints and icons at 94% white (the approved menu lens).
 pub(crate) const ON_LENS: UiColor = [255, 255, 255, 255];
-pub(crate) const ON_LENS_MUTED: UiColor = [255, 255, 255, 217];
+pub(crate) const ON_LENS_MUTED: UiColor = [255, 255, 255, 240];
+
+/// `over` (with its alpha) composited on the opaque `under`.
+pub(crate) fn composite(over: UiColor, under: UiColor) -> UiColor {
+    let a = f32::from(over[3]) / 255.0;
+    let mix = |o: u8, u: u8| (f32::from(o) * a + f32::from(u) * (1.0 - a)).round() as u8;
+    [
+        mix(over[0], under[0]),
+        mix(over[1], under[1]),
+        mix(over[2], under[2]),
+        255,
+    ]
+}
+
+/// WCAG contrast of an ink (blended over `bg` when translucent) on `bg`.
+pub(crate) fn ink_contrast(ink: UiColor, bg: UiColor) -> f32 {
+    super::appearance::contrast(composite(ink, bg), bg)
+}
+
+/// `ink` moved toward black (on light surfaces) or white (on dark ones) until it reads at `min`
+/// against every one of `backgrounds`; unchanged when it already does. User-set colours pass
+/// through here too, so a custom status colour never produces unreadable words.
+pub(crate) fn readable(ink: UiColor, backgrounds: &[UiColor], min: f32) -> UiColor {
+    let fails = |c: UiColor| backgrounds.iter().any(|bg| ink_contrast(c, *bg) < min);
+    if !fails(ink) {
+        return ink;
+    }
+    let dark_bg = backgrounds.iter().all(|bg| is_dark(*bg));
+    let toward: u8 = if dark_bg { 255 } else { 0 };
+    for step in 1..=100u16 {
+        let t = f32::from(step) / 100.0;
+        let mix = |v: u8| (f32::from(v) + (f32::from(toward) - f32::from(v)) * t).round() as u8;
+        let c = [mix(ink[0]), mix(ink[1]), mix(ink[2]), 255];
+        if !fails(c) {
+            return c;
+        }
+    }
+    [toward, toward, toward, 255]
+}
+
+/// The fill pair (top, bottom of the gradient) behind white text: `base`, darkened only as far as
+/// needed so white, the 94 % white of a subtitle and the keycap plate all read at 4.5:1 on the
+/// lightest point, so a light accent never washes the text out. A fill already dark enough keeps
+/// its hue.
+pub(crate) fn on_fill(base: UiColor) -> (UiColor, UiColor) {
+    let ok = |c: UiColor| {
+        ink_contrast(ON_LENS, c) >= 4.5
+            && ink_contrast(ON_LENS_MUTED, c) >= 4.5
+            && ink_contrast(ON_LENS, composite(ON_ACCENT_CAP, c)) >= 4.5
+    };
+    // Lower the lightness (keeping hue and saturation, so the blue stays a blue), step by step.
+    let (h, sat, light) = to_hsl(base);
+    let mut top = [base[0], base[1], base[2], 255];
+    for step in 0..=100u16 {
+        top = from_hsl(h, sat, light * (1.0 - f32::from(step) / 100.0));
+        if ok(top) {
+            break;
+        }
+    }
+    let shade = |v: u8| (f32::from(v) * 0.94).round() as u8;
+    (top, [shade(top[0]), shade(top[1]), shade(top[2]), 255])
+}
+
+fn to_hsl(c: UiColor) -> (f32, f32, f32) {
+    let [r, g, b] = [c[0], c[1], c[2]].map(|v| f32::from(v) / 255.0);
+    let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+    let l = (max + min) * 0.5;
+    if (max - min).abs() < 1e-6 {
+        return (0.0, 0.0, l);
+    }
+    let d = max - min;
+    let s = d / (1.0 - (2.0 * l - 1.0).abs());
+    let h = if max == r {
+        ((g - b) / d).rem_euclid(6.0)
+    } else if max == g {
+        (b - r) / d + 2.0
+    } else {
+        (r - g) / d + 4.0
+    };
+    (h, s, l)
+}
+
+fn from_hsl(h: f32, s: f32, l: f32) -> UiColor {
+    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
+    let x = c * (1.0 - (h.rem_euclid(2.0) - 1.0).abs());
+    let (r, g, b) = match h as u32 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    let m = l - c * 0.5;
+    let q = |v: f32| ((v + m) * 255.0).round().clamp(0.0, 255.0) as u8;
+    [q(r), q(g), q(b), 255]
+}
+
+/// Accent-coloured text (links, plain buttons): the accent, moved until it reads at 4.5:1 on the
+/// finish's surfaces. The accent itself stays for fills and the focus ring.
+pub(crate) fn accent_ink(accent: UiColor, dark: bool) -> UiColor {
+    let pop = popover_fill(dark);
+    let surfaces: [UiColor; 4] = [
+        pop,
+        composite(field(dark), pop),
+        if dark {
+            [0x33, 0x34, 0x37, 255]
+        } else {
+            [0xe4, 0xe4, 0xe7, 255]
+        },
+        if dark {
+            [0x1d, 0x1e, 0x22, 255]
+        } else {
+            [0xf1, 0xf1, 0xf4, 255]
+        },
+    ];
+    readable(accent, &surfaces, 4.5)
+}
+
+/// Text on a status-coloured fill (the needs-you count): white or near-black, whichever reads
+/// better on `fill`.
+pub(crate) fn ink_on(fill: UiColor) -> UiColor {
+    const DARK: UiColor = [0x1c, 0x1c, 0x1f, 255];
+    if ink_contrast(ON_LENS, fill) >= ink_contrast(DARK, fill) {
+        ON_LENS
+    } else {
+        DARK
+    }
+}
+
+/// Secondary text on a tray or capsule fill (a little darker than the page): the sidebar's ink.
+pub(crate) fn text_on_tray(dark: bool) -> UiColor {
+    if dark {
+        text_secondary(true)
+    } else {
+        [0x5e, 0x5e, 0x66, 255]
+    }
+}
 
 /// The menu lens: the accent-filled capsule under the selected or hovered menu row, with a faint
 /// inset top highlight and a soft accent glow. Rows on it use [`ON_LENS`] and [`ON_LENS_MUTED`].
@@ -80,7 +217,7 @@ pub(crate) fn menu_lens_shape(rect: super::gpu::UiRect, radius: f32, accent: UiC
     UiShape {
         lens: LensKind::Menu,
         rect,
-        fill: [accent[0], accent[1], accent[2], 255],
+        fill: on_fill(accent).0,
         highlight: [255, 255, 255, 77],
         border: [0; 4],
         border_width: Some(0.0),
@@ -175,9 +312,9 @@ pub(crate) fn popover_ring(dark: bool) -> UiColor {
 /// Secondary text (the design's t2): subtitles, inactive labels, keycap text.
 pub(crate) fn text_secondary(dark: bool) -> UiColor {
     if dark {
-        [0x9a, 0x9b, 0xa3, 255]
+        [0xa8, 0xa9, 0xb1, 255]
     } else {
-        [0x6e, 0x6e, 0x76, 255]
+        [0x6a, 0x6a, 0x72, 255]
     }
 }
 
@@ -201,8 +338,13 @@ pub(crate) fn accent_tint(surface: UiColor, accent: UiColor) -> UiColor {
     ]
 }
 
-/// A keycap or small chip drawn on the accent (menu lens, primary button): a white veil.
-pub(crate) const ON_ACCENT_CAP: UiColor = [255, 255, 255, 51];
+/// The wash under a row that needs the person (the quit table, the inbox): the needs-you colour at
+/// 5 %, light enough that secondary text on it keeps 4.5:1 in both finishes.
+pub(crate) const NEEDS_ROW_ALPHA: u8 = 12;
+
+/// A keycap or small chip drawn on the accent (menu lens, primary button): a faint dark veil, so
+/// the white text on it only gains contrast whatever the finish blends it to.
+pub(crate) const ON_ACCENT_CAP: UiColor = [0, 0, 0, 40];
 
 /// Corner radii in logical points.
 pub(crate) const RADIUS_POPOVER: f32 = 16.0;
@@ -270,7 +412,7 @@ mod tests {
     fn the_menu_lens_is_accent_filled_with_a_glow_and_a_top_highlight() {
         let accent = [63, 106, 246, 255];
         let lens = menu_lens_shape([0.0, 0.0, 100.0, 34.0], 10.0, accent);
-        assert_eq!(lens.fill, accent);
+        assert_eq!(lens.fill, on_fill(accent).0);
         assert!(lens.highlight[3] > 0);
         assert_eq!(lens.shadows[0].color[..3], accent[..3]);
         assert!(lens.shadows[0].offset[1] > 0.0 && lens.shadows[0].blur > 0.0);

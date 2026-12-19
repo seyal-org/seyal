@@ -149,6 +149,8 @@ mod panels;
 mod param_cache;
 #[path = "paste_card.rs"]
 mod paste_card;
+#[path = "place.rs"]
+mod place;
 #[path = "popover.rs"]
 mod popover;
 #[path = "process_glyph.rs"]
@@ -288,6 +290,26 @@ struct PaneView {
     pane: String,
     session: String,
     rect: [f32; 4],
+    /// Popped out of the tiling: drawn as a card above the tiles, at `rect` (Core's fractions).
+    floating: bool,
+}
+/// A floating card being moved or resized by the pointer.
+struct FloatDrag {
+    pane: String,
+    grab: mouse::FloatGrab,
+    /// The pointer when the press landed, in points.
+    origin: Point,
+    /// The card's fractions of the pane grid when the press landed.
+    start: [f32; 4],
+    moved: bool,
+}
+/// How many panes a tab's split tree (Core's JSON node) holds.
+fn tree_pane_count(node: &Value) -> usize {
+    match node["type"].as_str() {
+        Some("pane") => 1,
+        Some("split") => tree_pane_count(&node["a"]) + tree_pane_count(&node["b"]),
+        _ => 0,
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum DividerAxis {
@@ -471,6 +493,9 @@ struct App {
     pane_drag_start: Option<Point>,
     pane_drag_moved: bool,
     resize_drag: Option<DividerDrag>,
+    float_drag: Option<FloatDrag>,
+    /// How many panes the shown tab holds (a zoomed tab shows one but still has them all).
+    tab_pane_count: usize,
     sidebar_drag: Option<panel_ctl::SidebarDrag>,
     right_drag: Option<panel_ctl::RightDrag>,
     last_right_edge_click: Option<Instant>,
@@ -520,9 +545,9 @@ struct App {
     /// The `ui.font` setting: the interface face list, or `system`.
     ui_font: String,
     /// The first title-bar tab a wheel scroll chose, with the tab that was active then.
-    tab_strip_scroll: Option<(usize, String)>,
+    /// Where the title-bar tab strip is scrolled to, and the animation toward it.
+    tab_strip: tabstrip::StripScroll,
     /// Wheel travel over the title-bar tabs not yet worth a whole tab.
-    tab_strip_wheel: f32,
     /// The first row the tab-overflow dropdown shows (the list scrolls by whole rows).
     overflow_first: usize,
     /// Saved hosts, what is connecting, and the Connections list position.
@@ -677,6 +702,8 @@ struct App {
     inbox_leaving: Option<(panels::InboxEntry, [f32; 4], Instant)>,
     /// Per pane: whether its header controls are showing and since when (their fade and slide).
     header_reveal: std::cell::RefCell<std::collections::HashMap<String, (bool, Instant)>>,
+    /// The same per pane for the header's grab handle (the program tile turning into four arrows).
+    handle_reveal: std::cell::RefCell<std::collections::HashMap<String, (bool, Instant)>>,
     /// Selection lenses (title-bar tab, segment, menu row) gliding to their rows.
     lens_glides: HashMap<(LensKind, usize), motion::RectTween>,
     /// Where the popover layer scales from, in device pixels.
@@ -814,6 +841,8 @@ impl App {
             pane_drag_start: None,
             pane_drag_moved: false,
             resize_drag: None,
+            float_drag: None,
+            tab_pane_count: 0,
             sidebar_drag: None,
             right_drag: None,
             last_right_edge_click: None,
@@ -849,8 +878,7 @@ impl App {
             font_size: 14.0,
             font_family: "monospace".into(),
             ui_font: "system".into(),
-            tab_strip_scroll: None,
-            tab_strip_wheel: 0.0,
+            tab_strip: tabstrip::StripScroll::default(),
             overflow_first: 0,
             conn: connections::State::default(),
             overflow_wheel: 0.0,
@@ -960,6 +988,7 @@ impl App {
             tray_at: None,
             inbox_leaving: None,
             header_reveal: Default::default(),
+            handle_reveal: Default::default(),
             lens_glides: HashMap::new(),
             popover_origin: [0.0; 2],
             right_panel_tween: None,
@@ -1148,6 +1177,8 @@ impl App {
             std::mem::replace(&mut self.tab, t["id"].as_str().unwrap_or("").to_owned());
         self.focused = t["focus"].as_str().unwrap_or("").to_owned();
         let mut vs = vec![];
+        let floating = t["floating"]["pane"].as_str().map(str::to_owned);
+        self.tab_pane_count = tree_pane_count(&t["root"]);
         if let Some(rs) = l["rects"][&self.tab].as_array() {
             for r in rs {
                 let id = r["pane"].as_str().unwrap_or("");
@@ -1165,6 +1196,7 @@ impl App {
                             a[2].as_f64().unwrap_or(1.) as f32,
                             a[3].as_f64().unwrap_or(1.) as f32,
                         ],
+                        floating: floating.as_deref() == Some(id) && t["zoomed"].is_null(),
                     });
                 }
             }
@@ -1206,6 +1238,7 @@ impl App {
             }
         } else if self.motion_allowed()
             && self.resize_drag.is_none()
+            && self.float_drag.is_none()
             && self
                 .views
                 .iter()
@@ -1588,6 +1621,20 @@ impl App {
         self.create_tab(params);
     }
 
+    /// The pane popped out of the tiling in the shown tab, if any.
+    fn floating_pane(&self) -> Option<&str> {
+        self.views
+            .iter()
+            .find(|view| view.floating)
+            .map(|view| view.pane.as_str())
+    }
+
+    /// Whether a pane's header offers Pop Out: only when the tab holds another pane. `Some`
+    /// carries whether the pane floats now (the control then reads Pop In).
+    fn pop_out_state(&self, pane: &str) -> Option<bool> {
+        (self.tab_pane_count >= 2).then(|| self.floating_pane() == Some(pane))
+    }
+
     fn zoomed(&self, pane: &str) -> bool {
         active_workspace_tabs(&self.last_layout)
             .iter()
@@ -1601,14 +1648,7 @@ impl App {
 }
 
 fn display_cwd(path: &str) -> String {
-    if let Some(relative) = tabstrip::home_relative_path(path) {
-        return if relative.as_os_str().is_empty() {
-            "~".into()
-        } else {
-            format!("~/{}", relative.display())
-        };
-    }
-    path.to_owned()
+    tabstrip::tilde_path(path)
 }
 
 /// Where a pane's terminal text sits, in physical pixels of the window.

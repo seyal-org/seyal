@@ -38,6 +38,8 @@ pub(crate) enum Command {
     NextPane,
     PreviousPane,
     ClosePane,
+    /// Lifts the focused pane out of the tiling to float, or docks it back.
+    PopOutPane,
     JumpToAttention,
     /// The bell's inbox: open it, or close it.
     ToggleInbox,
@@ -143,6 +145,7 @@ pub(crate) fn command(mac: bool, mods: Mods, key: Key) -> Option<Command> {
             (true, false, Key::Up) => Some(PreviousPrompt),
             (true, false, Key::Down) => Some(NextPrompt),
             (true, false, Key::Char('i')) => Some(ToggleBroadcast),
+            (true, false, Key::Char('o')) => Some(PopOutPane),
             (true, false, Key::Char('0')) => Some(Activity),
             (true, false, Key::Char(c @ '1'..='9')) => digit(c).map(WorkspaceSlot),
             _ => None,
@@ -190,6 +193,7 @@ pub(crate) fn command(mac: bool, mods: Mods, key: Key) -> Option<Command> {
             (true, Key::Down) => Some(NextPrompt),
             (false, Key::Char('0')) => Some(Activity),
             (false, Key::Char('\\')) => Some(ToggleSidebar),
+            (false, Key::Char('o')) => Some(PopOutPane),
             (false, Key::Char(c @ '1'..='9')) => digit(c).map(WorkspaceSlot),
             _ => None,
         };
@@ -210,6 +214,7 @@ fn command_action(
         SplitRight => ("pane.split", Some(("dir", "right"))),
         SplitDown => ("pane.split", Some(("dir", "down"))),
         ClosePane => ("pane.close", None),
+        PopOutPane => ("pane.float_toggle", None),
         JumpToAttention => ("attention.jump", None),
         FontLarger => ("font.adjust", None),
         Find => ("session.find", None),

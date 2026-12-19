@@ -51,6 +51,9 @@ impl Model {
             if tab.zoomed.as_deref() == Some(pane) {
                 tab.zoomed = None;
             }
+            if tab.floating.as_ref().is_some_and(|f| f.pane == pane) {
+                tab.floating = None;
+            }
             let mut left = vec![];
             if let Some(r) = &tab.root {
                 r.panes(&mut left);
@@ -358,18 +361,25 @@ impl Model {
     pub fn balance(&mut self, tab: &str) -> R<()> {
         // Panes in one row (or column) share it equally: a split's share goes by how many panes
         // each side holds in the same direction, so three in a row are thirds, not 1/2, 1/4, 1/4.
-        fn weight(n: &Node, dir: Dir) -> f32 {
+        // A floating pane takes no share of the tiling (weight 0); a split it sits in keeps its
+        // ratio, which is the share it gets back when the pane docks.
+        fn weight(n: &Node, dir: Dir, float: Option<&str>) -> f32 {
             match n {
-                Node::Split { dir: d, a, b, .. } if *d == dir => weight(a, dir) + weight(b, dir),
+                Node::Split { dir: d, a, b, .. } if *d == dir => {
+                    weight(a, dir, float) + weight(b, dir, float)
+                }
+                Node::Pane { pane } if Some(pane.as_str()) == float => 0.0,
                 _ => 1.0,
             }
         }
-        fn set(n: &mut Node) {
+        fn set(n: &mut Node, float: Option<&str>) {
             if let Node::Split { dir, ratio, a, b } = n {
-                let (wa, wb) = (weight(a, *dir), weight(b, *dir));
-                *ratio = wa / (wa + wb);
-                set(a);
-                set(b);
+                let (wa, wb) = (weight(a, *dir, float), weight(b, *dir, float));
+                if wa > 0.0 && wb > 0.0 {
+                    *ratio = wa / (wa + wb);
+                }
+                set(a, float);
+                set(b, float);
             }
         }
         let t = self
@@ -378,8 +388,9 @@ impl Model {
             .flat_map(|w| &mut w.tabs)
             .find(|t| t.id == tab)
             .ok_or_else(|| LayoutError::NotFound(format!("no tab {tab}")))?;
+        let float = t.live_float().map(|f| f.pane.clone());
         if let Some(r) = &mut t.root {
-            set(r);
+            set(r, float.as_deref());
         }
         Ok(())
     }
@@ -695,6 +706,9 @@ impl Model {
             }
             if t.zoomed.as_deref() == Some(pane) {
                 t.zoomed = None;
+            }
+            if t.floating.as_ref().is_some_and(|f| f.pane == pane) {
+                t.floating = None;
             }
             let keep = remain.into_iter().collect();
             t.previous_root = t.previous_root.as_ref().and_then(|r| r.retained(&keep));

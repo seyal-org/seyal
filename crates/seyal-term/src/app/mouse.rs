@@ -22,7 +22,7 @@ impl App {
     pub(super) fn pane_at(&self, pointer: Point) -> Option<(&PaneView, PaneGeometry, Point)> {
         let geometry = self.geometry();
         self.views.iter().rev().find_map(|view| {
-            let pane = geometry.pane(view.rect);
+            let pane = geometry.view(view);
             let point = self.pane_pointer(view, &pane, pointer);
             contains(pane.card, point).then_some((view, pane, point))
         })
@@ -30,7 +30,7 @@ impl App {
     pub(super) fn pointer_cell_for_session(&self, session: &str) -> Option<(u16, u16)> {
         let view = self.views.iter().find(|view| view.session == session)?;
         let geometry = self.geometry();
-        let pane = geometry.pane(view.rect);
+        let pane = geometry.view(view);
         Some(geometry.terminal_cell(
             &pane,
             self.pane_pointer(view, &pane, self.logical_pointer()),
@@ -41,7 +41,8 @@ impl App {
             return None;
         }
         let (view, pane, point) = self.pane_at(pointer)?;
-        chrome::header_buttons(pane.header).find_map(|(rect, control)| {
+        let pop_out = self.pop_out_state(&view.pane).is_some();
+        chrome::header_buttons(pane.header, pop_out).find_map(|(rect, control)| {
             contains(rect, point).then_some((view.pane.as_str(), rect, control))
         })
     }
@@ -69,9 +70,21 @@ impl App {
         };
         self.force_dirty |= toolbar_changed
             || self.header_control_at(old) != self.header_control_at(new)
+            || self.header_handle_at(old) != self.header_handle_at(new)
             || self.panel_contains(old)
             || self.panel_contains(new)
             || self.overlay == Overlay::WorkspaceMenu;
+    }
+    /// The pane whose header handle (its leading tile) is under `point`: the part of a header
+    /// that says "grab here to move this pane". The whole header starts the same drag.
+    pub(super) fn header_handle_at(&self, point: Point) -> Option<String> {
+        if self.overlay != Overlay::None {
+            return None;
+        }
+        let (view, geometry, local) = self.pane_at(point)?;
+        chrome::header_handle(geometry.header)
+            .filter(|rect| contains(*rect, local))
+            .map(|_| view.pane.clone())
     }
     pub(super) fn divider_at_pointer(&self) -> Option<DividerHit> {
         if self.overlay != Overlay::None {
@@ -242,6 +255,8 @@ impl App {
             Tool::NewTab => self.new_tab(),
             // The same palette the menu's Command Palette item and its shortcut open.
             Tool::Jump => self.open_palette_list(""),
+            // Tooltip targets of the rail: never in the bar, so never hit there.
+            Tool::RailEmpty | Tool::RailHost => return false,
             Tool::TabClose(id) => self.confirm_action("tab.close", "tab", id),
             Tool::Tab(id) => {
                 let target = accessibility::NavigationTarget::Tab(id.clone());
@@ -268,6 +283,7 @@ impl App {
             }
             PaneControl::SplitDown => self.action("pane.split", json!({"pane":pane,"dir":"down"})),
             PaneControl::Zoom => self.action("pane.zoom_toggle", json!({"pane":pane})),
+            PaneControl::PopOut => self.action("pane.float_toggle", json!({"pane":pane})),
             PaneControl::Close => self.request_pane_close(pane),
         }
         self.sync();
@@ -311,6 +327,99 @@ impl App {
         self.force_dirty = true;
         self.sync();
     }
+    /// The floating card under the pointer and what a press there would grab.
+    pub(super) fn float_grab_at_pointer(&self) -> Option<(String, FloatGrab)> {
+        if self.overlay != Overlay::None || self.header_control_at(self.logical_pointer()).is_some()
+        {
+            return None;
+        }
+        let view = self.views.iter().find(|view| view.floating)?;
+        let pane = self.geometry().view(view);
+        let point = self.pane_pointer(view, &pane, self.logical_pointer());
+        float_grab(pane.card, pane.header, point).map(|grab| (view.pane.clone(), grab))
+    }
+    pub(super) fn begin_float_drag(&mut self) -> bool {
+        let Some((pane, grab)) = self.float_grab_at_pointer() else {
+            return false;
+        };
+        let Some(view) = self.views.iter().find(|view| view.pane == pane) else {
+            return false;
+        };
+        let start = self.geometry().float_rect(view.rect);
+        let now = Instant::now();
+        if grab == FloatGrab::Move {
+            if self
+                .last_header_click
+                .as_ref()
+                .is_some_and(|(previous, at)| {
+                    previous == &pane
+                        && now.saturating_duration_since(*at) <= Duration::from_millis(450)
+                })
+            {
+                self.last_header_click = None;
+                self.activate_pane_control(&pane, PaneControl::Zoom);
+                return true;
+            }
+            self.last_header_click = Some((pane.clone(), now));
+        }
+        if self.focused != pane {
+            self.terminal_input("pane.focus", json!({"pane":pane}));
+            self.layout_serial = self.layout_serial.wrapping_add(1);
+            self.focused = pane.clone();
+        }
+        if let Some(window) = &self.window {
+            window.set_cursor(grab.cursor(true));
+        }
+        self.float_drag = Some(FloatDrag {
+            pane,
+            grab,
+            origin: self.logical_pointer(),
+            start,
+            moved: false,
+        });
+        self.force_dirty = true;
+        self.sync();
+        true
+    }
+    /// Moves or resizes the floating card with the pointer: each step is one `pane.float_rect`,
+    /// so Core keeps the rectangle (and clamps it) and the terminal follows the new cell grid.
+    pub(super) fn update_float_drag(&mut self) {
+        let point = self.logical_pointer();
+        let geometry = self.geometry();
+        let [_, _, gw, gh] = geometry.workspace;
+        let Some(drag) = self.float_drag.as_mut() else {
+            return;
+        };
+        let delta = [point[0] - drag.origin[0], point[1] - drag.origin[1]];
+        if !drag.moved && delta[0].abs() + delta[1].abs() < 3.0 {
+            return;
+        }
+        drag.moved = true;
+        let min = [
+            scene::FLOAT_MIN_SIZE[0] / gw.max(1.0),
+            scene::FLOAT_MIN_SIZE[1] / gh.max(1.0),
+        ];
+        let rect = float_dragged(drag.grab, drag.start, delta, [gw, gh], min);
+        let pane = drag.pane.clone();
+        if let Err(error) = self
+            .rt
+            .call("pane.float_rect", json!({"pane":pane,"rect":rect}))
+        {
+            self.toast(format!("Could not move the pane: {}", error.message));
+        } else {
+            self.refresh_layout();
+        }
+        self.force_dirty = true;
+        self.sync();
+    }
+    pub(super) fn end_float_drag(&mut self) {
+        self.float_drag = None;
+        if let Some(window) = &self.window {
+            window.set_cursor(winit::window::CursorIcon::Default);
+        }
+        self.force_dirty = true;
+        self.sync();
+    }
     pub(super) fn begin_pane_drag_at_pointer(&mut self) -> bool {
         let pointer = self.logical_pointer();
         let Some((view, geometry, point)) = self.pane_at(pointer) else {
@@ -320,8 +429,9 @@ impl App {
             return false;
         }
         let pane = view.pane.clone();
-        if let Some((_, control)) =
-            chrome::header_buttons(geometry.header).find(|(rect, _)| contains(*rect, point))
+        let pop_out = self.pop_out_state(&pane).is_some();
+        if let Some((_, control)) = chrome::header_buttons(geometry.header, pop_out)
+            .find(|(rect, _)| contains(*rect, point))
         {
             self.last_header_click = None;
             self.activate_pane_control(&pane, control);
@@ -358,6 +468,10 @@ impl App {
         if !self.pane_drag_moved {
             return;
         }
+        if let Some(window) = &self.window {
+            // A closed hand for as long as the pane is carried.
+            window.set_cursor(winit::window::CursorIcon::Grabbing);
+        }
         let geometry = self.geometry();
         self.drop_preview = if point[1] < TITLE_HEIGHT {
             match Toolbar::new(self, geometry.viewport[2]).hit(point) {
@@ -382,6 +496,9 @@ impl App {
             return;
         };
         let from_content = std::mem::take(&mut self.content_drag);
+        if let Some(window) = &self.window {
+            window.set_cursor(winit::window::CursorIcon::Default);
+        }
         if !self.pane_drag_moved {
             self.pane_drag_start = None;
             self.drop_preview = None;
@@ -431,6 +548,123 @@ impl App {
     pub(super) fn mouse_mods(&self) -> Value {
         json!({"shift":self.modifiers.shift_key(),"ctrl":self.modifiers.control_key(),
             "alt":self.modifiers.alt_key(),"logo":self.modifiers.super_key()})
+    }
+}
+
+/// Points inside a floating card's edge that resize it, and how far a corner reaches along
+/// each edge.
+const FLOAT_EDGE: f32 = 6.0;
+const FLOAT_CORNER: f32 = 16.0;
+/// How far outside the card an edge still grabs, so the 1 pt border is easy to hit.
+const FLOAT_OUTSIDE: f32 = 3.0;
+
+/// What a press on a floating card takes hold of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum FloatGrab {
+    /// The header: the card follows the pointer.
+    Move,
+    /// An edge or a corner: the sides named move with the pointer.
+    Resize {
+        left: bool,
+        right: bool,
+        top: bool,
+        bottom: bool,
+    },
+}
+
+impl FloatGrab {
+    /// The pointer shape that tells what a press would do; `held` is while the grab is held.
+    pub(super) fn cursor(self, held: bool) -> winit::window::CursorIcon {
+        use winit::window::CursorIcon as C;
+        match self {
+            Self::Move if held => C::Grabbing,
+            Self::Move => C::Default,
+            Self::Resize {
+                left,
+                right,
+                top,
+                bottom,
+            } => match (left, right, top, bottom) {
+                (true, _, true, _) | (_, true, _, true) => C::NwseResize,
+                (_, true, true, _) | (true, _, _, true) => C::NeswResize,
+                (true, ..) | (_, true, ..) => C::EwResize,
+                _ => C::NsResize,
+            },
+        }
+    }
+}
+
+/// What a pointer at `point` takes hold of on a floating card: an edge or corner resizes, the
+/// rest of the header moves, anything else (the terminal) is not a grab.
+pub(super) fn float_grab(card: Rect, header: Rect, point: Point) -> Option<FloatGrab> {
+    let [x, y, w, h] = card;
+    let grown = [
+        x - FLOAT_OUTSIDE,
+        y - FLOAT_OUTSIDE,
+        w + 2.0 * FLOAT_OUTSIDE,
+        h + 2.0 * FLOAT_OUTSIDE,
+    ];
+    if !contains(grown, point) {
+        return None;
+    }
+    let (dl, dr) = (point[0] - x, x + w - point[0]);
+    let (dt, db) = (point[1] - y, y + h - point[1]);
+    let on_row = dt < FLOAT_EDGE || db < FLOAT_EDGE;
+    let on_column = dl < FLOAT_EDGE || dr < FLOAT_EDGE;
+    let left = dl < FLOAT_EDGE || (dl < FLOAT_CORNER && on_row);
+    let right = dr < FLOAT_EDGE || (dr < FLOAT_CORNER && on_row);
+    let top = dt < FLOAT_EDGE || (dt < FLOAT_CORNER && on_column);
+    let bottom = db < FLOAT_EDGE || (db < FLOAT_CORNER && on_column);
+    if left || right || top || bottom {
+        return Some(FloatGrab::Resize {
+            left,
+            right,
+            top,
+            bottom,
+        });
+    }
+    contains(header, point).then_some(FloatGrab::Move)
+}
+
+/// The card's new fractions of the pane grid for a grab moved by `delta` points. `grid` is the
+/// pane grid in points and `min` the least card size in fractions of it; the card stays inside.
+pub(super) fn float_dragged(
+    grab: FloatGrab,
+    start: [f32; 4],
+    delta: Point,
+    grid: [f32; 2],
+    min: [f32; 2],
+) -> [f32; 4] {
+    let [x, y, w, h] = start;
+    let (dx, dy) = (delta[0] / grid[0].max(1.0), delta[1] / grid[1].max(1.0));
+    match grab {
+        FloatGrab::Move => [
+            (x + dx).clamp(0.0, 1.0 - w),
+            (y + dy).clamp(0.0, 1.0 - h),
+            w,
+            h,
+        ],
+        FloatGrab::Resize {
+            left,
+            right,
+            top,
+            bottom,
+        } => {
+            let axis = |lo: bool, hi: bool, at: f32, len: f32, d: f32, least: f32| {
+                let least = least.min(1.0);
+                if lo {
+                    let edge = (at + d).clamp(0.0, (at + len - least).max(0.0));
+                    (edge, at + len - edge)
+                } else if hi {
+                    (at, (len + d).clamp(least, 1.0 - at))
+                } else {
+                    (at, len)
+                }
+            };
+            let (nx, nw) = axis(left, right, x, w, dx, min[0]);
+            let (ny, nh) = axis(top, bottom, y, h, dy, min[1]);
+            [nx, ny, nw, nh]
+        }
     }
 }
 
@@ -538,7 +772,8 @@ impl App {
             }
             return;
         }
-        if self.begin_divider_drag() || self.begin_pane_drag_at_pointer() {
+        if self.begin_float_drag() || self.begin_divider_drag() || self.begin_pane_drag_at_pointer()
+        {
             return;
         }
         self.click_to_move = None;
@@ -634,6 +869,8 @@ impl App {
             self.update_tab_drag();
         } else if self.resize_drag.is_some() {
             self.update_divider_drag();
+        } else if self.float_drag.is_some() {
+            self.update_float_drag();
         } else if self.pane_drag.is_some() {
             self.update_pane_drag_at_pointer();
         } else if self.hover_link.is_some() || self.link_modifier_held() {
@@ -647,7 +884,17 @@ impl App {
             let icon = match axis {
                 Some(DividerAxis::Vertical) => winit::window::CursorIcon::ColResize,
                 Some(DividerAxis::Horizontal) => winit::window::CursorIcon::RowResize,
-                None => winit::window::CursorIcon::Default,
+                None => self.float_grab_at_pointer().map_or_else(
+                    || {
+                        // An open hand over the header's handle: grab it to move the pane.
+                        if self.header_handle_at(self.logical_pointer()).is_some() {
+                            winit::window::CursorIcon::Grab
+                        } else {
+                            winit::window::CursorIcon::Default
+                        }
+                    },
+                    |(_, grab)| grab.cursor(false),
+                ),
             };
             window.set_cursor(icon);
         }
@@ -655,7 +902,10 @@ impl App {
             self.focus_follows_pointer,
             self.overlay,
             self.selecting.is_some(),
-            self.mouse_drag.is_some() || self.pane_drag.is_some() || self.resize_drag.is_some(),
+            self.mouse_drag.is_some()
+                || self.pane_drag.is_some()
+                || self.resize_drag.is_some()
+                || self.float_drag.is_some(),
         ) && let Some((view, _, _)) = self.pane_at(self.logical_pointer())
             && view.pane != self.focused
         {
@@ -916,8 +1166,9 @@ impl App {
         true
     }
 
-    /// A wheel or trackpad scroll over the title-bar tabs moves the strip by whole tabs; true
-    /// when the pointer was over the strip (the scroll is not for anything else).
+    /// A wheel or trackpad scroll over the title-bar tabs slides the strip sideways; true when
+    /// the pointer was over the strip (the scroll is not for anything else). A trackpad moves
+    /// it under the fingers; a wheel step glides.
     pub(super) fn scroll_title_tabs(&mut self, delta: MouseScrollDelta) -> bool {
         if self.overlay != Overlay::None || !super::chrome::tabs_in_titlebar(self) {
             return false;
@@ -928,32 +1179,35 @@ impl App {
         if !toolbar.tray().is_some_and(|tray| contains(tray, point)) {
             return false;
         }
-        let Some((first, count, total)) = toolbar.tab_window() else {
+        let Some(strip) = toolbar.strip() else {
             return true;
         };
-        // Either axis scrolls the strip: the larger one counts. Points of travel per tab.
-        const PER_TAB: f32 = 36.0;
-        let travel = match delta {
-            MouseScrollDelta::LineDelta(x, y) => -(if x.abs() > y.abs() { x } else { y }) * PER_TAB,
+        let max = strip.max_offset();
+        // Either axis scrolls the strip: the larger one counts.
+        const PER_LINE: f32 = 48.0;
+        let (travel, smooth) = match delta {
+            MouseScrollDelta::LineDelta(x, y) => {
+                (-(if x.abs() > y.abs() { x } else { y }) * PER_LINE, false)
+            }
             MouseScrollDelta::PixelDelta(p) => {
                 let (x, y) = (p.x as f32, p.y as f32);
-                -(if x.abs() > y.abs() { x } else { y }) / self.scale
+                (-(if x.abs() > y.abs() { x } else { y }) / self.scale, true)
             }
         };
-        if !travel.is_finite() || total <= count {
+        if !travel.is_finite() || max <= 0.0 {
             return true;
         }
-        self.tab_strip_wheel += travel;
-        let steps = (self.tab_strip_wheel / PER_TAB).trunc();
-        if steps != 0.0 {
-            self.tab_strip_wheel -= steps * PER_TAB;
-            let to = (first as i64 + steps as i64).clamp(0, (total - count) as i64) as usize;
-            if to != first {
-                self.tab_strip_scroll = Some((to, self.tab.clone()));
-                self.force_dirty = true;
-                self.sync();
-            }
+        let now = Instant::now();
+        if smooth {
+            let at = (strip.offset + travel).clamp(0.0, max);
+            self.tab_strip.jump_to(at, now);
+        } else {
+            let at = (self.tab_strip.target() + travel).clamp(0.0, max);
+            let motion = self.motion_allowed();
+            self.tab_strip.go_to(at, now, motion);
         }
+        self.force_dirty = true;
+        self.sync();
         true
     }
 
@@ -980,6 +1234,10 @@ impl App {
         }
         if self.resize_drag.is_some() {
             self.end_divider_drag();
+            return;
+        }
+        if self.float_drag.is_some() {
+            self.end_float_drag();
             return;
         }
         self.selecting = None;

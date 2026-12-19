@@ -51,8 +51,8 @@ fontdb = "0.23"
 pollster = "0.4"
 bytemuck = { version = "1.25", features = ["derive"] }
 libc = "0.2"
-# Safe getuid, setsid and getrusage; libc stays for ignoring SIGHUP (no safe signal API).
-nix = { version = "0.28", default-features = false, features = ["process", "resource"] }
+# Safe getuid, the account's home, setsid and getrusage; libc stays for ignoring SIGHUP (no safe signal API).
+nix = { version = "0.28", default-features = false, features = ["process", "resource", "user"] }
 arboard = "3.7"
 # System notifications (src/notify.rs), part of the embedded adapter only.
 notify-rust = { version = "4.19", optional = true }

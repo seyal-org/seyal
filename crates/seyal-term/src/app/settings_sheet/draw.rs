@@ -26,6 +26,8 @@ const NARROW: f32 = 460.0;
 const RAIL_WIDTH: f32 = 56.0;
 /// The strip under the page: where settings are saved, and the names switch.
 const FOOTER_H: f32 = 34.0;
+/// The clearance between the scrolled rows and the footer hairline.
+const FOOTER_GAP: f32 = 6.0;
 const NAV_ROW: f32 = 30.0;
 /// The floating sheet of the approved design: 680 x 600 pt, 64 pt below the top of the window.
 /// A smaller window gets the sheet that fits, `SHEET_MARGIN` from every edge.
@@ -1036,7 +1038,9 @@ pub(super) fn build_with(
     }
 
     let snack = sheet.notice.is_some() || sheet.undo.is_some();
-    let bottom = oy + vh - FOOTER_H - if snack { 48.0 } else { 0.0 };
+    // Scrolled rows are clipped a few points above the footer hairline, so a row is never cut
+    // mid-glyph against the strip.
+    let bottom = oy + vh - FOOTER_H - FOOTER_GAP - if snack { 48.0 } else { 0.0 };
     let items = page_items(sheet, &sections);
     let heights: Vec<f32> = items
         .iter()

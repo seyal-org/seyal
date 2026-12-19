@@ -640,6 +640,8 @@ fn a_workspace_slide_asks_for_frames_and_one_rebuild_after_it_ends_then_none() {
 /// Clears every clock-driven animation source.
 fn quiet_scene_motion(app: &mut App) {
     app.header_reveal.borrow_mut().clear();
+    app.handle_reveal.borrow_mut().clear();
+    app.tab_strip = tabstrip::StripScroll::default();
     app.tray_at = None;
     app.inbox_leaving = None;
     app.strip = None;
@@ -783,4 +785,32 @@ fn a_workspace_without_tabs_shows_an_empty_state_whose_button_makes_a_tab() {
     app.refresh_layout();
     assert!(app.empty_workspace_rect().is_none());
     assert_eq!(active_workspace_tabs(&app.last_layout).len(), 1);
+}
+
+#[test]
+fn the_header_handle_fade_and_the_strip_glide_draw_frames_only_while_they_run() {
+    let (mut app, _) = app_with_real_tabs(1);
+    (app.animations, app.reduced_motion) = (true, false);
+    (app.os_reduced_motion, app.os_high_contrast) = (false, false);
+    quiet_scene_motion(&mut app);
+    assert!(!app.scene_motion_frame(Instant::now()), "idle: no frames");
+    // The handle cross-fades over 120 ms.
+    assert_eq!(app.handle_reveal("p1", false), 0.0);
+    let mid = app.handle_reveal("p1", true);
+    assert!(mid < 1.0, "starts from the logo: {mid}");
+    assert!(app.scene_motion_frame(Instant::now()));
+    quiet_scene_motion(&mut app);
+    app.scene_motion_frame(Instant::now());
+    // The strip glides only with motion.
+    app.tab_strip.go_to(120.0, Instant::now(), true);
+    assert!(app.scene_motion_frame(Instant::now()));
+    quiet_scene_motion(&mut app);
+    app.scene_motion_frame(Instant::now());
+    // Reduced motion: both are at their end at once and ask for nothing.
+    app.reduced_motion = true;
+    assert_eq!(app.handle_reveal("p2", true), 1.0);
+    app.tab_strip
+        .go_to(240.0, Instant::now(), app.motion_allowed());
+    assert_eq!(app.tab_strip.offset(Instant::now()), 240.0);
+    assert!(!app.scene_motion_frame(Instant::now()));
 }

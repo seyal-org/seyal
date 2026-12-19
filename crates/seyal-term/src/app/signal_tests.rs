@@ -63,6 +63,7 @@ fn working_header_stays_calm(signals: appearance::PaneSignals) {
         pane: "p0".into(),
         session: "s0".into(),
         rect: [0.0, 0.0, 1.0, 1.0],
+        floating: false,
     };
     app.focused = "p0".into();
     let header = app.geometry().pane(view.rect).header;

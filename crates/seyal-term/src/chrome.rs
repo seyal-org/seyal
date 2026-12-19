@@ -3,10 +3,10 @@ use super::{
     appearance::{HeaderDensity, PaneSignals, Status},
     gpu::{Motion, UiColor, UiScene, UiShape, UiText},
     scene::{
-        HEADER_HEIGHT, PANE_CONTROL_COUNT, PANE_CONTROL_SIZE, Point, Rect, TITLE_HEIGHT, contains,
-        pane_control_count,
+        HEADER_HEIGHT, PANE_CONTROL_COUNT, PANE_CONTROL_SIZE, POP_OUT_MIN_WIDTH, Point, Rect,
+        TITLE_HEIGHT, contains, pane_control_count,
     },
-    tabstrip::{CLOSE_SIZE, TAB_GAP, TAB_MAX_WIDTH, TAB_MIN_WIDTH},
+    tabstrip::{CLOSE_SIZE, TAB_GAP, TAB_MAX_WIDTH, TAB_MIN_ACTIVE, TAB_MIN_WIDTH},
 };
 use seyal_protocol::screen::Rgb;
 
@@ -102,11 +102,17 @@ pub(super) enum Icon {
     PanelRight,
     Add,
     Overflow,
+    /// Nothing running: a ring with a dot in it.
+    Idle,
+    /// Four arrows: the grab handle of a pane header.
+    Move,
     SplitRight,
     SplitDown,
     Zoom,
     Restore,
     Close,
+    /// Two overlapping squares: a pane lifting out of the tiling.
+    PopOut,
 }
 
 /// A down chevron turned by `turn` (0 is down, 1 is up) about `center`, for a disclosure that
@@ -212,6 +218,28 @@ pub(super) fn icon(scene: &mut UiScene, center: Point, kind: Icon, color: UiColo
             bar(scene, [-0.6, 3.0, 1.2, 2.0]);
             bar(scene, [-3.5, 4.6, 7.0, 1.2]);
         }
+        Icon::Idle => {
+            shape(scene, [x - 6.5, y - 6.5, 13.0, 13.0], 6.5, NONE, color);
+            dot(scene, 0.0, 0.0, 1.5);
+        }
+        // Four arrows on a cross, each head two short strokes (the same 1.4 pt line as the other
+        // glyphs).
+        Icon::Move => {
+            diagonal_wide(scene, 1.4, 0.0, -6.5, 0.0, 6.5);
+            diagonal_wide(scene, 1.4, -6.5, 0.0, 6.5, 0.0);
+            for (dx, dy) in [(0.0_f32, -1.0_f32), (0.0, 1.0), (-1.0, 0.0), (1.0, 0.0)] {
+                // The head's two strokes lean back from the tip, 2.8 pt each way.
+                let tip = (dx * 6.5, dy * 6.5);
+                let (px, py) = (dy.abs(), dx.abs());
+                for side in [-1.0, 1.0] {
+                    let end = (
+                        tip.0 - dx * 2.8 + side * px * 2.8,
+                        tip.1 - dy * 2.8 + side * py * 2.8,
+                    );
+                    diagonal_wide(scene, 1.4, tip.0, tip.1, end.0, end.1);
+                }
+            }
+        }
         Icon::Add => {
             bar(scene, [-5.0, -0.75, 10.0, 1.5]);
             bar(scene, [-0.75, -5.0, 1.5, 10.0]);
@@ -233,6 +261,19 @@ pub(super) fn icon(scene: &mut UiScene, center: Point, kind: Icon, color: UiColo
                 let length = (far - near).abs() + 1.2;
                 bar(scene, [x0 - 0.6, -direction * far - 0.6, length, 1.2]);
                 bar(scene, [direction * far - 0.6, y0 - 0.6, 1.2, length]);
+            }
+        }
+        Icon::PopOut => {
+            // A square behind and one in front, each an outline, offset toward the corner.
+            for (dx, dy) in [(-2.0, -2.0), (2.0, 2.0)] {
+                scene.shape(UiShape {
+                    rect: [x + dx - 4.5, y + dy - 4.5, 9.0, 9.0],
+                    border: color,
+                    border_width: Some(1.3),
+                    radii: [2.0; 4],
+                    snap: true,
+                    ..Default::default()
+                });
             }
         }
         // A light 11 pt cross (1.4 pt stroke): a dismiss mark, not a control, so it never reads
@@ -272,7 +313,7 @@ fn draw_jump(scene: &mut UiScene, [x, y, w, h]: Rect, hot: bool, colors: ChromeC
         ],
         "Jump to anything",
         12.5,
-        t3,
+        super::tokens::text_on_tray(colors.dark),
         false,
     );
     label(
@@ -324,6 +365,10 @@ pub(super) enum Tool {
     Jump,
     Tab(String),
     TabClose(String),
+    /// The quiet tile of an empty rail (no hit in the bar: it only carries a tooltip).
+    RailEmpty,
+    /// The rail's host tile.
+    RailHost,
 }
 
 /// Icon buttons in the title bar are 30 pt squares, centred on the bar.
@@ -342,8 +387,6 @@ const CAPSULE_PAD_LEFT: f32 = 8.0;
 const CAPSULE_PAD_RIGHT: f32 = 12.0;
 const CAPSULE_GAP: f32 = 8.0;
 const CAPSULE_TILE: f32 = 18.0;
-/// The active capsule shows its folder up to this wide.
-const CAPSULE_PATH_MAX: f32 = 120.0;
 /// Space between the tray and the "+" / "⋯" buttons beside it.
 const TRAY_BUTTONS_GAP: f32 = 6.0;
 
@@ -351,37 +394,44 @@ fn centered(x: f32, w: f32, h: f32) -> Rect {
     [x, (TITLE_HEIGHT - h) * 0.5, w, h]
 }
 
-/// The folder the active capsule shows after its name: the focused pane's, tilde-abbreviated.
-fn tab_path(app: &App, tab: &Value) -> Option<String> {
-    super::tab_jump::directory_of(app, tab)
-}
-
-/// The room a folder takes in a capsule: the estimate runs short for the face, so lean generous.
-fn path_width(path: &str) -> f32 {
-    (super::kit::text_width(path, 12.0) + 4.0).min(CAPSULE_PATH_MAX)
-}
-
-/// A capsule's width: padding, tile, name and, on the active one, its folder and the close
-/// button. The name part is clamped to 72–200 pt; the folder is added on top (up to 120).
-fn capsule_width(title: &str, path: Option<String>, active: bool) -> f32 {
+/// A capsule's natural width: padding, tile and name, with the room kept for the close button
+/// (shown on the active capsule and the one under the pointer, so the name never shortens for
+/// it). It has no path: the pane header and the hover card carry the context.
+fn capsule_width(title: &str) -> f32 {
     let name = super::kit::text_width_w(title, 13.0, super::kit::Weight::Medium);
     let lead = CAPSULE_PAD_LEFT + CAPSULE_TILE + CAPSULE_GAP + name;
-    if !active {
-        // The close button appears on hover in room kept for it, so the name never shortens.
-        return (lead + CAPSULE_PAD_RIGHT.max(CLOSE_SIZE + 6.0))
-            .clamp(TAB_MIN_WIDTH, TAB_MAX_WIDTH);
+    (lead + CAPSULE_PAD_RIGHT.max(CLOSE_SIZE + 6.0)).clamp(TAB_MIN_WIDTH, TAB_MAX_WIDTH)
+}
+
+/// Where the title-bar strip stands: the clipped viewport, the whole content and each
+/// capsule's place along it.
+#[derive(Clone, Debug, Default)]
+pub(super) struct StripInfo {
+    /// The part of the bar the capsules show in.
+    pub view: Rect,
+    pub content: f32,
+    pub offset: f32,
+    /// `(start, width)` of every tab along the content.
+    pub spans: Vec<(f32, f32)>,
+    pub active: usize,
+}
+
+impl StripInfo {
+    pub(super) fn max_offset(&self) -> f32 {
+        (self.content - self.view[2]).max(0.0)
     }
-    let base = (lead + CAPSULE_GAP + CLOSE_SIZE + 6.0).clamp(TAB_MIN_WIDTH, TAB_MAX_WIDTH);
-    let path = path.map_or(0.0, |path| CAPSULE_GAP + path_width(&path));
-    base + path
 }
 
 pub(super) struct Toolbar {
     controls: Vec<(Rect, Tool)>,
-    tabs: Vec<(Rect, usize, Value)>,
+    /// `(hit rect, index, tab, whole capsule)`: a capsule scrolled partly out of view is hit only
+    /// where it shows, and drawn whole under a clip.
+    tabs: Vec<(Rect, usize, Value, Rect)>,
+    strip: Option<StripInfo>,
     /// The rounded tray behind the title-bar tab capsules, when tabs are in the title bar.
     tray: Option<Rect>,
     /// `(first shown, count shown, total)` tabs.
+    #[cfg_attr(not(test), allow(dead_code))]
     window: Option<(usize, usize, usize)>,
 }
 
@@ -459,13 +509,13 @@ impl Toolbar {
             return Self {
                 controls,
                 tabs: Vec::new(),
+                strip: None,
                 tray: None,
                 window: None,
             };
         }
         // Tabs are in the title bar: a tray after the workspace button holds content-sized
         // capsules, and the "+" and "⋯" buttons follow it, outside the tray.
-        let mut slots = Vec::new();
         let tray_start = left_end + 8.0;
         let region_end = tools_left - 6.0;
         let tabs = active_workspace_tabs(&app.last_layout);
@@ -473,60 +523,63 @@ impl Toolbar {
             .iter()
             .position(|tab| tab["id"] == app.tab)
             .unwrap_or(0);
-        let widths: Vec<f32> = tabs
+        let natural: Vec<f32> = tabs
             .iter()
             .enumerate()
-            .map(|(index, tab)| {
-                capsule_width(
-                    &super::tab_jump::title_of(app, tab, index),
-                    (index == active).then(|| tab_path(app, tab)).flatten(),
-                    index == active,
-                )
+            .map(|(index, tab)| capsule_width(&super::tab_jump::title_of(app, tab, index)))
+            .collect();
+        let mins: Vec<f32> = (0..tabs.len())
+            .map(|index| {
+                if index == active {
+                    TAB_MIN_ACTIVE
+                } else {
+                    TAB_MIN_WIDTH
+                }
             })
             .collect();
-        let with_gaps = |from: usize, to: usize| -> f32 {
-            widths[from..to].iter().sum::<f32>() + TAB_GAP * to.saturating_sub(from + 1) as f32
-        };
+        let gaps = |n: usize| TAB_GAP * n.saturating_sub(1) as f32;
         let room = (region_end - tray_start - 2.0 * TRAY_PAD - TRAY_BUTTONS_GAP - BUTTON).max(0.0);
-        let overflow = !tabs.is_empty() && with_gaps(0, tabs.len()) > room;
-        let room = if overflow { room - BUTTON } else { room }.max(0.0);
-        // How many capsules fit from `first`: at least one while any are left.
-        let fit = |first: usize| {
-            let mut count = 0;
-            while first + count < tabs.len() && with_gaps(first, first + count + 1) <= room {
-                count += 1;
-            }
-            count.max(usize::from(first < tabs.len()))
-        };
-        let mut first = 0;
-        let mut count = tabs.len();
-        if overflow {
-            // A wheel scroll over the strip picks the first tab shown, until another tab becomes
-            // active (then the strip follows it again).
-            first = match &app.tab_strip_scroll {
-                Some((first, tab)) if *tab == app.tab => (*first).min(tabs.len() - 1),
-                _ => {
-                    let mut first = 0;
-                    while active >= first + fit(first) {
-                        first += 1;
-                    }
-                    first
+        // The tabs share the room, down to their minimums. Past that the strip scrolls, and the
+        // "⋯" button (all tabs) takes a slot of its own.
+        let scrolls = !tabs.is_empty() && mins.iter().sum::<f32>() + gaps(tabs.len()) > room;
+        let room = if scrolls { room - BUTTON } else { room }.max(0.0);
+        let widths = super::tabstrip::fit_widths(&natural, &mins, room);
+        let content = widths.iter().sum::<f32>() + gaps(tabs.len());
+        let view_x = tray_start + TRAY_PAD;
+        let view_w = if scrolls { room } else { content.min(room) };
+        let max_offset = (content - view_w).max(0.0);
+        let offset = app
+            .tab_strip
+            .offset(std::time::Instant::now())
+            .clamp(0.0, max_offset);
+        let mut x = view_x - offset;
+        let mut slots = Vec::new();
+        let mut spans = Vec::new();
+        let (mut first_seen, mut seen) = (0, 0);
+        if room >= TAB_MIN_WIDTH {
+            let view = [view_x, CAPSULE_Y, view_w, CAPSULE_HEIGHT];
+            for (index, tab) in tabs.iter().enumerate() {
+                let each = widths[index];
+                spans.push((x - view_x + offset, each));
+                let whole = [x, CAPSULE_Y, each, CAPSULE_HEIGHT];
+                let shown_from = x.max(view_x);
+                let shown_to = (x + each).min(view_x + view_w);
+                x += each + TAB_GAP;
+                if shown_to - shown_from < 1.0 {
+                    continue;
                 }
-            };
-            count = fit(first);
-        }
-        let mut x = tray_start + TRAY_PAD;
-        let mut window = None;
-        if count > 0 && room >= TAB_MIN_WIDTH {
-            window = Some((first, count, tabs.len()));
-            for (index, tab) in tabs.iter().enumerate().skip(first).take(count) {
-                let each = widths[index].min((tray_start + TRAY_PAD + room - x).max(TAB_MIN_WIDTH));
-                let bounds = [x, CAPSULE_Y, each, CAPSULE_HEIGHT];
+                if seen == 0 {
+                    first_seen = index;
+                }
+                seen += 1;
+                let bounds = [shown_from, CAPSULE_Y, shown_to - shown_from, CAPSULE_HEIGHT];
+                let whole_in_view =
+                    whole[0] >= view[0] - 0.5 && whole[0] + whole[2] <= view[0] + view[2] + 0.5;
                 if let Some(id) = tab["id"].as_str() {
                     // The close button shows on the active tab and the one under the pointer.
-                    if index == active || contains(bounds, pointer) {
+                    if whole_in_view && (index == active || contains(bounds, pointer)) {
                         let close = [
-                            x + each - CLOSE_SIZE - 6.0,
+                            whole[0] + each - CLOSE_SIZE - 6.0,
                             CAPSULE_Y + (CAPSULE_HEIGHT - CLOSE_SIZE) * 0.5,
                             CLOSE_SIZE,
                             CLOSE_SIZE,
@@ -535,12 +588,20 @@ impl Toolbar {
                     }
                     controls.push((bounds, Tool::Tab(id.to_owned())));
                 }
-                slots.push((bounds, index, tab.clone()));
-                x += each + TAB_GAP;
+                slots.push((bounds, index, tab.clone(), whole));
             }
         }
+        let window = (seen > 0).then_some((first_seen, seen, tabs.len()));
+        let strip = (!tabs.is_empty() && room >= TAB_MIN_WIDTH).then_some(StripInfo {
+            view: [view_x, CAPSULE_Y, view_w, CAPSULE_HEIGHT],
+            content,
+            offset,
+            spans,
+            active,
+        });
+        let x = view_x + view_w + TAB_GAP;
         // The tray hugs what it holds; with nothing laid out there is none.
-        let tray = (x > tray_start + TRAY_PAD).then(|| {
+        let tray = strip.as_ref().map(|_| {
             [
                 tray_start,
                 TRAY_Y,
@@ -553,15 +614,21 @@ impl Toolbar {
             controls.push((centered(at, BUTTON, BUTTON), Tool::NewTab));
             at += BUTTON;
         }
-        if overflow && at + BUTTON <= region_end {
+        if scrolls && at + BUTTON <= region_end {
             controls.push((centered(at, BUTTON, BUTTON), Tool::Sessions));
         }
         Self {
             controls,
             tabs: slots,
+            strip,
             tray,
             window,
         }
+    }
+
+    /// How the strip sits, when tabs are in the title bar and there is room for them.
+    pub(crate) fn strip(&self) -> Option<&StripInfo> {
+        self.strip.as_ref()
     }
 
     /// The tray's rectangle, when tabs are in the title bar.
@@ -570,6 +637,7 @@ impl Toolbar {
     }
 
     /// `(first shown, count shown, total)` tabs when the title bar holds tabs.
+    #[cfg(test)]
     pub(crate) fn tab_window(&self) -> Option<(usize, usize, usize)> {
         self.window
     }
@@ -599,7 +667,7 @@ impl Toolbar {
     pub(crate) fn tab_slots(&self) -> Vec<(Rect, String)> {
         self.tabs
             .iter()
-            .filter_map(|(rect, _, tab)| Some((*rect, tab["id"].as_str()?.to_owned())))
+            .filter_map(|(rect, _, tab, _)| Some((*rect, tab["id"].as_str()?.to_owned())))
             .collect()
     }
 
@@ -688,7 +756,7 @@ impl Toolbar {
                 }
                 Tool::Panel => Icon::PanelRight,
                 Tool::NewTab => Icon::Add,
-                Tool::Tab(_) | Tool::TabClose(_) => continue,
+                Tool::Tab(_) | Tool::TabClose(_) | Tool::RailEmpty | Tool::RailHost => continue,
             };
             // A panel toggle keeps its quiet ink while its panel is shown, as in the design; only
             // an open popover darkens its button.
@@ -703,10 +771,10 @@ impl Toolbar {
             shape(scene, tray, 15.0, super::tokens::tray(colors.dark), NONE);
         }
         let tabs_start = scene.len();
-        for (rect, index, tab) in &self.tabs {
+        for (hit, index, tab, rect) in &self.tabs {
             let [x, y, w, h] = *rect;
             let active = tab["id"] == app.tab;
-            let hot = contains(*rect, pointer);
+            let hot = contains(*hit, pointer);
             let tab_id = tab["id"].as_str();
             let status = tab_id
                 .and_then(|id| app.panels.tab_status(id))
@@ -747,22 +815,15 @@ impl Toolbar {
             );
             let title_x = x + CAPSULE_PAD_LEFT + tile + CAPSULE_GAP;
             let shows_close = active || hot;
-            // The close button sits at the right end; the name and the folder end before it.
+            // The close button sits at the right end; the name ends before it.
             let text_end = x + w
                 - if shows_close {
                     CLOSE_SIZE + 6.0 + CAPSULE_GAP
                 } else {
                     CAPSULE_PAD_RIGHT
                 };
-            let path = if active { tab_path(app, tab) } else { None };
-            let path_w = path.as_deref().map_or(0.0, path_width);
-            let name_end = if path_w > 0.0 {
-                (text_end - path_w - CAPSULE_GAP).max(title_x)
-            } else {
-                text_end
-            };
             scene.text(UiText {
-                rect: [title_x, y, (name_end - title_x).max(0.0), h],
+                rect: [title_x, y, (text_end - title_x).max(0.0), h],
                 text: title,
                 size: 13.0,
                 color: if active { colors.text } else { colors.muted },
@@ -770,16 +831,12 @@ impl Toolbar {
                 ellipsize_middle: true,
                 ..UiText::default()
             });
-            if let Some(path) = path.filter(|_| path_w > 0.0) {
-                scene.text(UiText {
-                    rect: [text_end - path_w, y, path_w, h],
-                    text: path,
-                    size: 12.0,
-                    color: super::tokens::text_tertiary(colors.dark),
-                    ellipsize_start: true,
-                    ..UiText::default()
-                });
-            }
+        }
+        if let Some(strip) = &self.strip {
+            // Capsules scrolled partly out of view are cut at the strip's edge, and a fade there
+            // says that more tabs wait beyond it.
+            scene.clip_from(tabs_start, strip.view);
+            strip_fades(scene, strip, colors.bar, super::tokens::tray(colors.dark));
         }
         for &(rect, ref tool) in &self.controls {
             if matches!(tool, Tool::TabClose(_)) {
@@ -816,6 +873,42 @@ impl Toolbar {
     }
 }
 
+/// The width of the fade at a scrolled strip's edge.
+const STRIP_FADE: f32 = 22.0;
+
+/// Fades the strip's edges into the tray where tabs hide beyond them (stacked bands: a
+/// horizontal gradient is not a shape the renderer has).
+fn strip_fades(scene: &mut UiScene, strip: &StripInfo, bar: UiColor, tray: UiColor) {
+    const BANDS: usize = 11;
+    // The tray is a veil over the bar: the fade needs the colour the eye sees there.
+    let a = f32::from(tray[3]) / 255.0;
+    let tray: UiColor = std::array::from_fn(|i| {
+        if i == 3 {
+            255
+        } else {
+            (f32::from(bar[i]) * (1.0 - a) + f32::from(tray[i]) * a).round() as u8
+        }
+    });
+    let [x, y, w, h] = strip.view;
+    let width = STRIP_FADE.min(w * 0.3);
+    let band = width / BANDS as f32;
+    let mut paint = |at: f32, alpha: f32| {
+        let mut fill = tray;
+        fill[3] = (255.0 * alpha) as u8;
+        shape(scene, [at, y, band + 0.5, h], 0.0, fill, NONE);
+    };
+    for i in 0..BANDS {
+        // Opaque at the edge, clear toward the middle.
+        let alpha = (1.0 - (i as f32 + 0.5) / BANDS as f32).powf(1.3);
+        if strip.offset > 0.5 {
+            paint(x + i as f32 * band, alpha);
+        }
+        if strip.offset < strip.max_offset() - 0.5 {
+            paint(x + w - (i as f32 + 1.0) * band, alpha);
+        }
+    }
+}
+
 /// Fills the margin under the pane grid with the chrome colour. The window has no status row:
 /// the pane count is on the workspace row.
 fn draw_bottom_margin(scene: &mut UiScene, bounds: Rect, colors: ChromeColors) {
@@ -840,14 +933,26 @@ pub(super) enum PaneControl {
     SplitDown,
     Zoom,
     Close,
+    /// Lifts the pane out of the tiling, or puts it back (Pop In). Only on a tab with more than
+    /// one pane, and the first control to drop out of a narrow header.
+    PopOut,
 }
 
 impl PaneControl {
     pub(crate) const ALL: [Self; PANE_CONTROL_COUNT] =
         [Self::SplitRight, Self::SplitDown, Self::Zoom, Self::Close];
 
+    /// The control's name for the pane's state: zoomed or not, floating or tiled.
+    pub(crate) fn label_for(self, zoomed: bool, floating: bool) -> &'static str {
+        match self {
+            Self::PopOut if floating => "Pop in pane",
+            other => other.label(zoomed),
+        }
+    }
+
     pub(crate) fn label(self, zoomed: bool) -> &'static str {
         match self {
+            Self::PopOut => "Pop out pane",
             Self::SplitRight => "Split right",
             Self::SplitDown => "Split down",
             Self::Zoom if zoomed => "Restore split view",
@@ -863,6 +968,7 @@ impl PaneControl {
                 Self::SplitDown => "⇧⌘D",
                 Self::Zoom => "⌘Z",
                 Self::Close => "⌘W",
+                Self::PopOut => "⌘⌥O",
             }
         } else {
             match self {
@@ -871,6 +977,7 @@ impl PaneControl {
                 // Ctrl+Shift+Z reopens a closed pane, so zoom is the header double-click.
                 Self::Zoom => "double-click header",
                 Self::Close => "Ctrl+Shift+W",
+                Self::PopOut => "Ctrl+Alt+O",
             }
         }
         .to_owned()
@@ -883,20 +990,32 @@ impl PaneControl {
             Self::Zoom if zoomed => Icon::Restore,
             Self::Zoom => Icon::Zoom,
             Self::Close => Icon::Close,
+            Self::PopOut => Icon::PopOut,
         }
     }
 }
 
 /// The controls of a header, in one row at its right edge. A narrow header has fewer of them
-/// (see [`pane_control_count`]); they never wrap onto a second row.
-pub(super) fn header_buttons([x, y, w, h]: Rect) -> impl Iterator<Item = (Rect, PaneControl)> {
+/// (see [`pane_control_count`]); they never wrap onto a second row. `pop_out` adds Pop Out (Pop
+/// In while floating) at the left end of the row, where it is the first to drop out.
+pub(super) fn header_buttons(
+    [x, y, w, h]: Rect,
+    pop_out: bool,
+) -> impl Iterator<Item = (Rect, PaneControl)> {
     let size = PANE_CONTROL_SIZE;
-    let count = pane_control_count(w);
+    let standard = pane_control_count(w);
+    let mut controls: Vec<PaneControl> = PaneControl::ALL
+        .into_iter()
+        .skip(PANE_CONTROL_COUNT - standard)
+        .collect();
+    if pop_out && standard == PANE_CONTROL_COUNT && w >= POP_OUT_MIN_WIDTH {
+        controls.insert(0, PaneControl::PopOut);
+    }
+    let count = controls.len();
     let top = ((HEADER_HEIGHT - size) * 0.5).max(0.0);
     let margin = (w - count as f32 * size).clamp(0.0, 6.0);
-    PaneControl::ALL
+    controls
         .into_iter()
-        .skip(PANE_CONTROL_COUNT - count)
         .enumerate()
         .filter_map(move |(col, control)| {
             let left = w - margin - (count - col) as f32 * size;
@@ -1006,6 +1125,7 @@ pub(super) fn card(
     colors: ChromeColors,
     body: UiColor,
     edge: Option<UiColor>,
+    elevation: super::tokens::Elevation,
 ) {
     if bounds[2] <= 0.0 || bounds[3] <= 0.0 {
         return;
@@ -1024,7 +1144,7 @@ pub(super) fn card(
         border: color,
         border_width: Some(width),
         radii: [colors.metrics.pane_radius; 4],
-        shadows: super::tokens::elevation(super::tokens::Elevation::Card, colors.dark),
+        shadows: super::tokens::elevation(elevation, colors.dark),
         ..Default::default()
     });
 }
@@ -1048,7 +1168,7 @@ pub(super) fn controls_visible(app: &App, view: &PaneView, card: Rect) -> bool {
     if view.pane == app.focused {
         return true;
     }
-    let pane = app.geometry().pane(view.rect);
+    let pane = app.geometry().view(view);
     app.overlay == Overlay::None
         && contains(card, app.pane_pointer(view, &pane, app.logical_pointer()))
 }
@@ -1085,11 +1205,7 @@ pub(super) fn status_pill(
     } else {
         shape(scene, [dx - 3.0, dy - 3.0, 6.0, 6.0], 3.0, base, NONE);
     }
-    let text = if colors.dark {
-        base
-    } else {
-        [base[0] / 5 * 4, base[1] / 5 * 4, base[2] / 5 * 4, 255]
-    };
+    let text = colors.status_ink(status);
     label(
         scene,
         [rect[0] + 17.0, rect[1], width - 20.0, 18.0],
@@ -1105,6 +1221,18 @@ pub(super) fn status_pill(
 const HEADER_TITLE_SIZE: f32 = 12.5;
 const HEADER_PATH_SIZE: f32 = 12.0;
 const HEADER_TILE: f32 = 20.0;
+
+/// The pane header's grab handle: its leading tile, with a little room around it. `None` when
+/// the header is too narrow to carry a tile (it then has no handle either).
+pub(super) fn header_handle([x, y, w, h]: Rect) -> Option<Rect> {
+    let first_line = HEADER_HEIGHT.min(h);
+    (w >= 60.0 && first_line >= HEADER_TILE + 4.0).then_some([
+        x + 14.0 - 4.0,
+        y + (first_line - HEADER_TILE) * 0.5 - 4.0,
+        HEADER_TILE + 8.0,
+        HEADER_TILE + 8.0,
+    ])
+}
 
 pub(super) fn header(
     scene: &mut UiScene,
@@ -1160,9 +1288,10 @@ pub(super) fn header(
             ..Default::default()
         });
     }
-    let pane = app.geometry().pane(view.rect);
+    let pane = app.geometry().view(view);
     let pointer = app.pane_pointer(view, &pane, app.logical_pointer());
     let zoomed = app.zoomed(&view.pane);
+    let pop_out = app.pop_out_state(&view.pane);
     let mut right = x + w - 8.0;
     // The pane controls are tertiary ink on every pane, focused or not.
     let color = super::tokens::text_tertiary(colors.dark);
@@ -1171,7 +1300,7 @@ pub(super) fn header(
     let reveal = app.controls_reveal(&view.pane, wanted);
     let show_controls = reveal > 0.0;
     let controls_start = scene.len();
-    for (rect, control) in header_buttons(bounds) {
+    for (rect, control) in header_buttons(bounds, pop_out.is_some()) {
         // Room is reserved only while the controls are (or are about to be) shown: a pane
         // without them gives the title and path the whole header.
         if wanted {
@@ -1209,15 +1338,42 @@ pub(super) fn header(
     let tile_x = x + 14.0;
     let mut title_x = x + 14.0;
     if w >= 60.0 && first_line >= HEADER_TILE + 4.0 {
+        // Over the tile the header can be grabbed: the program's logo gives way to four arrows
+        // while the pointer is there (or the pane is being dragged), which is how a person learns
+        // that the header moves the pane.
+        let dragging = app.pane_drag.as_deref() == Some(view.pane.as_str()) && app.pane_drag_moved;
+        let over = app.overlay == Overlay::None
+            && header_handle(bounds).is_some_and(|rect| contains(rect, pointer));
+        let grab = app.handle_reveal(&view.pane, over || dragging);
+        let at = [tile_x, mid - HEADER_TILE * 0.5];
+        let logo = scene.len();
         super::process_tile::draw(
             scene,
-            [tile_x, mid - HEADER_TILE * 0.5],
+            at,
             HEADER_TILE,
             tile.or(process).filter(|_| appearance.show_process_icon),
             None,
             colors.canvas,
             colors,
         );
+        if grab > 0.0 {
+            let glyph = scene.len();
+            scene.fade_range(logo, glyph, 1.0 - grab);
+            shape(
+                scene,
+                [at[0], at[1], HEADER_TILE, HEADER_TILE],
+                super::process_tile::tile_radius(HEADER_TILE),
+                super::tokens::tray(colors.dark),
+                NONE,
+            );
+            icon(
+                scene,
+                [at[0] + HEADER_TILE * 0.5, at[1] + HEADER_TILE * 0.5],
+                Icon::Move,
+                super::tokens::text_secondary(colors.dark),
+            );
+            scene.fade_from(glyph, grab);
+        }
         title_x = tile_x + HEADER_TILE + 10.0;
     }
     let process = process
@@ -1278,7 +1434,7 @@ pub(super) fn header(
             scene.text(UiText {
                 rect: [cursor, y, alloc.path, first_line],
                 text: cwd.to_owned(),
-                color: [colors.muted[0], colors.muted[1], colors.muted[2], 170],
+                color: super::tokens::text_secondary(colors.dark),
                 size: HEADER_PATH_SIZE,
                 ellipsize_start: true,
                 ..UiText::default()
@@ -1378,7 +1534,7 @@ pub(super) struct HeaderAlloc {
 /// Shares `avail` points (from the title's left edge to where the controls start, or the right
 /// padding when none are shown) by priority: the title is never cut while it fits, then the
 /// status chip (its word, else a dot), then the host chip, and the path takes what is left and
-/// is the first to be cut or dropped. Only a title that cannot fit beside even a dot is cut.
+/// is the first to be cut or dropped (and always before the status word gives way to a dot). Only a title that cannot fit beside even a dot is cut.
 pub(super) fn allocate_header(avail: f32, want: HeaderWant) -> HeaderAlloc {
     let avail = avail.max(0.0);
     let space = |chip: f32| chip + HEADER_GAP;
@@ -1403,7 +1559,9 @@ pub(super) fn allocate_header(avail: f32, want: HeaderWant) -> HeaderAlloc {
         }
     }
     let room = rest - HEADER_GAP;
-    let path = if want.path > 0.0 && room >= PATH_MIN {
+    // The path is metadata and elides first: while the status word is down to a dot (or gone)
+    // the path is already gone.
+    let path = if want.path > 0.0 && room >= PATH_MIN && chip != ChipForm::Dot {
         want.path.min(room)
     } else {
         0.0
@@ -1702,6 +1860,7 @@ mod tests {
                     colors,
                     NONE,
                     Some(edge),
+                    crate::app::tokens::Elevation::Card,
                 );
                 let shapes = scene.shapes();
                 assert_eq!(shapes.len(), 1);
@@ -1727,7 +1886,7 @@ mod tests {
         for width in [480, 240, 200, 150, 112, 88, 66, 44] {
             let geometry = Geometry::new((width, 400), 1.0, (8.0, 16.0));
             let [x, y, w, h] = geometry.pane([0.0, 0.0, 1.0, 1.0]).header;
-            let buttons = header_buttons([x, y, w, h]).collect::<Vec<_>>();
+            let buttons = header_buttons([x, y, w, h], false).collect::<Vec<_>>();
             assert_eq!(buttons.len(), pane_control_count(w));
             assert!(buttons.len() <= previous, "fewer controls as it narrows");
             previous = buttons.len();
@@ -1766,7 +1925,7 @@ mod tests {
             let pane = geometry
                 .with_appearance(appearance)
                 .pane([0.5, 0.5, 0.5, 0.5]);
-            let current = header_buttons(pane.header).collect::<Vec<_>>();
+            let current = header_buttons(pane.header, false).collect::<Vec<_>>();
             assert_eq!(current.len(), 4);
             if let Some(previous) = &buttons {
                 assert!(previous == &current);
@@ -1783,7 +1942,7 @@ mod tests {
             .with_appearance(appearance)
             .pane([0.5, 0.5, 0.5, 0.5]);
         assert_eq!(hidden.header[3], 0.0);
-        assert_eq!(header_buttons(hidden.header).count(), 0);
+        assert_eq!(header_buttons(hidden.header, false).count(), 0);
         assert_eq!(
             hidden.content[1] - hidden.card[1],
             appearance.metrics.pane_padding
@@ -1810,6 +1969,10 @@ mod tests {
         // A little narrower: the word gives way to a dot, the title stays whole.
         let got = allocate_header(90.0, want(60.0, 100.0, Some(70.0)));
         assert_eq!((got.title, got.chip, got.path), (60.0, ChipForm::Dot, 0.0));
+        // The path never outlives the chip's word: with room for the title, a dot and a sliver of
+        // path, the path is still dropped.
+        let got = allocate_header(130.0, want(60.0, 120.0, Some(70.0)));
+        assert_eq!((got.chip, got.path), (ChipForm::Dot, 0.0), "{got:?}");
         // Narrower than the title: only then is it cut, and never to nothing beside the dot.
         let got = allocate_header(50.0, want(80.0, 100.0, Some(70.0)));
         assert!(got.title > 0.0 && got.title < 80.0, "{got:?}");
