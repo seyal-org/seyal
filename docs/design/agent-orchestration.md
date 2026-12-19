@@ -33,6 +33,11 @@ deadline_secs?, delivery_timeout_secs?}` → `{task, to, run, driver, created, d
 - `after` (AGT-074): the task waits (`waiting`) until those tasks are `done`, then is delivered;
   if one ends otherwise it becomes `dependency_failed`. The plan proceeds even if the orchestrator's
   own turn ended. `context.results` attaches those tasks' results (bounded, labelled, untrusted).
+  `done` alone is not verified acceptance. For the proposed team experiment, a required evidence
+  gate checks exact accepted attempt/result/input/target before preparing or delivering a gated
+  successor; a failed, stale, absent or uncertain check blocks it. An explicit corrected follow-up
+  and new evidence binding can make it eligible using the same task owner, not a second scheduler.
+  This does not change ordinary ungated `after` behavior or add an alpha requirement.
 - `verify` (AGT-075): after the child's turn settles, Seyal runs the command in the child's
   worktree through the evidence gate (AGT-032), bound to the exact tree; the result reports
   `verify: {passed, exit, output_tail, tree}`; a failure keeps the task `done` with
@@ -175,12 +180,17 @@ results, check it, and summarize."
 ```
 t1 = agent.task {new:{kind:"codex", placement:"split"}, task:"task 1", verify:{command:"make test"}}
 t2 = agent.task {new:{kind:"claude", placement:"split"}, task:"task 2"}
-t3 = agent.task {new:{kind:"codex", placement:"split"}, task:"task 3", after:[t1,t2],
-                 context:{results:[t1,t2]}}
-agent.await {tasks:[t1,t2,t3], mode:"all"} → pending … (loop) → t1 done, verified:false
-agent.task {thread:t1, task:"tests fail: <output tail>; fix and finish"}   (same pane, same context)
-agent.await {tasks:[t1b,t3]} → done; agent.reply {task:t3} → full text → orchestrator summarizes
+agent.await {tasks:[t1,t2], mode:"all"} → pending … (loop) → t1 done, verified:false; t2 done
+t1b = agent.task {thread:t1, task:"tests fail: <output tail>; fix and finish",
+                  verify:{command:"make test"}}   (same pane, same context)
+agent.await {tasks:[t1b]} → done, verified:true on current candidate
+# Only now submit task 3 using the accepted corrected result; do not attach t1.
+t3 = agent.task {new:{kind:"codex", placement:"split"}, task:"task 3", after:[t1b,t2],
+                 context:{results:[t1b,t2]}}
+agent.await {tasks:[t3]} → done; agent.reply {task:t3} → full text → orchestrator summarizes
 ```
+This example uses explicit caller verification before submission; an optional team recipe would enforce the same readiness condition in Core before dispatch, without relying on the lead to obey instructions. If the accepted candidate changes, the gate must revalidate; no automatic correction or retry.
+
 Every step is visible: three panes with live state dots, the run tree with tasks and their
 dependency, the timeline, changes per child, and the export afterwards.
 
