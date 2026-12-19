@@ -35,8 +35,8 @@
     "agent.mail_read": "scope=read effect=observe sens=content idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true",
     "agent.mail_send": "scope=input effect=mutate sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true",
     "agent.manifest": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true",
-    "agent.manifest_load": "scope=control effect=mutate sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true",
-    "agent.manifest_rollback": "scope=control effect=mutate sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true",
+    "agent.manifest_load": "scope=approve effect=authority sens=normal idem=once cancel=none class=untargeted targets=[] approvable=false schedulable=false",
+    "agent.manifest_rollback": "scope=approve effect=authority sens=normal idem=once cancel=none class=untargeted targets=[] approvable=false schedulable=false",
     "agent.mark_unread": "scope=control effect=mutate sens=normal idem=repeatable cancel=none class=untargeted targets=[] approvable=true schedulable=true",
     "agent.meta": "scope=control effect=mutate sens=normal idem=repeatable cancel=none class=untargeted targets=[] approvable=true schedulable=true",
     "agent.presets": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true",
@@ -541,5 +541,5 @@
     "worktree.list": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true",
     "worktree.remove": "scope=control effect=destroy sens=normal idem=repeatable cancel=none class=untargeted targets=[] approvable=true schedulable=true"
   },
-  "policy_revision": 8
+  "policy_revision": 9
 }

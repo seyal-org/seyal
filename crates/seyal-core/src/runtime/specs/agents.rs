@@ -83,14 +83,14 @@ pub(super) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "agent.manifest_load",
-        description: "Load/merge a detection manifest from path, json or a pinned url (https; sha256 required); invalid or unpinned ones are rejected and the active manifest stays",
-        scope: "control",
+        description: "Load/merge an agent manifest (detection rules, launch commands, permission modes) from path, json or a pinned url (https; sha256 required); invalid or unpinned ones are rejected and the active manifest stays",
+        scope: "approve",
         params: "{path|json|url, sha256?}",
     },
     ActionSpec {
         name: "agent.manifest_rollback",
         description: "Restore the previous detection manifest",
-        scope: "control",
+        scope: "approve",
         params: "{}",
     },
     ActionSpec {

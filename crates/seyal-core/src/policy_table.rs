@@ -222,8 +222,6 @@ pub(super) const EFFECTS: &[(Effect, &[&str])] = &[
             "agent.focus",
             "agent.label",
             "agent.mail_send",
-            "agent.manifest_load",
-            "agent.manifest_rollback",
             "agent.mark_unread",
             "agent.meta",
             "agent.release",
@@ -537,6 +535,9 @@ pub(super) const EFFECTS: &[(Effect, &[&str])] = &[
             "agent.answer",
             "agent.mail_grant",
             "agent.mail_policy",
+            // A manifest names the program, permission modes and answer keys of later launches.
+            "agent.manifest_load",
+            "agent.manifest_rollback",
             "agents.mode",
             "approval.request",
             "bridge.install",

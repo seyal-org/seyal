@@ -391,14 +391,8 @@ impl Runtime {
                 }
                 // An update source must be pinned: the digest is the provenance, so a hostile or
                 // compromised server can only make the load fail.
-                // The daemon would make the request itself: a token or grant (no `approve` scope)
-                // cannot aim it at a local service (SEC-F19-03). A person or the app can.
-                if !crate::access::current().has("approve") {
-                    return Err(err(
-                        "denied",
-                        "loading a manifest from a url needs the approve scope; use path or json",
-                    ));
-                }
+                // The action's `approve` scope also keeps a token from aiming the daemon's own
+                // request at a local service (SEC-F19-03).
                 let sha = p["sha256"]
                     .as_str()
                     .filter(|s| s.len() == 64)
