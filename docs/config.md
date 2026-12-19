@@ -30,7 +30,7 @@ redaction patterns (`privacy.config`), work records and history.
 control kind, option labels, unit, group, `consent`, `readonly` for records the program writes, `file_only`). The whole presented list is about 75 KB and fits one reply; `offset` and `limit` take a page if wanted (no total or cursor: a page shorter than `limit` is the last). The `section` filter matches the key's first part (`ui`, `term`), while `presentation.section` is the window's section; free-text `query` matches labels and help, and colour/color alike. These come from `settings_meta.rs`, so any client draws the same
 settings window. A setting with no entry there appears in Advanced with its registry description as help.
 
-**Config file only.** Settings a person edits as text carry `file_only:true` in `presentation`; the window shows their value in Advanced > "Configuration file only" and copies the TOML line, and search finds them. They are `update.release_source`, `ui.sidebar_row`, `term.title_template`, `ui.process_icons`, `workspace.name_adjectives`, `workspace.name_nouns`, `mux.column_presets`, `term.font_fallback`, `agents.wrappers`, `activity.ignore`, `mcp.tools_allow`, `mcp.tools_deny`, `browser.extra_args`, `browser.allowed_schemes`, `term.theme_mode`, `term.theme_light` and `term.theme_dark`. Every other setting, including the size, count and timing limits, is a control in the window (a dropdown of preset sizes, or a slider). All of them remain ordinary settings for `settings.get/set`, the tool server and the file. Core also presents `section_summary`, `section_cluster`, `card` and `choices_from` (a discovered list: shells, sounds, browsers) for clients.
+**Config file only.** Settings a person edits as text carry `file_only:true` in `presentation`; the window shows their value in Advanced > "Configuration file only" and copies the TOML line, and search finds them. They are `update.release_source`, `ui.sidebar_row` (not listed in the window), `term.title_template`, `ui.process_icons`, `workspace.name_adjectives`, `workspace.name_nouns`, `mux.column_presets`, `term.font_fallback`, `agents.wrappers`, `activity.ignore`, `mcp.tools_allow`, `mcp.tools_deny`, `browser.extra_args`, `browser.allowed_schemes`, `term.theme_mode`, `term.theme_light` and `term.theme_dark`. Every other setting, including the size, count and timing limits, is a control in the window (a dropdown of preset sizes, or a slider). All of them remain ordinary settings for `settings.get/set`, the tool server and the file. Core also presents `section_summary`, `section_cluster`, `card` and `choices_from` (a discovered list: shells, sounds, browsers) for clients.
 
 `seyal-term --ctl config init | check | print [--changed] | path | reload` (`check` exits 1 on problems; init/check/path
 work with no app running). Actions: `config.init/check/print/path/issues/reload`. Term shows the first problem as a note.
@@ -80,7 +80,7 @@ visibility = "advanced"
 ```
 
 `popular = true` in the catalogue marks the commands the empty palette suggests. With nothing typed the palette lists the open tabs of every workspace above them. The palette starts without advanced
-commands (agent-to-agent orchestration such as `agent.start` and `agent.handover` is advanced); "Show advanced" (Tab) lists them and turns off when the palette closes unless `palette.keep_advanced` is true.
+commands (agent-to-agent orchestration such as `agent.start` and `agent.handover` is advanced); Tab ("include advanced commands") lists them and turns off when the palette closes unless `palette.keep_advanced` is true.
 Parameter arguments carry a `kind` (`pane`, `tab`, `workspace`, `session`, `agent`, `folder`) so a client can offer a picker; the
 action decides what `from`, `to`, `parent` and `target` refer to. An `[actions."id"]` entry may also set the form hints a
 client uses: `form` (`run` runs at once, `ask` always asks), `fields` (optional parameters to ask), `require` (parameters
@@ -249,9 +249,9 @@ table or from the website's settings reference, or when a default differs.
 | Key | Default | Saved by the Settings window to | What it does |
 | --- | --- | --- | --- |
 | `ui.sidebar` | `"expanded"` | config file | The sidebar: hidden, a compact rail of tab tiles (`collapsed`, shown as Compact in Settings, about 80 pt), or full rows (`expanded`). Shown, it always lists agents and background processes in a pinned section under the tabs (on the rail, agents are small status tiles). Cmd+\ switches full and compact. Dragging the expanded sidebar narrower than about 150 pt switches it to the rail; dragging the rail out switches it back |
-| `ui.tabs` | `"sidebar"` | config file | Where the active workspace's tabs are listed: in the sidebar, or as capsules in a tray in the title bar (`titlebar`). With `titlebar` the sidebar stays and shows only the agents and processes section, at full height; tabs also move to the title bar whenever the sidebar is hidden or the window is too narrow for it. No row of tabs sits under the title bar in either case |
+| `ui.tabs` | `"sidebar"` | config file | Where the active workspace's tabs are listed (Settings' one Tab placement control, Sidebar, Rail or Title bar, sets this with `ui.sidebar`): in the sidebar, or as capsules in a tray in the title bar (`titlebar`). With `titlebar` the sidebar stays and shows only the agents and processes section, at full height; tabs also move to the title bar whenever the sidebar is hidden or the window is too narrow for it. No row of tabs sits under the title bar in either case |
 | `ui.sidebar_mode` | `"panes"` | config file | Whether the sidebar lists the active tab's panes nested under it (`panes`) or only the tabs (`tabs`; `workspaces` is the older name for the same). Workspaces are in the title-bar dropdown, not the sidebar |
-| `ui.sidebar_width` | `41` | config file | Sidebar width in cells when expanded (about 256 pt). Double-click the sidebar's edge to return to this width |
+| `ui.sidebar_width` | `41` | config file | Sidebar width in cells when expanded; one cell is 174/28 pt, so 41 is about 256 pt, and Settings shows points. Double-click the sidebar's edge to return to this width |
 | `ui.sidebar_padding` | `14` | config file | Horizontal sidebar padding in logical points |
 | `ui.sidebar_spacing` | `2` | config file | Space between sidebar tab rows in logical points |
 | `ui.agents_height` | `224` | config file | Height in points of the sidebar's Agents & processes section (0 to 4000). Drag the divider above it to change it; it is saved when you let go. The window keeps it within what fits |
@@ -283,8 +283,6 @@ table or from the website's settings reference, or when a default differs.
 | `confirm.tab` | `true` | app data | Ask before closing a tab that has nothing running (turned off by "Don't ask again") |
 | `confirm.workspace` | `true` | app data | Ask before closing a workspace that has nothing running (turned off by "Don't ask again") |
 | `quit.behavior` | `"ask"` | app data | Closing the window or quitting Seyal: ask what to do with running programs and agents, keep them running in the background, or stop everything (stop still asks while an agent is working or needs you) |
-| `ui.swipe` | `"sidebar"` | config file | What a horizontal trackpad swipe does: nothing, toggle the sidebar, or switch tabs |
-| `ui.pinch_zoom` | `false` | config file | Pinch gestures change the font size |
 | `term.focus_follows_pointer` | `false` | config file | Focus the pane under the pointer when it moves |
 
 ### Agents & attention
@@ -345,7 +343,7 @@ table or from the website's settings reference, or when a default differs.
 | `workspace.name_adjectives` | `"quiet,brisk,amber,gentle,lucid,mellow,nimble,patient,rugged,silver,steady,sunny,swift,tidy,velvet,wild,woolly,bright,calm,clever,cosy,crisp,dapper,eager,fresh,golden,hardy,hazy,humble,jolly,keen,lively,mossy,narrow,open,plucky,proud,rosy,sandy,serene"` | app data | Adjectives (comma separated) for generated workspace names such as `quiet-harbor`. A `workspace.create` without a name, from any client, picks one adjective and one noun and never repeats a name in use |
 | `workspace.name_nouns` | `"harbor,meadow,lantern,orchard,summit,willow,anchor,beacon,canyon,compass,delta,ember,fjord,glacier,grove,hollow,island,juniper,kettle,lagoon,marsh,nest,oasis,pebble,quarry,ridge,river,sparrow,thicket,tundra,valley,wharf,workshop,yard,atlas,bridge,cabin,dune,forge,garden"` | app data | Nouns (comma separated) for generated workspace names. An empty list falls back to the default |
 | `mux.drop_preview_delay_ms` | `150` | app data | How long a dragged pane hovers over a target before its drop preview shows |
-| `ui.sidebar_row` | `"{name}  {state}"` | config file | Sidebar row text with {name}, {state}, {tabs}, {kind} and {host} |
+| `ui.sidebar_row` | `"{name}  {state}"` | config file | Row text of the `sidebar.rows` action for other clients, with {name}, {state}, {tabs}, {kind} and {host}; Seyal's own sidebar does not use it and the window does not list it |
 | `term.title_template` | `"{title}"` | app data | Pane title text with {title}, {cwd}, {cwd_base}, {session}, {workspace}, {tab} and {host} |
 | `term.font_fallback` | `""` | config file | Additional font family preference |
 | `term.font_fallbacks` | `"JetBrains Mono,SF Mono,Menlo"` | config file | Comma-separated font family fallback chain when primary font is unavailable |

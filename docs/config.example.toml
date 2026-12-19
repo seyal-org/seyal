@@ -121,10 +121,6 @@ version = 1
 # pane_radius = 14
 # Sidebar row text with {name}, {state}, {tabs}, {kind} and {host} (text)
 # sidebar_row = "{name}  {state}"
-# What a horizontal trackpad swipe does: nothing, toggle the sidebar, or switch tabs (one of off, sidebar, tabs)
-# swipe = "sidebar"
-# Pinch gestures change the font size (true or false)
-# pinch_zoom = false
 
 [palette]
 # Keep advanced commands visible in the command palette between openings (true or false)

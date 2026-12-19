@@ -452,10 +452,13 @@ pub(super) fn menu_row(
         );
         right -= hint_w + 12.0;
     }
-    if let Some(count) = spec.badge {
-        let pip_w = if count > 9 { 20.0 } else { 16.0 };
-        super::workspaces::pip(scene, [right - pip_w, mid], count, colors);
-        right -= pip_w + 8.0;
+    // A count badge sits right after the title, not at the far edge: the room it takes comes off
+    // the title's.
+    let badge_w = spec
+        .badge
+        .map_or(0.0, |count| if count > 9 { 20.0 } else { 16.0 });
+    if badge_w > 0.0 {
+        right -= badge_w + 8.0;
     }
     if let Some(status) = spec.status {
         let chip_w = status_chip(
@@ -497,6 +500,16 @@ pub(super) fn menu_row(
         Weight::Medium,
         Align::Left,
     );
+    if let Some(count) = spec.badge {
+        let shown = (title_w - 6.0).clamp(0.0, avail);
+        let at = left + shown + 8.0;
+        super::workspaces::pip(
+            scene,
+            [at, if two_line { y + 15.0 } else { mid }],
+            count,
+            colors,
+        );
+    }
     if let (Some(detail), true) = (spec.detail, two_line) {
         label(
             scene,

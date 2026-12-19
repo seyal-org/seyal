@@ -366,18 +366,6 @@ pub const DEFS: &[Def] = &[
         description: "Sidebar row text with {name}, {state}, {tabs}, {kind} and {host}",
     },
     Def {
-        key: "ui.swipe",
-        kind: Kind::Choice(&["off", "sidebar", "tabs"]),
-        default: || json!("sidebar"),
-        description: "What a horizontal trackpad swipe does: nothing, toggle the sidebar, or switch tabs",
-    },
-    Def {
-        key: "ui.pinch_zoom",
-        kind: Kind::Bool,
-        default: || json!(false),
-        description: "Pinch gestures change the font size",
-    },
-    Def {
         key: "agents.auto_tab_cap",
         kind: Kind::Int(0, 64),
         default: || json!(4),

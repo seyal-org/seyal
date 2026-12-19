@@ -779,9 +779,7 @@ impl App {
                 self.selected = index;
                 self.run_palette_entry(index);
             }
-            Some(
-                super::popover::PaletteHit::Advanced | super::popover::PaletteHit::IncludeAdvanced,
-            ) => self.toggle_palette_advanced(),
+            Some(super::popover::PaletteHit::IncludeAdvanced) => self.toggle_palette_advanced(),
             None => return false,
         }
         self.force_dirty = true;

@@ -593,15 +593,23 @@ fn draw_row(
     });
 }
 
-/// The tile an agent row shows: its pane's tile, as the sidebar row and inbox resolve it,
-/// else its name.
-fn agent_tile(state: &PanelsState, agent: &AgentNode) -> String {
-    agent
+/// The tile an agent row shows: its pane's tile, as the sidebar row and inbox resolve it, else its
+/// name. A program the icon list does not know is still an agent, so it gets the agent glyph, not
+/// the generic run tile.
+pub(super) fn agent_tile(state: &PanelsState, agent: &AgentNode) -> String {
+    use crate::app::process_manifest::{GLYPH_TOKEN, UNKNOWN_GLYPH, icon_for};
+    let token = agent
         .place
         .as_ref()
         .and_then(|place| state.pane_tile(&place.pane))
         .map(str::to_owned)
-        .unwrap_or_else(|| agent.title.to_lowercase())
+        .unwrap_or_else(|| agent.title.to_lowercase());
+    let known = icon_for(&crate::app::process_tile::program_name(&token)).glyph != UNKNOWN_GLYPH;
+    if known {
+        token
+    } else {
+        format!("{GLYPH_TOKEN}agent")
+    }
 }
 
 /// The tile a process row shows: the pane's own tile for the program in front of its shell, else

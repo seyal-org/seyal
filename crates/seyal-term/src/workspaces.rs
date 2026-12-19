@@ -75,7 +75,6 @@ pub(super) enum Target {
     Workspace(String),
     Create(String),
     New,
-    AddHost,
 }
 
 /// The keyboard-selectable rows in order: the matching workspaces, then "Create" for a query
@@ -250,7 +249,7 @@ pub(super) struct Dropdown {
     pub rows: Vec<(UiRect, Target, Option<Entry>)>,
     /// The top of the margin above the footer's rule.
     pub rule: f32,
-    pub footer: [(UiRect, Target); 2],
+    pub footer: [(UiRect, Target); 1],
 }
 
 const WIDTH: f32 = 300.0;
@@ -266,12 +265,8 @@ impl Dropdown {
             .min((width - WIDTH - 8.0).max(8.0));
         let y = anchor.map_or(super::scene::TITLE_HEIGHT, |r| r[1] + r[3]) + 6.0;
         let all = rows(app, colors);
-        let fixed = PAD * 2.0
-            + kit::FIELD_HEIGHT
-            + 8.0
-            + kit::CAPTION_HEIGHT
-            + kit::RULE_HEIGHT
-            + 2.0 * ROW;
+        let fixed =
+            PAD * 2.0 + kit::FIELD_HEIGHT + 8.0 + kit::CAPTION_HEIGHT + kit::RULE_HEIGHT + ROW;
         let room = ((height - y - 8.0 - fixed) / ROW).floor().max(1.0) as usize;
         let selected = app.selected.min(all.len().saturating_sub(1));
         let first = selected.saturating_sub(room.saturating_sub(1));
@@ -297,14 +292,9 @@ impl Dropdown {
         // The rule sits between the list and the footer rows; `rule` is the top of its margin.
         let rule = top.max(group[1] + group[3] + ROW);
         top = rule + kit::RULE_HEIGHT;
-        let footer = [
-            ([x + PAD, top, WIDTH - 2.0 * PAD, ROW], Target::New),
-            (
-                [x + PAD, top + ROW, WIDTH - 2.0 * PAD, ROW],
-                Target::AddHost,
-            ),
-        ];
-        top += 2.0 * ROW + PAD;
+        // Adding a host lives in the connections popover and the palette, as in the design.
+        let footer = [([x + PAD, top, WIDTH - 2.0 * PAD, ROW], Target::New)];
+        top += ROW + PAD;
         Self {
             panel: [x, y, WIDTH, top - y],
             field,
@@ -425,23 +415,16 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
         );
     }
     kit::menu_rule(scene, d.panel[0], d.rule, WIDTH, colors);
-    for (rect, target) in &d.footer {
-        let (title, icon, hint) = match target {
-            Target::New => (
-                "New Workspace",
-                Icon::Add,
-                Some(kit::format_chord("cmd+shift+n", kit::MAC)),
-            ),
-            _ => ("Add Remote Host\u{2026}", Icon::Remote, None),
-        };
+    for (rect, _) in &d.footer {
+        let hint = kit::format_chord("cmd+shift+n", kit::MAC);
         let hot = super::scene::contains(*rect, pointer);
         kit::menu_row(
             scene,
             *rect,
             &RowSpec {
-                leading: Leading::Icon(icon),
-                hint: hint.as_deref(),
-                ..RowSpec::new(title)
+                leading: Leading::Icon(Icon::Add),
+                hint: Some(&hint),
+                ..RowSpec::new("New Workspace")
             },
             if hot {
                 RowState::Selected
@@ -489,7 +472,6 @@ impl App {
             Target::New => {
                 self.new_workspace();
             }
-            Target::AddHost => self.open_palette_for("host.add"),
         }
         self.query.clear();
     }

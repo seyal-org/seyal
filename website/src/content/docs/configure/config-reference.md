@@ -57,9 +57,9 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | Key | Default | Use |
 | --- | --- | --- |
 | `ui.sidebar` | `"expanded"` | Show the sidebar in full, as a compact rail of tab tiles (`collapsed`, called Compact in Settings), or hide it. Shown, it always lists agents and background processes under the tabs. **Not in release 2026.12.16**: the rail, and the sidebar listing tabs instead of workspaces. |
-| `ui.tabs` | `"sidebar"` | Where the active workspace's tabs are listed: in the sidebar or in the title bar (`titlebar`). With the tabs in the title bar the sidebar stays and shows only the agents and processes section. **Not in release 2026.12.16.** |
+| `ui.tabs` | `"sidebar"` | Where the active workspace's tabs are listed: in the sidebar or in the title bar (`titlebar`). Settings shows one **Tab placement** control, Sidebar, Rail or Title bar, which sets this and `ui.sidebar` together. With the tabs in the title bar the sidebar stays and shows only the agents and processes section. **Not in release 2026.12.16.** |
 | `ui.sidebar_mode` | `"panes"` | Whether the sidebar lists the active tab's panes under it. The Settings window shows it only while Tab placement is Sidebar. **Not in release 2026.12.16**: the release lists workspaces, their tabs and panes. |
-| `ui.sidebar_width` | `41` | Width of the expanded sidebar. **Not in release 2026.12.16**: the default is 41 here and 32 in the release. |
+| `ui.sidebar_width` | `41` | Width of the expanded sidebar, in steps of about 6 points (41 is about 256 points). Settings shows it in points. **Not in release 2026.12.16**: the default is 41 here and 32 in the release. |
 | `ui.sidebar_padding` | `14` | Space at the sides of the sidebar rows. |
 | `ui.sidebar_spacing` | `2` | Space between sidebar rows. |
 | `ui.agents_height` | `224` | Height of the Agents & processes section under the tabs. Drag its divider to change it. |
@@ -91,8 +91,6 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `confirm.tab` | `true` | Ask before closing an idle tab. |
 | `confirm.workspace` | `true` | Ask before closing an idle workspace. |
 | `quit.behavior` | `"ask"` | What closing the window or quitting does while programs or agents are running. Ask lists them first. Stop everything still asks while an agent is working or needs you. (Not in release 2026.12.16) |
-| `ui.swipe` | `"sidebar"` | What a horizontal swipe does. |
-| `ui.pinch_zoom` | `false` | Pinch gestures change the terminal font size. |
 | `term.focus_follows_pointer` | `false` | Focus the pane under the pointer when it moves. |
 
 ### Agents & attention
@@ -153,7 +151,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `workspace.name_adjectives` | `"quiet,brisk,amber,gentle,lucid,mellow,nimble,patient,rugged,silver,steady,sunny,swift,tidy,velvet,wild,woolly,bright,calm,clever,cosy,crisp,dapper,eager,fresh,golden,hardy,hazy,humble,jolly,keen,lively,mossy,narrow,open,plucky,proud,rosy,sandy,serene"` | Adjectives (comma separated) for generated workspace names such as `quiet-harbor`. A `workspace.create` without a name, from any client, picks one adjective and one noun and never repeats a name in use |
 | `workspace.name_nouns` | `"harbor,meadow,lantern,orchard,summit,willow,anchor,beacon,canyon,compass,delta,ember,fjord,glacier,grove,hollow,island,juniper,kettle,lagoon,marsh,nest,oasis,pebble,quarry,ridge,river,sparrow,thicket,tundra,valley,wharf,workshop,yard,atlas,bridge,cabin,dune,forge,garden"` | Nouns (comma separated) for generated workspace names. An empty list falls back to the default |
 | `mux.drop_preview_delay_ms` | `150` | How long a dragged pane rests over a spot before Seyal shows where it would land. Typical: 150 ms. |
-| `ui.sidebar_row` | `"{name}  {state}"` | What each sidebar row says. Use {name}, {state}, {tabs}, {kind} and {host} where you want those details. |
+| `ui.sidebar_row` | `"{name}  {state}"` | What each row of the `sidebar.rows` action says, for other clients. Seyal's own sidebar does not use it, and Settings does not list it. |
 | `term.title_template` | `"{title}"` | What a pane's title says. Use {title}, {cwd}, {cwd_base}, {session}, {workspace}, {tab} and {host} where you want those details. |
 | `term.font_fallback` | `""` | One more font to try for characters the terminal font lacks. |
 | `term.font_fallbacks` | `"JetBrains Mono,SF Mono,Menlo"` | Fonts to try, in order, when the terminal font is missing or lacks a character. Separate them with commas. |

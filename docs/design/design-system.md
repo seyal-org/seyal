@@ -142,10 +142,11 @@ Rules:
 | Setting | Values | Default |
 |---|---|---|
 | `ui.tabs` | `sidebar`, `titlebar` | `sidebar` |
-| `ui.sidebar` | `expanded`, `rail`, `hidden` | `expanded` |
-| `ui.sidebar_width` | 200–380 pt; dragging below 150 collapses to the rail, and double-clicking the edge resets to 256 | 256 |
+| `ui.sidebar` | `expanded`, `collapsed` (the rail, shown as Rail or Compact), `hidden` | `expanded` |
+| `ui.sidebar_width` | 12–80 cells of 174/28 pt (about 75–497 pt); dragging below the rail threshold collapses to the rail, and double-clicking the edge resets the width | 41 cells (about 256 pt) |
 | `ui.tab_hover_delay_ms` | delay before the tab preview card | 600 |
 
+- Settings has one **Tab placement** control, Sidebar, Rail or Title bar, that writes `ui.tabs` and `ui.sidebar` together; it has no live preview.
 - With `ui.tabs = titlebar` and the sidebar hidden, tabs are title-bar capsules. ⌘\ cycles expanded → rail → hidden.
 - Workspaces live in the title-bar dropdown, and the sidebar lists the active workspace's tabs.
 - Narrow windows: the terminal keeps 320 pt. Panels shrink to their minimums, then the full sidebar becomes the rail, then the panel asked for last wins and the other steps aside (settings are kept).

@@ -1,11 +1,11 @@
 //! Drawing and hit-testing of the command palette's list: grouped rows with right-aligned key
 //! caps, greyed unavailable rows with their reason, the empty and no-result states, and the
-//! footer with the Show advanced switch. Child of `popover` so it shares its drawing helpers.
+//! footer caption (advanced commands: Tab, or the button on an empty result). Child of `popover` so it shares its drawing helpers.
 
 //! Drawing and hit-testing of the command palette: the borderless search header with its esc cap,
 //! grouped 40 pt rows on the shared menu row (tiles, inline descriptions, plain hint text,
 //! status chips on jump rows), the empty and no-result states, and the footer with its caps and
-//! the Show advanced switch. Child of `popover`.
+//! a footer caption. Child of `popover`.
 
 use serde_json::Value;
 
@@ -31,7 +31,8 @@ const LIST_MAX: f32 = 380.0;
 const NOTICE: f32 = 64.0;
 /// The room of the empty and no-result states.
 const EMPTY: f32 = 176.0;
-const TOGGLE: [f32; 2] = [38.0, 22.0];
+/// The footer's caption, as in the approved design.
+const CAPTION: &str = "Every action is a typed Core action";
 const INCLUDE_ADVANCED: &str = "Include advanced commands";
 
 /// One line of the list.
@@ -54,7 +55,6 @@ impl Line {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::app) enum Hit {
     Row(usize),
-    Advanced,
     IncludeAdvanced,
 }
 
@@ -81,7 +81,6 @@ pub(super) struct Layout {
     pub rows: Vec<(usize, UiRect)>,
     pub sections: Vec<(String, UiRect)>,
     pub footer: UiRect,
-    pub toggle: UiRect,
 }
 
 fn lines(app: &App) -> Vec<Line> {
@@ -213,12 +212,6 @@ pub(super) fn layout(app: &App, width: f32, height: f32) -> Layout {
         rows,
         sections,
         footer,
-        toggle: [
-            x + w - 16.0 - TOGGLE[0],
-            footer[1] + (FOOT - TOGGLE[1]) * 0.5,
-            TOGGLE[0],
-            TOGGLE[1],
-        ],
     }
 }
 
@@ -239,9 +232,6 @@ pub(super) fn hit(
 ) -> Option<Hit> {
     let l = layout(app, width, height);
     let inside = |r: UiRect| crate::app::scene::contains(r, pointer);
-    if inside(l.toggle) {
-        return Some(Hit::Advanced);
-    }
     if l.include_button.is_some_and(inside) {
         return Some(Hit::IncludeAdvanced);
     }
@@ -308,13 +298,6 @@ fn draw_row(
         RowState::Normal
     };
     kit::menu_row(scene, rect, &spec, state, chrome);
-}
-
-/// The Show advanced switch: the kit's switch.
-fn draw_toggle(scene: &mut UiScene, rect: UiRect, on: bool, chrome: ChromeColors) {
-    for shape in kit::switch_shapes(rect, if on { 1.0 } else { 0.0 }, chrome) {
-        scene.shape(shape);
-    }
 }
 
 /// A footer hint: a plain cap and its label. Returns the width taken.
@@ -471,24 +454,26 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
             chrome,
         );
     }
+    // The thumb rides in the margin right of the rows, so it never covers the selected row.
+    let [vx, vy, vw, vh] = l.viewport;
     kit::scroll_affordance(
         scene,
-        l.viewport,
+        [vx, vy, vw + LIST_PAD, vh],
         l.first_line,
         l.rows.len() + l.sections.len(),
         l.total_lines,
         kit::surface_fill(chrome),
         chrome,
     );
-    // Footer: a hairline, the keys that do something now, then the switch.
+    // Footer: a hairline, the keys that do something now, then the caption.
     scene.shape(crate::app::gpu::UiShape {
         rect: [l.footer[0], l.footer[1], l.footer[2], 1.0],
         fill: tokens::line(chrome.dark),
         border_width: Some(0.0),
         ..Default::default()
     });
-    // Only keys that do something now, and only the ones nobody can guess: Tab (Show advanced)
-    // and Esc are covered by the switch and by the header's cap. Nothing to select or run, no hint.
+    // Only keys that do something now, and only the ones nobody can guess: Esc is covered by the
+    // header's cap. Nothing to select or run, no hint.
     let mid = l.footer[1] + FOOT * 0.5;
     let mut x = l.footer[0] + 16.0;
     if !app.filtered.is_empty() {
@@ -496,15 +481,21 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
             x += hint(scene, x, mid, cap, label, chrome);
         }
     }
+    // The caption sits at the right, under the list, and never reaches the key hints.
+    let caption_x = x + 12.0;
     scene.text(UiText {
-        rect: [l.toggle[0] - 120.0, l.toggle[1], 108.0, l.toggle[3]],
-        text: "Show advanced".into(),
-        color: tokens::text_secondary(chrome.dark),
-        size: 12.0,
+        rect: [
+            caption_x,
+            l.footer[1],
+            (l.footer[0] + l.footer[2] - 16.0 - caption_x).max(0.0),
+            FOOT,
+        ],
+        text: CAPTION.into(),
+        color: tokens::text_tertiary(chrome.dark),
+        size: 11.0,
         align_right: true,
         ..Default::default()
     });
-    draw_toggle(scene, l.toggle, app.palette_advanced, chrome);
 }
 
 #[cfg(test)]

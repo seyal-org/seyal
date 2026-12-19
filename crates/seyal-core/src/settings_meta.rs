@@ -110,7 +110,49 @@ struct Meta {
     /// The setting only matters while another setting has one of these values: `(key, values)`.
     /// Clients hide it otherwise.
     applies_when: Option<(&'static str, &'static [&'static str])>,
+    /// One control that edits several settings: each option writes its `sets` and is current while
+    /// one of its `matches` holds (see `PLACEMENT`). Empty: an ordinary setting.
+    placement: &'static [Place],
+    /// Not listed in a settings window: edited through another row, or meaningful only to other
+    /// clients. It stays settable, searchable by key and documented.
+    hidden: bool,
+    /// Points one step of the value takes on screen (0: the value is not a length). A client
+    /// that shows lengths in points shows `value * points_per_unit`; the stored value is unchanged.
+    points_per_unit: f32,
 }
+
+/// One option of a multi-setting control.
+struct Place {
+    id: &'static str,
+    label: &'static str,
+    /// What choosing it writes, as `(key, value)`.
+    sets: &'static [(&'static str, &'static str)],
+    /// The states it stands for: any one list whose pairs all hold.
+    matches: &'static [&'static [(&'static str, &'static str)]],
+}
+
+/// Where the active workspace's tabs are listed, over `ui.tabs` and `ui.sidebar`. A hidden sidebar
+/// has no tab list, so the tabs are in the title bar.
+const PLACEMENT: &[Place] = &[
+    Place {
+        id: "sidebar",
+        label: "Sidebar",
+        sets: &[("ui.tabs", "sidebar"), ("ui.sidebar", "expanded")],
+        matches: &[&[("ui.tabs", "sidebar"), ("ui.sidebar", "expanded")]],
+    },
+    Place {
+        id: "rail",
+        label: "Rail",
+        sets: &[("ui.tabs", "sidebar"), ("ui.sidebar", "collapsed")],
+        matches: &[&[("ui.tabs", "sidebar"), ("ui.sidebar", "collapsed")]],
+    },
+    Place {
+        id: "titlebar",
+        label: "Title bar",
+        sets: &[("ui.tabs", "titlebar")],
+        matches: &[&[("ui.tabs", "titlebar")], &[("ui.sidebar", "hidden")]],
+    },
+];
 
 const fn m(
     key: &'static str,
@@ -133,6 +175,9 @@ const fn m(
         consequence: "",
         source: "",
         applies_when: None,
+        placement: &[],
+        hidden: false,
+        points_per_unit: 0.0,
     }
 }
 
@@ -163,6 +208,18 @@ impl Meta {
     }
     const fn when(mut self, key: &'static str, values: &'static [&'static str]) -> Self {
         self.applies_when = Some((key, values));
+        self
+    }
+    const fn place(mut self, p: &'static [Place]) -> Self {
+        self.placement = p;
+        self
+    }
+    const fn hidden(mut self) -> Self {
+        self.hidden = true;
+        self
+    }
+    const fn pts(mut self, per_unit: f32) -> Self {
+        self.points_per_unit = per_unit;
         self
     }
     const fn src(mut self, s: &'static str) -> Self {
@@ -223,34 +280,40 @@ const SIDEBAR_STATE: &[(&str, &str)] = &[
     ("collapsed", "Compact"),
     ("expanded", "Full"),
 ];
+/// Points one stored sidebar width step takes (the sidebar width is stored in cells of this size;
+/// seyal-term's `SIDEBAR_CELL_WIDTH` is the same number, and a test there keeps them equal).
+pub(crate) const SIDEBAR_POINTS_PER_CELL: f32 = 174.0 / 28.0;
 const TAB_PLACEMENT: &[(&str, &str)] = &[("sidebar", "Sidebar"), ("titlebar", "Title bar")];
 
 /// Settings with presentation. Order within a section is table order.
 const META: &[Meta] = &[
     // general: Startup
-    m("core.restore", "general", "Startup", "Restore layout on start", "When Seyal's background service starts, recreate the saved layout with fresh shells.").o(&[("on", "On"), ("off", "Off")]),
-    m("shell.program", "general", "Startup", "Shell", "Program to start in new panes. Empty uses your login shell.").c(Control::Select).src("shells"),
+    m("core.restore", "general", "Startup", "Restore layout on start", "Recreate the saved layout, with fresh shells, when the service starts.").o(&[("on", "On"), ("off", "Off")]),
+    m("shell.program", "general", "Startup", "Shell", "The program new panes start. Empty uses your login shell.").c(Control::Select).src("shells"),
     // general: Closing
-    m("confirm.pane", "general", "Closing", "Ask before closing a pane", "Ask before closing a pane that is running a program. An idle pane closes at once and can be reopened for a while."),
+    m("confirm.pane", "general", "Closing", "Ask before closing a pane", "Ask before closing a pane that runs a program. An idle pane closes at once."),
     m("confirm.tab", "general", "Closing", "Ask before closing a tab", "Ask before closing an idle tab."),
     m("confirm.workspace", "general", "Closing", "Ask before closing a workspace", "Ask before closing an idle workspace."),
     m("mux.last_tab_behavior", "general", "Closing", "When the last tab closes", "Keep an empty workspace, or end its session.").o(&[("keep_empty", "Keep it empty"), ("close_session", "Close the session")]),
     m("mux.undo_close_secs", "general", "Closing", "Undo close for", "How long a closed pane's session is kept so you can reopen it.").u("s"),
-    m("quit.behavior", "general", "Closing", "When you close or quit Seyal", "What closing the window or quitting does while programs or agents are running. Ask lists them first. Stop everything still asks while an agent is working or needs you.").o(&[("ask", "Ask"), ("keep", "Keep running"), ("stop", "Stop everything")]),
+    m("quit.behavior", "general", "Closing", "When you close or quit Seyal", "What closing the window does while programs run. Stop everything still asks if an agent is busy.").o(&[("ask", "Ask"), ("keep", "Keep running"), ("stop", "Stop everything")]),
     // general: Menu bar
-    m("ui.status_item", "general", "Menu bar", "Show Seyal in the menu bar", "On macOS, an icon in the menu bar lists the agents and notices and brings the window back. It shows a count when something needs you."),
+    m("ui.status_item", "general", "Menu bar", "Show Seyal in the menu bar", "On macOS, a menu bar icon lists agents and notices and counts what needs you."),
     // general: Updates
-    m("update.auto_check", "general", "Updates", "Check for updates", "Once a day, ask the release address whether a newer Seyal exists. It sends nothing else.").x("Once a day Seyal contacts the release address to ask whether a newer version exists. It sends nothing else. Turn it off to stop."),
+    m("update.auto_check", "general", "Updates", "Check for updates", "Once a day, ask the release address if a newer Seyal exists. Nothing else is sent.").x("Once a day Seyal contacts the release address to ask whether a newer version exists. It sends nothing else. Turn it off to stop."),
     m("update.last_check_status", "general", "Updates", "Last update check", "Date of the latest automatic update check. A record, not a preference.").c(Control::ReadOnly),
     // interface: Sidebar
-    m("ui.sidebar", "interface", "Sidebar", "Sidebar", "Show the sidebar in full, as a compact rail, or hide it. It always lists agents and background processes.").o(SIDEBAR_STATE),
-    m("ui.tabs", "interface", "Sidebar", "Tab placement", "Where the active workspace's tabs are listed. They are in the title bar whenever the sidebar is hidden or does not fit.").o(TAB_PLACEMENT).c(Control::Segmented),
+    m("ui.tabs", "interface", "Tabs", "Tab placement", "Sidebar list, compact rail, or tabs in the title bar. Agents and processes stay in the sidebar.").o(TAB_PLACEMENT).c(Control::Segmented).place(PLACEMENT),
+    m("ui.sidebar", "interface", "Tabs", "Sidebar", "Hidden, a compact rail, or full rows.").o(SIDEBAR_STATE).hidden(),
+    m("ui.shortcut_hints", "interface", "Tabs", "Shortcut hints", "Hold the command key to show each shortcut on its tab, workspace or button."),
+    m("ui.shortcut_hints_delay_ms", "interface", "Tabs", "Hint delay", "How long to hold the command key before the hints show.").u("ms"),
+    m("ui.tab_hover_delay_ms", "interface", "Tabs", "Tab preview delay", "How long to rest on a tab before a card lists its panes.").u("ms"),
     m("ui.sidebar_mode", "interface", "Sidebar", "Sidebar depth", "Whether the sidebar lists the active tab's panes under it.").o(SIDEBAR_MODE).c(Control::Tiles).when("ui.tabs", &["sidebar"]),
     m("ui.right_panel_width", "interface", "Sidebar", "Right panel width", "Width of the right panel.").u("points"),
-    m("ui.sidebar_width", "interface", "Sidebar", "Sidebar width", "Width of the expanded sidebar.").u("cells"),
+    m("ui.sidebar_width", "interface", "Sidebar", "Sidebar width", "Width of the expanded sidebar.").u("cells").pts(SIDEBAR_POINTS_PER_CELL),
     m("ui.sidebar_padding", "interface", "Sidebar", "Sidebar padding", "Space at the sides of the sidebar rows.").u("pt"),
     m("ui.sidebar_spacing", "interface", "Sidebar", "Sidebar row spacing", "Space between sidebar rows.").u("pt"),
-    m("ui.right_panel", "interface", "Sidebar", "Right panel", "Changed files and diff, the folder, or agent and background activity. Closed until you open it; Auto shows it while the pane has an agent or its repository has changes."),
+    m("ui.right_panel", "interface", "Sidebar", "Right panel", "Changed files, the folder, or agent activity. Closed until opened. Auto opens it when useful."),
     m("ui.agents_height", "interface", "Sidebar", "Agents section height", "Height of the Agents & processes section under the tabs. Drag its divider to change it.").u("pt"),
     m("ui.agents_collapsed", "interface", "Sidebar", "Fold Agents & processes", "Fold the Agents & processes section to its header."),
     // interface: Pane header
@@ -258,10 +321,10 @@ const META: &[Meta] = &[
     m("ui.pane_header", "interface", "Pane header", "Pane header detail", "How much each pane header shows.").c(Control::Tiles),
     m("ui.show_pane_cwd", "interface", "Pane header", "Show folder in pane details", "Show the working directory in pane details."),
     m("ui.show_process", "interface", "Pane header", "Show running program", "Show the name of the program running in a pane."),
-    m("ui.show_process_icon", "interface", "Pane header", "Show program icon", "Show a coloured tile with a glyph for the program on sidebar rows, the rail and pane headers."),
-    m("ui.process_icons_context", "interface", "Pane header", "Icon follows the folder", "Give a shell at its prompt the tile of the project it is in (Rust, Node, Python, git and so on), found from marker files in the folder or the ones above it."),
+    m("ui.show_process_icon", "interface", "Pane header", "Show program icon", "Show a coloured tile with a glyph for the program on sidebar rows and pane headers."),
+    m("ui.process_icons_context", "interface", "Pane header", "Icon follows the folder", "Give an idle shell the tile of its project, such as Rust or Node."),
     m("ui.show_pane_status", "interface", "Pane header", "Show agent status", "Show verified agent status in pane headers."),
-    m("ui.pane_signals", "interface", "Pane header", "Pane signals", "How a pane shows that an agent needs you or failed. Classic: header status only. Quiet: also marks the pane. Full: adds a ring and motion while the window is focused.").o(SIGNALS),
+    m("ui.pane_signals", "interface", "Pane header", "Pane signals", "How a pane shows an agent needs you: header only, marked, or marked with a ring.").o(SIGNALS),
     // interface: Panes
     m("ui.pane_radius", "interface", "Panes", "Pane corner radius", "Roundness of pane corners.").u("pt"),
     m("ui.pane_gap", "interface", "Panes", "Pane gap", "Space between split panes.").u("pt"),
@@ -269,18 +332,13 @@ const META: &[Meta] = &[
     m("ui.window_inset", "interface", "Panes", "Window margin", "Margin around the panes so rounded window corners do not clip them. 0 turns it off.").u("pt"),
     m("ui.border_width", "interface", "Panes", "Border width", "Thickness of pane and sidebar borders.").u("pt"),
     m("ui.corner_radius", "interface", "Panes", "Control corner radius", "Roundness of selections and controls.").u("pt"),
-    m("ui.font", "interface", "Panes", "Interface font", "The font for menus, labels and tabs: system (the platform interface face), or family names separated by commas, the first installed one used.").c(Control::Font),
+    m("ui.font", "interface", "Panes", "Interface font", "The font for menus, labels and tabs. System, or family names separated by commas.").c(Control::Font),
     m("ui.text_size", "interface", "Panes", "Interface text size", "Size of sidebar, tabs and dialogs. Does not change terminal text.").u("pt"),
     // interface: Motion
     m("term.animations", "interface", "Motion", "Animations", "Animate panes and popovers."),
     m("term.reduced_motion", "interface", "Motion", "Reduce motion", "Turn animations off. Seyal also follows the system setting."),
-    // interface: Gestures and pointer
-    m("ui.swipe", "interface", "Gestures and pointer", "Trackpad swipe", "What a horizontal swipe does.").o(&[("off", "Nothing"), ("sidebar", "Toggle sidebar"), ("tabs", "Switch tabs")]),
-    m("ui.pinch_zoom", "interface", "Gestures and pointer", "Pinch to zoom text", "Pinch gestures change the terminal font size."),
-    m("term.focus_follows_pointer", "interface", "Gestures and pointer", "Focus follows pointer", "Focus the pane under the pointer when it moves."),
-    m("ui.shortcut_hints", "interface", "Gestures and pointer", "Shortcut hints", "Hold the command key to show each shortcut on its tab, workspace or button."),
-    m("ui.shortcut_hints_delay_ms", "interface", "Gestures and pointer", "Hint delay", "How long to hold the command key before the hints show.").u("ms"),
-    m("ui.tab_hover_delay_ms", "interface", "Gestures and pointer", "Tab preview delay", "How long to rest on a tab before a card lists its panes.").u("ms"),
+    // interface: Pointer
+    m("term.focus_follows_pointer", "interface", "Pointer", "Focus follows pointer", "Focus the pane under the pointer when it moves."),
     // themes: Appearance
     m("ui.appearance", "themes", "Appearance", "Appearance", "Follow the system, or always use light or dark chrome. The terminal palette is chosen separately.").o(APPEARANCE),
     // themes: Finish (both palettes sit in one card, with a swatch preview per finish)
@@ -302,7 +360,7 @@ const META: &[Meta] = &[
     m("term.font_size", "terminal", "Font", "Terminal font size", "Size of terminal text.").u("pt"),
     m("term.line_height", "terminal", "Font", "Line height", "Row height as a percentage of the font's own.").u("%"),
     m("term.font_style", "terminal", "Font", "Font style", "Normal or italic terminal text."),
-    m("term.font_fallbacks", "terminal", "Font", "Backup fonts", "Fonts to try, in order, when the terminal font is missing or lacks a character. Separate them with commas.").c(Control::Chips),
+    m("term.font_fallbacks", "terminal", "Font", "Backup fonts", "Fonts to try in order when the terminal font lacks a character. Separate them with commas.").c(Control::Chips),
     m("term.font_ligatures", "terminal", "Font", "Ligatures", "Join characters such as -> into one symbol when the font supports it."),
     // terminal: Colours
     m("term.theme", "terminal", "Colours", "Terminal colours", "Which colours the terminal uses, independent of the window appearance.").o(THEME).c(Control::Select),
@@ -310,14 +368,14 @@ const META: &[Meta] = &[
     m("term.cursor_style", "terminal", "Cursor", "Cursor shape", "Shape of the text cursor."),
     m("term.cursor_blink", "terminal", "Cursor", "Blinking cursor", "Blink the text cursor."),
     // terminal: Scrollback
-    m("term.scrollback_bytes", "terminal", "Scrollback", "Scrollback memory per pane", "How much earlier output each pane keeps so you can scroll back. When it is full, the oldest lines are dropped. Typical: about 10 MB.").c(Control::Select).o(BYTES_SCROLLBACK),
+    m("term.scrollback_bytes", "terminal", "Scrollback", "Scrollback memory per pane", "Earlier output each pane keeps for scrolling back. The oldest goes first. Typical: 10 MB.").c(Control::Select).o(BYTES_SCROLLBACK),
     // terminal: Selection and paste
     m("term.copy_on_release", "terminal", "Selection and paste", "Copy on select", "Copy the selection to the clipboard as soon as you release the pointer."),
     m("term.paste_warning", "terminal", "Selection and paste", "Warn before risky paste", "Ask before pasting several lines or control characters.").o(&[("unsafe", "When risky"), ("never", "Never")]),
     m("terminal.image_paste", "terminal", "Selection and paste", "Paste images", "How an image on the clipboard is pasted into a pane.").c(Control::Select),
     m("terminal.click_to_move_cursor", "terminal", "Selection and paste", "Click to move the cursor", "A plain click on the shell's command line moves the text cursor there."),
     // terminal: Shell integration
-    m("terminal.shell_integration", "terminal", "Shell integration", "Shell integration", "Let zsh, bash and fish report prompts and command results. Needed for command status."),
+    m("terminal.shell_integration", "terminal", "Shell integration", "Shell integration", "Let zsh, bash and fish report prompts and results. Needed for command status."),
     // workspaces: New panes
     m("mux.cwd_inherit", "workspaces", "New panes", "New pane folder", "Where a new split or tab starts: your shell's default, or the folder of the pane it came from.").o(&[("none", "Shell default"), ("source", "Same as the source pane")]),
     // workspaces: Splits
@@ -334,31 +392,31 @@ const META: &[Meta] = &[
     m("palette.keep_advanced", "shortcuts", "Command palette", "Keep advanced commands visible", "Keep advanced commands in the command palette when you open it again."),
     // agents: Detection and placement
     m("agents.autodetect", "agents", "Detection and placement", "Detect agents automatically", "Notice agents you start in a pane by the program's name."),
-    m("agents.auto_tab_cap", "agents", "Detection and placement", "Panes per tab for new agents", "New agents split the pane until the tab holds this many, then open a tab. 0 never opens one for that reason."),
+    m("agents.auto_tab_cap", "agents", "Detection and placement", "Panes per tab for new agents", "New agents split the pane until the tab holds this many, then open a tab. 0 never opens one."),
     m("agents.auto_scheme", "agents", "Detection and placement", "Where new agents split", "Split the longer side of the focused pane, or follow the tab's own scheme.").o(&[("longest_side", "Longer side"), ("tab", "Tab scheme")]),
     // agents: Limits for tools inside a pane
     m("agents.spawn_max_children", "agents", "Limits for tools inside a pane", "Panes an agent may start", "Most panes a tool inside a pane may start below it. More needs your approval."),
     m("agents.spawn_max_depth", "agents", "Limits for tools inside a pane", "Agent nesting depth", "Deepest spawn tree a tool may create. Deeper needs your approval."),
     m("agent.human_grace_secs", "agents", "Limits for tools inside a pane", "Wait after you type", "Automation waits this long after you last typed.").u("s"),
     // agents: Tool server
-    m("mcp.grant", "agents", "Tool server", "Let agents use Seyal's tools", "Allow the tool server to offer agents Seyal's actions. Off, agents cannot drive Seyal.").x("Agent tools you connect to Seyal's tool server can then use its actions within the chosen tool set. Turning it off stops what they started, at once."),
+    m("mcp.grant", "agents", "Tool server", "Let agents use Seyal's tools", "Let the tool server offer agents Seyal's actions. Off, agents cannot drive Seyal.").x("Agent tools you connect to Seyal's tool server can then use its actions within the chosen tool set. Turning it off stops what they started, at once."),
     m("mcp.profile", "agents", "Tool server", "Tools offered to agents", "Offer agents a short curated set of Seyal's actions, or every action.").o(&[("curated", "Short list"), ("full", "Everything")]),
-    m("integrations.auto_register", "agents", "Tool server", "Register with agent tools", "On start, register Seyal's tool server with the agent command-line tools you have installed."),
-    m("integrations.auto_register_status", "agents", "Tool server", "Last tool registration", "What the latest automatic registration with the agent command-line tools reported. A record, not a preference.").c(Control::ReadOnly),
+    m("integrations.auto_register", "agents", "Tool server", "Register with agent tools", "On start, register Seyal's tool server with the agent tools you have installed."),
+    m("integrations.auto_register_status", "agents", "Tool server", "Last tool registration", "What the latest automatic registration reported. A record, not a preference.").c(Control::ReadOnly),
     // agents: Agent state and hooks
     m("agent.report_ttl_secs", "agents", "Agent state and hooks", "How long an agent's own report counts", "How long what an agent reports about itself outranks what Seyal sees. Typical: 120 seconds.").u("s"),
-    m("agent.wait_max_secs", "agents", "Agent state and hooks", "Longest an approval keeps an agent waiting", "If an agent asks for approval or asks a question and nothing reports an answer, Seyal stops showing it as waiting after this long. Typical: 15 minutes.").u("s"),
-    m("agent.hook_post_tool", "agents", "Agent state and hooks", "Clear answered approvals sooner", "Adds a small step after every tool call an agent makes, so an approval you answered clears at once. Each tool call starts one extra process. After changing it, run seyal --ctl hook install claude --yes (or codex --yes) again."),
+    m("agent.wait_max_secs", "agents", "Agent state and hooks", "Longest an approval keeps an agent waiting", "After this long with no answer, an agent stops showing as waiting. Typical: 15 minutes.").u("s"),
+    m("agent.hook_post_tool", "agents", "Agent state and hooks", "Clear answered approvals sooner", "Clears answered approvals at once. Costs one extra process per tool call."),
     m("agents.detect_interval_ms", "agents", "Agent state and hooks", "How often to look for agents", "How often Seyal checks for newly started agents. 0 turns automatic detection off. Typical: 1000 ms.").u("ms"),
     m("activity.max_items", "agents", "Agent state and hooks", "Most background items listed", "The most agents and background programs listed at once. Typical: 100."),
-    m("activity.min_age_secs", "agents", "Agent state and hooks", "Seconds before a program counts as running", "How long a program in a terminal runs before it is listed under Agents & processes, so instant commands do not flicker. Typical: 2."),
-    m("activity.show_args", "agents", "Agent state and hooks", "Show full commands in background activity", "Show a background program's whole command line, with passwords masked, instead of only its name."),
+    m("activity.min_age_secs", "agents", "Agent state and hooks", "Seconds before a program counts as running", "How long a program runs before it is listed, so quick commands do not flicker. Typical: 2."),
+    m("activity.show_args", "agents", "Agent state and hooks", "Show full commands in background activity", "Show a program's whole command line, passwords masked, not only its name."),
     // agents: Agent browser
     m("browser.executable", "agents", "Agent browser", "Agent browser program", "The Chromium-based browser agents drive: a program name or a full path. Empty finds one for you.").c(Control::Select).src("browsers"),
     m("browser.headed", "agents", "Agent browser", "Show the agent browser window", "Open agent browsers as visible windows. Off runs them without a window."),
     m("browser.max_instances", "agents", "Agent browser", "Most agent browsers at once", "How many agent browsers may be open together. Typical: 4."),
     // notifications: Toasts
-    m("ui.toasts", "notifications", "Toasts", "Pop-up notices", "Which pop-ups appear. Important shows errors, agents that need you or fail, and brief feedback for what you just did. All also shows agents that finish. Off shows none, and every item stays in the notification centre.").o(&[("all", "All"), ("important", "Important only"), ("off", "Off")]),
+    m("ui.toasts", "notifications", "Toasts", "Pop-up notices", "Important: errors and agents that need you. All adds finished agents. Off: centre only.").o(&[("all", "All"), ("important", "Important only"), ("off", "Off")]),
     m("notify.position", "notifications", "Toasts", "In-app alert corner", "Corner where in-app alerts appear.").o(&[("top_right", "Top right"), ("top_left", "Top left"), ("bottom_right", "Bottom right"), ("bottom_left", "Bottom left")]).c(Control::Tiles),
     // notifications: Alert routing
     m("notify.channel", "notifications", "Alert routing", "Where alerts appear", "For agents that finished or need you.").o(CHANNEL).c(Control::Select),
@@ -371,34 +429,34 @@ const META: &[Meta] = &[
     m("term.bell", "notifications", "Terminal bell", "Terminal bell", "How a bell from a program is announced.").c(Control::Select),
     m("term.bell_min_interval_ms", "notifications", "Terminal bell", "Shortest time between bells", "A session announces its bell at most this often. Typical: 1000 ms.").u("ms"),
     // privacy: Timeline
-    m("timeline.states", "privacy", "Timeline", "Record state changes", "Remember each pane's working, needs you, failed, done and idle changes. No screen content.").x("Seyal remembers each pane's state changes in memory, up to the age you choose, so you and agents can see what happened. It records no screen content, writes nothing to disk, and a restart empties it."),
-    m("timeline.snapshots", "privacy", "Timeline", "Screen history", "Keep masked pictures of pane screens in memory so you and agents can look back. They are never written to disk and are gone after a restart.").x("Seyal keeps masked pictures of pane screens in memory, up to the age you choose. Any agent or tool allowed to read a pane can read them, including a secret that was on screen and has since been cleared. Nothing is written to disk, and a restart empties them."),
+    m("timeline.states", "privacy", "Timeline", "Record state changes", "Remember each pane's state changes, in memory only. No screen content.").x("Seyal remembers each pane's state changes in memory, up to the age you choose, so you and agents can see what happened. It records no screen content, writes nothing to disk, and a restart empties it."),
+    m("timeline.snapshots", "privacy", "Timeline", "Screen history", "Keep masked pictures of pane screens in memory. Gone after a restart.").x("Seyal keeps masked pictures of pane screens in memory, up to the age you choose. Any agent or tool allowed to read a pane can read them, including a secret that was on screen and has since been cleared. Nothing is written to disk, and a restart empties them."),
     m("timeline.scope", "privacy", "Timeline", "Panes to record", "Record panes that have an agent, or every pane.").o(&[("agents", "Agent panes"), ("all", "Every pane")]),
     m("timeline.max_age_mins", "privacy", "Timeline", "Keep history for", "Older state changes and screens are deleted automatically.").o(HISTORY_AGE).u("minutes").c(Control::Select),
     // privacy: Remote input
     m("clipboard.remote_write", "privacy", "Remote input", "Let remote programs set the clipboard", "Allow clipboard writes that come from a remote host."),
     // advanced: Timeline limits
     m("timeline.snapshot_interval_secs", "advanced", "Timeline limits", "Shortest time between saved screens", "While a pane's screen keeps changing, Seyal saves it at most this often. Typical: 10 seconds.").u("s"),
-    m("timeline.pane_bytes", "advanced", "Timeline limits", "History memory per pane", "The most memory one pane's saved history may use. At the limit, that pane's oldest saved screens are dropped first. Typical: 4 MB.").c(Control::Select).o(BYTES_PANE),
-    m("timeline.total_bytes", "advanced", "Timeline limits", "History memory, all panes", "The most memory saved history may use across every pane together. At the limit, the oldest saved screens go first, then older state changes; each pane keeps its latest. Typical: 32 MB.").c(Control::Select).o(BYTES_TOTAL),
+    m("timeline.pane_bytes", "advanced", "Timeline limits", "History memory per pane", "The most memory one pane's history may use. The oldest saved screens go first. Typical: 4 MB.").c(Control::Select).o(BYTES_PANE),
+    m("timeline.total_bytes", "advanced", "Timeline limits", "History memory, all panes", "The most memory all saved history may use. The oldest goes first. Typical: 32 MB.").c(Control::Select).o(BYTES_TOTAL),
     // advanced: Remote and jobs
     m("remote.stale_secs", "advanced", "Remote and jobs", "Mark a remote host stale after", "A remote host not heard from for this long is shown as stale. Typical: 60 seconds.").u("s"),
     m("jobs.retention_secs", "advanced", "Remote and jobs", "Keep finished jobs for", "How long a finished job and its log are kept. A job can set its own time. Typical: 1 hour.").u("s"),
     // advanced: Configuration file only
     m("update.release_source", "advanced", "Configuration file only", "Update address", "The https address Seyal checks for newer releases. Empty uses the project's GitHub releases.").f(),
-    m("ui.process_icons", "advanced", "Configuration file only", "Program icons", "Add or change which glyph and colour stand for a program: a glyph, a #RRGGBB colour and program names, entries separated by semicolons.").f(),
+    m("ui.process_icons", "advanced", "Configuration file only", "Program icons", "Change the glyph and colour for a program: glyph, #RRGGBB colour and names, entries split by semicolons.").f(),
     m("workspace.name_adjectives", "advanced", "Configuration file only", "Workspace name adjectives", "Words for generated workspace names such as quiet-harbor. Separate them with commas.").f(),
     m("workspace.name_nouns", "advanced", "Configuration file only", "Workspace name nouns", "Words for generated workspace names such as quiet-harbor. Separate them with commas.").f(),
-    m("ui.sidebar_row", "advanced", "Configuration file only", "Sidebar row text", "What each sidebar row says. Use {name}, {state}, {tabs}, {kind} and {host} where you want those details.").f(),
-    m("term.title_template", "advanced", "Configuration file only", "Pane title text", "What a pane's title says. Use {title}, {cwd}, {cwd_base}, {session}, {workspace}, {tab} and {host} where you want those details.").f(),
-    m("mux.column_presets", "advanced", "Configuration file only", "Column widths to cycle through", "The widths, from 0.2 to 1.0 of the tab, that the cycle-columns command steps through. Separate them with commas.").f(),
+    m("ui.sidebar_row", "advanced", "Configuration file only", "Sidebar row text", "What each row of the sidebar.rows action says for other clients. Seyal's own sidebar does not use it.").f().hidden(),
+    m("term.title_template", "advanced", "Configuration file only", "Pane title text", "What a pane's title says. Use {title}, {cwd}, {cwd_base}, {session}, {workspace}, {tab}, {host}.").f(),
+    m("mux.column_presets", "advanced", "Configuration file only", "Column widths to cycle through", "Widths, 0.2 to 1.0 of the tab, that cycle-columns steps through. Separate them with commas.").f(),
     m("term.font_fallback", "advanced", "Configuration file only", "Extra font", "One more font to try for characters the terminal font lacks.").f(),
-    m("agents.wrappers", "advanced", "Configuration file only", "Extra programs that start agents", "Programs, such as a launcher script, that start an agent for you, so Seyal still recognises it. Added to the built-in list. Separate them with commas.").f(),
+    m("agents.wrappers", "advanced", "Configuration file only", "Extra programs that start agents", "Launcher programs that start an agent, so Seyal still recognises it. Separate them with commas.").f(),
     m("activity.ignore", "advanced", "Configuration file only", "Programs to leave out of background activity", "Programs the inbox's Working group skips, such as helpers an agent starts. Separate them with commas.").f(),
     m("mcp.tools_allow", "advanced", "Configuration file only", "Extra tools to offer", "Actions to add to the short list, separated by commas.").f(),
     m("mcp.tools_deny", "advanced", "Configuration file only", "Tools to hide", "Tools to hide from agents, separated by commas.").f(),
     m("browser.extra_args", "advanced", "Configuration file only", "Extra browser options", "Extra options for the agent browser, separated by spaces. For example, a proxy or a window size.").f(),
-    m("browser.allowed_schemes", "advanced", "Configuration file only", "Addresses the agent browser may open", "The kinds of address it may load, such as http and https. Add file to allow local files. Separate them with commas.").f(),
+    m("browser.allowed_schemes", "advanced", "Configuration file only", "Addresses the agent browser may open", "Address kinds the agent browser may load, such as http and https. Add file for local files.").f(),
     m("term.theme_mode", "advanced", "Configuration file only", "Theme follows", "Use one terminal theme always, or switch between the light and dark themes below as the appearance changes.").o(&[("fixed", "One theme"), ("auto", "Light or dark")]).f(),
     m("term.theme_light", "advanced", "Configuration file only", "Light theme", "The theme used when the appearance is light and the theme follows it. A built-in or saved theme name.").f(),
     m("term.theme_dark", "advanced", "Configuration file only", "Dark theme", "The theme used when the appearance is dark and the theme follows it. A built-in or saved theme name.").f(),
@@ -616,6 +674,14 @@ pub(crate) fn presentation(d: &Def) -> Value {
         "consent": crate::settings::is_consent_key(d.key),
         "consequence": m.map_or("", |m| m.consequence),
         "applies_when": m.and_then(|m| m.applies_when).map(|(key, values)| json!({"key": key, "values": values})),
+        "placement": m.filter(|m| !m.placement.is_empty()).map(|m| m.placement.iter().map(|p| json!({
+            "id": p.id,
+            "label": p.label,
+            "sets": p.sets.iter().map(|(k, v)| json!({"key": k, "value": v})).collect::<Vec<_>>(),
+            "matches": p.matches.iter().map(|all| all.iter().map(|(k, v)| json!({"key": k, "value": v})).collect::<Vec<_>>()).collect::<Vec<_>>(),
+        })).collect::<Vec<_>>()),
+        "hidden": m.is_some_and(|m| m.hidden),
+        "points_per_unit": m.map_or(0.0, |m| m.points_per_unit),
     })
 }
 
@@ -910,5 +976,38 @@ mod tests {
                 assert_eq!(o.len() + legacy, c.len(), "{}", d.key);
             }
         }
+    }
+
+    #[test]
+    fn a_placement_control_only_writes_and_matches_valid_values() {
+        let with: Vec<&Meta> = META.iter().filter(|m| !m.placement.is_empty()).collect();
+        assert!(!with.is_empty());
+        for m in with {
+            for p in m.placement {
+                let pairs = p.sets.iter().chain(p.matches.iter().flat_map(|a| a.iter()));
+                for (key, value) in pairs {
+                    let d = DEFS.iter().find(|d| d.key == *key).expect(key);
+                    crate::settings::validate(d, &json!(value)).unwrap_or_else(|e| panic!("{key}: {e}"));
+                }
+                assert!(!p.matches.is_empty(), "{} has no state it stands for", p.id);
+            }
+        }
+    }
+
+    #[test]
+    fn no_setting_is_listed_that_nothing_reads() {
+        // These were offered in the window but no client acted on them.
+        for key in ["ui.swipe", "ui.pinch_zoom"] {
+            assert!(!DEFS.iter().any(|d| d.key == key), "{key}");
+            assert!(meta(key).is_none(), "{key}");
+        }
+    }
+
+    #[test]
+    fn the_sidebar_width_presentation_carries_points_per_step() {
+        let d = DEFS.iter().find(|d| d.key == "ui.sidebar_width").unwrap();
+        let p = presentation(d);
+        assert_eq!(p["unit"], "cells");
+        assert!((p["points_per_unit"].as_f64().unwrap() - 174.0 / 28.0).abs() < 1e-4);
     }
 }
