@@ -31,6 +31,11 @@
   then `idle`. `unknown` is not ready and not finished: `agent.wait` (default targets), prompt
   delivery and handover wait for it. A screen that keeps changing never settles. A state the agent
   reports itself (`idle` from a hook) is not delayed by this.
+- `agent.prompt` with `wait` ends on this turn's own evidence. An `idle` or `failed` report that
+  arrives after the prompt was sent, before the turn has shown any work (a `working` or `blocked`
+  report, or work on the screen), may be the previous turn's late `Stop` and is ignored for the
+  wait. Once work is seen, the next idle report or a settled screen ends it. `outcome` still says
+  only what was observed, not that the task succeeded.
 - Any report expires after the report TTL (120 s by default), so a crashed agent does not show
   "working" for ever. A pending approval or question lasts longer, up to the ceiling
   `agent.wait_max_secs` (default 900, range 60 to 86400), because a person may take minutes to

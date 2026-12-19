@@ -386,10 +386,18 @@ impl Runtime {
         let end = submitted_at + crate::pool::wait(a.timeout_ms, 120_000);
         let start_by = end.min(submitted_at + START_WINDOW);
         let mut started = false;
+        // This turn has shown work: a working or blocked report after the submission, or work on
+        // the screen after it. Before that, an idle or failed report may be the previous turn's
+        // late `Stop` and is not this turn's completion.
+        let mut turn_reported = false;
+        let mut work_on_screen = false;
         loop {
             self.poll_report(&a.agent, Some(&sid))?;
             let (_, report) = self.agent_session_report(&a.agent, Some(&sid))?;
             let report = report.filter(|r| r.at >= submitted_at);
+            turn_reported |= report
+                .as_ref()
+                .is_some_and(|r| matches!(r.state, State::Working | State::Blocked));
             let snap = s.snapshot();
             let text = screen_text(&snap.screen);
             // A direct PTY echo may itself contain a word from the state detector.
@@ -401,6 +409,8 @@ impl Runtime {
             } else {
                 observe(&text)
             };
+            work_on_screen |= snap.generation > before.generation
+                && matches!(observed, State::Working | State::Blocked);
             let (report, _) = report_in_force(
                 s.shell_at_prompt(),
                 report,
@@ -408,7 +418,14 @@ impl Runtime {
                 snap.generation,
                 Instant::now(),
             );
-            let (st, src) = resolve(report.as_ref(), observed, snap.exited, self.report_limits());
+            let report = report.filter(|r| {
+                !matches!(r.state, State::Idle | State::Failed)
+                    || turn_reported
+                    || (work_on_screen && observed != State::Working)
+            });
+            // An unrecognised screen is idle only once it has stood still (agent.settle_ms).
+            let settled = settle_idle(observed, s.quiet_for(), self.settle_window());
+            let (st, src) = resolve(report.as_ref(), settled, snap.exited, self.report_limits());
             let fresh_observation =
                 snap.generation > previous_generation && observed != previous_observed;
             previous_generation = snap.generation;
@@ -692,10 +709,7 @@ impl Runtime {
                                 continue;
                             }
                             // Common shell prompts
-                            if line.ends_with("> ")
-                                || line.ends_with("$ ")
-                                || line.ends_with("# ")
-                                || line.contains("standin-ready")
+                            if line.ends_with("> ") || line.ends_with("$ ") || line.ends_with("# ")
                             {
                                 reply_start = i + 1;
                                 break;
