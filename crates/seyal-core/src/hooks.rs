@@ -814,28 +814,27 @@ mod tests {
 
     #[test]
     fn a_stop_event_carries_what_the_agent_said_bounded() {
+        let (claude, codex) = ("claude", "codex");
         let said = |agent: &str, payload: Value| map_event(agent, "Stop", &payload).unwrap().reply;
         assert_eq!(
-            said("claude", json!({"last_assistant_message": "done: 3 files"})).as_deref(),
+            said(claude, json!({"last_assistant_message": "done: 3 files"})).as_deref(),
             Some("done: 3 files")
         );
         let long = "é".repeat(20_000);
-        let cut = said("claude", json!({"last_assistant_message": long})).unwrap();
+        let cut = said(claude, json!({"last_assistant_message": long})).unwrap();
         assert!(cut.len() <= 8192 && cut.chars().all(|c| c == 'é'));
-        assert_eq!(said("claude", json!({"last_assistant_message": 7})), None);
-        assert_eq!(
-            said("claude", json!({"last_assistant_message": "  "})),
-            None
-        );
-        assert_eq!(said("claude", json!({})), None);
+        assert_eq!(said(claude, json!({"last_assistant_message": 7})), None);
+        assert_eq!(said(claude, json!({"last_assistant_message": "  "})), None);
+        assert_eq!(said(claude, json!({})), None);
         // Codex is not claimed to send it.
-        assert_eq!(said("codex", json!({"last_assistant_message": "x"})), None);
+        assert_eq!(said(codex, json!({"last_assistant_message": "x"})), None);
     }
 
     #[test]
     fn a_second_installer_is_refused_where_the_other_one_already_reports() {
+        let claude = KINDS[0].agent;
         let h = tmp("twice");
-        let f = target("claude", &h).unwrap();
+        let f = target(claude, &h).unwrap();
         std::fs::create_dir_all(f.parent().unwrap()).unwrap();
         let theirs = format!(
             "{{\"hooks\":{{\"Stop\":[{{\"hooks\":[{{\"type\":\"command\",\"command\":\"true {}\"}}]}}]}}}}",
@@ -845,7 +844,7 @@ mod tests {
         let e = run(
             &h,
             &A {
-                agent: "claude".into(),
+                agent: claude.into(),
                 confirm: true,
             },
             true,

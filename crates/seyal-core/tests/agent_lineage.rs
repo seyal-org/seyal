@@ -71,22 +71,26 @@ fn a_child_reads_only_its_direct_parents_last_reply_and_a_parent_reads_down() {
     let rt = Runtime::new();
     let sock = tmp_sock(rt.clone());
     let standin = json!(["/bin/sh", "-c", STANDIN]);
-    ok(&rt, "agent.start", json!({"name": "root", "argv": standin}));
+    ok(
+        &rt,
+        "agent.start",
+        json!({"name": "root", "kind": "standin", "argv": standin, "placement": "tab"}),
+    );
     // An unrelated agent started by the embedding app: no spawn link to anything.
     ok(
         &rt,
         "agent.start",
-        json!({"name": "loner", "argv": standin}),
+        json!({"name": "loner", "kind": "standin", "argv": standin, "placement": "tab"}),
     );
     let root_tok = token_of(&rt, "root");
     let mut root = connect(&sock, &root_tok);
-    root.call("agent.start", json!({"name": "kid", "argv": standin}))
+    root.call("agent.start", json!({"name": "kid", "kind": "standin", "argv": standin, "placement": "tab", "parent": "root", "focus": false}))
         .unwrap();
-    root.call("agent.start", json!({"name": "sib", "argv": standin}))
+    root.call("agent.start", json!({"name": "sib", "kind": "standin", "argv": standin, "placement": "tab", "parent": "root", "focus": false}))
         .unwrap();
     let kid_tok = token_of(&rt, "kid");
     let mut kid = connect(&sock, &kid_tok);
-    kid.call("agent.start", json!({"name": "grand", "argv": standin}))
+    kid.call("agent.start", json!({"name": "grand", "kind": "standin", "argv": standin, "placement": "tab", "parent": "kid", "focus": false}))
         .unwrap();
     let grand_tok = token_of(&rt, "grand");
     let mut grand = connect(&sock, &grand_tok);
@@ -178,9 +182,13 @@ fn a_closed_parents_name_taken_by_another_agent_gives_no_read() {
     let rt = Runtime::new();
     let sock = tmp_sock(rt.clone());
     let standin = json!(["/bin/sh", "-c", STANDIN]);
-    ok(&rt, "agent.start", json!({"name": "root", "argv": standin}));
+    ok(
+        &rt,
+        "agent.start",
+        json!({"name": "root", "kind": "standin", "argv": standin, "placement": "tab"}),
+    );
     let mut root = connect(&sock, &token_of(&rt, "root"));
-    root.call("agent.start", json!({"name": "kid", "argv": standin}))
+    root.call("agent.start", json!({"name": "kid", "kind": "standin", "argv": standin, "placement": "tab", "parent": "root", "focus": false}))
         .unwrap();
     let mut kid = connect(&sock, &token_of(&rt, "kid"));
     ok(
@@ -200,7 +208,11 @@ fn a_closed_parents_name_taken_by_another_agent_gives_no_read() {
         "agent.close",
         json!({"agent": "root", "confirm": true}),
     );
-    ok(&rt, "agent.start", json!({"name": "root", "argv": standin}));
+    ok(
+        &rt,
+        "agent.start",
+        json!({"name": "root", "kind": "standin", "argv": standin, "placement": "tab"}),
+    );
     ok(
         &rt,
         "agent.report",

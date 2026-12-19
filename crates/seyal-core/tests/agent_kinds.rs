@@ -21,7 +21,7 @@ fn kind_lines(text: &str) -> usize {
 /// kind data (the built-in manifest, the hook tables, the installer). Lower a number when you
 /// remove a name; do not raise one: put the new kind's data in a manifest instead.
 const CEILING: &[(&str, usize)] = &[
-    ("hooks.rs", 57),
+    ("hooks.rs", 56),
     ("agents/launch.rs", 12),
     ("agents/manifest.rs", 10),
     ("agents/integ.rs", 9),

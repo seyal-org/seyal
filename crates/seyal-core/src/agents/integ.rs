@@ -85,7 +85,7 @@ pub const SPECS: &[ActionSpec] = &[
         name: "thread.get",
         description: "Conversation entries of an agent with their source labels; the raw session is untouched. role keeps only prompts, replies, edits or commands. A child agent may read only its direct parent's last reply (role:reply, limit:1); a parent may read its descendants",
         scope: "read",
-        params: "{agent, limit?, role?:prompt|reply|edit|command}",
+        params: "{agent, limit?, role?}",
     },
     ActionSpec {
         name: "thread.recap",

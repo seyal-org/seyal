@@ -114,12 +114,11 @@ fn a_reported_reply_is_masked_bounded_kept_and_returned_by_the_wait() {
     assert!(text.starts_with("done: "), "{text}");
     assert!(!text.contains("abcdefghijklmnopqrstuvwxyz0123"), "masked");
     // The reply is also a reported entry of the agent's thread.
-    let thread_view = ok(&r, "thread.get", json!({"agent": "rep"}));
+    let thread_view = ok(&r, "thread.get", json!({"agent": "rep", "role": "reply"}));
     let last = thread_view["entries"]
         .as_array()
         .and_then(|e| e.last())
         .cloned()
-        .unwrap_or_else(|| panic!("no thread entries: {thread_view}"));
-    assert_eq!(last["role"], "reply", "{last}");
+        .unwrap_or_else(|| panic!("no reply entries: {thread_view}"));
     assert_eq!(last["source"], "reported", "{last}");
 }

@@ -248,7 +248,7 @@ fn a_pending_approval_survives_the_report_ttl_in_the_header_and_codex_gets_no_ba
     assert_eq!(hook(&sock, &pane, "vim", "Stop", b"{}").0, 2);
     // Oversize stdin is refused whole.
     let mut big = br#"{"pad":""#.to_vec();
-    big.extend(std::iter::repeat_n(b'x', 70_000));
+    big.extend(std::iter::repeat_n(b'x', 1_100_000));
     big.extend(br#""}"#);
     assert_eq!(hook(&sock, &pane, "claude", "Stop", &big).0, 2);
 }
