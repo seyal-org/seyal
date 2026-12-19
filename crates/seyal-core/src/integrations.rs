@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::server;
+use crate::{agents::manifest::Manifest, server};
 
 const NAME: &str = "seyal";
 
@@ -49,24 +49,45 @@ fn mcp_binary() -> Option<PathBuf> {
 /// What a person must do once after registering: the adapter holds nothing until they opt in.
 pub const OPT_IN: &str = "seyal-mcp holds no permissions until you opt in: run `seyalctl settings.set '{\"key\":\"mcp.grant\",\"value\":true}'`, or issue it a token with `token.issue` (profile mcp) and give it as SEYAL_TOKEN. Until then every tool call returns 'the mcp profile is off'.";
 
-/// Registers `seyal-mcp` with `agent` (`claude` or `codex`) at user scope. Idempotent. The adapter
-/// is inert until the user opts in: see [`OPT_IN`].
+/// Registers `seyal-mcp` with the agent kind `agent` using the MCP forms its manifest entry
+/// declares (`mcp_list`, `mcp_add`), at the scope that form names. Idempotent. The adapter is
+/// inert until the user opts in: see [`OPT_IN`]. Kinds come from the built-in manifest.
 pub fn register(agent: &str, dry_run: bool, launch: Option<Vec<String>>) -> (Outcome, Vec<String>) {
-    if !matches!(agent, "claude" | "codex") {
-        return (Outcome::Failed(format!("unknown agent {agent}")), vec![]);
-    }
-    if !on_path(agent) {
+    register_in(&Manifest::builtin(), agent, dry_run, launch)
+}
+
+/// [`register`] against a given manifest.
+pub fn register_in(
+    manifest: &Manifest,
+    agent: &str,
+    dry_run: bool,
+    launch: Option<Vec<String>>,
+) -> (Outcome, Vec<String>) {
+    let Some(km) = manifest
+        .kinds
+        .get(agent)
+        .filter(|k| !k.mcp_add.is_empty() && !k.mcp_list.is_empty() && !k.command.is_empty())
+    else {
+        return (
+            Outcome::Failed(format!(
+                "{agent} declares no MCP registration; add mcp_list and mcp_add to its manifest entry"
+            )),
+            vec![],
+        );
+    };
+    let program = km.command[0].clone();
+    if !on_path(&program) {
         return (Outcome::NotInstalled, vec![]);
     }
-    let mut list = crate::childenv::command(agent);
-    list.args(["mcp", "list"]);
+    let mut list = crate::childenv::command(&program);
+    list.args(&km.mcp_list);
     let listed = match crate::childenv::run_output(list, crate::childenv::LOCAL_TIMEOUT, 1 << 20) {
         Ok(o) if o.success() && o.complete => String::from_utf8_lossy(&o.stdout).to_string(),
         Ok(o) if o.timed_out => {
             return (
                 Outcome::Failed(format!(
                     "{} mcp list did not finish within {} s",
-                    agent,
+                    program,
                     crate::childenv::LOCAL_TIMEOUT.as_secs()
                 )),
                 vec![],
@@ -74,7 +95,9 @@ pub fn register(agent: &str, dry_run: bool, launch: Option<Vec<String>>) -> (Out
         }
         Ok(_) => {
             return (
-                Outcome::Failed(format!("{agent} mcp list did not return a complete result")),
+                Outcome::Failed(format!(
+                    "{program} mcp list did not return a complete result"
+                )),
                 vec![],
             );
         }
@@ -92,14 +115,9 @@ pub fn register(agent: &str, dry_run: bool, launch: Option<Vec<String>>) -> (Out
             vec![],
         );
     };
-    let mut cmd: Vec<String> = if agent == "claude" {
-        vec!["claude", "mcp", "add", "--scope", "user", NAME, "--"]
-    } else {
-        vec!["codex", "mcp", "add", NAME, "--"]
-    }
-    .into_iter()
-    .map(String::from)
-    .collect();
+    let mut cmd: Vec<String> = std::iter::once(program)
+        .chain(km.mcp_add.iter().map(|a| a.replace("{name}", NAME)))
+        .collect();
     cmd.extend(launch);
     if dry_run {
         return (Outcome::Registered, cmd);
@@ -132,14 +150,26 @@ pub fn register(agent: &str, dry_run: bool, launch: Option<Vec<String>>) -> (Out
 }
 
 /// Registers with every installed agent CLI. Safe to call at every app start.
-pub fn ensure_registered(
-    dry_run: bool,
-    launch: Option<Vec<String>>,
-) -> Vec<(&'static str, Outcome)> {
-    ["claude", "codex"]
+pub fn ensure_registered(dry_run: bool, launch: Option<Vec<String>>) -> Vec<(String, Outcome)> {
+    let manifest = Manifest::builtin();
+    registrable(&manifest)
         .into_iter()
-        .map(|a| (a, register(a, dry_run, launch.clone()).0))
+        .map(|a| {
+            let outcome = register_in(&manifest, &a, dry_run, launch.clone()).0;
+            (a, outcome)
+        })
         .collect()
+}
+
+/// The kinds of `manifest` that declare an MCP registration, in listing order.
+pub fn registrable(manifest: &Manifest) -> Vec<String> {
+    let mut kinds: Vec<(&String, &crate::agents::manifest::KindManifest)> = manifest
+        .kinds
+        .iter()
+        .filter(|(_, k)| !k.mcp_add.is_empty())
+        .collect();
+    kinds.sort_by_key(|(n, k)| (if k.order == 0 { u32::MAX } else { k.order }, (*n).clone()));
+    kinds.into_iter().map(|(n, _)| n.clone()).collect()
 }
 
 /// Starts Seyal when nothing is listening: the app (so the user sees the pane) when it is

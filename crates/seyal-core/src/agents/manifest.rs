@@ -70,6 +70,14 @@ pub struct KindManifest {
     /// as the last argument. Empty means this kind has no verified resume form (never guessed).
     #[serde(default)]
     pub resume: Vec<String>,
+    /// Arguments (after the program) that list this agent's registered MCP servers. Empty means
+    /// Seyal does not register itself with this kind.
+    #[serde(default)]
+    pub mcp_list: Vec<String>,
+    /// Arguments (after the program) that register an MCP server; `{name}` is the server name and
+    /// the last argument separates the server's own command, which is appended.
+    #[serde(default)]
+    pub mcp_add: Vec<String>,
     /// Keep this kind out of `agent.presets` (it only has a launch command, no preset options).
     #[serde(default)]
     pub hide_presets: bool,
@@ -217,6 +225,10 @@ impl Manifest {
             )],
             command: vec!["claude".into()],
             resume: vec!["claude".into(), "--resume".into()],
+            mcp_list: ["mcp", "list"].map(String::from).to_vec(),
+            mcp_add: ["mcp", "add", "--scope", "user", "{name}", "--"]
+                .map(String::from)
+                .to_vec(),
             order: 1,
             model_args: vec!["--model".into(), "{}".into()],
             permissions: vec![
@@ -234,6 +246,8 @@ impl Manifest {
             queue: true,
             command: vec!["codex".into()],
             resume: vec!["codex".into(), "resume".into()],
+            mcp_list: ["mcp", "list"].map(String::from).to_vec(),
+            mcp_add: ["mcp", "add", "{name}", "--"].map(String::from).to_vec(),
             order: 2,
             model_args: vec!["--model".into(), "{}".into()],
             effort_args: vec!["-c".into(), "model_reasoning_effort={}".into()],
@@ -322,13 +336,22 @@ impl Manifest {
                 .chain(&m.identify)
                 .chain(&m.command)
                 .chain(&m.resume)
+                .chain(&m.mcp_list)
+                .chain(&m.mcp_add)
             {
                 s(x, "string")?;
             }
-            if m.command.len() > MAX_ARGV || m.resume.len() > MAX_ARGV {
+            if m.command.len() > MAX_ARGV
+                || m.resume.len() > MAX_ARGV
+                || m.mcp_list.len() > MAX_ARGV
+                || m.mcp_add.len() > MAX_ARGV
+            {
                 return Err(format!(
-                    "{k}: command and resume take at most {MAX_ARGV} arguments"
+                    "{k}: command, resume and mcp arguments take at most {MAX_ARGV} each"
                 ));
+            }
+            if !m.mcp_add.is_empty() && (m.command.is_empty() || m.mcp_list.is_empty()) {
+                return Err(format!("{k}: mcp_add needs a command and mcp_list"));
             }
             if m.resume.iter().any(|a| a.contains("{}")) {
                 return Err(format!(
@@ -413,6 +436,8 @@ fn exec_differs(a: &KindManifest, b: &KindManifest) -> bool {
         || a.resume != b.resume
         || a.model_args != b.model_args
         || a.effort_args != b.effort_args
+        || a.mcp_list != b.mcp_list
+        || a.mcp_add != b.mcp_add
         || perms(a) != perms(b)
 }
 

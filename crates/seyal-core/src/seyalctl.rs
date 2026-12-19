@@ -175,12 +175,14 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
             let rest: Vec<String> = args.collect();
             let dry = rest.iter().any(|a| a == "--dry-run");
             let only = rest.iter().find(|a| !a.starts_with("--")).cloned();
-            let agents: Vec<&str> = match only.as_deref() {
+            let agents: Vec<String> = match only {
                 Some(a) => vec![a],
-                None => vec!["claude", "codex"],
+                None => {
+                    crate::integrations::registrable(&crate::agents::manifest::Manifest::builtin())
+                }
             };
             for a in agents {
-                let (outcome, cmd) = crate::integrations::register(a, dry, None);
+                let (outcome, cmd) = crate::integrations::register(&a, dry, None);
                 println!(
                     "{a}: {outcome:?}{}",
                     if cmd.is_empty() {

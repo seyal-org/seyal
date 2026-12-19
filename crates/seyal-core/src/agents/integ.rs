@@ -111,7 +111,7 @@ pub fn handles(m: &str) -> bool {
     SPECS.iter().any(|s| s.name == m)
 }
 
-const MARK: &str = "# seyal-report";
+pub(crate) const MARK: &str = "# seyal-report";
 const MAX_THREAD: usize = 500;
 const CAPS: &[(&str, &str)] = &[
     ("prompt", "agent.prompt"),
@@ -505,6 +505,15 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 return Err(err(
                     "refused",
                     "unexpected settings layout; it was not touched",
+                ));
+            }
+            if install
+                && existed
+                && std::fs::read_to_string(pp).is_ok_and(|t| t.contains(crate::hooks::MARK))
+            {
+                return Err(err(
+                    "refused",
+                    "this file already has hooks from `seyal agent hooks`, and a second set would report every event twice; uninstall those first, then install here. The file was not touched",
                 ));
             }
             let before = doc.clone();

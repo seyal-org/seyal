@@ -21,7 +21,7 @@ use crate::{
 };
 
 /// Ends every command we write; how an entry is recognised as ours.
-const MARK: &str = "# seyal-hook";
+pub(crate) const MARK: &str = "# seyal-hook";
 const MAX_FILE: u64 = 4 * 1024 * 1024;
 
 /// What an installed event runs: `report <state>`, `subagent start|stop`, or `hook`, which maps
@@ -493,6 +493,12 @@ fn run(home: &Path, a: &A, install: bool, post_tool: bool) -> CallResult {
     } else {
         String::new()
     };
+    if install && before_text.contains(crate::agents::integ::MARK) {
+        return Err(err(
+            "refused",
+            "this file already has report hooks from integration.hook_install, and a second set would report every event twice; uninstall those first (integration.hook_install with op:uninstall), then install here. The file was not touched",
+        ));
+    }
     let doc: Value = if before_text.trim().is_empty() {
         json!({})
     } else {
@@ -768,6 +774,30 @@ mod tests {
         assert_eq!(detail(json!({"error_details": 7})), None);
         let long = detail(json!({"error_details": "x".repeat(60_000)})).unwrap();
         assert_eq!(long.len(), 1024);
+    }
+
+    #[test]
+    fn a_second_installer_is_refused_where_the_other_one_already_reports() {
+        let h = tmp("twice");
+        let f = target("claude", &h).unwrap();
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        let theirs = format!(
+            "{{\"hooks\":{{\"Stop\":[{{\"hooks\":[{{\"type\":\"command\",\"command\":\"true {}\"}}]}}]}}}}",
+            crate::agents::integ::MARK
+        );
+        std::fs::write(&f, &theirs).unwrap();
+        let e = run(
+            &h,
+            &A {
+                agent: "claude".into(),
+                confirm: true,
+            },
+            true,
+            false,
+        )
+        .unwrap_err();
+        assert_eq!(e.code, "refused");
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), theirs);
     }
 
     #[test]

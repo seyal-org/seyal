@@ -15,7 +15,9 @@ With [Seyal Core](/reference/headless/), configure the `seyal-mcp` executable wi
 seyalctl setup --dry-run
 ```
 
-Run `seyalctl setup` to register both supported clients found on the machine, or `seyalctl setup codex` to register only Codex. See [Agent integrations](/agents/integrations/) for the individual agent setup paths.
+Run `seyalctl setup` to register both supported clients found on the machine, or `seyalctl setup codex` to register only Codex. An agent kind is registered through the `mcp_list` and `mcp_add` forms in its manifest entry (built in for Claude and Codex), so a kind you add with `agent.manifest_load` can declare its own; a kind without them is reported as not registrable, never guessed. Each installed agent gets its own result, and a failure for one is shown by name even when another registered. **Not in release 2026.12.16**
+
+See [Agent integrations](/agents/integrations/) for the individual agent setup paths.
 
 ## Grant access
 
