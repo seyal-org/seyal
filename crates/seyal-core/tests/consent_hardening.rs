@@ -139,6 +139,25 @@ fn incomplete_or_invalid_legacy_consent_record_fails_closed_to_off() {
     }
 }
 
+#[test]
+fn approved_consent_record_wins_over_a_conflicting_stored_mcp_value() {
+    let d = dir("mcp-consent-authority");
+    let path = d.join("layout.json");
+    let r = Runtime::with_state(Some(path.clone()));
+    ok(
+        &r,
+        "settings.set",
+        json!({"key":"mcp.grant", "value":false}),
+    );
+    drop(r);
+    let sf = d.join("settings.json");
+    let mut envelope: Value = serde_json::from_slice(&std::fs::read(&sf).unwrap()).unwrap();
+    envelope["data"]["mcp.grant"] = json!(true);
+    std::fs::write(&sf, envelope.to_string()).unwrap();
+    let r = Runtime::with_state(Some(path));
+    assert_eq!(value(&r, "mcp.grant"), false);
+}
+
 fn until<T>(what: &str, mut f: impl FnMut() -> Option<T>) -> T {
     let end = Instant::now() + Duration::from_secs(30);
     while Instant::now() < end {

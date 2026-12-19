@@ -950,9 +950,7 @@ impl Settings {
         // Consent is the effective value when an older store had no explicit setting. Pin it
         // in the shared value map so `get` and runtime authorization cannot fall through to a
         // newer default after restart.
-        if !s.values.contains_key("mcp.grant")
-            && let Some(v) = s.consent.approved.get("mcp.grant")
-        {
+        if let Some(v) = s.consent.approved.get("mcp.grant") {
             s.values.insert("mcp.grant".into(), v.clone());
         }
         s

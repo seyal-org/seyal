@@ -287,7 +287,7 @@ fn no_default_all_scope_grant_exists_for_any_integration() {
         "denied"
     );
     assert_eq!(
-        code(&mut adapter, "host.status", json!({"host":"remote"})),
+        code(&mut adapter, "host.status", json!({"host_id":"remote"})),
         "denied"
     );
     assert_eq!(
