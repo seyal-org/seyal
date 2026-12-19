@@ -558,7 +558,14 @@ fn row_layout(sheet: &SettingsSheet, row: &Row, width: f32, config_saves: bool) 
         .collect();
     let widths: Vec<f32> = members
         .iter()
-        .map(|s| control_width(s, members.len() > 1, &sheet.font_label()).min(width))
+        .map(|s| {
+            let w = control_width(s, members.len() > 1, &sheet.font_label());
+            // A field sized to its text stays inside the row (its text is then cut).
+            match s.ctl {
+                Ctl::Select | Ctl::Text | Ctl::ReadOnly => w.min(width),
+                _ => w,
+            }
+        })
         .collect();
     let cw: f32 = widths.iter().map(|w| w + 10.0).sum();
     // Controls beside the text when the text keeps a readable column, else under it.
