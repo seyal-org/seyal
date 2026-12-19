@@ -4,6 +4,7 @@ mod common;
 
 use serde_json::json;
 use seyal_core::runtime::Runtime;
+use std::path::PathBuf;
 
 #[test]
 fn core_info_reports_the_sandbox_probe_and_never_claims_managed_callers_are_isolated() {
@@ -61,6 +62,12 @@ fn core_info_reports_the_sandbox_probe_and_never_claims_managed_callers_are_isol
 
 #[test]
 fn setup_tells_the_user_the_integrations_are_not_isolated() {
+    let rt = Runtime::new();
+    let info = rt.call("core.info", json!({})).unwrap();
+    let status = info["isolation"]["sandbox"]["status"].as_str().unwrap();
+    let mechanism = info["isolation"]["sandbox"]["mechanism"]
+        .as_str()
+        .unwrap_or("none");
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_seyalctl"))
         .args(["setup", "no-such-agent"])
         .output()
@@ -69,7 +76,9 @@ fn setup_tells_the_user_the_integrations_are_not_isolated() {
     assert!(
         text.contains("isolation:")
             && text.contains("not isolated from it")
-            && text.contains("OS sandbox"),
+            && text.contains(&format!(
+                "OS sandbox for isolation.run here: {status} ({mechanism})"
+            )),
         "{text}"
     );
 }
@@ -79,12 +88,14 @@ fn isolation_run_confines_child_to_reported_platform_mechanism() {
     let rt = Runtime::new();
     let caps = rt.call("isolation.capabilities", json!({})).unwrap();
     if caps["supported"] != true {
+        let before = rt.call("job.list", json!({})).unwrap();
         assert_eq!(
             rt.call("isolation.run", json!({"argv": ["/usr/bin/true"]}))
                 .unwrap_err()
                 .code,
             "unsupported"
         );
+        assert_eq!(rt.call("job.list", json!({})).unwrap(), before);
         return;
     }
     if cfg!(target_os = "linux") {
@@ -107,5 +118,42 @@ fn isolation_run_confines_child_to_reported_platform_mechanism() {
             "{output}"
         );
         assert_ne!(child_net, host_net.to_string_lossy());
+    } else if cfg!(target_os = "macos") {
+        static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let root = std::env::temp_dir().join(format!(
+            "seyal-isolation-probe-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let ok_dir = root.join("allowed");
+        let bad_dir = root.join("forbidden");
+        std::fs::create_dir_all(&ok_dir).unwrap();
+        std::fs::create_dir_all(&bad_dir).unwrap();
+        let ok_dir = std::fs::canonicalize(ok_dir).unwrap();
+        let bad_dir = std::fs::canonicalize(bad_dir).unwrap();
+        let script = format!(
+            "echo a > {}/f; echo b > {}/f",
+            ok_dir.display(),
+            bad_dir.display()
+        );
+        let run = rt
+            .call(
+                "isolation.run",
+                json!({
+                    "argv": ["/bin/sh", "-c", script],
+                    "write_paths": [ok_dir.to_str().unwrap()]
+                }),
+            )
+            .unwrap();
+        let id = run["job"].as_str().unwrap();
+        let waited = rt
+            .call("job.wait", json!({"job": id, "timeout_ms": 10000}))
+            .unwrap();
+        assert_eq!(waited["state"], "succeeded", "{waited}");
+        assert!(ok_dir.join("f").exists(), "allowed path is writable");
+        assert!(!bad_dir.join("f").exists(), "other paths are not");
+        assert!(run["limits"].as_array().unwrap().len() >= 2);
+        let _ = PathBuf::from(root);
     }
 }
