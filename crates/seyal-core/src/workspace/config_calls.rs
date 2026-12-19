@@ -248,7 +248,8 @@ impl Runtime {
             "config.validate" | "config.check" => {
                 let Some((t, src, toml)) = self.config_text(p)? else {
                     return Ok(
-                        json!({"ok": true, "missing": true, "errors": [], "values": {}, "note": "no config file; every default applies"}),
+                        json!({"ok": true, "missing": true, "errors": [], "values": {}, "note": "no config file",
+                            "held": self.consent_preview("", &BTreeMap::new())}),
                     );
                 };
                 let r = parse(&t, toml);
@@ -256,7 +257,7 @@ impl Runtime {
                     json!({"ok": r.problems.is_empty(), "source": src, "errors": r.problems.iter().map(|x| x.json()).collect::<Vec<_>>(),
                     "values": r.values.iter().map(|(k, (v, l))| (k.clone(), json!({"value": v, "line": l}))).collect::<BTreeMap<_, _>>(),
                     "workspace_colors": r.workspace_colors,
-                    "held": self.consent_preview(&r.values),
+                    "held": self.consent_preview(&src, &r.values),
                     "keys": r.keys.iter().map(|k| json!({"name": k.name, "chord": k.chord, "action": k.action, "line": k.line})).collect::<Vec<_>>()}),
                 )
             }

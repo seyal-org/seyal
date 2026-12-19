@@ -902,6 +902,21 @@ fn instructions_in_plugin_metadata_are_data_and_change_no_grant_or_setting() {
         .find(|a| a["name"] == "plugin.inject.run")
         .unwrap();
     assert_eq!(mine["scope"], "read");
+    // A search offers it to a caller that may run it, and not to one whose allowlist leaves it out.
+    let find = |c: Caller| {
+        let p = json!({"query": "plugin.inject.run"});
+        let v = access::with_caller(Some(c), || ok(&r, "actions.search", p));
+        let rows = v["results"].as_array().unwrap().clone();
+        rows.into_iter()
+            .find(|a| a["name"] == "plugin.inject.run")
+            .unwrap()
+    };
+    assert_eq!(find(Caller::full())["available"], true);
+    let mut listed = Caller::full();
+    listed.actions = Some(vec!["session.read".into()]);
+    let refused = find(listed);
+    assert_eq!(refused["available"], false);
+    assert_eq!(refused["unavailable_code"], "not_granted");
     assert_eq!(ok(&r, "token.list", json!({})), json!([]));
     assert_eq!(
         ok(&r, "settings.get", json!({"key": "mcp.grant"}))["value"],

@@ -37,6 +37,7 @@ runtime/shutdown.rs execution
 terminal terminal
 engine terminal
 session.rs terminal
+session/try_input.rs terminal
 shell_integ.rs terminal
 termnav.rs terminal
 system_theme.rs terminal
@@ -87,6 +88,7 @@ access.rs security
 profiles.rs security
 grant_work.rs security
 policy.rs security
+policy_retry.rs security
 policy_table.rs security
 untargeted.rs security
 approvals.rs security

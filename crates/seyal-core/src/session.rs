@@ -50,6 +50,7 @@ const READ_CHUNK: usize = 64 * 1024;
 /// The longest a program's synchronized update may hold the screen back. A program that never
 /// ends one (or sends garbage) is shown anyway after this.
 const SYNC_MAX: std::time::Duration = std::time::Duration::from_millis(1000);
+mod try_input;
 
 enum Msg {
     Output(Vec<u8>),

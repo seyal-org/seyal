@@ -517,8 +517,13 @@ impl Runtime {
 
     /// Whether a token is still valid (not revoked, not expired).
     pub(crate) fn token_active(&self, id: &str) -> bool {
+        Self::token_stands(&self.tokens(), id)
+    }
+
+    /// `token_active` for a caller that keeps the token store locked while it acts on the answer.
+    pub(crate) fn token_stands(tokens: &token::Tokens, id: &str) -> bool {
         let at = token::now();
-        self.tokens().items.iter().any(|g| {
+        tokens.items.iter().any(|g| {
             g.id == id
                 && g.active(at)
                 && g.policy_revision

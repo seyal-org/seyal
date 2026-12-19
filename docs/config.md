@@ -24,7 +24,7 @@ file action can read or write) and can still be set in the file. `[keys]`, `[act
 are file tables, not registry settings. Stored elsewhere and never in this file: layout, sessions, tokens, saved themes,
 redaction patterns (`privacy.config`), work records and history.
 
-**Consent settings are not applied from the file alone.** The ten consent keys (`mcp.grant`, `update.auto_check`, `update.release_source`, `timeline.*`) keep the value a person last approved. When the file asks for another, Core holds the change, raises an approval request ("The config file changes ... Apply this change?") and lists it in `config.issues` as held for approval (the `config.check` action returns it under `held`; the `config check` command line prints only parse problems and disallowed `[keys]` entries); answer it in the window or with `request.answer`. A no is remembered until the file value changes again (a different value then asks at most once per 10 minutes). The approved values come from the settings store (never the file); see [upgrade](upgrade.md) for a value only the file had set. Every other setting applies as before. [design](design/consent-hardening.md)
+**Consent settings are not applied from the file alone.** The ten consent keys (`mcp.grant`, `update.auto_check`, `update.release_source`, `timeline.*`) keep the value a person last approved. When the file asks for another, Core holds the change, raises an approval request ("The config file changes ... Apply this change?") and lists it in `config.issues` as held for approval (the `config.check` action returns it under `held`, and the `config check` command line prints the setting, the file value, the value kept and the state, without counting it as a problem); answer it in the window or with `request.answer`. A no is remembered until the file value changes again (a different value then asks at most once per 10 minutes). The approved values come from the settings store (never the file); see [upgrade](upgrade.md) for a value only the file had set. Every other setting applies as before. [design](design/consent-hardening.md)
 
 `settings.get` and `settings.list` rows carry a `presentation` object when asked with `presentation:true` (section, label, help,
 control kind, option labels, unit, group, `consent`, `readonly` for records the program writes, `file_only`). The whole presented list is about 75 KB and fits one reply; `offset` and `limit` take a page if wanted (no total or cursor: a page shorter than `limit` is the last). The `section` filter matches the key's first part (`ui`, `term`), while `presentation.section` is the window's section; free-text `query` matches labels and help, and colour/color alike. These come from `settings_meta.rs`, so any client draws the same
@@ -90,8 +90,9 @@ without `args`, `params` and the long technical text (the full row comes from th
 
 `actions.list` and `actions.search` return this as an additive `presentation` object (the row's `id` stays the
 automation name scripts use). `actions.search` also returns `shortcuts` from the live key table, `unavailable_code` with a reason
-(`needs_scope`, `needs_context`, `nothing_to_reopen`, `only_one_tab`, `only_one_pane`) and accepts
-`visibility: [..]` to filter.
+(`not_granted`, `needs_scope`, `outside_targets`, `needs_context`, `nothing_to_reopen`, `only_one_tab`, `only_one_pane`) and accepts
+`visibility: [..]` to filter. `available` is for the caller that asks: an action its grant refuses is `false` with
+`not_granted`, `needs_scope` or `outside_targets` (not in release 2026.12.16).
 
 **Theme**: `term.theme = "auto"` (default) follows Ghostty's config (`theme = light:X,dark:Y`, theme files, colour lines),
 else the system appearance (macOS `defaults`, GNOME `gsettings`); Term reports its window appearance and reacts to changes.

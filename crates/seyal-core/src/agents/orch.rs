@@ -134,6 +134,7 @@ impl Runtime {
             self.ext_prompt(
                 json!({"agent": name, "text": text, "force": true}),
                 Some(child_session),
+                None,
             )
             .is_ok()
         });

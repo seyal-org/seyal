@@ -678,8 +678,15 @@ fn unread_mail_is_its_own_kind_counted_but_never_copied() {
             .count(),
         1
     );
-    // Reading the mail clears the item.
-    ok(&r, "agent.mail_read", json!({"agent":"mailee"}));
+    // Acknowledging the mail clears the item.
+    let m = ok(&r, "agent.mail_read", json!({"agent":"mailee"}));
+    let ids: Vec<Value> = m["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x["id"].clone())
+        .collect();
+    ok(&r, "agent.mail_ack", json!({"agent":"mailee","ids":ids}));
     assert!(
         ok(&r, "inbox.list", json!({}))["items"]
             .as_array()

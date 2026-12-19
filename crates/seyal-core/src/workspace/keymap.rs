@@ -407,6 +407,70 @@ fn note_for(chord: &str) -> Vec<String> {
 }
 
 impl Runtime {
+    /// Why `caller`'s grant refuses `method`, for a listing: a code, a sentence and the missing
+    /// scope. `None` when the grant allows it for some target the caller has. The gate itself
+    /// answers, asked about the targets `context` names or else the caller's own, so a listing
+    /// cannot say more than a call would be allowed. Where a pane's own agent must name a child, a
+    /// workspace or a task and `context` does not, the question is which one, not the grant.
+    fn grant_refusal(
+        &self,
+        caller: &crate::access::Caller,
+        method: &str,
+        context: &serde_json::Map<String, Value>,
+    ) -> Option<(&'static str, String, Option<String>)> {
+        let named = |key: &str| context.get(key).filter(|v| !v.is_null());
+        let scope = self.action_scope(method)?;
+        let mut params = serde_json::Map::new();
+        if caller.allows_action(method) && crate::access::spawn_source(caller).is_some() {
+            let by_agent = crate::agents::spawn::decided_by_spawn(method);
+            let key = match method {
+                "tab.create" => Some("workspace"),
+                "pane.close" => Some("pane"),
+                "session.close" => Some("session"),
+                _ => crate::agents::spawn::descendant_param(method),
+            };
+            match key.and_then(|k| Some((k, named(k)?))) {
+                Some((k, v)) => {
+                    params.insert(k.to_owned(), v.clone());
+                }
+                None if by_agent
+                    && matches!(scope.as_str(), "read" | "input")
+                    && !caller.has(&scope) => {}
+                None if by_agent || key.is_some() => return None,
+                None => {}
+            }
+        }
+        for (key, kind) in crate::access::target_params(method) {
+            let own = match kind {
+                "session" => &caller.sessions,
+                "pane" => &caller.panes,
+                _ => &caller.hosts,
+            };
+            let own = || {
+                own.as_ref()
+                    .and_then(|l| l.first())
+                    .map(|v| v.as_str().into())
+            };
+            if let Some(v) = named(key).cloned().or_else(own) {
+                params.insert(key.to_owned(), v);
+            }
+        }
+        let e = self.gate(caller, method, &Value::Object(params)).err()?;
+        Some(
+            if !caller.allows_action(method) || self.policy_of(method).is_none() {
+                ("not_granted", e.message, None)
+            } else if let Some(scope) = e.message.strip_prefix(&format!("{method} needs scope ")) {
+                (
+                    "needs_scope",
+                    format!("needs scope {scope}"),
+                    Some(scope.to_owned()),
+                )
+            } else {
+                ("outside_targets", e.message, None)
+            },
+        )
+    }
+
     /// Palette search (ACT-002): ranked actions with shortcut and availability.
     pub(crate) fn actions_search(&self, p: Value) -> CallResult {
         #[derive(Deserialize)]
@@ -446,6 +510,8 @@ impl Runtime {
         let prefixes = self.key_prefixes();
         let keys = self.st.keys.locked().effective(&prefixes);
         let user = crate::presentation::user_overrides();
+        // Availability is for whoever asks: what their grant refuses is not offered as runnable.
+        let caller = crate::access::current();
         let chords = |name: &str| -> Vec<(String, Value, String)> {
             let mut v: Vec<_> = keys
                 .iter()
@@ -484,7 +550,16 @@ impl Runtime {
             }
             row["presentation"] = shown.to_json_for(Some(&desc));
             row["shortcuts"] = json!([]);
-            row["available"] = json!(true);
+            let why = self.grant_refusal(&caller, &name, &a.context);
+            if a.available && why.is_some() {
+                continue;
+            }
+            row["available"] = json!(why.is_none());
+            if let Some((code, reason, detail)) = why {
+                row["unavailable_reason"] = json!(reason);
+                row["unavailable_code"] = json!(code);
+                row["unavailable_detail"] = json!(detail);
+            }
             rows.push((best, 900_000, row));
         }
         for spec in ACTIONS.iter() {
@@ -515,8 +590,9 @@ impl Runtime {
             .flatten()
             .min();
             let Some(best) = best else { continue };
-            let mut why: Option<(&str, String, Option<String>)> = None;
-            if let Some(scopes) = &a.scopes
+            let mut why = self.grant_refusal(&caller, spec.name, &a.context);
+            if why.is_none()
+                && let Some(scopes) = &a.scopes
                 && !scopes.iter().any(|s| s == spec.scope)
                 && !(spec.scope == "task" && scopes.iter().any(|s| s == "control"))
             {

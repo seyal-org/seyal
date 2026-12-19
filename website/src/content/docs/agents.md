@@ -43,6 +43,8 @@ If you expect a prompt but see no blocked state, inspect the pane directly. A ne
 
 Detection manifests describe process names and terminal patterns for particular agent kinds. Inspect the active manifest with `agent.manifest`. If you maintain custom rules, use `agent.manifest_load` to merge a local manifest, and `agent.manifest_rollback` to restore the previous one. Invalid manifests leave the active rules in place.
 
+A manifest also sets which program a preset starts, so only you can load or roll one back: use the app, or a terminal outside Seyal. An agent or a program using a token gets `denied`. (Not in release 2026.12.16: there, a token with the `control` scope can also load a local manifest.)
+
 Use a descriptive name when [starting a tracked agent](/agents/automation/). To add a display alias or labels to an existing agent, run `agent.label` with its registered name. For example, after finding an agent named `review` with `agent.list`:
 
 ```sh

@@ -129,7 +129,7 @@ impl Consent {
     }
 }
 
-fn shown(v: &Value) -> String {
+pub(crate) fn shown(v: &Value) -> String {
     let t = match v {
         Value::Bool(true) => "on".to_owned(),
         Value::Bool(false) => "off".to_owned(),
@@ -475,12 +475,27 @@ impl Runtime {
         out
     }
 
-    /// For `config.check`: the consent keys in `values` that differ from the approved value.
-    pub(crate) fn consent_preview(&self, values: &BTreeMap<String, (Value, usize)>) -> Vec<Value> {
+    /// For `config.check`: the consent keys in `values` that differ from the approved value, and
+    /// the ones taken out of the file `src` whose change back to the default is held.
+    pub(crate) fn consent_preview(
+        &self,
+        src: &str,
+        values: &BTreeMap<String, (Value, usize)>,
+    ) -> Vec<Value> {
         let s = self.settings.locked();
         let mut out = vec![];
         for k in CONSENT_KEYS {
             let Some((v, line)) = values.get(k) else {
+                if let Some(p) = s.consent.pending.get(k)
+                    && p.reset
+                    && p.source == src
+                {
+                    let current = s.consent.approved.get(k).cloned().or_else(|| s.get(k));
+                    out.push(
+                        json!({"key": k, "value": p.value, "line": 0, "current": current,
+                        "state": "held for approval", "removed": true}),
+                    );
+                }
                 continue;
             };
             let current = s.consent.approved.get(k).cloned().or_else(|| s.get(k));

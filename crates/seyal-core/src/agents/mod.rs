@@ -87,6 +87,7 @@ pub(crate) const NAMES: &[&str] = &[
     "agent.queue_list",
     "agent.mail_send",
     "agent.mail_read",
+    "agent.mail_ack",
     "agent.mail_policy",
     "agent.mail_grant",
     "fan.start",
@@ -182,6 +183,8 @@ pub(crate) struct Meta {
 
 pub(crate) struct Queued {
     pub id: u64,
+    /// The grant it was queued under, checked again at delivery.
+    pub grant: Option<String>,
     pub text: String,
     pub queued_ms: u64,
     pub delivered_ms: Option<u64>,
@@ -722,7 +725,7 @@ impl Runtime {
                 self.poll_reports();
                 return self.agent_call(m, p);
             }
-            "agent.prompt" => return self.ext_prompt(p, None),
+            "agent.prompt" => return self.ext_prompt(p, None, None),
             "agent.interrupt" => {
                 let holder = p["holder"].as_str().map(String::from);
                 self.x_guard(p["agent"].as_str().unwrap_or(""), holder.as_deref())?;
@@ -883,7 +886,13 @@ impl Runtime {
         }
     }
 
-    fn ext_prompt(self: &Arc<Self>, p: Value, expected: Option<&str>) -> CallResult {
+    /// `grant`: for a prompt that waited, the grant it was asked under (`prompt_session`).
+    pub(crate) fn ext_prompt(
+        self: &Arc<Self>,
+        p: Value,
+        expected: Option<&str>,
+        grant: Option<&str>,
+    ) -> CallResult {
         let name = p["agent"].as_str().unwrap_or("").to_string();
         let holder = p["holder"].as_str().map(String::from);
         self.poll_reports();
@@ -896,7 +905,7 @@ impl Runtime {
         }
         let text = p["text"].as_str().unwrap_or("").to_string();
         let turn_before = v["turn"].clone();
-        let mut r = self.prompt_session(p, Some(&sid))?;
+        let mut r = self.prompt_session(p, Some(&sid), grant)?;
         if let Ok(v) = self.x_view_in_session(&name, Some(&sid)) {
             if !v["turn"].is_null() && v["turn"] != turn_before {
                 r["turn"] = v["turn"].clone();

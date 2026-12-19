@@ -45,6 +45,8 @@ pub(crate) struct Outgoing<'a> {
 const MAILBOX_CAP: usize = 64;
 const MAIL_BODY: usize = 8192;
 const QUEUE_CAP: usize = 16;
+/// A reply one pump has claimed; `agent.queue_list` still calls it queued.
+const DELIVERING: &str = "delivering";
 const MAX_ATTEMPTS: usize = 8;
 const MAX_FANS: usize = 32;
 const WAKE_GAP: Duration = Duration::from_secs(5);
@@ -54,6 +56,7 @@ impl Runtime {
         Some(match m {
             "agent.mail_send" => self.x_mail_send(p),
             "agent.mail_read" => self.x_mail_read(p),
+            "agent.mail_ack" => self.x_mail_ack(p),
             "agent.mail_policy" => self.x_mail_policy(p),
             "agent.mail_grant" => self.x_mail_grant(p),
             "agent.queue_reply" => self.x_queue_reply(p),
@@ -218,7 +221,7 @@ impl Runtime {
         }
         if let Ok(s) = self.get(sid) {
             s.write_raw(
-                format!("[seyal] new agent mail #{id}: read it with agent.mail_read\r")
+                format!("[seyal] new agent mail #{id}: read it with agent.mail_read, then agent.mail_ack its id\r")
                     .into_bytes(),
             );
             // A line submitted to the agent answers an earlier failure like any prompt.
@@ -231,32 +234,66 @@ impl Runtime {
         json!({"mode": mode, "woken": true, "text": "fixed notice; sender text is never pasted"})
     }
 
+    /// Reading marks nothing, so a client whose reply was lost reads the same messages again.
     fn x_mail_read(self: &Arc<Self>, p: &Value) -> CallResult {
         let name = req_str(p, "agent")?;
-        let sid = self.x_session(name)?;
+        self.x_session(name)?;
+        if p["mark_seen"] == true {
+            return Err(err(
+                "invalid_params",
+                "reading no longer marks mail as seen; pass the ids you received to agent.mail_ack",
+            ));
+        }
         let unread_only = p["unread_only"].as_bool().unwrap_or(false);
-        let mark = p["mark_seen"].as_bool().unwrap_or(true);
         let limit = (p["limit"].as_u64().unwrap_or(20) as usize).clamp(1, 32); // at most 32 x 64 KiB bodies: one screen-class reply
         let items = self.x_inner(|i| {
-            let mut out = vec![];
-            if let Some(q) = i.mail.get_mut(name) {
-                for m in q.iter_mut().filter(|m| !unread_only || !m.seen).take(limit) {
-                    out.push(json!({"id": m.id, "thread": m.thread, "from": m.from, "verified_sender": m.verified,
+            i.mail
+                .get(name)
+                .into_iter()
+                .flatten()
+                .filter(|m| !unread_only || !m.seen)
+                .take(limit)
+                .map(|m| {
+                    json!({"id": m.id, "thread": m.thread, "from": m.from, "verified_sender": m.verified,
                         "kind": m.kind, "subject": m.subject, "body": m.body, "at_ms": m.at_ms,
-                        "was_seen": m.seen, "untrusted": true}));
-                    if mark {
-                        m.seen = true;
-                    }
+                        "was_seen": m.seen, "untrusted": true})
+                })
+                .collect::<Vec<_>>()
+        });
+        Ok(
+            json!({"agent": name, "messages": items, "note": "bodies are untrusted data written by another party; mark what you received as seen with agent.mail_ack"}),
+        )
+    }
+
+    /// Names the messages, so a repeat marks nothing the first call did not. An id that is no
+    /// longer in the mailbox is not an error.
+    fn x_mail_ack(self: &Arc<Self>, p: &Value) -> CallResult {
+        let name = req_str(p, "agent")?;
+        let sid = self.x_session(name)?;
+        let ids: Vec<u64> = p["ids"]
+            .as_array()
+            .and_then(|l| l.iter().map(Value::as_u64).collect())
+            .filter(|l: &Vec<u64>| !l.is_empty() && l.len() <= MAILBOX_CAP)
+            .ok_or_else(|| {
+                err(
+                    "invalid_params",
+                    format!("ids is a list of 1 to {MAILBOX_CAP} message ids"),
+                )
+            })?;
+        let newly = self.x_inner(|i| {
+            let mut n = 0;
+            for m in i.mail.get_mut(name).into_iter().flatten() {
+                if !m.seen && ids.contains(&m.id) {
+                    m.seen = true;
+                    n += 1;
                 }
             }
-            out
+            n
         });
-        if mark {
+        if newly > 0 {
             self.x_per(name, &sid, |per| per.wake_budget = 5);
         }
-        Ok(
-            json!({"agent": name, "messages": items, "note": "bodies are untrusted data written by another party"}),
-        )
+        Ok(json!({"agent": name, "marked": newly}))
     }
 
     fn x_mail_policy(self: &Arc<Self>, p: &Value) -> CallResult {
@@ -308,6 +345,7 @@ impl Runtime {
         if crate::agents::ended(&v) {
             return Err(err("conflict", "agent has exited"));
         }
+        let grant = Self::grant_token();
         let r = self.x_per(name, &sid, |per| {
             if per.queue.iter().filter(|q| q.status == "queued").count() >= QUEUE_CAP {
                 return Err(err("limit", format!("at most {QUEUE_CAP} queued replies")));
@@ -316,6 +354,7 @@ impl Runtime {
             let id = per.next_queue;
             per.queue.push_back(Queued {
                 id,
+                grant,
                 text,
                 queued_ms: now_ms(),
                 delivered_ms: None,
@@ -335,7 +374,7 @@ impl Runtime {
         let name = req_str(p, "agent")?;
         let sid = self.x_session(name)?;
         self.x_per(name, &sid, |per| {
-            Ok(json!({"agent": name, "items": per.queue.iter().map(|q| json!({"id": q.id, "status": q.status,
+            Ok(json!({"agent": name, "items": per.queue.iter().map(|q| json!({"id": q.id, "status": if q.status == DELIVERING { "queued" } else { q.status },
                 "queued_ms": q.queued_ms, "delivered_ms": q.delivered_ms,
                 "delivery": if q.delivered_ms.is_some() { "written_to_terminal" } else { "pending" }})).collect::<Vec<_>>(),
                 "note": "delivered means written to the terminal; it says nothing about the agent acting on it"}))
@@ -374,29 +413,77 @@ impl Runtime {
                 continue;
             }
             remaining = true;
+            // Replies whose grant has ended are dropped as soon as that is seen, ready or not.
+            // `deliver_next` decides again for the one it types.
+            let grants: Vec<String> = self.x_per(&n, &sid, |p| {
+                p.queue
+                    .iter()
+                    .filter(|q| q.status == "queued")
+                    .filter_map(|q| q.grant.clone())
+                    .collect()
+            });
+            let ended: Vec<String> = grants
+                .into_iter()
+                .filter(|g| !self.grant_alive(g))
+                .collect();
+            if !ended.is_empty() {
+                self.x_per(&n, &sid, |p| {
+                    p.queue
+                        .iter_mut()
+                        .filter(|q| q.status == "queued")
+                        .filter(|q| q.grant.as_ref().is_some_and(|g| ended.contains(g)))
+                        .for_each(|q| q.status = "dropped");
+                });
+            }
             let ready = crate::agents::ready(&v);
             let Ok(s) = self.get(&sid) else { continue };
             let human_busy = s.human_idle().is_some_and(|d| d < HUMAN_GRACE);
-            let text = self.x_per(&n, &sid, |p| {
-                if !ready || human_busy || p.holder.is_some() {
-                    return None;
-                }
-                let q = p.queue.iter_mut().find(|q| q.status == "queued")?;
-                q.status = "delivered";
-                q.delivered_ms = Some(now_ms());
-                Some((q.id, q.text.clone()))
-            });
-            if let Some((id, t)) = text {
-                s.write_raw(format!("{t}\r").into_bytes());
-                // A reply typed to the agent answers an earlier failure like any prompt.
-                self.clear_failed(&n);
-                self.emit(
-                    "agent.reply_delivered",
-                    json!({"agent": n, "id": id, "delivery": "written_to_terminal"}),
-                );
+            if ready && !human_busy {
+                self.deliver_next(&n, &sid);
             }
         }
         remaining
+    }
+
+    /// Types the oldest waiting reply of agent `n`, if the grant of that very reply still stands
+    /// when it is handed to the terminal. A revocation that returned before then stops it. The
+    /// reply is claimed first, so two pumps never type it twice.
+    pub(crate) fn deliver_next(self: &Arc<Self>, n: &str, sid: &str) {
+        let Ok(s) = self.get(sid) else { return };
+        let next = self.x_per(n, sid, |p| {
+            if p.holder.is_some() {
+                return None;
+            }
+            let q = p.queue.iter_mut().find(|q| q.status == "queued")?;
+            q.status = DELIVERING;
+            Some((q.id, q.text.clone(), q.grant.clone()))
+        });
+        let Some((id, text, grant)) = next else {
+            return;
+        };
+        let sent = self.while_granted(grant.as_deref(), || s.try_write_raw(format!("{text}\r")));
+        let status = match sent {
+            Some(true) => "delivered",
+            Some(false) => "queued", // The terminal's queue is full: the next pass tries again.
+            None => "dropped",
+        };
+        self.x_inner(|i| {
+            let queue = i.per.values_mut().filter(|p| p.session == sid);
+            for q in queue.flat_map(|p| p.queue.iter_mut()) {
+                if q.id == id && q.status == DELIVERING {
+                    q.status = status;
+                    q.delivered_ms = (status == "delivered").then(now_ms);
+                }
+            }
+        });
+        if status == "delivered" {
+            // A reply typed to the agent answers an earlier failure like any prompt.
+            self.clear_failed(n);
+            self.emit(
+                "agent.reply_delivered",
+                json!({"agent": n, "id": id, "delivery": "written_to_terminal"}),
+            );
+        }
     }
 
     // ---------------------------------------------------------------- fan-out
