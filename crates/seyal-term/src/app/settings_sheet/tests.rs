@@ -2506,7 +2506,7 @@ fn a_deliberate_terminal_palette_wins_and_the_themes_page_offers_the_way_back() 
 fn an_interface_font_set_outside_the_window_is_shown_with_a_way_back() {
     let mut app = open();
     goto(&mut app, "Terminal");
-    let note = "The window text uses another font";
+    let note = "Window font";
     assert!(!texts(&app).iter().any(|t| t == note));
     set(&app, "ui.font", json!("Menlo"));
     app.settings_changed(None);

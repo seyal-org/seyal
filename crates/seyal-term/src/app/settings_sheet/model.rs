@@ -549,9 +549,9 @@ impl Model {
                         if let Some(font) = self.get("ui.font").filter(|s| s.value != s.default) {
                             items.push(Item::Action {
                                 action: ConfigAction::UseSystemFont,
-                                title: "The window text uses another font".to_owned(),
+                                title: "Window font".to_owned(),
                                 help: format!(
-                                    "The interface font (ui.font) is {}. Seyal otherwise uses the system font for menus, labels and tabs.",
+                                    "ui.font is {}, not the system font.",
                                     font.value.as_str().unwrap_or_default()
                                 ),
                                 button: "Use system font".to_owned(),
