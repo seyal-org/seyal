@@ -5,10 +5,10 @@
 use super::*;
 
 /// Smallest share of the tab area a floating pane may take, per axis.
-pub const FLOAT_MIN: [f32; 2] = [0.2, 0.2];
+pub(crate) const FLOAT_MIN: [f32; 2] = [0.2, 0.2];
 
 /// Keeps a rectangle inside the tab area at no less than the minimum size.
-pub fn clamp_float_rect(r: [f32; 4]) -> [f32; 4] {
+pub(crate) fn clamp_float_rect(r: [f32; 4]) -> [f32; 4] {
     let w = r[2].clamp(FLOAT_MIN[0], 1.0);
     let h = r[3].clamp(FLOAT_MIN[1], 1.0);
     [r[0].clamp(0.0, 1.0 - w), r[1].clamp(0.0, 1.0 - h), w, h]
