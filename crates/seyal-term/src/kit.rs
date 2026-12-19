@@ -343,7 +343,7 @@ fn row_ink(state: RowState, colors: ChromeColors) -> Ink {
         RowState::Normal => Ink {
             title: colors.text,
             icon: t2,
-            subtitle: t3,
+            subtitle: t2,
             detail: t2,
             hint: t3,
         },
@@ -374,7 +374,7 @@ pub(super) fn menu_row(
     let [x, y, w, h] = rect;
     if state == RowState::Selected {
         let fill = if spec.destructive {
-            colors.danger
+            colors.danger_fill
         } else {
             colors.accent
         };
@@ -703,10 +703,7 @@ pub(super) fn keycap(
     let width = keycap_width(chord);
     let rect = [left, mid_y - CAP_HEIGHT * 0.5, width, CAP_HEIGHT];
     let (fill, ink) = match surface {
-        CapSurface::Plain => (
-            tokens::tray(colors.dark),
-            tokens::text_secondary(colors.dark),
-        ),
+        CapSurface::Plain => (tokens::tray(colors.dark), tokens::text_on_tray(colors.dark)),
         CapSurface::OnPrimary => (tokens::ON_ACCENT_CAP, tokens::ON_LENS),
     };
     fill_shape(scene, rect, tokens::RADIUS_KEYCAP, fill);
@@ -878,19 +875,19 @@ pub(super) fn pill_button(
     let first = scene.len();
     let drawn = rect;
     let radius = tokens::RADIUS_BUTTON;
-    let white = [255, 255, 255, 255];
     let ink = match kind {
         ButtonKind::Primary | ButtonKind::Destructive => {
             let base = if kind == ButtonKind::Primary {
                 colors.accent
             } else {
-                colors.danger
+                colors.danger_fill
             };
+            let (top, bottom) = tokens::on_fill(base);
             let glow = kind == ButtonKind::Primary;
             scene.shape(UiShape {
                 rect: drawn,
-                fill: mix(base, white, 0.20),
-                fill_end: Some(base),
+                fill: top,
+                fill_end: Some(bottom),
                 highlight: [255, 255, 255, 102],
                 border_width: Some(0.0),
                 radii: [radius; 4],
@@ -910,7 +907,7 @@ pub(super) fn pill_button(
                 ..UiShape::default()
             });
             if state.hot {
-                fill_shape(scene, drawn, radius, [255, 255, 255, 15]);
+                fill_shape(scene, drawn, radius, [0, 0, 0, 18]);
             }
             tokens::ON_LENS
         }
@@ -925,7 +922,7 @@ pub(super) fn pill_button(
             if state.hot {
                 fill_shape(scene, drawn, radius, tokens::hover(colors.dark));
             }
-            colors.accent
+            tokens::accent_ink(colors.accent, colors.dark)
         }
     };
     let ink = if state.disabled {
@@ -1121,7 +1118,7 @@ pub(super) fn segmented(
             if on {
                 colors.text
             } else {
-                tokens::text_secondary(colors.dark)
+                tokens::text_on_tray(colors.dark)
             },
             if on { Weight::Medium } else { Weight::Regular },
             Align::Center,
@@ -1188,7 +1185,7 @@ pub(super) fn section_header(
                     ],
                     &text,
                     11.5,
-                    t3,
+                    t2,
                     Weight::Medium,
                     Align::Left,
                 );
@@ -1201,7 +1198,7 @@ pub(super) fn section_header(
                     [at, y + 8.0, (x + w - 10.0 - at).max(0.0), 14.0],
                     trailing,
                     11.5,
-                    t3,
+                    t2,
                     Weight::Medium,
                     Align::Right,
                 );
@@ -1219,7 +1216,7 @@ pub(super) fn section_header(
                 [left, y + 7.0, (x + w - 12.0 - left).max(0.0), 13.0],
                 title,
                 11.0,
-                t3,
+                t2,
                 Weight::Semibold,
                 Align::Left,
             );

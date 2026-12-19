@@ -183,7 +183,7 @@ pub(super) fn pip(
     scene.text(UiText {
         rect: [x, y - PIP * 0.5, w, PIP],
         text,
-        color: [255; 4],
+        color: super::tokens::ink_on(fill),
         size: 10.0,
         weight: true,
         align_center: true,

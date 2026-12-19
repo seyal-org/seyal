@@ -24,7 +24,8 @@ pub(super) fn color(tone: Tone, colors: &Colors) -> UiColor {
     match tone {
         Tone::Primary => colors.primary,
         Tone::Muted => colors.muted,
-        Tone::Accent => colors.chrome.accent,
+        Tone::Accent => tokens::on_fill(colors.chrome.accent).0,
+        Tone::AccentText => tokens::accent_ink(colors.chrome.accent, colors.chrome.dark),
         Tone::OnAccent => tokens::ON_LENS,
         Tone::Danger => risk_color(Risk::High, colors),
         Tone::Inset => colors.inset,

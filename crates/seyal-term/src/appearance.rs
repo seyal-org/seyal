@@ -142,7 +142,8 @@ pub(super) struct Appearance {
     aurora: bool,
     accent: Option<UiColor>,
     workspaces: [UiColor; 4],
-    statuses: [UiColor; 5],
+    /// A status colour the person set; `None` keeps the finish's default (`STATUS_LIGHT`/`STATUS_DARK`).
+    statuses: [Option<UiColor>; 5],
     pub metrics: Metrics,
     pub header: HeaderDensity,
     pub show_header: bool,
@@ -163,7 +164,7 @@ impl Default for Appearance {
             aurora: false,
             accent: None,
             workspaces: [0x3662e3, 0x439288, 0xca3a31, 0x883ae1].map(color),
-            statuses: [0x3662e3, 0xcc7c2e, 0x4ca154, 0xca3a31, 0x97a2b6].map(color),
+            statuses: [None; 5],
             metrics: Metrics::default(),
             header: HeaderDensity::Minimal,
             show_header: true,
@@ -223,10 +224,16 @@ impl Appearance {
             aurora: text("ui.dark_palette") == Some("aurora"),
             accent: text("ui.accent").and_then(hex_color),
             workspaces,
+            // Only a colour the person set counts: the core's own defaults stand in for "unset",
+            // so each finish keeps its readable default (`STATUS_LIGHT` / `STATUS_DARK`).
             statuses: std::array::from_fn(|i| {
-                text(statuses[i])
-                    .and_then(hex_color)
-                    .unwrap_or(defaults.statuses[i])
+                let entry = settings
+                    .as_array()?
+                    .iter()
+                    .find(|entry| entry["key"] == statuses[i])?;
+                (entry["source"] != "default")
+                    .then(|| entry["value"].as_str().and_then(hex_color))
+                    .flatten()
             }),
             metrics: Metrics {
                 text_size: number("ui.text_size", defaults.metrics.text_size),
@@ -288,6 +295,20 @@ impl Appearance {
             (true, _, true) => AURORA,
         };
         let accent = self.accent.unwrap_or(palette.accent);
+        let defaults = if dark { STATUS_DARK } else { STATUS_LIGHT };
+        let statuses: [UiColor; 5] =
+            std::array::from_fn(|i| self.statuses[i].unwrap_or_else(|| color(defaults[i])));
+        // A chip's label ink: the default per finish, or the person's own colour (which
+        // `ChromeColors::status_ink` then nudges until it reads).
+        let status_inks: [UiColor; 5] = std::array::from_fn(|i| {
+            self.statuses[i].unwrap_or_else(|| {
+                color(if dark {
+                    STATUS_DARK[i]
+                } else {
+                    STATUS_INK_LIGHT[i]
+                })
+            })
+        });
         ChromeColors {
             dark,
             canvas: palette.canvas,
@@ -300,10 +321,26 @@ impl Appearance {
             sidebar_text: palette.sidebar_text,
             sidebar_muted: palette.sidebar_muted,
             accent,
-            danger: self.statuses[3],
+            // A margin over 4.5 so a surface a shade darker (the dialog's choice card) still reads.
+            danger: super::tokens::readable(
+                statuses[3],
+                &[
+                    palette.canvas,
+                    palette.sidebar,
+                    palette.surface,
+                    super::tokens::popover_fill(dark),
+                    super::tokens::composite(
+                        super::tokens::field(dark),
+                        super::tokens::popover_fill(dark),
+                    ),
+                ],
+                4.6,
+            ),
+            danger_fill: self.statuses[3].unwrap_or_else(|| color(DANGER_FILL)),
             pane_header: palette.pane_header,
             workspaces: self.workspaces,
-            statuses: self.statuses,
+            statuses,
+            status_inks,
             metrics: self.metrics,
         }
     }
@@ -322,10 +359,14 @@ pub(super) struct ChromeColors {
     pub sidebar_text: UiColor,
     pub sidebar_muted: UiColor,
     pub accent: UiColor,
+    /// The danger ink: red text and marks on the finish's surfaces.
     pub danger: UiColor,
+    /// The destructive fill behind white text.
+    pub danger_fill: UiColor,
     pub pane_header: UiColor,
     workspaces: [UiColor; 4],
     statuses: [UiColor; 5],
+    status_inks: [UiColor; 5],
     pub metrics: Metrics,
 }
 
@@ -371,15 +412,39 @@ impl ChromeColors {
         }
     }
 
-    pub(super) fn status_color(self, status: Status) -> UiColor {
-        self.statuses[match status {
+    /// The ink of a status chip's word: readable (4.5:1) on the chip's tint over every chrome
+    /// surface. The dot, ring and edge keep the brighter [`Self::status_color`].
+    pub(super) fn status_ink(self, status: Status) -> UiColor {
+        let base = self.status_color(status);
+        let ink = self.status_inks[Self::status_index(status)];
+        let tints: Vec<UiColor> = [
+            self.canvas,
+            self.sidebar,
+            self.surface,
+            self.pane_header,
+            self.bar,
+        ]
+        .iter()
+        .map(|surface| chip_tint_over(*surface, base, self.dark))
+        .collect();
+        super::tokens::readable(ink, &tints, 4.5)
+    }
+
+    fn status_index(status: Status) -> usize {
+        match status {
             Status::Working => 0,
             Status::AwaitingInput | Status::Approval => 1,
             Status::Running | Status::Succeeded | Status::Completed => 2,
             Status::Failed => 3,
-            Status::Idle => 4,
-            Status::Background(_) => return self.background_mark(),
-        }]
+            Status::Idle | Status::Background(_) => 4,
+        }
+    }
+
+    pub(super) fn status_color(self, status: Status) -> UiColor {
+        if let Status::Background(_) = status {
+            return self.background_mark();
+        }
+        self.statuses[Self::status_index(status)]
     }
 
     /// The colour of the background-work ring and dots: the idle colour, darkened or lightened
@@ -422,6 +487,23 @@ struct Palette {
     pane_header: UiColor,
 }
 
+/// The status colours (working, needs you, running, failed, idle) for dots, rings, edges and
+/// chip tints on the light finishes, and the brighter set that reads on the dark ones. One
+/// source for every surface; a colour the person sets wins on both finishes.
+const STATUS_LIGHT: [u32; 5] = [0x3662e3, 0xe08a1e, 0x2fa14a, 0xd9453b, 0x97a2b6];
+const STATUS_DARK: [u32; 5] = [0x82a6ff, 0xffb246, 0x5fd07a, 0xff857a, 0xa8b1c4];
+/// Chip label inks on the light finishes: darker than the dot so the word reads at 4.5:1 on its
+/// tint. The dark finishes use [`STATUS_DARK`] itself.
+const STATUS_INK_LIGHT: [u32; 5] = [0x2a4fc4, 0x85500a, 0x1d6b2f, 0xa82019, 0x566073];
+/// The destructive fill behind white text (both finishes).
+const DANGER_FILL: u32 = 0xc8392f;
+
+/// The status chip's tint over `surface`: the status colour at 16 % (dark) or 14 % (light).
+pub(super) fn chip_tint_over(surface: UiColor, base: UiColor, dark: bool) -> UiColor {
+    let a = if dark { 40 } else { 36 };
+    tint(surface, base, a * 100 / 255 + 1)
+}
+
 /// Porcelain: the default light finish (design system §2).
 const LIGHT: Palette = Palette {
     canvas: color(0xf1f1f4),
@@ -444,10 +526,10 @@ const GRAPHITE: Palette = Palette {
     surface: color(0x1d1e22),
     border: color(0x2c2d32),
     text: color(0xececf0),
-    muted: color(0x9a9ba3),
+    muted: color(0xa8a9b1),
     sidebar: color(0x17181b),
     sidebar_text: color(0xececf0),
-    sidebar_muted: color(0x9a9ba3),
+    sidebar_muted: color(0xa8a9b1),
     accent: color(0x4b82ff),
     pane_header: color(0x1d1e22),
 };
@@ -503,7 +585,7 @@ fn luminance(c: UiColor) -> f32 {
 }
 
 /// WCAG contrast ratio of two colours.
-fn contrast(a: UiColor, b: UiColor) -> f32 {
+pub(super) fn contrast(a: UiColor, b: UiColor) -> f32 {
     let (a, b) = (luminance(a), luminance(b));
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
@@ -642,3 +724,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "contrast_tests.rs"]
+mod contrast_tests;

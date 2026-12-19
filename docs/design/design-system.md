@@ -30,9 +30,17 @@ A finish is a complete token set. Terminal colours stay independent of the finis
 | `surface.field` | text fields | black 5 % | white 7 % |
 | `surface.menu` | popovers, menus | white 90 % | `#26272c` at 92 % |
 | `line` | hairlines | black 7 % | white 7 % |
-| `text.primary` / `secondary` / `tertiary` | | `#1c1c1f` / `#6e6e76` / `#a6a6ae` | `#ececf0` / `#9a9ba3` / `#5f6068` |
-| `accent` | focus, primary button, selection check | `#2f6bff` | `#4b82ff` |
-| status colours | working, needs you, running or done, failed, idle | the existing `ui.status_*` defaults | same |
+| `text.primary` / `secondary` / `tertiary` | | `#1c1c1f` / `#6a6a72` / `#a6a6ae` | `#ececf0` / `#a8a9b1` / `#5f6068` |
+| `text.secondary` on a tray fill | the groove or capsule tray under a label (sidebar subtitles, unselected segments, the overflow tile, the jump field) | `#5e5e66` | same as `text.secondary` |
+| `accent` | focus ring, selection check, switch track | `#2f6bff` | `#4b82ff` |
+| `accent.fill` | primary button, menu lens, selected row, behind white text | `accent` darkened (same hue and saturation) only as far as white at 100 % and white at 94 % keep 4.5:1; the keycap plate on it is a black 16 % veil; Porcelain default about `#0a50fb` | about `#0651fb` |
+| `accent.text` | links and plain buttons on menus and dialogs | `accent`, moved until 4.5:1 | `accent` lifted to about `#7396ff` |
+| `danger.fill` | destructive button and lens, behind white text | `#c8392f` | `#c8392f` |
+| `danger.text` | destructive words and marks | `#d9453b` moved until 4.5:1 | `#ff857a` |
+| `status.*` (dot, ring, edge, chip tint) | working, needs you, running or done, failed, idle | `#3662e3`, `#e08a1e`, `#2fa14a`, `#d9453b`, `#97a2b6` | `#82a6ff`, `#ffb246`, `#5fd07a`, `#ff857a`, `#a8b1c4` |
+| `status.ink.*` (chip words) | the word on the chip tint | `#2a4fc4`, `#85500a`, `#1d6b2f`, `#a82019`, `#566073` | the dot colour |
+
+Each status has one colour per finish and every surface (sidebar, rail, pane header, quit table, palette, Activity, inbox, toasts) reads it from the same place; the dot keeps the brighter colour and only the chip's word takes the ink. A colour the person sets in `ui.status_*` replaces both finishes' dots, and the word is moved toward black or white until it reads at 4.5:1 on its tint. The needs-you wash under a row is 5 % of the status colour.
 
 **Elevation** has three tiers. Each tier combines a hairline ring, a soft offset shadow and, on dark finishes, a 1 pt inner top highlight.
 
@@ -42,7 +50,11 @@ A finish is a complete token set. Terminal colours stay independent of the finis
 | 2 raised | lens, capsules, buttons | ring black 7 %; 0 1 2 black 7 %; 0 3 10 black 5 % | ring white 8 %; inner top white 7 %; 0 2 8 black 45 % |
 | 3 floating | menus, popovers, toasts, sheets | ring black 10 %; 0 12 40 black 16 %; 0 2 6 black 6 % | ring white 10 %; 0 16 48 black 60 % |
 
-The contrast rule: primary and secondary text meet WCAG AA (4.5:1) on `surface.window` and `surface.card`. Tertiary text is only used for hints that are repeated elsewhere. Increase Contrast replaces translucent tokens with opaque ones and doubles the hairline alpha.
+The contrast rule: primary and secondary text meet WCAG AA (4.5:1) on `surface.window` and `surface.card`. White text on any accent or destructive fill (button, lens, selected row, keycap on a filled row) reads at 4.5:1 at the lightest point of the fill's gradient. `src/contrast_tests.rs` asserts every text-on-fill pair in both finishes and in Sand and Aurora.
+
+**Tertiary rule (owner decision, "readable grey").** Text that carries information uses `text.secondary`: the pane-header path, palette row subtitles and descriptions, section captions, the sidebar's Agents and Processes captions and counts, "N more", nested pane process names, the "Jump to anything" label, quit-table column headers, and the Keymap and footer counts. `text.tertiary` is only for repeated hints: a chord beside an already labelled item, placeholders, footer key legends, and decorative glyphs.
+
+Increase Contrast: the client reads the macOS preference and uses it to turn animation off, but no high-contrast token set exists yet, so the opaque tokens and doubled hairlines promised here are not built. When they are, tertiary must map to secondary under it.
 
 ## 3. Type, spacing, radii
 

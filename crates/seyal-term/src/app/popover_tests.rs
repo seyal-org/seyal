@@ -584,7 +584,7 @@ fn palette_rows_are_forty_points_tall_and_lead_with_a_tile() {
 }
 
 #[test]
-fn a_hint_on_the_lens_row_is_plain_text_at_85_percent_white_with_no_cap() {
+fn a_hint_on_the_lens_row_is_plain_text_at_94_percent_white_with_no_cap() {
     let app = palette_with(vec![
         chorded("a", &["\u{21e7}", "\u{2318}", "D"]),
         chorded("b", &["\u{2318}", "F"]),
@@ -596,7 +596,7 @@ fn a_hint_on_the_lens_row_is_plain_text_at_85_percent_white_with_no_cap() {
         .find(|t| t.text == "\u{21e7}\u{2318}D")
         .expect("the hint");
     assert_eq!(on_lens.color, crate::app::tokens::ON_LENS_MUTED);
-    assert_eq!(on_lens.color[3], 217);
+    assert_eq!(on_lens.color[3], 240);
     // No cap is drawn behind a hint: the only cap fills are the plain header and footer ones.
     assert!(
         scene

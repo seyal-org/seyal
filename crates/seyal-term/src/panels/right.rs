@@ -1002,28 +1002,14 @@ fn draw_files(
 // ---------------------------------------------------------------- activity
 
 fn chip_colors(tone: ChipTone, colors: ChromeColors) -> (UiColor, UiColor) {
-    let base = colors.status_color(match tone {
+    let status = match tone {
         ChipTone::Need => Status::AwaitingInput,
         ChipTone::Run => Status::Running,
         ChipTone::Work => Status::Working,
         ChipTone::Bad => Status::Failed,
-    });
-    let ink = if colors.dark {
-        [
-            base[0].saturating_add(40),
-            base[1].saturating_add(40),
-            base[2].saturating_add(40),
-            255,
-        ]
-    } else {
-        [
-            (f32::from(base[0]) * 0.8) as u8,
-            (f32::from(base[1]) * 0.8) as u8,
-            (f32::from(base[2]) * 0.8) as u8,
-            255,
-        ]
     };
-    ([base[0], base[1], base[2], 40], ink)
+    let base = colors.status_color(status);
+    ([base[0], base[1], base[2], 40], colors.status_ink(status))
 }
 
 /// Draws the chip right-aligned at `right` on the row's first line; returns its width.

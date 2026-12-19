@@ -26,6 +26,8 @@ pub(super) enum Tone {
     Primary,
     Muted,
     Accent,
+    /// Accent-coloured words: the accent moved until it reads on the surface.
+    AccentText,
     OnAccent,
     Danger,
     Inset,
@@ -858,7 +860,11 @@ fn exact(b: &mut Builder, view: &View, f: &card::Facts) {
         &format!("{mark}Exact details (what Seyal will run)"),
         approval::SIZE,
         true,
-        if always { Tone::Primary } else { Tone::Accent },
+        if always {
+            Tone::Primary
+        } else {
+            Tone::AccentText
+        },
     );
     if !always {
         b.controls.push(Control {

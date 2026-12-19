@@ -450,11 +450,7 @@ fn chip(
     } else {
         shape(scene, [dx - 3.0, dy - 3.0, 6.0, 6.0], 3.0, base, NONE);
     }
-    let text = if colors.dark {
-        base
-    } else {
-        [base[0] / 5 * 4, base[1] / 5 * 4, base[2] / 5 * 4, 255]
-    };
+    let text = colors.status_ink(status);
     label(
         scene,
         [rect[0] + 17.0, rect[1], width - 20.0, 18.0],
@@ -544,7 +540,7 @@ pub(in crate::app) fn draw_agents(
             [hx + 14.0 + title_w + 10.0, hy + 8.0, 30.0, 18.0],
             &count.to_string(),
             11.5,
-            t3,
+            t2,
             false,
         );
     }
@@ -564,7 +560,7 @@ pub(in crate::app) fn draw_agents(
             [rect[0] + 6.0, rect[1] + 6.0, rect[2] - 12.0, 14.0],
             text,
             11.0,
-            t3,
+            t2,
             true,
         );
     }
@@ -574,7 +570,7 @@ pub(in crate::app) fn draw_agents(
             rect,
             "No agents or processes running",
             12.0,
-            t3,
+            t2,
             false,
         );
     }
@@ -587,7 +583,7 @@ pub(in crate::app) fn draw_agents(
             [rect[0] + 6.0, rect[1] + 2.0, rect[2] - 12.0, rect[3] - 2.0],
             &format!("{hidden} more"),
             11.0,
-            t3,
+            t2,
             false,
         );
     }
@@ -613,7 +609,7 @@ pub(in crate::app) fn rail_more_tile(
         rect: tile,
         text: format!("+{hidden}"),
         size: 11.0,
-        color: tokens::text_secondary(colors.dark),
+        color: tokens::text_on_tray(colors.dark),
         weight: true,
         align_center: true,
         ..Default::default()

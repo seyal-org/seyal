@@ -29,7 +29,7 @@ fn row(scene: &mut UiScene, rect: UiRect, r: &Row, inner: [f32; 3], colors: &Col
     if needs {
         // A warm tint under a row that needs the person.
         let mut tint = chrome.status_color(Status::AwaitingInput);
-        tint[3] = if chrome.dark { 30 } else { 24 };
+        tint[3] = crate::app::tokens::NEEDS_ROW_ALPHA;
         shape(scene, rect, tint, CLEAR, 0.0, 0.0);
     }
     let mid = rect[1] + 20.0;
@@ -107,7 +107,7 @@ fn row(scene: &mut UiScene, rect: UiRect, r: &Row, inner: [f32; 3], colors: &Col
             scene,
             [label_x, rect[1] + 36.0, rect[2] - 56.0, 18.0],
             note,
-            chrome.status_color(Status::AwaitingInput),
+            chrome.status_ink(Status::AwaitingInput),
             12.5,
             false,
         );
@@ -187,7 +187,7 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
             scene,
             [x, l.head[1], 200.0, l.head[3]],
             label,
-            crate::app::tokens::text_tertiary(colors.chrome.dark),
+            crate::app::tokens::text_secondary(colors.chrome.dark),
             11.5,
             false,
         );

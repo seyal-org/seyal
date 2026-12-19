@@ -272,7 +272,7 @@ fn draw_jump(scene: &mut UiScene, [x, y, w, h]: Rect, hot: bool, colors: ChromeC
         ],
         "Jump to anything",
         12.5,
-        t3,
+        super::tokens::text_on_tray(colors.dark),
         false,
     );
     label(
@@ -775,7 +775,7 @@ impl Toolbar {
                     rect: [text_end - path_w, y, path_w, h],
                     text: path,
                     size: 12.0,
-                    color: super::tokens::text_tertiary(colors.dark),
+                    color: super::tokens::text_secondary(colors.dark),
                     ellipsize_start: true,
                     ..UiText::default()
                 });
@@ -1085,11 +1085,7 @@ pub(super) fn status_pill(
     } else {
         shape(scene, [dx - 3.0, dy - 3.0, 6.0, 6.0], 3.0, base, NONE);
     }
-    let text = if colors.dark {
-        base
-    } else {
-        [base[0] / 5 * 4, base[1] / 5 * 4, base[2] / 5 * 4, 255]
-    };
+    let text = colors.status_ink(status);
     label(
         scene,
         [rect[0] + 17.0, rect[1], width - 20.0, 18.0],
@@ -1278,7 +1274,7 @@ pub(super) fn header(
             scene.text(UiText {
                 rect: [cursor, y, alloc.path, first_line],
                 text: cwd.to_owned(),
-                color: [colors.muted[0], colors.muted[1], colors.muted[2], 170],
+                color: super::tokens::text_secondary(colors.dark),
                 size: HEADER_PATH_SIZE,
                 ellipsize_start: true,
                 ..UiText::default()
@@ -1378,7 +1374,7 @@ pub(super) struct HeaderAlloc {
 /// Shares `avail` points (from the title's left edge to where the controls start, or the right
 /// padding when none are shown) by priority: the title is never cut while it fits, then the
 /// status chip (its word, else a dot), then the host chip, and the path takes what is left and
-/// is the first to be cut or dropped. Only a title that cannot fit beside even a dot is cut.
+/// is the first to be cut or dropped (and always before the status word gives way to a dot). Only a title that cannot fit beside even a dot is cut.
 pub(super) fn allocate_header(avail: f32, want: HeaderWant) -> HeaderAlloc {
     let avail = avail.max(0.0);
     let space = |chip: f32| chip + HEADER_GAP;
@@ -1403,7 +1399,9 @@ pub(super) fn allocate_header(avail: f32, want: HeaderWant) -> HeaderAlloc {
         }
     }
     let room = rest - HEADER_GAP;
-    let path = if want.path > 0.0 && room >= PATH_MIN {
+    // The path is metadata and elides first: while the status word is down to a dot (or gone)
+    // the path is already gone.
+    let path = if want.path > 0.0 && room >= PATH_MIN && chip != ChipForm::Dot {
         want.path.min(room)
     } else {
         0.0
@@ -1810,6 +1808,10 @@ mod tests {
         // A little narrower: the word gives way to a dot, the title stays whole.
         let got = allocate_header(90.0, want(60.0, 100.0, Some(70.0)));
         assert_eq!((got.title, got.chip, got.path), (60.0, ChipForm::Dot, 0.0));
+        // The path never outlives the chip's word: with room for the title, a dot and a sliver of
+        // path, the path is still dropped.
+        let got = allocate_header(130.0, want(60.0, 120.0, Some(70.0)));
+        assert_eq!((got.chip, got.path), (ChipForm::Dot, 0.0), "{got:?}");
         // Narrower than the title: only then is it cut, and never to nothing beside the dot.
         let got = allocate_header(50.0, want(80.0, 100.0, Some(70.0)));
         assert!(got.title > 0.0 && got.title < 80.0, "{got:?}");

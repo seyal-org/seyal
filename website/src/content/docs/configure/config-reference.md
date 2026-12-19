@@ -27,7 +27,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `ui.status_waiting` | `"#e08a1e"` | Colour for an agent waiting for input or approval. |
 | `ui.status_running` | `"#2fa14a"` | Colour for a running command or a successful finish. |
 | `ui.status_failed` | `"#d9453b"` | Colour for a verified failure. |
-| `ui.status_idle` | `"#97a2b6"` | Colour for a verified idle agent. |
+| `ui.status_idle` | `"#97a2b6"` | Colour for a verified idle agent. These are the light-finish defaults; the dark finishes use brighter ones until you set a colour, and a colour you set applies to both. |
 | `ui.text_size` | `12` | Size of sidebar, tabs and dialogs. Does not change terminal text. |
 | `term.font_family` | `"monospace"` | The font used inside every pane. Needs a monospaced font. |
 | `term.font_size` | `14` | Size of terminal text. |

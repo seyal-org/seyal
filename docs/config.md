@@ -219,7 +219,7 @@ table or from the website's settings reference, or when a default differs.
 | `ui.status_waiting` | `"#e08a1e"` | config file | Colour for verified input or approval requests |
 | `ui.status_running` | `"#2fa14a"` | config file | Colour for a running command or successful completion |
 | `ui.status_failed` | `"#d9453b"` | config file | Colour for a verified failure |
-| `ui.status_idle` | `"#97a2b6"` | config file | Colour for verified idle state |
+| `ui.status_idle` | `"#97a2b6"` | config file | Colour for verified idle state. The five status colours are defaults for the light finishes; until you set one, the dark finishes use a brighter default that reads on dark surfaces. A colour you set applies to both, and chip words are darkened or lightened as needed to stay readable |
 | `ui.text_size` | `12` | config file | Text size of interface text (sidebar, tabs, popovers) in points |
 | `term.font_family` | `"monospace"` | config file | Font family for the terminal |
 | `term.font_size` | `14` | config file | Font size in points |

@@ -21,7 +21,7 @@ fn a_cap_on_the_lens_is_a_faint_veil_with_white_text() {
         let spec = RowSpec::new("Open");
         menu_row(&mut scene, row, &spec, RowState::Selected, colors);
         let lens = scene.shapes()[0].clone();
-        assert_eq!(lens.fill[..3], colors.accent[..3]);
+        assert_eq!(lens.fill[..3], tokens::on_fill(colors.accent).0[..3]);
         let width = keycap(
             &mut scene,
             200.0,
@@ -44,7 +44,7 @@ fn a_plain_cap_uses_the_tray_fill_and_secondary_text() {
     let mut scene = UiScene::default();
     keycap(&mut scene, 0.0, 10.0, "esc", CapSurface::Plain, colors);
     assert_eq!(scene.shapes()[0].fill, tokens::tray(false));
-    assert_eq!(scene.texts()[0].color, tokens::text_secondary(false));
+    assert_eq!(scene.texts()[0].color, tokens::text_on_tray(false));
 }
 
 #[test]
@@ -86,7 +86,10 @@ fn a_row_on_the_lens_draws_its_content_in_lens_ink_and_a_destructive_lens_is_dan
         RowState::Selected,
         colors,
     );
-    assert_eq!(scene.shapes()[0].fill[..3], colors.danger[..3]);
+    assert_eq!(
+        scene.shapes()[0].fill[..3],
+        tokens::on_fill(colors.danger_fill).0[..3]
+    );
     assert_eq!(ink.title, tokens::ON_LENS);
     let texts = scene.texts();
     assert_eq!(texts[0].color, tokens::ON_LENS_MUTED, "hint");
@@ -177,7 +180,7 @@ fn a_primary_button_is_a_gradient_with_a_highlight_and_a_destructive_one_uses_da
     let primary = scene.shapes()[0];
     assert_eq!(
         primary.fill_end.map(|c| c[..3].to_vec()),
-        Some(colors.accent[..3].to_vec())
+        Some(tokens::on_fill(colors.accent).1[..3].to_vec())
     );
     assert!(primary.highlight[3] > 0 && primary.shadows[0].color[3] > 0);
     assert_ne!(primary.fill, primary.fill_end.unwrap());
@@ -196,7 +199,7 @@ fn a_primary_button_is_a_gradient_with_a_highlight_and_a_destructive_one_uses_da
     let danger = scene.shapes()[0];
     assert_eq!(
         danger.fill_end.map(|c| c[..3].to_vec()),
-        Some(colors.danger[..3].to_vec())
+        Some(tokens::on_fill(colors.danger_fill).1[..3].to_vec())
     );
     assert_eq!(danger.shadows[0].color[3], 0, "no glow");
     let mut scene = UiScene::default();
@@ -222,7 +225,10 @@ fn a_primary_button_is_a_gradient_with_a_highlight_and_a_destructive_one_uses_da
         colors,
     );
     assert!(scene.shapes().is_empty());
-    assert_eq!(scene.texts()[0].color, colors.accent);
+    assert_eq!(
+        scene.texts()[0].color,
+        tokens::accent_ink(colors.accent, colors.dark)
+    );
 }
 
 #[test]
@@ -285,7 +291,7 @@ fn a_pressed_button_shrinks_to_96_percent_and_a_hot_one_gets_a_wash() {
         None,
         colors,
     );
-    assert_eq!(hot.shapes()[1].fill, [255, 255, 255, 15]);
+    assert_eq!(hot.shapes()[1].fill, [0, 0, 0, 18]);
 }
 
 #[test]
@@ -314,7 +320,7 @@ fn segmented_returns_equal_rects_inside_the_tray_with_the_selected_one_raised() 
     assert_eq!(shapes[1].radii, [7.0; 4]);
     let texts = scene.texts();
     assert!(texts[1].medium && texts[1].color == colors.text);
-    assert_eq!(texts[0].color, tokens::text_secondary(false));
+    assert_eq!(texts[0].color, tokens::text_on_tray(false));
 }
 
 #[test]
@@ -571,12 +577,13 @@ fn kit_surfaces_read_their_colours_from_the_chrome_colours() {
     );
     for s in scene.shapes() {
         if s.fill_end.is_some() || s.border_width == Some(2.0) {
-            let c = if s.border_width == Some(2.0) {
-                s.border
+            // The ring keeps the accent; a fill behind white text is darkened to read.
+            let (c, want) = if s.border_width == Some(2.0) {
+                (s.border, colors.accent)
             } else {
-                s.fill_end.unwrap()
+                (s.fill_end.unwrap(), tokens::on_fill(colors.accent).1)
             };
-            assert_eq!(c[..3], [200, 30, 120]);
+            assert_eq!(c[..3], want[..3]);
         }
     }
 }
