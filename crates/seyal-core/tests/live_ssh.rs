@@ -100,6 +100,8 @@ fn setup() -> Option<Live> {
             "-d",
             "--name",
             &cname,
+            "--label",
+            &format!("seyal.test.root={}", std::env::var("SEYAL_TEST_ROOT").ok()?),
             "-p",
             "127.0.0.1::22",
             IMAGE,
