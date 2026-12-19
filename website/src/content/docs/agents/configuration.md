@@ -71,7 +71,7 @@ When you edit the file yourself, follow this order:
 5. Write the text to a new file in the same folder whose name ends in `.toml` (for example `config-new.toml`), then rename it over the real one (`mv`), which replaces it in one step. Seyal applies it within a couple of seconds, or at once with `seyal --ctl config reload`. A consent setting (see below) is not applied this way.
 6. Confirm: `seyal --ctl config.origin '{"key":"term.cursor_style"}'` answered `"from":"config"` with the file and line, and `seyal --ctl config print --changed` lists what differs from the defaults.
 
-Keep the file valid TOML starting with `version = 1` and under 64 KiB. A syntax error applies nothing. `config.issues` also lists consent changes held for approval (and the `held` field of `config.validate` and `config.check`), and `config check` on the command line prints them; `config check` on the command line and `config.issues` list key entries that are not allowed in the file. An entry with a bad value is skipped and reported by `config.issues`; that setting keeps the value it has now. If you change a file a person edits, do not remove their comments or settings you did not mean to change.
+Keep the file valid TOML starting with `version = 1` and under 64 KiB. A syntax error applies nothing. `config.issues` also lists consent changes held for approval (and the `held` field of `config.validate` and `config.check`), and `config check` on the command line prints them (**Not in release 2026.12.16**); `config check` on the command line and `config.issues` list key entries that are not allowed in the file. An entry with a bad value is skipped and reported by `config.issues`; that setting keeps the value it has now. If you change a file a person edits, do not remove their comments or settings you did not mean to change.
 
 ## What an agent must not decide alone
 
@@ -93,4 +93,4 @@ Seyal's own stores in the state folder (settings, layout, tokens, key bindings, 
 
 ## If something fails
 
-Exit status 2 is invalid parameters, 4 permission denied, 5 not found. `config check` exits 1 when the file has problems; a change held for approval alone exits 0. After any failed write, read the state back (`config print`) before trying again.
+Exit status 2 is invalid parameters, 4 permission denied, 5 not found. `config check` exits 1 when the file has problems; a change held for approval alone exits 0 (**Not in release 2026.12.16**). After any failed write, read the state back (`config print`) before trying again.

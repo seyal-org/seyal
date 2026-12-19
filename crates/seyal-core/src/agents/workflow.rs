@@ -45,6 +45,8 @@ pub(crate) struct Outgoing<'a> {
 const MAILBOX_CAP: usize = 64;
 const MAIL_BODY: usize = 8192;
 const QUEUE_CAP: usize = 16;
+/// A reply one pump has claimed; `agent.queue_list` still calls it queued.
+const DELIVERING: &str = "delivering";
 const MAX_ATTEMPTS: usize = 8;
 const MAX_FANS: usize = 32;
 const WAKE_GAP: Duration = Duration::from_secs(5);
@@ -337,7 +339,7 @@ impl Runtime {
         let name = req_str(p, "agent")?;
         let sid = self.x_session(name)?;
         self.x_per(name, &sid, |per| {
-            Ok(json!({"agent": name, "items": per.queue.iter().map(|q| json!({"id": q.id, "status": q.status,
+            Ok(json!({"agent": name, "items": per.queue.iter().map(|q| json!({"id": q.id, "status": if q.status == DELIVERING { "queued" } else { q.status },
                 "queued_ms": q.queued_ms, "delivered_ms": q.delivered_ms,
                 "delivery": if q.delivered_ms.is_some() { "written_to_terminal" } else { "pending" }})).collect::<Vec<_>>(),
                 "note": "delivered means written to the terminal; it says nothing about the agent acting on it"}))
@@ -376,8 +378,8 @@ impl Runtime {
                 continue;
             }
             remaining = true;
-            // A reply is only as alive as the grant it was queued under (checked outside the
-            // agent lock, before anything is typed).
+            // Replies whose grant has ended are dropped as soon as that is seen, ready or not.
+            // `deliver_next` decides again for the one it types.
             let grants: Vec<String> = self.x_per(&n, &sid, |p| {
                 p.queue
                     .iter()
@@ -401,26 +403,52 @@ impl Runtime {
             let ready = crate::agents::ready(&v);
             let Ok(s) = self.get(&sid) else { continue };
             let human_busy = s.human_idle().is_some_and(|d| d < HUMAN_GRACE);
-            let text = self.x_per(&n, &sid, |p| {
-                if !ready || human_busy || p.holder.is_some() {
-                    return None;
-                }
-                let q = p.queue.iter_mut().find(|q| q.status == "queued")?;
-                q.status = "delivered";
-                q.delivered_ms = Some(now_ms());
-                Some((q.id, q.text.clone()))
-            });
-            if let Some((id, t)) = text {
-                s.write_raw(format!("{t}\r").into_bytes());
-                // A reply typed to the agent answers an earlier failure like any prompt.
-                self.clear_failed(&n);
-                self.emit(
-                    "agent.reply_delivered",
-                    json!({"agent": n, "id": id, "delivery": "written_to_terminal"}),
-                );
+            if ready && !human_busy {
+                self.deliver_next(&n, &sid);
             }
         }
         remaining
+    }
+
+    /// Types the oldest waiting reply of agent `n`, if the grant of that very reply still stands
+    /// when it is handed to the terminal. A revocation that returned before then stops it. The
+    /// reply is claimed first, so two pumps never type it twice.
+    pub(crate) fn deliver_next(self: &Arc<Self>, n: &str, sid: &str) {
+        let Ok(s) = self.get(sid) else { return };
+        let next = self.x_per(n, sid, |p| {
+            if p.holder.is_some() {
+                return None;
+            }
+            let q = p.queue.iter_mut().find(|q| q.status == "queued")?;
+            q.status = DELIVERING;
+            Some((q.id, q.text.clone(), q.grant.clone()))
+        });
+        let Some((id, text, grant)) = next else {
+            return;
+        };
+        let sent = self.while_granted(grant.as_deref(), || s.try_write_raw(format!("{text}\r")));
+        let status = match sent {
+            Some(true) => "delivered",
+            Some(false) => "queued", // The terminal's queue is full: the next pass tries again.
+            None => "dropped",
+        };
+        self.x_inner(|i| {
+            let queue = i.per.values_mut().filter(|p| p.session == sid);
+            for q in queue.flat_map(|p| p.queue.iter_mut()) {
+                if q.id == id && q.status == DELIVERING {
+                    q.status = status;
+                    q.delivered_ms = (status == "delivered").then(now_ms);
+                }
+            }
+        });
+        if status == "delivered" {
+            // A reply typed to the agent answers an earlier failure like any prompt.
+            self.clear_failed(n);
+            self.emit(
+                "agent.reply_delivered",
+                json!({"agent": n, "id": id, "delivery": "written_to_terminal"}),
+            );
+        }
     }
 
     // ---------------------------------------------------------------- fan-out

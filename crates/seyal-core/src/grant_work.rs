@@ -45,6 +45,24 @@ impl Runtime {
         }
     }
 
+    /// Runs `f` only while `grant` stands, and keeps it standing until `f` returns: a revocation
+    /// (or turning the opt-in off) waits for `f`, or comes first and `f` does not run (`None`).
+    /// `f` holds the token or settings lock, so it must not block or take a runtime lock.
+    pub(crate) fn while_granted<T>(&self, grant: Option<&str>, f: impl FnOnce() -> T) -> Option<T> {
+        match grant {
+            None => Some(f()),
+            Some(crate::profiles::OPT_IN_TOKEN) => {
+                let settings = self.settings.locked();
+                let on = settings.get("mcp.grant").and_then(|v| v.as_bool());
+                (on == Some(true)).then(f)
+            }
+            Some(id) => {
+                let tokens = self.tokens();
+                Self::token_stands(&tokens, id).then(f)
+            }
+        }
+    }
+
     /// Whether one remembered job or agent is still running (an agent only counts if it still
     /// lives in the session recorded: a person's agent of the same name is not the grant's).
     fn work_alive(self: &Arc<Self>, e: &Entry) -> bool {
@@ -444,5 +462,101 @@ mod tests {
         assert_eq!(jobs_agents, MAX_LIVE / 2 + 1);
         assert!(sessions > MAX_LIVE / 2);
         rt.stop_work_of(&[id]);
+    }
+
+    fn revoke(rt: &Arc<Runtime>, id: &str) {
+        rt.call("token.revoke", json!({"token_id": id})).unwrap();
+    }
+
+    #[test]
+    fn a_revocation_waits_for_a_delivery_under_way_and_stops_every_later_one() {
+        use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+        let rt = Runtime::new();
+        let (_, id) = token_caller(&rt);
+        let revoked = Arc::new(AtomicBool::new(false));
+        let (started_tx, started) = std::sync::mpsc::channel();
+        let revoker = rt
+            .while_granted(Some(&id), || {
+                let (rt, id, done) = (rt.clone(), id.clone(), revoked.clone());
+                let t = std::thread::spawn(move || {
+                    started_tx.send(()).unwrap();
+                    revoke(&rt, &id);
+                    done.store(true, SeqCst);
+                });
+                started.recv().unwrap();
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                assert!(!revoked.load(SeqCst), "revoked in the middle of a delivery");
+                t
+            })
+            .expect("the grant stood when the delivery began");
+        revoker.join().unwrap();
+        assert_eq!(rt.while_granted(Some(&id), || ()), None);
+        assert_eq!(
+            rt.while_granted(None, || ()),
+            Some(()),
+            "no grant, no limit"
+        );
+        let opt_in = Some(crate::profiles::OPT_IN_TOKEN);
+        for on in [true, false] {
+            rt.call("settings.set", json!({"key": "mcp.grant", "value": on}))
+                .unwrap();
+            assert_eq!(rt.while_granted(opt_in, || ()).is_some(), on);
+        }
+    }
+
+    /// The pump looks at the grants, then picks a reply; one can be queued, or its grant can end,
+    /// in between. The step that types decides for the reply it has in hand.
+    #[test]
+    fn delivery_checks_the_grant_of_the_very_reply_it_types() {
+        let rt = Runtime::new();
+        let sid = rt
+            .call("session.create", json!({"argv": ["/bin/cat"]}))
+            .unwrap()["session"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        fake_agent(&rt, "a", &sid);
+        let (_, gone) = token_caller(&rt);
+        let (_, live) = token_caller(&rt);
+        rt.x_per("a", &sid, |p| {
+            for (id, grant, text) in [(1, &gone, "from-ended"), (2, &live, "from-live")] {
+                p.queue.push_back(crate::agents::Queued {
+                    id,
+                    grant: Some(grant.clone()),
+                    text: text.into(),
+                    queued_ms: 0,
+                    delivered_ms: None,
+                    status: "queued",
+                });
+            }
+        });
+        revoke(&rt, &gone);
+        rt.deliver_next("a", &sid);
+        rt.deliver_next("a", &sid);
+        let rows = rt.x_per("a", &sid, |p| {
+            p.queue
+                .iter()
+                .map(|q| (q.status, q.delivered_ms.is_some()))
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(rows, [("dropped", false), ("delivered", true)]);
+        // A handover or first prompt takes the other way to the terminal.
+        let prompt = |text: &str, grant: &str| {
+            rt.ext_prompt(json!({"agent": "a", "text": text}), Some(&sid), Some(grant))
+        };
+        assert_eq!(prompt("prompt-ended", &gone).unwrap_err().code, "denied");
+        prompt("prompt-live", &live).unwrap();
+        let text = || {
+            rt.call("session.read", json!({"session": sid}))
+                .unwrap()
+                .to_string()
+        };
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while !text().contains("prompt-live") {
+            assert!(std::time::Instant::now() < end, "{}", text());
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(text().contains("from-live"), "{}", text());
+        assert!(!text().contains("ended"), "{}", text());
     }
 }

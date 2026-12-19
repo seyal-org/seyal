@@ -334,7 +334,14 @@ impl Runtime {
         Ok(v)
     }
 
-    pub(crate) fn prompt_session(self: &Arc<Self>, p: Value, expected: Option<&str>) -> CallResult {
+    /// With a `grant` (a prompt that waited), the text is handed to the terminal only while that
+    /// grant stands, and never waits for a full queue (`busy`).
+    pub(crate) fn prompt_session(
+        self: &Arc<Self>,
+        p: Value,
+        expected: Option<&str>,
+        grant: Option<&str>,
+    ) -> CallResult {
         let a: Prompt = params(p)?;
         let (_, _, _, sid, _, _) = self.agent_state(&a.agent, expected)?;
         let s = self.get(&sid)?;
@@ -361,6 +368,19 @@ impl Runtime {
                 "invalid_params",
                 "prompt contains control characters; use agent.keys for keys",
             ));
+        }
+        if grant.is_some() {
+            return match self.while_granted(grant, || s.try_paste_and_submit(a.text)) {
+                Some(true) => {
+                    self.clear_failed(&a.agent);
+                    Ok(json!({"sent": true}))
+                }
+                Some(false) => Err(err("busy", "the terminal is not taking input yet")),
+                None => Err(err(
+                    "denied",
+                    "the grant this prompt was sent under has ended",
+                )),
+            };
         }
         // A new prompt answers an earlier failure: the failed claim no longer stands.
         self.clear_failed(&a.agent);
@@ -594,7 +614,7 @@ impl Runtime {
                 self.note_reported(&a.agent, &sid, a.state);
                 Ok(json!({"applied": true}))
             }
-            "agent.prompt" => self.prompt_session(p, None),
+            "agent.prompt" => self.prompt_session(p, None, None),
             "agent.wait" => {
                 let a: Wait = params(p)?;
                 let until = a.until.unwrap_or_else(|| {

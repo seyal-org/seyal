@@ -264,3 +264,105 @@ fn a_relative_action_is_never_repeatable() {
         .collect();
     assert!(bad.is_empty(), "{bad:?}");
 }
+
+/// A lifetime counted from now starts again on a retry, so the second call moves the deadline.
+#[test]
+fn an_action_that_sets_a_relative_deadline_is_never_repeatable() {
+    /// Takes the field for the family's shared shape and ignores it: a dismissal has no end.
+    const IGNORES_IT: &[&str] = &["inbox.dismiss"];
+    let bad: Vec<&str> = ACTIONS
+        .iter()
+        .filter(|a| policy::of(a).unwrap().effect != policy::Effect::Observe)
+        .filter(|a| policy::of(a).unwrap().idempotency == Idempotency::Repeatable)
+        .filter(|a| {
+            [
+                "ttl_ms",
+                "ttl_secs",
+                "for_ms",
+                "for_secs",
+                "snooze_ms",
+                "expires_in",
+            ]
+            .iter()
+            .any(|p| a.params.contains(p))
+        })
+        .map(|a| a.name)
+        .filter(|n| !IGNORES_IT.contains(n))
+        .collect();
+    assert!(bad.is_empty(), "{bad:?}");
+}
+
+#[test]
+fn a_repeated_snooze_moves_its_deadline() {
+    let rt = Runtime::new();
+    ok(
+        &rt,
+        "agent.start",
+        json!({"name": "z", "kind": "fake", "argv": ["sleep", "60"]}),
+    );
+    let snooze = || {
+        ok(&rt, "agent.snooze", json!({"agent": "z", "for_ms": 60_000}))["snoozed_until_ms"]
+            .as_u64()
+            .unwrap()
+    };
+    let first = snooze();
+    std::thread::sleep(Duration::from_millis(20));
+    assert!(snooze() > first);
+    for a in [
+        "agent.snooze",
+        "inbox.snooze",
+        "agent.meta",
+        "request.responder",
+    ] {
+        assert_eq!(
+            policy::of_name(a).unwrap().idempotency,
+            Idempotency::Once,
+            "{a}"
+        );
+    }
+}
+
+/// The fingerprint binds an answer to a prompt, not to one use: a program slow to redraw still
+/// shows the same prompt, and a resent answer is typed into it again.
+#[test]
+fn a_resent_answer_types_again_while_the_prompt_is_still_showing() {
+    let rt = Runtime::new();
+    let script = r#"printf 'Do you want to proceed? (y/n) '; stty -icanon -echo; n=0; while k=$(dd bs=1 count=1 2>/dev/null); do n=$((n+1)); printf '%s' "$n" > "$KEYS"; done"#;
+    let keys = common::unique_dir("answer").join("keys");
+    let script = script.replace("$KEYS", keys.to_str().unwrap());
+    ok(
+        &rt,
+        "agent.start",
+        json!({"name": "b", "kind": "fake", "argv": ["sh", "-c", script]}),
+    );
+    let until = |what: &str, f: &dyn Fn() -> bool| {
+        let end = std::time::Instant::now() + Duration::from_secs(20);
+        while !f() {
+            assert!(
+                std::time::Instant::now() < end,
+                "timed out waiting for {what}"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let blocked = || ok(&rt, "agent.blocked", json!({"agent": "b"}));
+    until("the prompt", &|| blocked()["blocked"] == true);
+    let fp = blocked()["fingerprint"].clone();
+    let answer = json!({"agent": "b", "fingerprint": fp, "choice": "approve"});
+    let typed = || {
+        std::fs::read_to_string(&keys)
+            .ok()
+            .and_then(|t| t.parse::<u32>().ok())
+            .unwrap_or(0)
+    };
+    ok(&rt, "agent.answer", answer.clone());
+    until("the first answer", &|| typed() > 0);
+    std::thread::sleep(Duration::from_millis(200));
+    let once = typed();
+    ok(&rt, "agent.answer", answer);
+    until("the resent answer", &|| typed() > once);
+    assert_eq!(
+        policy::of_name("agent.answer").unwrap().idempotency,
+        Idempotency::Once
+    );
+}

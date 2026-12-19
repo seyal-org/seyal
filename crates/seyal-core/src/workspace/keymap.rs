@@ -410,8 +410,8 @@ impl Runtime {
     /// Why `caller`'s grant refuses `method`, for a listing: a code, a sentence and the missing
     /// scope. `None` when the grant allows it for some target the caller has. The gate itself
     /// answers, asked about the targets `context` names or else the caller's own, so a listing
-    /// cannot say more than a call would be allowed. A pane's own agent is also let through where
-    /// the answer depends on which child or parameters it names.
+    /// cannot say more than a call would be allowed. Where a pane's own agent must name a child, a
+    /// workspace or a task and `context` does not, the question is which one, not the grant.
     fn grant_refusal(
         &self,
         caller: &crate::access::Caller,
@@ -420,20 +420,26 @@ impl Runtime {
     ) -> Option<(&'static str, String, Option<String>)> {
         let named = |key: &str| context.get(key).filter(|v| !v.is_null());
         let scope = self.action_scope(method)?;
+        let mut params = serde_json::Map::new();
         if caller.allows_action(method) && crate::access::spawn_source(caller).is_some() {
-            let by_target = match method {
-                "pane.new" | "pane.split" | "tab.create" | "session.create" => true,
-                "pane.close" => named("pane").is_none(),
-                "session.close" => named("session").is_none(),
-                _ => false,
+            let by_agent = crate::agents::spawn::decided_by_spawn(method);
+            let key = match method {
+                "tab.create" => Some("workspace"),
+                "pane.close" => Some("pane"),
+                "session.close" => Some("session"),
+                _ => crate::agents::spawn::descendant_param(method),
             };
-            let by_agent = crate::agents::spawn::decided_by_spawn(method)
-                && (!matches!(scope.as_str(), "read" | "input") || caller.has(&scope));
-            if by_target || by_agent {
-                return None;
+            match key.and_then(|k| Some((k, named(k)?))) {
+                Some((k, v)) => {
+                    params.insert(k.to_owned(), v.clone());
+                }
+                None if by_agent
+                    && matches!(scope.as_str(), "read" | "input")
+                    && !caller.has(&scope) => {}
+                None if by_agent || key.is_some() => return None,
+                None => {}
             }
         }
-        let mut params = serde_json::Map::new();
         for (key, kind) in crate::access::target_params(method) {
             let own = match kind {
                 "session" => &caller.sessions,
@@ -453,8 +459,12 @@ impl Runtime {
         Some(
             if !caller.allows_action(method) || self.policy_of(method).is_none() {
                 ("not_granted", e.message, None)
-            } else if !caller.has(&scope) {
-                ("needs_scope", format!("needs scope {scope}"), Some(scope))
+            } else if let Some(scope) = e.message.strip_prefix(&format!("{method} needs scope ")) {
+                (
+                    "needs_scope",
+                    format!("needs scope {scope}"),
+                    Some(scope.to_owned()),
+                )
             } else {
                 ("outside_targets", e.message, None)
             },

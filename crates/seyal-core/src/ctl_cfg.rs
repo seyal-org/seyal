@@ -70,7 +70,7 @@ pub fn render(method: &str, v: &Value) -> (String, i32) {
             let source = v["source"].as_str().unwrap_or("config");
             let mut lines = vec![];
             if v["missing"] == true {
-                lines.push("no config file; every default applies".to_owned());
+                lines.push("no config file".to_owned());
             } else if errs.is_empty() {
                 lines.push(format!("{source}: ok"));
             }

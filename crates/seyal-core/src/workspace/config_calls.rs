@@ -248,7 +248,7 @@ impl Runtime {
             "config.validate" | "config.check" => {
                 let Some((t, src, toml)) = self.config_text(p)? else {
                     return Ok(
-                        json!({"ok": true, "missing": true, "errors": [], "values": {}, "note": "no config file; every default applies",
+                        json!({"ok": true, "missing": true, "errors": [], "values": {}, "note": "no config file",
                             "held": self.consent_preview("", &BTreeMap::new())}),
                     );
                 };

@@ -180,7 +180,7 @@ fn the_command_prints_held_rows_from_the_running_service() {
     ctl(&["config", "reload"]);
     assert_eq!(
         ctl(&["config", "check"]),
-        "no config file; every default applies\nconfig: timeline.snapshots: no longer in the \
+        "no config file\nconfig: timeline.snapshots: no longer in the \
          file, which means off; Seyal keeps on (held for approval)"
     );
 }

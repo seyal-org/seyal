@@ -250,3 +250,49 @@ fn a_pane_token_may_close_its_children_but_not_a_named_stranger() {
     assert_eq!(row(&rt, &c, "pane.new")["available"], true);
     assert_eq!(row(&rt, &c, "agent.start")["available"], true);
 }
+
+/// What a search says about a named target is what the gate says about a call that names it.
+#[test]
+fn a_pane_token_is_not_offered_a_target_the_search_names_outside_its_reach() {
+    let rt = Runtime::new();
+    let tab = |name: &str| {
+        let w = ok(&rt, "workspace.create", json!({"name": name}))["workspace"].clone();
+        let t = ok(
+            &rt,
+            "tab.create",
+            json!({"workspace": w, "argv": ["/bin/sleep", "60"]}),
+        );
+        (w, t["pane"].clone(), t["session"].clone())
+    };
+    let ((w, pane, session), (w2, pane2, _)) = (tab("mine"), tab("other"));
+    let mut c = scoped(&["read", "input", "spawn"]);
+    c.sessions = ids(session.as_str().unwrap());
+    c.panes = ids(pane.as_str().unwrap());
+    let cases = [
+        ("pane.split", "pane", &pane, true),
+        ("pane.split", "pane", &pane2, false),
+        ("tab.create", "workspace", &w, true),
+        ("tab.create", "workspace", &w2, false),
+        ("pane.close", "pane", &pane2, false),
+        ("agent.close", "agent", &json!("stranger"), false),
+    ];
+    for (action, key, target, offered) in cases {
+        let context = json!({key: target});
+        let gate = rt.gate(&c, action, &context);
+        assert_eq!(gate.is_ok(), offered, "{action} {context}: {gate:?}");
+        let r = rows(&rt, &c, &context)
+            .into_iter()
+            .find(|r| r["name"] == action)
+            .unwrap();
+        assert_eq!(!refused_by_grant(&r), offered, "{r}");
+        if !offered {
+            assert_eq!(r["unavailable_code"], "outside_targets", "{r}");
+        }
+    }
+    // With nothing named, splitting is its own pane and which child to close is the call's choice.
+    assert_eq!(row(&rt, &c, "pane.split")["available"], json!(false));
+    assert_eq!(
+        row(&rt, &c, "pane.split")["unavailable_code"],
+        "needs_context"
+    );
+}

@@ -37,6 +37,7 @@ runtime/shutdown.rs execution
 terminal terminal
 engine terminal
 session.rs terminal
+session/try_input.rs terminal
 shell_integ.rs terminal
 termnav.rs terminal
 system_theme.rs terminal

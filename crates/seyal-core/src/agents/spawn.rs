@@ -24,6 +24,14 @@ const ON_DESCENDANT: &[(&str, &str)] = &[
     ("agent.focus", "agent"),
 ];
 
+/// The parameter of `method` that names the agent it acts on, when it acts on one.
+pub(crate) fn descendant_param(method: &str) -> Option<&'static str> {
+    ON_DESCENDANT
+        .iter()
+        .find(|(m, _)| *m == method)
+        .map(|d| d.1)
+}
+
 /// Whether [`Runtime::spawn_gate`] decides `method` for a pane's own agent.
 pub(crate) fn decided_by_spawn(method: &str) -> bool {
     matches!(

@@ -90,7 +90,7 @@ Order of precedence, lowest first: built-in default, the file, then a change mad
 seyal --ctl config check
 ```
 
-It prints the file path and `ok`, or one line per problem as `path:line: setting: message`, and exits 1 when there are problems. With no file it says that every default applies. `seyal --ctl config print --changed` shows only the settings that differ from the defaults and where each came from.
+It prints the file path and `ok`, or one line per problem as `path:line: setting: message`, and exits 1 when there are problems. With no file it says so. `seyal --ctl config print --changed` shows only the settings that differ from the defaults and where each came from.
 
 ## Reset
 

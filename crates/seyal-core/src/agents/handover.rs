@@ -282,7 +282,11 @@ impl Runtime {
                     .and_then(|s| s.human_idle())
                     .is_some_and(|d| d < HUMAN_GRACE);
                 if idle && !human_busy {
-                    match rt.ext_prompt(json!({"agent": agent, "text": text}), Some(&session)) {
+                    match rt.ext_prompt(
+                        json!({"agent": agent, "text": text}),
+                        Some(&session),
+                        grant.as_deref(),
+                    ) {
                         Ok(_) => {
                             mark(&rt, "running", "delivered");
                             rt.emit(
@@ -291,8 +295,10 @@ impl Runtime {
                             );
                             return;
                         }
-                        // A person started typing or the agent changed state between the checks.
-                        Err(e) if matches!(e.code.as_str(), "human_active" | "blocked") => {}
+                        // A person started typing, the agent changed state between the checks, or
+                        // the terminal's queue is full.
+                        Err(e)
+                            if matches!(e.code.as_str(), "human_active" | "blocked" | "busy") => {}
                         Err(e) if matches!(e.code.as_str(), "agent_replaced" | "not_found") => {
                             mark(&rt, "undelivered", "agent_gone");
                             return;
