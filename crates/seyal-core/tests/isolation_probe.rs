@@ -107,7 +107,7 @@ fn isolation_run_confines_child_to_reported_platform_mechanism() {
         let run = rt
             .call(
                 "isolation.run",
-                json!({"argv": ["/bin/readlink", "/proc/self/ns/net"], "network": false}),
+                json!({"argv": ["readlink", "/proc/self/ns/net"], "network": false}),
             )
             .unwrap();
         assert_eq!(run["isolated"], true);
@@ -125,12 +125,7 @@ fn isolation_run_confines_child_to_reported_platform_mechanism() {
         );
         assert_ne!(child_net, host_net.to_string_lossy());
     } else if cfg!(target_os = "macos") {
-        static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-        let root = std::env::temp_dir().join(format!(
-            "seyal-isolation-probe-{}-{}",
-            std::process::id(),
-            N.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
-        ));
+        let root = common::unique_dir("isolation-probe");
         std::fs::create_dir_all(&root).unwrap();
         let ok_dir = root.join("allowed");
         let bad_dir = root.join("forbidden");
@@ -138,16 +133,12 @@ fn isolation_run_confines_child_to_reported_platform_mechanism() {
         std::fs::create_dir_all(&bad_dir).unwrap();
         let ok_dir = std::fs::canonicalize(ok_dir).unwrap();
         let bad_dir = std::fs::canonicalize(bad_dir).unwrap();
-        let script = format!(
-            "echo a > \"{}\" && ! echo b > \"{}\"",
-            ok_dir.join("f").display(),
-            bad_dir.join("f").display()
-        );
+        let script = "printf a > \"$1\" && ! printf b > \"$2\"";
         let run = rt
             .call(
                 "isolation.run",
                 json!({
-                    "argv": ["/bin/sh", "-c", script],
+                    "argv": ["/bin/sh", "-c", script, "isolation-probe", ok_dir.join("f").to_str().unwrap(), bad_dir.join("f").to_str().unwrap()],
                     "write_paths": [ok_dir.to_str().unwrap()]
                 }),
             )
