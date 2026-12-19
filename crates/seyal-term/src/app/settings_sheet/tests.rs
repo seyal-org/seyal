@@ -2194,31 +2194,61 @@ fn a_description_wraps_to_two_lines_and_only_longer_text_is_cut() {
     );
 }
 
-/// Page width of the narrowest sheet that still shows the navigator beside the page (a 610 pt
-/// window): the sheet's own `col_w` for that viewport.
+/// Page widths to check: the normal floating sheet (620 pt wide, `NAV_WIDTH` navigator, 20 pt
+/// page padding each side), and a 610 pt window's sheet.
+const SHEET_PAGE_W: f32 = 620.0 - super::draw::NAV_WIDTH - 40.0;
 const NARROWEST_PAGE_W: f32 = 610.0 - super::draw::NAV_WIDTH - 40.0;
 
 #[test]
-fn every_setting_description_fits_in_two_lines_at_the_narrowest_sheet_width() {
+fn every_setting_description_fits_beside_its_control_in_three_lines_or_stacked_in_two() {
     let app = open();
     let sheet = sheet(&app);
     let data = model::PageData::default();
     let mut cut = Vec::new();
-    for sec in sheet.model.sections() {
-        for item in sheet.model.section_items(&sec.id, &data) {
-            if let model::Item::Row(row) = item {
-                let layout = super::rows::row_layout(sheet, &row, NARROWEST_PAGE_W, true);
-                if layout.help_cut {
-                    cut.push(format!("{}: {}", row.title, row.help));
+    let mut beside = 0;
+    for width in [SHEET_PAGE_W, NARROWEST_PAGE_W] {
+        for sec in sheet.model.sections() {
+            for item in sheet.model.section_items(&sec.id, &data) {
+                if let model::Item::Row(row) = item {
+                    let layout = super::rows::row_layout(sheet, &row, width, true);
+                    let limit = if layout.inline { 3 } else { 2 };
+                    beside += usize::from(layout.inline);
+                    if layout.help_cut || layout.help.len() > limit {
+                        cut.push(format!("{width}: {}: {}", row.title, row.help));
+                    }
                 }
             }
         }
     }
+    assert!(beside > 0, "some rows keep their control beside the text");
     assert!(
         cut.is_empty(),
         "descriptions cut short:\n{}",
         cut.join("\n")
     );
+}
+
+#[test]
+fn the_tab_placement_control_and_the_hint_delay_slider_sit_beside_their_text() {
+    let app = open();
+    let sheet = sheet(&app);
+    let data = model::PageData::default();
+    let mut seen = 0;
+    for sec in sheet.model.sections() {
+        for item in sheet.model.section_items(&sec.id, &data) {
+            if let model::Item::Row(row) = item {
+                let key = &sheet.model.settings[row.members[0]].key;
+                if key == "ui.tabs" || key == "ui.shortcut_hints_delay_ms" {
+                    seen += 1;
+                    let layout = super::rows::row_layout(sheet, &row, SHEET_PAGE_W, true);
+                    assert!(layout.inline, "{} stacks at the normal width", row.title);
+                    assert!(layout.text_w >= 140.0, "{}: {}", row.title, layout.text_w);
+                    assert!(!layout.help_cut);
+                }
+            }
+        }
+    }
+    assert_eq!(seen, 2);
 }
 
 #[test]

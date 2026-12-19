@@ -417,6 +417,49 @@ impl Out<'_> {
         }
     }
 
+    /// The content of a text field: what was typed, else its hint. A focused empty field shows
+    /// the caret at the start with the dimmed hint after it; an unfocused one only the hint.
+    pub(super) fn field_text(
+        &mut self,
+        rect: UiRect,
+        typed: &str,
+        hint: &str,
+        focused: bool,
+        (color, hint_color): (UiColor, UiColor),
+        size: f32,
+    ) {
+        if !typed.is_empty() {
+            self.text(rect, typed, color, size, false);
+            return;
+        }
+        if !focused {
+            self.text(rect, hint, hint_color, size, false);
+            return;
+        }
+        if self.outside(rect) {
+            return;
+        }
+        let (color, hint_color) = (self.faded(color), self.faded(hint_color));
+        let clip = self
+            .clip
+            .filter(|_| self.clipped(rect))
+            .map(|[t, b]| [rect[0], t, rect[2], b - t]);
+        if let Some(scene) = self.scene.as_deref_mut() {
+            scene.caret_and_hint(
+                UiText {
+                    clip,
+                    rect,
+                    color,
+                    size,
+                    caret: true,
+                    ..Default::default()
+                },
+                &crate::app::text_safe::clean(hint),
+                hint_color,
+            );
+        }
+    }
+
     pub(super) fn anchor(&self, key: &str) -> Option<UiRect> {
         self.anchors.iter().find(|(k, _)| k == key).map(|(_, r)| *r)
     }
@@ -769,17 +812,13 @@ pub(super) fn build_with(
         1.5,
         c.muted,
     );
-    let placeholder = sheet.query.is_empty();
-    out.text(
+    out.field_text(
         [search[0] + 28.0, search[1], search[2] - 34.0, search[3]],
-        if placeholder {
-            "Search"
-        } else {
-            sheet.query.as_str()
-        },
-        if placeholder { c.muted } else { c.text },
+        &sheet.query,
+        "Search",
+        sheet.focus == Target::Search,
+        (c.text, c.muted),
         13.0,
-        false,
     );
     out.hit(
         search,
@@ -1099,17 +1138,13 @@ pub(super) fn build_with(
                         9.0,
                         0.0,
                     );
-                    let empty = sheet.binding_filter.is_empty();
-                    out.text(
+                    out.field_text(
                         [field[0] + 14.0, field[1], field[2] - 28.0, field[3]],
-                        if empty {
-                            "Filter shortcuts"
-                        } else {
-                            sheet.binding_filter.as_str()
-                        },
-                        if empty { c.muted } else { c.text },
+                        &sheet.binding_filter,
+                        "Filter shortcuts",
+                        sheet.focus == Target::BindingFilter,
+                        (c.text, c.muted),
                         13.0,
-                        false,
                     );
                     out.hit(
                         field,

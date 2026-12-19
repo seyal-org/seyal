@@ -24,15 +24,20 @@ pub(super) const HELP_PT: f32 = 11.0;
 const TITLE_LINE: f32 = 17.0;
 const HELP_LINE: f32 = 14.0;
 const CAPTION_LINE: f32 = 13.0;
-const SEGMENT_PAD: f32 = 20.0;
+const SEGMENT_PAD: f32 = 16.0;
 const TILE_W: f32 = 118.0;
 const TILE_GAP: f32 = 16.0;
 const TILE_H: f32 = 84.0;
 const CHIP_H: f32 = 26.0;
-const SLIDER_W: f32 = 150.0;
-const VALUE_W: f32 = 76.0;
+const SLIDER_W: f32 = 130.0;
+const VALUE_W: f32 = 70.0;
 /// The narrowest a row's text column may get before its control moves under the text.
-const MIN_TEXT_W: f32 = 230.0;
+const MIN_TEXT_W: f32 = 140.0;
+/// Gap between a row's text column and its control.
+const TEXT_GAP: f32 = 12.0;
+/// A description beside its control wraps to this many lines; stacked full width, to two.
+const HELP_LINES_BESIDE: usize = 3;
+const HELP_LINES_STACKED: usize = 2;
 
 /// Where one row puts its pieces, relative to the row's top left corner.
 pub(super) struct RowLayout {
@@ -49,6 +54,9 @@ pub(super) struct RowLayout {
     pub slots_y: f32,
     /// The help had to be cut to one line.
     pub help_cut: bool,
+    /// The control sits beside the text (else under it).
+    #[cfg_attr(not(test), allow(dead_code, reason = "the layout tests read it"))]
+    pub inline: bool,
     pub height: f32,
 }
 
@@ -112,7 +120,7 @@ fn control_size(
             CTL_H,
             false,
         ),
-        Ctl::Slider => ((width * 0.35).clamp(96.0, SLIDER_W) + VALUE_W, CTL_H, false),
+        Ctl::Slider => (SLIDER_W + VALUE_W, CTL_H, false),
         Ctl::Swatch if s.key == "ui.workspace_colors" => (4.0 * 36.0, 32.0, false),
         Ctl::Swatch if in_group => (28.0 + 8.0 + tw(&s.label, 13.0) + 14.0, 32.0, false),
         Ctl::Swatch | Ctl::ColorWell => (180.0, CTL_H, false),
@@ -166,16 +174,28 @@ pub(super) fn row_layout(
     let changed = ms.iter().any(|s| s.changed && s.ctl != Ctl::ReadOnly);
     let slots = if has_copy { COPY_W } else { 0.0 } + if changed { RESET_W } else { 0.0 };
     // Beside the text only while the text keeps a readable column; else the control goes under it.
-    let inline = !stacked && inner - slots - cw - 16.0 >= MIN_TEXT_W;
-    let text_w = if inline {
-        inner - slots - cw - 16.0
-    } else {
-        inner - slots
+    let beside_w = inner - slots - (cw - 10.0) - TEXT_GAP;
+    // Beside the control only while the text keeps a readable column and its description fits
+    // there; else the control goes under the text, where the description has the full width.
+    let lay_text = |inline: bool| {
+        let text_w = if inline { beside_w } else { inner - slots };
+        let title = wrap(&row.title, TITLE_PT, text_w, 2);
+        let lines = if inline {
+            HELP_LINES_BESIDE
+        } else {
+            HELP_LINES_STACKED
+        };
+        let help = wrap(&row.help, HELP_PT, text_w, lines);
+        (text_w, title, help)
     };
-    let title = wrap(&row.title, TITLE_PT, text_w, 2);
-    // A description wraps to two lines; only text that still overflows ends in an ellipsis.
-    let help = wrap(&row.help, HELP_PT, text_w, 2);
-    let help_cut = help.last().is_some_and(|l| l.ends_with('…'));
+    let cut = |help: &[String]| help.last().is_some_and(|l| l.ends_with('…'));
+    let mut inline = !stacked && beside_w >= MIN_TEXT_W;
+    let (mut text_w, mut title, mut help) = lay_text(inline);
+    if inline && cut(&help) {
+        inline = false;
+        (text_w, title, help) = lay_text(false);
+    }
+    let help_cut = cut(&help);
     let caption = wrap(&row_caption(sheet, row), 10.5, text_w, 1)
         .into_iter()
         .filter(|l| !l.is_empty())
@@ -226,6 +246,7 @@ pub(super) fn row_layout(
         slots_x,
         slots_y,
         help_cut,
+        inline,
         height,
     }
 }
@@ -643,12 +664,12 @@ fn draw_slider(out: &mut Out, sheet: &SettingsSheet, s: &Setting, r: UiRect, act
         ..UiShape::default()
     });
     out.text_aligned(
-        [r[0] + r[2] - value_w + 6.0, r[1], value_w - 6.0, r[3]],
+        [r[0] + r[2] - value_w + 8.0, r[1], value_w - 8.0, r[3]],
         &s.display(&json!(shown_value)),
         readable(c.muted, c.surface, c.text),
         12.0,
         false,
-        2,
+        0,
     );
     out.hit(
         track,

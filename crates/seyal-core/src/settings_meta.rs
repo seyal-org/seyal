@@ -303,7 +303,7 @@ const META: &[Meta] = &[
     m("update.auto_check", "general", "Updates", "Check for updates", "Once a day, ask the release address if a newer Seyal exists. Nothing else is sent.").x("Once a day Seyal contacts the release address to ask whether a newer version exists. It sends nothing else. Turn it off to stop."),
     m("update.last_check_status", "general", "Updates", "Last update check", "Date of the latest automatic update check. A record, not a preference.").c(Control::ReadOnly),
     // interface: Sidebar
-    m("ui.tabs", "interface", "Tabs", "Tab placement", "Sidebar list, compact rail, or tabs in the title bar. Agents and processes stay in the sidebar.").o(TAB_PLACEMENT).c(Control::Segmented).place(PLACEMENT),
+    m("ui.tabs", "interface", "Tabs", "Tab placement", "Sidebar list, compact rail, or tabs in the title bar.").o(TAB_PLACEMENT).c(Control::Segmented).place(PLACEMENT),
     m("ui.sidebar", "interface", "Tabs", "Sidebar", "Hidden, a compact rail, or full rows.").o(SIDEBAR_STATE).hidden(),
     m("ui.shortcut_hints", "interface", "Tabs", "Shortcut hints", "Hold the command key to show each shortcut on its tab, workspace or button."),
     m("ui.shortcut_hints_delay_ms", "interface", "Tabs", "Hint delay", "How long to hold the command key before the hints show.").u("ms"),
