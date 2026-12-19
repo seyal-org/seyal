@@ -6,6 +6,7 @@ use super::{
     CLEAR, Colors, GUTTER, MARGIN, UiRect, UiScene, UiText, inset, paint_text, shape, text,
 };
 use crate::app::kit::ButtonKind;
+use crate::app::tokens;
 use crate::app::{
     App,
     form::{Control, Field, Form},
@@ -257,7 +258,7 @@ fn input_box(
     let border = if field.error.is_some() {
         colors.chrome.danger
     } else if focused {
-        colors.blue
+        colors.chrome.accent
     } else {
         colors.border
     };
@@ -367,14 +368,14 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
                 input_box(scene, box_rect, field, focused, &app.preedit, colors);
                 if let Some(a) = f.aux {
                     if focused && form.on_choose {
-                        shape(scene, a, CLEAR, colors.blue, 8.0, 0.0);
+                        shape(scene, a, CLEAR, colors.chrome.accent, 8.0, 0.0);
                     }
                     paint_text(
                         scene,
                         UiText {
                             rect: a,
                             text: "Choose\u{2026}".into(),
-                            color: colors.blue_text,
+                            color: colors.chrome.accent,
                             size: 14.0,
                             weight: true,
                             align_center: true,
@@ -395,8 +396,12 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
                 shape(
                     scene,
                     r,
-                    if field.on { colors.blue } else { colors.border },
-                    if focused { colors.blue } else { CLEAR },
+                    if field.on {
+                        colors.chrome.accent
+                    } else {
+                        colors.border
+                    },
+                    if focused { colors.chrome.accent } else { CLEAR },
                     10.0,
                     0.0,
                 );
@@ -421,11 +426,13 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
             Control::Choice(options) => {
                 for (i, (o, r)) in options.iter().zip(&f.options).enumerate() {
                     let on = i == field.index && !field.unset;
-                    let fill = if on { colors.blue_tint } else { CLEAR };
-                    let border = if on && focused {
-                        colors.blue
-                    } else if on {
-                        colors.blue_text
+                    let fill = if on {
+                        tokens::accent_tint(colors.surface, colors.chrome.accent)
+                    } else {
+                        CLEAR
+                    };
+                    let border = if on {
+                        colors.chrome.accent
                     } else {
                         colors.border
                     };
@@ -465,8 +472,8 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
                         shape(
                             scene,
                             *r,
-                            colors.blue_tint,
-                            if focused { colors.blue } else { CLEAR },
+                            tokens::accent_tint(colors.surface, colors.chrome.accent),
+                            if focused { colors.chrome.accent } else { CLEAR },
                             7.0,
                             0.0,
                         );
@@ -481,7 +488,11 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
                         scene,
                         [r[0] + 10.0, r[1] + 8.0, 14.0, 14.0],
                         CLEAR,
-                        if on { colors.blue } else { colors.muted },
+                        if on {
+                            colors.chrome.accent
+                        } else {
+                            colors.muted
+                        },
                         7.0,
                         0.0,
                     );
@@ -489,7 +500,7 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
                         shape(
                             scene,
                             [r[0] + 13.0, r[1] + 11.0, 8.0, 8.0],
-                            colors.blue,
+                            colors.chrome.accent,
                             CLEAR,
                             4.0,
                             0.0,
@@ -522,7 +533,7 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
                                 color: if o.disabled {
                                     colors.muted
                                 } else {
-                                    colors.blue_text
+                                    colors.chrome.accent
                                 },
                                 size: 12.0,
                                 align_right: true,

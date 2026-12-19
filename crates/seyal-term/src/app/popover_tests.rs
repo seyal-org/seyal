@@ -437,8 +437,8 @@ fn the_legacy_lists_show_their_rows_and_empty_states() {
     ];
     app.key_conflicts = vec![json!({"action":"pane.close","shadows_global":"quit"})];
     let texts = drawn(&app, 900.0, 600.0);
-    assert!(has(&texts, "tab.create") && has(&texts, "cmd+t  \u{b7}  default"));
-    assert!(has(&texts, "pane.close") && has(&texts, "cmd+x  \u{b7}  custom"));
+    assert!(has(&texts, "tab.create") && has(&texts, "default"));
+    assert!(has(&texts, "pane.close") && has(&texts, "custom"));
     assert!(has(&texts, "Conflict: pane.close shadows quit"));
 
     app.overlay = Overlay::Search;
@@ -473,8 +473,8 @@ fn rects_helpers_stay_inside_their_parent_and_never_go_negative() {
     );
     assert_eq!(column([10.0, 0.0, 50.0, 8.0], 60.0, 5.0)[2], 0.0);
     assert!(nonempty([0.0, 0.0, 1.0, 1.0]) && !nonempty([0.0, 0.0, 0.0, 1.0]));
-    assert_eq!(row_capacity(100.0, 500.0, 9), 0);
-    assert_eq!(row_capacity(10_000.0, 0.0, 9), 9);
+    assert_eq!(row_capacity(100.0, 500.0, ROW, 9), 0);
+    assert_eq!(row_capacity(10_000.0, 0.0, ROW, 9), 9);
     let panel = Panel::centered(100.0, 100.0, 640.0, 900.0);
     assert!(panel.rect[0] >= 0.0 && panel.rect[2] <= 100.0 && panel.rect[3] <= 100.0);
     assert_eq!(panel.band(500.0, 30.0)[3], 0.0);

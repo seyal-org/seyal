@@ -424,6 +424,37 @@ pub(super) fn window_mode_action(key: &WinitKey) -> Option<&'static str> {
 }
 
 impl App {
+    /// Opens the pane search overlay with an empty query.
+    pub(super) fn open_pane_search(&mut self) {
+        self.query.clear();
+        self.search_results.clear();
+        self.selected = 0;
+        self.set_overlay(Overlay::Search);
+    }
+
+    /// Opens the key bindings overlay with the current bindings and their conflicts.
+    pub(super) fn open_keymap(&mut self) {
+        self.key_bindings = self.call("keys.list", json!({}))["bindings"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        self.user_bindings = self.key_bindings.clone();
+        self.key_conflicts = self.call("keys.conflicts", json!({}))["conflicts"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        self.selected = 0;
+        self.set_overlay(Overlay::Keymap);
+    }
+
+    /// Opens the hints overlay for what is on screen.
+    pub(super) fn open_hints(&mut self) {
+        self.refresh_hint_results();
+        self.set_overlay(Overlay::Hints);
+    }
+}
+
+impl App {
     pub(super) fn key_pressed(&mut self, event: winit::event::KeyEvent) {
         self.handle_key(&KeyInput::from(&event));
     }
@@ -566,8 +597,7 @@ impl App {
         }
         if palette_leader && matches!(key,WinitKey::Character(ref c) if c.eq_ignore_ascii_case("h"))
         {
-            self.refresh_hint_results();
-            self.set_overlay(Overlay::Hints);
+            self.open_hints();
             self.force_dirty = true;
             self.sync();
             return;
@@ -1027,25 +1057,8 @@ impl App {
                     "r" => self.action("pane.rotate_split", json!({"pane":self.focused})),
                     "p" => self.action("pane.reopen", json!({})),
                     "0" => self.toggle_panel("activity"),
-                    "/" => {
-                        self.query.clear();
-                        self.search_results.clear();
-                        self.selected = 0;
-                        self.set_overlay(Overlay::Search);
-                    }
-                    "?" => {
-                        self.key_bindings = self.call("keys.list", json!({}))["bindings"]
-                            .as_array()
-                            .cloned()
-                            .unwrap_or_default();
-                        self.user_bindings = self.key_bindings.clone();
-                        self.key_conflicts = self.call("keys.conflicts", json!({}))["conflicts"]
-                            .as_array()
-                            .cloned()
-                            .unwrap_or_default();
-                        self.selected = 0;
-                        self.set_overlay(Overlay::Keymap);
-                    }
+                    "/" => self.open_pane_search(),
+                    "?" => self.open_keymap(),
                     "m" => self.open_palette_for("layout.master_stack"),
                     "c" => self.open_palette_for("layout.columns"),
                     "x" => self.open_palette_for("pane.swap"),

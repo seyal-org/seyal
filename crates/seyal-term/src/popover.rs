@@ -4,6 +4,7 @@ mod card;
 use super::appearance::ChromeColors;
 use super::confirm::Layout as ConfirmLayout;
 use super::gpu::{UiColor, UiRect, UiScene, UiShape, UiText};
+use super::tokens;
 use super::{App, Overlay};
 use serde_json::Value;
 
@@ -27,6 +28,12 @@ const ROW: f32 = 30.0;
 const GUTTER: f32 = 12.0;
 const MARGIN: f32 = 16.0;
 const PAD: f32 = 14.0;
+/// Where the palette-style list overlays hang from the top of the window.
+const DROP_TOP: f32 = 74.0;
+/// The width of those overlays (the palette's).
+const DROP_WIDTH: f32 = 560.0;
+/// The room of an overlay's empty state.
+const DROP_EMPTY: f32 = 150.0;
 const CLEAR: UiColor = [0; 4];
 
 struct Colors {
@@ -36,11 +43,6 @@ struct Colors {
     inset: UiColor,
     primary: UiColor,
     muted: UiColor,
-    /// The accent: focus rings, primary buttons, selection marks (never a fixed blue).
-    blue: UiColor,
-    on_blue: UiColor,
-    blue_tint: UiColor,
-    blue_text: UiColor,
     backdrop: UiColor,
 }
 
@@ -68,10 +70,6 @@ impl Colors {
             inset: super::tokens::field(chrome.dark),
             primary: chrome.text,
             muted: super::tokens::text_secondary(chrome.dark),
-            blue: chrome.accent,
-            on_blue: super::tokens::ON_LENS,
-            blue_tint: blend(fill, chrome.accent, 0.14),
-            blue_text: chrome.accent,
             backdrop: super::tokens::scrim(chrome.dark),
         }
     }
@@ -90,6 +88,15 @@ impl Panel {
             .max(0.0)
             .min(content_height + 2.0 * PAD);
         Self::new([(width - w) * 0.5, (height - h) * 0.5, w, h])
+    }
+
+    /// A panel hung from the top like the palette: `preferred` wide, `DROP_TOP` from the top.
+    fn dropped(width: f32, height: f32, preferred: f32, content_height: f32) -> Self {
+        let w = (width - 2.0 * MARGIN).max(0.0).min(preferred);
+        let h = (height - DROP_TOP - MARGIN)
+            .max(0.0)
+            .min(content_height + 2.0 * PAD);
+        Self::new([(width - w) * 0.5, DROP_TOP.min(height * 0.25), w, h])
     }
 
     fn new(rect: UiRect) -> Self {
@@ -263,8 +270,9 @@ fn input(
     }
 }
 
-fn row_capacity(height: f32, fixed_height: f32, max_rows: usize) -> usize {
-    (((height - 2.0 * (MARGIN + PAD) - fixed_height) / ROW).floor() as usize).min(max_rows)
+/// How many `row`-tall rows fit under `fixed_height` of other content in a window `height` tall.
+fn row_capacity(height: f32, fixed_height: f32, row: f32, max_rows: usize) -> usize {
+    (((height - 2.0 * (MARGIN + PAD) - fixed_height) / row).floor() as usize).min(max_rows)
 }
 
 #[path = "form_ui.rs"]
@@ -413,7 +421,7 @@ fn draw_workspace_rename(app: &App, scene: &mut UiScene, width: f32, height: f32
         true,
     );
     let field_border = if app.selected == 0 {
-        colors.blue
+        colors.chrome.accent
     } else {
         colors.border
     };
@@ -435,7 +443,7 @@ fn draw_workspace_rename(app: &App, scene: &mut UiScene, width: f32, height: f32
         shape(
             scene,
             inset(layout.field, 3.0, 3.0),
-            colors.blue_tint,
+            tokens::accent_tint(colors.surface, colors.chrome.accent),
             CLEAR,
             4.0,
             0.0,
@@ -584,12 +592,12 @@ fn draw_confirm(app: &App, scene: &mut UiScene, width: f32, height: f32, colors:
             scene,
             boxed,
             if card.dont_ask {
-                colors.blue
+                colors.chrome.accent
             } else {
                 colors.inset
             },
             if card.dont_ask {
-                colors.blue
+                colors.chrome.accent
             } else {
                 colors.border
             },
@@ -666,13 +674,19 @@ fn draw_legacy(app: &App, scene: &mut UiScene, width: f32, height: f32, colors: 
         .key_conflicts
         .first()
         .filter(|_| app.overlay == Overlay::Keymap);
-    let foot = if conflict.is_some() { 54.0 } else { 28.0 };
-    let capacity = row_capacity(height, top + foot, 10);
+    let foot = if conflict.is_some() { 62.0 } else { 38.0 };
+    let row = kit::ROW_PALETTE;
+    let capacity = row_capacity(height - DROP_TOP, top + foot, row, 8);
     let start = app.selected.min(items.len());
     let count = items.len().saturating_sub(start).min(capacity);
     let empty = items.is_empty() && capacity > 0;
-    let bottom = top + ROW * if empty { 1.0 } else { count as f32 };
-    let panel = Panel::centered(width, height, 600.0, bottom + foot);
+    let bottom = top
+        + if empty {
+            DROP_EMPTY
+        } else {
+            row * count as f32
+        };
+    let panel = Panel::dropped(width, height, DROP_WIDTH, bottom + foot);
     panel.draw(scene, colors);
     kit::section_header(
         scene,
@@ -684,13 +698,13 @@ fn draw_legacy(app: &App, scene: &mut UiScene, width: f32, height: f32, colors: 
         colors.chrome,
     );
     if app.overlay == Overlay::Search {
-        input(
+        kit::filter_field(
             scene,
-            panel.band(30.0, 36.0),
+            panel.band(28.0, kit::FIELD_HEIGHT),
             &app.query,
             &app.preedit,
             "Filter panes\u{2026}",
-            colors,
+            colors.chrome,
         );
     }
     if empty {
@@ -704,7 +718,7 @@ fn draw_legacy(app: &App, scene: &mut UiScene, width: f32, height: f32, colors: 
         };
         kit::empty_state(
             scene,
-            panel.band(top, ROW * 3.0),
+            panel.band(top, DROP_EMPTY),
             super::process_tile::TileKind::Notice,
             head,
             detail,
@@ -713,28 +727,27 @@ fn draw_legacy(app: &App, scene: &mut UiScene, width: f32, height: f32, colors: 
         );
     }
     for (offset, item) in items.iter().skip(start).take(count).enumerate() {
-        let rect = panel.band(top + offset as f32 * ROW, ROW);
+        let rect = panel.band(top + offset as f32 * row, row);
         let selected = offset == 0 && app.overlay != Overlay::Keymap;
-        let (title, hint) = match app.overlay {
+        let (title, hint, subtitle) = match app.overlay {
             Overlay::Keymap => (
                 field(item, "action", "").to_owned(),
-                format!(
-                    "{}  \u{b7}  {}",
-                    field(item, "chord", ""),
-                    if item["default"] == true {
-                        "default"
-                    } else {
-                        "custom"
-                    }
-                ),
+                kit::format_chord(field(item, "chord", ""), cfg!(target_os = "macos")),
+                Some(if item["default"] == true {
+                    "default"
+                } else {
+                    "custom"
+                }),
             ),
             Overlay::Search => (
                 super::search_preview(item, false).trim_start().to_owned(),
                 String::new(),
+                None,
             ),
             _ => (
                 field(item, "text", "").to_owned(),
                 field(item, "kind", "hint").to_owned(),
+                None,
             ),
         };
         kit::menu_row(
@@ -742,6 +755,7 @@ fn draw_legacy(app: &App, scene: &mut UiScene, width: f32, height: f32, colors: 
             rect,
             &RowSpec {
                 hint: Some(hint.as_str()).filter(|h| !h.is_empty()),
+                subtitle,
                 ..RowSpec::new(&super::text_safe::clean(&title))
             },
             if selected {
@@ -752,11 +766,18 @@ fn draw_legacy(app: &App, scene: &mut UiScene, width: f32, height: f32, colors: 
             colors.chrome,
         );
     }
-    footer_keys(scene, panel.band(bottom + 3.0, 24.0), keys, colors);
+    let [rx, ry, rw, _] = panel.band(bottom + 6.0, 1.0);
+    scene.shape(UiShape {
+        rect: [rx - PAD, ry, rw + 2.0 * PAD, 1.0],
+        fill: tokens::line(colors.chrome.dark),
+        border_width: Some(0.0),
+        ..UiShape::default()
+    });
+    footer_keys(scene, panel.band(bottom + 12.0, 24.0), keys, colors);
     if let Some(conflict) = conflict {
         text(
             scene,
-            panel.band(bottom + 29.0, 24.0),
+            panel.band(bottom + 38.0, 24.0),
             format!(
                 "Conflict: {} shadows {}",
                 field(conflict, "action", ""),
@@ -782,13 +803,13 @@ fn footer_keys(scene: &mut UiScene, rect: UiRect, keys: &[(&str, &str)], colors:
             super::kit::CapSurface::Plain,
             colors.chrome,
         ) + 6.0;
-        let w = super::kit::text_width(label, 12.0) + 10.0;
+        let w = super::kit::text_width(label, 11.0) + 10.0;
         text(
             scene,
             [x, rect[1], w, rect[3]],
             *label,
-            colors.muted,
-            12.0,
+            tokens::text_tertiary(colors.chrome.dark),
+            11.0,
             false,
         );
         x += w + 12.0;

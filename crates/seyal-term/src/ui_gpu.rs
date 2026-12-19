@@ -1761,7 +1761,10 @@ mod srgb_alpha_tests {
         // The mockup composites white at 7% over (38, 39, 44) in sRGB: 38 + 0.07 * 217 = 53.
         let back = srgb_to_linear(38);
         let alpha = srgb_alpha(1.0, 0.07, back);
-        assert!(alpha < 0.07 / 2.0, "the linear alpha must be much lower: {alpha}");
+        assert!(
+            alpha < 0.07 / 2.0,
+            "the linear alpha must be much lower: {alpha}"
+        );
         let got = linear_blend_byte(255, alpha, 38);
         assert!((got - 53.2).abs() < 1.0, "{got}");
     }
@@ -1809,7 +1812,10 @@ mod caret_hint_tests {
         assert_eq!(texts.len(), 2);
         let (caret, hint) = (texts[0], texts[1]);
         assert!(caret.caret && caret.text.is_empty());
-        assert_eq!(caret.rect[0], 10.0, "the caret is at the start of the field");
+        assert_eq!(
+            caret.rect[0], 10.0,
+            "the caret is at the start of the field"
+        );
         assert!(!hint.caret && hint.text == "A name");
         assert_eq!(hint.color, [90, 90, 90, 255]);
         assert!(hint.rect[0] >= caret.rect[0] + CARET_ADVANCE);

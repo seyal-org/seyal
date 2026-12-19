@@ -26,7 +26,7 @@ pub(super) fn draw(scene: &mut UiScene, card: &Confirm, layout: &Layout, colors:
     let mark = if rich.typed.is_some() {
         red
     } else {
-        colors.blue
+        colors.chrome.accent
     };
     shape(scene, [x, y + 2.0, 20.0, 20.0], CLEAR, mark, 10.0, 0.0);
     text(scene, [x + 7.0, y + 2.0, 12.0, 20.0], "!", mark, 13.0, true);
@@ -144,7 +144,7 @@ pub(super) fn draw(scene: &mut UiScene, card: &Confirm, layout: &Layout, colors:
             13.0,
             true,
         );
-        shape(scene, input, colors.inset, colors.blue, 8.0, 0.0);
+        shape(scene, input, colors.inset, colors.chrome.accent, 8.0, 0.0);
         // The renderer draws the caret at the true end of what was typed.
         paint_text(
             scene,

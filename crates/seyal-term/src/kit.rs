@@ -327,7 +327,7 @@ pub(super) struct Ink {
 }
 
 /// The ink of a row in `state`.
-pub(super) fn row_ink(state: RowState, colors: ChromeColors) -> Ink {
+fn row_ink(state: RowState, colors: ChromeColors) -> Ink {
     let (t2, t3) = (
         tokens::text_secondary(colors.dark),
         tokens::text_tertiary(colors.dark),
@@ -758,13 +758,7 @@ pub(super) const HINT_BADGE_HEIGHT: f32 = 17.0;
 
 /// A hint with no cap: plain 12 pt text, right-aligned in `rect`; tertiary, or muted white on the
 /// lens.
-pub(super) fn hint_text(
-    scene: &mut UiScene,
-    rect: UiRect,
-    text: &str,
-    on_lens: bool,
-    colors: ChromeColors,
-) {
+fn hint_text(scene: &mut UiScene, rect: UiRect, text: &str, on_lens: bool, colors: ChromeColors) {
     let color = if on_lens {
         tokens::ON_LENS_MUTED
     } else {

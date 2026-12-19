@@ -552,6 +552,12 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 app.toggle_workspaces();
             } else if key.eq_ignore_ascii_case("Connections") {
                 app.toggle_connections();
+            } else if key.eq_ignore_ascii_case("Keymap") {
+                app.open_keymap();
+            } else if key.eq_ignore_ascii_case("SearchPanes") {
+                app.open_pane_search();
+            } else if key.eq_ignore_ascii_case("Hints") {
+                app.open_hints();
             } else if key.eq_ignore_ascii_case("Cmd+Shift+P")
                 || key.eq_ignore_ascii_case("Ctrl+Shift+P")
             {

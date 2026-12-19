@@ -4,6 +4,7 @@ use super::{App, Colors, UiColor, UiScene, UiText, nonempty, paint_text, shape};
 use crate::app::kit::ButtonKind;
 use crate::app::request_card::Risk;
 use crate::app::request_layout::{Item, Laid, Tone};
+use crate::app::tokens;
 
 fn light(colors: &Colors) -> bool {
     colors.surface[0] > 200
@@ -23,12 +24,12 @@ pub(super) fn color(tone: Tone, colors: &Colors) -> UiColor {
     match tone {
         Tone::Primary => colors.primary,
         Tone::Muted => colors.muted,
-        Tone::Accent => colors.blue,
-        Tone::OnAccent => colors.on_blue,
+        Tone::Accent => colors.chrome.accent,
+        Tone::OnAccent => tokens::ON_LENS,
         Tone::Danger => risk_color(Risk::High, colors),
         Tone::Inset => colors.inset,
         Tone::Border => colors.border,
-        Tone::Tint => colors.blue_tint,
+        Tone::Tint => tokens::accent_tint(colors.surface, colors.chrome.accent),
         Tone::Risk(r) => risk_color(r, colors),
     }
 }

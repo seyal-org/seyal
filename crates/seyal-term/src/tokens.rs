@@ -190,6 +190,17 @@ pub(crate) fn text_tertiary(dark: bool) -> UiColor {
     }
 }
 
+/// The accent at 14% over `surface`, opaque: a selected row or an on toggle's wash.
+pub(crate) fn accent_tint(surface: UiColor, accent: UiColor) -> UiColor {
+    let mix = |a: u8, b: u8| (f32::from(a) + (f32::from(b) - f32::from(a)) * 0.14).round() as u8;
+    [
+        mix(surface[0], accent[0]),
+        mix(surface[1], accent[1]),
+        mix(surface[2], accent[2]),
+        255,
+    ]
+}
+
 /// A keycap or small chip drawn on the accent (menu lens, primary button): a white veil.
 pub(crate) const ON_ACCENT_CAP: UiColor = [255, 255, 255, 51];
 
@@ -291,6 +302,15 @@ mod tests {
             assert!(reach(Elevation::Card) < reach(Elevation::Raised));
             assert!(reach(Elevation::Raised) < reach(Elevation::Floating));
         }
+    }
+
+    #[test]
+    fn the_accent_tint_is_a_14_percent_opaque_wash() {
+        assert_eq!(
+            accent_tint([0, 0, 0, 255], [100, 200, 50, 255]),
+            [14, 28, 7, 255]
+        );
+        assert_eq!(accent_tint([9, 9, 9, 7], [9, 9, 9, 255]), [9, 9, 9, 255]);
     }
 
     #[test]
