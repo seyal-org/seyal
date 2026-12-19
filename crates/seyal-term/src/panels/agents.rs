@@ -3,6 +3,10 @@
 //! draggable divider, folds to its header, and never goes away. With the tabs in the title bar
 //! it is the whole sidebar; on the compact rail its agents are small status tiles.
 //!
+//! The section sizes to its content inside the sidebar, takes the room the tab list leaves free
+//! (never less than [`AGENTS_DEFAULT`] while there is that much to show) and scrolls with an
+//! "N more" cue when its content is longer. A height the person dragged it to is kept as set.
+//!
 //! The rows come from the same `panel.state` activity the inbox reads (`Activity`).
 
 use super::*;
@@ -11,7 +15,9 @@ use crate::app::tabstrip;
 
 /// The header of the section (title, count, fold chevron).
 pub(in crate::app) const AGENTS_HEADER: f32 = 34.0;
-/// The height the section opens at when the person never dragged its divider.
+/// The height the section opens at when the person never dragged its divider: it is also the
+/// least it keeps (for as much content) when the tab list is long. A section at this height is
+/// "automatic": it follows its content. Any other saved height was dragged and is kept.
 pub(in crate::app) const AGENTS_DEFAULT: f32 = 224.0;
 /// The least the open section shows under its header: one two-line row.
 const MIN_BODY: f32 = 56.0;
@@ -20,7 +26,14 @@ const CAPTION: f32 = 24.0;
 const PAD: f32 = 8.0;
 /// A rail item: a 32 pt tile with room around it.
 const RAIL_ROW: f32 = 44.0;
-const RAIL_MAX_ROWS: usize = 4;
+/// The most the rail's section keeps while the tab list is long (agents, processes, "+N").
+const RAIL_MIN_ROWS: usize = 4;
+/// The least the tab list keeps, whatever the section wants: a heading and two rows (the rail:
+/// two items and the "+").
+const TABS_KEEP: f32 = 130.0;
+const RAIL_TABS_KEEP: f32 = 210.0;
+/// The line under an overflowing list that says how many rows are out of view.
+const MORE_CUE: f32 = 20.0;
 /// How far the divider's grab area reaches above and below the section's top edge.
 const GRAB: f32 = 5.0;
 
@@ -47,10 +60,20 @@ pub(in crate::app) struct AgentsLayout {
     pub captions: Vec<(Rect, &'static str)>,
     /// Where the "nothing running" text (or the rail's empty tile) goes.
     pub empty: Option<Rect>,
+    /// The "N more" cue under a list that overflows (the rail's "+N" tile): where, and how many
+    /// rows are out of view.
+    pub more: Option<(Rect, usize)>,
     /// How many entries (rows and captions) there are, and how many are shown.
     pub entries: usize,
     pub visible: usize,
     pub rail: bool,
+}
+
+fn entry_height(entry: &Entry) -> f32 {
+    match entry {
+        Entry::Caption(_) => CAPTION,
+        Entry::Row(_) => ROW,
+    }
 }
 
 impl PanelsState {
@@ -100,25 +123,74 @@ impl PanelsState {
         agents.chain(processes).collect()
     }
 
+    /// What the rail lists: the agents, then the processes, each a small tile.
+    fn rail_items(&self) -> Vec<Item> {
+        self.listed_agents()
+            .into_iter()
+            .map(Item::Agent)
+            .chain((0..self.activity.background.len()).map(Item::Process))
+            .collect()
+    }
+
+    /// The height the section's content wants.
+    fn agents_content_height(&self) -> f32 {
+        if self.rail_shown() {
+            return self.rail_items().len().max(1) as f32 * RAIL_ROW + 14.0;
+        }
+        let entries = self.entries();
+        let body: f32 = if entries.is_empty() {
+            40.0
+        } else {
+            entries.iter().map(entry_height).sum()
+        };
+        AGENTS_HEADER + body + PAD
+    }
+
     /// How many things the section lists (the header's count).
     pub(in crate::app) fn agents_count(&self) -> usize {
         self.listed_agents().len() + self.activity.background.len()
     }
 
     /// Splits the sidebar into the tab list on top and the section under it. The section is the
-    /// whole sidebar with the tabs in the title bar.
+    /// whole sidebar with the tabs in the title bar. Otherwise it is as tall as its content, up
+    /// to what the tab list leaves free (and never below [`AGENTS_DEFAULT`] while the content is
+    /// that long), so an empty workspace gives it the room and a long tab list cannot squeeze it
+    /// out. A dragged height replaces all of that.
     pub(in crate::app) fn agents_split(&self, rect: Rect) -> (Rect, Rect) {
         let [x, y, w, h] = rect;
+        let rail = self.rail_shown();
         let section = if self.tabs_titlebar {
             h
-        } else if self.rail_shown() {
-            let rows = self.listed_agents().len().clamp(1, RAIL_MAX_ROWS);
-            (rows as f32 * RAIL_ROW + 14.0).min(h * 0.5)
-        } else if self.agents_collapsed {
+        } else if self.agents_collapsed && !rail {
             AGENTS_HEADER + PAD
         } else {
-            let least = (AGENTS_HEADER + MIN_BODY).min(h);
-            self.agents_height.clamp(least, (h * 0.7).max(least))
+            let metrics = SidebarMetrics {
+                rail,
+                ..self.sidebar_metrics
+            };
+            let needed = sidebar_layout::list_height(self.navigator_len(), metrics, &|index| {
+                self.owning_tab(index)
+            });
+            let keep = needed.min(if rail { RAIL_TABS_KEEP } else { TABS_KEEP });
+            let ceiling = (h - keep).max(0.0);
+            let least = if rail {
+                (RAIL_ROW + 14.0).min(h)
+            } else {
+                (AGENTS_HEADER + MIN_BODY).min(h)
+            };
+            let content = self.agents_content_height();
+            let floor = if rail {
+                RAIL_MIN_ROWS as f32 * RAIL_ROW + 14.0
+            } else {
+                AGENTS_DEFAULT
+            };
+            let dragged = !rail && (self.agents_height - AGENTS_DEFAULT).abs() > 0.5;
+            let wanted = if dragged {
+                self.agents_height.min((h * 0.7).max(least))
+            } else {
+                content.min((h - needed).max(floor))
+            };
+            wanted.min(ceiling.max(least)).max(least)
         };
         (
             [x, y, w, (h - section).max(0.0)],
@@ -136,26 +208,34 @@ impl PanelsState {
             ..Default::default()
         };
         if self.rail_shown() {
-            let agents = self.listed_agents();
-            if agents.is_empty() {
+            let items = self.rail_items();
+            if items.is_empty() {
                 layout.empty = Some([x + (w - 32.0) * 0.5, y + 10.0, 32.0, 32.0]);
                 return layout;
             }
             let room = (((h - 10.0) / RAIL_ROW).floor() as usize).max(1);
-            let first = self.agents_first.min(agents.len().saturating_sub(room));
-            for (slot, index) in agents.into_iter().skip(first).take(room).enumerate() {
-                layout.rows.push((
-                    [
-                        x + 9.0,
-                        y + 8.0 + slot as f32 * RAIL_ROW,
-                        w - 18.0,
-                        RAIL_ROW,
-                    ],
-                    Item::Agent(index),
-                ));
+            let total = items.len();
+            // A list that does not fit gives its last slot to a "+N" tile.
+            let overflow = total > room && room > 1;
+            let shown = if overflow { room - 1 } else { room };
+            let first = self.agents_first.min(total.saturating_sub(shown));
+            let slot_rect = |slot: usize| {
+                [
+                    x + 9.0,
+                    y + 8.0 + slot as f32 * RAIL_ROW,
+                    w - 18.0,
+                    RAIL_ROW,
+                ]
+            };
+            for (slot, item) in items.into_iter().skip(first).take(shown).enumerate() {
+                layout.rows.push((slot_rect(slot), item));
             }
             layout.visible = layout.rows.len();
-            layout.entries = layout.visible.max(layout.entries);
+            if overflow {
+                let hidden = total - layout.visible;
+                layout.more = Some((slot_rect(shown), hidden));
+            }
+            layout.entries = total;
             return layout;
         }
         layout.header = [x, y, w, AGENTS_HEADER];
@@ -171,30 +251,53 @@ impl PanelsState {
             layout.empty = Some([x + 14.0, body_top + 4.0, (w - 28.0).max(0.0), 36.0]);
             return layout;
         }
-        let height_of = |entry: &Entry| match entry {
-            Entry::Caption(_) => CAPTION,
-            Entry::Row(_) => ROW,
+        // A list that fits whole starts at the top; one that does not keeps a line for its
+        // "N more" cue.
+        let total: f32 = entries.iter().map(entry_height).sum();
+        let overflow = total > body_bottom - body_top;
+        let body_bottom = if overflow {
+            body_bottom - MORE_CUE
+        } else {
+            body_bottom
         };
         // The scroll position counts entries; keep it inside the list.
-        let mut first = self.agents_first.min(entries.len().saturating_sub(1));
-        // A list that fits whole starts at the top.
-        let total: f32 = entries.iter().map(height_of).sum();
-        if total <= body_bottom - body_top {
-            first = 0;
-        }
+        let first = if overflow {
+            self.agents_first.min(entries.len().saturating_sub(1))
+        } else {
+            0
+        };
         let mut cursor = body_top;
-        for entry in entries.iter().skip(first) {
-            let height = height_of(entry);
-            if cursor + height > body_bottom {
+        let mut shown_rows = 0;
+        for (at, entry) in entries.iter().enumerate().skip(first) {
+            let height = entry_height(entry);
+            // A caption needs the first row of its group under it, or it hangs alone.
+            let needs = match (entry, entries.get(at + 1)) {
+                (Entry::Caption(_), Some(next)) => height + entry_height(next),
+                _ => height,
+            };
+            if cursor + needs > body_bottom {
                 break;
             }
             let rect = [x + PAD, cursor, (w - 2.0 * PAD).max(0.0), height];
             match entry {
                 Entry::Caption(text) => layout.captions.push((rect, text)),
-                Entry::Row(item) => layout.rows.push((rect, *item)),
+                Entry::Row(item) => {
+                    layout.rows.push((rect, *item));
+                    shown_rows += 1;
+                }
             }
             layout.visible += 1;
             cursor += height;
+        }
+        if overflow {
+            let rows = entries
+                .iter()
+                .filter(|entry| matches!(entry, Entry::Row(_)))
+                .count();
+            layout.more = Some((
+                [x + PAD, body_bottom, (w - 2.0 * PAD).max(0.0), MORE_CUE],
+                rows.saturating_sub(shown_rows),
+            ));
         }
         layout
     }
@@ -381,6 +484,26 @@ pub(in crate::app) fn draw_agents(
         for &(rect, item) in &layout.rows {
             draw_rail_agent(scene, rect, item, state, pointer, colors, appearance);
         }
+        if let Some((rect, hidden)) = layout.more {
+            // What did not fit: a tile that counts it.
+            let size = 32.0;
+            let tile = [
+                rect[0] + (rect[2] - size) * 0.5,
+                rect[1] + (rect[3] - size) * 0.5,
+                size,
+                size,
+            ];
+            shape(scene, tile, 9.0, tokens::tray(colors.dark), NONE);
+            scene.text(UiText {
+                rect: tile,
+                text: format!("+{hidden}"),
+                size: 11.0,
+                color: tokens::text_secondary(colors.dark),
+                weight: true,
+                align_center: true,
+                ..Default::default()
+            });
+        }
         if let Some(rect) = layout.empty {
             // Nothing runs: a faint tile marks where agents will appear.
             shape(scene, rect, 9.0, tokens::tray(colors.dark), NONE);
@@ -453,6 +576,16 @@ pub(in crate::app) fn draw_agents(
     for &(rect, item) in &layout.rows {
         draw_row(scene, rect, item, state, pointer, colors, appearance);
     }
+    if let Some((rect, hidden)) = layout.more {
+        label(
+            scene,
+            [rect[0] + 6.0, rect[1] + 2.0, rect[2] - 12.0, rect[3] - 2.0],
+            &format!("{hidden} more"),
+            11.0,
+            t3,
+            false,
+        );
+    }
 }
 
 fn draw_rail_agent(
@@ -465,13 +598,24 @@ fn draw_rail_agent(
     appearance: &super::super::appearance::Appearance,
 ) {
     use crate::app::tokens;
-    let Item::Agent(index) = item else { return };
-    let Some(agent) = state.activity.agents.get(index) else {
-        return;
-    };
     if contains(rect, pointer) {
         shape(scene, rect, 12.0, tokens::row_hover(colors.dark), NONE);
     }
+    let (process, status) = match item {
+        Item::Agent(index) => {
+            let Some(agent) = state.activity.agents.get(index) else {
+                return;
+            };
+            (agent_tile(state, agent), PanelsState::agent_status(agent))
+        }
+        // A process is a tile with the running dot, smaller company for the agents above it.
+        Item::Process(index) => {
+            let Some(bg) = state.activity.background.get(index) else {
+                return;
+            };
+            (process_tile(state, bg), Some(Status::Running))
+        }
+    };
     let size = 32.0;
     let at = [
         rect[0] + (rect[2] - size) * 0.5,
@@ -482,8 +626,8 @@ fn draw_rail_agent(
         scene,
         at,
         size,
-        Some(&agent_tile(state, agent)),
-        PanelsState::agent_status(agent),
+        Some(&process),
+        status,
         colors.sidebar,
         colors,
         appearance,

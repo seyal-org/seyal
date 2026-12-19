@@ -79,6 +79,19 @@ pub(super) fn tab_subtitle(
     }
 }
 
+/// Where a tab row draws its tile, and where its text starts. The hold-key hints and the tests
+/// read the same geometry, so a badge placed over the tile never reaches the text.
+pub(in crate::app) fn tab_row_tile([x, y, _, h]: Rect) -> Rect {
+    let size = TILE_SIZE.min(h - 8.0);
+    [x + 10.0, y + (h - size) * 0.5, size, size]
+}
+
+/// The x where a tab row's title and subtitle begin.
+pub(in crate::app) fn tab_row_text_x(row: Rect) -> f32 {
+    let tile = tab_row_tile(row);
+    tile[0] + tile[2] + 10.0
+}
+
 /// `own_lens` is false when the caller draws one gliding lens under every row.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw_tab_row_with(
@@ -106,7 +119,7 @@ pub(super) fn draw_tab_row_with(
     } else {
         colors.sidebar
     };
-    let text_x = tile_x + tile_size + 10.0;
+    let text_x = tab_row_text_x(r);
     let mut right = x + w - 10.0;
     // The state is a chip, or (where the chip has no room) the tile's dot: never both.
     let status = tab.status.filter(|_| appearance.show_status);

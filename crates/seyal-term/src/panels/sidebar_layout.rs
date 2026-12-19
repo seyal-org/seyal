@@ -78,6 +78,41 @@ pub(in crate::app) fn split_footer(rect: Rect, rail: bool) -> (Rect, Rect) {
     ([x, y, w, h - foot], chip)
 }
 
+/// The height the tab list needs to show every row: what [`sidebar_layout_with`] keeps for its
+/// heading (or the rail's top), the rows, and the room it leaves above the section under it.
+pub(in crate::app) fn list_height(
+    row_count: usize,
+    metrics: SidebarMetrics,
+    owner: &dyn Fn(usize) -> Option<usize>,
+) -> f32 {
+    let rail = metrics.rail;
+    let tab_height = if rail {
+        RAIL_ITEM
+    } else {
+        (metrics.text * 2.0 + 9.0).max(TAB_ROW)
+    };
+    let spacing = if rail { RAIL_GAP } else { metrics.spacing };
+    // An empty list keeps a line for "No tabs yet".
+    let empty = if row_count == 0 && !rail { 20.0 } else { 0.0 };
+    let rows: f32 = empty
+        + (0..row_count)
+            .map(|i| {
+                if owner(i).is_some() {
+                    CHILD_ROW.min(tab_height) + if i == 0 { 0.0 } else { CHILD_GAP }
+                } else {
+                    tab_height + if i == 0 { 0.0 } else { spacing }
+                }
+            })
+            .sum::<f32>();
+    let top = if rail {
+        SIDEBAR_TOP_PAD + 4.0
+    } else {
+        SIDEBAR_HEADING_HEIGHT.max(metrics.text + 8.0) + 7.0
+    };
+    let rail_add = if rail { ADD_SIZE + RAIL_GAP + 4.0 } else { 0.0 };
+    top + rows + rail_add + if rail { 14.0 } else { 6.0 } + 8.0
+}
+
 #[cfg(test)]
 pub(in crate::app) fn sidebar_layout(rect: Rect, row_count: usize, first: usize) -> SidebarLayout {
     sidebar_layout_with(rect, row_count, first, SidebarMetrics::default(), &|_| None)

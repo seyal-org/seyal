@@ -14,22 +14,26 @@ const HEADER_TEXT_GAP: f32 = 4.0;
 pub(super) const PANE_CONTROL_SIZE: f32 = 24.0;
 pub(super) const PANE_CONTROL_COUNT: usize = 4;
 
-/// Width a header keeps for the pane icon and title next to a single row of controls.
-const HEADER_TITLE_MIN: f32 = 96.0;
-
-/// Controls sit in one row only when the title keeps room beside them; narrower headers stack
-/// them in two (then one) columns so the title and cwd stay readable.
-pub(super) fn pane_control_columns(width: f32) -> usize {
-    let fit = ((width / PANE_CONTROL_SIZE) as usize).clamp(1, PANE_CONTROL_COUNT);
-    if width >= PANE_CONTROL_COUNT as f32 * PANE_CONTROL_SIZE + HEADER_TITLE_MIN {
-        PANE_CONTROL_COUNT
-    } else {
-        fit.min(2)
+/// How many header controls a header of this width has, always in one row (the last ones win:
+/// close, then expand). Narrower headers have fewer rather than wrapping onto a second row, so
+/// the header height never depends on the width.
+pub(super) fn pane_control_count(width: f32) -> usize {
+    match width {
+        w if w >= 230.0 => PANE_CONTROL_COUNT,
+        w if w >= 160.0 => 2,
+        w if w >= 120.0 => 1,
+        _ => 0,
     }
 }
 const PANEL_GAP: f32 = 8.0;
 /// The space between the pane cards and the right panel card.
 const RIGHT_PANEL_GAP: f32 = 10.0;
+
+/// Points between the right panel's outer edge and the pane grid's: its margin to the window and
+/// the gap to the panes (their own half gap included).
+pub(super) fn right_panel_overhead(pane_gap: f32) -> f32 {
+    PANEL_GAP + (RIGHT_PANEL_GAP - pane_gap * 0.5).max(0.0)
+}
 
 pub(super) fn contains([x, y, w, h]: Rect, [px, py]: Point) -> bool {
     px >= x && px < x + w && py >= y && py < y + h
@@ -104,8 +108,7 @@ impl Geometry {
         }
         if plan.right > 0.0 {
             let panel_x = width - plan.right - PANEL_GAP;
-            let half_gap = self.appearance.metrics.pane_gap * 0.5;
-            right = panel_x - (RIGHT_PANEL_GAP - half_gap).max(0.0);
+            right = panel_x - (right_panel_overhead(self.appearance.metrics.pane_gap) - PANEL_GAP);
             self.right_panel = Some([panel_x, top, plan.right, height]);
         }
         self.workspace = [left, top, (right - left).max(0.0), height];
@@ -140,11 +143,9 @@ impl Geometry {
         let card_w = (x + right * w + inset(right, -1.0) - card_x).max(0.0);
         let card_h = (y + bottom * h + inset(bottom, -1.0) - card_y).max(0.0);
         let card = [card_x, card_y, card_w, card_h];
-        let control_rows = PANE_CONTROL_COUNT.div_ceil(pane_control_columns(card_w));
         let first_line = HEADER_HEIGHT.max(self.appearance.metrics.text_size + 5.0);
         let header_height = if self.appearance.show_header {
             first_line
-                + (control_rows - 1) as f32 * PANE_CONTROL_SIZE
                 + self.appearance.header_lines() as f32 * self.appearance.header_detail_height()
         } else {
             0.0

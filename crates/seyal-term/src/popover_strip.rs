@@ -86,6 +86,9 @@ fn draw_dialog(app: &App, scene: &mut UiScene, l: &Layout, colors: &Colors) {
             12.5,
             false,
         );
+        for line in &hint.more {
+            text(scene, line.rect, &line.text, colors.muted, 12.5, false);
+        }
     }
     let state = |focus: Focus| ButtonState {
         focused: strip.focus == focus,

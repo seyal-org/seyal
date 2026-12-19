@@ -4,7 +4,7 @@ use super::{
     gpu::{Motion, UiColor, UiScene, UiShape, UiText},
     scene::{
         HEADER_HEIGHT, PANE_CONTROL_COUNT, PANE_CONTROL_SIZE, Point, Rect, TITLE_HEIGHT, contains,
-        pane_control_columns,
+        pane_control_count,
     },
     tabstrip::{CLOSE_SIZE, TAB_GAP, TAB_MAX_WIDTH, TAB_MIN_WIDTH},
 };
@@ -799,20 +799,19 @@ impl PaneControl {
     }
 }
 
+/// The controls of a header, in one row at its right edge. A narrow header has fewer of them
+/// (see [`pane_control_count`]); they never wrap onto a second row.
 pub(super) fn header_buttons([x, y, w, h]: Rect) -> impl Iterator<Item = (Rect, PaneControl)> {
     let size = PANE_CONTROL_SIZE;
-    let columns = pane_control_columns(w);
-    let margin = (w - columns as f32 * size).clamp(0.0, 6.0);
+    let count = pane_control_count(w);
     let top = ((HEADER_HEIGHT - size) * 0.5).max(0.0);
+    let margin = (w - count as f32 * size).clamp(0.0, 6.0);
     PaneControl::ALL
         .into_iter()
+        .skip(PANE_CONTROL_COUNT - count)
         .enumerate()
-        .filter_map(move |(i, control)| {
-            let row = i / columns;
-            let col = i % columns;
-            let count = (PANE_CONTROL_COUNT - row * columns).min(columns);
+        .filter_map(move |(col, control)| {
             let left = w - margin - (count - col) as f32 * size;
-            let top = top + row as f32 * size;
             (left >= 0.0 && top + size <= h).then_some(([x + left, y + top, size, size], control))
         })
 }
@@ -1085,8 +1084,11 @@ pub(super) fn header(
     let show_controls = reveal > 0.0;
     let controls_start = scene.len();
     for (rect, control) in header_buttons(bounds) {
-        // The room is kept either way, so nothing moves when the controls appear.
-        right = right.min(rect[0] - 4.0);
+        // Room is reserved only while the controls are (or are about to be) shown: a pane
+        // without them gives the title and path the whole header.
+        if wanted {
+            right = right.min(rect[0] - 4.0);
+        }
         if !show_controls {
             continue;
         }
@@ -1118,7 +1120,7 @@ pub(super) fn header(
     let mid = y + first_line * 0.5;
     let tile_x = x + 14.0;
     let mut title_x = x + 14.0;
-    if right - x >= 40.0 && first_line >= HEADER_TILE + 4.0 {
+    if w >= 60.0 && first_line >= HEADER_TILE + 4.0 {
         super::process_tile::draw(
             scene,
             [tile_x, mid - HEADER_TILE * 0.5],
@@ -1136,27 +1138,27 @@ pub(super) fn header(
     let status = status
         .filter(|_| appearance.show_status)
         .filter(|status| *status != Status::Idle || process.is_some());
-    // A location chip keeps its room (the name, and the state when it fits) before the title
-    // takes its share.
-    let chip_room = location.map_or(0.0, |place| {
-        super::connections::location_width(place).min((right - title_x).max(0.0) * 0.72)
-    });
-    let title_share = if location.is_some() { 1.0 } else { 0.6 };
-    let title_room =
-        ((right - title_x) - chip_room - if location.is_some() { 8.0 } else { 0.0 }).max(0.0);
-    // The name is measured in the weight it is drawn in; the path starts 10 points after it.
-    let measured = super::kit::text_width_w(
-        title,
-        HEADER_TITLE_SIZE,
-        if focused {
-            super::kit::Weight::Semibold
-        } else {
-            super::kit::Weight::Medium
+    let minimal = appearance.header == HeaderDensity::Minimal;
+    let cwd = cwd.filter(|_| appearance.show_cwd);
+    // Every width is measured in the face it is drawn in.
+    let title_weight = if focused {
+        super::kit::Weight::Semibold
+    } else {
+        super::kit::Weight::Medium
+    };
+    let alloc = allocate_header(
+        right - title_x,
+        HeaderWant {
+            title: super::kit::text_width_w(title, HEADER_TITLE_SIZE, title_weight),
+            location: location.map_or(0.0, super::connections::location_width),
+            path: cwd
+                .filter(|_| minimal)
+                .map_or(0.0, |cwd| super::kit::text_width(cwd, HEADER_PATH_SIZE)),
+            chip: status.filter(|_| minimal).map(status_pill_width),
         },
     );
-    let title_width = (measured + 2.0).min(title_room * title_share);
     scene.text(UiText {
-        rect: [title_x, y, title_width.max(0.0), first_line],
+        rect: [title_x, y, alloc.title, first_line],
         text: title.to_owned(),
         color: if focused {
             colors.text
@@ -1169,58 +1171,51 @@ pub(super) fn header(
         ellipsize_middle: true,
         ..UiText::default()
     });
-    let mut cursor = title_x + title_width + 10.0;
-    if let Some(place) = location {
-        // The host's name and state, right after the title; the controls' room stays free.
-        let room = (right - cursor).max(0.0);
-        let used =
-            super::connections::draw_location(scene, [cursor, y, room, first_line], place, colors);
+    let mut cursor = title_x + alloc.title + HEADER_GAP;
+    if let Some(place) = location.filter(|_| alloc.location > 0.0) {
+        // The host's name and state, right after the title.
+        let used = super::connections::draw_location(
+            scene,
+            [cursor, y, alloc.location, first_line],
+            place,
+            colors,
+        );
         if used > 0.0 {
             cursor += used + 8.0;
         }
     }
-    if appearance.header == HeaderDensity::Minimal {
+    if minimal {
         // The muted tilde path (its start elided so the folder stays visible), then the chip.
-        let cwd = cwd.filter(|_| appearance.show_cwd);
-        let chip_room = status.map_or(0.0, |s| {
-            (s.label().chars().count() as f32 * 10.5 * 0.56 + 26.0).min(132.0) + 8.0
-        });
-        if let Some(cwd) = cwd {
-            let wanted = cwd.chars().count() as f32 * HEADER_PATH_SIZE * 0.56 + 4.0;
-            let room = (right - cursor - chip_room).max(0.0);
-            let width = wanted.min(room);
-            if width >= 24.0 {
-                scene.text(UiText {
-                    rect: [cursor, y, width, first_line],
-                    text: cwd.to_owned(),
-                    color: [colors.muted[0], colors.muted[1], colors.muted[2], 170],
-                    size: HEADER_PATH_SIZE,
-                    ellipsize_start: true,
-                    ..UiText::default()
-                });
-                cursor += width + 8.0;
-            }
+        if let Some(cwd) = cwd.filter(|_| alloc.path > 0.0) {
+            scene.text(UiText {
+                rect: [cursor, y, alloc.path, first_line],
+                text: cwd.to_owned(),
+                color: [colors.muted[0], colors.muted[1], colors.muted[2], 170],
+                size: HEADER_PATH_SIZE,
+                ellipsize_start: true,
+                ..UiText::default()
+            });
+            cursor += alloc.path + 8.0;
         }
         if let Some(status) = status {
-            let room = (right - cursor).max(0.0);
-            let wanted = (chip_room - 8.0).min(room);
-            let used = status_pill(scene, [cursor, y, wanted, first_line], status, colors);
-            if used == 0.0 && room >= STATUS_RING {
-                status_mark(
-                    scene,
-                    [cursor, mid - STATUS_RING * 0.5, STATUS_RING, STATUS_RING],
-                    status,
-                    colors,
-                );
+            match alloc.chip {
+                ChipForm::Full => {
+                    status_pill(
+                        scene,
+                        [cursor, y, status_pill_width(status), first_line],
+                        status,
+                        colors,
+                    );
+                }
+                ChipForm::Dot => status_dot(scene, [cursor, mid], status, colors),
+                ChipForm::None => {}
             }
         }
     } else {
         let title_size = colors.metrics.text_size;
         let detail_size = title_size - 1.0;
         let row_height = appearance.header_detail_height();
-        let control_rows = PANE_CONTROL_COUNT.div_ceil(pane_control_columns(w));
-        let mut detail_y = y + first_line + (control_rows - 1) as f32 * PANE_CONTROL_SIZE;
-        let cwd = cwd.filter(|_| appearance.show_cwd);
+        let mut detail_y = y + first_line;
         let detail_x = tile_x.min(x + 8.0 + w * 0.25);
         let detail_width = x + w - 8.0 - detail_x;
         if appearance.header == HeaderDensity::Detailed && appearance.show_cwd {
@@ -1254,6 +1249,94 @@ pub(super) fn header(
             status,
             colors,
         );
+    }
+}
+
+/// Points between the title and what follows it on the first line.
+const HEADER_GAP: f32 = 10.0;
+/// Room a status dot takes (a 8 pt dot).
+const STATUS_DOT: f32 = 8.0;
+/// The least a path is worth drawing at.
+const PATH_MIN: f32 = 28.0;
+
+/// How the status chip is drawn when the header is short of room: the word and dot, or a
+/// coloured dot alone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ChipForm {
+    Full,
+    Dot,
+    None,
+}
+
+/// The widths a header's first line would like, in points.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct HeaderWant {
+    pub title: f32,
+    pub location: f32,
+    pub path: f32,
+    /// The full status chip, if there is a status on this line.
+    pub chip: Option<f32>,
+}
+
+/// What the first line gives each part.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct HeaderAlloc {
+    pub title: f32,
+    pub location: f32,
+    pub path: f32,
+    pub chip: ChipForm,
+}
+
+/// Shares `avail` points (from the title's left edge to where the controls start, or the right
+/// padding when none are shown) by priority: the title is never cut while it fits, then the
+/// status chip (its word, else a dot), then the host chip, and the path takes what is left and
+/// is the first to be cut or dropped. Only a title that cannot fit beside even a dot is cut.
+pub(super) fn allocate_header(avail: f32, want: HeaderWant) -> HeaderAlloc {
+    let avail = avail.max(0.0);
+    let space = |chip: f32| chip + HEADER_GAP;
+    let (chip, chip_space) = match want.chip {
+        Some(full) if want.title + space(full) <= avail => (ChipForm::Full, space(full)),
+        Some(_) => (ChipForm::Dot, space(STATUS_DOT)),
+        None => (ChipForm::None, 0.0),
+    };
+    let (chip, chip_space) = if chip == ChipForm::Dot && avail < chip_space + 24.0 {
+        (ChipForm::None, 0.0)
+    } else {
+        (chip, chip_space)
+    };
+    let title = want.title.min((avail - chip_space).max(0.0));
+    let mut rest = avail - title - chip_space;
+    let mut location = 0.0;
+    if want.location > 0.0 {
+        let room = rest - HEADER_GAP;
+        if room >= want.location.min(48.0) {
+            location = want.location.min(room);
+            rest -= location + HEADER_GAP;
+        }
+    }
+    let room = rest - HEADER_GAP;
+    let path = if want.path > 0.0 && room >= PATH_MIN {
+        want.path.min(room)
+    } else {
+        0.0
+    };
+    HeaderAlloc {
+        title,
+        location,
+        path,
+        chip,
+    }
+}
+
+/// The status as a coloured dot centred on `at`, for a header too narrow for the chip's word.
+/// A waiting background task stays a hollow ring, so the shape still says something.
+fn status_dot(scene: &mut UiScene, [x, y]: Point, status: Status, colors: ChromeColors) {
+    let base = colors.status_color(status);
+    let rect = [x, y - STATUS_DOT * 0.5, STATUS_DOT, STATUS_DOT];
+    if matches!(status, Status::Background(_)) {
+        shape(scene, rect, STATUS_DOT * 0.5, NONE, base);
+    } else {
+        shape(scene, rect, STATUS_DOT * 0.5, base, NONE);
     }
 }
 
@@ -1551,14 +1634,21 @@ mod tests {
     use crate::app::scene::Geometry;
 
     #[test]
-    fn header_controls_fit_normal_and_narrow_tiles_at_full_size() {
-        for width in [480, 112, 88, 66, 44] {
+    fn header_controls_stay_in_one_row_and_thin_out_as_the_header_narrows() {
+        let mut previous = PANE_CONTROL_COUNT;
+        for width in [480, 240, 200, 150, 112, 88, 66, 44] {
             let geometry = Geometry::new((width, 400), 1.0, (8.0, 16.0));
             let [x, y, w, h] = geometry.pane([0.0, 0.0, 1.0, 1.0]).header;
             let buttons = header_buttons([x, y, w, h]).collect::<Vec<_>>();
-            assert_eq!(buttons.len(), 4);
-            for (i, ([left, top, bw, bh], control)) in buttons.iter().copied().enumerate() {
-                assert_eq!(control, PaneControl::ALL[i]);
+            assert_eq!(buttons.len(), pane_control_count(w));
+            assert!(buttons.len() <= previous, "fewer controls as it narrows");
+            previous = buttons.len();
+            // One row: every control shares the same top, and the last one is Close.
+            assert!(buttons.iter().all(|(r, _)| r[1] == buttons[0].0[1]));
+            if let Some((_, control)) = buttons.last() {
+                assert_eq!(*control, PaneControl::Close);
+            }
+            for (i, ([left, top, bw, bh], _)) in buttons.iter().copied().enumerate() {
                 assert_eq!([bw, bh], [24.0, 24.0]);
                 assert!(left >= x && left + bw <= x + w);
                 assert!(top >= y && top + bh <= y + h);
@@ -1567,6 +1657,8 @@ mod tests {
                 }));
             }
         }
+        assert_eq!(pane_control_count(480.0), 4);
+        assert_eq!(pane_control_count(100.0), 0);
     }
 
     #[test]
@@ -1610,23 +1702,89 @@ mod tests {
         );
     }
 
-    #[test]
-    fn narrow_headers_keep_room_for_the_title() {
-        for width in [480.0f32, 300.0, 200.0, 117.0, 90.0] {
-            let controls = header_buttons([0.0, 0.0, width, 80.0])
-                .map(|(r, _)| r[0])
-                .fold(width, f32::min);
-            let space = controls - 29.0;
-            if width >= 117.0 {
-                assert!(
-                    space >= 24.0,
-                    "width {width}: only {space}px left for the title"
-                );
-            }
+    fn want(title: f32, path: f32, chip: Option<f32>) -> HeaderWant {
+        HeaderWant {
+            title,
+            location: 0.0,
+            path,
+            chip,
         }
-        // One row of four controls only when the title keeps at least ~96px beside them.
-        assert_eq!(pane_control_columns(192.0), 4);
-        assert_eq!(pane_control_columns(191.0), 2);
+    }
+
+    #[test]
+    fn a_narrow_header_keeps_the_title_whole_and_gives_way_with_the_path_then_the_chip_word() {
+        // 600 pt window with a split: the pane header has about 150 pt after the tile and the
+        // controls. The title (40) and the chip (70) fit; the path is what is cut.
+        let got = allocate_header(150.0, want(40.0, 120.0, Some(70.0)));
+        assert_eq!(got.title, 40.0);
+        assert_eq!(got.chip, ChipForm::Full);
+        assert!(got.path == 0.0 || got.path <= 150.0 - 40.0 - 80.0 - 10.0);
+        // A little narrower: the word gives way to a dot, the title stays whole.
+        let got = allocate_header(90.0, want(60.0, 100.0, Some(70.0)));
+        assert_eq!((got.title, got.chip, got.path), (60.0, ChipForm::Dot, 0.0));
+        // Narrower than the title: only then is it cut, and never to nothing beside the dot.
+        let got = allocate_header(50.0, want(80.0, 100.0, Some(70.0)));
+        assert!(got.title > 0.0 && got.title < 80.0, "{got:?}");
+        assert_eq!(got.chip, ChipForm::Dot);
+        assert_eq!(got.path, 0.0);
+        // No room for a dot beside a readable title: the title takes it all.
+        let got = allocate_header(30.0, want(80.0, 0.0, Some(70.0)));
+        assert_eq!((got.title, got.chip), (30.0, ChipForm::None));
+    }
+
+    #[test]
+    fn a_split_header_shows_short_titles_whole_and_a_wide_one_frees_the_hidden_controls_room() {
+        // A split pane: 190 pt from the title to the controls.
+        for title in [14.0, 22.0, 30.0] {
+            let got = allocate_header(190.0 - 96.0, want(title, 0.0, None));
+            assert_eq!(got.title, title, "a short title is never cut");
+        }
+        // Wide pane, controls hidden (not hovered): their 100 pt go to the path.
+        let (avail, controls) = (330.0, 100.0);
+        let shown = allocate_header(avail - controls, want(50.0, 200.0, Some(70.0)));
+        let hidden = allocate_header(avail, want(50.0, 200.0, Some(70.0)));
+        assert_eq!((shown.chip, hidden.chip), (ChipForm::Full, ChipForm::Full));
+        assert!(hidden.path > shown.path);
+        assert!(
+            hidden.path >= 190.0,
+            "nearly the whole path fits with nothing reserved"
+        );
+        assert!(shown.path < 200.0);
+        // Everything the line draws stays within the room.
+        for got in [shown, hidden] {
+            let chip = if got.chip == ChipForm::Full {
+                70.0 + 10.0
+            } else {
+                0.0
+            };
+            assert!(got.title + HEADER_GAP + got.path + chip <= avail + 0.01);
+        }
+    }
+
+    #[test]
+    fn the_host_chip_comes_before_the_path_and_the_path_is_dropped_when_too_short_to_read() {
+        let got = allocate_header(
+            200.0,
+            HeaderWant {
+                title: 50.0,
+                location: 80.0,
+                path: 120.0,
+                chip: None,
+            },
+        );
+        assert_eq!(got.location, 80.0);
+        assert!(got.path < 120.0 && got.path >= PATH_MIN);
+        let got = allocate_header(
+            155.0,
+            HeaderWant {
+                title: 50.0,
+                location: 80.0,
+                path: 120.0,
+                chip: None,
+            },
+        );
+        assert_eq!(got.location, 80.0);
+        assert_eq!(got.path, 0.0, "a sliver of path is not drawn");
     }
 }
 

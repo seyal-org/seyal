@@ -58,7 +58,11 @@ window side; both have tests).
   action on hover; the running background processes are listed under the agents. Drag the divider above
   it to resize, or click its header to fold it to the header; it never disappears. It reads the same
   state as the bell's inbox. With `ui.tabs = titlebar` the sidebar stays and is only this section, at
-  full height. On the rail the agents are small status tiles below the tabs.
+  full height. The section is as tall as its content, up to the room the tab list leaves free (never
+  under 224 pt while it has that much to show); a longer list scrolls and ends in an "N more" line. A
+  height you dragged is kept as set (`ui.agents_height`; the default, 224, follows the content). On the
+  rail the agents and then the processes are small tiles below the tabs, with a "+N" tile for what does
+  not fit.
 - **Modes.** The sidebar is full, compact (the rail, `ui.sidebar = collapsed`) or hidden. Cmd+\ switches
   full and compact (`panel.toggle {panel: compact}`); Cmd+Option+\ shows or hides it. The sidebar's
   context menu has Collapse to Rail or Expand Sidebar. Settings calls the stored value `collapsed` Compact.
@@ -69,6 +73,13 @@ window side; both have tests).
   empty sidebar (New Tab, Collapse to Rail or Expand Sidebar, move tabs), the title-bar tab tray (move
   tabs to the sidebar) or the workspace button or a workspace row (rename, Show in Finder, copy ID,
   a row of colour swatches, Close Workspace in red).
+- **Pane headers** keep one row. The title is never cut while it fits; the path gives way first (its start
+  is elided), then the status chip drops its word and becomes a coloured dot. The controls (split, expand,
+  close) show on the focused pane and the one under the pointer, in one row at the right; a narrow header has
+  fewer of them (close and expand first) rather than a second row, and a pane that does not show them gives
+  their room to the title and path.
+- **Hold-key hints.** The tab number badges sit over each sidebar row's tile, so they cover no title,
+  subtitle or status chip; the bell's badge stops short of its count.
 - **Rail and width.** `ui.sidebar = collapsed` is a rail about 80 pt wide: one process tile per tab with a
   short label under it, the status dot on the tile and the active tab on the lens. Click selects a tab;
   right-click opens its menu. Drag the sidebar's right edge to resize it; narrower than about 150 pt it
@@ -101,9 +112,10 @@ window side; both have tests).
   missing: no repository, no changes, no folder, no agent activity.
 - **Auto-show.** `ui.right_panel = auto` shows the right panel while the focused pane has an
   agent or its repository has changes.
-- **Narrow windows** never ignore a request. The terminal keeps at least 320 pt. When both panels do not
+- **Narrow windows** never ignore a request. The terminal card keeps at least 320 pt after the gaps and margins around it. When both panels do not
   fit, they shrink toward their minimums first (the sidebar to 150 pt, the right panel to 240 pt); then the
-  full sidebar becomes the compact rail; then the panel you asked for last keeps its room and the other one
+  full sidebar becomes the compact rail, with its agent and process tiles, when the rail, the right panel at its
+  minimum and the terminal all fit; otherwise the panel you asked for last keeps its room and the other one
   steps aside (its setting is kept, and it returns when there is room or the other closes). Only the layout
   adapts; `ui.sidebar`, `ui.sidebar_width` and `ui.right_panel` are never rewritten.
 - **Workspace switch.** The old workspace's tabs (title-bar capsules or sidebar rows) slide and fade out and

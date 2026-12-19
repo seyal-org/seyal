@@ -432,23 +432,50 @@ pub(crate) struct Layout {
     pub stop: UiRect,
     pub link: UiRect,
     pub cancel: UiRect,
+    /// The summary and each choice's words, wrapped to their width (nothing is cut).
+    pub summary_lines: Vec<String>,
+    pub keep_lines: Vec<String>,
+    pub stop_lines: Vec<String>,
+    /// How many rows the table leaves out: the ones the dialog was given beyond its limit and
+    /// the ones a short window has no room for.
+    pub more_count: usize,
 }
 
 impl Layout {
     pub(crate) fn new(width: f32, height: f32, d: &Dialog) -> Self {
         let w = (width - 2.0 * MARGIN).clamp(0.0, WIDTH);
-        let stop_h = OPTION_H + 20.0;
-        let fixed =
-            2.0 * PAD + TITLE_H + SUMMARY_H + 10.0 + OPTION_H + stop_h + 2.0 * GAP + 10.0 + FOOT_H;
-        let heights: Vec<f32> = d
-            .rows
+        let inner = (w - 2.0 * PAD).max(0.0);
+        let wrap = |text: &str, width: f32, size: f32| {
+            crate::app::kit::wrap_lines(text, width.max(40.0), size, 6)
+        };
+        let summary_lines = wrap(&d.summary(), inner, 13.0);
+        let summary_h = SUMMARY_H.max(summary_lines.len() as f32 * 18.0 + 4.0);
+        let keep_lines = wrap(Dialog::KEEP_NOTE, inner - 36.0, 12.5);
+        let stop_lines: Vec<String> = d
+            .stop_lines()
             .iter()
-            .map(|r| ROW_H + if r.note.is_some() { NOTE_H } else { 0.0 })
+            .flat_map(|line| wrap(line, inner - 36.0, 12.5))
             .collect();
-        let more_h = if d.more > 0 { MORE_H } else { 0.0 };
+        let keep_h = OPTION_H.max(36.0 + 20.0 * keep_lines.len() as f32 + 8.0);
+        let stop_h = (OPTION_H + 20.0).max(36.0 + 20.0 * stop_lines.len() as f32 + 8.0);
+        let fixed =
+            2.0 * PAD + TITLE_H + summary_h + 10.0 + keep_h + stop_h + 2.0 * GAP + 10.0 + FOOT_H;
         let idle_h = if d.idle_shells > 0 { IDLE_H } else { 0.0 };
+        let room = (height - 2.0 * MARGIN).max(0.0);
+        // Rows go in while the dialog still fits the window; the rest are counted.
+        let mut heights: Vec<f32> = vec![];
+        for r in &d.rows {
+            let row_h = ROW_H + if r.note.is_some() { NOTE_H } else { 0.0 };
+            let used: f32 = heights.iter().sum::<f32>() + row_h;
+            if !heights.is_empty() && fixed + HEAD_H + used + MORE_H + idle_h > room {
+                break;
+            }
+            heights.push(row_h);
+        }
+        let more_count = d.more + (d.rows.len() - heights.len());
+        let more_h = if more_count > 0 { MORE_H } else { 0.0 };
         let table_h = HEAD_H + heights.iter().sum::<f32>() + more_h;
-        let h = (fixed + table_h + idle_h).min((height - 2.0 * MARGIN).max(0.0));
+        let h = (fixed + table_h + idle_h).min(room);
         let panel = [
             (width - w) * 0.5,
             ((height - h) * 0.5).max(MARGIN.min(height * 0.5)),
@@ -456,12 +483,11 @@ impl Layout {
             h,
         ];
         let x = panel[0] + PAD;
-        let inner = (w - 2.0 * PAD).max(0.0);
         let mut y = panel[1] + PAD;
         let title = [x, y, inner, TITLE_H];
         y += TITLE_H;
-        let summary = [x, y, inner, SUMMARY_H];
-        y += SUMMARY_H + 10.0;
+        let summary = [x, y, inner, summary_h];
+        y += summary_h + 10.0;
         let head = [x, y, inner, HEAD_H];
         y += HEAD_H;
         let mut rows = vec![];
@@ -469,7 +495,7 @@ impl Layout {
             rows.push([x, y, inner, *rh]);
             y += rh;
         }
-        let more = (d.more > 0).then(|| {
+        let more = (more_count > 0).then(|| {
             let r = [x, y, inner, MORE_H];
             y += MORE_H;
             r
@@ -480,8 +506,8 @@ impl Layout {
             r
         });
         y += 10.0;
-        let keep = [x, y, inner, OPTION_H];
-        y += OPTION_H + GAP;
+        let keep = [x, y, inner, keep_h];
+        y += keep_h + GAP;
         let stop = [x, y, inner, stop_h];
         y += stop_h + 10.0;
         let foot_y = y.max(panel[1] + panel[3] - PAD - FOOT_H);
@@ -500,6 +526,10 @@ impl Layout {
             stop,
             link,
             cancel,
+            summary_lines,
+            keep_lines,
+            stop_lines,
+            more_count,
         }
     }
 
@@ -670,5 +700,39 @@ mod tests {
         assert_eq!(l.target(mid(l.link)), Some(Focus::Settings));
         assert_eq!(l.target(mid(l.cancel)), Some(Focus::Cancel));
         assert_eq!(l.target([0.0, 0.0]), None);
+    }
+
+    #[test]
+    fn a_small_window_wraps_the_words_and_trims_the_table_instead_of_cutting_text() {
+        let d = describe(Verb::Close, &running(9), &layout(), &json!([]));
+        for (width, height) in [(610.0, 600.0), (420.0, 520.0), (1300.0, 820.0)] {
+            let l = Layout::new(width, height, &d);
+            assert!(
+                l.panel[1] >= 0.0 && l.panel[1] + l.panel[3] <= height,
+                "{width}x{height}: the panel stays in the window: {:?}",
+                l.panel
+            );
+            // Every choice is tall enough for all its wrapped lines.
+            assert!(l.keep[3] >= 36.0 + 20.0 * l.keep_lines.len() as f32);
+            assert!(l.stop[3] >= 36.0 + 20.0 * l.stop_lines.len() as f32);
+            for line in l
+                .keep_lines
+                .iter()
+                .chain(&l.stop_lines)
+                .chain(&l.summary_lines)
+            {
+                assert!(!line.contains('\u{2026}'), "{width}: {line}");
+            }
+            // The buttons stay inside the panel, and the rows left out are counted.
+            if width > 1000.0 {
+                assert!(l.cancel[1] + l.cancel[3] <= l.panel[1] + l.panel[3] + 0.5);
+            }
+            assert_eq!(l.rows.len() + l.more_count, d.rows.len() + d.more);
+        }
+        let narrow = Layout::new(420.0, 520.0, &d);
+        assert!(
+            narrow.keep_lines.len() > 1,
+            "the note wraps in a narrow window"
+        );
     }
 }

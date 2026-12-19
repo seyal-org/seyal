@@ -443,7 +443,36 @@ pub(crate) struct HintLine {
     pub rect: UiRect,
     pub before: String,
     pub chord: String,
+    /// What follows the cap on the first line.
     pub after: String,
+    /// What did not fit beside the cap: wrapped under it, full width, so no text is cut.
+    pub more: Vec<Line>,
+}
+
+/// The words of `after` that fit in `first` points, and the rest wrapped to `width`.
+fn split_hint(after: &str, first: f32, width: f32) -> (String, Vec<String>) {
+    let words: Vec<&str> = after.split_whitespace().collect();
+    let mut taken = 0;
+    let mut line = String::new();
+    for word in &words {
+        let next = if line.is_empty() {
+            (*word).to_owned()
+        } else {
+            format!("{line} {word}")
+        };
+        if super::kit::text_width(&next, 12.5) > first {
+            break;
+        }
+        line = next;
+        taken += 1;
+    }
+    let rest = words[taken..].join(" ");
+    let more = if rest.is_empty() {
+        vec![]
+    } else {
+        wrapped(&rest, width, 12.5, 8)
+    };
+    (line, more)
 }
 
 /// Where the close dialog's parts are: a centred panel over the whole window, with a scrim behind.
@@ -554,8 +583,20 @@ impl Layout {
             .iter()
             .map(|d| d.len() as f32 * TEXT_LINE)
             .sum::<f32>();
-        if strip.hint.is_some() {
-            height += TEXT_LINE + 4.0;
+        let hint_text = strip.hint.as_ref().map(|h| {
+            let after = if h.secs > 0 {
+                format!("within {} seconds. The program is not restored.", h.secs)
+            } else {
+                "to bring the pane back.".to_owned()
+            };
+            let first = inner
+                - (super::kit::text_width("Reopen with", 12.5) + 6.0)
+                - super::kit::keycap_width(&h.chord)
+                - 6.0;
+            split_hint(&after, first, inner)
+        });
+        if let Some((_, more)) = &hint_text {
+            height += TEXT_LINE + 4.0 + more.len() as f32 * TEXT_LINE;
         }
         height += 16.0 + BUTTON_H + PAD;
         if link_below {
@@ -591,21 +632,23 @@ impl Layout {
         for d in &details {
             detail_lines.extend(put(d, TEXT_LINE, &mut cursor));
         }
-        let hint = strip.hint.as_ref().map(|h| {
-            cursor += 4.0;
-            let line = HintLine {
-                rect: [left, cursor, inner, TEXT_LINE],
-                before: "Reopen with".to_owned(),
-                chord: h.chord.clone(),
-                after: if h.secs > 0 {
-                    format!("within {} seconds. The program is not restored.", h.secs)
-                } else {
-                    "to bring the pane back.".to_owned()
-                },
-            };
-            cursor += TEXT_LINE;
-            line
-        });
+        let hint = strip
+            .hint
+            .as_ref()
+            .zip(hint_text)
+            .map(|(h, (after, more))| {
+                cursor += 4.0;
+                let rect = [left, cursor, inner, TEXT_LINE];
+                cursor += TEXT_LINE;
+                let more = put(&more, TEXT_LINE, &mut cursor);
+                HintLine {
+                    rect,
+                    before: "Reopen with".to_owned(),
+                    chord: h.chord.clone(),
+                    after,
+                    more,
+                }
+            });
         cursor += 16.0;
         let right = x + width - PAD;
         let close = [right - close_w, cursor, close_w, BUTTON_H];
@@ -1003,6 +1046,39 @@ mod tests {
     }
 
     #[test]
+    fn the_undo_hint_wraps_whole_instead_of_being_cut() {
+        let f = Facts {
+            program: Some("node".into()),
+            ..facts()
+        };
+        let Plan::Ask(s) = plan(&f, true) else {
+            panic!()
+        };
+        for width in [260.0, 360.0, 420.0, 700.0] {
+            let l = Layout::new([0.0, 0.0, width, 800.0], &s);
+            let hint = l.hint.expect("the undo hint");
+            let mut text = hint.after.clone();
+            for line in &hint.more {
+                text.push(' ');
+                text.push_str(&line.text);
+            }
+            assert_eq!(
+                text.split_whitespace().collect::<Vec<_>>().join(" "),
+                "within 10 seconds. The program is not restored.",
+                "{width}: every word is kept"
+            );
+            assert!(!text.contains('\u{2026}'));
+            assert!(
+                l.close[1] >= hint.more.last().map_or(hint.rect[1], |m| m.rect[1]),
+                "the buttons stay under the text"
+            );
+        }
+        // At the usual width the sentence needs a second line.
+        let l = Layout::new([0.0, 0.0, 1180.0, 740.0], &s);
+        assert!(!l.hint.expect("hint").more.is_empty());
+    }
+
+    #[test]
     fn shift_tab_goes_backward() {
         let f = Facts {
             program: Some("node".into()),
@@ -1066,6 +1142,11 @@ mod tests {
                         vec![("tile", l.tile), ("keep", l.keep), ("close", l.close)];
                     parts.extend(l.link.map(|r| ("link", r)));
                     parts.extend(l.hint.as_ref().map(|h| ("hint", h.rect)));
+                    parts.extend(
+                        l.hint
+                            .iter()
+                            .flat_map(|h| h.more.iter().map(|m| ("hint-more", m.rect))),
+                    );
                     for t in l
                         .title
                         .iter()

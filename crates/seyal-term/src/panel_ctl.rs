@@ -63,6 +63,15 @@ impl App {
         !self.snapshot_mode && self.action_accepts_param(method, "config")
     }
 
+    /// What gaps and margins take from the terminal card beside the panels.
+    fn card_pad(&self) -> super::panels::CardPad {
+        super::panels::CardPad {
+            grid_gap: self.appearance.metrics.pane_gap,
+            edge: self.window_inset(),
+            right_gap: super::scene::right_panel_overhead(self.appearance.metrics.pane_gap),
+        }
+    }
+
     pub(super) fn panel_plan(&self) -> PanelPlan {
         let window_width = self.viewport_size.0 as f32 / self.scale;
         let planned = plan(
@@ -83,6 +92,7 @@ impl App {
                 right_width: right_resize::right_width(self.panels.right_width, window_width),
                 right_min: right_resize::RIGHT_MIN_WIDTH,
                 right_first: self.panels.right_first,
+                pad: self.card_pad(),
             },
         );
         self.panels.rail_fit.set(planned.rail);

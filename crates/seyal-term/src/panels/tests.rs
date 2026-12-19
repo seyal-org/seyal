@@ -58,7 +58,19 @@ fn ask(sidebar: bool, right: bool, right_first: bool) -> PanelAsk {
         right_width: 310.0,
         right_min: 240.0,
         right_first,
+        pad: PAD,
     }
+}
+
+const PAD: CardPad = CardPad {
+    grid_gap: 10.0,
+    edge: 5.0,
+    right_gap: 13.0,
+};
+
+/// The terminal card's width: the window less the panels and their gaps and margins.
+fn card_width(window: f32, p: PanelPlan) -> f32 {
+    window - p.left - p.right - PAD.total(p.left > 0.0, p.right > 0.0)
 }
 
 #[test]
@@ -72,10 +84,16 @@ fn wide_windows_show_both_panels_at_their_wanted_widths() {
 fn an_asked_for_panel_is_never_dropped_for_a_narrow_window() {
     // Sidebar alone at the owner's width.
     let p = plan(595.0, ask(true, false, false));
-    assert!(p.left > 0.0 && 595.0 - p.left >= MIN_TERMINAL, "{p:?}");
+    assert!(
+        p.left > 0.0 && card_width(595.0, p) >= MIN_TERMINAL,
+        "{p:?}"
+    );
     // Right alone.
     let p = plan(595.0, ask(false, true, true));
-    assert!(p.right > 0.0 && 595.0 - p.right >= MIN_TERMINAL, "{p:?}");
+    assert!(
+        p.right > 0.0 && card_width(595.0, p) >= MIN_TERMINAL,
+        "{p:?}"
+    );
     for width in [400.0, 450.0, 600.0, 900.0] {
         for (s, r) in [(true, false), (false, true)] {
             let p = plan(width, ask(s, r, r));
@@ -93,10 +111,12 @@ fn a_squeeze_shrinks_then_rails_then_the_last_asked_panel_wins() {
         !p.rail && p.left >= SIDEBAR_MIN_WIDTH && p.right >= 240.0,
         "{p:?}"
     );
-    assert!(p.left + p.right <= 900.0 - MIN_TERMINAL + 0.01);
-    // Rail: the full sidebar falls back to the rail beside the right panel.
-    let p = plan(660.0, ask(true, true, false));
+    assert!(card_width(900.0, p) >= MIN_TERMINAL - 0.01);
+    // Rail: the full sidebar falls back to the rail beside the right panel, when the rail, the
+    // panel's minimum and the terminal all fit.
+    let p = plan(720.0, ask(true, true, false));
     assert!(p.rail && p.left == RAIL_WIDTH && p.right >= 240.0, "{p:?}");
+    assert!(card_width(720.0, p) >= MIN_TERMINAL - 0.01, "{p:?}");
     // Still short: the panel asked for last wins and the other yields.
     let p = plan(595.0, ask(true, true, true));
     assert!(p.left == 0.0 && p.right > 0.0, "{p:?}");
@@ -816,8 +836,8 @@ fn the_divider_resizes_the_section_within_limits() {
     let rect = [0.0, 0.0, 240.0, 600.0];
     let mut state = busy(3, 2);
     let before = state.sidebar_view(rect).agents.section[3];
-    state.agents_height = before + 80.0;
-    assert_eq!(state.sidebar_view(rect).agents.section[3], before + 80.0);
+    state.agents_height = before + 40.0;
+    assert_eq!(state.sidebar_view(rect).agents.section[3], before + 40.0);
     state.agents_height = 5000.0;
     assert!(state.sidebar_view(rect).agents.section[3] <= 600.0 * 0.7 + 0.01);
     state.agents_height = 0.0;
@@ -852,15 +872,15 @@ fn with_the_tabs_in_the_title_bar_the_sidebar_is_only_the_agents_section_at_full
 }
 
 #[test]
-fn on_the_rail_agents_are_small_tiles_below_the_tabs() {
+fn on_the_rail_agents_and_processes_are_small_tiles_below_the_tabs() {
     let rect = [0.0, 0.0, 80.0, 600.0];
     let mut state = busy(2, 1);
     state.rail = true;
     let layout = state.sidebar_view(rect);
     assert_eq!(
         layout.agents.rows.len(),
-        2,
-        "agents only; processes stay off the rail"
+        3,
+        "the agents, then the process, as small tiles"
     );
     assert!(layout.agents.rows.iter().all(|(r, _)| r[2] <= 80.0 - 16.0));
     assert!(layout.agents.captions.is_empty());
@@ -1736,4 +1756,118 @@ fn a_program_in_front_of_a_pane_is_a_running_process_row() {
     );
     assert_eq!(entries[0].detail, "Running in the terminal");
     assert_eq!(entries[0].program, "sleep");
+}
+
+#[test]
+fn the_terminal_card_keeps_its_minimum_after_gaps_and_margins() {
+    for width in (500..1400).step_by(7).map(|w| w as f32) {
+        for (sidebar, right, first) in [
+            (true, true, false),
+            (true, true, true),
+            (true, false, false),
+            (false, true, true),
+        ] {
+            let p = plan(width, ask(sidebar, right, first));
+            // Only a panel that cannot shrink any further may take the card under the minimum,
+            // and then it is the one panel left.
+            let shrinkable = p.left > RAIL_WIDTH || p.right > 240.0;
+            if shrinkable || (p.left > 0.0 && p.right > 0.0) {
+                assert!(card_width(width, p) >= MIN_TERMINAL - 0.01, "{width} {p:?}");
+            }
+        }
+    }
+    // The case from the review: 610 pt wide, right panel asked for last.
+    let p = plan(610.0, ask(true, true, true));
+    assert!(card_width(610.0, p) >= MIN_TERMINAL - 0.01, "{p:?}");
+    assert!(p.right > 0.0);
+    // Wide enough for the rail beside the panel: the rail stays.
+    let p = plan(670.0, ask(true, true, true));
+    assert!(p.rail && p.left == RAIL_WIDTH && p.right >= 240.0, "{p:?}");
+    // Not enough for the rail, the panel and the terminal: the panel asked for last wins.
+    let p = plan(610.0, ask(true, true, true));
+    assert!(p.left == 0.0 && !p.rail, "{p:?}");
+}
+
+#[test]
+fn the_agents_section_follows_its_content_and_the_room_the_tabs_leave() {
+    let rect = [0.0, 0.0, 240.0, 700.0];
+    // Few things and few tabs: as tall as the content, not a fixed 224.
+    let small = busy(1, 0);
+    let small_h = small.sidebar_view(rect).agents.section[3];
+    assert!((super::agents::AGENTS_HEADER + 56.0..224.0).contains(&small_h));
+    // A lot of things and an empty workspace: it takes the room, and shows every row.
+    let many = busy(3, 7);
+    let layout = many.sidebar_view(rect).agents;
+    assert!(layout.section[3] > 224.0, "{}", layout.section[3]);
+    assert!(layout.more.is_none() || layout.section[3] >= 700.0 * 0.7);
+    // Many tabs: the section keeps its default height and scrolls, with a count of the rest.
+    let mut crowded = busy(3, 7);
+    crowded.navigator = (0..12)
+        .map(|_| NavigatorRow::Tab(plain_tab(1, None)))
+        .collect();
+    let layout = crowded.sidebar_view(rect).agents;
+    assert!(layout.section[3] >= 224.0);
+    let (cue, hidden) = layout.more.expect("an overflow cue");
+    let rows_shown = layout.rows.len();
+    assert_eq!(
+        hidden,
+        10 - rows_shown,
+        "the cue counts the rows out of view"
+    );
+    assert!(cue[3] > 0.0);
+    assert!(
+        layout
+            .rows
+            .iter()
+            .all(|(row, _)| row[1] + row[3] <= cue[1] + 0.01),
+        "rows stop above the cue"
+    );
+    assert!(
+        words_of(&drawn_sidebar(&crowded, rect, [-1.0, -1.0]))
+            .iter()
+            .any(|w| w == &format!("{hidden} more"))
+    );
+    // Processes are listed with the agents.
+    let roomy = busy(2, 3);
+    let rows = roomy.sidebar_view(rect).agents.rows;
+    assert!(
+        rows.iter()
+            .any(|(_, item)| matches!(item, super::agents::Item::Process(_)))
+    );
+    assert_eq!(rows.len(), 5, "every row fits when there is room");
+}
+
+#[test]
+fn the_rail_lists_agents_and_processes_and_counts_what_does_not_fit() {
+    let rect = [0.0, 0.0, RAIL_WIDTH, 560.0];
+    let mut state = busy(3, 7);
+    state.rail = true;
+    let layout = state.sidebar_view(rect).agents;
+    assert!(layout.rail);
+    let processes = layout
+        .rows
+        .iter()
+        .filter(|(_, item)| matches!(item, super::agents::Item::Process(_)))
+        .count();
+    let (tile, hidden) = layout.more.expect("a +N tile");
+    assert_eq!(layout.rows.len() + hidden, 10);
+    assert!(hidden > 0 && processes + 3 >= layout.rows.len().min(3));
+    assert!(
+        layout
+            .rows
+            .iter()
+            .all(|(row, _)| row[1] + row[3] <= tile[1] + 0.01),
+        "the tile is the last slot"
+    );
+    assert!(
+        words_of(&drawn_sidebar(&state, rect, [-1.0, -1.0]))
+            .iter()
+            .any(|w| w == &format!("+{hidden}"))
+    );
+    // With room for all of them there is no tile, and processes show after the agents.
+    let mut few = busy(2, 2);
+    few.rail = true;
+    let layout = few.sidebar_view([0.0, 0.0, RAIL_WIDTH, 700.0]).agents;
+    assert!(layout.more.is_none());
+    assert_eq!(layout.rows.len(), 4);
 }

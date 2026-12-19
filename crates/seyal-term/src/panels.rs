@@ -13,7 +13,7 @@ use super::{
 use serde_json::{Value, json};
 
 #[path = "panels/draw.rs"]
-mod draw;
+pub(super) mod draw;
 #[path = "panels/navigator.rs"]
 mod navigator;
 #[path = "panels/right.rs"]
@@ -111,6 +111,26 @@ pub(super) struct PanelAsk {
     pub right_min: f32,
     /// The right panel was the last one asked for; it wins a squeeze.
     pub right_first: bool,
+    /// What the terminal card loses to gaps and margins (see [`CardPad`]).
+    pub pad: CardPad,
+}
+
+/// The points between the window and the terminal card that the terminal minimum does not
+/// count: the gap inside the grid, the margin at a window edge with no panel, and the gap and
+/// margin beside the right panel.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct CardPad {
+    pub grid_gap: f32,
+    pub edge: f32,
+    pub right_gap: f32,
+}
+
+impl CardPad {
+    fn total(self, left: bool, right: bool) -> f32 {
+        self.grid_gap
+            + if left { 0.0 } else { self.edge }
+            + if right { self.right_gap } else { self.edge }
+    }
 }
 
 /// The least room the terminal keeps, in points.
@@ -123,7 +143,10 @@ pub(super) const SIDEBAR_MIN_WIDTH: f32 = 150.0;
 /// then lets the panel asked for last keep its room and the other one yield. An asked-for panel
 /// is never dropped for a fixed window width.
 pub(super) fn plan(window_width: f32, ask: PanelAsk) -> PanelPlan {
-    let room = (window_width - MIN_TERMINAL).max(0.0);
+    // The terminal card keeps MIN_TERMINAL after the gaps and margins its neighbours take.
+    let room_for = |left: bool, right: bool| {
+        (window_width - MIN_TERMINAL - ask.pad.total(left, right)).max(0.0)
+    };
     let left_want = if !ask.sidebar {
         0.0
     } else if ask.rail {
@@ -139,6 +162,7 @@ pub(super) fn plan(window_width: f32, ask: PanelAsk) -> PanelPlan {
     let right_want = if ask.right { ask.right_width } else { 0.0 };
     let right_min = ask.right_min.min(right_want);
     let shrunk = |left_want: f32, left_min: f32| {
+        let room = room_for(left_want > 0.0, right_want > 0.0);
         if left_want + right_want <= room {
             return Some((left_want, right_want));
         }
@@ -157,6 +181,8 @@ pub(super) fn plan(window_width: f32, ask: PanelAsk) -> PanelPlan {
             rail: false,
         };
     }
+    // The full sidebar steps down to the rail (agent and process tiles stay reachable) when the
+    // rail, the right panel at its minimum and the terminal all fit.
     if ask.sidebar
         && !ask.rail
         && let Some((left, right)) = shrunk(RAIL_WIDTH, RAIL_WIDTH)
@@ -169,6 +195,7 @@ pub(super) fn plan(window_width: f32, ask: PanelAsk) -> PanelPlan {
     }
     // Still short: the panel asked for last keeps its room, the other one yields.
     if ask.right && (ask.right_first || !ask.sidebar) {
+        let room = room_for(false, true);
         let right = right_want.min(room.max(right_min.min(window_width * 0.6)));
         return PanelPlan {
             left: 0.0,
@@ -179,6 +206,7 @@ pub(super) fn plan(window_width: f32, ask: PanelAsk) -> PanelPlan {
     if !ask.sidebar {
         return PanelPlan::default();
     }
+    let room = room_for(true, false);
     if left_want <= room || ask.rail {
         return PanelPlan {
             left: left_want,

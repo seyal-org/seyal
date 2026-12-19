@@ -343,7 +343,7 @@ impl App {
     ) -> Vec<([f32; 2], String)> {
         let mut out = Vec::new();
         let tab_chord = |id: &str| self.command_chord(Command::TabAt(self.tab_ordinal(id)?));
-        // Sidebar tab rows put the badge at the row's right edge, centred vertically; the rail's
+        // Sidebar tab rows put the badge over the row's tile, where it covers no text; the rail's
         // items carry it at their top right corner like the title-bar controls.
         if let Some(rect) = geometry.left_panel {
             let layout = self.panels.sidebar_view(rect);
@@ -361,8 +361,7 @@ impl App {
                         chord,
                     ));
                 } else {
-                    let w = badge_width(&chord);
-                    let center = [row[0] + row[2] - 8.0 - w * 0.5, row[1] + row[3] * 0.5];
+                    let (center, chord) = row_badge(row, chord);
                     out.push((center, chord));
                 }
             }
@@ -386,8 +385,15 @@ impl App {
             if let (Some(rect), Some(chord)) =
                 (toolbar_rect(toolbar, &tool), self.command_chord(command))
             {
+                // The bell's count badge hangs off its top right corner: its hint stops short
+                // of it instead of covering it.
+                let reach = if matches!(tool, Tool::Attention) && self.attention_count() > 0 {
+                    BELL_COUNT_CLEARANCE
+                } else {
+                    6.0
+                };
                 out.push((
-                    corner_badge(rect, 6.0, HINT_RISE, &chord, geometry.viewport),
+                    corner_badge(rect, reach, HINT_RISE, &chord, geometry.viewport),
                     chord,
                 ));
             }
@@ -418,6 +424,30 @@ impl App {
         let slot = model["workspaces"].get(active)?["quick_slot"].as_u64()?;
         u8::try_from(slot).ok().filter(|n| (1..=9).contains(n))
     }
+}
+
+/// How far left of the bell's right edge its hint ends: the count badge starts 16 points in
+/// from that edge, and the hint keeps 4 points clear of it.
+const BELL_COUNT_CLEARANCE: f32 = -20.0;
+
+/// The widest a sidebar row's badge can be and stay left of the row's text (the tile's width
+/// and the margin around it).
+const ROW_BADGE_MAX: f32 = 36.0;
+
+/// A sidebar tab row's hint: centred over the row's tile, so it covers no title, subtitle or
+/// status chip. A chord too wide for that (spelt-out modifiers) shows its last key only.
+fn row_badge(row: [f32; 4], chord: String) -> ([f32; 2], String) {
+    let tile = super::panels::draw::tab_row_tile(row);
+    let chord = if badge_width(&chord) > ROW_BADGE_MAX {
+        chord
+            .rsplit(['+', '\u{2318}', '\u{2325}', '\u{21e7}', '\u{2303}'])
+            .next()
+            .unwrap_or(&chord)
+            .to_owned()
+    } else {
+        chord
+    };
+    ([tile[0] + tile[2] * 0.5, tile[1] + tile[3] * 0.5], chord)
 }
 
 /// How far a badge rises above the top edge of a title-bar control.
@@ -554,6 +584,74 @@ mod tests {
         // Still clamped inside a window the button sits against the edge of.
         let [cx, _] = corner_badge(rect, w + 2.0, HINT_RISE, chord, [0.0, 0.0, 260.0, 600.0]);
         assert!(cx + w * 0.5 <= 258.0);
+    }
+
+    fn rect_of(center: [f32; 2], chord: &str) -> [f32; 4] {
+        let w = badge_width(chord);
+        let h = kit::HINT_BADGE_HEIGHT;
+        [center[0] - w * 0.5, center[1] - h * 0.5, w, h]
+    }
+
+    fn overlap(a: [f32; 4], b: [f32; 4]) -> bool {
+        a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3]
+    }
+
+    #[test]
+    fn sidebar_row_badges_cover_no_text_chip_or_other_badge() {
+        // Rows as the sidebar lays them out: 46 pt tall, 8 pt apart, 256 pt wide.
+        let rows: Vec<[f32; 4]> = (0..5)
+            .map(|i| [0.0, 40.0 + i as f32 * 54.0, 256.0, 46.0])
+            .collect();
+        for chord in [
+            "\u{2318}1",
+            "\u{2318}9",
+            "Ctrl+Shift+3",
+            "\u{21e7}\u{2318}5",
+        ] {
+            let mut placed = Vec::new();
+            for &row in &rows {
+                let (center, shown) = row_badge(row, chord.to_owned());
+                let badge = rect_of(center, &shown);
+                let text_x = super::super::panels::draw::tab_row_text_x(row);
+                // The title, subtitle and chip all start at `text_x` or right of it.
+                assert!(
+                    badge[0] + badge[2] <= text_x - 2.0,
+                    "{chord}: badge ends at {} but the text starts at {text_x}",
+                    badge[0] + badge[2]
+                );
+                assert!(badge[0] >= row[0], "{chord}: inside the sidebar");
+                assert!(
+                    badge[1] >= row[1] && badge[1] + badge[3] <= row[1] + row[3],
+                    "{chord}: inside the row"
+                );
+                assert!(placed.iter().all(|other| !overlap(*other, badge)));
+                placed.push(badge);
+            }
+        }
+    }
+
+    #[test]
+    fn the_bell_hint_stops_short_of_its_count_badge() {
+        // The bell button and its count pill (see `Toolbar::draw`: 20 pt, 16 pt in from the
+        // button's right edge, 3 pt above it).
+        let button = [2000.0, 12.0, 30.0, 30.0];
+        let pill = [button[0] + button[2] - 16.0, button[1] - 3.0, 20.0, 20.0];
+        let bounds = [0.0, 0.0, 2360.0, 740.0];
+        let chord = "\u{21e7}\u{2318}B";
+        let center = corner_badge(button, BELL_COUNT_CLEARANCE, HINT_RISE, chord, bounds);
+        assert!(!overlap(rect_of(center, chord), pill));
+        // And the neighbouring panel button's badge, spread apart, clears both.
+        let panel = [2050.0, 12.0, 30.0, 30.0];
+        let g = "\u{21e7}\u{2318}G";
+        let spread = spread_apart(
+            vec![
+                (corner_badge(panel, 6.0, HINT_RISE, g, bounds), g.to_owned()),
+                (center, chord.to_owned()),
+            ],
+            bounds,
+        );
+        let (a, b) = (rect_of(spread[0].0, g), rect_of(spread[1].0, chord));
+        assert!(!overlap(a, b) && !overlap(b, pill));
     }
 
     #[test]
