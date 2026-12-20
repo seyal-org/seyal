@@ -311,18 +311,11 @@ fn profile_snippet(rt: &Arc<Runtime>, kind: &str) -> Option<Value> {
 const TOML_BEGIN: &str = "# seyal-managed:begin";
 const TOML_END: &str = "# seyal-managed:end";
 
-/// Whether a TOML line sets the top-level `notify` key, bare or quoted, or a dotted `notify.x`.
-fn is_notify_key(line: &str) -> bool {
-    let Some((key, _)) = line.trim_start().split_once('=') else {
-        return false;
-    };
-    let key = key.trim();
-    let key = key
-        .strip_prefix('"')
-        .and_then(|k| k.strip_suffix('"'))
-        .or_else(|| key.strip_prefix('\'').and_then(|k| k.strip_suffix('\'')))
-        .unwrap_or(key);
-    key == "notify" || key.starts_with("notify.")
+/// Whether the user's own config (outside our managed block) already has a top-level `notify`,
+/// in any spelling TOML allows. `None` when that text is not valid TOML at all.
+fn root_notify(outside: &str) -> Option<bool> {
+    let doc: toml_edit::DocumentMut = outside.parse().ok()?;
+    Some(doc.contains_key("notify"))
 }
 
 /// The managed block for a TOML config: one top-level `notify` entry between marker lines.
@@ -365,13 +358,24 @@ fn toml_install(pp: &Path, install: bool, confirm: bool, snippet: &str) -> CallR
     }
     // A notify of the user's own (outside our block) is theirs: refuse rather than shadow it.
     // TOML forbids a duplicate key, so adding ours next to it would break their config.
-    if install && outside.iter().any(|l| is_notify_key(l)) {
-        return Err(err(
-            "refused",
-            "the config already has its own notify entry; it was not touched (combine them by hand using integration.hook_snippet)",
-        ));
-    }
     let mut rest = outside.join("\n");
+    if install {
+        match root_notify(&rest) {
+            Some(false) => {}
+            Some(true) => {
+                return Err(err(
+                    "refused",
+                    "the config already has its own notify entry; it was not touched (combine them by hand using integration.hook_snippet)",
+                ));
+            }
+            None => {
+                return Err(err(
+                    "refused",
+                    "the config is not valid TOML outside the managed block; it was not touched",
+                ));
+            }
+        }
+    }
     while rest.starts_with('\n') {
         rest.remove(0);
     }
@@ -386,6 +390,12 @@ fn toml_install(pp: &Path, install: bool, confirm: bool, snippet: &str) -> CallR
     } else {
         format!("{rest}\n")
     };
+    if install && new.parse::<toml_edit::DocumentMut>().is_err() {
+        return Err(err(
+            "refused",
+            "the composed config would not be valid TOML; it was not touched",
+        ));
+    }
     let unchanged = if install {
         begins == 1 && inside == [snippet] && text == new
     } else {
@@ -841,22 +851,33 @@ mod hook_tests {
         );
     }
 
-    /// The user's own top-level `notify`, however it is written, must be seen so we never add a
-    /// second one; unrelated keys that merely start with the same letters must not be.
+    /// The user's own top-level `notify` is seen in every TOML spelling, and only at the root:
+    /// a `notify` inside another table does not clash with ours.
     #[test]
-    fn a_users_notify_key_is_recognised_in_every_spelling() {
-        for line in [
-            "notify = [\"x\"]",
-            "  notify=[\"x\"]",
-            "\"notify\" = [\"x\"]",
-            "'notify' = [\"x\"]",
-            "notify.enabled = true",
+    fn a_users_root_notify_is_seen_in_every_toml_spelling() {
+        for text in [
+            "notify = [\"x\"]\n",
+            "  notify=[\"x\"]\n",
+            "\"notify\" = [\"x\"]\n",
+            "\"not\\u0069fy\" = [\"x\"]\n",
+            "'notify' = [\"x\"]\n",
+            "\"notify\" . enabled = true\n",
+            "notify.enabled = true\n",
+            "[notify]\nenabled = true\n",
         ] {
-            assert!(super::is_notify_key(line), "{line}");
+            assert_eq!(super::root_notify(text), Some(true), "{text}");
         }
-        for line in ["notifications = true", "# notify = nope", "[table]", ""] {
-            assert!(!super::is_notify_key(line), "{line}");
+        for text in [
+            "notifications = true\n",
+            "# notify = nope\n",
+            "text = \"\"\"\nnotify = 1\n\"\"\"\n",
+            "\"notify.enabled\" = true\n",
+            "[other]\n  notify = [\"x\"]\n",
+            "",
+        ] {
+            assert_eq!(super::root_notify(text), Some(false), "{text}");
         }
+        assert_eq!(super::root_notify("this is = not [valid"), None);
     }
 
     /// Entries the cleanup does not own (scalars, groups without `hooks`) are left as they were,
