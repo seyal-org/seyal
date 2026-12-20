@@ -878,6 +878,7 @@ impl Runtime {
                 return Err(err("turn_replaced", "another prompt was submitted"));
             }
             let snap = s.snapshot();
+            let reports_pending = reports_pending || snap.reports_pending;
             let text = screen_text(&snap.screen);
             // A direct PTY echo may itself contain a word from the state detector.
             let observed = if snap.screen.scroll.offset != 0 {
@@ -949,7 +950,9 @@ impl Runtime {
                         "another prompt was submitted or the agent changed",
                     ));
                 }
-                if outcome == "settled_after_activity"
+                let report_outcome = outcome == "settled_after_activity"
+                    || (outcome == "blocked" && src == Source::Reported);
+                if report_outcome
                     && (agent.report.as_ref().map(report_identity) != identity
                         || agent.submission_report.as_ref().map(report_identity)
                             != submission_identity

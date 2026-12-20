@@ -415,15 +415,11 @@ impl Runtime {
     ) -> Result<(), ErrorBody> {
         let sid = self.x_session(name)?;
         self.check_agent_session(name, &sid, expected)?;
-        let Some((path, mut saved_offset, mut epoch, token)) = self.x_inner(|i| {
-            i.per.get(name).filter(|p| p.session == sid).map(|p| {
-                (
-                    p.report_path.clone(),
-                    p.report_offset,
-                    p.report_file_epoch,
-                    p.token.clone(),
-                )
-            })
+        let Some((path, token)) = self.x_inner(|i| {
+            i.per
+                .get(name)
+                .filter(|p| p.session == sid)
+                .map(|p| (p.report_path.clone(), p.token.clone()))
         }) else {
             // There is no registered token for this occupant, so none of its
             // queued in-band claims can be accepted.
@@ -443,7 +439,23 @@ impl Runtime {
             }
         }
         let Some(path) = path else { return Ok(()) };
+        let session = self.get(&sid)?;
+        let poll = session
+            .begin_file_report_poll()
+            .ok_or_else(|| err("report_changed", "agent report file is being read"))?;
+        let Some((mut saved_offset, mut epoch)) = self.x_inner(|i| {
+            i.per
+                .get(name)
+                .filter(|p| p.session == sid)
+                .map(|p| (p.report_offset, p.report_file_epoch))
+        }) else {
+            return Err(err(
+                "agent_replaced",
+                "agent changed while polling its reports",
+            ));
+        };
         let Ok(mut f) = std::fs::File::open(&path) else {
+            poll.finish(false);
             return Ok(());
         };
         let len = f.metadata().map(|m| m.len()).unwrap_or(0);
@@ -465,6 +477,7 @@ impl Runtime {
             epoch = new_epoch;
         }
         if len == saved_offset {
+            poll.finish(false);
             return Ok(());
         }
         // Read at most REPORT_READ bytes; a longer backlog is skipped to its tail.
@@ -503,7 +516,9 @@ impl Runtime {
                 p.report_offset = position;
             }
         });
-        if position < start + end as u64 {
+        let complete_lines_remaining = position < start + end as u64;
+        poll.finish(complete_lines_remaining);
+        if complete_lines_remaining {
             return Err(err(
                 "report_changed",
                 "more complete report lines are queued",

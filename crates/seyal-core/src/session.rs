@@ -143,6 +143,8 @@ struct Shared {
     status: std::collections::VecDeque<String>,
     /// Batches drained by the runtime whose reports have not all been applied yet.
     applying_status: usize,
+    reading_report_file: bool,
+    report_file_backlog: bool,
     /// When the screen last changed (None: never).
     changed: Option<std::time::Instant>,
     /// Most recent PTY output reflected in the published screen.
@@ -166,8 +168,15 @@ enum DeferredWorkScreen {
 }
 
 impl Shared {
+    fn reports_pending(&self) -> bool {
+        !self.status.is_empty()
+            || self.applying_status != 0
+            || self.reading_report_file
+            || self.report_file_backlog
+    }
+
     fn screen_ready_for_input(&self) -> bool {
-        self.pending_screen_updates == 0 && self.status.is_empty() && self.applying_status == 0
+        self.pending_screen_updates == 0 && !self.reports_pending()
     }
 
     fn register_output(&mut self) -> std::time::Instant {
@@ -219,10 +228,32 @@ pub struct Snapshot {
     pub(crate) output_at: Option<std::time::Instant>,
     pub(crate) viewport_baseline: Option<(std::time::Instant, u64)>,
     deferred_work_screen: Option<DeferredWorkScreen>,
+    pub(crate) reports_pending: bool,
     /// The child has exited and its output is drained.
     pub exited: bool,
     /// The program's output ended. The child may still be running (`exited` is false then).
     pub output_ended: bool,
+}
+
+pub(crate) struct FileReportPoll<'a> {
+    shared: &'a Mutex<Shared>,
+    complete_lines_remaining: Option<bool>,
+}
+
+impl FileReportPoll<'_> {
+    pub(crate) fn finish(mut self, complete_lines_remaining: bool) {
+        self.complete_lines_remaining = Some(complete_lines_remaining);
+    }
+}
+
+impl Drop for FileReportPoll<'_> {
+    fn drop(&mut self) {
+        let mut shared = self.shared.locked();
+        if let Some(remaining) = self.complete_lines_remaining {
+            shared.report_file_backlog = remaining;
+        }
+        shared.reading_report_file = false;
+    }
 }
 
 impl Snapshot {
@@ -768,6 +799,7 @@ impl Session {
             output_at: s.output_at,
             viewport_baseline: s.viewport_baseline,
             deferred_work_screen: s.deferred_work_screen,
+            reports_pending: s.reports_pending(),
             exited: s.exited,
             output_ended: s.eof,
         }
@@ -818,6 +850,18 @@ impl Session {
         shared.generation == generation
             && shared.exited == exited
             && shared.screen_ready_for_input()
+    }
+
+    pub(crate) fn begin_file_report_poll(&self) -> Option<FileReportPoll<'_>> {
+        let mut shared = self.shared.0.locked();
+        if shared.reading_report_file {
+            return None;
+        }
+        shared.reading_report_file = true;
+        Some(FileReportPoll {
+            shared: &self.shared.0,
+            complete_lines_remaining: None,
+        })
     }
 
     /// Clipboard writes a program requested since the last call.

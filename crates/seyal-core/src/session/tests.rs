@@ -89,6 +89,24 @@ fn pending_in_band_status_revokes_input_until_the_runtime_applies_it() {
 }
 
 #[test]
+fn file_backlog_remains_visible_after_the_poll_that_discovered_it() {
+    let argv = ["/bin/sh".into(), "-c".into(), "echo ready; sleep 60".into()];
+    let session = Session::spawn(&argv, 40, 5, || {}).unwrap();
+    assert!(wait_for(&session, "ready"));
+    let old = session.snapshot();
+    assert!(!old.reports_pending);
+    let reader = session.begin_file_report_poll().unwrap();
+    assert!(session.begin_file_report_poll().is_none());
+    reader.finish(true);
+    let pending = session.snapshot();
+    assert_eq!(pending.generation, old.generation);
+    assert!(pending.reports_pending);
+    assert!(!session.matches_screen(old.generation, false));
+    session.begin_file_report_poll().unwrap().finish(false);
+    assert!(session.matches_screen(old.generation, false));
+}
+
+#[test]
 fn output_read_before_work_intake_only_sets_the_deferred_baseline() {
     let argv = [
         "/bin/sh".into(),
