@@ -537,11 +537,14 @@ impl Runtime {
             }
             "work.link" => {
                 let a: WorkLink = params(p)?;
-                let r = self.with_work(|s, now| s.work_link(&a.id, &a.kind, &a.target, now))?;
-                self.emit(
-                    "work.linked",
-                    json!({"work": r.id, "kind": a.kind, "ref": a.target}),
-                );
+                let (r, new) =
+                    self.with_work(|s, now| s.work_link(&a.id, &a.kind, &a.target, now))?;
+                if new {
+                    self.emit(
+                        "work.linked",
+                        json!({"work": r.id, "kind": a.kind, "ref": a.target}),
+                    );
+                }
                 Ok(json!(r))
             }
             "work.close" => {
@@ -727,7 +730,7 @@ impl Runtime {
                 let (att, task) = self.with_work(|s, now| {
                     let (att, _) = s.attachment_put(&a.name, &a.media_type, &data, now)?;
                     let t = match &a.task {
-                        Some(t) => Some(s.task_attach(t, &att.sha256, &actor, now)?),
+                        Some(t) => Some(s.task_attach(t, &att.sha256, &actor, now)?.0),
                         None => None,
                     };
                     Ok((att, t))
@@ -739,7 +742,7 @@ impl Runtime {
             }
             "attachment.link" => {
                 let a: ALink = params(p)?;
-                let t = self.with_work(|s, now| {
+                let (t, new) = self.with_work(|s, now| {
                     s.task_attach(
                         &a.task,
                         &a.sha256,
@@ -747,7 +750,9 @@ impl Runtime {
                         now,
                     )
                 })?;
-                self.task_event("task.attachment", &t, json!({"sha256": a.sha256}));
+                if new {
+                    self.task_event("task.attachment", &t, json!({"sha256": a.sha256}));
+                }
                 Ok(task_view(&t, now_ms()))
             }
             "attachment.list" => {
@@ -1014,8 +1019,11 @@ impl Runtime {
             "task.policy" => {
                 let a: PolicyP = params(p)?;
                 if a.require_review.is_some() || a.locked_stages.is_some() {
-                    self.with_work(|s, _| s.policy_set(a.require_review, a.locked_stages))?;
-                    self.emit("task.policy", json!({}));
+                    let changed =
+                        self.with_work(|s, _| s.policy_set(a.require_review, a.locked_stages))?;
+                    if changed {
+                        self.emit("task.policy", json!({}));
+                    }
                 }
                 Ok(json!(self.work.locked().policy))
             }
@@ -1041,9 +1049,11 @@ impl Runtime {
                     self.call("job.get", json!({"job": a.target}))
                         .map_err(|_| err("not_found", format!("no job {}", a.target)))?;
                 }
-                let t = self
+                let (t, new) = self
                     .with_work(|s, now| s.review_link(&a.task, &a.kind, &a.target, a.note, now))?;
-                self.task_event("task.review_link", &t, json!({"kind": a.kind}));
+                if new {
+                    self.task_event("task.review_link", &t, json!({"kind": a.kind}));
+                }
                 Ok(task_view(&t, now_ms()))
             }
             "review.summary" => {
@@ -1060,14 +1070,18 @@ impl Runtime {
                     .timeout_ms
                     .unwrap_or(DEFAULT_VERIFY_TIMEOUT_MS)
                     .clamp(1, MAX_VERIFY_TIMEOUT_MS);
-                self.with_work(|s, _| {
-                    s.verify = Some(VerifyConfig {
+                let changed = self.with_work(|s, _| {
+                    let new = Some(VerifyConfig {
                         argv: a.argv,
                         timeout_ms: timeout,
                     });
-                    Ok(())
+                    let changed = s.verify != new;
+                    s.verify = new;
+                    Ok(changed)
                 })?;
-                self.emit("verify.configured", json!({}));
+                if changed {
+                    self.emit("verify.configured", json!({}));
+                }
                 Ok(json!(self.work.locked().verify))
             }
             "verify.get" => Ok(json!(self.work.locked().verify)),

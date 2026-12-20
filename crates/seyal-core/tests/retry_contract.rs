@@ -1,7 +1,7 @@
 //! What the registry says about repeating and stopping an action is what the action does (F08,
 //! #27). `repeatable` is an instruction to clients: after a lost reply, send it again
 //! (`seyal-client`, `OutcomeUnknown`). So each case here runs twice against a live runtime, and the
-//! declared class must match whether the second call changed anything more.
+//! declared class must match whether the second call changed or announced anything more.
 mod common;
 
 use std::{sync::Arc, time::Duration};
@@ -91,11 +91,9 @@ fn bench() -> Bench {
 impl Bench {
     /// Everything a case can change, as one comparable text.
     fn state(&self) -> String {
-        let mut layout = ok(&self.rt, "layout.get", json!({}));
-        // Counts edits, including ones that change nothing.
-        layout.as_object_mut().unwrap().remove("revision");
+        // The layout with its revision: a repeat that changes nothing is not counted as an edit.
         [
-            layout,
+            ok(&self.rt, "layout.get", json!({})),
             ok(&self.rt, "buffer.list", json!({})),
             ok(&self.rt, "keys.list", json!({})),
             self.rt
@@ -191,13 +189,13 @@ fn a_second_identical_call_does_what_the_registry_says() {
         let b = bench();
         let (p, before) = (params(&b), b.state());
         ok(&b.rt, action, p.clone());
-        let once = b.state();
+        let (once, heard) = (b.state(), announced(&b.rt));
         if before == once {
             wrong.push(format!("{action}: the case changes nothing"));
         }
         // A refusal (already gone) is a fine answer to a retry; a further change is not.
         let _ = b.rt.call(action, p);
-        let repeats = b.state() != once;
+        let repeats = b.state() != once || announced(&b.rt) != heard;
         let declared = policy::of_name(action).unwrap().idempotency;
         if repeats != (declared == Idempotency::Once) {
             wrong.push(format!(
@@ -212,6 +210,246 @@ fn a_second_identical_call_does_what_the_registry_says() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The events so far, but for what programs and detection report in their own time.
+fn announced(rt: &Arc<Runtime>) -> Vec<(String, Value)> {
+    const ON_THEIR_OWN: &[&str] = &["session.", "agent.state", "agent.detected", "job."];
+    rt.events_after(0, Duration::ZERO)
+        .into_iter()
+        .filter(|e| {
+            e.kind == "session.renamed" || !ON_THEIR_OWN.iter().any(|k| e.kind.starts_with(k))
+        })
+        .map(|e| (e.kind, e.data))
+        .collect()
+}
+
+/// Every file below `dir` and what it holds.
+fn files(dir: &std::path::Path) -> std::collections::BTreeMap<std::path::PathBuf, Vec<u8>> {
+    let mut out = std::collections::BTreeMap::new();
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            out.extend(files(&p));
+        } else if let Ok(b) = std::fs::read(&p) {
+            out.insert(p, b);
+        }
+    }
+    out
+}
+
+/// The actions outside the layout: the first call announces what it did, and the same call again
+/// announces nothing, writes nothing new and answers the same or says it is gone.
+#[test]
+fn a_repeatable_action_announces_and_records_itself_once() {
+    let dir = common::unique_dir("retry-once");
+    let rt = Runtime::with_state(Some(dir.join("state").join("layout.json")));
+    let text = |v: &Value| v.as_str().unwrap_or_else(|| panic!("{v}")).to_string();
+    let sleep = json!(["/bin/sleep", "60"]);
+    // What the cases act on.
+    let ws = ok(&rt, "workspace.create", json!({"name": "w"}))["workspace"].clone();
+    let tab = ok(&rt, "tab.create", json!({"workspace": ws, "argv": sleep}));
+    ok(
+        &rt,
+        "agent.start",
+        json!({"name": "a", "kind": "fake", "argv": sleep, "placement": "tab"}),
+    );
+    ok(&rt, "pane.focus", json!({"pane": tab["pane"]}));
+    ok(&rt, "agent.mark_unread", json!({"agent": "a", "by": "me"}));
+    ok(&rt, "agent.attach", json!({"agent": "a", "holder": "me"}));
+    let task = text(&ok(&rt, "task.create", json!({"title": "t"}))["id"]);
+    let work = text(&ok(&rt, "work.create", json!({"objective": "w", "owner": "me"}))["id"]);
+    let job = ok(&rt, "job.start", json!({"argv": sleep}))["job"].clone();
+    let put = json!({"name": "x", "media_type": "text/plain", "data": "YWJj"});
+    let sha = ok(&rt, "attachment.put", put)["sha256"].clone();
+    let token =
+        json!({"label": "t", "kind": "agent", "subject": "s", "scopes": ["read"], "ttl_secs": 600});
+    let token = ok(&rt, "token.issue", token)["token_id"].clone();
+    let src = dir.join("plugin");
+    std::fs::create_dir_all(&src).unwrap();
+    let action = json!({"name": "go", "description": "d", "argv": ["/bin/cat"], "scope": "read"});
+    std::fs::write(
+        src.join("plugin.json"),
+        json!({"name": "pl", "version": "1", "actions": [action]}).to_string(),
+    )
+    .unwrap();
+    let linked = ok(&rt, "plugin.link", json!({"dir": src}));
+    let yes = json!({"id": linked["request"], "approve": true});
+    ok(&rt, "request.answer", yes);
+    let repo = dir.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    let git = std::process::Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(&repo)
+        .status();
+    assert!(git.unwrap().success());
+
+    let cases = [
+        ("agent.focus", json!({"agent": "a"}), "agent.seen"),
+        ("agent.release", json!({"agent": "a"}), "agent.released"),
+        (
+            "attachment.link",
+            json!({"task": task, "sha256": sha}),
+            "task.attachment",
+        ),
+        (
+            "git.trust",
+            json!({"path": repo, "confirm": "trust"}),
+            "git.trust",
+        ),
+        (
+            "keys.bind",
+            json!({"chord": "ctrl+alt+9", "action": "session.list"}),
+            "keys.changed",
+        ),
+        ("keys.preset", json!({"name": "prefix"}), "keys.changed"),
+        ("keys.reset", json!({}), "keys.changed"),
+        ("plugin.activate", json!({"name": "pl"}), "plugin.activated"),
+        ("plugin.disable", json!({"name": "pl"}), "plugin.disabled"),
+        (
+            "review.link",
+            json!({"task": task, "kind": "test", "ref": job}),
+            "task.review_link",
+        ),
+        (
+            "session.rename",
+            json!({"session": tab["session"], "name": "n"}),
+            "session.renamed",
+        ),
+        (
+            "settings.set",
+            json!({"key": "term.font_size", "value": 17}),
+            "settings.changed",
+        ),
+        (
+            "settings.set",
+            json!({"key": "term.font_size", "value": 18, "client": "c"}),
+            "settings.changed",
+        ),
+        (
+            "settings.reset",
+            json!({"key": "term.font_size", "client": "c"}),
+            "settings.changed",
+        ),
+        (
+            "settings.reset",
+            json!({"all": true, "confirm": true}),
+            "settings.changed",
+        ),
+        (
+            "task.policy",
+            json!({"require_review": true}),
+            "task.policy",
+        ),
+        ("theme.apply", json!({"name": "sand"}), "settings.changed"),
+        ("token.revoke", json!({"token_id": token}), "token.revoked"),
+        (
+            "verify.configure",
+            json!({"argv": ["/usr/bin/true"]}),
+            "verify.configured",
+        ),
+        (
+            "work.close",
+            json!({"id": work, "outcome": "done"}),
+            "work.closed",
+        ),
+        (
+            "work.link",
+            json!({"id": work, "kind": "session", "ref": "s1"}),
+            "work.linked",
+        ),
+    ];
+    // Linking a closed record works, so the order above (by name) is as good as any.
+    let mut wrong = vec![];
+    for (action, p, event) in cases {
+        let what = format!("{action} {p}");
+        let before = announced(&rt).len();
+        ok(&rt, action, p.clone());
+        let heard = announced(&rt);
+        if !heard[before..].iter().any(|(k, _)| k == event) {
+            wrong.push(format!("{what}: the first call did not announce {event}"));
+        }
+        let kept = (
+            files(&dir.join("state")),
+            ok(&rt, "plugin.info", json!({"name": "pl"}))["history"].clone(),
+        );
+        let _ = rt.call(action, p);
+        let again = announced(&rt);
+        if again != heard {
+            wrong.push(format!(
+                "{what}: announced again: {:?}",
+                &again[heard.len()..]
+            ));
+        }
+        let now = (
+            files(&dir.join("state")),
+            ok(&rt, "plugin.info", json!({"name": "pl"}))["history"].clone(),
+        );
+        if now != kept {
+            let changed: Vec<_> = now
+                .0
+                .iter()
+                .filter(|(f, b)| kept.0.get(*f) != Some(*b))
+                .map(|(f, _)| f)
+                .collect();
+            wrong.push(format!("{what}: recorded again: {changed:?}"));
+        }
+        let declared = policy::of_name(action).unwrap().idempotency;
+        if declared != Idempotency::Repeatable {
+            wrong.push(format!("{action}: declared {}", declared.name()));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A preview hides the stored colours; applying the theme that is stored already must bring them
+/// back on every client although no setting changed.
+#[test]
+fn applying_the_stored_theme_ends_a_preview() {
+    let rt = Runtime::new();
+    let name = json!({"name": "sand"});
+    ok(&rt, "theme.apply", name.clone());
+    ok(&rt, "theme.preview", json!({"name": "graphite"}));
+    let n = announced(&rt).len();
+    ok(&rt, "theme.apply", name);
+    let kinds: Vec<_> = announced(&rt).drain(n..).map(|e| e.0).collect();
+    assert_eq!(kinds, ["theme.reverted"]);
+}
+
+/// What erases, asks a person, writes a file or announces each time is not for a client to resend.
+#[test]
+fn actions_that_do_something_more_each_time_are_once() {
+    for a in [
+        "browser.pick",
+        "browser.screenshot",
+        "config.reload",
+        "privacy.delete",
+        "session.clear",
+        "session.reset",
+    ] {
+        let p = policy::of_name(a).unwrap();
+        assert_eq!(p.idempotency, Idempotency::Once, "{a}");
+    }
+    let dir = common::unique_dir("reload");
+    let rt = Runtime::with_state(Some(dir.join("layout.json")));
+    let file = dir.join("config.toml");
+    std::fs::write(&file, "version = 1\n").unwrap();
+    for n in 1..3 {
+        ok(&rt, "config.reload", json!({"path": file}));
+        let reloads = announced(&rt)
+            .iter()
+            .filter(|e| e.0 == "config.reloaded")
+            .count();
+        assert_eq!(reloads, n);
+    }
+    // An observation that is not `safe` says why.
+    let mut specs: Vec<ActionSpec> = ACTIONS.to_vec();
+    specs.retain(|s| s.name != "browser.pick");
+    assert!(
+        policy::problems(&specs)
+            .iter()
+            .any(|p| p.contains("browser.pick: once observation row")),
+    );
 }
 
 #[test]

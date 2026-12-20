@@ -297,9 +297,10 @@ fn a_pane_token_is_not_offered_a_target_the_search_names_outside_its_reach() {
     );
 }
 
-/// Looking up what may run is a read: it must not make the pane an agent. Acting does.
+/// Looking up what may run, reading, waiting and a call that is refused leave no agent behind: only
+/// a start or a handover that goes ahead needs the pane's own record, as the parent.
 #[test]
-fn searching_or_asking_the_gate_registers_no_agent() {
+fn only_a_start_or_handover_that_goes_ahead_registers_the_panes_agent() {
     let rt = Runtime::new();
     let w = ok(&rt, "workspace.create", json!({"name": "w"}))["workspace"].clone();
     let t = ok(
@@ -319,12 +320,200 @@ fn searching_or_asking_the_gate_registers_no_agent() {
         assert_eq!(agents(), 0, "{name}");
     }
     // The name the record will get is already its own.
-    let own = json!({"agent": me});
-    rt.gate(&c, "agent.get", &own).unwrap();
-    let got =
-        seyal_core::access::with_caller(Some(c.clone()), || rt.call("agent.get", own)).unwrap();
-    assert_eq!(got["agent"], me, "{got}");
-    assert_eq!(agents(), 1);
+    rt.gate(&c, "agent.get", &json!({"agent": me})).unwrap();
+    let run = |m: &str, p: Value| access::with_caller(Some(c.clone()), || rt.call(m, p));
+    let start = |extra: Value| {
+        let mut p = json!({"name": "kid", "kind": "fake", "argv": ["sleep", "60"]});
+        for (k, v) in extra.as_object().unwrap() {
+            p[k] = v.clone();
+        }
+        p
+    };
+    for (m, p, want) in [
+        ("agent.get", json!({"agent": me}), "not_found"),
+        ("agent.read", json!({"agent": me}), "not_found"),
+        (
+            "agent.wait",
+            json!({"agents": [me], "timeout_ms": 1}),
+            "not_found",
+        ),
+        ("approval.status", json!({"approval": "none"}), ""),
+        ("agent.start", json!({"no_such": 1}), "invalid_params"),
+        (
+            "agent.start",
+            start(json!({"name": "Bad Name"})),
+            "invalid_params",
+        ),
+        (
+            "agent.start",
+            start(json!({"argv": ["/no/such/program"]})),
+            "not_installed",
+        ),
+        (
+            "agent.start",
+            start(json!({"placement": "sideways"})),
+            "invalid_params",
+        ),
+        (
+            "agent.handover",
+            json!({"to": me, "task": "x"}),
+            "invalid_params",
+        ),
+        (
+            "agent.handover",
+            json!({"task": " ", "new": start(json!({}))}),
+            "invalid_params",
+        ),
+        (
+            "agent.handover",
+            json!({"task": "x", "new": start(json!({"argv": ["/no/such/program"]}))}),
+            "not_installed",
+        ),
+    ] {
+        let e = run(m, p).unwrap_err();
+        assert!(want.is_empty() || e.code == want, "{m}: {e:?}");
+        assert_eq!(agents(), 0, "{m} ({want}) left an agent");
+    }
+    let kid = run("agent.start", start(json!({}))).unwrap();
+    assert_eq!(kid["parent"], me, "{kid}");
+    assert_eq!(agents(), 2);
+    assert_eq!(run("agent.get", json!({"agent": me})).unwrap()["agent"], me);
+}
+
+/// The same for a handover, whose sender may have no record yet.
+#[test]
+fn a_handover_from_an_unregistered_pane_records_its_sender() {
+    for existing in [false, true] {
+        let rt = Runtime::new();
+        let w = ok(&rt, "workspace.create", json!({"name": "w"}))["workspace"].clone();
+        let argv = json!(["/bin/sleep", "60"]);
+        let t = ok(&rt, "tab.create", json!({"workspace": w, "argv": argv}));
+        let mut c = scoped(&["read", "input", "task", "spawn"]);
+        c.sessions = ids(t["session"].as_str().unwrap());
+        c.panes = ids(t["pane"].as_str().unwrap());
+        let me = format!("pane-{}", t["pane"].as_str().unwrap());
+        let p = if existing {
+            // A pane it opened, where an agent then made itself known.
+            let kid = access::with_caller(Some(c.clone()), || {
+                ok(&rt, "pane.new", json!({"argv": argv}))
+            });
+            let report = json!({"pane": kid["pane"], "state": "working"});
+            ok(&rt, "pane.report", report);
+            let list = ok(&rt, "agent.list", json!({}));
+            json!({"task": "x", "to": list[0]["agent"], "context": {"recap": true}})
+        } else {
+            json!({"task": "x", "new": {"name": "kid", "kind": "fake", "argv": argv}})
+        };
+        let h = access::with_caller(Some(c.clone()), || ok(&rt, "agent.handover", p));
+        assert_eq!(h["from"], me, "{h}");
+        assert_eq!(h["depth"], 1, "{h}");
+        assert!(ok(&rt, "agent.get", json!({"agent": me}))["agent"] == me);
+        assert_eq!(
+            ok(&rt, "agent.list", json!({})).as_array().unwrap().len(),
+            2
+        );
+    }
+}
+
+/// `seyal_actions_search` is how an MCP client asks, so what it advertises must carry the question.
+#[test]
+fn the_advertised_search_tool_answers_for_the_targets_it_is_given() {
+    let rt = Runtime::new();
+    let mut c = mcp();
+    c.sessions = ids("s1");
+    let ask = |msg: Value| {
+        access::with_caller(Some(c.clone()), || {
+            seyal_core::mcp::handle(&msg, &mut |a, p| {
+                rt.call(a, p)
+                    .map_err(|e| format!("{}: {}", e.code, e.message))
+            })
+        })
+        .unwrap()
+    };
+    let list = ask(json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}));
+    let tool = list["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "seyal_actions_search")
+        .unwrap();
+    let takes = |path: &str| tool.pointer(&format!("/inputSchema{path}")).is_some();
+    assert!(takes("/properties/context/properties/session"), "{tool}");
+    assert!(takes("/properties/available"), "{tool}");
+    let search = |args: Value| {
+        let r = ask(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+            "params": {"name": "seyal_actions_search", "arguments": args}}));
+        let text = r["result"]["content"][0]["text"].as_str().unwrap();
+        let found: Value = serde_json::from_str(text).unwrap();
+        found["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["name"] == "session.read")
+            .cloned()
+    };
+    let one = |s: &str, only: bool| json!({"query": "session.read", "available": only, "context": {"session": s}});
+    assert_eq!(search(one("s1", false)).unwrap()["available"], true);
+    let other = search(one("s2", false)).unwrap();
+    assert_eq!(other["available"], false, "{other}");
+    assert_eq!(other["unavailable_code"], "outside_targets", "{other}");
+    assert!(search(one("s1", true)).is_some());
+    assert!(search(one("s2", true)).is_none());
+}
+
+/// No target makes a key binding a token's to change, so the search does not suggest one would.
+#[test]
+fn a_key_binding_is_refused_to_a_token_as_not_granted() {
+    let rt = Runtime::new();
+    let mut c = Caller::full();
+    c.token = Some("t1".into());
+    for name in ["keys.bind", "keys.unbind", "keys.reset", "keys.preset"] {
+        let r = row(&rt, &c, name);
+        assert_eq!(r["unavailable_code"], "not_granted", "{r}");
+        assert!(refused_by_grant(&r));
+    }
+    let r = row(&rt, &scoped(&["read"]), "keys.bind");
+    assert_eq!(r["unavailable_code"], "needs_scope", "{r}");
+}
+
+/// `scopes` narrows the question for every row, a plugin's included.
+#[test]
+fn the_scopes_filter_applies_to_plugin_actions_like_built_in_ones() {
+    let rt = Runtime::with_state(Some(
+        common::unique_dir("plugin-scopes").join("layout.json"),
+    ));
+    let dir = common::unique_dir("plugin-scopes-src");
+    let act = |name: &str, scope: &str| json!({"name": name, "description": "d", "argv": ["/bin/cat"], "scope": scope});
+    let manifest = json!({"name": "sc", "version": "1",
+        "actions": [act("look", "read"), act("type", "input"), act("change", "control")]});
+    std::fs::write(dir.join("plugin.json"), manifest.to_string()).unwrap();
+    let linked = ok(&rt, "plugin.link", json!({"dir": dir}));
+    let yes = json!({"id": linked["request"], "approve": true});
+    ok(&rt, "request.answer", yes);
+    ok(&rt, "plugin.activate", json!({"name": "sc"}));
+    let codes = |scopes: Value| {
+        ["look", "type", "change"].map(|a| {
+            let name = format!("plugin.sc.{a}");
+            let found = ok(
+                &rt,
+                "actions.search",
+                json!({"query": name, "scopes": scopes, "limit": 100}),
+            );
+            let row = found["results"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["name"] == name.as_str())
+                .unwrap()
+                .clone();
+            assert_eq!(row["available"], row["unavailable_code"].is_null(), "{row}");
+            row["unavailable_code"].as_str().unwrap_or("").to_owned()
+        })
+    };
+    assert_eq!(codes(Value::Null), ["", "", ""]);
+    assert_eq!(codes(json!(["read"])), ["", "needs_scope", "needs_scope"]);
+    let some = codes(json!(["read", "control"]));
+    assert_eq!(some, ["", "needs_scope", ""]);
 }
 
 /// A task, a list of agents or a receiver the search names is judged like the call would be.
@@ -340,13 +529,14 @@ fn a_pane_token_is_not_offered_a_task_or_agent_that_is_not_its_own() {
     let mut c = scoped(&["read", "input", "task", "spawn"]);
     c.sessions = ids(t["session"].as_str().unwrap());
     c.panes = ids(t["pane"].as_str().unwrap());
-    // The call registers the pane's own agent; a person then hands it a task, and gives another
+    // The report registers the pane's own agent; a person then hands it a task, and gives another
     // agent one.
     let me = json!(format!("pane-{}", t["pane"].as_str().unwrap()));
-    seyal_core::access::with_caller(Some(c.clone()), || {
-        rt.call("agent.get", json!({"agent": me}))
-    })
-    .unwrap();
+    ok(
+        &rt,
+        "pane.report",
+        json!({"pane": t["pane"], "state": "working"}),
+    );
     for name in ["boss", "stranger"] {
         ok(
             &rt,

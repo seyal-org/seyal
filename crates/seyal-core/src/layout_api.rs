@@ -226,7 +226,8 @@ fn need<T>(v: Option<T>, what: &str) -> Result<T, ErrorBody> {
 impl Runtime {
     pub(crate) fn layout_ext_call(self: &Arc<Self>, m: &str, p: Value) -> CallResult {
         let a: A = params(p)?;
-        let shape_before = self.model.locked().shapes();
+        let before = self.model.locked().clone();
+        let shape_before = before.shapes();
         let changed = |out: Value| -> CallResult {
             let default = self
                 .settings
@@ -238,7 +239,9 @@ impl Runtime {
             self.model.locked().remember_active_tab();
             self.save_layout();
             let (kind, _) = m.split_once('.').unwrap_or(("layout", ""));
-            self.emit(&format!("{kind}.changed"), json!({"action": m}));
+            if self.layout_changed(m, &before) {
+                self.emit(&format!("{kind}.changed"), json!({"action": m}));
+            }
             Ok(out)
         };
         match m {

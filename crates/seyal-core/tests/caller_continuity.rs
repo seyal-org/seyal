@@ -367,3 +367,107 @@ fn a_waiting_reply_is_never_discarded_to_make_room_for_later_ones() {
             .contains("GOT:from-person")
     });
 }
+
+/// A grant of `read`, `input`, `task` and `control` that expires after `secs`.
+fn short_lived(rt: &Arc<Runtime>, secs: u64) -> (Caller, String) {
+    let t = ok(
+        rt,
+        "token.issue",
+        json!({"label": "s", "kind": "agent", "subject": "s", "scopes": ["read", "input", "task", "control"], "ttl_secs": secs}),
+    );
+    let id = t["token_id"].as_str().unwrap().to_string();
+    let mut c = low();
+    c.token = Some(id.clone());
+    (c, id)
+}
+
+/// Nobody revokes anything here: time alone ends the grant, and the work that waited under it.
+#[test]
+fn a_queued_reply_and_a_handover_are_dropped_when_their_grant_expires() {
+    let rt = Runtime::new();
+    let dir = common::unique_dir("expiry");
+    let (go_q, go_to) = (dir.join("go-q"), dir.join("go-to"));
+    busy_until(&rt, "q", &go_q);
+    busy_until(&rt, "to", &go_to);
+    ok(
+        &rt,
+        "agent.start",
+        json!({"name": "from", "kind": "fake", "argv": ["sleep", "60"]}),
+    );
+    let (c, id) = short_lived(&rt, 3);
+    let issued = Instant::now();
+    let reply = json!({"agent": "q", "text": "from-expired"});
+    as_caller(&rt, &c, "agent.queue_reply", reply).unwrap();
+    let task = json!({"from": "from", "to": "to", "task": "expired-task"});
+    let task = as_caller(&rt, &c, "agent.handover", task).unwrap()["task"].clone();
+    let last = json!({"agent": "q", "text": "from-person"});
+    ok(&rt, "agent.queue_reply", last);
+    let delivery = || ok(&rt, "agent.handovers", json!({"task": task}))["delivery"].clone();
+    assert_eq!(delivery(), "queued", "the grant still stood");
+    // Past the second it expires in, with both agents still at work.
+    thread::sleep(Duration::from_millis(4500).saturating_sub(issued.elapsed()));
+    let row = ok(&rt, "token.list", json!({}));
+    let row = row
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["token_id"] == id.as_str())
+        .cloned();
+    assert!(
+        row.as_ref().is_none_or(|t| t["revoked"] != true),
+        "nothing revoked it: {row:?}"
+    );
+    std::fs::write(&go_q, "").unwrap();
+    std::fs::write(&go_to, "").unwrap();
+    let text = |a: &str| ok(&rt, "agent.read", json!({"agent": a}))["text"].to_string();
+    until("the person's reply", || {
+        text("q").contains("GOT:from-person")
+    });
+    until("the handover to settle", || delivery() != "queued");
+    assert!(!text("q").contains("from-expired"), "{}", text("q"));
+    assert_eq!(delivery(), "refused");
+    assert!(!text("to").contains("expired-task"), "{}", text("to"));
+}
+
+/// `agent.start {prompt}` types the prompt once the agent is idle, which may be long after the call.
+#[test]
+fn a_first_prompt_is_typed_only_while_the_grant_that_started_the_agent_stands() {
+    let rt = Runtime::new();
+    let dir = common::unique_dir("first-prompt");
+    let go = dir.join("go");
+    // Logs what is typed, so an agent that is stopped with its grant can still be checked.
+    let start = |c: Option<&Caller>, name: &str| {
+        let log = dir.join(name);
+        std::fs::write(&log, "").unwrap();
+        let script = format!(
+            r#"trap '' HUP; printf 'thinking (esc to interrupt)\n'; while [ ! -e '{}' ]; do sleep 0.05; done; printf '\033[2J\033[H> \n'; while read l; do echo "GOT:$l" >> '{}'; done"#,
+            go.display(),
+            log.display()
+        );
+        let p = json!({"name": name, "kind": "claude", "argv": ["sh", "-c", script], "prompt": format!("first-{name}")});
+        let r = match c {
+            Some(c) => as_caller(&rt, c, "agent.start", p).unwrap(),
+            None => ok(&rt, "agent.start", p),
+        };
+        assert_eq!(r["prompt"], "queued", "{r}");
+    };
+    let (revoked, id) = granted(&rt);
+    let (live, _) = granted(&rt);
+    let (expired, _) = short_lived(&rt, 3);
+    let issued = Instant::now();
+    start(Some(&revoked), "revoked");
+    start(Some(&expired), "expired");
+    start(Some(&live), "live");
+    start(None, "person");
+    ok(&rt, "token.revoke", json!({"token_id": id}));
+    thread::sleep(Duration::from_millis(4500).saturating_sub(issued.elapsed()));
+    std::fs::write(&go, "").unwrap();
+    let typed = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap();
+    until("the prompts whose callers may still act", || {
+        typed("live").contains("GOT:first-live") && typed("person").contains("GOT:first-person")
+    });
+    // A delivery looks every quarter second, so these have been decided by now.
+    thread::sleep(Duration::from_millis(1000));
+    assert_eq!(typed("revoked"), "");
+    assert_eq!(typed("expired"), "");
+}

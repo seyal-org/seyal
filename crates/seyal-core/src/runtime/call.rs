@@ -207,12 +207,6 @@ impl Runtime {
         if caller.trust != crate::access::Trust::Embedded || self.action_scope(method).is_some() {
             self.gate(&caller, method, &p)?;
         }
-        // A pane with no agent record gets one when its agent acts, as it would for pane.report.
-        if crate::agents::spawn::decided_by_spawn(method)
-            && let Some((pane, session)) = crate::access::spawn_source(&caller)
-        {
-            self.register_pane_agent(pane, session);
-        }
         // Same limit as the socket boundary, after authorization and before any dispatch,
         // approval, event or mutation: input beyond one message goes through `bulk.transfer`.
         if let Some(n) = seyal_protocol::limits::input_too_large(method, &p) {
@@ -306,18 +300,24 @@ impl Runtime {
                 }
                 let a: Rename = params(p)?;
                 self.get(&a.session)?;
-                self.model
-                    .locked()
-                    .rename_session(&a.session, &a.name)
-                    .map_err(|e| match e {
-                        LayoutError::NotFound(m) => err("not_found", m),
-                        LayoutError::Invalid(m) => err("invalid_params", m),
-                    })?;
+                let changed = {
+                    let mut model = self.model.locked();
+                    let before = model.session_names.get(&a.session).cloned();
+                    model
+                        .rename_session(&a.session, &a.name)
+                        .map_err(|e| match e {
+                            LayoutError::NotFound(m) => err("not_found", m),
+                            LayoutError::Invalid(m) => err("invalid_params", m),
+                        })?;
+                    model.session_names.get(&a.session) != before.as_ref()
+                };
                 self.save_layout();
-                self.emit(
-                    "session.renamed",
-                    json!({"session":a.session,"name":a.name}),
-                );
+                if changed {
+                    self.emit(
+                        "session.renamed",
+                        json!({"session":a.session,"name":a.name}),
+                    );
+                }
                 Ok(Value::Null)
             }
             "session.close" => {

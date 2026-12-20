@@ -79,7 +79,7 @@ impl Runtime {
         {
             return denied(format!("{method} needs scope {scope}"));
         }
-        // Asking creates nothing; `Runtime::call` makes the record once the call is allowed.
+        // Asking creates nothing; only a start or a handover that goes ahead makes the record.
         let me = self.pane_agent_name(pane, session);
         match method {
             "agent.start" | "agent.handover" => {

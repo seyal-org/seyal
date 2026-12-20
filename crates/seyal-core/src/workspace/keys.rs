@@ -230,7 +230,23 @@ fn binding(action: &str, params: &str) -> Binding {
     }
 }
 
+/// The user's own bindings, where presets put them, and the stored ones that could not be used.
+type Own = (
+    BTreeMap<(String, String), Option<Binding>>,
+    BTreeMap<(String, String), String>,
+    Vec<(String, String, String)>,
+);
+
 impl Registry {
+    /// What the `keys.*` actions change, to tell an edit from the same edit sent again.
+    pub(crate) fn own(&self) -> Own {
+        (
+            self.user.clone(),
+            self.presets.clone(),
+            self.dropped.clone(),
+        )
+    }
+
     pub fn load(dir: Option<&Path>) -> Registry {
         let file = dir.map(|d| d.join("keybindings.json"));
         let items: Vec<Override> = file
@@ -508,6 +524,7 @@ impl Runtime {
         };
         let prefixes = self.key_prefixes();
         let mut reg = self.st.keys.locked();
+        let before = reg.own();
         let out = match m {
             "keys.list" => {
                 let all = reg.effective(&prefixes);
@@ -634,10 +651,13 @@ impl Runtime {
                 }
             }
         };
+        let changed = reg.own() != before;
         reg.freeze_if_poisoned(self.st.keys.is_poisoned());
         reg.save();
         drop(reg);
-        self.emit("keys.changed", json!({"action": m}));
+        if changed {
+            self.emit("keys.changed", json!({"action": m}));
+        }
         Ok(out)
     }
 

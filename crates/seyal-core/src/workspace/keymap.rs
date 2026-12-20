@@ -304,6 +304,7 @@ impl Runtime {
                 },
             ));
         }
+        let before = reg.own();
         if !a.dry_run {
             for key in old {
                 reg.user.remove(&key);
@@ -316,8 +317,9 @@ impl Runtime {
             reg.freeze_if_poisoned(self.st.keys.is_poisoned());
             reg.save();
         }
+        let changed = reg.own() != before;
         drop(reg);
-        if !a.dry_run {
+        if changed {
             self.emit(
                 "keys.changed",
                 json!({"action": "keys.preset", "preset": name}),
@@ -546,15 +548,19 @@ impl Runtime {
             }
         }
         let e = self.gate(caller, method, &Value::Object(params)).err()?;
+        // Refused whatever it names: no target would help.
+        let by_kind = !caller.allows_action(method)
+            || self.policy_of(method).is_none()
+            || crate::access::person_only(caller, method);
         Some(
-            if !caller.allows_action(method) || self.policy_of(method).is_none() {
-                ("not_granted", e.message, None)
-            } else if let Some(scope) = e.message.strip_prefix(&format!("{method} needs scope ")) {
+            if let Some(scope) = e.message.strip_prefix(&format!("{method} needs scope ")) {
                 (
                     "needs_scope",
                     format!("needs scope {scope}"),
                     Some(scope.to_owned()),
                 )
+            } else if by_kind {
+                ("not_granted", e.message, None)
             } else {
                 ("outside_targets", e.message, None)
             },
@@ -602,6 +608,20 @@ impl Runtime {
         let user = crate::presentation::user_overrides();
         // Availability is for whoever asks: what their grant refuses is not offered as runnable.
         let caller = crate::access::current();
+        // The `scopes` filter, the same for built-in and plugin rows.
+        let filtered = |scope: &str| {
+            let scopes = a.scopes.as_ref()?;
+            let held = scopes
+                .iter()
+                .any(|s| s == scope || (scope == "task" && s == "control"));
+            (!held).then(|| {
+                (
+                    "needs_scope",
+                    format!("needs scope {scope}"),
+                    Some(scope.to_owned()),
+                )
+            })
+        };
         let chords = |name: &str| -> Vec<(String, Value, String)> {
             let mut v: Vec<_> = keys
                 .iter()
@@ -640,7 +660,9 @@ impl Runtime {
             }
             row["presentation"] = shown.to_json_for(Some(&desc));
             row["shortcuts"] = json!([]);
-            let why = self.grant_refusal(&caller, &name, &a.context);
+            let why = self
+                .grant_refusal(&caller, &name, &a.context)
+                .or_else(|| filtered(plugin["scope"].as_str().unwrap_or("")));
             if a.available && why.is_some() {
                 continue;
             }
@@ -680,18 +702,9 @@ impl Runtime {
             .flatten()
             .min();
             let Some(best) = best else { continue };
-            let mut why = self.grant_refusal(&caller, spec.name, &a.context);
-            if why.is_none()
-                && let Some(scopes) = &a.scopes
-                && !scopes.iter().any(|s| s == spec.scope)
-                && !(spec.scope == "task" && scopes.iter().any(|s| s == "control"))
-            {
-                why = Some((
-                    "needs_scope",
-                    format!("needs scope {}", spec.scope),
-                    Some(spec.scope.to_owned()),
-                ));
-            }
+            let mut why = self
+                .grant_refusal(&caller, spec.name, &a.context)
+                .or_else(|| filtered(spec.scope));
             if why.is_none() {
                 for arg in crate::schema::parse(spec.params) {
                     if arg.required

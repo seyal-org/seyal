@@ -448,12 +448,17 @@ impl Runtime {
                 if again != request {
                     return Err(err("conflict", "the plugin was re-staged during activation"));
                 }
-                if let Some(staged) = pl.items.iter_mut().find(|s| s.manifest.name == a.name) {
-                    staged.active = true;
-                }
+                let started = pl
+                    .items
+                    .iter_mut()
+                    .find(|s| s.manifest.name == a.name)
+                    .is_some_and(|s| !std::mem::replace(&mut s.active, true));
                 drop(pl);
-                self.sx.plugins.note_activated(&a.name);
-                self.emit("plugin.activated", json!({"name": a.name}));
+                // Asked again while it runs: nothing to record or announce.
+                if started {
+                    self.sx.plugins.note_activated(&a.name);
+                    self.emit("plugin.activated", json!({"name": a.name}));
+                }
                 Ok(json!({"name": a.name, "migrated": migrated.map(|(f, t)| json!({"from": f, "to": t}))}))
             }
             "plugin.list" => Ok(json!(self.plugins.locked().items.iter().map(|s| json!({"name": s.manifest.name, "version": s.manifest.version, "active": s.active, "request": s.request, "hooks": s.manifest.hooks, "actions": s.manifest.actions, "panes": s.manifest.panes, "platforms": s.manifest.platforms, "permissions": required_permissions(&s.manifest), "state_version": s.manifest.state_version})).collect::<Vec<_>>())),

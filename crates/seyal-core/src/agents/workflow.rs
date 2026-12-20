@@ -183,7 +183,16 @@ impl Runtime {
     }
 
     fn mail_wake(self: &Arc<Self>, to: &str, sid: &str, id: u64) -> Value {
-        let mode = self.x_per(to, sid, |per| per.wake.clone());
+        // Each step finds nothing once the recipient has been replaced: the successor's record is
+        // not this message's to change.
+        let gone = || json!({"mode": "unknown", "woken": false, "reason": "agent_replaced"});
+        let mode = {
+            let agents = self.agents.locked();
+            if agents.get(to).is_none_or(|a| a.session != sid) {
+                return gone();
+            }
+            self.x_per(to, sid, |per| per.wake.clone())
+        };
         if mode != "idle" {
             return json!({"mode": mode, "woken": false, "reason": if mode == "off" { "off" } else { "hook_event_only" }});
         }
@@ -194,7 +203,7 @@ impl Runtime {
             .get(sid)
             .ok()
             .is_some_and(|s| s.human_idle().is_some_and(|d| d < HUMAN_GRACE));
-        let gate = self.x_per(to, sid, |per| {
+        let Some(gate) = self.x_per_of(to, sid, |per| {
             if per.holder.is_some() {
                 Some("taken_over")
             } else if per.wake_budget == 0 {
@@ -204,7 +213,9 @@ impl Runtime {
             } else {
                 None
             }
-        });
+        }) else {
+            return gone();
+        };
         let reason = if !crate::agents::ready(&v) {
             Some(match v["state"].as_str() {
                 Some("blocked") => "blocked",
@@ -227,8 +238,8 @@ impl Runtime {
             // A line submitted to the agent answers an earlier failure like any prompt.
             self.clear_failed(to);
         }
-        self.x_per(to, sid, |per| {
-            per.wake_budget -= 1;
+        self.x_per_of(to, sid, |per| {
+            per.wake_budget = per.wake_budget.saturating_sub(1);
             per.last_wake = Some(std::time::Instant::now());
         });
         json!({"mode": mode, "woken": true, "text": "fixed notice; sender text is never pasted"})
@@ -280,6 +291,26 @@ impl Runtime {
                     format!("ids is a list of 1 to {MAILBOX_CAP} message ids"),
                 )
             })?;
+        let newly = self.mail_mark(name, &sid, &ids)?;
+        Ok(json!({"agent": name, "marked": newly}))
+    }
+
+    /// Marks `ids` as seen for the agent in session `sid`, and how many that changed. The agents
+    /// lock is held throughout, as in `mail_deliver`: a successor under the same name keeps its own
+    /// mail unread and its own record.
+    fn mail_mark(
+        &self,
+        name: &str,
+        sid: &str,
+        ids: &[u64],
+    ) -> Result<usize, crate::proto::ErrorBody> {
+        let agents = self.agents.locked();
+        if agents.get(name).is_none_or(|a| a.session != sid) {
+            return Err(err(
+                "agent_replaced",
+                format!("{name} was replaced before its mail was acknowledged; nothing was marked"),
+            ));
+        }
         let newly = self.x_inner(|i| {
             let mut n = 0;
             for m in i.mail.get_mut(name).into_iter().flatten() {
@@ -291,9 +322,9 @@ impl Runtime {
             n
         });
         if newly > 0 {
-            self.x_per(name, &sid, |per| per.wake_budget = 5);
+            self.x_per(name, sid, |per| per.wake_budget = 5);
         }
-        Ok(json!({"agent": name, "marked": newly}))
+        Ok(newly)
     }
 
     fn x_mail_policy(self: &Arc<Self>, p: &Value) -> CallResult {
@@ -899,5 +930,43 @@ impl Runtime {
         }
         Ok(json!({"id": id, "results": results,
             "note": "each result is bound to that attempt's own tree; selecting an attempt never depends on it automatically"}))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The agent is closed and its name taken between an acknowledgement's check and its mark.
+    #[test]
+    fn a_late_acknowledgement_leaves_a_successor_of_the_same_name_alone() {
+        let rt = Runtime::new();
+        let start = || {
+            let p = json!({"name": "m", "kind": "fake", "argv": ["sleep", "60"]});
+            rt.call("agent.start", p).unwrap();
+            rt.x_session("m").unwrap()
+        };
+        let send = || {
+            let sent = rt.call("agent.mail_send", json!({"to": "m", "body": "x"}));
+            sent.unwrap()["id"].as_u64().unwrap()
+        };
+        let old = start();
+        let first = send();
+        rt.call("agent.close", json!({"agent": "m", "confirm": true}))
+            .unwrap();
+        let new = start();
+        assert_ne!(old, new);
+        let second = send();
+        rt.x_per("m", &new, |per| {
+            per.wake_budget = 1;
+            per.wake = "idle".into();
+        });
+        let e = rt.mail_mark("m", &old, &[first, second]).unwrap_err();
+        assert_eq!(e.code, "agent_replaced");
+        // Waking for the old recipient's mail touches nothing of the new one either.
+        assert_eq!(rt.mail_wake("m", &old, first)["reason"], "agent_replaced");
+        let kept = rt.x_per_of("m", &new, |per| (per.wake_budget, per.wake.clone()));
+        assert_eq!(kept, Some((1, "idle".into())), "the record was reset");
+        assert_eq!(rt.mail_mark("m", &new, &[second]).unwrap(), 1);
     }
 }

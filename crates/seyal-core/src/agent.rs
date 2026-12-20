@@ -515,6 +515,55 @@ pub fn valid_name(n: &str) -> bool {
         && c.all(|x| x.is_ascii_lowercase() || x.is_ascii_digit() || x == '_' || x == '-')
 }
 
+/// The name of the agent on `session`, else a free one for its pane; and whether it exists.
+pub(crate) fn pane_agent(
+    agents: &std::collections::HashMap<String, Agent>,
+    pane: &str,
+    session: &str,
+) -> (String, bool) {
+    if let Some(agent) = agents.values().find(|a| a.session == session) {
+        return (agent.name.clone(), true);
+    }
+    let mut name = format!("pane-{pane}");
+    while agents.contains_key(&name) {
+        name.push('_');
+    }
+    (name, false)
+}
+
+/// The name of the agent on `session`, which gets a record when it has none.
+pub(crate) fn add_pane_agent(
+    agents: &mut std::collections::HashMap<String, Agent>,
+    pane: &str,
+    session: &str,
+) -> String {
+    let (name, exists) = pane_agent(agents, pane, session);
+    if exists {
+        return name;
+    }
+    let now = std::time::Instant::now();
+    agents.insert(
+        name.clone(),
+        Agent {
+            name: name.clone(),
+            kind: "reported".into(),
+            pane: Some(pane.to_string()),
+            session: session.to_string(),
+            parent: None,
+            role: None,
+            lifetime: Lifetime::Persistent,
+            report: None,
+            provider_session: None,
+            created: now,
+            state_since: now,
+            last_state: State::Unknown,
+            last_wait: None,
+            wait_since: now,
+        },
+    );
+    name
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

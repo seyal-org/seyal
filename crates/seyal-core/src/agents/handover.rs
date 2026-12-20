@@ -71,16 +71,23 @@ impl Runtime {
         if task_text.trim().is_empty() {
             return Err(err("invalid_params", "task must not be empty"));
         }
+        let me = self.caller_agent();
         let from = match p["from"].as_str() {
             Some(f) => f.to_string(),
-            None => self.caller_agent().map(|c| c.0).ok_or_else(|| {
+            None => me.as_ref().map(|c| c.name.clone()).ok_or_else(|| {
                 err(
                     "invalid_params",
                     "from is required (or call from an agent pane)",
                 )
             })?,
         };
-        let (_, from_session) = self.x_guard(&from, p["holder"].as_str())?;
+        // The agent in the caller's own pane may have no record yet; it gets one once everything
+        // that can refuse the handover has passed.
+        let unrecorded = me.filter(|c| c.name == from && !self.agents.locked().contains_key(&from));
+        let from_session = match &unrecorded {
+            Some(c) => c.session.clone(),
+            None => self.x_guard(&from, p["holder"].as_str())?.1,
+        };
         let depth = self.depth_of(&from) + 1;
         if depth > MAX_DEPTH {
             return Err(err(
@@ -147,6 +154,9 @@ impl Runtime {
                 ));
             }
         };
+        if let Some(c) = &unrecorded {
+            self.register_pane_agent(&c.pane, &c.session);
+        }
         // The pack is the handover's own payload (notes the caller supplied, paths under the
         // authorized roots), assembled for the handover the caller was authorized to make.
         let packed = crate::access::as_embedding(|| {
@@ -365,7 +375,7 @@ impl Runtime {
                     .map(|t| (t.child.clone(), t.child_session.clone()))
             })
             .ok_or_else(|| err("not_found", format!("no task {id}")))?;
-        let me = self.caller_agent().map(|c| c.0);
+        let me = self.caller_agent().map(|c| c.name);
         let token = match (&me, p["token"].as_str()) {
             (Some(m), _) if *m == child => {
                 let sid = self.x_session(&child)?;

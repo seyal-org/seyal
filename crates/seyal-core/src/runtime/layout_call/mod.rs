@@ -104,7 +104,8 @@ impl Runtime {
     }
 
     pub(super) fn layout_call(self: &Arc<Self>, method: &str, p: Value) -> CallResult {
-        let shape_before = self.model.locked().shapes();
+        let before = self.model.locked().clone();
+        let shape_before = before.shapes();
         let out = match self.layout_route(method, p)? {
             Flow::Plain(v) => return Ok(v),
             Flow::Settled(v) => v,
@@ -123,10 +124,21 @@ impl Runtime {
                 .unwrap_or(true);
             self.model.locked().settle_topology(&shape_before, default);
             self.save_layout();
-            let kind = method.split_once('.').map_or(method, |(kind, _)| kind);
-            self.emit(&format!("{kind}.changed"), json!({"action": method}));
+            if self.layout_changed(method, &before) {
+                let kind = method.split_once('.').map_or(method, |(kind, _)| kind);
+                self.emit(&format!("{kind}.changed"), json!({"action": method}));
+            }
         }
         Ok(out)
+    }
+
+    /// Whether `method` left the layout other than `before`. Asked of a `repeatable` action only: one
+    /// that changed nothing was sent again, and is not announced or counted as an edit. What the
+    /// others do is not all in the model.
+    pub(crate) fn layout_changed(&self, method: &str, before: &Model) -> bool {
+        crate::policy::of_name(method)
+            .is_none_or(|p| p.idempotency != crate::policy::Idempotency::Repeatable)
+            || *self.model.locked() != *before
     }
 
     fn layout_route(self: &Arc<Self>, method: &str, p: Value) -> Result<Flow, ErrorBody> {

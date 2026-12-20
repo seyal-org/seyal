@@ -45,7 +45,8 @@ fn work_record_lifecycle() {
     let mut s = store();
     let r = s.work_create("ship it", "alice", 1).unwrap();
     s.work_link(&r.id, "session", "s1", 2).unwrap();
-    let r2 = s.work_link(&r.id, "session", "s1", 3).unwrap();
+    let (r2, new) = s.work_link(&r.id, "session", "s1", 3).unwrap();
+    assert!(!new);
     assert_eq!(r2.links.sessions, vec!["s1"]);
     assert!(s.work_link(&r.id, "bogus", "x", 3).is_err());
     assert!(s.work_archive(&r.id, 4).is_err(), "archive needs closed");

@@ -495,12 +495,19 @@ impl Runtime {
             )),
             "token.revoke" => {
                 let id = need(&p, "token_id")?;
-                if !self.tokens().revoke(id) {
-                    return Err(err("not_found", format!("no token {id}")));
-                }
+                let again = {
+                    let mut t = self.tokens();
+                    let again = t.is_revoked(id);
+                    if !t.revoke(id) {
+                        return Err(err("not_found", format!("no token {id}")));
+                    }
+                    again
+                };
                 let stopped = self.stop_work_of(&[id.to_string()]);
                 let persisted = self.tokens().durable();
-                self.emit("token.revoked", json!({"token_id": id, "stopped": stopped}));
+                if !again {
+                    self.emit("token.revoked", json!({"token_id": id, "stopped": stopped}));
+                }
                 // `persisted: false`: revoked now, but the disk still lists it as valid, so a
                 // restart before the next good save would bring it back. The save is retried every
                 // 5 s and at shutdown; until it succeeds, treat the token as possibly valid after

@@ -132,9 +132,13 @@ fn effects_cannot_contradict_scopes() {
         if a.scope == "read" && !access::OPEN.contains(&a.name) {
             assert_eq!(p.effect, Effect::Observe, "{}", a.name);
         }
+        // An observation is safe to repeat, or one of the two that ask for or leave more each time.
+        let once = matches!(a.name, "browser.pick" | "browser.screenshot");
         assert_eq!(
-            p.effect == Effect::Observe,
-            p.idempotency == policy::Idempotency::Safe
+            p.effect == Effect::Observe && !once,
+            p.idempotency == policy::Idempotency::Safe,
+            "{}",
+            a.name
         );
         // Delegation: what an approval or a schedule may carry never includes privilege.
         if matches!(a.scope, "admin" | "approve") {

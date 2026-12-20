@@ -103,17 +103,19 @@ impl Store {
         Ok(t.clone())
     }
 
-    pub fn task_attach(&mut self, id: &str, hash: &str, actor: &str, now: u64) -> R<Task> {
+    /// The task, and whether this attached it (an attachment it already has stays as it is).
+    pub fn task_attach(&mut self, id: &str, hash: &str, actor: &str, now: u64) -> R<(Task, bool)> {
         self.attachment_meta(hash)?;
         let t = self.task_mut(id)?;
-        if !t.attachments.iter().any(|h| h == hash) {
+        let new = !t.attachments.iter().any(|h| h == hash);
+        if new {
             if t.attachments.len() >= 64 {
                 return fail("quota", "too many attachments on task");
             }
             t.attachments.push(hash.into());
             t.touch(now, actor, format!("attached {}", &hash[..12]));
         }
-        Ok(t.clone())
+        Ok((t.clone(), new))
     }
 
     /// Atomic claim. One live holder at a time; the same holder repeating is idempotent; a stale

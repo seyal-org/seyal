@@ -10,7 +10,10 @@ use super::policy::Idempotency;
 /// `Repeatable` tells a client to send the call again after a lost reply, so it holds only when a
 /// second identical call leaves what the first one left. An action that steps, toggles, appends,
 /// swaps, types or starts something is `Once`, however small the effect, and so is one that records
-/// who acted and when: the repeat writes a new time over the first.
+/// who acted and when: the repeat writes a new time over the first. The second call also
+/// announces nothing: an event goes out when something changed, not when it was asked for again.
+/// An action that erases is `Once` when what came since the first call would go too
+/// (`session.clear`, `privacy.delete`).
 pub(super) const IDEMPOTENCY: &[(Idempotency, &[&str])] = &[
     (
         Idempotency::Safe,
@@ -57,8 +60,6 @@ pub(super) const IDEMPOTENCY: &[(Idempotency, &[&str])] = &[
             "bridge.manifest",
             "browser.events",
             "browser.list",
-            "browser.pick",
-            "browser.screenshot",
             "browser.snapshot",
             "browser.wait",
             "buffer.list",
@@ -238,7 +239,6 @@ pub(super) const IDEMPOTENCY: &[(Idempotency, &[&str])] = &[
             "clipboard.consent",
             "clipboard.policy",
             "compose.detach",
-            "config.reload",
             "copymode.cancel",
             "copymode.enter",
             "copymode.select",
@@ -282,7 +282,6 @@ pub(super) const IDEMPOTENCY: &[(Idempotency, &[&str])] = &[
             "plugin.remove",
             "plugin.unlink",
             "privacy.config",
-            "privacy.delete",
             "request.answer",
             "request.cancel",
             "resume.allow",
@@ -293,10 +292,8 @@ pub(super) const IDEMPOTENCY: &[(Idempotency, &[&str])] = &[
             "script.unsubscribe",
             "secret.remove",
             "secret.set",
-            "session.clear",
             "session.close",
             "session.rename",
-            "session.reset",
             "session.resize",
             "session.resize_owner",
             "session.select",
@@ -376,7 +373,9 @@ pub(super) const IDEMPOTENCY: &[(Idempotency, &[&str])] = &[
             "browser.fill",
             "browser.navigate",
             "browser.open",
+            "browser.pick",
             "browser.press",
+            "browser.screenshot",
             "buffer.get",
             "buffer.paste",
             "buffer.set",
@@ -393,6 +392,7 @@ pub(super) const IDEMPOTENCY: &[(Idempotency, &[&str])] = &[
             "compose.attach",
             "compose.call",
             "config.init",
+            "config.reload",
             "config.reload_if_changed",
             "context.pack",
             "context.report",
@@ -484,6 +484,7 @@ pub(super) const IDEMPOTENCY: &[(Idempotency, &[&str])] = &[
             "plugin.pane",
             "plugin.stage",
             "power.keep_awake",
+            "privacy.delete",
             "publish.commit",
             "publish.confirm",
             "publish.push",
@@ -514,6 +515,7 @@ pub(super) const IDEMPOTENCY: &[(Idempotency, &[&str])] = &[
             "script.subscribe",
             "secret.job",
             "service.ssh_config",
+            "session.clear",
             "session.click_cursor",
             "session.create",
             "session.insert_path",
@@ -521,6 +523,7 @@ pub(super) const IDEMPOTENCY: &[(Idempotency, &[&str])] = &[
             "session.paste",
             "session.paste_image",
             "session.prompt_jump",
+            "session.reset",
             "session.resume",
             "session.run",
             "session.scroll",
@@ -607,6 +610,15 @@ pub(super) const DEADLINE: &[&str] = &[
     "session.wait",
 ];
 
+/// Observations that are still `Once`: they change nothing Seyal or the page keeps, but each call
+/// leaves or asks for something more.
+pub(super) const OBSERVES_ONCE: &[&str] = &[
+    // Asks the person to click again.
+    "browser.pick",
+    // Writes another picture and drops the oldest past a limit.
+    "browser.screenshot",
+];
+
 /// `(stop, started)`: each action in `started` leaves work running that `stop` ends. This is what
 /// makes an action `Cancellable`: one that nothing can stop cannot claim it.
 pub(super) const STOPPED_BY: &[(&str, &[&str])] = &[
@@ -645,6 +657,7 @@ pub(super) const STOPPED_BY: &[(&str, &[&str])] = &[
             "pane.split_auto",
             "plugin.pane",
             "remote.session",
+            "resume.run",
             "session.create",
             "session.resume",
             "tab.create",
@@ -857,7 +870,6 @@ pub(super) const RUNS_TO_END: &[&str] = &[
     "resume.plan",
     "resume.report",
     "resume.rules",
-    "resume.run",
     "review.comment",
     "review.decide",
     "review.link",

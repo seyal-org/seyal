@@ -184,3 +184,60 @@ fn the_command_prints_held_rows_from_the_running_service() {
          file, which means off; Seyal keeps on (held for approval)"
     );
 }
+
+/// "Held" is said only of the change that waits: this file, this value.
+#[test]
+fn a_candidate_that_asks_for_something_else_is_not_called_held() {
+    let conf = |mins: u32| format!("version = 1\n[timeline]\nmax_age_mins = {mins}\n");
+    let state = |r: &Arc<Runtime>, f: &Path| {
+        let held = ok(r, "config.check", json!({"path": f}))["held"].clone();
+        let rows = held.as_array().unwrap();
+        assert!(rows.len() < 2, "{held}");
+        rows.first()
+            .map(|h| (h["value"].clone(), h["state"].as_str().unwrap().to_owned()))
+    };
+    let would = "would be held for approval";
+    let (r, f) = settled("other-value", PLAIN);
+    edit(&r, &f, &conf(3));
+    assert_eq!(state(&r, &f), Some((json!(3), "held for approval".into())));
+    // Edited again and not read yet.
+    std::fs::write(&f, conf(4)).unwrap();
+    assert_eq!(state(&r, &f), Some((json!(4), would.into())));
+    // The same value in a file that was never read is not the one that waits.
+    let other = f.with_file_name("other.toml");
+    std::fs::write(&other, conf(3)).unwrap();
+    assert_eq!(state(&r, &other), Some((json!(3), would.into())));
+    // Read from there, it is the same ask, now naming that file; the person is not asked twice.
+    ok(&r, "config.reload", json!({"path": other}));
+    assert_eq!(
+        state(&r, &other),
+        Some((json!(3), "held for approval".into()))
+    );
+    let asks = ok(&r, "request.list", json!({"status": "pending"}));
+    assert_eq!(asks.as_array().unwrap().len(), 1, "{asks}");
+}
+
+/// Taking a setting out of the file asks for its default, whether or not that has been read.
+#[test]
+fn a_setting_taken_out_is_printed_before_the_file_is_read_and_after_a_no() {
+    let (r, f) = settled("removed-early", PLAIN);
+    edit(&r, &f, SNAP_ON);
+    answer(&r, true);
+    std::fs::write(&f, PLAIN).unwrap();
+    let row = |state: &str| {
+        let src = f.display();
+        format!(
+            "{src}: ok\n{src}: timeline.snapshots: no longer in the file, which means off; \
+             Seyal keeps on ({state})"
+        )
+    };
+    assert_eq!(check(&r, &f).0, row("would be held for approval"));
+    ok(&r, "config.reload", json!({"path": f}));
+    assert_eq!(check(&r, &f).0, row("held for approval"));
+    // Saying off outright is another change from the same one left out.
+    std::fs::write(&f, SNAP_ON.replace("true", "false")).unwrap();
+    assert!(check(&r, &f).0.ends_with("(would be held for approval)"));
+    std::fs::write(&f, PLAIN).unwrap();
+    answer(&r, false);
+    assert_eq!(check(&r, &f).0, row("declined"));
+}

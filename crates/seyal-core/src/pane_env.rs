@@ -21,22 +21,6 @@ pub(crate) const SUBJECT: &str = "pane-session:";
 pub(crate) const INTEGRATION_VAR: &str = "SEYAL_SHELL_INTEGRATION";
 const TOKEN_TTL_SECS: u64 = 30 * 24 * 3600;
 
-/// The name of the agent on `session`, else a free one for its pane; and whether it exists.
-fn pane_agent(
-    agents: &std::collections::HashMap<String, crate::agent::Agent>,
-    pane: &str,
-    session: &str,
-) -> (String, bool) {
-    if let Some(agent) = agents.values().find(|a| a.session == session) {
-        return (agent.name.clone(), true);
-    }
-    let mut name = format!("pane-{pane}");
-    while agents.contains_key(&name) {
-        name.push('_');
-    }
-    (name, false)
-}
-
 /// Which pane a new session belongs to.
 #[derive(Clone, Copy)]
 pub(crate) enum PaneRef<'a> {
@@ -51,36 +35,11 @@ pub(crate) enum PaneRef<'a> {
 impl Runtime {
     /// The agent on this pane, or the name its record would get. Creates nothing.
     pub(crate) fn pane_agent_name(&self, pane: &str, session: &str) -> String {
-        pane_agent(&self.agents.locked(), pane, session).0
+        crate::agent::pane_agent(&self.agents.locked(), pane, session).0
     }
 
     pub(crate) fn register_pane_agent(&self, pane: &str, session: &str) -> String {
-        let mut agents = self.agents.locked();
-        let (name, exists) = pane_agent(&agents, pane, session);
-        if exists {
-            return name;
-        }
-        let now = std::time::Instant::now();
-        agents.insert(
-            name.clone(),
-            crate::agent::Agent {
-                name: name.to_string(),
-                kind: "reported".into(),
-                pane: Some(pane.to_string()),
-                session: session.to_string(),
-                parent: None,
-                role: None,
-                lifetime: crate::agent::Lifetime::Persistent,
-                report: None,
-                provider_session: None,
-                created: now,
-                state_since: now,
-                last_state: crate::agent::State::Unknown,
-                last_wait: None,
-                wait_since: now,
-            },
-        );
-        name
+        crate::agent::add_pane_agent(&mut self.agents.locked(), pane, session)
     }
 
     /// Environment for a session's child that says where it is, and the login-shell

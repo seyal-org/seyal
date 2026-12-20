@@ -432,6 +432,11 @@ impl Caller {
 /// refuses them, so a bridged or stored call is refused too.
 const KEY_CHANGES: &[&str] = &["keys.bind", "keys.unbind", "keys.reset", "keys.preset"];
 
+/// Whether `method` is refused to `caller` whatever it names, because only a person may do it.
+pub(crate) fn person_only(caller: &Caller, method: &str) -> bool {
+    caller.token.is_some() && KEY_CHANGES.contains(&method)
+}
+
 impl Runtime {
     /// Scope of an action, including application and active plugin actions.
     pub(crate) fn action_scope(&self, method: &str) -> Option<String> {
@@ -476,7 +481,7 @@ impl Runtime {
                 format!("{method} is not among the actions this grant allows"),
             ));
         }
-        if caller.token.is_some() && KEY_CHANGES.contains(&method) {
+        if person_only(caller, method) {
             return Err(err(
                 "denied",
                 "key bindings run with your own authority when you press the key, so they can only be changed by you, not by a token or an agent: change them in the Seyal window, or run seyalctl from a terminal outside Seyal",

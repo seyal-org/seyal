@@ -346,6 +346,11 @@ impl Tokens {
         true
     }
 
+    /// Whether `id` is known and has been revoked.
+    pub(crate) fn is_revoked(&self, id: &str) -> bool {
+        self.items.iter().any(|g| g.id == id && g.revoked)
+    }
+
     /// Deletes every grant of exactly `subject`.
     pub fn remove_subject(&mut self, subject: &str) -> usize {
         let before = self.items.len();

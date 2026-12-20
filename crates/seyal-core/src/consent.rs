@@ -217,7 +217,7 @@ impl Runtime {
                     s.consent
                         .pending
                         .get(k)
-                        .map(|p| (p.value.clone(), p.request.clone())),
+                        .map(|p| (p.value.clone(), p.request.clone(), p.reset)),
                 )
             };
             let Some((_, value, line, reset)) = want else {
@@ -240,7 +240,15 @@ impl Runtime {
             if self.settings.locked().consent.denied.get(k) == Some(value) {
                 continue;
             }
-            if pending_req.as_ref().is_some_and(|p| &p.0 == value) {
+            if pending_req
+                .as_ref()
+                .is_some_and(|p| &p.0 == value && p.2 == *reset)
+            {
+                // The same ask, perhaps from another file or line by now.
+                if let Some(p) = self.settings.locked().consent.pending.get_mut(k) {
+                    p.source = src.to_owned();
+                    p.line = *line;
+                }
                 continue;
             }
             self.consent_drop(k, pending_req.map(|p| p.1), false);
@@ -508,42 +516,55 @@ impl Runtime {
         out
     }
 
-    /// For `config.check`: the consent keys in `values` that differ from the approved value, and
-    /// the ones taken out of the file `src` whose change back to the default is held.
+    /// For `config.check`: what a reload of the file `src` with `values` would ask of the consent
+    /// keys, and how far that is. A key `src` used to set and no longer does asks for its default;
+    /// `src` is empty when the config file is gone, which then sets nothing.
+    /// "Held" is said only of the very change that waits: same file, same value.
     pub(crate) fn consent_preview(
         &self,
         src: &str,
         values: &BTreeMap<String, (Value, usize)>,
     ) -> Vec<Value> {
+        let supplied = self.sx.config_keys.locked().clone();
         let s = self.settings.locked();
+        if !s.consent.initialised {
+            return vec![];
+        }
         let mut out = vec![];
         for k in CONSENT_KEYS {
-            let Some((v, line)) = values.get(k) else {
-                if let Some(p) = s.consent.pending.get(k)
-                    && p.reset
-                    && p.source == src
+            let (value, line, reset) = match (values.get(k), def(k)) {
+                (Some((v, line)), _) => (v.clone(), *line, false),
+                (None, Some(d))
+                    if supplied
+                        .get(k)
+                        .is_some_and(|(from, _)| src.is_empty() || from == src) =>
                 {
-                    let current = s.consent.approved.get(k).cloned().or_else(|| s.get(k));
-                    out.push(
-                        json!({"key": k, "value": p.value, "line": 0, "current": current,
-                        "state": "held for approval", "removed": true}),
-                    );
+                    ((d.default)(), 0, true)
                 }
-                continue;
+                _ => continue,
             };
             let current = s.consent.approved.get(k).cloned().or_else(|| s.get(k));
-            if s.consent.initialised && current.as_ref() != Some(v) {
-                let state = if s.consent.pending.contains_key(k) {
-                    "held for approval"
-                } else if s.consent.denied.get(k) == Some(v) {
-                    "declined"
-                } else {
-                    "would be held for approval"
-                };
-                out.push(
-                    json!({"key": k, "value": v, "line": line, "current": current, "state": state}),
-                );
+            if current.as_ref() == Some(&value) {
+                continue;
             }
+            let held = s
+                .consent
+                .pending
+                .get(k)
+                .is_some_and(|p| p.value == value && p.reset == reset && p.source == src);
+            let state = if held {
+                "held for approval"
+            } else if s.consent.denied.get(k) == Some(&value) {
+                "declined"
+            } else {
+                "would be held for approval"
+            };
+            let mut row =
+                json!({"key": k, "value": value, "line": line, "current": current, "state": state});
+            if reset {
+                row["removed"] = json!(true);
+            }
+            out.push(row);
         }
         out
     }

@@ -1193,3 +1193,63 @@ fn turning_the_opt_in_on_again_revives_nothing_from_the_earlier_one() {
     let again = Runtime::with_state(Some(state));
     check(outcomes(&again, next + 1000));
 }
+
+/// A wait answers for the consent it began under. Turning it off ends the wait at once, and turning
+/// it on again before the wait notices does not save it: the answer is never a result.
+#[test]
+fn a_wait_through_the_mcp_profile_ends_with_the_consent_it_began_under() {
+    let rt = Runtime::new();
+    let sock = serve(rt.clone());
+    let grant = |on: bool| {
+        rt.call("settings.set", json!({"key": "mcp.grant", "value": on}))
+            .unwrap();
+    };
+    let argv = json!(["/bin/sleep", "60"]);
+    let job = rt.call("job.start", json!({"argv": argv})).unwrap()["job"].clone();
+    let session = rt
+        .call(
+            "agent.start",
+            json!({"name": "w", "kind": "fake", "argv": argv}),
+        )
+        .unwrap()["session"]
+        .clone();
+    let waits = [
+        ("job.wait", json!({"job": job, "timeout_ms": 30_000})),
+        (
+            "agent.wait",
+            json!({"agents": ["w"], "until": ["done"], "timeout_ms": 30_000}),
+        ),
+        (
+            "session.wait",
+            json!({"session": session, "until_exit": true, "timeout_ms": 30_000}),
+        ),
+    ];
+    for back_on in [false, true] {
+        for (method, params) in &waits {
+            let what = format!("{method}, turned on again: {back_on}");
+            grant(true);
+            let mut c = Client::connect(&sock).unwrap();
+            assert_eq!(
+                code(&mut c, "core.restrict", json!({"profile": "mcp"})),
+                "ok"
+            );
+            let (method, params) = (method.to_string(), params.clone());
+            let begun = std::time::Instant::now();
+            let waiting = thread::spawn(move || {
+                let first = c.call(&method, params).map_err(|e| e.to_string());
+                (first, code(&mut c, "session.list", json!({})))
+            });
+            thread::sleep(Duration::from_millis(300));
+            assert!(!waiting.is_finished(), "{what}: it did not wait");
+            grant(false);
+            if back_on {
+                grant(true);
+            }
+            let (first, next) = common::join_within(waiting, Duration::from_secs(10));
+            let e = first.expect_err(&what);
+            assert!(e.starts_with("auth_failed"), "{what}: {e}");
+            assert!(begun.elapsed() < Duration::from_secs(10), "{what}");
+            assert_eq!(next, "auth_failed", "{what}");
+        }
+    }
+}

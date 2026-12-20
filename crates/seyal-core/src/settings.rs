@@ -574,7 +574,7 @@ impl Runtime {
                 // token) cannot turn one on, whatever else it may do to settings.
                 require_consent(d.key)?;
                 let _config_gate = a.config.then(crate::userconfig_edit::gate);
-                let seq = {
+                let (changed, seq) = {
                     let mut s = self.settings.locked();
                     crate::runtime::refuse_if_handed_off(&s.store.frozen)?;
                     if a.config {
@@ -609,27 +609,30 @@ impl Runtime {
                                     "too many clients with their own settings",
                                 ));
                             }
-                            s.per_client
+                            let old = s
+                                .per_client
                                 .entry(c.clone())
                                 .or_default()
                                 .insert(a.key.clone(), a.value.clone());
-                            0
+                            (old.as_ref() != Some(&a.value), 0)
                         }
                         None => {
-                            s.values.insert(a.key.clone(), a.value.clone());
+                            let old = s.values.insert(a.key.clone(), a.value.clone());
                             // A person's own change is the new approved value.
                             s.consent.approve(d.key, &a.value);
                             s.renew_opt_in();
-                            s.save()
+                            (old.as_ref() != Some(&a.value), s.save())
                         }
                     }
                 };
                 // The reply follows a write that covers this change (see `store_writer`).
                 self.acknowledge_settings(seq)?;
-                self.emit(
-                    "settings.changed",
-                    json!({"key": a.key, "value": a.value, "scope": scope_of(&a.key), "client": a.client}),
-                );
+                if changed {
+                    self.emit(
+                        "settings.changed",
+                        json!({"key": a.key, "value": a.value, "scope": scope_of(&a.key), "client": a.client}),
+                    );
+                }
                 if is_consent_key(&a.key) {
                     self.consent_settle();
                 }
@@ -694,18 +697,23 @@ impl Runtime {
                 } else {
                     None
                 };
+                let mut changed = vec![];
                 let seq = {
                     let mut s = self.settings.locked();
                     crate::runtime::refuse_if_handed_off(&s.store.frozen)?;
                     for k in &keys {
                         match &a.client {
                             Some(c) => {
-                                if let Some(m) = s.per_client.get_mut(c) {
-                                    m.remove(*k);
+                                if let Some(m) = s.per_client.get_mut(c)
+                                    && m.remove(*k).is_some()
+                                {
+                                    changed.push(*k);
                                 }
                             }
                             None => {
-                                s.values.remove(*k);
+                                if s.values.remove(*k).is_some() {
+                                    changed.push(*k);
+                                }
                                 if let Some(d) = DEFS.iter().find(|d| d.key == *k) {
                                     s.consent.approve(k, &(d.default)());
                                 }
@@ -716,7 +724,7 @@ impl Runtime {
                     if a.client.is_none() { s.save() } else { 0 }
                 };
                 self.acknowledge_settings(seq)?;
-                for k in &keys {
+                for k in &changed {
                     self.emit(
                         "settings.changed",
                         json!({"key": k, "reset": true, "client": a.client}),

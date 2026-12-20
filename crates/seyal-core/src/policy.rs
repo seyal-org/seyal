@@ -84,7 +84,8 @@ impl Sensitivity {
 pub enum Idempotency {
     /// Changes nothing.
     Safe,
-    /// Sets a state; repeating it sets the same state, so it may be sent again after a lost reply.
+    /// Sets a state; repeating it sets the same state and announces nothing, so it may be sent again
+    /// after a lost reply.
     Repeatable,
     /// Each call may repeat its effect: a client must not retry it blindly after an uncertain outcome.
     Once,
@@ -367,8 +368,13 @@ pub fn problems(specs: &[ActionSpec]) -> Vec<String> {
             (_, Effect::Observe) => {} // reading something only a higher scope may see
             _ => {}
         }
-        if p.effect == Effect::Observe && p.idempotency != Idempotency::Safe {
-            out.push(format!("{n}: an observation must be idempotency safe"));
+        let once = p.effect == Effect::Observe && p.idempotency == Idempotency::Once;
+        if once != policy_retry::OBSERVES_ONCE.contains(&n)
+            || (p.effect == Effect::Observe && p.idempotency == Idempotency::Repeatable)
+        {
+            out.push(format!(
+                "{n}: an observation is idempotency safe, or once with its reason in OBSERVES_ONCE"
+            ));
         }
         if p.effect != Effect::Observe && p.idempotency == Idempotency::Safe {
             out.push(format!("{n}: only an observation may be idempotency safe"));
@@ -417,7 +423,7 @@ pub fn problems(specs: &[ActionSpec]) -> Vec<String> {
         }
     }
     let known: HashSet<&str> = specs.iter().map(|s| s.name).collect();
-    let tables: [(&str, Vec<&str>); 6] = [
+    let tables: [(&str, Vec<&str>); 7] = [
         (
             "effect",
             policy_table::EFFECTS
@@ -445,6 +451,7 @@ pub fn problems(specs: &[ActionSpec]) -> Vec<String> {
             policy_retry::STOPPED_BY.iter().map(|(s, _)| *s).collect(),
         ),
         ("stored limit", policy_retry::STORED_LIMIT.to_vec()),
+        ("once observation", policy_retry::OBSERVES_ONCE.to_vec()),
     ];
     for (table, names) in tables {
         let mut once = HashSet::new();

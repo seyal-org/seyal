@@ -525,7 +525,13 @@ impl Runtime {
                 if self.agents.locked().contains_key(&a.name) {
                     return Err(err("conflict", format!("agent {} already exists", a.name)));
                 }
+                // The agent in the caller's own pane may have no record yet: it gets one below,
+                // once something started.
+                let own = self
+                    .caller_agent()
+                    .filter(|c| a.parent.as_ref() == Some(&c.name));
                 if let Some(parent) = &a.parent
+                    && own.is_none()
                     && !self.agents.locked().contains_key(parent)
                 {
                     return Err(err("not_found", format!("no parent agent {parent}")));
@@ -565,6 +571,14 @@ impl Runtime {
                     }
                     return Err(err("conflict", format!("agent {} already exists", a.name)));
                 }
+                let parent = match &own {
+                    Some(c) => Some(crate::agent::add_pane_agent(
+                        &mut agents,
+                        &c.pane,
+                        &c.session,
+                    )),
+                    None => a.parent,
+                };
                 agents.insert(
                     a.name.clone(),
                     Agent {
@@ -572,7 +586,7 @@ impl Runtime {
                         kind: a.kind,
                         pane,
                         session: sid,
-                        parent: a.parent,
+                        parent,
                         role: a.role,
                         lifetime: a.lifetime,
                         report: None,

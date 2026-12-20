@@ -30,7 +30,8 @@ impl Store {
         })
     }
 
-    pub fn work_link(&mut self, id: &str, kind: &str, value: &str, now: u64) -> R<Record> {
+    /// The record, and whether this added the link (a link it already has stays as it is).
+    pub fn work_link(&mut self, id: &str, kind: &str, value: &str, now: u64) -> R<(Record, bool)> {
         text("ref", value, 1024)?;
         match kind {
             "task" if !self.tasks.iter().any(|t| t.id == value) => {
@@ -69,14 +70,15 @@ impl Store {
                 );
             }
         };
-        if !list.iter().any(|x| x == value) {
+        let new = !list.iter().any(|x| x == value);
+        if new {
             if list.len() >= MAX_LINKS {
                 return fail("busy", "too many links");
             }
             list.push(value.into());
             r.updated_ms = now;
         }
-        Ok(r.clone())
+        Ok((r.clone(), new))
     }
 
     pub fn work_close(&mut self, id: &str, outcome: Option<String>, now: u64) -> R<Record> {
