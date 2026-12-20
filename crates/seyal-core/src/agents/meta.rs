@@ -514,6 +514,7 @@ impl Runtime {
             .map(|i| i + 1)
             .unwrap_or(0);
         let mut position = start;
+        let mut retry_sample = false;
         for line in buf[..end].split_inclusive(|b| *b == b'\n').take(64) {
             position += line.len() as u64;
             if self.apply_report(
@@ -523,7 +524,8 @@ impl Runtime {
                 &String::from_utf8_lossy(line),
                 Some((epoch, position)),
             ) {
-                let _ = self.agent_state(name, Some(&sid));
+                // The reader lease can defer idle publication until this batch retires.
+                retry_sample = self.sample_agent_state(name, Some(&sid)).is_err();
             }
         }
         self.x_inner(|i| {
@@ -541,6 +543,9 @@ impl Runtime {
                 "report_changed",
                 "more complete report lines are queued",
             ));
+        }
+        if retry_sample {
+            let _ = self.agent_state(name, Some(&sid));
         }
         Ok(())
     }

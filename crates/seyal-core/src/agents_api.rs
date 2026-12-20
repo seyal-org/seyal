@@ -34,6 +34,8 @@ pub(crate) fn report_ttl() -> Duration {
 }
 /// How long a prompt may take to show a sign of work before it counts as not started.
 const START_WINDOW: Duration = Duration::from_secs(5);
+/// Allow a queued screen or report to publish without waiting for an agent to settle.
+const STATE_SAMPLE_RETRY: Duration = Duration::from_millis(20);
 /// Automation will not write into a prompt a person touched this recently.
 const HUMAN_GRACE: Duration = Duration::from_secs(3);
 /// Largest prompt one `agent.prompt` sends.
@@ -391,20 +393,35 @@ impl Runtime {
         name: &str,
         expected: Option<&str>,
     ) -> Result<AgentStateView, crate::proto::ErrorBody> {
-        for _ in 0..3 {
-            match self.sample_agent_state(name, expected) {
+        self.retry_agent_sample(name, expected, |sid| {
+            self.sample_agent_state(name, Some(sid))
+        })
+    }
+
+    pub(crate) fn retry_agent_sample<T>(
+        &self,
+        name: &str,
+        expected: Option<&str>,
+        mut sample: impl FnMut(&str) -> Result<T, crate::proto::ErrorBody>,
+    ) -> Result<T, crate::proto::ErrorBody> {
+        let sid = self.x_session(name)?;
+        self.check_agent_session(name, &sid, expected)?;
+        let session = self.get(&sid)?;
+        for _ in 0..2 {
+            let generation = session.generation();
+            match sample(&sid) {
                 Err(error)
                     if matches!(error.code.as_str(), "report_changed" | "screen_changed") =>
                 {
-                    continue;
+                    session.wait_change(generation, STATE_SAMPLE_RETRY);
                 }
                 result => return result,
             }
         }
-        Err(err("busy", "agent state changed during sampling"))
+        sample(&sid)
     }
 
-    fn sample_agent_state(
+    pub(crate) fn sample_agent_state(
         &self,
         name: &str,
         expected: Option<&str>,
@@ -621,8 +638,10 @@ impl Runtime {
         with_text: bool,
         expected: Option<&str>,
     ) -> CallResult {
-        self.agent_json_with_evidence(name, with_text, expected)
-            .map(|(view, _)| view)
+        self.retry_agent_sample(name, expected, |sid| {
+            self.agent_json_with_evidence(name, with_text, Some(sid))
+                .map(|(view, _)| view)
+        })
     }
 
     pub(crate) fn agent_json_with_evidence(
@@ -642,7 +661,7 @@ impl Runtime {
             lifecycle: (action_state, action_source),
             rule,
             evidence,
-        } = self.agent_state(name, expected)?;
+        } = self.sample_agent_state(name, expected)?;
         let a = self.agents.locked();
         let ag = a
             .get(name)
@@ -735,6 +754,7 @@ impl Runtime {
         let a: Prompt = params(p)?;
         let sid = self.x_session(&a.agent)?;
         self.check_agent_session(&a.agent, &sid, expected)?;
+        self.x_check_holder(&a.agent, &sid, a.holder.as_deref())?;
         let s = self.get(&sid)?;
         let enqueue_deadline = Instant::now() + START_WINDOW;
         let wait_for_sample = |duration| {

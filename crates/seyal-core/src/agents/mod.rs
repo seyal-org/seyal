@@ -417,8 +417,10 @@ impl Runtime {
     }
 
     fn x_view_in_session(self: &Arc<Self>, name: &str, expected: Option<&str>) -> CallResult {
-        self.x_view_with_evidence(name, expected)
-            .map(|(view, _)| view)
+        self.retry_agent_sample(name, expected, |sid| {
+            self.x_view_with_evidence(name, Some(sid))
+                .map(|(view, _)| view)
+        })
     }
 
     fn x_view_with_evidence(
@@ -502,9 +504,20 @@ impl Runtime {
         name: &str,
         expected: Option<&str>,
     ) -> Result<(Value, String, StateEvidence), ErrorBody> {
-        self.poll_report(name, expected)?;
-        let (v, evidence) = self.x_view_with_evidence(name, expected)?;
-        let sid = v["session"].as_str().unwrap_or("").to_string();
+        self.retry_agent_sample(name, expected, |sid| {
+            self.sample_state_with_evidence(name, sid)
+                .map(|(view, evidence)| (view, sid.to_owned(), evidence))
+        })
+    }
+
+    fn sample_state_with_evidence(
+        self: &Arc<Self>,
+        name: &str,
+        sid: &str,
+    ) -> Result<(Value, StateEvidence), ErrorBody> {
+        self.poll_report(name, Some(sid))?;
+        let (v, evidence) = self.x_view_with_evidence(name, Some(sid))?;
+        let session = self.get(sid)?;
         let st = v["lifecycle_state"]
             .as_str()
             .unwrap_or("unknown")
@@ -513,13 +526,9 @@ impl Runtime {
         let agent = agents
             .get(name)
             .ok_or_else(|| err("not_found", format!("no agent {name}")))?;
-        self.check_agent_session(name, &agent.session, Some(&sid))?;
+        self.check_agent_session(name, &agent.session, Some(sid))?;
         evidence.check_agent(agent)?;
-        if st == "idle"
-            && !self
-                .get(&sid)?
-                .matches_screen(evidence.screen_generation, false)
-        {
+        if st == "idle" && !session.matches_screen(evidence.screen_generation, false) {
             return Err(err(
                 "screen_changed",
                 "terminal changed during state sampling",
@@ -530,13 +539,13 @@ impl Runtime {
                 report.state.to_string_lower() == st
                     && report.is_fresh(Instant::now(), self.report_limits())
             });
-        self.x_per(name, &sid, |_| ());
-        let checkpoint = self.note_state(name, &sid, &st, can_finish);
+        self.x_per(name, sid, |_| ());
+        let checkpoint = self.note_state(name, sid, &st, can_finish);
         drop(agents);
         if let Some((dir, turn)) = checkpoint {
             self.queue_checkpoint(name, &st, dir, turn);
         }
-        Ok((v, sid, evidence))
+        Ok((v, evidence))
     }
 
     /// The state last recorded for this agent's session: set as soon as a report arrives (see
@@ -693,7 +702,20 @@ impl Runtime {
         holder: Option<&str>,
         expected: Option<&str>,
     ) -> Result<(Value, String), ErrorBody> {
-        let (v, sid) = self.x_state_in_session(name, expected)?;
+        let sid = self.x_session(name)?;
+        self.check_agent_session(name, &sid, expected)?;
+        self.x_check_holder(name, &sid, holder)?;
+        let (v, sid) = self.x_state_in_session(name, Some(&sid))?;
+        self.x_check_holder(name, &sid, holder)?;
+        Ok((v, sid))
+    }
+
+    pub(crate) fn x_check_holder(
+        &self,
+        name: &str,
+        sid: &str,
+        holder: Option<&str>,
+    ) -> Result<(), ErrorBody> {
         let h = self.x_inner(|i| {
             i.per
                 .get(name)
@@ -708,7 +730,7 @@ impl Runtime {
                 format!("{name} is controlled by {h}; automation is refused until it is released"),
             ));
         }
-        Ok((v, sid))
+        Ok(())
     }
 
     /// Refuses to type over a person's draft unless forced.
@@ -974,17 +996,16 @@ impl Runtime {
                 .and_then(|per| per.turn.clone())
         });
         let mut r = self.prompt_session(p, Some(&sid), require_ready)?;
-        if let Ok(v) = self.x_view_in_session(&name, Some(&sid)) {
-            if let Some(turn) = v["turn"]["id"].as_str()
-                && Some(turn) != turn_before.as_deref()
-            {
-                r["turn"] = v["turn"].clone();
-            }
-            let agents = self.agents.locked();
-            if agents.get(&name).is_some_and(|agent| agent.session == sid) {
-                // What was sent through the terminal is on the thread, labelled as typed input.
-                crate::agents::integ::thread_push(self, &name, "typed", "prompt", &text);
-            }
+        if let Ok(v) = self.x_view_in_session(&name, Some(&sid))
+            && let Some(turn) = v["turn"]["id"].as_str()
+            && Some(turn) != turn_before.as_deref()
+        {
+            r["turn"] = v["turn"].clone();
+        }
+        let agents = self.agents.locked();
+        if agents.get(&name).is_some_and(|agent| agent.session == sid) {
+            // What was sent through the terminal is on the thread, labelled as typed input.
+            crate::agents::integ::thread_push(self, &name, "typed", "prompt", &text);
         }
         Ok(r)
     }
