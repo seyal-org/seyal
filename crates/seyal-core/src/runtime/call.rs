@@ -176,6 +176,7 @@ impl Runtime {
                 Ok(Value::Null)
             }
             "remote.session" | "remote.open_session" => {
+                let _opening = self.rx.begin_ssh_operation()?;
                 if a.host_connection.is_some() && a.host_id.is_none() {
                     return Err(err("invalid_params", "host_connection requires host_id"));
                 }
@@ -222,18 +223,18 @@ impl Runtime {
                         (argv, None)
                     }
                 };
-                let session = self.new_session(&argv, a.cols, a.rows)?;
-                {
-                    let mut meta = self.st.meta.locked();
-                    let entry = meta.entry(session.clone()).or_default();
-                    entry.host = Some(a.host);
-                    if let Some(profile) = profile {
-                        entry.host_connection = Some(profile.connection_key());
-                        entry.host_port = profile.port;
-                        entry.host_proxy_jump = profile.proxy_jump;
-                        entry.host_id = Some(profile.id);
-                    }
+                let mut meta = super::state::SessMeta {
+                    host: Some(a.host),
+                    remote_grant_owned: Self::grant_token().is_some(),
+                    ..Default::default()
+                };
+                if let Some(profile) = profile {
+                    meta.host_connection = Some(profile.connection_key());
+                    meta.host_port = profile.port;
+                    meta.host_proxy_jump = profile.proxy_jump;
+                    meta.host_id = Some(profile.id);
                 }
+                let session = self.new_remote_session(&argv, a.cols, a.rows, meta)?;
                 let Some(pane) = a.pane else {
                     return Ok(json!({"session": session}));
                 };

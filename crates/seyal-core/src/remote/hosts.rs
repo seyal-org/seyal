@@ -8,6 +8,7 @@
 
 use std::{
     path::{Path, PathBuf},
+    process::{Child, ExitStatus},
     sync::{Arc, Mutex, Weak},
     time::{Duration, Instant},
 };
@@ -40,15 +41,94 @@ pub(crate) enum Conn {
 pub(crate) struct Hosts {
     pub(crate) profiles: Vec<Profile>,
     pub(crate) conns: std::collections::HashMap<String, Conn>,
+    reserved_labels: std::collections::HashSet<String>,
+    active_operations: usize,
+    pub(crate) handing_off: bool,
+    pub(crate) stopping: bool,
     /// Identity of each managed master started by this runtime, independent of probe status.
-    pub(crate) masters: std::collections::HashMap<String, String>,
+    pub(crate) masters: std::collections::HashMap<String, Master>,
+}
+
+/// The foreground OpenSSH child and the private socket of this exact generation.
+pub(crate) struct Master {
+    pub(crate) generation: String,
+    pub(crate) child: Child,
+    pub(crate) socket: PathBuf,
+    pub(crate) stderr: Option<crate::childenv::Capture>,
+}
+
+impl Master {
+    pub(crate) fn exited(&mut self) -> std::io::Result<Option<ExitStatus>> {
+        self.child.try_wait()
+    }
+
+    pub(crate) fn signal_stop(&mut self) {
+        if matches!(self.exited(), Ok(None)) {
+            let _ = crate::platform::sys::signal_group(
+                self.child.id() as i32,
+                rustix::process::Signal::KILL,
+            );
+            let _ = self.child.kill();
+        }
+    }
+}
+
+impl Drop for Master {
+    fn drop(&mut self) {
+        if matches!(self.exited(), Ok(None)) {
+            crate::childenv::kill_group(&mut self.child);
+        }
+        let _ = std::fs::remove_file(&self.socket);
+    }
 }
 
 impl Hosts {
+    pub(crate) fn check_label(&self, label: &str, except: &str) -> Result<(), ErrorBody> {
+        if self.reserved_labels.contains(label)
+            || self
+                .profiles
+                .iter()
+                .any(|p| p.label == label && p.id != except)
+        {
+            return Err(err("conflict", format!("label {label} is already used")));
+        }
+        Ok(())
+    }
+
     pub(crate) fn is_current(&self, profile: &Profile) -> bool {
         self.profiles.iter().any(|saved| {
             saved.id == profile.id && !super::profile::connection_changed(profile, saved)
         })
+    }
+}
+
+pub(crate) struct LabelReservation<'a> {
+    hosts: &'a Mutex<Hosts>,
+    label: &'a str,
+}
+
+pub(crate) struct SshOperation<'a>(&'a Mutex<Hosts>);
+
+impl Drop for SshOperation<'_> {
+    fn drop(&mut self) {
+        use crate::sync::LockExt;
+        self.0.locked().active_operations -= 1;
+    }
+}
+
+pub(crate) struct SshHandoff<'a>(&'a Mutex<Hosts>);
+
+impl Drop for SshHandoff<'_> {
+    fn drop(&mut self) {
+        use crate::sync::LockExt;
+        self.0.locked().handing_off = false;
+    }
+}
+
+impl Drop for LabelReservation<'_> {
+    fn drop(&mut self) {
+        use crate::sync::LockExt;
+        self.hosts.locked().reserved_labels.remove(self.label);
     }
 }
 
@@ -82,6 +162,87 @@ pub(crate) struct Op {
 }
 
 impl State {
+    pub(crate) fn reserve_label<'a>(
+        &'a self,
+        label: &'a str,
+        id: &str,
+    ) -> Result<LabelReservation<'a>, ErrorBody> {
+        use crate::sync::LockExt;
+        let mut hosts = self.hosts.locked();
+        hosts.check_label(label, id)?;
+        hosts.reserved_labels.insert(label.to_owned());
+        Ok(LabelReservation {
+            hosts: &self.hosts,
+            label,
+        })
+    }
+
+    pub(crate) fn begin_ssh_operation(&self) -> Result<SshOperation<'_>, ErrorBody> {
+        use crate::sync::LockExt;
+        let mut hosts = self.hosts.locked();
+        if hosts.stopping {
+            return Err(err("shutting_down", "the runtime is shutting down"));
+        }
+        if hosts.handing_off {
+            return Err(err("busy", "live handoff is in progress"));
+        }
+        hosts.active_operations += 1;
+        Ok(SshOperation(&self.hosts))
+    }
+
+    pub(crate) fn reserve_handoff(&self) -> Result<SshHandoff<'_>, ErrorBody> {
+        use crate::sync::LockExt;
+        let mut hosts = self.hosts.locked();
+        if hosts.stopping
+            || hosts.handing_off
+            || hosts.active_operations != 0
+            || !hosts.masters.is_empty()
+        {
+            return Err(err(
+                "busy",
+                "wait for saved SSH operations to finish and disconnect managed SSH hosts before live handoff",
+            ));
+        }
+        hosts.handing_off = true;
+        Ok(SshHandoff(&self.hosts))
+    }
+
+    /// Seal publication and signal every child, including one whose connect is still in flight.
+    /// Keep any unreaped handles in the runtime and report them to the shutdown caller.
+    pub(crate) fn stop_masters(&self, deadline: Instant) -> (usize, usize) {
+        use crate::sync::LockExt;
+        let total = {
+            let mut hosts = self.hosts.locked();
+            hosts.stopping = true;
+            self.fwd.locked().items.clear();
+            for master in hosts.masters.values_mut() {
+                master.signal_stop();
+            }
+            hosts.masters.len()
+        };
+        loop {
+            let remaining = {
+                let mut hosts = self.hosts.locked();
+                hosts
+                    .masters
+                    .retain(|_, m| !matches!(m.exited(), Ok(Some(_))));
+                hosts.masters.len()
+            };
+            if remaining == 0 {
+                self.clean_control_dir();
+                return (total, 0);
+            }
+            if Instant::now() >= deadline {
+                return (total - remaining, remaining);
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    pub(crate) fn clean_control_dir(&self) {
+        let _ = std::fs::remove_dir_all(&self.ctl);
+    }
+
     /// Clears poison on this module's locks; names the ones that had it.
     pub(crate) fn repair(&self) -> Vec<&'static str> {
         let mut out = vec![];
@@ -164,7 +325,12 @@ impl State {
 
     /// Creates the private control directory (0700, ours) on first use.
     pub(crate) fn ctl_dir(&self) -> R<&Path> {
+        use crate::sync::LockExt;
         use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+        let state = self.hosts.locked();
+        if state.stopping || state.handing_off {
+            return Err("SSH control directory is closing".into());
+        }
         if !self.ctl.exists() {
             let parent = self.ctl.parent().ok_or("bad control dir")?;
             std::fs::DirBuilder::new()
@@ -214,37 +380,35 @@ pub(crate) fn current_uid() -> u32 {
 
 impl Drop for State {
     fn drop(&mut self) {
-        let h = self.hosts.lock().unwrap_or_else(|e| e.into_inner());
-        let mut retired = true;
-        for p in &h.profiles {
-            if h.masters.contains_key(&p.id) || matches!(h.conns.get(&p.id), Some(Conn::Up(_))) {
-                retired &= self
-                    .ctl_path(p)
-                    .map_err(|e| err("internal", e))
-                    .and_then(|path| path.map_or(Ok(()), |c| retire_master(p, &c)))
-                    .is_ok();
-            }
-        }
-        if retired {
-            let _ = std::fs::remove_dir_all(&self.ctl);
-        }
+        let hosts = self.hosts.get_mut().unwrap_or_else(|e| e.into_inner());
+        hosts.masters.clear();
+        let _ = std::fs::remove_dir_all(&self.ctl);
     }
 }
 
-fn run_master_command(p: &Profile, ctl: &Path, op: &str) -> R<Output> {
+fn run_master_command(p: &Profile, ctl: &Path, op: &str, timeout: Duration) -> R<Output> {
     let mut c = crate::childenv::command(ssh::program());
     c.env("LC_ALL", "C");
     c.args(ssh::argv(p, Some(ctl), 5, &["-O", op]));
-    crate::remote::run(c, None, Duration::from_secs(8))
+    crate::remote::run(c, None, timeout)
 }
 
 /// True if the master acknowledged the command, false if its control socket has no listener.
 /// Other failures tell us nothing about the master and must leave its socket and owner intact.
 pub(crate) fn control_master(p: &Profile, ctl: &Path, op: &str) -> Result<bool, ErrorBody> {
+    control_master_within(p, ctl, op, Duration::from_secs(8))
+}
+
+pub(crate) fn control_master_within(
+    p: &Profile,
+    ctl: &Path,
+    op: &str,
+    timeout: Duration,
+) -> Result<bool, ErrorBody> {
     if socket_missing(ctl) {
         return Ok(false);
     }
-    let result = run_master_command(p, ctl, op).map_err(|e| err("remote_failed", e))?;
+    let result = run_master_command(p, ctl, op, timeout).map_err(|e| err("remote_failed", e))?;
     if result.status == Some(0) {
         return Ok(true);
     }

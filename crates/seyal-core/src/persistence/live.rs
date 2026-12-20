@@ -34,7 +34,8 @@ use crate::{
     runtime::{CallResult, Runtime, err},
 };
 
-const SCHEMA: &str = "seyal.handoff.live/1";
+const SCHEMA: &str = "seyal.handoff.live/2";
+const LEGACY_SCHEMA: &str = "seyal.handoff.live/1";
 const MAX_FDS: usize = 200;
 const MAX_MSG: usize = 16 << 20;
 const STEP: Duration = Duration::from_secs(15);
@@ -221,6 +222,7 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
         None => std::env::current_exe().map_err(|e| bad(e.to_string()))?,
     };
     check_exe(&exe)?;
+    let ssh_handoff = rt.rx.reserve_handoff()?;
     let running = rt
         .call("job.list", json!({}))
         .ok()
@@ -253,10 +255,18 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
         let Some((fd, cols, rows, pid)) = s.handoff_parts() else {
             continue;
         };
+        let meta = rt.st.meta.locked().get(id).cloned().unwrap_or_default();
+        if meta.remote_grant_owned {
+            return Err(err(
+                "busy",
+                "close grant-owned SSH sessions before live handoff",
+            ));
+        }
         parts.push(fd);
         sessions.push(
             json!({"session": id, "pid": pid, "cols": cols, "rows": rows,
-            "generation": s.generation(), "replay": replay(&snap.screen)}),
+            "generation": s.generation(), "replay": replay(&snap.screen),
+            "endpoint": handoff_endpoint(&meta)}),
         );
     }
     if sessions.is_empty() {
@@ -389,6 +399,9 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
     cleanup();
     // The successor owns the state directory now; this process only exits.
     relock.1 = false;
+    // The predecessor must refuse new SSH resources until it exits.
+    std::mem::forget(ssh_handoff);
+    rt.rx.clean_control_dir();
     let handed: Vec<Value> = sessions
         .iter()
         .map(|s| json!({"session": s["session"], "pid": s["pid"]}))
@@ -407,7 +420,7 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
 /// A successor only takes over from a predecessor speaking the same wire protocol; anything
 /// else is refused so the predecessor keeps serving (and a cold restart stays the fallback).
 pub fn check_compat(msg: &Value) -> Result<(), String> {
-    if msg["schema"] != SCHEMA {
+    if msg["schema"] != SCHEMA && msg["schema"] != LEGACY_SCHEMA {
         return Err(format!("unsupported handoff schema {}", msg["schema"]));
     }
     let theirs = msg["daemon"]["protocol"].as_u64();
@@ -418,6 +431,56 @@ pub fn check_compat(msg: &Value) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+fn handoff_endpoint(meta: &SessMeta) -> Value {
+    if meta.endpoint_unknown {
+        return json!({"kind": "unknown"});
+    }
+    match &meta.host {
+        None => json!({"kind": "local"}),
+        Some(host) => json!({"kind": "ssh", "host": host, "host_id": meta.host_id,
+            "host_connection": meta.host_connection, "port": meta.host_port, "jump": meta.host_proxy_jump}),
+    }
+}
+
+fn adopted_meta(session: &Value) -> SessMeta {
+    #[derive(serde::Deserialize)]
+    #[serde(tag = "kind", rename_all = "snake_case")]
+    enum Endpoint {
+        Local,
+        Unknown,
+        Ssh {
+            host: String,
+            host_id: Option<String>,
+            host_connection: Option<String>,
+            port: Option<u16>,
+            jump: Option<String>,
+        },
+    }
+    let mut meta = SessMeta {
+        origin: Some("handed_off"),
+        note: Some("live handoff; the original process continues".into()),
+        ..Default::default()
+    };
+    match serde_json::from_value::<Endpoint>(session["endpoint"].clone()) {
+        Ok(Endpoint::Local) => {}
+        Ok(Endpoint::Ssh {
+            host,
+            host_id,
+            host_connection,
+            port,
+            jump,
+        }) if !host.is_empty() && port != Some(0) => {
+            meta.host = Some(host);
+            meta.host_id = host_id;
+            meta.host_connection = host_connection;
+            meta.host_port = port;
+            meta.host_proxy_jump = jump;
+        }
+        _ => meta.endpoint_unknown = true,
+    }
+    meta
 }
 
 /// Successor: take the sessions the old daemon sends. Returns the connection to report on.
@@ -473,14 +536,7 @@ pub fn adopt(rt: &Arc<Runtime>, hs: &Path) -> Result<UnixStream, String> {
             s["replay"].as_str().unwrap_or("").as_bytes(),
         )
         .map_err(|e| fail(&mut conn, e.message))?;
-        rt.st.meta.locked().insert(
-            id.to_string(),
-            SessMeta {
-                origin: Some("handed_off"),
-                note: Some("live handoff; the original process continues".into()),
-                ..Default::default()
-            },
-        );
+        rt.st.meta.locked().insert(id.to_string(), adopted_meta(s));
         adopted.push(id.to_string());
     }
     write_msg(&mut conn, &json!({"adopted": adopted})).map_err(|e| e.to_string())?;
@@ -517,5 +573,39 @@ impl Runtime {
         .map_err(|e| err("spawn_failed", e.to_string()))?;
         self.sessions.locked().insert(id.to_string(), Arc::new(s));
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_adopted_terminal_without_endpoint_metadata_requires_confirmation() {
+        let rt = Runtime::new();
+        let pane = rt.call("pane.new", json!({"argv": ["/bin/cat"]})).unwrap();
+        let session = pane["session"].as_str().unwrap();
+        // A /1 predecessor omitted this field altogether.
+        let unknown = adopted_meta(&json!({"session": session}));
+        assert!(
+            adopted_meta(&json!({"endpoint":{"kind":"ssh","host":"test.example","port":70000}}))
+                .endpoint_unknown
+        );
+        let endpoint = handoff_endpoint(&unknown);
+        assert_eq!(endpoint, json!({"kind":"unknown"}));
+        rt.st
+            .meta
+            .locked()
+            .insert(session.into(), adopted_meta(&json!({"endpoint": endpoint})));
+        rt.call(
+            "pane.multifocus",
+            json!({"pane":pane["pane"], "selected":true}),
+        )
+        .unwrap();
+        let result = rt
+            .call("pane.broadcast_text", json!({"text":"uptime"}))
+            .unwrap();
+        assert_eq!(result["reasons"], json!(["unknown_endpoint"]));
+        assert_eq!(result["sent"], json!([]));
     }
 }

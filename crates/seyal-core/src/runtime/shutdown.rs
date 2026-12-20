@@ -38,6 +38,8 @@ impl Runtime {
             self.more.power.stop();
             report.jobs_stopped = self.stop_jobs(JOB_GRACE.min(bound / 8));
             report.sessions_closed = self.close_sessions();
+            (report.ssh_masters_stopped, report.ssh_masters_pending) =
+                self.rx.stop_masters(budget.at(0.75));
             // A refused admission bumps the counter for an instant, so the count is read only
             // when the drain timed out, not after it succeeded.
             let drained = life.drain_until(budget.at(0.75));

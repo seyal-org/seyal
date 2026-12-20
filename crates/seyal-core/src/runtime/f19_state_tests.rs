@@ -85,6 +85,11 @@ fn revoking_a_grant_during_ssh_start_rolls_back_before_attachment() {
     let pause = waits.recv_timeout(Duration::from_secs(10)).unwrap();
     let child = rt.session(&pause.session).unwrap();
     assert!(child.exit_info().is_none());
+    assert_eq!(
+        rt.st.meta.locked()[&pause.session].host.as_deref(),
+        Some("127.0.0.1")
+    );
+    assert!(matches!(rt.rx.reserve_handoff(), Err(e) if e.code == "busy"));
     rt.call("token.revoke", json!({"token_id": grant["token_id"]}))
         .unwrap();
     pause.resume.send(()).unwrap();
@@ -98,6 +103,7 @@ fn revoking_a_grant_during_ssh_start_rolls_back_before_attachment() {
         std::thread::yield_now();
     }
     assert!(rt.session(&pause.session).is_none());
+    assert!(!rt.st.meta.locked().contains_key(&pause.session));
     assert!(
         !rt.model
             .locked()

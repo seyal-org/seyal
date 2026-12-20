@@ -211,14 +211,19 @@ fn setup() -> Option<Live> {
 root="{}"
 case " $* " in
   *" -- freepanebox ") cd "$root" || exit 1;;
-  *" -- paneeditbox ")
+  *" -- paneeditbox "*)
     for arg do
       case "$arg" in
         ControlPath=*) printf '%s\n' "${{arg#ControlPath=}}" > "$root/pane-socket";;
+        ControlMaster=yes) printf '%s\n' "$$" > "$root/pane-master-pid";;
       esac
     done
     case " $* " in
       *" -O exit "*)
+        if [ -f "$root/reject-pane-exit" ]; then
+          echo "fixture: control exit could not be sent" >&2
+          exit 255
+        fi
         if [ -f "$root/pause-pane-exit" ]; then
           : > "$root/pane-exit-started"
           while [ -f "$root/pause-pane-exit" ]; do sleep 0.02; done
@@ -346,7 +351,7 @@ fn live_ssh_sessions_reuse_only_the_master_for_their_connection_settings() {
     let l = need_live!();
     let (r, _d) = rt("pane-profile");
     let host = "paneeditbox";
-    let id = add(&r, "pane profile", host, json!({"port": l.port}));
+    let id = add(&r, "pane profile", host, json!({}));
     let open = || {
         ok(
             &r,
@@ -387,6 +392,37 @@ fn live_ssh_sessions_reuse_only_the_master_for_their_connection_settings() {
     );
     ok(&r, "session.close", json!({"session": free["session"]}));
 
+    // Both commands inherit a config that asks for an automatic persistent master.
+    // They can connect directly without ever listening on Seyal's private control path.
+    let checked = ok(&r, "host.check", json!({"host_id": id}));
+    for name in ["link", "host_trust", "authentication"] {
+        assert!(
+            checked["checks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|check| check["check"] == name && check["ok"] == true),
+            "{checked}"
+        );
+    }
+    let check_socket = socket();
+    assert!(
+        !check_socket.exists(),
+        "a disconnected check created a master"
+    );
+    let command = ok(&r, "host.exec", json!({"host_id": id, "command": "whoami"}));
+    assert_eq!(command["stdout"].as_str().unwrap().trim(), "tester");
+    assert!(
+        !check_socket.exists(),
+        "a disconnected command created a master"
+    );
+    let edited = ok(&r, "host.edit", json!({"host_id": id, "port": l.port}));
+    assert_eq!(edited["disconnected_for_edit"], false);
+    assert!(
+        !check_socket.exists(),
+        "the edit stranded the old control socket"
+    );
+
     let cold = open();
     interactive(&cold);
     let old_socket = socket();
@@ -402,6 +438,7 @@ fn live_ssh_sessions_reuse_only_the_master_for_their_connection_settings() {
     // The new endpoint is reserved locally so it cannot be an sshd.
     let other = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let new_port = other.local_addr().unwrap().port();
+    let competing = add(&r, "competing profile", host, json!({}));
     struct ResumeMasterExit(PathBuf);
     impl Drop for ResumeMasterExit {
         fn drop(&mut self) {
@@ -411,7 +448,13 @@ fn live_ssh_sessions_reuse_only_the_master_for_their_connection_settings() {
     std::thread::scope(|s| {
         let hold = ResumeMasterExit(l.dir.join("pause-pane-exit"));
         std::fs::write(&hold.0, "").unwrap();
-        let edit = s.spawn(|| ok(&r, "host.edit", json!({"host_id": id, "port": new_port})));
+        let edit = s.spawn(|| {
+            ok(
+                &r,
+                "host.edit",
+                json!({"host_id": id, "port": new_port, "label": "renamed profile"}),
+            )
+        });
         let started = l.dir.join("pane-exit-started");
         let deadline = std::time::Instant::now() + Duration::from_secs(15);
         while !started.exists() && std::time::Instant::now() < deadline {
@@ -419,11 +462,29 @@ fn live_ssh_sessions_reuse_only_the_master_for_their_connection_settings() {
         }
         let old_alive = old_socket.exists();
         let hosts = ok(&r, "host.list", json!({}));
+        assert!(started.exists());
         assert_eq!(hosts[0]["port"], l.port);
         assert_eq!(hosts[0]["state"], "connected");
+        assert_eq!(
+            code(
+                &r,
+                "host.edit",
+                json!({"host_id": competing, "label":"renamed profile"})
+            ),
+            "conflict"
+        );
+        assert_eq!(
+            code(
+                &r,
+                "host.add",
+                json!({"host": host, "label":"renamed profile"})
+            ),
+            "conflict"
+        );
         drop(hold);
         let edited = edit.join().unwrap();
         assert_eq!(edited["port"], new_port);
+        assert_eq!(edited["label"], "renamed profile");
         assert_eq!(edited["state"], "disconnected");
         let changed = open();
         let ended = ok(
@@ -449,6 +510,43 @@ fn live_ssh_sessions_reuse_only_the_master_for_their_connection_settings() {
         json!({"session": warm, "until_exit": true, "timeout_ms": 10_000}),
     );
     assert_eq!(ended["timed_out"], false, "{ended}");
+
+    ok(&r, "host.edit", json!({"host_id": id, "port": l.port}));
+    ok(&r, "host.connect", json!({"host_id": id}));
+    let master_pid: i32 = std::fs::read_to_string(l.dir.join("pane-master-pid"))
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    assert!(socket().exists());
+    let reject = ResumeMasterExit(l.dir.join("reject-pane-exit"));
+    std::fs::write(&reject.0, "").unwrap();
+    assert_eq!(
+        code(
+            &r,
+            "host.edit",
+            json!({"host_id": id, "port": new_port, "label": "released label"})
+        ),
+        "remote_failed"
+    );
+    assert!(socket().exists());
+    assert_eq!(
+        ok(
+            &r,
+            "host.edit",
+            json!({"host_id": competing, "label": "released label"})
+        )["label"],
+        "released label"
+    );
+    let report = r.shutdown(Duration::from_secs(5));
+    assert_eq!(report.ssh_masters_stopped, 1, "{report:?}");
+    assert_eq!(report.ssh_masters_pending, 0, "{report:?}");
+    assert!(!socket().exists());
+    let pid = rustix::process::Pid::from_raw(master_pid).unwrap();
+    assert_eq!(
+        rustix::process::test_kill_process(pid),
+        Err(rustix::io::Errno::SRCH)
+    );
 }
 
 #[test]
@@ -820,7 +918,14 @@ fn live_connection_loss_closes_forwards_and_reconnect_is_independent() {
     );
     let mut gone = false;
     for _ in 0..40 {
-        if ok(&r, "host.status", json!({"host_id": a}))["state"] != "connected" {
+        ok(&r, "schedule.tick", json!({}));
+        let hosts = ok(&r, "host.list", json!({}));
+        if hosts
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|host| host["host_id"] == a && host["state"] == "failed")
+        {
             gone = true;
             break;
         }

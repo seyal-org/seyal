@@ -49,7 +49,14 @@ if [ -n "$op" ]; then
     check) [ -e "$ctl" ] && exit 0; echo "Control socket connect($ctl): No such file or directory" >&2; exit 255;;
     exit) [ -e "$D/$host.hold-exit" ] || rm -f "$ctl"; exit 0;;
     forward) [ -e "$ctl" ] || exit 255
-      case "$fwd" in /*:/*) ln -sf "${fwd#*:}" "${fwd%%:*}";; esac; exit 0;;
+      if [ "$host" = paused-forward.example ] && [ -p "$D/$host.resume" ]; then
+        exec 3<"$D/$host.resume"
+        touch "$D/$host.started"
+        read -r resume <&3
+      fi
+      case "$fwd" in /*:/*) ln -sf "${fwd#*:}" "${fwd%%:*}";; esac
+      if [ -e "$D/$host.lost-forward-reply" ]; then kill -KILL "$$"; fi
+      exit 0;;
     cancel) [ -e "$ctl" ] || exit 255; exit 0;;
   esac
 fi
@@ -60,16 +67,23 @@ if [ "$host" = slow-check.example ] && [ "$port" = 2222 ]; then
   echo "$dest: Permission denied (publickey)." >&2; exit 255
 fi
 if [ "$master" = 1 ]; then
-    touch "$ctl"
+    parent="$PPID"
+    printf '%s\n' "$$" > "$D/$host.master-pid"
     case "$host" in
-      revoke-cold.example|revoke-reconnect.example)
+      revoke-cold.example|revoke-reconnect.example|shutdown-start.example)
         if [ -p "$D/$host.resume" ]; then
           exec 3<"$D/$host.resume"
           printf '%s\n' "$ctl" > "$D/$host.started"
-          read -r resume <&3
+          read -r resume <&3 || exit 1
         fi;;
     esac
+    touch "$ctl"
+    while [ -e "$ctl" ] && kill -0 "$parent" 2>/dev/null; do sleep 0.02; done
+    if ! kill -0 "$parent" 2>/dev/null; then rm -f "$ctl"; fi
     exit 0
+fi
+if [ "$host" = handoff-twin.example ]; then
+    exec /bin/cat
 fi
 case "$host" in drop*.example) dropping=1;; *) dropping=0;; esac
 if [ "$dropping" = 1 ]; then

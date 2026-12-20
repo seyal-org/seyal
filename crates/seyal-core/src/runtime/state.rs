@@ -248,6 +248,10 @@ pub struct SessMeta {
     pub host_connection: Option<String>,
     pub host_port: Option<u16>,
     pub host_proxy_jump: Option<String>,
+    /// A legacy predecessor handed us a PTY without its launch endpoint.
+    pub endpoint_unknown: bool,
+    /// A grant still owns the lifecycle of this remote session in the launching runtime.
+    pub remote_grant_owned: bool,
 }
 
 pub struct State {

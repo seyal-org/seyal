@@ -53,6 +53,10 @@ pub struct ShutdownReport {
     pub jobs_stopped: usize,
     /// Terminal sessions (PTY children) closed.
     pub sessions_closed: usize,
+    /// Managed SSH children reaped during shutdown.
+    pub ssh_masters_stopped: usize,
+    /// Managed SSH children signalled for termination and still unreaped at the deadline.
+    pub ssh_masters_pending: usize,
     /// Calls, tasks or hooks still running when the bound ran out (they cannot be stopped).
     pub abandoned_ops: usize,
     /// Background threads that had not ended when the bound ran out.

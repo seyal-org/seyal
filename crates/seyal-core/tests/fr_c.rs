@@ -213,13 +213,15 @@ fn live_handoff_refuses_a_protocol_or_schema_mismatch_so_cold_restart_is_the_fal
     use seyal_core::persistence::live::check_compat;
     let ok = json!({"schema": "seyal.handoff.live/1", "daemon": {"protocol": seyal_core::proto::VERSION}});
     assert!(check_compat(&ok).is_ok());
+    let current = json!({"schema": "seyal.handoff.live/2", "daemon": {"protocol": seyal_core::proto::VERSION}});
+    assert!(check_compat(&current).is_ok());
     let old = json!({"schema": "seyal.handoff.live/1", "daemon": {"protocol": 0}});
     assert!(
         check_compat(&old)
             .unwrap_err()
             .contains("protocol mismatch")
     );
-    let future = json!({"schema": "seyal.handoff.live/2", "daemon": {"protocol": seyal_core::proto::VERSION}});
+    let future = json!({"schema": "seyal.handoff.live/3", "daemon": {"protocol": seyal_core::proto::VERSION}});
     assert!(check_compat(&future).unwrap_err().contains("schema"));
     // handoff.plan now says live handoff is supported and still describes the cold restart.
 }

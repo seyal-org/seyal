@@ -78,7 +78,7 @@ impl Runtime {
             .locked()
             .masters
             .get(&e.1)
-            .is_some_and(|master| Some(master) == e.2.as_ref())
+            .is_some_and(|master| Some(&master.generation) == e.2.as_ref())
     }
 
     /// Drops finished work from `token`'s list (entries added meanwhile are untouched).
@@ -269,6 +269,15 @@ impl Runtime {
         };
         work.sort_by_key(|(_, e)| rank(e.0));
         for (owner, e) in work {
+            let retry = || {
+                self.rx
+                    .tokens
+                    .locked()
+                    .owned
+                    .entry(owner.clone())
+                    .or_default()
+                    .push(e.clone());
+            };
             // The runtime stops work it was told to stop; the revoking caller's own scopes are not
             // what authorizes cancelling the revoked caller's job.
             let stopped = access::as_embedding(|| match e.0 {
@@ -278,10 +287,19 @@ impl Runtime {
                         && self.call("session.close", json!({"session": e.1})).is_ok()
                 }
                 "forward" => {
-                    self.work_alive(&e)
-                        && self
-                            .call("forward.close", json!({"forward_id": e.1}))
-                            .is_ok()
+                    if !self.work_alive(&e) {
+                        return false;
+                    }
+                    if self
+                        .call("forward.close", json!({"forward_id": e.1}))
+                        .is_ok()
+                    {
+                        return true;
+                    }
+                    if self.work_alive(&e) {
+                        retry();
+                    }
+                    false
                 }
                 "host" => {
                     let lock = self.rx.connection_lock(&e.1);
@@ -290,24 +308,20 @@ impl Runtime {
                     if !self.owns_master(&e) {
                         return false;
                     }
-                    // Disconnecting closes every forward on the host. Forwards the grant opened
-                    // are already closed (they sort first); one that remains is someone else's.
-                    let others = self.rx.fwd.locked().items.iter().any(|f| f.host_id == e.1);
-                    if others {
+                    // The exact generation stays queued until its last forward closes, including
+                    // a forward registered while this revoke was waiting for the connection lock.
+                    let remains = self.rx.fwd.locked().items.iter().any(|f| f.host_id == e.1);
+                    if remains {
                         kept.push(e.1.clone());
+                        retry();
+                        return false;
                     }
-                    if !others && let Ok(profile) = self.host(&e.1) {
+                    if let Ok(profile) = self.host(&e.1) {
                         if self.disconnect(&profile).is_ok() {
                             return true;
                         }
                         // Retry this exact generation on the next sweep. The grant itself stays revoked.
-                        self.rx
-                            .tokens
-                            .locked()
-                            .owned
-                            .entry(owner.clone())
-                            .or_default()
-                            .push(e.clone());
+                        retry();
                         kept.push(e.1.clone());
                         false
                     } else {
@@ -335,6 +349,7 @@ impl Runtime {
     /// The periodic sweep: stops the work of grants that ended without anyone saying so (expired,
     /// or the opt-in turned off while no request arrived) and forgets finished work.
     pub(crate) fn sweep_grant_work(self: &Arc<Self>) {
+        self.reap_ssh_masters();
         let tokens: Vec<String> = self.rx.tokens.locked().owned.keys().cloned().collect();
         let (dead, alive): (Vec<String>, Vec<String>) =
             tokens.into_iter().partition(|t| !self.grant_alive(t));

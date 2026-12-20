@@ -18,6 +18,184 @@ fn fake_master_socket(host: &str) -> PathBuf {
 }
 
 #[test]
+fn shutdown_reaps_an_ssh_master_even_while_connect_is_starting() {
+    use std::{fs::OpenOptions, process::Command, time::Instant};
+
+    let (r, _dir) = rt_in("shutdown-master-start");
+    let host = "shutdown-start.example";
+    let id = add(&r, "shutdown", host, json!({}));
+    let fifo = fake_dir().join(format!("{host}.resume"));
+    assert!(
+        Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let _resume = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(fifo)
+        .unwrap();
+    let connecting = r.clone();
+    let thread = thread::spawn(move || connecting.call("host.connect", json!({"host_id": id})));
+    let marker = fake_dir().join(format!("{host}.started"));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let socket = loop {
+        if let Ok(path) = std::fs::read_to_string(&marker)
+            && let Some(path) = path.strip_suffix('\n')
+        {
+            break PathBuf::from(path);
+        }
+        assert!(
+            Instant::now() < deadline,
+            "master did not reach the startup barrier"
+        );
+        thread::yield_now();
+    };
+    let pid = std::fs::read_to_string(fake_dir().join(format!("{host}.master-pid"))).unwrap();
+    let pid = rustix::process::Pid::from_raw(pid.trim().parse().unwrap()).unwrap();
+    assert!(rustix::process::test_kill_process(pid).is_ok());
+    let report = r.shutdown(Duration::from_secs(5));
+    assert_eq!(report.ssh_masters_pending, 0, "{report:?}");
+    assert_eq!(thread.join().unwrap().unwrap_err().code, "shutting_down");
+    assert_eq!(
+        rustix::process::test_kill_process(pid),
+        Err(rustix::io::Errno::SRCH)
+    );
+    assert!(!socket.exists());
+}
+
+#[test]
+fn parallel_socket_forwards_keep_their_own_paths_and_failed_cancel_keeps_its_record() {
+    use std::{fs::OpenOptions, io::Write, process::Command, time::Instant};
+
+    let (r, _dir) = rt_in("owned-forward-sockets");
+    let host = "paused-forward.example";
+    let first = add(&r, "first forward", host, json!({}));
+    let second = add(&r, "second forward", "other-forward.example", json!({}));
+    let grant = ok(
+        &r,
+        "token.issue",
+        json!({"label":"forward fixture","kind":"agent","subject":"forward","scopes":["control"],"ttl_secs":60}),
+    );
+    let owner = grant["token_id"].as_str().unwrap().to_owned();
+    as_token(&owner, || ok(&r, "host.connect", json!({"host_id": first})));
+    ok(&r, "host.connect", json!({"host_id": second}));
+    let fifo = fake_dir().join(format!("{host}.resume"));
+    assert!(
+        Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let mut resume = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(fifo)
+        .unwrap();
+    let opening = r.clone();
+    let first_host = first.clone();
+    let first_thread = thread::spawn(move || {
+        as_token(&owner, || {
+            opening.call(
+                "forward.socket",
+                json!({"host_id": first_host, "remote_socket":"/tmp/a.sock"}),
+            )
+        })
+    });
+    let marker = fake_dir().join(format!("{host}.started"));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !marker.exists() {
+        assert!(
+            Instant::now() < deadline,
+            "forward did not reach the startup barrier"
+        );
+        thread::yield_now();
+    }
+    let b = ok(
+        &r,
+        "forward.socket",
+        json!({"host_id": second, "remote_socket":"/tmp/b.sock"}),
+    );
+    resume.write_all(b"resume\n").unwrap();
+    let a = first_thread.join().unwrap().unwrap();
+    assert_ne!(a["socket"], b["socket"]);
+    assert_eq!(
+        std::fs::read_link(a["socket"].as_str().unwrap()).unwrap(),
+        Path::new("/tmp/a.sock")
+    );
+    assert_eq!(
+        std::fs::read_link(b["socket"].as_str().unwrap()).unwrap(),
+        Path::new("/tmp/b.sock")
+    );
+
+    let reject = fake_dir().join(format!("{host}.reject-cancel"));
+    std::fs::write(&reject, []).unwrap();
+    let close = json!({"forward_id": a["forward_id"]});
+    assert_eq!(code(&r, "forward.close", close.clone()), "forward_failed");
+    assert_eq!(
+        ok(&r, "forward.list", json!({})).as_array().unwrap().len(),
+        2
+    );
+    assert!(std::fs::read_link(a["socket"].as_str().unwrap()).is_ok());
+    let revoke = || ok(&r, "token.revoke", json!({"token_id": grant["token_id"]}));
+    assert_eq!(revoke()["stopped"]["hosts_kept"], json!([first]));
+    std::fs::remove_file(reject).unwrap();
+    let stopped = revoke();
+    assert_eq!(
+        stopped["stopped"]["forwards_closed"],
+        json!([a["forward_id"]])
+    );
+    assert_eq!(stopped["stopped"]["hosts_disconnected"], json!([first]));
+    assert!(std::fs::read_link(a["socket"].as_str().unwrap()).is_err());
+    assert_eq!(
+        ok(&r, "forward.list", json!({})).as_array().unwrap().len(),
+        1
+    );
+}
+
+#[test]
+fn a_forward_with_a_lost_reply_is_still_owned_and_can_be_revoked() {
+    let (r, _dir) = rt_in("lost-forward-reply");
+    let name = "lost-forward.example";
+    let host = add(&r, "lost reply", name, json!({}));
+    let grant = ok(
+        &r,
+        "token.issue",
+        json!({"label":"fixture","kind":"agent","subject":name,"scopes":["control"],"ttl_secs":60}),
+    );
+    let lost = fake_dir().join(format!("{name}.lost-forward-reply"));
+    let reject = fake_dir().join(format!("{name}.reject-cancel"));
+    std::fs::write(&lost, []).unwrap();
+    std::fs::write(&reject, []).unwrap();
+    as_token(grant["token_id"].as_str().unwrap(), || {
+        ok(&r, "host.connect", json!({"host_id":host}));
+        assert_eq!(
+            code(
+                &r,
+                "forward.socket",
+                json!({"host_id":host,"remote_socket":"/tmp/lost.sock"})
+            ),
+            "outcome_uncertain"
+        );
+    });
+    let list = ok(&r, "forward.list", json!({}));
+    let path = list[0]["socket"].as_str().unwrap();
+    assert!(std::fs::read_link(path).is_ok());
+    std::fs::remove_file(lost).unwrap();
+    std::fs::remove_file(reject).unwrap();
+    let out = ok(&r, "token.revoke", json!({"token_id":grant["token_id"]}));
+    assert_eq!(
+        out["stopped"]["forwards_closed"],
+        json!([list[0]["forward_id"]])
+    );
+    assert_eq!(out["stopped"]["hosts_disconnected"], json!([host]));
+    assert!(std::fs::read_link(path).is_err());
+}
+
+#[test]
 fn inconclusive_master_commands_preserve_the_socket_and_its_grant_owner() {
     let (r, _dir) = rt_in("master-control-failure");
     let host = "pending-master.example";
@@ -279,7 +457,10 @@ fn revocation_during_master_start_cleans_up_cold_connections_and_reconnects() {
             thread::yield_now();
         };
         drop(reader);
-        assert!(socket.exists());
+        assert!(
+            !socket.exists(),
+            "the paused child has not published its listener"
+        );
         ok(&r, "token.revoke", json!({"token_id": token["token_id"]}));
         drop(resume);
         let error = rx

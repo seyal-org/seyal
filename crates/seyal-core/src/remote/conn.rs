@@ -6,10 +6,10 @@ use super::ssh::Fail;
 use super::ssh::SshTransport;
 use crate::proto::ErrorBody;
 use crate::remote::Output;
-use crate::remote::hosts::Conn;
-use crate::remote::hosts::control_master;
 use crate::remote::hosts::fail_err;
 use crate::remote::hosts::retire_master;
+use crate::remote::hosts::{Conn, Master};
+use crate::remote::hosts::{control_master, control_master_within};
 use crate::remote::ssh::{self, Transport};
 use crate::runtime::Runtime;
 use crate::runtime::err;
@@ -40,11 +40,24 @@ impl Runtime {
         self.rx.hosts.locked().conns.insert(id.into(), c);
     }
 
-    pub(crate) fn publish_master(&self, id: &str, master: &str) {
-        self.touch_host(id);
+    pub(crate) fn publish_master(&self, id: &str, generation: &str) -> Result<(), ErrorBody> {
         let mut hosts = self.rx.hosts.locked();
-        hosts.masters.insert(id.into(), master.into());
+        if hosts.stopping || self.life.stopping() {
+            return Err(err("shutting_down", "the runtime is shutting down"));
+        }
+        if !hosts
+            .masters
+            .get(id)
+            .is_some_and(|master| master.generation == generation)
+        {
+            return Err(err(
+                "remote_failed",
+                "the SSH master ended before publication",
+            ));
+        }
+        self.touch_host(id);
         hosts.conns.insert(id.into(), Conn::Up(Instant::now()));
+        Ok(())
     }
 
     /// Records an ssh failure on the host: auth failures stop further automatic attempts.
@@ -173,11 +186,50 @@ impl Runtime {
         let Some(c) = self.rx.ctl_path(p).map_err(|e| err("internal", e))? else {
             return Ok(false);
         };
-        control_master(p, &c, "check")
+        let tracked = {
+            let mut hosts = self.rx.hosts.locked();
+            if let Some(master) = hosts.masters.get_mut(&p.id) {
+                if master
+                    .exited()
+                    .map_err(|e| err("remote_failed", e.to_string()))?
+                    .is_some()
+                {
+                    return Ok(false);
+                }
+                true
+            } else {
+                false
+            }
+        };
+        let alive = control_master(p, &c, "check")?;
+        if alive && !tracked {
+            return Err(err(
+                "remote_failed",
+                "the SSH control socket has an unowned listener",
+            ));
+        }
+        Ok(alive)
+    }
+
+    pub(crate) fn forget_master(&self, id: &str) -> bool {
+        let master = {
+            let mut hosts = self.rx.hosts.locked();
+            hosts.masters.remove(id).map(|mut master| {
+                // Even if the daemon begins shutdown now, the child already has its stop signal.
+                master.signal_stop();
+                master
+            })
+        };
+        master.is_some()
     }
 
     /// Starts a master only after the caller has established that no listener owns the path.
-    pub(crate) fn start_master(&self, p: &Profile, to: Duration) -> Result<(), (Fail, String)> {
+    pub(crate) fn start_master(
+        &self,
+        p: &Profile,
+        to: Duration,
+        generation: &str,
+    ) -> Result<(), (Fail, String)> {
         let ctl = self
             .rx
             .ctl_path(p)
@@ -188,43 +240,90 @@ impl Runtime {
         {
             return Err((Fail::Other, e.to_string()));
         }
-        let errf = ctl.with_extension("err");
-        let sink = std::fs::File::create(&errf).map_err(|e| (Fail::Other, e.to_string()))?;
         let mut c = crate::childenv::command(ssh::program());
+        crate::childenv::own_group(&mut c);
         c.args(ssh::base_args(p, Some(&ctl), to.as_secs()))
             .args([
                 "-o",
                 "ControlMaster=yes",
                 "-o",
-                "ControlPersist=900",
+                "ControlPersist=no",
+                "-o",
+                "ForkAfterAuthentication=no",
+                "-o",
+                "LogLevel=ERROR",
                 "-N",
-                "-f",
                 "--",
             ])
             .arg(ssh::destination(p))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(sink);
-        let mut child = c.spawn().map_err(|e| (Fail::Other, format!("ssh: {e}")))?;
-        let end = Instant::now() + to + Duration::from_secs(5);
-        let status = loop {
-            if let Some(s) = child.try_wait().map_err(|e| (Fail::Other, e.to_string()))? {
-                break s;
+            .stderr(Stdio::piped());
+        {
+            let mut hosts = self.rx.hosts.locked();
+            if hosts.stopping || hosts.handing_off || self.life.stopping() {
+                return Err((Fail::Other, "SSH master startup is closed".into()));
             }
-            if Instant::now() >= end {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err((Fail::Timeout, "timed out connecting".into()));
+            let mut master = Master {
+                generation: generation.into(),
+                child: c.spawn().map_err(|e| (Fail::Other, format!("ssh: {e}")))?,
+                socket: ctl.clone(),
+                stderr: None,
+            };
+            master.stderr = Some(crate::childenv::Capture::drain(
+                master.child.stderr.take(),
+                16 * 1024,
+            ));
+            hosts.masters.insert(p.id.clone(), master);
+        }
+        let end = Instant::now() + to + Duration::from_secs(5);
+        let result = loop {
+            if self.life.stopping() {
+                break Err((Fail::Other, "the runtime is shutting down".into()));
+            }
+            let status = {
+                let mut hosts = self.rx.hosts.locked();
+                hosts.masters.get_mut(&p.id).map(Master::exited)
+            };
+            match status {
+                Some(Ok(None)) => {}
+                Some(Ok(Some(_))) => {
+                    let capture = self
+                        .rx
+                        .hosts
+                        .locked()
+                        .masters
+                        .get_mut(&p.id)
+                        .and_then(|m| m.stderr.take());
+                    let bytes =
+                        capture.map_or_else(Vec::new, |c| c.finish(Duration::from_millis(100)));
+                    let msg = String::from_utf8_lossy(&bytes);
+                    break Err((ssh::classify(&msg), msg.trim().to_owned()));
+                }
+                Some(Err(e)) => break Err((Fail::Other, e.to_string())),
+                None => break Err((Fail::Other, "SSH master startup was cancelled".into())),
+            }
+            let remaining = end.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                break Err((Fail::Timeout, "timed out connecting".into()));
+            }
+            if ctl.exists()
+                && control_master_within(
+                    p,
+                    &ctl,
+                    "check",
+                    remaining.min(Duration::from_millis(500)),
+                )
+                .unwrap_or(false)
+            {
+                break Ok(());
             }
             std::thread::sleep(Duration::from_millis(20));
         };
-        let msg = std::fs::read_to_string(&errf).unwrap_or_default();
-        let _ = std::fs::remove_file(&errf);
-        if status.success() {
-            Ok(())
-        } else {
-            Err((ssh::classify(&msg), msg.trim().to_string()))
+        if result.is_err() {
+            self.forget_master(&p.id);
         }
+        result
     }
 
     pub(crate) fn drop_forwards(&self, host_id: &str) {
@@ -236,6 +335,32 @@ impl Runtime {
         };
         for x in gone {
             self.forward_closed(x, "host_disconnected");
+        }
+    }
+
+    pub(crate) fn master_exited(&self, host_id: &str) -> Result<bool, ErrorBody> {
+        let mut hosts = self.rx.hosts.locked();
+        hosts.masters.get_mut(host_id).map_or(Ok(true), |m| {
+            m.exited()
+                .map(|status| status.is_some())
+                .map_err(|e| err("remote_failed", e.to_string()))
+        })
+    }
+
+    pub(crate) fn reap_ssh_masters(&self) {
+        let ids: Vec<_> = self.rx.hosts.locked().masters.keys().cloned().collect();
+        for id in ids {
+            let lock = self.rx.connection_lock(&id);
+            let _events = self.defer_dispatch();
+            let Ok(_connection) = lock.try_lock() else {
+                continue;
+            };
+            if self.master_exited(&id).unwrap_or(false) && self.forget_master(&id) {
+                self.drop_forwards(&id);
+                if let Ok(profile) = self.host(&id) {
+                    self.note_fail(&profile, Fail::Dropped, "the managed connection ended");
+                }
+            }
         }
     }
 
@@ -282,13 +407,13 @@ impl Runtime {
                 }
             }
             retire_master(p, &c)?;
+            self.forget_master(&p.id);
             let _ = std::fs::remove_file(c);
         }
         // Once the master is gone, all of its remote forwards are gone with it.
         self.drop_forwards(&p.id);
         {
             let mut hosts = self.rx.hosts.locked();
-            hosts.masters.remove(&p.id);
             hosts.conns.insert(p.id.clone(), Conn::Down);
         }
         self.emit(

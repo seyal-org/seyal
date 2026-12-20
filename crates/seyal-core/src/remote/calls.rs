@@ -5,7 +5,6 @@ use super::profile::Profile;
 use super::ssh::Fail;
 use crate::remote::Output;
 use crate::remote::hosts::Conn;
-use crate::remote::hosts::Hosts;
 use crate::remote::hosts::dur;
 use crate::remote::hosts::fail_err;
 use crate::remote::ssh::Transport;
@@ -37,6 +36,12 @@ pub(crate) fn holds_every_scope() -> bool {
 
 impl Runtime {
     pub(crate) fn remote_ext_call(self: &Arc<Self>, m: &str, p: Value) -> CallResult {
+        let _operation = matches!(
+            m,
+            "host.add" | "host.edit" | "host.remove" | "host.connect" | "host.disconnect"
+        )
+        .then(|| self.rx.begin_ssh_operation())
+        .transpose()?;
         let connection = if matches!(
             m,
             "host.edit" | "host.remove" | "host.connect" | "host.disconnect" | "host.status"
@@ -67,12 +72,7 @@ impl Runtime {
                 if h.profiles.len() >= MAX_PROFILES {
                     return Err(err("busy", "too many host profiles"));
                 }
-                if h.profiles.iter().any(|x| x.label == prof.label) {
-                    return Err(err(
-                        "conflict",
-                        format!("label {} is already used", prof.label),
-                    ));
-                }
+                h.check_label(&prof.label, "")?;
                 // An id is a grant target. Use a fresh identity independent of the saved list,
                 // so deleting a profile cannot make its old id available after a restart.
                 prof.id = format!(
@@ -98,22 +98,10 @@ impl Runtime {
                 let old = self.host(need(&p, "host_id")?)?;
                 let mut new = old.clone();
                 profile::patch(&mut new, &p).map_err(|e| err("invalid_params", e))?;
-                let validate_label = |h: &Hosts| {
-                    if h.profiles
-                        .iter()
-                        .any(|x| x.label == new.label && x.id != new.id)
-                    {
-                        return Err(err(
-                            "conflict",
-                            format!("label {} is already used", new.label),
-                        ));
-                    }
-                    Ok(())
-                };
+                let label = self.rx.reserve_label(&new.label, &new.id)?;
                 let changed = profile::connection_changed(&old, &new);
                 let dropped = {
                     let h = self.rx.hosts.locked();
-                    validate_label(&h)?;
                     changed
                         && (matches!(h.conns.get(&old.id), Some(Conn::Up(_)))
                             || h.masters.contains_key(&old.id))
@@ -123,7 +111,6 @@ impl Runtime {
                 }
                 {
                     let mut h = self.rx.hosts.locked();
-                    validate_label(&h)?;
                     if let Some(x) = h.profiles.iter_mut().find(|x| x.id == new.id) {
                         *x = new.clone();
                     }
@@ -133,6 +120,7 @@ impl Runtime {
                     }
                     self.rx.save_hosts(&h);
                 }
+                drop(label);
                 self.emit("host.edited", json!({"host_id": new.id}));
                 let mut v = self.host_view(&new);
                 v["disconnected_for_edit"] = json!(dropped);
@@ -165,11 +153,11 @@ impl Runtime {
                 let result = if prof.managed_control {
                     let master =
                         token::random_hex(16).map_err(|e| err("internal", e.to_string()))?;
-                    let lost_master = self.rx.hosts.locked().masters.remove(&prof.id).is_some();
+                    let lost_master = self.forget_master(&prof.id);
                     if lost_master {
                         self.drop_forwards(&prof.id);
                     }
-                    self.start_master(&prof, to).map(|()| Some(master))
+                    self.start_master(&prof, to, &master).map(|()| Some(master))
                 } else {
                     // Unmanaged: no shared connection; this is only a link test.
                     let t = self.transport(&prof, to.as_secs())?;
@@ -182,7 +170,7 @@ impl Runtime {
                 match result {
                     Ok(master) => {
                         let owner = if let Some(master) = master {
-                            self.publish_master(&prof.id, &master);
+                            self.publish_master(&prof.id, &master)?;
                             self.record_owned("host", &prof.id, Some(master))
                         } else {
                             self.set_conn(&prof.id, Conn::Up(Instant::now()));
@@ -208,6 +196,9 @@ impl Runtime {
                         Ok(v)
                     }
                     Err((f, msg)) => {
+                        if self.life.stopping() {
+                            return Err(err("shutting_down", "the runtime is shutting down"));
+                        }
                         self.note_fail(&prof, f, &msg);
                         Err(fail_err(f, &msg))
                     }
@@ -226,7 +217,7 @@ impl Runtime {
                         || matches!(h.conns.get(&prof.id), Some(Conn::Up(_)))
                 };
                 if prof.managed_control && tracked && !self.master_alive(&prof)? {
-                    self.rx.hosts.locked().masters.remove(&prof.id);
+                    self.forget_master(&prof.id);
                     // The connection died under us: forwards are gone with it; close our records.
                     self.drop_forwards(&prof.id);
                     // A connection that was up and is gone is a lost transport, not a clean
@@ -282,19 +273,36 @@ impl Runtime {
             }
             "forward.close" => {
                 let id = need(&p, "forward_id")?;
-                let x = {
-                    let mut f = self.rx.fwd.locked();
-                    let i = f
+                let find = || {
+                    self.rx
+                        .fwd
+                        .locked()
                         .items
                         .iter()
-                        .position(|x| x.id == id)
-                        .ok_or_else(|| err("not_found", format!("no forward {id}")))?;
-                    f.items.remove(i)
+                        .find(|x| x.id == id)
+                        .cloned()
+                        .ok_or_else(|| err("not_found", format!("no forward {id}")))
                 };
+                let host = find()?.host_id;
+                let lock = self.rx.connection_lock(&host);
+                let _events = self.defer_dispatch();
+                let _connection = lock.locked();
+                let x = find()?;
                 let prof = self.host(&x.host_id)?;
-                if let Ok(Some(c)) = self.rx.ctl_path(&prof) {
-                    Self::cancel_forward(&prof, &c, &x);
+                let c = self.rx.ctl_path(&prof).map_err(|e| err("internal", e))?;
+                if !c.is_some_and(|c| Self::cancel_forward(&prof, &c, &x)) {
+                    if self.master_exited(&prof.id)? {
+                        self.forget_master(&prof.id);
+                        self.drop_forwards(&prof.id);
+                        self.note_fail(&prof, Fail::Dropped, "the managed connection ended");
+                        return Ok(Value::Null);
+                    }
+                    return Err(err(
+                        "forward_failed",
+                        "SSH did not confirm forward cancellation",
+                    ));
                 }
+                self.rx.fwd.locked().items.retain(|f| f.id != id);
                 self.forward_closed(x, "closed");
                 Ok(Value::Null)
             }

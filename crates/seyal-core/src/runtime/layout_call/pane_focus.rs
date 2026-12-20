@@ -47,6 +47,13 @@ impl Runtime {
                     dir: Dir,
                 }
                 let a: A = params(p)?;
+                let remote = self
+                    .st
+                    .meta
+                    .locked()
+                    .get(&a.session)
+                    .is_some_and(|m| m.host.is_some() || m.endpoint_unknown);
+                let _operation = remote.then(|| self.rx.begin_ssh_operation()).transpose()?;
                 // Hold the session entry through the split so teardown cannot remove it
                 // between validation and committing the pane.
                 let sessions = self.sessions.locked();

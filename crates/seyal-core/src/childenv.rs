@@ -118,6 +118,15 @@ pub struct Capture {
 
 impl Capture {
     pub fn spawn(r: Option<impl Read + Send + 'static>, cap: usize) -> Capture {
+        Self::start(r, cap, false)
+    }
+
+    /// Keeps the first bytes for diagnostics and drains later output for the child's lifetime.
+    pub(crate) fn drain(r: Option<impl Read + Send + 'static>, cap: usize) -> Capture {
+        Self::start(r, cap, true)
+    }
+
+    fn start(r: Option<impl Read + Send + 'static>, cap: usize, keep_reading: bool) -> Capture {
         let buf = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let mine = buf.clone();
         let thread = std::thread::spawn(move || {
@@ -127,15 +136,20 @@ impl Capture {
             let mut chunk = [0u8; 8192];
             loop {
                 let room = cap.saturating_sub(mine.lock().map_or(cap, |b| b.len()));
-                if room == 0 {
+                if room == 0 && !keep_reading {
                     return false;
                 }
-                match r.read(&mut chunk[..room.min(8192)]) {
+                let max_read = if keep_reading {
+                    chunk.len()
+                } else {
+                    room.min(chunk.len())
+                };
+                match r.read(&mut chunk[..max_read]) {
                     Ok(0) => return true,
                     Err(_) => return false,
                     Ok(n) => {
                         if let Ok(mut b) = mine.lock() {
-                            b.extend_from_slice(&chunk[..n]);
+                            b.extend_from_slice(&chunk[..n.min(room)]);
                         } else {
                             return false;
                         }

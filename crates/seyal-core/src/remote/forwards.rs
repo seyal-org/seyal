@@ -1,6 +1,8 @@
 //! Port and socket forwards.
 
-use super::forward::Fwd;
+use super::forward::{Forwards, Fwd};
+use super::profile::Profile;
+use crate::proto::ErrorBody;
 use crate::remote::hosts::Conn;
 use crate::remote::hosts::port;
 use crate::remote::{forward, ssh};
@@ -11,13 +13,100 @@ use crate::runtime::need;
 use crate::sync::LockExt;
 use serde_json::Value;
 use serde_json::json;
-use std::sync::Arc;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use std::time::Instant;
 
+struct ForwardSlot<'a> {
+    store: &'a Mutex<Forwards>,
+    number: u64,
+}
+
+impl Drop for ForwardSlot<'_> {
+    fn drop(&mut self) {
+        self.store.locked().pending -= 1;
+    }
+}
+
 impl Runtime {
+    fn reserve_forward(&self) -> Result<ForwardSlot<'_>, ErrorBody> {
+        let mut f = self.rx.fwd.locked();
+        if f.items.len() + f.pending >= forward::MAX_FORWARDS {
+            return Err(err("busy", "too many forwards"));
+        }
+        f.next = f
+            .next
+            .checked_add(1)
+            .ok_or_else(|| err("busy", "no forward IDs remain"))?;
+        f.pending += 1;
+        Ok(ForwardSlot {
+            store: &self.rx.fwd,
+            number: f.next,
+        })
+    }
+
+    /// A lost control reply can leave a forward installed. Track it unless its cancellation or
+    /// the master's exit was confirmed so revoke, disconnect, and the user can still clean up.
+    fn issue_forward(
+        &self,
+        profile: &Profile,
+        ctl: &Path,
+        fwd: Fwd,
+    ) -> Result<Option<ErrorBody>, ErrorBody> {
+        let mut cmd = crate::childenv::command(ssh::program());
+        cmd.args(ssh::argv_forward(
+            profile,
+            Some(ctl),
+            10,
+            &["-O", "forward", fwd.flag(), &fwd.spec],
+        ));
+        let uncertainty = match crate::remote::run(cmd, None, Duration::from_secs(15)) {
+            Ok(o) if o.status == Some(0) => None,
+            Ok(o) if o.status.is_some() => {
+                return Err(err(
+                    "forward_failed",
+                    if o.stderr.is_empty() {
+                        "ssh refused the forward".into()
+                    } else {
+                        o.stderr
+                    },
+                ));
+            }
+            _ if Self::cancel_forward(profile, ctl, &fwd)
+                || self.master_exited(&profile.id).unwrap_or(false) =>
+            {
+                if let Some(socket) = fwd.socket {
+                    let _ = std::fs::remove_file(socket);
+                }
+                return Err(err(
+                    "remote_failed",
+                    "the SSH forward did not receive a reply",
+                ));
+            }
+            _ => Some(err(
+                "outcome_uncertain",
+                format!("SSH did not confirm forward {}; check forward.list", fwd.id),
+            )),
+        };
+        if let Some(socket) = &fwd.socket {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(socket, std::fs::Permissions::from_mode(0o600));
+        }
+        let hosts = self.rx.hosts.locked();
+        if hosts.stopping {
+            return Err(err("shutting_down", "the runtime is shutting down"));
+        }
+        self.rx.fwd.locked().items.push(fwd);
+        Ok(uncertainty)
+    }
+
     pub(crate) fn forward_open(self: &Arc<Self>, p: &Value) -> CallResult {
-        let prof = self.host(need(p, "host_id")?)?;
+        let host_id = need(p, "host_id")?;
+        let lock = self.rx.connection_lock(host_id);
+        let _events = self.defer_dispatch();
+        let connection = lock.locked();
+        let prof = self.host(host_id)?;
         let reverse = match need(p, "direction")? {
             "local" => false,
             "reverse" => true,
@@ -62,10 +151,6 @@ impl Runtime {
         self.grant_kind_admit("forward")?;
         {
             let f = self.rx.fwd.locked();
-            if f.items.len() >= forward::MAX_FORWARDS {
-                return Err(err("busy", "too many forwards"));
-            }
-
             if f.items
                 .iter()
                 .any(|x| x.host_id == prof.id && x.kind == kind && x.listen == listen)
@@ -82,44 +167,35 @@ impl Runtime {
                 format!("local port {} is already in use", req.listen_port),
             ));
         }
-        let flag = if reverse { "-R" } else { "-L" };
-        let mut cmd = crate::childenv::command(ssh::program());
-        cmd.args(ssh::argv_forward(
+        let slot = self.reserve_forward()?;
+        let id = format!("f{}", slot.number);
+        let uncertain = self.issue_forward(
             &prof,
-            Some(&ctl),
-            10,
-            &["-O", "forward", flag, &spec],
-        ));
-        let o = crate::remote::run(cmd, None, Duration::from_secs(15))
-            .map_err(|e| err("remote_failed", e))?;
-        if o.status != Some(0) {
-            return Err(err(
-                "forward_failed",
-                if o.stderr.is_empty() {
-                    "ssh refused the forward".into()
-                } else {
-                    o.stderr
-                },
-            ));
-        }
-        let id = {
-            let mut f = self.rx.fwd.locked();
-            f.next += 1;
-            let id = format!("f{}", f.next);
-            f.items.push(Fwd {
+            &ctl,
+            Fwd {
                 id: id.clone(),
                 host_id: prof.id.clone(),
-                kind: if reverse { "reverse" } else { "local" },
+                kind,
                 spec,
                 listen: listen.clone(),
                 target: target.clone(),
                 exposed: expose,
                 created: Instant::now(),
                 socket: None,
-            });
-            id
-        };
-        self.note_owned("forward", &id, None);
+            },
+        )?;
+        drop(slot);
+        let owner = self.record_owned("forward", &id, None);
+        drop(connection);
+        if self.stop_if_grant_ended(owner) {
+            return Err(err(
+                "denied",
+                "the grant ended while the forward was opening",
+            ));
+        }
+        if let Some(error) = uncertain {
+            return Err(error);
+        }
         // Observation, not assumption: a local forward is checked by connecting to it.
         let observed = (!reverse).then(|| {
             std::net::TcpStream::connect_timeout(
@@ -140,7 +216,11 @@ impl Runtime {
     }
 
     pub(crate) fn forward_socket(self: &Arc<Self>, p: &Value) -> CallResult {
-        let prof = self.host(need(p, "host_id")?)?;
+        let host_id = need(p, "host_id")?;
+        let lock = self.rx.connection_lock(host_id);
+        let _events = self.defer_dispatch();
+        let connection = lock.locked();
+        let prof = self.host(host_id)?;
         let remote = need(p, "remote_socket")?;
         if !forward::socket_ok(remote) {
             return Err(err(
@@ -177,42 +257,18 @@ impl Runtime {
             ));
         }
         self.grant_kind_admit("forward")?;
-        let n = { self.rx.fwd.locked().next + 1 };
+        let slot = self.reserve_forward()?;
+        let id = format!("f{}", slot.number);
         let local = self
             .rx
             .ctl_dir()
             .map_err(|e| err("internal", e))?
-            .join(format!("f{n}.sock"));
+            .join(format!("{id}.sock"));
         let spec = format!("{}:{remote}", local.display());
-        let mut cmd = crate::childenv::command(ssh::program());
-        cmd.args(ssh::argv_forward(
+        let uncertain = self.issue_forward(
             &prof,
-            Some(&ctl),
-            10,
-            &["-O", "forward", "-L", &spec],
-        ));
-        let o = crate::remote::run(cmd, None, Duration::from_secs(15))
-            .map_err(|e| err("remote_failed", e))?;
-        if o.status != Some(0) {
-            return Err(err(
-                "forward_failed",
-                if o.stderr.is_empty() {
-                    "ssh refused the forward".into()
-                } else {
-                    o.stderr
-                },
-            ));
-        }
-        {
-            use std::os::unix::fs::PermissionsExt;
-            // The directory is already 0700; tighten the socket too.
-            let _ = std::fs::set_permissions(&local, std::fs::Permissions::from_mode(0o600));
-        }
-        let id = {
-            let mut f = self.rx.fwd.locked();
-            f.next += 1;
-            let id = format!("f{}", f.next);
-            f.items.push(Fwd {
+            &ctl,
+            Fwd {
                 id: id.clone(),
                 host_id: prof.id.clone(),
                 kind: "socket",
@@ -222,10 +278,20 @@ impl Runtime {
                 exposed: false,
                 created: Instant::now(),
                 socket: Some(local.clone()),
-            });
-            id
-        };
-        self.note_owned("forward", &id, None);
+            },
+        )?;
+        drop(slot);
+        let owner = self.record_owned("forward", &id, None);
+        drop(connection);
+        if self.stop_if_grant_ended(owner) {
+            return Err(err(
+                "denied",
+                "the grant ended while the forward was opening",
+            ));
+        }
+        if let Some(error) = uncertain {
+            return Err(error);
+        }
         self.emit(
             "forward.opened",
             json!({"forward_id": id, "host_id": prof.id}),

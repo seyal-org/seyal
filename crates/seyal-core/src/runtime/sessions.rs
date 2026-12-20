@@ -113,6 +113,28 @@ impl Runtime {
         extra_env: &[(String, String)],
         pane: PaneRef<'_>,
     ) -> Result<String, ErrorBody> {
+        self.start_new_session(argv, (cols, rows), cwd, extra_env, pane, None)
+    }
+
+    pub(super) fn new_remote_session(
+        &self,
+        argv: &[String],
+        cols: Option<u16>,
+        rows: Option<u16>,
+        meta: super::state::SessMeta,
+    ) -> Result<String, ErrorBody> {
+        self.start_new_session(argv, (cols, rows), None, &[], PaneRef::None, Some(meta))
+    }
+
+    fn start_new_session(
+        &self,
+        argv: &[String],
+        size: (Option<u16>, Option<u16>),
+        cwd: Option<&Path>,
+        extra_env: &[(String, String)],
+        pane: PaneRef<'_>,
+        meta: Option<super::state::SessMeta>,
+    ) -> Result<String, ErrorBody> {
         self.refuse_layout_if_handed_off()?;
         if self.sessions.locked().len() >= MAX_SESSIONS {
             return Err(err("busy", "too many sessions"));
@@ -162,10 +184,23 @@ impl Runtime {
             ids.next = n;
             format!("s{n}")
         };
-        self.spawn_session_for(&id, argv, cols, rows, cwd, extra_env, pane)?;
+        // Session lookups and attach can see the child as soon as spawn publishes it.
+        let has_meta = meta.is_some();
+        if let Some(meta) = meta {
+            self.st.meta.locked().insert(id.clone(), meta);
+        }
+        self.spawn_session_for(&id, argv, size.0, size.1, cwd, extra_env, pane)
+            .inspect_err(|_| {
+                if has_meta {
+                    self.st.meta.locked().remove(&id);
+                }
+            })?;
         session_start_checkpoint("before ownership registration", &id);
         if let Err(error) = self.record_live_session(&id) {
             self.end_session(&id);
+            if has_meta {
+                self.st.meta.locked().remove(&id);
+            }
             return Err(error);
         }
         self.emit("session.created", json!({"session": id}));
@@ -328,7 +363,7 @@ impl Runtime {
             .meta
             .locked()
             .get(&session)
-            .is_some_and(|m| m.host.is_some())
+            .is_some_and(|m| m.host.is_some() || m.endpoint_unknown)
         {
             return None; // a remote path means nothing here
         }

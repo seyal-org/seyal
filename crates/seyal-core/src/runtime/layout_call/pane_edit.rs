@@ -241,20 +241,29 @@ impl Runtime {
                         crate::terminal::paste::assess(&a.text)
                     };
                 // Typing into panes of several machines at once is a mutation on each of them.
+                let mut unknown = false;
                 let endpoints: std::collections::BTreeSet<_> = {
                     let meta = self.st.meta.locked();
                     sessions
                         .iter()
-                        .map(|(_, sid)| {
-                            meta.get(sid).and_then(|m| {
+                        .filter_map(|(_, sid)| {
+                            let m = meta.get(sid);
+                            if m.is_some_and(|m| m.endpoint_unknown) {
+                                unknown = true;
+                                return None;
+                            }
+                            Some(m.and_then(|m| {
                                 Some((m.host.clone()?, m.host_port, m.host_proxy_jump.clone()))
-                            })
+                            }))
                         })
                         .collect()
                 };
                 let mut reasons: Vec<&str> = reasons;
                 if endpoints.len() > 1 {
                     reasons.push("multi_host");
+                }
+                if unknown {
+                    reasons.push("unknown_endpoint");
                 }
                 if !reasons.is_empty() && !a.confirm {
                     let mut hosts: Vec<_> = endpoints
@@ -276,6 +285,9 @@ impl Runtime {
                         })
                         .collect();
                     hosts.sort();
+                    if unknown {
+                        hosts.push("unknown endpoint".into());
+                    }
                     return answer(
                         json!({"sent": [], "needs_confirm": true, "reasons": reasons,
                         "unprotected_panes": plain, "hosts": hosts,

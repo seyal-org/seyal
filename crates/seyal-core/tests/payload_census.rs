@@ -727,16 +727,6 @@ const WAIT_SITES: &[(&str, &[&str])] = &[
     ("events/script.rs", &["script.invoke", "script.exec"]),
     ("work/tools.rs", &["tool.call"]),
     ("pool.rs", &[]),
-    (
-        "remote/conn.rs",
-        &[
-            "host.connect",
-            "host.check",
-            "host.exec",
-            "host.api",
-            "host.ports",
-        ],
-    ),
     ("requests.rs", &["request.wait"]),
     (
         "runtime/call.rs",

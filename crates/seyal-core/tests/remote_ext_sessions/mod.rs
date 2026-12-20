@@ -3,6 +3,143 @@
 use super::*;
 
 #[test]
+fn handoff_preserves_the_broadcast_boundary_between_ports_on_one_host() {
+    use std::process::{Command, Stdio};
+
+    let fake = fake_dir().join("ssh");
+    let socket = common::unique_dir("ssh-handoff").join("core.sock");
+    let mut daemon = common::Daemon {
+        child: Command::new(env!("CARGO_BIN_EXE_seyald"))
+            .arg(&socket)
+            .env("SEYAL_SSH", fake)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+        extra: vec![],
+    };
+    common::wait_ready(&socket);
+    let mut client = Client::connect(&socket).unwrap();
+    let base = client
+        .call("pane.new", json!({"argv":["/bin/cat"]}))
+        .unwrap();
+    let mut panes = vec![];
+    let host = "handoff-twin.example";
+    for port in [2201, 2202] {
+        let profile = client
+            .call(
+                "host.add",
+                json!({"label":format!("server-{port}"),"host":host,"port":port}),
+            )
+            .unwrap();
+        let attached = client
+            .call(
+                "remote.open_session",
+                json!({"host":host,"host_id":profile["host_id"],"pane":base["pane"]}),
+            )
+            .unwrap();
+        panes.push((attached["pane"].clone(), profile));
+    }
+    for (pane, _) in &panes {
+        client
+            .call("pane.multifocus", json!({"pane":pane, "selected":true}))
+            .unwrap();
+    }
+    let expected = json!([
+        "handoff-twin.example (port 2201)",
+        "handoff-twin.example (port 2202)"
+    ]);
+    let warning = client
+        .call("pane.broadcast_text", json!({"text":"uptime"}))
+        .unwrap();
+    assert_eq!(warning["hosts"], expected);
+    assert_eq!(warning["sent"], json!([]));
+
+    // A master belongs to this daemon and must be disconnected before it can hand off.
+    let profile = &panes[0].1["host_id"];
+    client
+        .call("host.connect", json!({"host_id":profile}))
+        .unwrap();
+    assert!(
+        client
+            .call("handoff.live", json!({}))
+            .unwrap_err()
+            .to_string()
+            .contains("busy")
+    );
+    client
+        .call("host.disconnect", json!({"host_id":profile}))
+        .unwrap();
+
+    let grant = client.call("token.issue", json!({"label":"handoff fixture","kind":"agent","subject":"ssh","scopes":["control"],"ttl_secs":60})).unwrap();
+    let mut worker = Client::connect(&socket).unwrap();
+    worker
+        .call("core.auth", json!({"token":grant["token"]}))
+        .unwrap();
+    let grant_session = worker
+        .call(
+            "remote.open_session",
+            json!({"host":host,"host_id":profile}),
+        )
+        .unwrap();
+    assert!(
+        client
+            .call("handoff.live", json!({}))
+            .unwrap_err()
+            .to_string()
+            .contains("grant-owned SSH")
+    );
+    let revoked = client
+        .call("token.revoke", json!({"token_id":grant["token_id"]}))
+        .unwrap();
+    assert_eq!(
+        revoked["stopped"]["sessions_closed"],
+        json!([grant_session["session"]])
+    );
+
+    let handoff = client.call("handoff.live", json!({})).unwrap();
+    daemon
+        .extra
+        .push(handoff["successor_pid"].as_i64().unwrap());
+    daemon.extra.extend(
+        handoff["handed_off"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["pid"].as_i64().unwrap()),
+    );
+    assert!(daemon.wait().unwrap().success());
+    let mut successor = Client::connect(&socket).unwrap();
+    let panel = successor
+        .call("panel.state", json!({"processes":false}))
+        .unwrap();
+    for (pane, profile) in &panes {
+        let row = panel["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["pane"] == *pane)
+            .unwrap();
+        assert_eq!(row["host"], host);
+        assert_eq!(row["host_id"], profile["host_id"]);
+        assert_eq!(row["host_connection"], profile["host_connection"]);
+        assert_eq!(row["host_port"], profile["port"]);
+        // UI selection is transient. Select the adopted panes in the successor.
+        successor
+            .call("pane.multifocus", json!({"pane":pane, "selected":true}))
+            .unwrap();
+    }
+    let adopted = successor
+        .call("pane.broadcast_text", json!({"text":"uptime"}))
+        .unwrap();
+    assert_eq!(adopted["hosts"], expected);
+    assert_eq!(adopted["reasons"], json!(["multi_host"]));
+    assert_eq!(adopted["sent"], json!([]));
+    successor.call("core.stop", json!({})).unwrap();
+}
+
+#[test]
 fn a_deleted_profile_grant_cannot_authorize_its_replacement_after_restart() {
     let (r, dir) = rt_in("ssh-host-id-restart");
     let host = "replace-profile.example";

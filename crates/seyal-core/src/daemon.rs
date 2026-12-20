@@ -28,7 +28,13 @@ pub fn run(
             std::thread::sleep(std::time::Duration::from_millis(200));
             // Ordered stop (admission, state flush, jobs, PTYs) before the socket goes away.
             if let Some(rt) = weak.upgrade() {
-                let _ = rt.shutdown(crate::runtime::SHUTDOWN_BOUND);
+                let report = rt.shutdown(crate::runtime::SHUTDOWN_BOUND);
+                if report.ssh_masters_pending != 0 {
+                    eprintln!(
+                        "shutdown: {} SSH master(s) signalled and still unreaped",
+                        report.ssh_masters_pending
+                    );
+                }
             }
             let _ = std::fs::remove_file(&sock);
             let _ = std::fs::remove_file(server::lock_path(&sock));

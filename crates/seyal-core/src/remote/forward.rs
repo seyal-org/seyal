@@ -39,6 +39,7 @@ impl Fwd {
 pub struct Forwards {
     pub items: Vec<Fwd>,
     pub next: u64,
+    pub(crate) pending: usize,
 }
 
 pub const MAX_FORWARDS: usize = 64;

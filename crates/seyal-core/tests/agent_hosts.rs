@@ -43,7 +43,13 @@ if [ -n "$op" ]; then
     cancel) [ -e "$ctl" ] || exit 255; exit 0;;
   esac
 fi
-if [ "$master" = 1 ]; then touch "$ctl"; exit 0; fi
+if [ "$master" = 1 ]; then
+  parent="$PPID"
+  touch "$ctl"
+  while [ -e "$ctl" ] && kill -0 "$parent" 2>/dev/null; do sleep 0.02; done
+  if ! kill -0 "$parent" 2>/dev/null; then rm -f "$ctl"; fi
+  exit 0
+fi
 exec sh -c "$1"
 "#;
 

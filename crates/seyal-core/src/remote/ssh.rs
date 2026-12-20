@@ -115,7 +115,8 @@ fn argv_for(
     extra: &[&str],
     forwarding: bool,
 ) -> Vec<String> {
-    let mut a = base_args_for(p, ctl, timeout_secs, forwarding);
+    let mut a = reuse_options(ctl);
+    a.extend(base_args_for(p, None, timeout_secs, forwarding));
     a.extend(extra.iter().map(|s| s.to_string()));
     a.push("--".into());
     a.push(destination(p));
@@ -135,19 +136,23 @@ pub fn session_argv(p: &Profile, ctl: Option<&Path>) -> Vec<String> {
 }
 
 pub(crate) fn pane_prefix(ctl: Option<&Path>) -> Vec<String> {
-    let mut a = vec![
-        program(),
-        "-tt".into(),
+    let mut a = vec![program(), "-tt".into()];
+    a.extend(reuse_options(ctl));
+    a
+}
+
+fn reuse_options(ctl: Option<&Path>) -> Vec<String> {
+    let control = ctl.map_or_else(|| "none".into(), |path| path.display().to_string());
+    vec![
         "-o".into(),
         "ControlMaster=no".into(),
         "-o".into(),
         "ControlPersist=no".into(),
         "-o".into(),
         "ForkAfterAuthentication=no".into(),
-    ];
-    let control = ctl.map_or_else(|| "none".into(), |path| path.display().to_string());
-    a.extend(["-o".into(), format!("ControlPath={control}")]);
-    a
+        "-o".into(),
+        format!("ControlPath={control}"),
+    ]
 }
 
 /// Why an ssh run failed, in terms a person (or agent) can act on.
