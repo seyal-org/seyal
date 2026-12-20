@@ -133,15 +133,51 @@ fn init_never_overwrites_and_check_lists_every_problem() {
 }
 
 #[test]
-fn theme_setting_auto_follows_shell_applies_none_and_explicit_choices_win() {
+fn theme_setting_follows_the_app_theme_and_only_deliberate_choices_override_it() {
     let (r, d) = setup("theme");
     let resolve = |p: Value| ok(&r, "theme.resolve", p);
     assert_eq!(
         ok(&r, "settings.get", json!({"key": "term.theme"}))["value"],
-        "auto",
-        "following the user's terminal theme is the default"
+        "app",
+        "the app's own theme is the default"
+    );
+    let app = resolve(json!({"appearance": "light"}));
+    assert_eq!(app["source"], "app", "{app}");
+    assert_eq!(app["override"], false, "{app}");
+    assert_eq!(app["theme"]["background"], json!([255, 255, 255]), "{app}");
+    // The values older Settings windows wrote (auto, dark, light) follow the app theme, which
+    // here is Aurora for a dark appearance.
+    ok(
+        &r,
+        "settings.set",
+        json!({"key": "ui.dark_palette", "value": "aurora"}),
+    );
+    for older in ["auto", "dark", "light"] {
+        ok(
+            &r,
+            "settings.set",
+            json!({"key": "term.theme", "value": older}),
+        );
+        let themed = resolve(json!({"appearance": "dark"}));
+        assert_eq!(
+            (themed["source"].clone(), themed["override"].clone()),
+            (json!("app"), json!(false)),
+            "{older}: {themed}"
+        );
+        assert_eq!(
+            themed["theme"]["background"],
+            json!([0x13, 0x1c, 0x27]),
+            "{older}"
+        );
+    }
+    // `terminal_config` follows the user's terminal config, else the system appearance.
+    ok(
+        &r,
+        "settings.set",
+        json!({"key": "term.theme", "value": "terminal_config"}),
     );
     let auto = resolve(json!({"appearance": "light"}));
+    assert_eq!(auto["override"], true, "{auto}");
     assert!(
         matches!(auto["source"].as_str(), Some("terminal-config" | "system")),
         "{auto}"
@@ -157,13 +193,15 @@ fn theme_setting_auto_follows_shell_applies_none_and_explicit_choices_win() {
         (shell["theme"].clone(), shell["source"].clone()),
         (Value::Null, json!("shell"))
     );
+    // A built-in theme named on purpose pins its colours in every appearance.
     ok(
         &r,
         "settings.set",
-        json!({"key": "term.theme", "value": "light"}),
+        json!({"key": "term.theme", "value": "porcelain"}),
     );
     let light = resolve(json!({"appearance": "dark"}));
     assert_eq!(light["source"], "setting");
+    assert_eq!(light["override"], true);
     assert_eq!(light["theme"]["background"], json!([255, 255, 255]));
     // An explicit theme file beats the choice.
     let mut custom = light["theme"].clone();
@@ -445,7 +483,10 @@ fn portable_theme_clears_other_choices(
     let current = |r: &Arc<Runtime>| ok(r, "theme.resolve", json!({"appearance":"dark"}));
     set("term.theme_file", json!(file));
     assert_eq!(current(r)["source"], "file");
+    // The older follow mode with its default names (light, dark) changes nothing by itself.
     set("term.theme_mode", json!("auto"));
+    assert_eq!(current(r)["source"], "file");
+    set("term.theme_dark", json!("aurora"));
     assert_eq!(current(r)["source"], "saved");
     ok(r, "theme.preview", json!({"name":"dark"}));
     assert_eq!(current(r)["source"], "preview");
@@ -455,7 +496,8 @@ fn portable_theme_clears_other_choices(
     assert_eq!(applied["source"], "setting");
     assert_eq!(applied["theme"]["background"], json!([255, 255, 255]));
     let saved = std::fs::read_to_string(config).unwrap();
-    assert!(saved.contains(r#"theme = "light""#));
+    // An explicit request for the older name pins what it meant: the light colours.
+    assert!(saved.contains(r#"theme = "porcelain""#));
     assert!(saved.contains(r#"theme_mode = "fixed""#));
     assert!(!saved.contains("theme_file"));
     assert!(saved.contains(r#"split_right = "cmd+d""#));
@@ -466,6 +508,11 @@ fn portable_theme_clears_other_choices(
     ok(r, "theme.apply", json!({"name":"shell","config":true}));
     assert_eq!(current(r)["source"], "shell");
     ok(r, "theme.apply", json!({"name":"auto","config":true}));
+    assert!(
+        std::fs::read_to_string(config)
+            .unwrap()
+            .contains(r#"theme = "terminal_config""#)
+    );
     assert!(matches!(
         current(r)["source"].as_str(),
         Some("system" | "terminal-config")

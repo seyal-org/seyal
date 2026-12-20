@@ -8,15 +8,20 @@ description: "Find the default shortcuts and inspect your effective bindings."
 | New workspace | Cmd+N |
 | New tab | Cmd+T |
 | Split right / down | Cmd+D / Cmd+Shift+D |
+| Pop the focused pane out to float, or back in | Cmd+Option+O |
 | Search terminal scrollback | Cmd+F |
 | Open the action palette | Cmd+Shift+P |
-| Toggle the workspace sidebar | Cmd+Backslash |
+| Open Settings (Ctrl+, on Linux; not in release 2026.12.16) | Cmd+, |
+| Switch the sidebar between full and rail | Cmd+Backslash |
+| Show or hide the sidebar | Cmd+Option+Backslash |
 | Rename the pane / tab / workspace | Ctrl+Shift+F2 / Ctrl+Shift+F3 / Ctrl+Shift+F4 |
 | Show changes / files | Cmd+Shift+G / Cmd+Shift+O |
 | Jump to a blocked agent | Cmd+J |
 | Inspect effective shortcuts | Cmd+? |
 
 Use the palette for actions such as resizing, moving panes, or choosing a layout. See the [complete keyboard reference](https://github.com/seyal-org/seyal/blob/v2026.12.16/docs/term-keys.md).
+
+**Not in release 2026.12.16.** Hold **Cmd** by itself for about half a second to see the shortcut on every tab, workspace and toolbar button. Any other key, a click or switching away hides them. Turn this off with `ui.shortcut_hints`.
 
 
 ## Navigate and copy
@@ -28,13 +33,16 @@ Click a pane to focus it. Drag to select text, then press **Cmd+C**. When a term
 Press **Cmd+Shift+P** and type what you want to do, such as "split", "new tab" or "find". Commands are grouped (Panes, Tabs, Agents, Settings and so on) and show their shortcut when they have one. With nothing typed you see the commands you ran recently, or a short list of popular ones. A command that cannot run right now is greyed out and says why.
 
 - Move with the arrow keys and press **Enter** to run. Press **Esc** to close.
-- Use **Show advanced** (or press **Tab**) to include advanced commands. It turns off again each time the palette closes, unless you set `palette.keep_advanced` to `true`. A last row such as "12 more commands" loads the next page. (Not in release 2026.12.16)
+- With nothing typed, the palette also works as a tab switcher: it lists the tabs of every workspace first, under **Tabs** (the program's tile, `workspace · folder`, the agent state, and the number key for tabs in this workspace), then **Actions**. The footer names **↑↓ move** and **↩ open**, with a caption on the right. Typing a workspace, folder or program name finds a tab too, and **Enter** switches to it. (Not in release 2026.12.16)
+- Press **Tab** to include advanced commands; with nothing found, a button offers them too. It turns off again each time the palette closes, unless you set `palette.keep_advanced` to `true`. A last row such as "12 more commands" loads the next page. (Not in release 2026.12.16)
 - **Start Agent** and **Hand Over to Another Agent** are advanced commands (Not in release 2026.12.16). You do not need them to run an agent: start `claude` or `codex` in a pane and Seyal recognises it. Scripts and agents reach the same commands through `seyalctl` and MCP.
 - Common commands such as **New Tab**, **Split Pane**, **Split Pane Down** and **Close Pane** run at once on the current pane.
 - Other commands open a form that asks only what is needed: a choice, a switch, a number, text, or a picker for an agent, pane, tab or workspace, with **Choose...** for a folder. **Esc** goes back to the list, **Tab** moves between fields, **Enter** runs.
-- **Start Agent** (under Show advanced; Not in release 2026.12.16) lists the agents Seyal finds on your computer, then asks for a name, folder, what the agent may do without asking, and where to open it (new tab, split right, split below or auto layout). A mode that lets the agent skip approval prompts shows a warning and needs you to turn on its own switch before **Start** works.
+- **Start Agent** (an advanced command; Not in release 2026.12.16) lists the agents Seyal finds on your computer, then asks for a name, folder, what the agent may do without asking, and where to open it (new tab, split right, split below or auto layout). A mode that lets the agent skip approval prompts shows a warning and needs you to turn on its own switch before **Start** works.
 
-Search for **Sidebar**, **Appearance**, **Terminal Theme**, or **Pane Headers** to change the corresponding [layout](/terminal/layout/) or [appearance](/configure/configuration/#change-the-theme) setting. Actions that remove something show a confirmation card.
+Search for **Sidebar**, **Appearance**, **Palette**, or **Pane Headers** to change the corresponding [layout](/terminal/layout/) or [appearance](/configure/configuration/#change-the-theme) setting. Actions that remove something show a confirmation card.
+
+The Keymap overlay lists every binding with the same title the palette uses and its keys on the right. Search Panes lists all your panes until you type, then narrows them.
 
 ## Inspect and customize
 

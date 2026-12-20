@@ -467,12 +467,16 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
     match m {
         "integration.inventory" => {
             let versions = p["versions"] == true;
+            // Every kind the active detection manifest names with a launch command or a
+            // process name (a user's manifest adds agents here), in manifest order.
             let active = rt.x_inner(|i| i.manifest.active.clone());
             let mut kinds: Vec<(&String, &crate::agents::manifest::KindManifest)> = active
                 .manifest
                 .kinds
                 .iter()
-                .filter(|(_, k)| !k.command.is_empty())
+                .filter(|(n, k)| {
+                    n.as_str() != "generic" && !(k.command.is_empty() && k.process_names.is_empty())
+                })
                 .collect();
             kinds.sort_by_key(|(n, k)| {
                 (if k.order == 0 { u32::MAX } else { k.order }, (*n).clone())
@@ -481,7 +485,8 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 .into_iter()
                 .map(|(k, km)| {
                     let k = k.as_str();
-                    let exe = find_on_path(&km.command[0]);
+                    let program = km.command.first().or(km.process_names.first());
+                    let exe = program.and_then(|p| find_on_path(p));
                     let version = exe.as_ref().filter(|_| versions).and_then(|e| run_bounded(&[e, "--version"], None, Duration::from_secs(3), 4096)).map(|r| clip(r.out.lines().next().unwrap_or("").trim(), 100));
                     json!({"kind": k, "installed": exe.is_some(), "path": exe, "version": version, "version_source": version.as_ref().map(|_| "observed: --version output"),
                         "resume": !km.resume.is_empty(), "hook_snippet": km.legacy_hooks.is_some() || km.hooks.is_some(),

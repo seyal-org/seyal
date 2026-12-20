@@ -3,14 +3,31 @@ use cosmic_text::{
     Attrs, Buffer, Cursor, Ellipsize, EllipsizeHeightLimit, Family, Metrics, Shaping, Weight, Wrap,
 };
 
+use super::ui_optical::OpticalSizes;
 use super::{AtlasError, AtlasGlyph, CellFit, GlyphAtlas, IDENTITY_TRANSFORM, srgb_to_linear};
 
 pub(crate) type UiColor = [u8; 4];
 /// Logical pixel coordinates in x, y, width, height order.
 pub(crate) type UiRect = [f32; 4];
 
+/// Which selection lens a shape is, so the app can glide it from where it was drawn last frame
+/// (`App::glide_lenses`); layout itself always snaps.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub(crate) enum LensKind {
+    #[default]
+    None,
+    /// The raised lens behind the active title-bar tab.
+    Tabs,
+    /// The raised lens behind the selected segment of a segmented control.
+    Segment,
+    /// The accent lens under the selected menu, palette or dropdown row.
+    Menu,
+}
+
 #[derive(Clone, Default, PartialEq)]
 pub(crate) struct UiShape {
+    /// Set on a selection lens; see [`LensKind`].
+    pub lens: LensKind,
     pub rect: UiRect,
     pub fill: UiColor,
     pub border: UiColor,
@@ -20,9 +37,68 @@ pub(crate) struct UiShape {
     pub radii: [f32; 4],
     /// Shadow blur in logical pixels. Zero disables the shadow.
     pub shadow: f32,
+    /// Bottom colour of a top-to-bottom linear gradient; `None` fills with `fill` alone.
+    pub fill_end: Option<UiColor>,
+    /// A one-point inner light along the top edge (raised surfaces). Transparent draws none.
+    pub highlight: UiColor,
+    /// Up to two drop shadows drawn under the shape (elevation). A zero colour alpha draws none.
+    pub shadows: [UiShadow; 2],
     /// Time-driven modulation done on the GPU from the frame clock, so an idle scene costs no
     /// rebuild: a light sweeping along the shape, or a slow pulse of its alpha.
     pub motion: Motion,
+    /// A radial gradient (a lit sphere) in place of the fill, with an inset shade along the
+    /// bottom edge. Only for circles (radii of half the size).
+    pub radial: Option<Radial>,
+    /// Round the rectangle's edges to whole device pixels, so a thin bar (an icon stroke) is
+    /// never split across a partly covered pixel column or row.
+    pub snap: bool,
+    /// A straight stroke with round caps, drawn as one instance (a diagonal icon stroke). The
+    /// rectangle must cover the segment grown by half its width and a pixel of fringe; use
+    /// [`UiShape::stroke`].
+    pub segment: Option<Segment>,
+}
+
+/// A stroke from `a` to `b` in logical points, `width` wide.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) struct Segment {
+    pub a: [f32; 2],
+    pub b: [f32; 2],
+    pub width: f32,
+}
+
+impl UiShape {
+    /// A round-capped stroke from `a` to `b`, `width` points wide, in `color`.
+    pub(crate) fn stroke(a: [f32; 2], b: [f32; 2], width: f32, color: UiColor) -> Self {
+        let pad = width * 0.5 + 1.0;
+        let (x0, x1) = (a[0].min(b[0]) - pad, a[0].max(b[0]) + pad);
+        let (y0, y1) = (a[1].min(b[1]) - pad, a[1].max(b[1]) + pad);
+        Self {
+            rect: [x0, y0, x1 - x0, y1 - y0],
+            fill: color,
+            segment: Some(Segment { a, b, width }),
+            ..Self::default()
+        }
+    }
+}
+
+/// A radial gradient: the centre as an offset from the shape's centre in diameters (negative
+/// is up and left), and four colour stops evaluated in the fragment shader at fixed radii of
+/// 0, 8, 26, 62 and 100 percent of the distance to the farthest corner (stops 0 and 1 share the
+/// first, flat, 8 percent).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) struct Radial {
+    pub center: [f32; 2],
+    pub stops: [UiColor; 4],
+}
+
+/// A drop shadow in logical points: a Gaussian blur of the shape grown by `spread`, moved by
+/// `offset`.
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub(crate) struct UiShadow {
+    pub color: UiColor,
+    pub offset: [f32; 2],
+    pub blur: f32,
+    pub spread: f32,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
@@ -33,15 +109,24 @@ pub(crate) enum Motion {
     Pulse,
 }
 
+/// How far a caret at the start of a text pushes what follows it, in points: the caret's width
+/// plus its gap (see `Raster::text`).
+pub(crate) const CARET_ADVANCE: f32 = 3.0;
+
 #[derive(Clone, Default, PartialEq)]
 pub(crate) struct UiText {
     pub rect: UiRect,
     pub text: String,
     pub color: UiColor,
     pub size: f32,
+    /// Semibold. Takes precedence over `medium`.
     pub weight: bool,
+    /// Medium (500), the weight between regular and semibold.
+    pub medium: bool,
     pub align_right: bool,
     pub align_center: bool,
+    /// Draw in the terminal's font (code, diffs) instead of the interface face.
+    pub mono: bool,
     pub caret: bool,
     pub caret_index: Option<usize>,
     /// Approval text: the renderer must not cut it. When the face is wider than the layout
@@ -50,6 +135,8 @@ pub(crate) struct UiText {
     pub must_fit: bool,
     /// Elide the middle when the text is too wide, so a distinguishing suffix stays visible.
     pub ellipsize_middle: bool,
+    /// Elide the start when the text is too wide, so the end (a path's leaf) stays visible.
+    pub ellipsize_start: bool,
     /// Draw only the part of each glyph inside this rectangle (a scrolling area's edge). The
     /// layout still uses `rect`, so clipping never moves or rewraps the text.
     pub clip: Option<UiRect>,
@@ -77,6 +164,24 @@ struct Command {
     pane_transform: [f32; 4],
 }
 
+/// Which point of a popover the open and close motion scales from.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Anchor {
+    TopLeft,
+    BottomLeft,
+    Center,
+}
+
+/// Commands taken out of a scene to be drawn again.
+#[derive(Clone, Default, PartialEq)]
+pub(crate) struct Fragment(Vec<Command>);
+
+impl Fragment {
+    pub(crate) fn len(&self) -> usize {
+        self.0.len()
+    }
+}
+
 #[derive(Clone, PartialEq)]
 pub(crate) struct UiScene {
     commands: Vec<Command>,
@@ -95,12 +200,226 @@ impl Default for UiScene {
 }
 
 impl UiScene {
+    /// How many commands the scene holds, to bound a range for [`UiScene::fade_from`].
+    pub(crate) fn len(&self) -> usize {
+        self.commands.len()
+    }
+
+    /// Scale the opacity of the commands from `start` on by `alpha` (0 to 1): content that
+    /// fades in over a surface already drawn. Layer and transform are untouched.
+    pub(crate) fn fade_from(&mut self, start: usize, alpha: f32) {
+        self.fade_range(start, usize::MAX, alpha);
+    }
+
+    /// [`UiScene::fade_from`] for the commands `start..end` only.
+    pub(crate) fn fade_range(&mut self, start: usize, end: usize, alpha: f32) {
+        let fade = |color: &mut UiColor| color[3] = (f32::from(color[3]) * alpha).round() as u8;
+        let take = end.saturating_sub(start);
+        for command in self.commands.iter_mut().skip(start).take(take) {
+            match &mut command.primitive {
+                Primitive::Shape(shape) => {
+                    fade(&mut shape.fill);
+                    fade(&mut shape.border);
+                    fade(&mut shape.highlight);
+                    if let Some(end) = &mut shape.fill_end {
+                        fade(end);
+                    }
+                    for shadow in &mut shape.shadows {
+                        fade(&mut shadow.color);
+                    }
+                    if let Some(radial) = &mut shape.radial {
+                        radial.stops.iter_mut().for_each(fade);
+                    }
+                }
+                Primitive::Text(text) => fade(&mut text.color),
+            }
+        }
+    }
+
+    /// A copy of the commands `start..end`, to draw again later (a fading ghost).
+    pub(crate) fn fragment(&self, start: usize, end: usize) -> Fragment {
+        Fragment(
+            self.commands
+                .iter()
+                .skip(start)
+                .take(end.saturating_sub(start))
+                .cloned()
+                .collect(),
+        )
+    }
+
+    /// Puts a fragment's commands in at `at`, after the commands before it.
+    pub(crate) fn insert_fragment(&mut self, at: usize, fragment: Fragment) {
+        let at = at.min(self.commands.len());
+        self.commands.splice(at..at, fragment.0);
+    }
+
+    /// Cut the commands from `start` on to `area`: text keeps only the part of its glyphs inside
+    /// it, and a shape reaching past it is narrowed to it. For a panel whose width is easing,
+    /// whose content must never show outside it.
+    pub(crate) fn clip_from(&mut self, start: usize, area: UiRect) {
+        let right = area[0] + area[2];
+        for command in self.commands.iter_mut().skip(start) {
+            match &mut command.primitive {
+                Primitive::Shape(shape) => {
+                    shape.rect[2] = shape.rect[2].min(right - shape.rect[0]).max(0.0);
+                    if shape.rect[0] < area[0] {
+                        shape.rect[2] = (shape.rect[2] - (area[0] - shape.rect[0])).max(0.0);
+                        shape.rect[0] = area[0];
+                    }
+                }
+                Primitive::Text(text) => {
+                    let mut clip = text.clip.unwrap_or(text.rect);
+                    let x2 = (clip[0] + clip[2]).min(right);
+                    clip[0] = clip[0].max(area[0]);
+                    clip[2] = (x2 - clip[0]).max(0.0);
+                    text.clip = Some(clip);
+                }
+            }
+        }
+    }
+
+    /// Move and scale the commands from `start` on: a scale about `origin` and then a shift of
+    /// `dy` points down. This is the entry motion of a toast or a dialog (translate and scale on
+    /// the spring); only rects, radii, shadows and strokes change, never the type size, so no
+    /// glyph is rasterised at a new size while it plays.
+    pub(crate) fn transform_from(&mut self, start: usize, origin: [f32; 2], dy: f32, scale: f32) {
+        let place = |p: [f32; 2]| {
+            [
+                origin[0] + (p[0] - origin[0]) * scale,
+                origin[1] + (p[1] - origin[1]) * scale + dy,
+            ]
+        };
+        let rect = |r: UiRect| {
+            let [x, y] = place([r[0], r[1]]);
+            [x, y, r[2] * scale, r[3] * scale]
+        };
+        for command in self.commands.iter_mut().skip(start) {
+            match &mut command.primitive {
+                Primitive::Shape(shape) => {
+                    shape.rect = rect(shape.rect);
+                    shape.radii.iter_mut().for_each(|r| *r *= scale);
+                    for shadow in &mut shape.shadows {
+                        shadow.offset = [shadow.offset[0] * scale, shadow.offset[1] * scale];
+                        shadow.blur *= scale;
+                        shadow.spread *= scale;
+                    }
+                    if let Some(segment) = &mut shape.segment {
+                        segment.a = place(segment.a);
+                        segment.b = place(segment.b);
+                        segment.width *= scale;
+                    }
+                    if let Some(width) = &mut shape.border_width {
+                        *width *= scale;
+                    }
+                }
+                Primitive::Text(text) => {
+                    text.rect = rect(text.rect);
+                    text.clip = text.clip.map(rect);
+                }
+            }
+        }
+    }
+
+    /// Move every command from `start` on by `dx` points to the right.
+    pub(crate) fn transform_from_x(&mut self, start: usize, dx: f32) {
+        self.shift_range(start, usize::MAX, dx);
+    }
+
+    /// [`UiScene::transform_from_x`] for the commands `start..end` only.
+    pub(crate) fn shift_range(&mut self, start: usize, end: usize, dx: f32) {
+        let take = end.saturating_sub(start);
+        for command in self.commands.iter_mut().skip(start).take(take) {
+            match &mut command.primitive {
+                Primitive::Shape(shape) => {
+                    shape.rect[0] += dx;
+                    if let Some(segment) = &mut shape.segment {
+                        segment.a[0] += dx;
+                        segment.b[0] += dx;
+                    }
+                }
+                Primitive::Text(text) => {
+                    text.rect[0] += dx;
+                    if let Some(clip) = &mut text.clip {
+                        clip[0] += dx;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Replace the rect of every selection lens with what `f` returns for its kind and rect.
+    /// Only the rect changes, so the lens keeps its place in the draw order.
+    pub(crate) fn map_lenses(&mut self, mut f: impl FnMut(LensKind, UiRect) -> UiRect) {
+        for command in &mut self.commands {
+            if let Primitive::Shape(shape) = &mut command.primitive
+                && shape.lens != LensKind::None
+            {
+                shape.rect = f(shape.lens, shape.rect);
+            }
+        }
+    }
+
+    /// Where the popover layer's surface scales from while it opens or closes: its top-left
+    /// corner (a popover, `popin`), its bottom-left (one that hangs up from its control), or its
+    /// centre (a dialog or the palette, `drop`). The union of its shapes, ignoring any that cover most of `viewport` (a scrim).
+    pub(crate) fn popover_origin(&self, viewport: [f32; 2], anchor: Anchor) -> Option<[f32; 2]> {
+        let mut origin: Option<[f32; 2]> = None;
+        let mut far: Option<[f32; 2]> = None;
+        for command in &self.commands {
+            let Primitive::Shape(shape) = &command.primitive else {
+                continue;
+            };
+            if command.layer != UiLayer::Popover
+                || shape.rect[2] > viewport[0] * 0.9
+                || shape.rect[3] > viewport[1] * 0.9
+            {
+                continue;
+            }
+            let [x, y] = [shape.rect[0], shape.rect[1]];
+            origin = Some(origin.map_or([x, y], |o| [o[0].min(x), o[1].min(y)]));
+            let [x2, y2] = [x + shape.rect[2], y + shape.rect[3]];
+            far = Some(far.map_or([x2, y2], |o| [o[0].max(x2), o[1].max(y2)]));
+        }
+        match (origin, far, anchor) {
+            (Some(o), Some(f), Anchor::Center) => Some([(o[0] + f[0]) * 0.5, (o[1] + f[1]) * 0.5]),
+            (Some(o), Some(f), Anchor::BottomLeft) => Some([o[0], f[1]]),
+            _ => origin,
+        }
+    }
+
     pub(crate) fn shape(&mut self, shape: UiShape) {
         self.push(Primitive::Shape(shape));
     }
 
     pub(crate) fn text(&mut self, text: UiText) {
         self.push(Primitive::Text(text));
+    }
+
+    /// An empty text field's content: the caret at the start of `text.rect` (when `text.caret`)
+    /// and `hint` after it in `hint_color`, so the hint never reads as typed text. The hint is
+    /// drawn without a caret; every other property comes from `text`.
+    pub(crate) fn caret_and_hint(&mut self, text: UiText, hint: &str, hint_color: UiColor) {
+        let shift = CARET_ADVANCE.min(text.rect[2]);
+        if text.caret {
+            self.text(UiText {
+                text: String::new(),
+                ..text.clone()
+            });
+        }
+        self.text(UiText {
+            rect: [
+                text.rect[0] + shift,
+                text.rect[1],
+                text.rect[2] - shift,
+                text.rect[3],
+            ],
+            text: hint.to_owned(),
+            color: hint_color,
+            caret: false,
+            caret_index: None,
+            ..text
+        });
     }
 
     pub(crate) fn set_layer(&mut self, layer: UiLayer) {
@@ -156,24 +475,42 @@ impl UiScene {
     }
 }
 
-pub(super) fn system_ui_family(db: &fontdb::Database) -> Option<String> {
-    [
-        ".AppleSystemUIFont",
-        "SF Pro Text",
-        "Helvetica Neue",
-        "Segoe UI",
-        "Inter",
-        db.family_name(&fontdb::Family::SansSerif),
-        "DejaVu Sans",
-        "Liberation Sans",
-    ]
-    .into_iter()
-    .find_map(|name| {
+/// The default interface face candidates, first installed wins: the platform UI faces, then
+/// common sans-serif faces. The setting `ui.font` puts the user's own list before these.
+const DEFAULT_UI_FAMILIES: &[&str] = &[
+    ".AppleSystemUIFont",
+    "SF Pro Text",
+    // The system's variable face; drawn at the optical size of each text (`ui_optical`).
+    "System Font",
+    "Helvetica Neue",
+    "Segoe UI",
+    "Inter",
+];
+
+/// The first installed family of `wanted` (a comma-separated list; `system` or empty means the
+/// platform default list), then of the defaults, then the platform sans-serif.
+pub(super) fn ui_family(db: &fontdb::Database, wanted: &str) -> Option<String> {
+    let installed = |name: &str| {
         db.faces()
             .flat_map(|face| &face.families)
             .find(|(family, _)| family.eq_ignore_ascii_case(name))
             .map(|(family, _)| family.clone())
-    })
+    };
+    wanted
+        .split(',')
+        .map(|name| name.trim().trim_matches('"'))
+        .filter(|name| !name.is_empty() && !name.eq_ignore_ascii_case("system"))
+        .chain(DEFAULT_UI_FAMILIES.iter().copied())
+        .chain([
+            db.family_name(&fontdb::Family::SansSerif),
+            "DejaVu Sans",
+            "Liberation Sans",
+        ])
+        .find_map(installed)
+}
+
+pub(super) fn system_ui_family(db: &fontdb::Database) -> Option<String> {
+    ui_family(db, "system")
 }
 
 #[repr(C)]
@@ -184,10 +521,13 @@ struct Instance {
     border: [f32; 4],
     radii_or_uv: [f32; 4],
     pane_transform: [f32; 4],
-    // Border thickness, shadow sigma, popover travel (physical pixels).
-    style: [f32; 3],
+    // Gradient bottom colour (equal to `fill` when flat) and the inner top highlight.
+    fill_end: [f32; 4],
+    highlight: [f32; 4],
+    // Border thickness, shadow sigma, popover travel, highlight width (physical pixels).
+    style: [f32; 4],
     // 0: rounded rect, 1: coverage glyph, 2: color glyph, 3: solid caret, 4: rounded rect with a
-    // sweeping light, 5: rounded rect with a pulsing alpha.
+    // sweeping light, 5: rounded rect with a pulsing alpha, 6: drop shadow.
     kind: u32,
     layer: u32,
 }
@@ -195,23 +535,98 @@ struct Instance {
 impl Instance {
     fn shape(shape: &UiShape, rect: UiRect, scale: f32) -> Self {
         let radius_limit = rect[2].min(rect[3]) * 0.5;
+        let fill = linear_color(shape.fill);
         Self {
             rect,
-            fill: linear_color(shape.fill),
+            fill,
             border: linear_color(shape.border),
             radii_or_uv: shape.radii.map(|r| (r * scale).max(0.0).min(radius_limit)),
+            fill_end: shape.fill_end.map_or(fill, linear_color),
+            highlight: linear_color(shape.highlight),
             style: [
                 shape.border_width.unwrap_or(1.0) * scale,
                 (shape.shadow * scale).max(0.0),
                 0.0,
+                scale,
             ],
             kind: match shape.motion {
+                _ if shape.radial.is_some() => 7,
+                _ if shape.segment.is_some() => 8,
                 Motion::None => 0,
                 Motion::Sweep => 4,
                 Motion::Pulse => 5,
             },
             ..Self::zeroed()
         }
+        .with_radial(shape.radial, scale)
+        .with_segment(shape.segment, scale)
+    }
+
+    /// A stroke's end points ride in the corner radii, relative to the rectangle's centre, and
+    /// its width in the first style value (all physical pixels).
+    fn with_segment(mut self, segment: Option<Segment>, scale: f32) -> Self {
+        if let Some(segment) = segment {
+            let cx = self.rect[0] + self.rect[2] * 0.5;
+            let cy = self.rect[1] + self.rect[3] * 0.5;
+            self.radii_or_uv = [
+                segment.a[0] * scale - cx,
+                segment.a[1] * scale - cy,
+                segment.b[0] * scale - cx,
+                segment.b[1] * scale - cy,
+            ];
+            self.style = [segment.width * scale, 0.0, 0.0, scale];
+        }
+        self
+    }
+
+    /// A sphere's gradient stops ride in the fill, gradient end, highlight and border colours,
+    /// and its centre offset in the first two style values.
+    fn with_radial(mut self, radial: Option<Radial>, scale: f32) -> Self {
+        if let Some(radial) = radial {
+            let [a, b, c, d] = radial.stops.map(linear_color);
+            self.fill = a;
+            self.fill_end = b;
+            self.highlight = c;
+            self.border = d;
+            self.style = [radial.center[0], radial.center[1], 0.0, scale];
+        }
+        self
+    }
+
+    /// The drop shadow of a shape whose physical rect is `rect`, or `None` when it draws nothing.
+    fn drop_shadow(shadow: &UiShadow, shape: &UiShape, rect: UiRect, scale: f32) -> Option<Self> {
+        let finite = [
+            shadow.blur,
+            shadow.spread,
+            shadow.offset[0],
+            shadow.offset[1],
+        ]
+        .iter()
+        .all(|v| v.is_finite());
+        if shadow.color[3] == 0 || !finite {
+            return None;
+        }
+        let spread = shadow.spread * scale;
+        let grown = [
+            rect[0] + shadow.offset[0] * scale - spread,
+            rect[1] + shadow.offset[1] * scale - spread,
+            rect[2] + 2.0 * spread,
+            rect[3] + 2.0 * spread,
+        ];
+        if !valid_rect(grown) {
+            return None;
+        }
+        let limit = grown[2].min(grown[3]) * 0.5;
+        Some(Self {
+            rect: grown,
+            fill: linear_color(shadow.color),
+            radii_or_uv: shape
+                .radii
+                .map(|r| (r * scale + spread).max(0.0).min(limit)),
+            style: [0.0, (shadow.blur * scale).max(0.0), 0.0, 0.0],
+            kind: 6,
+            ..Self::zeroed()
+        })
     }
 
     fn glyph(rect: UiRect, glyph: AtlasGlyph, clip: UiRect, color: [f32; 4]) -> Option<Self> {
@@ -232,6 +647,14 @@ impl Instance {
             ..Self::zeroed()
         })
     }
+}
+
+/// `rect` with every edge rounded to a whole pixel and at least one pixel across.
+fn snap_to_pixels([x, y, w, h]: UiRect) -> UiRect {
+    let (x0, y0) = (x.round(), y.round());
+    let x1 = (x + w).round().max(x0 + 1.0);
+    let y1 = (y + h).round().max(y0 + 1.0);
+    [x0, y0, x1 - x0, y1 - y0]
 }
 
 fn intersect(a: UiRect, b: UiRect) -> Option<UiRect> {
@@ -289,8 +712,17 @@ impl SceneBuffer {
             let first = instances.len();
             match &command.primitive {
                 Primitive::Shape(shape) => {
-                    let rect = shape.rect.map(|v| v * scale);
+                    let mut rect = shape.rect.map(|v| v * scale);
+                    if shape.snap {
+                        rect = snap_to_pixels(rect);
+                    }
                     if valid_rect(rect) {
+                        instances.extend(
+                            shape
+                                .shadows
+                                .iter()
+                                .filter_map(|s| Instance::drop_shadow(s, shape, rect, scale)),
+                        );
                         instances.push(Instance::shape(shape, rect, scale));
                     }
                 }
@@ -335,6 +767,16 @@ impl SceneBuffer {
     }
 }
 
+fn ui_weight(text: &UiText) -> Weight {
+    if text.weight {
+        Weight::SEMIBOLD
+    } else if text.medium {
+        Weight::MEDIUM
+    } else {
+        Weight::NORMAL
+    }
+}
+
 fn valid_rect(rect: UiRect) -> bool {
     rect.iter().all(|v| v.is_finite()) && rect[2] > 0.0 && rect[3] > 0.0
 }
@@ -356,6 +798,9 @@ struct Raster<'a> {
     fonts: &'a mut cosmic_text::FontSystem,
     swash: &'a mut cosmic_text::SwashCache,
     family: Option<&'a str>,
+    /// The terminal font for `UiText::mono` (None: the generic monospace face).
+    mono_family: Option<&'a str>,
+    optical: &'a mut OpticalSizes,
     shapes: &'a mut ShapeCache,
     retry_atlas: bool,
     reported_error: bool,
@@ -402,14 +847,21 @@ impl Raster<'_> {
                 .map_or(text.text.len(), |(index, _)| index);
             &text.text[..end]
         };
+        // A variable face is drawn at the optical size of this text (its logical point size).
+        let (optical_family, optical_size) = if self.family.is_some() && !text.mono {
+            self.optical.resolve(self.fonts, text.size)
+        } else {
+            (None, 0)
+        };
         let attrs = Attrs::new()
-            .family(self.family.map_or(Family::SansSerif, Family::Name))
+            .family(match (&optical_family, self.family) {
+                _ if text.mono => self.mono_family.map_or(Family::Monospace, Family::Name),
+                (Some(name), _) => Family::Name(name),
+                (None, Some(name)) => Family::Name(name),
+                (None, None) => Family::SansSerif,
+            })
             .cache_key_flags(cosmic_text::CacheKeyFlags::DISABLE_HINTING)
-            .weight(if text.weight {
-                Weight::SEMIBOLD
-            } else {
-                Weight::NORMAL
-            });
+            .weight(ui_weight(text));
         let caret_text = text.caret_index.is_some();
         // A caret position counts bytes of the text as given; removed characters shift it.
         let caret_at = text.caret_index.map(|at| {
@@ -424,8 +876,11 @@ impl Raster<'_> {
             text: line.to_owned(),
             size_bits: size.to_bits(),
             width_bits: width.to_bits(),
-            semibold: text.weight,
+            weight: ui_weight(text).0,
+            optical_size,
+            mono: text.mono,
             ellipsize_middle: text.ellipsize_middle,
+            ellipsize_start: text.ellipsize_start,
         };
         // Shaping depends only on the key (the face is fixed per renderer), so a rebuild with
         // unchanged text reuses it. Caret text changes on every keystroke and long lines are
@@ -555,8 +1010,12 @@ struct ShapeKey {
     text: String,
     size_bits: u32,
     width_bits: u32,
-    semibold: bool,
+    weight: u16,
+    /// The optical size of a variable face (0: none), which scale and point size both feed.
+    optical_size: u32,
+    mono: bool,
     ellipsize_middle: bool,
+    ellipsize_start: bool,
 }
 
 struct ShapedText {
@@ -601,6 +1060,8 @@ fn shape_line(
         let limit = EllipsizeHeightLimit::Lines(1);
         buffer.set_ellipsize(if key.ellipsize_middle {
             Ellipsize::Middle(limit)
+        } else if key.ellipsize_start {
+            Ellipsize::Start(limit)
         } else {
             Ellipsize::End(limit)
         });
@@ -628,6 +1089,9 @@ fn char_at_byte(line: &str, start: usize) -> char {
 pub(super) struct UiRenderer {
     pipeline: wgpu::RenderPipeline,
     family: Option<String>,
+    /// The terminal font, for `UiText::mono`.
+    mono_family: Option<String>,
+    optical: OpticalSizes,
     shapes: ShapeCache,
     underlay: SceneBuffer,
     foreground: SceneBuffer,
@@ -642,11 +1106,14 @@ impl UiRenderer {
     ) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("pixel UI shader"),
-            source: wgpu::ShaderSource::Wgsl(SHADER.into()),
+            source: wgpu::ShaderSource::Wgsl(
+                format!("{}{SHADER}", super::shader::TEXT_COVERAGE_WGSL).into(),
+            ),
         });
         let attributes = wgpu::vertex_attr_array![
             0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4,
-            4 => Float32x4, 5 => Float32x3, 6 => Uint32, 7 => Uint32
+            4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x4, 8 => Uint32,
+            9 => Uint32
         ];
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("instanced pixel UI"),
@@ -679,7 +1146,9 @@ impl UiRenderer {
         });
         Self {
             pipeline,
+            optical: OpticalSizes::new(family.as_deref().unwrap_or_default()),
             family,
+            mono_family: None,
             shapes: ShapeCache::default(),
             underlay: SceneBuffer::default(),
             foreground: SceneBuffer::default(),
@@ -688,6 +1157,31 @@ impl UiRenderer {
 
     pub(super) fn set_underlay(&mut self, scene: &UiScene, scale: f32) {
         self.underlay.set(scene, scale);
+    }
+
+    pub(super) fn family_name(&self) -> Option<&str> {
+        self.family.as_deref()
+    }
+
+    /// Draws with `family` from now on; text already shaped is shaped again.
+    pub(super) fn set_family(&mut self, family: Option<String>) {
+        if self.family != family {
+            self.optical = OpticalSizes::new(family.as_deref().unwrap_or_default());
+            self.family = family;
+            self.shapes = ShapeCache::default();
+            self.underlay.generation = None;
+            self.foreground.generation = None;
+        }
+    }
+
+    /// Draws `UiText::mono` text with `family` from now on (None: the generic monospace face).
+    pub(super) fn set_mono_family(&mut self, family: Option<String>) {
+        if self.mono_family != family {
+            self.mono_family = family;
+            self.shapes = ShapeCache::default();
+            self.underlay.generation = None;
+            self.foreground.generation = None;
+        }
     }
 
     /// The UI face being drawn with (None: the system sans-serif alias).
@@ -720,6 +1214,8 @@ impl UiRenderer {
             fonts,
             swash,
             family: self.family.as_deref(),
+            mono_family: self.mono_family.as_deref(),
+            optical: &mut self.optical,
             shapes: &mut self.shapes,
             retry_atlas,
             reported_error: false,
@@ -742,116 +1238,24 @@ impl UiRenderer {
     }
 }
 
-const SHADER: &str = r#"
-struct View { size: vec4<f32>, timeline: vec4<f32> };
-@group(0) @binding(0) var<uniform> view: View;
-@group(1) @binding(0) var coverage_atlas: texture_2d<f32>;
-@group(1) @binding(1) var color_atlas: texture_2d<f32>;
-@group(1) @binding(2) var atlas_sampler: sampler;
+const SHADER: &str = include_str!("ui_gpu.wgsl");
 
-struct In {
-    @location(0) rect: vec4<f32>,
-    @location(1) fill: vec4<f32>,
-    @location(2) border: vec4<f32>,
-    @location(3) radii_or_uv: vec4<f32>,
-    @location(4) pane_transform: vec4<f32>,
-    @location(5) style: vec3<f32>,
-    @location(6) kind: u32,
-    @location(7) layer: u32,
-};
-
-struct Out {
-    @builtin(position) position: vec4<f32>,
-    @location(0) local: vec2<f32>,
-    @location(1) @interpolate(flat) half_size: vec2<f32>,
-    @location(2) @interpolate(flat) fill: vec4<f32>,
-    @location(3) @interpolate(flat) border: vec4<f32>,
-    @location(4) @interpolate(flat) radii: vec4<f32>,
-    @location(5) @interpolate(flat) style: vec2<f32>,
-    @location(6) @interpolate(flat) kind: u32,
-    @location(7) @interpolate(flat) opacity: f32,
-    @location(8) @interpolate(flat) clock: f32,
-};
-
-@vertex fn vs_main(i: In, @builtin(vertex_index) index: u32) -> Out {
-    let quad = array<vec2<f32>, 6>(
-        vec2<f32>(0, 0), vec2<f32>(1, 0), vec2<f32>(1, 1),
-        vec2<f32>(0, 0), vec2<f32>(1, 1), vec2<f32>(0, 1)
-    );
-    let half_size = i.rect.zw * 0.5;
-    let rounded = i.kind == 0u || i.kind >= 4u;
-    let pad = select(0.0, max(1.0, 3.0 * i.style.y), rounded);
-    let local = (quad[index] * 2.0 - 1.0) * (half_size + pad);
-    let transform = mix(i.pane_transform, vec4<f32>(0, 0, 1, 1), view.timeline.x);
-    var pixel = (i.rect.xy + half_size + local) * transform.zw + transform.xy;
-    let overlay_opacity = select(1.0 - view.timeline.y, view.timeline.y, view.timeline.z > 0.5);
-    if i.layer == 2u {
-        pixel.y -= i.style.z * (1.0 - overlay_opacity);
-    }
-    var o: Out;
-    o.position = vec4<f32>(pixel / view.size.xy * vec2<f32>(2, -2) + vec2<f32>(-1, 1), 0, 1);
-    o.local = select(mix(i.radii_or_uv.xy, i.radii_or_uv.zw, quad[index]), local, rounded);
-    o.half_size = half_size;
-    o.fill = i.fill;
-    o.border = i.border;
-    o.radii = i.radii_or_uv;
-    o.style = i.style.xy;
-    o.kind = i.kind;
-    o.clock = view.timeline.w;
-    o.opacity = select(1.0, overlay_opacity, i.layer != 0u);
-    return o;
+/// The family name `Raster::text` shapes `family` with at `point_size`: its copy at that optical
+/// size when it is a variable face.
+fn drawn_family(
+    fonts: &mut cosmic_text::FontSystem,
+    optical: &mut OpticalSizes,
+    family: Option<&str>,
+    point_size: f32,
+) -> Option<String> {
+    let family = family?;
+    Some(
+        optical
+            .resolve(fonts, point_size)
+            .0
+            .map_or_else(|| family.to_owned(), |name| name.to_string()),
+    )
 }
-
-fn rounded_distance(p: vec2<f32>, half_size: vec2<f32>, radii: vec4<f32>) -> f32 {
-    let left = select(radii.x, radii.w, p.y > 0.0);
-    let right = select(radii.y, radii.z, p.y > 0.0);
-    let radius = select(left, right, p.x > 0.0);
-    let q = abs(p) - half_size + vec2<f32>(radius);
-    return length(max(q, vec2<f32>(0))) + min(max(q.x, q.y), 0.0) - radius;
-}
-
-@fragment fn fs_main(i: Out) -> @location(0) vec4<f32> {
-    let pixel_step = fwidth(i.local);
-    if i.kind == 0u || i.kind >= 4u {
-        var motion = 1.0;
-        if i.kind == 4u {
-            let x = i.local.x / (i.half_size.x * 2.0) + 0.5;
-            let d = abs(x - fract(i.clock * 0.5));
-            let wrapped = min(d, 1.0 - d);
-            motion = 0.35 + 0.65 * exp(-wrapped * wrapped * 60.0);
-        } else if i.kind == 5u {
-            motion = 0.55 + 0.45 * (0.5 + 0.5 * sin(i.clock * 5.0265));
-        }
-        let d = rounded_distance(i.local, i.half_size, i.radii);
-        let fringe = max(0.001, max(pixel_step.x, pixel_step.y));
-        let coverage = clamp(0.5 - d / fringe, 0.0, 1.0);
-        let border_weight = coverage - clamp(0.5 - (d + i.style.x) / fringe, 0.0, 1.0);
-        let border_alpha = i.border.a * border_weight;
-        let fill_alpha = i.fill.a * (coverage - border_alpha);
-        var shadow_alpha = 0.0;
-        if i.style.y > 0.0 && d > 0.0 {
-            let distance = d / i.style.y;
-            shadow_alpha = 0.32 * smoothstep(0.0, fringe, d)
-                * exp(-0.5 * distance * distance) * (1.0 - smoothstep(2.5, 3.0, distance));
-        }
-        return vec4<f32>(
-            i.fill.rgb * fill_alpha + i.border.rgb * border_alpha,
-            fill_alpha + border_alpha + shadow_alpha * (1.0 - fill_alpha - border_alpha)
-        ) * i.opacity * motion;
-    }
-    if i.kind == 2u {
-        let c = textureSampleLevel(color_atlas, atlas_sampler, i.local, 0.0);
-        let rgb = select(pow((c.rgb + vec3<f32>(0.055)) / 1.055, vec3<f32>(2.4)), c.rgb / 12.92, c.rgb <= vec3<f32>(0.04045));
-        let alpha = c.a * i.fill.a * i.opacity;
-        return vec4<f32>(rgb * alpha, alpha);
-    }
-    var alpha = i.fill.a * i.opacity;
-    if i.kind == 1u {
-        alpha *= textureSampleLevel(coverage_atlas, atlas_sampler, i.local, 0.0).r;
-    }
-    return vec4<f32>(i.fill.rgb * alpha, alpha);
-}
-"#;
 
 /// The widest printable ASCII glyph of `family`, in em, as `draw_text` would shape it: at the
 /// detail size (normal) and the title size (semibold). The approval layout reserves this much
@@ -861,11 +1265,13 @@ pub(super) fn widest_ascii_em(
     family: Option<&str>,
 ) -> (f32, char, f32, bool) {
     let mut widest: (f32, char, f32, bool) = (0.0, ' ', 0.0, false);
+    let mut optical = OpticalSizes::new(family.unwrap_or_default());
     for (size, semibold) in [(13.0_f32, false), (15.0, true)] {
+        let drawn = drawn_family(fonts, &mut optical, family, size);
         for c in ' '..='~' {
             let attrs = Attrs::new()
-                // The family exactly as `Raster::text` draws it, alias included.
-                .family(family.map_or(Family::SansSerif, Family::Name))
+                // The family exactly as `Raster::text` draws it, alias and optical size included.
+                .family(drawn.as_deref().map_or(Family::SansSerif, Family::Name))
                 .cache_key_flags(cosmic_text::CacheKeyFlags::DISABLE_HINTING)
                 .weight(if semibold {
                     Weight::SEMIBOLD
@@ -901,13 +1307,25 @@ pub(super) fn ascii_em_table(
     fonts: &mut cosmic_text::FontSystem,
     family: Option<&str>,
 ) -> Vec<f32> {
+    let mut optical = OpticalSizes::new(family.unwrap_or_default());
+    let drawn: Vec<(f32, bool, Option<String>)> = [(13.0_f32, false), (15.0, true)]
+        .into_iter()
+        .map(|(size, semibold)| {
+            (
+                size,
+                semibold,
+                drawn_family(fonts, &mut optical, family, size),
+            )
+        })
+        .collect();
     (' '..='~')
         .map(|c| {
-            [(13.0_f32, false), (15.0, true)]
-                .into_iter()
-                .map(|(size, semibold)| {
+            drawn
+                .iter()
+                .map(|(size, semibold, drawn)| (*size, *semibold, drawn))
+                .map(|(size, semibold, drawn)| {
                     let attrs = Attrs::new()
-                        .family(family.map_or(Family::SansSerif, Family::Name))
+                        .family(drawn.as_deref().map_or(Family::SansSerif, Family::Name))
                         .cache_key_flags(cosmic_text::CacheKeyFlags::DISABLE_HINTING)
                         .weight(if semibold {
                             Weight::SEMIBOLD
@@ -936,153 +1354,5 @@ pub(super) fn ascii_em_table(
 }
 
 #[cfg(test)]
-mod advance_bound {
-    use super::*;
-    use crate::app::approval::ADVANCE_EM;
-    use cosmic_text::FontSystem;
-
-    /// The constant bound the approval layout starts from holds for the face the UI really uses
-    /// (resolved as `system_ui_family` does). If a machine has a wider face the app measures it
-    /// at start-up and widens the advance, so this is the check on the margin of the constant,
-    /// not the only guard.
-    #[test]
-    fn no_printable_ascii_glyph_is_wider_than_the_layout_bound() {
-        let mut db = fontdb::Database::new();
-        db.load_system_fonts();
-        let Some(family) = system_ui_family(&db) else {
-            crate::test_support::skipped("no UI font face found on this machine");
-            return;
-        };
-        let mut fonts = FontSystem::new_with_locale_and_db("en-US".to_owned(), db);
-        let (em, c, size, semibold) = widest_ascii_em(&mut fonts, Some(&family));
-        eprintln!("{family}: widest printable ASCII glyph {c:?} = {em:.3} em at {size} px");
-        assert!(
-            em <= ADVANCE_EM,
-            "{family}: {c:?} is {em:.3} em (size {size}, semibold {semibold}), over the {ADVANCE_EM} em the approval layout assumes"
-        );
-    }
-}
-
-#[cfg(test)]
-mod shape_cache {
-    use super::*;
-    use cosmic_text::FontSystem;
-
-    fn fonts() -> Option<FontSystem> {
-        let mut db = fontdb::Database::new();
-        db.load_system_fonts();
-        if system_ui_family(&db).is_none() {
-            crate::test_support::skipped("no UI font face found on this machine");
-            return None;
-        }
-        Some(FontSystem::new_with_locale_and_db("en-US".to_owned(), db))
-    }
-
-    fn key(text: &str, size: f32, width: f32, semibold: bool, middle: bool) -> ShapeKey {
-        ShapeKey {
-            text: text.to_owned(),
-            size_bits: size.to_bits(),
-            width_bits: width.to_bits(),
-            semibold,
-            ellipsize_middle: middle,
-        }
-    }
-
-    fn shape(fonts: &mut FontSystem, k: &ShapeKey) -> ShapedText {
-        let attrs = Attrs::new()
-            .family(Family::SansSerif)
-            .weight(if k.semibold {
-                Weight::SEMIBOLD
-            } else {
-                Weight::NORMAL
-            });
-        let size = f32::from_bits(k.size_bits);
-        let width = f32::from_bits(k.width_bits);
-        ShapedText {
-            buffer: shape_line(fonts, &attrs, size, width, k, false),
-            natural: None,
-        }
-    }
-
-    fn glyphs(shaped: &ShapedText) -> Vec<(usize, u32, u32)> {
-        shaped
-            .buffer
-            .layout_runs()
-            .flat_map(|run| run.glyphs.iter())
-            .map(|g| (g.start, g.x.to_bits(), g.w.to_bits()))
-            .collect()
-    }
-
-    #[test]
-    fn glyph_start_is_a_byte_offset() {
-        let line = "aé漢b";
-        assert_eq!(char_at_byte(line, 0), 'a');
-        assert_eq!(char_at_byte(line, 1), 'é');
-        assert_eq!(char_at_byte(line, 3), '漢');
-        assert_eq!(char_at_byte(line, 6), 'b');
-        // Inside a char, past the end, or empty: no char.
-        assert_eq!(char_at_byte(line, 2), '\0');
-        assert_eq!(char_at_byte(line, 7), '\0');
-        assert_eq!(char_at_byte("", 0), '\0');
-    }
-
-    #[test]
-    fn glyph_chars_match_their_cluster_for_non_ascii_text() {
-        let Some(mut fonts) = fonts() else { return };
-        let k = key("héllo wörld ✓", 14.0, 1000.0, false, false);
-        let shaped = shape(&mut fonts, &k);
-        for run in shaped.buffer.layout_runs() {
-            for glyph in run.glyphs {
-                let ch = char_at_byte(&k.text, glyph.start);
-                assert_ne!(ch, '\0', "glyph at byte {}", glyph.start);
-                assert_eq!(Some(ch), k.text[glyph.start..glyph.end].chars().next());
-            }
-        }
-    }
-
-    #[test]
-    fn a_hit_returns_the_same_shaping_as_a_miss() {
-        let Some(mut fonts) = fonts() else { return };
-        let mut cache = ShapeCache::default();
-        let k = key("Workspace · naïve", 13.0, 90.0, true, false);
-        let miss = glyphs(cache.entry(k.clone(), || shape(&mut fonts, &k)));
-        let hit = glyphs(cache.entry(k.clone(), || panic!("must not reshape on a hit")));
-        assert_eq!(miss, hit);
-        assert_eq!(miss, glyphs(&shape(&mut fonts, &k)));
-        assert_eq!(cache.entries.len(), 1);
-    }
-
-    #[test]
-    fn keys_do_not_collide() {
-        let Some(mut fonts) = fonts() else { return };
-        let text = "a fairly long workspace title that needs eliding";
-        let base = key(text, 13.0, 80.0, false, false);
-        let variants = [
-            key(text, 13.0, 120.0, false, false),
-            key(text, 13.0, 80.0, false, true),
-            key(text, 14.0, 80.0, false, false),
-            key(text, 13.0, 80.0, true, false),
-            key("another title", 13.0, 80.0, false, false),
-        ];
-        let mut cache = ShapeCache::default();
-        let base_glyphs = glyphs(cache.entry(base.clone(), || shape(&mut fonts, &base)));
-        for variant in &variants {
-            let fresh = glyphs(&shape(&mut fonts, variant));
-            let cached = glyphs(cache.entry(variant.clone(), || shape(&mut fonts, variant)));
-            assert_eq!(cached, fresh);
-            assert_ne!(cached, base_glyphs, "variant collided with the base key");
-        }
-        assert_eq!(cache.entries.len(), variants.len() + 1);
-    }
-
-    #[test]
-    fn the_cache_stays_bounded() {
-        let Some(mut fonts) = fonts() else { return };
-        let mut cache = ShapeCache::default();
-        for i in 0..(ShapeCache::CAPACITY * 2 + 3) {
-            let k = key(&format!("row {i}"), 12.0, 200.0, false, false);
-            cache.entry(k.clone(), || shape(&mut fonts, &k));
-            assert!(cache.entries.len() <= ShapeCache::CAPACITY);
-        }
-    }
-}
+#[path = "ui_gpu/tests.rs"]
+mod tests;

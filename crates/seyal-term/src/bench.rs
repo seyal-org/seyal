@@ -204,11 +204,13 @@ fn ui_overhead(
         colors,
         chrome::rgb(screen.background),
         Some(colors.workspace_color(0)),
+        tokens::Elevation::Card,
     );
     let pane = PaneView {
         pane: app.focused.clone(),
         session: String::new(),
         rect: [0.0, 0.0, 1.0, 1.0],
+        floating: false,
     };
     chrome::header(
         &mut underlay,

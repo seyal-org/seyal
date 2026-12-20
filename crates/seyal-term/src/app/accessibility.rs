@@ -1,12 +1,14 @@
 use super::request_layout::{Control, ControlKind, Target};
 use super::*;
-use crate::app::appearance::Status;
 use accesskit::Toggled;
 
 pub(super) struct AccessiblePane {
     pub(super) id: String,
     pub(super) screen: Arc<Screen>,
     pub(super) header: Rect,
+    /// Whether Pop Out is offered (more than one pane in the tab), and if so whether the pane
+    /// floats now.
+    pub(super) pop_out: Option<bool>,
     pub(super) zoomed: bool,
     /// What the pane is called to a reader (already plain text; escaped again on the way out).
     pub(super) title: String,
@@ -34,6 +36,8 @@ pub(super) const A11Y_TABS: u64 = 0x7000_C000;
 pub(super) const A11Y_CONFIRM_BODY: u64 = 0x7400_0000;
 /// The pop-up list and its rows.
 pub(super) const A11Y_POPUPS: u64 = 0x7500_0000;
+/// The inbox's rows and their buttons: four ids for each entry, the row then its buttons.
+pub(super) const A11Y_INBOX: u64 = 0x7700_0000;
 /// The parts of the request card and of the paste prompt.
 pub(super) const A11Y_CARD: u64 = 0x7600_0000;
 const MAX_TABS: usize = 0x3fff;
@@ -47,7 +51,7 @@ pub(super) const A11Y_RENAME_CANCEL: NodeId = NodeId(13);
 pub(super) const A11Y_RENAME_ACCEPT: NodeId = NodeId(14);
 /// Node ids of the Settings sheet's controls.
 pub(super) const A11Y_SETTINGS_FIRST: u64 = 0x7300_0000;
-pub(super) const A11Y_NEW_WORKSPACE: NodeId = NodeId(A11Y_NAVIGATION + 1);
+pub(super) const A11Y_NEW_TAB: NodeId = NodeId(A11Y_NAVIGATION + 1);
 const A11Y_NAVIGATION_LIMIT: u64 = 1 << 32;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -55,6 +59,12 @@ pub(super) enum NavigationTarget {
     Workspace(String),
     Tab(String),
     Pane(String),
+    /// The sidebar's own space, for its menu.
+    Sidebar,
+    /// The tray behind the title-bar tabs, for its menu.
+    TabTray,
+    /// An agent or a background process of the sidebar's pinned section.
+    Activity(String),
 }
 
 /// Text from a terminal, a program or a remote host, made safe for a screen reader: control,
@@ -151,6 +161,7 @@ pub(super) fn accessibility_tree(
         id: name,
         screen,
         header,
+        pop_out,
         zoomed,
         title,
         tab,
@@ -176,6 +187,9 @@ pub(super) fn accessibility_tree(
         if *zoomed {
             state.push("Zoomed".to_owned());
         }
+        if *pop_out == Some(true) {
+            state.push("Floating above the tiles".to_owned());
+        }
         if let Some(process) = process_description {
             state.push(safe_text(process, 160));
         }
@@ -185,10 +199,10 @@ pub(super) fn accessibility_tree(
             .collect();
         let mut pane_children = Vec::new();
         let mut controls = Vec::new();
-        for ([x, y, w, h], control) in chrome::header_buttons(*header) {
+        for ([x, y, w, h], control) in chrome::header_buttons(*header, pop_out.is_some()) {
             let id = NodeId(base + PANE_CONTROL_ID_OFFSET + control as u64);
             let mut button = Node::new(Role::Button);
-            button.set_label(control.label(*zoomed));
+            button.set_label(control.label_for(*zoomed, *pop_out == Some(true)));
             button.set_keyboard_shortcut(control.shortcut());
             button.add_action(Action::Click);
             let px = |coord: f32| f64::from(coord * scale);
@@ -265,7 +279,16 @@ pub(super) fn accessibility_tree(
                 } else {
                     title.to_owned()
                 };
-                option.set_label(safe_text(&title, 200));
+                // A jump row is a tab: say so, and name the shortcut it has in this workspace.
+                let jump = action["tab"].is_object();
+                option.set_label(safe_text(
+                    &if jump {
+                        format!("Tab {title}")
+                    } else {
+                        title.clone()
+                    },
+                    200,
+                ));
                 let available = action["available"] != false;
                 let detail = if available {
                     action["description"].as_str().unwrap_or("").to_owned()
@@ -277,13 +300,16 @@ pub(super) fn accessibility_tree(
                             .unwrap_or("not possible right now")
                     )
                 };
-                let keys: String = action["chips"]
+                let mut keys: String = action["chips"]
                     .as_array()
                     .into_iter()
                     .flatten()
                     .filter_map(|c| c.as_str())
                     .collect::<Vec<_>>()
                     .join(" ");
+                if let Some(slot) = action["tab"]["slot"].as_u64() {
+                    keys = super::kit::format_chord(&format!("cmd+{slot}"), super::kit::MAC);
+                }
                 let detail = if keys.is_empty() {
                     detail
                 } else {
@@ -538,6 +564,9 @@ pub(super) fn accessibility_tree(
                 NavigationTarget::Workspace(_) => "Workspace actions",
                 NavigationTarget::Tab(_) => "Tab actions",
                 NavigationTarget::Pane(_) => "Pane actions",
+                NavigationTarget::Sidebar => "Sidebar actions",
+                NavigationTarget::TabTray => "Tab placement",
+                NavigationTarget::Activity(_) => "Actions",
             });
             let options: Vec<_> = context
                 .actions
@@ -648,8 +677,8 @@ pub(super) fn accessibility_tree(
             for (index, hit) in controls.iter().enumerate() {
                 let id = NodeId(A11Y_SETTINGS_FIRST + index as u64);
                 let mut node = Node::new(match hit.kind {
-                    super::settings_sheet::HitKind::Button
-                    | super::settings_sheet::HitKind::Spin => Role::Button,
+                    super::settings_sheet::HitKind::Button => Role::Button,
+                    super::settings_sheet::HitKind::Slider => Role::Slider,
                     super::settings_sheet::HitKind::Switch => Role::Switch,
                     super::settings_sheet::HitKind::Option => Role::ListBoxOption,
                     super::settings_sheet::HitKind::Radio => Role::RadioButton,
@@ -910,51 +939,51 @@ impl AccessibilityIds {
         appearance: Appearance,
     ) -> panels::AccessiblePanel {
         let mut previous = std::mem::take(&mut self.navigation);
-        let mut rows = vec![(A11Y_NEW_WORKSPACE.0, "New workspace".into(), false)];
+        let mut rows = vec![(A11Y_NEW_TAB.0, "New tab".into(), false)];
         for row in &state.navigator {
             let (target, text, active) = match row {
                 panels::NavigatorRow::Workspace(w) => {
-                    let overview = state.tree_depth == panels::TreeDepth::Workspaces;
-                    let mut name = format!("Workspace {}", w.name);
-                    if !overview {
-                        name.push_str(if w.expanded {
-                            ", expanded"
-                        } else {
-                            ", collapsed"
-                        });
+                    let state = if w.expanded { "expanded" } else { "collapsed" };
+                    let tabs = if w.tab_count == 1 { "tab" } else { "tabs" };
+                    let mut name = format!("Workspace {}, {state}, {} {tabs}", w.name, w.tab_count);
+                    // The pip and dot carry these by colour; say them in words too.
+                    if appearance.show_status {
+                        if w.waiting > 0 {
+                            name.push_str(&format!(", {} need you", w.waiting));
+                        } else if let Some(status) = w.status.filter(|s| s.priority() >= 2) {
+                            name.push_str(&format!(", {}", status.label()));
+                        }
                     }
-                    if appearance.show_cwd
-                        && let Some(detail) = state.workspace_detail(w)
+                    (row.target(), name, w.active)
+                }
+                panels::NavigatorRow::Tab(tab) => {
+                    let mut name = if tab.pane_count > 1 {
+                        let state = if tab.expanded {
+                            "expanded"
+                        } else {
+                            "collapsed"
+                        };
+                        format!("Tab {}, {state}, {} panes", tab.title, tab.pane_count)
+                    } else {
+                        format!("Tab {}", tab.title)
+                    };
+                    // Nested under a workspace header: name the workspace it belongs to.
+                    if state.tree_depth == panels::TreeDepth::Workspaces
+                        && let Some(workspace) = state.workspace_name(&tab.workspace)
                     {
-                        name.push_str(&format!(", {detail}"));
+                        name.push_str(&format!(", in {workspace}"));
+                    }
+                    if appearance.show_process
+                        && let Some(process) = &tab.process
+                    {
+                        name.push_str(&format!(", {process}"));
                     }
                     if appearance.show_status
-                        && let Some(status) = w.status
+                        && let Some(status) = tab.status
                     {
                         name.push_str(&format!(", {}", status.label()));
                     }
-                    // The row's dots carry these states by colour alone; say them in words too.
-                    if appearance.show_status && !overview && !w.states.is_empty() {
-                        let words = w.states.iter().map(|s| match s {
-                            Status::Failed => "failed",
-                            Status::Working => "working",
-                            _ => "needs you",
-                        });
-                        name.push_str(&format!(", {}", words.collect::<Vec<_>>().join(", ")));
-                    }
-                    (NavigationTarget::Workspace(w.id.clone()), name, w.active)
-                }
-                panels::NavigatorRow::Tab(tab) => {
-                    let state = if tab.expanded {
-                        "expanded"
-                    } else {
-                        "collapsed"
-                    };
-                    (
-                        row.target(),
-                        format!("Tab {}, {state}, {} panes", tab.title, tab.pane_count),
-                        tab.active,
-                    )
+                    (row.target(), name, tab.active)
                 }
                 panels::NavigatorRow::Pane(pane) => {
                     let title = pane.label(appearance.show_cwd);
@@ -984,6 +1013,23 @@ impl AccessibilityIds {
                 continue;
             }
             rows.push((id, text, active));
+            self.navigation.insert(target, id);
+        }
+        // The pinned section: agents, then the processes that run.
+        for (key, item) in state.activity_items() {
+            let Some(text) = state.item_description(item) else {
+                continue;
+            };
+            let target = NavigationTarget::Activity(key);
+            let id = previous.remove(&target).unwrap_or_else(|| {
+                let id = A11Y_NAVIGATION + 2 + self.next_navigation;
+                self.next_navigation += 1;
+                id
+            });
+            if id >= A11Y_NAVIGATION_LIMIT {
+                continue;
+            }
+            rows.push((id, text, false));
             self.navigation.insert(target, id);
         }
         panels::AccessiblePanel {
@@ -1038,7 +1084,10 @@ impl AccessibilityIds {
     pub(super) fn pane_control(&self, target: NodeId) -> Option<(&str, PaneControl)> {
         let base = (target.0 >> 32) << 32;
         let index = target.0.checked_sub(base + PANE_CONTROL_ID_OFFSET)?;
-        let control = *PaneControl::ALL.get(index as usize)?;
+        let control = PaneControl::ALL
+            .into_iter()
+            .chain([PaneControl::PopOut])
+            .find(|control| *control as u64 == index)?;
         self.panes
             .iter()
             .find_map(|(pane, &id)| (id == base).then_some((pane.as_str(), control)))

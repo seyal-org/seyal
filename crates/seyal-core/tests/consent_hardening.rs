@@ -946,7 +946,7 @@ fn an_upgrade_adopts_the_consent_values_stored_before_the_record_existed_and_hol
         asks[0]["title"]
             .as_str()
             .unwrap()
-            .contains("Let agents use")
+            .contains("Integrate with installed agents")
     );
     // The record is on disk straight away.
     assert!(read(&sf).contains("_consent"));
@@ -957,6 +957,41 @@ fn an_upgrade_adopts_the_consent_values_stored_before_the_record_existed_and_hol
         json!({"id": asks[0]["id"], "approve": true}),
     );
     assert_eq!(value(&r, "mcp.grant"), true);
+}
+
+#[test]
+fn an_upgrade_never_turns_the_agent_integration_on_for_a_record_that_had_it_off() {
+    let d = dir("grant-upgrade");
+    let f = d.join("config.toml");
+    let r = runtime(&d);
+    ok(
+        &r,
+        "settings.set",
+        json!({"key": "timeline.snapshots", "value": true}),
+    );
+    drop(r);
+    // As a build with the grant off by default left it: approved off, no stored value.
+    let sf = d.join("settings.json");
+    let mut env: Value = serde_json::from_str(&std::fs::read_to_string(&sf).unwrap()).unwrap();
+    let data = env["data"].as_object_mut().unwrap();
+    data.remove("mcp.grant");
+    data["_consent"]["approved"]["mcp.grant"] = json!(false);
+    std::fs::write(&sf, env.to_string()).unwrap();
+    let r = Runtime::with_state(Some(d.join("layout.json")));
+    assert_eq!(value(&r, "mcp.grant"), false, "the approved value stands");
+    // A config file that says off matches it: nothing is held, and it stays off.
+    std::fs::write(&f, "version = 1\n[mcp]\ngrant = false\n").unwrap();
+    ok(&r, "config.reload", json!({"path": f}));
+    assert_eq!(value(&r, "mcp.grant"), false);
+    assert!(pending(&r).is_empty(), "{:?}", pending(&r));
+    // A config file that says on is held for a person, and the integration stays off.
+    std::fs::write(&f, "version = 1\n[mcp]\ngrant = true\n").unwrap();
+    ok(&r, "config.reload", json!({"path": f}));
+    assert_eq!(value(&r, "mcp.grant"), false);
+    assert_eq!(pending(&r).len(), 1);
+    // A fresh install gets the default.
+    let fresh = Runtime::with_state(Some(dir("grant-fresh").join("layout.json")));
+    assert_eq!(value(&fresh, "mcp.grant"), true);
 }
 
 /// A source of connections that accepts only when the test says so, so a program can connect,

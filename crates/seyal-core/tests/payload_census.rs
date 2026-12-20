@@ -760,6 +760,8 @@ const WAIT_SITES: &[(&str, &[&str])] = &[
     // Plugin actions run an executable with a timeout: they are not registry actions, so they
     // take a control slot (docs/limits.md).
     ("session.rs", &[]),
+    // Test-only file (`#[cfg(test)]` at its declaration): waits on its own sessions' threads.
+    ("session/tests.rs", &[]),
 ];
 
 /// `text` without its `#[cfg(test)] mod ... { }` blocks (braces matched; good enough to tell

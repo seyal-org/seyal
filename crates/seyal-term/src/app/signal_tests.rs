@@ -1,15 +1,11 @@
-//! Tab stripe and pane-signal rendering checks.
+//! Title-bar tab and pane-signal rendering checks.
 
 use super::*;
 
-fn rects_of(scene: &gpu::UiScene) -> Vec<(Rect, gpu::UiColor)> {
-    scene.shapes().iter().map(|s| (s.rect, s.fill)).collect()
-}
-
 #[test]
-fn tabs_show_the_active_workspaces_tabs_with_a_two_point_workspace_stripe_each() {
+fn title_bar_tabs_are_capsules_in_a_tray_and_the_active_one_is_raised() {
     let mut app = super::ui_tests::app_with_tabs(3);
-    // A second workspace's tab never shows in the strip.
+    // A second workspace's tab never shows in the bar.
     app.last_layout["model"]["workspaces"]
         .as_array_mut()
         .expect("workspaces")
@@ -21,29 +17,32 @@ fn tabs_show_the_active_workspaces_tabs_with_a_two_point_workspace_stripe_each()
     assert!(slots.iter().all(|(_, id)| id != "x0"));
     let mut scene = gpu::UiScene::default();
     toolbar.draw(&mut scene, &app, 1200.0, colors);
-    let workspace = app.active_workspace_color(colors);
-    let stripe_of = |rect: Rect| {
-        rects_of(&scene)
-            .into_iter()
-            .find(|(r, _)| r[0] == rect[0] && r[1] == rect[1] && r[2] == rect[2] && r[3] == 2.0)
-            .expect("a 2 pt stripe along the top of the tab")
-            .1
-    };
-    let active = stripe_of(slots[0].0);
-    let inactive = stripe_of(slots[1].0);
-    assert_eq!(active, workspace, "the active tab shows the full colour");
-    assert_ne!(inactive, active, "inactive tabs are dimmed");
-    assert_eq!(stripe_of(slots[2].0), inactive);
-    // Dimmed, not another hue: it moves from the border toward the workspace colour.
-    assert_eq!(inactive, colors.workspace_border(workspace, false));
-    // The active tab is a raised fill; inactive tabs have none.
-    let fills = rects_of(&scene);
-    assert!(
-        fills
+    let shapes = scene.shapes();
+    // The active capsule is the raised shape (shadowed); the inactive ones are flat.
+    let raised = |rect: Rect| {
+        shapes
             .iter()
-            .any(|(r, c)| *r == slots[0].0 && *c == colors.surface)
+            .any(|s| s.rect == rect && s.shadows[0].color[3] > 0)
+    };
+    assert!(raised(slots[0].0));
+    assert!(!raised(slots[1].0) && !raised(slots[2].0));
+    // One tray holds every capsule, with no workspace-colour stripe on them.
+    let tray = shapes
+        .iter()
+        .find(|s| {
+            s.rect[3] < scene::TITLE_HEIGHT
+                && s.rect[1] < slots[0].0[1]
+                && s.rect[0] < slots[0].0[0]
+                && s.rect[0] + s.rect[2] > slots[2].0[0] + slots[2].0[2]
+        })
+        .expect("a tray behind the tabs");
+    assert_eq!(tray.radii[0], 15.0, "the design system's tray radius");
+    assert!(
+        !shapes
+            .iter()
+            .any(|s| s.rect[3] == 2.0 && s.rect[2] == slots[1].0[2]),
+        "the old per-tab stripe is gone"
     );
-    assert!(!fills.iter().any(|(r, _)| *r == slots[1].0));
 }
 
 #[test]
@@ -64,14 +63,15 @@ fn working_header_stays_calm(signals: appearance::PaneSignals) {
         pane: "p0".into(),
         session: "s0".into(),
         rect: [0.0, 0.0, 1.0, 1.0],
+        floating: false,
     };
     app.focused = "p0".into();
     let header = app.geometry().pane(view.rect).header;
-    let draw = |status| {
+    let draw = |app: &App, status| {
         let mut scene = gpu::UiScene::default();
         chrome::header(
             &mut scene,
-            &app,
+            app,
             &view,
             header,
             chrome::HeaderText {
@@ -84,7 +84,7 @@ fn working_header_stays_calm(signals: appearance::PaneSignals) {
         scene
     };
     let [hx, hy, hw, hh] = header;
-    let working = draw(appearance::Status::Working);
+    let working = draw(&app, appearance::Status::Working);
     for shape in working.shapes() {
         assert_eq!(shape.shadow, 0.0, "nothing glows");
         let [x, y, w, h] = shape.rect;
@@ -93,19 +93,38 @@ fn working_header_stays_calm(signals: appearance::PaneSignals) {
             "nothing is drawn outside the header, so there is no halo"
         );
     }
-    // One calm 2 pt line in the working colour, and the header fill stays neutral.
+    // The focused pane hides the working line (the focus ring marks it); an unfocused one shows
+    // one calm 1 pt line in the working colour, inside the corners.
     let blue = colors.status_color(appearance::Status::Working);
-    let lines = working
-        .shapes()
-        .into_iter()
-        .filter(|s| s.rect[3] == 2.0 && s.fill == blue && s.rect[2] > hw * 0.9)
-        .count();
-    assert_eq!(lines, 1);
+    let is_line = |s: &gpu::UiShape| s.rect[3] == 1.0 && s.fill == blue;
     assert_eq!(
-        colors.pane_header_fill(Some(appearance::Status::Working), app.appearance.signals),
-        colors.pane_header
+        working.shapes().into_iter().filter(|s| is_line(s)).count(),
+        0
     );
-    // Only needs-you and failed take the status colour on the edge and header fill.
+    app.focused = "p1".into();
+    let unfocused = draw(&app, appearance::Status::Working);
+    assert_eq!(
+        unfocused
+            .shapes()
+            .into_iter()
+            .filter(|s| is_line(s))
+            .count(),
+        1
+    );
+    // Only needs-you and failed take the status colour on the edge; no header takes a wash.
+    for status in [
+        appearance::Status::AwaitingInput,
+        appearance::Status::Approval,
+        appearance::Status::Failed,
+    ] {
+        assert!(
+            !draw(&app, status)
+                .shapes()
+                .iter()
+                .any(|s| s.rect[2] > hw * 0.9 && s.fill[3] > 0),
+            "{status:?}: the header draws no wash across itself"
+        );
+    }
     let signals = app.appearance.signals;
     for status in [
         appearance::Status::Working,
@@ -114,66 +133,23 @@ fn working_header_stays_calm(signals: appearance::PaneSignals) {
         appearance::Status::Completed,
         appearance::Status::Idle,
     ] {
-        assert_eq!(
-            colors.pane_edge(Some(status), false, signals),
-            colors.border
-        );
-        assert_eq!(
-            colors.pane_header_fill(Some(status), signals),
-            colors.pane_header
-        );
+        assert_eq!(colors.pane_edge(Some(status), signals), colors.border);
     }
     for status in [
         appearance::Status::AwaitingInput,
         appearance::Status::Approval,
         appearance::Status::Failed,
     ] {
-        assert_ne!(
-            colors.pane_edge(Some(status), false, signals),
-            colors.border
-        );
-        assert_ne!(
-            colors.pane_header_fill(Some(status), signals),
-            colors.pane_header
-        );
+        assert_ne!(colors.pane_edge(Some(status), signals), colors.border);
     }
-    // Background work does not need the person: no edge or header tint.
+    // Background work does not need the person: no edge tint.
     let background = appearance::Status::Background(Some(2));
-    assert_eq!(
-        colors.pane_edge(Some(background), false, signals),
-        colors.border
-    );
-    assert_eq!(
-        colors.pane_header_fill(Some(background), signals),
-        colors.pane_header
-    );
+    assert_eq!(colors.pane_edge(Some(background), signals), colors.border);
     assert!(appearance::Status::Approval.needs_you());
     assert!(appearance::Status::AwaitingInput.needs_you());
     assert!(!background.needs_you());
-    // Focus is a neutral outline, not a hue.
     assert_eq!(
-        colors.pane_edge(Some(appearance::Status::Working), true, signals),
-        colors.text
+        colors.pane_edge(Some(appearance::Status::Working), signals),
+        colors.border
     );
-}
-
-#[test]
-fn the_tab_stripe_follows_the_border_width_and_never_gets_thinner_than_two_points() {
-    for (border, thickness) in [(0.0, 2.0), (1.0, 2.0), (2.0, 4.0)] {
-        let mut app = super::ui_tests::app_with_tabs(2);
-        app.appearance.metrics.border = border;
-        let colors = app.appearance.colors(true, false);
-        let toolbar = Toolbar::new(&app, 1200.0);
-        let slots = toolbar.tab_slots();
-        let mut scene = gpu::UiScene::default();
-        toolbar.draw(&mut scene, &app, 1200.0, colors);
-        let rect = slots[0].0;
-        assert!(
-            rects_of(&scene).iter().any(|(r, _)| r[0] == rect[0]
-                && r[1] == rect[1]
-                && r[2] == rect[2]
-                && r[3] == thickness),
-            "border {border}: expected a {thickness} pt stripe"
-        );
-    }
 }

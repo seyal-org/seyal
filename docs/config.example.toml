@@ -35,25 +35,43 @@ version = 1
 # drop_preview_delay_ms = 150
 
 [ui]
-# The workspaces and agents sidebar: hidden, icons only, or full rows (one of hidden, collapsed, expanded)
+# The interface font: `system` (the platform interface face), or a comma-separated list of family names, the first installed one used (text)
+# font = "system"
+# The sidebar: hidden, a rail of tab tiles (`collapsed`), or full rows. Shown, it always lists agents and background processes below the tabs (one of hidden, collapsed, expanded)
 # sidebar = "expanded"
-# The panel on the right: the focused pane's changed files and diff, or its folder; auto shows it while the pane has an agent or its repository has changes (one of auto, changes, files, hidden)
-# right_panel = "auto"
-# Sidebar width in cells when expanded (whole number 12 to 80)
-# sidebar_width = 32
-# Workspace navigator depth: workspaces only, workspaces and tabs, or workspaces, tabs and panes (one of workspaces, tabs, panes)
+# File or folder names (comma-separated) that mark the root of a project: a tab nobody renamed is named after the nearest folder above its shell that holds one. Empty uses the default (text)
+# project_markers = ".git,.hg,.jj,.svn"
+# Where the active workspace's tabs are listed: in the sidebar, or as tabs in the title bar. With the tabs in the title bar the sidebar stays and shows only agents and background processes. They are in the title bar whenever the sidebar is hidden or does not fit (one of sidebar, titlebar)
+# tabs = "sidebar"
+# The panel on the right: the focused pane's changed files and diff, its folder, or the agents and background work; hidden until opened, and auto shows it while the pane has an agent or its repository has changes (one of auto, changes, files, activity, hidden)
+# right_panel = "hidden"
+# Right panel width in points; drag its left edge to change it, double-click the edge to return to this default (whole number 240 to 640)
+# right_panel_width = 310
+# Sidebar width in cells when expanded; dragging it narrower than the rail threshold switches to the rail (whole number 12 to 80)
+# sidebar_width = 41
+# What the sidebar lists: the active workspace's tabs (tabs), those tabs with the active tab's panes under them (panes), or every workspace with its tabs nested under it (workspaces) (one of tabs, panes, workspaces)
 # sidebar_mode = "panes"
-# Horizontal workspace navigator padding in logical points (whole number 0 to 24)
-# sidebar_padding = 7
-# Space between workspace navigator rows in logical points (whole number 0 to 20)
-# sidebar_spacing = 7
+# Horizontal sidebar padding in logical points (whole number 0 to 24)
+# sidebar_padding = 14
+# Space between sidebar rows in logical points (whole number 0 to 20)
+# sidebar_spacing = 2
+# Height in points of the sidebar's Agents & processes section; drag its divider to change it. The window keeps it within what fits (whole number 0 to 4000)
+# agents_height = 224
+# Fold the sidebar's Agents & processes section to its header; click the header to fold or open it (true or false)
+# agents_collapsed = false
+# Hold the command key alone to show each tab, workspace and button's shortcut as a small badge; any other key, a click or leaving the window hides them (true or false)
+# shortcut_hints = true
+# How long the command key is held alone before shortcut hints show, in milliseconds (whole number 150 to 2000)
+# shortcut_hints_delay_ms = 450
+# How long the pointer rests on a tab before a card lists its panes, in milliseconds (whole number 150 to 2000)
+# tab_hover_delay_ms = 600
 # Text size of interface text (sidebar, tabs, popovers) in points (whole number 8 to 32)
 # text_size = 12
-# Application appearance independently of the terminal palette (one of system, light, dark)
+# Application appearance: system follows the operating system, or always light or dark. Chooses which of ui.light_palette and ui.dark_palette is in force (one of system, light, dark)
 # appearance = "system"
-# Application palette in light appearance (one of light, sand)
+# The theme for light appearance: the window chrome, pane cards and the terminal colours (unless term.theme says otherwise) (one of light, sand)
 # light_palette = "light"
-# Application palette in dark appearance (one of graphite, aurora)
+# The theme for dark appearance: the window chrome, pane cards and the terminal colours (unless term.theme says otherwise) (one of graphite, aurora)
 # dark_palette = "graphite"
 # Application accent override (#RRGGBB), or empty for the palette default (an RGB hex colour or empty text)
 # accent = ""
@@ -62,14 +80,14 @@ version = 1
 # Colour for verified agent activity (an RGB hex colour or empty text)
 # status_working = "#3662e3"
 # Colour for verified input or approval requests (an RGB hex colour or empty text)
-# status_waiting = "#cc7c2e"
+# status_waiting = "#e08a1e"
 # Colour for a running command or successful completion (an RGB hex colour or empty text)
-# status_running = "#4ca154"
+# status_running = "#2fa14a"
 # Colour for a verified failure (an RGB hex colour or empty text)
-# status_failed = "#ca3a31"
+# status_failed = "#d9453b"
 # Colour for verified idle state (an RGB hex colour or empty text)
 # status_idle = "#97a2b6"
-# Pane-header density (one of minimal, compact, detailed)
+# What the one-row pane header shows after the title: minimal the folder, compact the program, detailed both (one of minimal, compact, detailed)
 # pane_header = "minimal"
 # Show the pane header and its controls (true or false)
 # show_pane_header = true
@@ -77,20 +95,24 @@ version = 1
 # show_pane_cwd = true
 # Show the active process name (true or false)
 # show_process = true
-# Show a process icon beside process metadata (true or false)
-# show_process_icon = false
+# Show a process tile (a coloured monogram of the foreground program) on sidebar rows and the rail (true or false)
+# show_process_icon = true
+# Let a shell at its prompt take its tile from the folder it is in (a Cargo.toml, package.json, .git and so on) instead of the plain shell tile; the marker files are the manifest's @marker lines (true or false)
+# process_icons_context = true
+# Extra process-tile entries, separated by semicolons: a glyph (see docs/config.md for the list), a #RRGGBB colour and the program names it stands for, for example "git #ef6a3a jj; test #2fa36b mytests". @marker FILE glyph lines choose the tile of a shell by the files in its folder, and @launcher NAME [WORD...] lines name programs that run another (sudo, uv run). They come before the shipped list; a program in no entry gets a run glyph in a hue taken from its name (text)
+# process_icons = ""
 # Show verified pane status (true or false)
 # show_pane_status = true
 # Pane state signals: classic shows only the header status, quiet also marks panes that need you or failed, full adds a ring and motion while the window is visible and focused (one of classic, quiet, full)
 # pane_signals = "quiet"
 # Show Seyal in the macOS menu bar: an icon that lists the agents and notices and reaches the window while it is in the background or minimised (true or false)
 # status_item = true
-# Pop-up notices: important shows only errors and questions that need a person, all also shows short confirmations, off shows none and keeps everything in the notification centre with a count (one of all, important, off)
+# Pop-up notices: important shows errors, agents that need you or fail, and brief feedback for what you just did; all also shows agents that finish; off shows none and keeps every item in the notification centre with a count (one of all, important, off)
 # toasts = "important"
-# Padding between pane edges and terminal text in logical points (whole number 0 to 24)
-# pane_padding = 10
-# Spacing between split panes in logical points (whole number 0 to 16)
-# pane_gap = 2
+# Padding between a pane's side edges and its terminal text in logical points; the bottom edge keeps 4 less, and under a header the text starts 4 below it (whole number 0 to 24)
+# pane_padding = 18
+# Spacing between split panes, and half of it around the pane grid, in logical points (whole number 0 to 16)
+# pane_gap = 10
 # Margin between the pane grid and the window's side edges in logical points, so rounded window corners do not clip a pane on macOS (0 turns it off; full screen has none) (whole number 0 to 16)
 # window_inset = 5
 # Pane and navigator border width in logical points (whole number 0 to 4)
@@ -98,13 +120,9 @@ version = 1
 # Selection and control corner radius in logical points (whole number 0 to 16)
 # corner_radius = 5
 # Pane corner radius in logical points (whole number 0 to 16)
-# pane_radius = 0
+# pane_radius = 14
 # Sidebar row text with {name}, {state}, {tabs}, {kind} and {host} (text)
 # sidebar_row = "{name}  {state}"
-# What a horizontal trackpad swipe does: nothing, toggle the sidebar, or switch tabs (one of off, sidebar, tabs)
-# swipe = "sidebar"
-# Pinch gestures change the font size (true or false)
-# pinch_zoom = false
 
 [palette]
 # Keep advanced commands visible in the command palette between openings (true or false)
@@ -127,16 +145,24 @@ version = 1
 # detect_interval_ms = 1000
 
 [activity]
-# Program names (comma-separated or JSON array) the sidebar's background list leaves out, e.g. helper processes an agent starts (text)
+# Program names (comma-separated or JSON array) the inbox's Working group leaves out of background work, e.g. helper processes an agent starts (text)
 # ignore = ""
 # Most agents and most background items activity.state reports (whole number 1 to 1000)
 # max_items = 100
+# Seconds a program in front of a shell runs before it is listed as running, so instant commands do not flicker (whole number 0 to 60)
+# min_age_secs = 2
 # Show a background process's full command line (credentials masked) instead of only its program name (true or false)
 # show_args = false
 
 [layout]
 # After a split, close, move or rotate, share each row and column equally; off keeps the ratios as dragged (true or false)
 # autobalance = true
+
+[workspace]
+# Adjectives (comma separated) for generated workspace names such as quiet-harbor; a workspace.create without a name picks one adjective and one noun and avoids names already in use (text)
+# name_adjectives = "quiet,brisk,amber,gentle,lucid,mellow,nimble,patient,rugged,silver,steady,sunny,swift,tidy,velvet,wild,woolly,bright,calm,clever,cosy,crisp,dapper,eager,fresh,golden,hardy,hazy,humble,jolly,keen,lively,mossy,narrow,open,plucky,proud,rosy,sandy,serene"
+# Nouns (comma separated) for generated workspace names such as quiet-harbor (text)
+# name_nouns = "harbor,meadow,lantern,orchard,summit,willow,anchor,beacon,canyon,compass,delta,ember,fjord,glacier,grove,hollow,island,juniper,kettle,lagoon,marsh,nest,oasis,pebble,quarry,ridge,river,sparrow,thicket,tundra,valley,wharf,workshop,yard,atlas,bridge,cabin,dune,forge,garden"
 
 [terminal]
 # Make the login shell (zsh, bash, fish) report prompts, command status and its directory; applies to shells started afterwards, never to an explicit program (true or false)
@@ -163,11 +189,11 @@ version = 1
 # font_ligatures = false
 # Line height as a percentage of the font default (whole number 80 to 200)
 # line_height = 100
-# Terminal theme: auto follows your terminal config's theme, else the system light or dark appearance; dark and light are built in; shell applies no palette of ours (one of auto, dark, light, shell)
-# theme = "auto"
+# Terminal colours: app (the default) uses the theme chosen for the current appearance (ui.light_palette or ui.dark_palette), so the whole app matches. To override on purpose: terminal_config follows your terminal config file's theme, else the system light or dark appearance; porcelain, sand, graphite or aurora pins that theme's terminal colours; shell applies no palette of ours. auto, dark and light are values older versions of Seyal wrote and now mean app (one of app, terminal_config, porcelain, sand, graphite, aurora, shell, auto, dark, light)
+# theme = "app"
 # Path to a terminal colour theme in any format accepted by theme.import (text)
 # theme_file = ""
-# fixed uses term.theme; auto follows the appearance a client reports (one of fixed, auto)
+# fixed uses term.theme; auto switches between term.theme_light and term.theme_dark as the appearance a client reports changes. Their default names, light and dark, mean the app theme for that appearance (one of fixed, auto)
 # theme_mode = "fixed"
 # Theme (built-in or saved name) for a light appearance in auto mode (text)
 # theme_light = "light"
@@ -195,7 +221,7 @@ version = 1
 # paste_warning = "unsafe"
 
 [integrations]
-# On start, register Seyal's MCP server with installed agent CLIs (Claude, Codex) (true or false)
+# On start, register Seyal's MCP server with installed agent CLIs (Claude, Codex), only while mcp.grant is also on (true or false)
 # auto_register = true
 
 [update]
@@ -219,7 +245,7 @@ version = 1
 [mcp]
 # Tools the MCP server offers agents: a short curated set, or every action (one of curated, full)
 # profile = "curated"
-# Let an untokened MCP adapter hold the scoped mcp profile. Off, it holds nothing (true or false)
+# Let installed agents use Seyal through the MCP adapter (the mcp profile: observe, type into panes, run tasks and control layout; approvals, settings, secrets and tokens stay out of reach). On by default for a fresh install; an existing install keeps its earlier choice. Off, an adapter without a token holds nothing (true or false)
 # grant = true
 # Extra action names (comma separated) to expose as MCP tools in the curated profile (text)
 # tools_allow = ""

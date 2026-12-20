@@ -42,7 +42,9 @@ cancels the previous run for that PR or branch.
 [Extended CI](../.github/workflows/ci-extended.yml) runs Mondays at 03:23 UTC and on manual dispatch.
 It calls the reusable native-test and security workflows. It runs the hosted hermetic suite on
 Linux and macOS, protocol tests on Windows, and the Linux soak smoke test. The hosted suite omits
-the reference-machine timing benchmark, which remains in `make test-full`. Manual runs can also
+the reference-machine timing benchmarks: Core's startup and flood budgets remain in
+`make test-full`, and the Settings window's click and frame budgets in `make test` and
+`make test-full`. Manual runs can also
 build and verify packages for all four Linux and macOS targets. Package artifacts expire after
 three days. Standard public runners are used throughout, with at most two native matrix jobs or
 two packaging jobs from one extended run at a time. Native jobs share the Zig, Linux package,

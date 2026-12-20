@@ -1,25 +1,24 @@
 //! Drawing of the card for a registry-derived question (see `confirm_generic.rs`): a lead line,
 //! one row per parameter, a warning box, and the field for typed confirmation.
 
-use super::{CLEAR, Colors, UiText, paint_text, shape, text};
+use super::{CLEAR, Colors, UiText, button, paint_text, shape, text};
 use crate::app::confirm::{Confirm, Layout, MAX_NOTE_LINES, MAX_ROWS};
 use crate::app::gpu::{UiColor, UiRect, UiScene};
+use crate::app::kit::ButtonKind;
 
+/// The danger ink, its text colour and the note box tint, from the finish's danger token.
 fn danger(colors: &Colors) -> (UiColor, UiColor, UiColor) {
-    if colors.surface[0] > 200 {
-        ([196, 43, 58, 255], [255; 4], [252, 232, 234, 255])
-    } else {
-        ([236, 108, 118, 255], [38, 14, 18, 255], [64, 30, 34, 255])
-    }
+    let red = colors.chrome.danger;
+    (red, [255; 4], super::blend(colors.surface, red, 0.12))
 }
 
 pub(super) fn draw(scene: &mut UiScene, card: &Confirm, layout: &Layout, colors: &Colors) {
     let Some(rich) = &card.rich else {
         return;
     };
-    let (red, on_red, red_tint) = danger(colors);
+    let (red, _, red_tint) = danger(colors);
     let panel = layout.panel;
-    shape(scene, panel, colors.surface, colors.border, 15.0, 22.0);
+    super::dialog_surface(scene, panel, colors);
     let x = panel[0] + 20.0;
     let inner = (panel[2] - 40.0).max(0.0);
     let mut y = panel[1] + 18.0;
@@ -27,7 +26,7 @@ pub(super) fn draw(scene: &mut UiScene, card: &Confirm, layout: &Layout, colors:
     let mark = if rich.typed.is_some() {
         red
     } else {
-        colors.blue
+        colors.chrome.accent
     };
     shape(scene, [x, y + 2.0, 20.0, 20.0], CLEAR, mark, 10.0, 0.0);
     text(scene, [x + 7.0, y + 2.0, 12.0, 20.0], "!", mark, 13.0, true);
@@ -145,7 +144,7 @@ pub(super) fn draw(scene: &mut UiScene, card: &Confirm, layout: &Layout, colors:
             13.0,
             true,
         );
-        shape(scene, input, colors.inset, colors.blue, 8.0, 0.0);
+        shape(scene, input, colors.inset, colors.chrome.accent, 8.0, 0.0);
         // The renderer draws the caret at the true end of what was typed.
         paint_text(
             scene,
@@ -172,39 +171,39 @@ pub(super) fn draw(scene: &mut UiScene, card: &Confirm, layout: &Layout, colors:
         );
     }
     let enabled = card.accept_enabled();
-    for (index, rect, label) in [
-        (0, layout.cancel, "Cancel"),
-        (1, layout.accept, card.label.as_str()),
-    ] {
-        let (fill, border, ink) = if index == 0 {
-            (colors.inset, colors.border, colors.primary)
-        } else if enabled {
-            (red, red, on_red)
-        } else {
-            (CLEAR, colors.border, colors.muted)
-        };
-        if index == 1 && !enabled {
-            // Not available yet: a dashed outline, so it never reads as a button that works.
-            dashed(scene, rect, colors.muted);
-        } else {
-            shape(scene, rect, fill, border, 7.0, 0.0);
-        }
-        if card.focus == index {
-            shape(
-                scene,
-                [rect[0] - 2.0, rect[1] - 2.0, rect[2] + 4.0, rect[3] + 4.0],
-                CLEAR,
-                colors.blue,
-                9.0,
-                0.0,
-            );
-        }
+    button(
+        scene,
+        layout.cancel,
+        "Cancel",
+        ButtonKind::Secondary,
+        card.focus == 0,
+        false,
+        colors,
+    );
+    if enabled {
+        button(
+            scene,
+            layout.accept,
+            card.label.as_str(),
+            ButtonKind::Destructive,
+            card.focus == 1,
+            false,
+            colors,
+        );
+    } else {
+        // Not available yet: a dashed outline, so it never reads as a button that works.
+        dashed(scene, layout.accept, colors.muted);
         text(
             scene,
-            [rect[0] + 12.0, rect[1], rect[2] - 12.0, rect[3]],
-            label,
-            ink,
-            13.0,
+            [
+                layout.accept[0] + 12.0,
+                layout.accept[1],
+                layout.accept[2] - 12.0,
+                layout.accept[3],
+            ],
+            card.label.as_str(),
+            colors.muted,
+            12.5,
             true,
         );
     }

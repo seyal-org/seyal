@@ -3,8 +3,10 @@
 //! fields do not fit, whole fields scroll so the focused one stays visible.
 
 use super::{
-    CLEAR, Colors, GUTTER, MARGIN, UiColor, UiRect, UiScene, UiText, inset, paint_text, shape, text,
+    CLEAR, Colors, GUTTER, MARGIN, UiRect, UiScene, UiText, inset, paint_text, shape, text,
 };
+use crate::app::kit::ButtonKind;
+use crate::app::tokens;
 use crate::app::{
     App,
     form::{Control, Field, Form},
@@ -12,6 +14,8 @@ use crate::app::{
 
 const WIDTH: f32 = 600.0;
 const HEADER: f32 = 48.0;
+/// Room for the description line under the title.
+const DESCRIPTION: f32 = 22.0;
 const FOOTER: f32 = 60.0;
 const LABEL: f32 = 22.0;
 const INPUT: f32 = 34.0;
@@ -19,7 +23,6 @@ const OPTION: f32 = 30.0;
 const NOTE: f32 = 18.0;
 const GAP: f32 = 10.0;
 const GLYPH: f32 = 7.4;
-const ERROR: UiColor = [214, 76, 66, 255];
 
 /// Where one field's parts are.
 pub(super) struct FieldBox {
@@ -53,6 +56,15 @@ pub(in crate::app) enum Hit {
     Choose(usize),
     Plus(usize),
     Minus(usize),
+}
+
+fn header(form: &Form) -> f32 {
+    HEADER
+        + if form.description.is_some() {
+            DESCRIPTION
+        } else {
+            0.0
+        }
 }
 
 fn control_height(field: &Field) -> f32 {
@@ -109,8 +121,9 @@ fn first_field(form: &Form, room: f32) -> usize {
 
 pub(super) fn layout(form: &Form, width: f32, height: f32) -> Layout {
     let w = (width - 2.0 * MARGIN).clamp(0.0, WIDTH);
-    let room_total = (height - 2.0 * MARGIN).max(HEADER + FOOTER + 60.0);
-    let room = room_total - HEADER - FOOTER - GAP;
+    let head = header(form);
+    let room_total = (height - 2.0 * MARGIN).max(head + FOOTER + 60.0);
+    let room = room_total - head - FOOTER - GAP;
     let first = first_field(form, room);
     let x = (width - w) * 0.5 + 20.0;
     let inner = w - 40.0;
@@ -166,11 +179,11 @@ pub(super) fn layout(form: &Form, width: f32, height: f32) -> Layout {
         used += field_height(field);
     }
     let body = used.max(40.0);
-    let panel_h = HEADER + body + GAP + FOOTER;
+    let panel_h = head + body + GAP + FOOTER;
     let top = ((height - panel_h) * 0.5).max(MARGIN).min(height * 0.12);
     let panel = [(width - w) * 0.5, top, w, panel_h];
     // Everything above was laid out from zero; move it into the panel.
-    let dy = top + HEADER + GAP;
+    let dy = top + head + GAP;
     let shift = |r: UiRect| [r[0], r[1] + dy, r[2], r[3]];
     for f in &mut fields {
         f.label = shift(f.label);
@@ -183,7 +196,12 @@ pub(super) fn layout(form: &Form, width: f32, height: f32) -> Layout {
     let foot_y = top + panel_h - FOOTER;
     Layout {
         panel,
-        back: [panel[0] + 14.0, top + 8.0, 64.0, 32.0],
+        // No Back where there is no list to go back to.
+        back: if form.can_back {
+            [panel[0] + 14.0, top + 8.0, 64.0, 32.0]
+        } else {
+            [0.0; 4]
+        },
         fields,
         cancel: [
             panel[0] + w - 20.0 - 96.0 - 8.0 - 110.0,
@@ -200,7 +218,7 @@ pub(super) fn hit(app: &App, width: f32, height: f32, p: crate::app::scene::Poin
     let form = app.form.as_ref()?;
     let l = layout(form, width, height);
     let inside = |r: UiRect| crate::app::scene::contains(r, p);
-    if inside(l.back) {
+    if form.can_back && inside(l.back) {
         return Some(Hit::Back);
     }
     if inside(l.cancel) {
@@ -238,9 +256,9 @@ fn input_box(
     colors: &Colors,
 ) {
     let border = if field.error.is_some() {
-        ERROR
+        colors.chrome.danger
     } else if focused {
-        colors.blue
+        colors.chrome.accent
     } else {
         colors.border
     };
@@ -251,38 +269,30 @@ fn input_box(
     } else {
         field.text.clone()
     };
-    paint_text(
-        scene,
-        UiText {
-            rect: inner,
-            text: value,
-            color: colors.primary,
-            size: 14.0,
-            caret: focused,
-            ..Default::default()
-        },
-    );
+    // An empty box says what to type: the caret sits at its start with the hint after it.
+    let text = UiText {
+        rect: inner,
+        text: value.clone(),
+        color: colors.primary,
+        size: 14.0,
+        caret: focused,
+        ..Default::default()
+    };
+    match field.placeholder.as_deref().filter(|_| value.is_empty()) {
+        Some(hint) => scene.caret_and_hint(text, hint, colors.muted),
+        None => paint_text(scene, text),
+    }
 }
 
 fn small_button(scene: &mut UiScene, rect: UiRect, label: &str, focused: bool, colors: &Colors) {
-    shape(
+    super::button(
         scene,
         rect,
-        colors.inset,
-        if focused { colors.blue } else { colors.border },
-        8.0,
-        0.0,
-    );
-    paint_text(
-        scene,
-        UiText {
-            rect,
-            text: label.into(),
-            color: colors.primary,
-            size: 14.0,
-            align_center: true,
-            ..Default::default()
-        },
+        label,
+        ButtonKind::Secondary,
+        focused,
+        false,
+        colors,
     );
 }
 
@@ -291,21 +301,26 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
         return;
     };
     let l = layout(form, width, height);
-    shape(scene, l.panel, colors.surface, colors.border, 14.0, 22.0);
-    text(
-        scene,
-        [l.back[0], l.back[1], l.back[2], l.back[3]],
-        "\u{2039} Back",
-        colors.muted,
-        14.0,
-        false,
-    );
+    super::dialog_surface(scene, l.panel, colors);
+    let left = if form.can_back {
+        text(
+            scene,
+            [l.back[0], l.back[1], l.back[2], l.back[3]],
+            "\u{2039} Back",
+            colors.muted,
+            14.0,
+            false,
+        );
+        l.panel[0] + 92.0
+    } else {
+        l.panel[0] + 20.0
+    };
     text(
         scene,
         [
-            l.panel[0] + 92.0,
+            left,
             l.panel[1] + 12.0,
-            l.panel[2] - 220.0,
+            l.panel[0] + l.panel[2] - left - 20.0,
             26.0,
         ],
         form.title.as_str(),
@@ -313,25 +328,24 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
         17.0,
         true,
     );
-    paint_text(
-        scene,
-        UiText {
-            rect: [
-                l.panel[0] + l.panel[2] - 120.0,
-                l.panel[1] + 14.0,
-                100.0,
-                22.0,
+    if let Some(description) = &form.description {
+        text(
+            scene,
+            [
+                left,
+                l.panel[1] + 38.0,
+                l.panel[0] + l.panel[2] - left - 20.0,
+                20.0,
             ],
-            text: "Step 1 of 1".into(),
-            color: colors.muted,
-            size: 13.0,
-            align_right: true,
-            ..Default::default()
-        },
-    );
+            description.as_str(),
+            colors.muted,
+            13.0,
+            false,
+        );
+    }
     shape(
         scene,
-        [l.panel[0], l.panel[1] + HEADER, l.panel[2], 1.0],
+        [l.panel[0], l.panel[1] + header(form), l.panel[2], 1.0],
         colors.border,
         CLEAR,
         0.0,
@@ -354,14 +368,14 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
                 input_box(scene, box_rect, field, focused, &app.preedit, colors);
                 if let Some(a) = f.aux {
                     if focused && form.on_choose {
-                        shape(scene, a, CLEAR, colors.blue, 8.0, 0.0);
+                        shape(scene, a, CLEAR, colors.chrome.accent, 8.0, 0.0);
                     }
                     paint_text(
                         scene,
                         UiText {
                             rect: a,
                             text: "Choose\u{2026}".into(),
-                            color: colors.blue_text,
+                            color: colors.chrome.accent,
                             size: 14.0,
                             weight: true,
                             align_center: true,
@@ -382,8 +396,12 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
                 shape(
                     scene,
                     r,
-                    if field.on { colors.blue } else { colors.border },
-                    if focused { colors.blue } else { CLEAR },
+                    if field.on {
+                        colors.chrome.accent
+                    } else {
+                        colors.border
+                    },
+                    if focused { colors.chrome.accent } else { CLEAR },
                     10.0,
                     0.0,
                 );
@@ -408,11 +426,13 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
             Control::Choice(options) => {
                 for (i, (o, r)) in options.iter().zip(&f.options).enumerate() {
                     let on = i == field.index && !field.unset;
-                    let fill = if on { colors.blue_tint } else { CLEAR };
-                    let border = if on && focused {
-                        colors.blue
-                    } else if on {
-                        colors.blue_text
+                    let fill = if on {
+                        tokens::accent_tint(colors.surface, colors.chrome.accent)
+                    } else {
+                        CLEAR
+                    };
+                    let border = if on {
+                        colors.chrome.accent
                     } else {
                         colors.border
                     };
@@ -452,8 +472,8 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
                         shape(
                             scene,
                             *r,
-                            colors.blue_tint,
-                            if focused { colors.blue } else { CLEAR },
+                            tokens::accent_tint(colors.surface, colors.chrome.accent),
+                            if focused { colors.chrome.accent } else { CLEAR },
                             7.0,
                             0.0,
                         );
@@ -468,7 +488,11 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
                         scene,
                         [r[0] + 10.0, r[1] + 8.0, 14.0, 14.0],
                         CLEAR,
-                        if on { colors.blue } else { colors.muted },
+                        if on {
+                            colors.chrome.accent
+                        } else {
+                            colors.muted
+                        },
                         7.0,
                         0.0,
                     );
@@ -476,7 +500,7 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
                         shape(
                             scene,
                             [r[0] + 13.0, r[1] + 11.0, 8.0, 8.0],
-                            colors.blue,
+                            colors.chrome.accent,
                             CLEAR,
                             4.0,
                             0.0,
@@ -509,7 +533,7 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
                                 color: if o.disabled {
                                     colors.muted
                                 } else {
-                                    colors.blue_text
+                                    colors.chrome.accent
                                 },
                                 size: 12.0,
                                 align_right: true,
@@ -521,7 +545,14 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
             }
         }
         if let Some(err) = &field.error {
-            text(scene, f.note, err.as_str(), ERROR, 12.0, false);
+            text(
+                scene,
+                f.note,
+                err.as_str(),
+                colors.chrome.danger,
+                12.0,
+                false,
+            );
         } else if let Some(detail) = option_note(field) {
             text(scene, f.note, detail, colors.primary, 12.0, true);
         } else if let Some(help) = &field.help {
@@ -535,7 +566,7 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
             scene,
             [l.panel[0] + 20.0, l.cancel[1] + 6.0, 300.0, 22.0],
             reason,
-            ERROR,
+            colors.chrome.danger,
             12.0,
             false,
         );
@@ -548,55 +579,23 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
         0.0,
         0.0,
     );
-    let cancel_focus = form.focus == form.cancel_stop();
-    let run_focus = form.focus == form.submit_stop();
-    shape(
+    super::button(
         scene,
         l.cancel,
-        CLEAR,
-        if cancel_focus {
-            colors.blue
-        } else {
-            colors.border
-        },
-        8.0,
-        0.0,
+        "Cancel",
+        ButtonKind::Secondary,
+        form.focus == form.cancel_stop(),
+        false,
+        colors,
     );
-    paint_text(
-        scene,
-        UiText {
-            rect: l.cancel,
-            text: "Cancel".into(),
-            color: colors.primary,
-            size: 14.0,
-            align_center: true,
-            ..Default::default()
-        },
-    );
-    let run_fill = if !form.can_run() {
-        colors.border
-    } else {
-        colors.blue
-    };
-    shape(
+    super::button(
         scene,
         l.run,
-        run_fill,
-        if run_focus { colors.primary } else { run_fill },
-        8.0,
-        0.0,
-    );
-    paint_text(
-        scene,
-        UiText {
-            rect: l.run,
-            text: run_label(form),
-            color: colors.on_blue,
-            size: 14.0,
-            weight: true,
-            align_center: true,
-            ..Default::default()
-        },
+        &run_label(form),
+        ButtonKind::Primary,
+        form.focus == form.submit_stop(),
+        form.blocked.is_some(),
+        colors,
     );
 }
 

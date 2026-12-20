@@ -13,7 +13,7 @@ last good settings. The runtime polls the file every 2 s and applies it only whe
 or with `settings.set`, lasts until the service restarts or the file changes; after either, every entry the file holds is applied again.
 No action opens the file in an editor: `config.path` prints where it is.
 
-Thirteen size, count and timing limits are file only: the Settings window does not show them (`presentation.file_only` in `settings.list`); they are listed at the end of the table below.
+The Settings window has ten pages (General, Interface, Themes, Terminal, Workspaces, Shortcuts, Agents & integrations, Notifications, Privacy, Advanced). Some settings are config-file only (`presentation.file_only` in `settings.list`; the list is in the "Config file only" paragraph below): the window lists them under Advanced > "Configuration file only" with a button that copies the TOML line, and search finds them.
 
 Where a setting lives: the 54 **portable** settings (`portable: true` in `settings.get`: every `ui.*` setting and the 19 `term.*`
 settings `font_family`, `font_size`, `font_style`, `font_fallback`, `font_fallbacks`, `font_ligatures`, `line_height`, `theme`,
@@ -30,7 +30,7 @@ redaction patterns (`privacy.config`), work records and history.
 control kind, option labels, unit, group, `consent`, `readonly` for records the program writes, `file_only`). The whole presented list is about 75 KB and fits one reply; `offset` and `limit` take a page if wanted (no total or cursor: a page shorter than `limit` is the last). The `section` filter matches the key's first part (`ui`, `term`), while `presentation.section` is the window's section; free-text `query` matches labels and help, and colour/color alike. These come from `settings_meta.rs`, so any client draws the same
 settings window. A setting with no entry there appears in Advanced with its registry description as help.
 
-**Config file only.** Resource limits a person rarely tunes carry `file_only:true` in `presentation`, and the settings window does not list them (nor find them by search). They remain ordinary settings: `settings.get/set`, the tool server, `config.example.toml` and the config file all still use the same keys. In the file: `term.scrollback_bytes`, `timeline.pane_bytes`, `timeline.total_bytes`, `timeline.snapshot_interval_secs`, `mux.minimum_pane_cells`, `activity.max_items`, `browser.max_instances`, `agents.detect_interval_ms`, `agent.report_ttl_secs`, `agent.wait_max_secs`, `jobs.retention_secs`, `remote.stale_secs` and `term.bell_min_interval_ms` (config file only).
+**Config file only.** Settings a person edits as text carry `file_only:true` in `presentation`; the window shows their value in Advanced > "Configuration file only" and copies the TOML line, and search finds them. They are `update.release_source`, `ui.sidebar_row` (not listed in the window), `term.title_template`, `ui.process_icons`, `workspace.name_adjectives`, `workspace.name_nouns`, `mux.column_presets`, `term.font_fallback`, `ui.project_markers`, `agents.wrappers`, `activity.ignore`, `mcp.tools_allow`, `mcp.tools_deny`, `browser.extra_args`, `browser.allowed_schemes`, `term.theme_mode`, `term.theme_light` and `term.theme_dark`. Every other setting, including the size, count and timing limits, is a control in the window (a dropdown of preset sizes, or a slider). All of them remain ordinary settings for `settings.get/set`, the tool server and the file. Core also presents `section_summary`, `section_cluster`, `card` and `choices_from` (a discovered list: shells, sounds, browsers) for clients.
 
 `seyal-term --ctl config init | check | print [--changed] | path | reload` (`check` exits 1 on problems; init/check/path
 work with no app running). Actions: `config.init/check/print/path/issues/reload`. Term shows the first problem as a note.
@@ -47,7 +47,7 @@ version = 1
 
 [ui]
 appearance = "system"
-sidebar_mode = "workspaces"
+sidebar_mode = "tabs"
 sidebar_spacing = 7
 pane_header = "minimal"
 show_pane_header = true
@@ -79,8 +79,8 @@ keywords = ["carve"]
 visibility = "advanced"
 ```
 
-`popular = true` in the catalogue marks the commands the empty palette suggests. The palette starts without advanced
-commands (agent-to-agent orchestration such as `agent.start` and `agent.handover` is advanced); "Show advanced" (Tab) lists them and turns off when the palette closes unless `palette.keep_advanced` is true.
+`popular = true` in the catalogue marks the commands the empty palette suggests. With nothing typed the palette lists the open tabs of every workspace above them. The palette starts without advanced
+commands (agent-to-agent orchestration such as `agent.start` and `agent.handover` is advanced); Tab ("include advanced commands") lists them and turns off when the palette closes unless `palette.keep_advanced` is true.
 Parameter arguments carry a `kind` (`pane`, `tab`, `workspace`, `session`, `agent`, `folder`) so a client can offer a picker; the
 action decides what `from`, `to`, `parent` and `target` refer to. An `[actions."id"]` entry may also set the form hints a
 client uses: `form` (`run` runs at once, `ask` always asks), `fields` (optional parameters to ask), `require` (parameters
@@ -93,9 +93,17 @@ automation name scripts use). `actions.search` also returns `shortcuts` from the
 (`needs_scope`, `needs_context`, `nothing_to_reopen`, `only_one_tab`, `only_one_pane`) and accepts
 `visibility: [..]` to filter.
 
-**Theme**: `term.theme = "auto"` (default) follows Ghostty's config (`theme = light:X,dark:Y`, theme files, colour lines),
-else the system appearance (macOS `defaults`, GNOME `gsettings`); Term reports its window appearance and reacts to changes.
-`dark` and `light` are built in. `shell` uses the terminal engine's defaults. Set `term.theme_file` to a theme file
+**Theme**: one theme colours the whole app. `ui.light_palette` (`light`, shown as Porcelain, or `sand`) is the theme for light
+appearance and `ui.dark_palette` (`graphite` or `aurora`) the theme for dark appearance; the one for the appearance in force
+colours the chrome, the pane cards and the terminal's text, cursor, selection and ANSI colours together. That is
+`term.theme = "app"` (the default). The file can override the terminal palette on purpose: `terminal_config` follows
+Ghostty's config (`theme = light:X,dark:Y`, theme files, colour lines), else the system appearance (macOS `defaults`, GNOME
+`gsettings`); `porcelain`, `sand`, `graphite` and `aurora` pin that theme's terminal colours; `shell` uses the terminal
+engine's defaults. `auto`, `dark` and `light` are what older Settings windows wrote as a separate terminal-colours choice:
+they are read as `app`, so a file an older window wrote follows the theme (so do `term.theme_mode = "auto"` with the default
+names `light` and `dark`). `theme.apply` with one of those older names still pins what it asked for. While an override is
+in force, Settings › Themes says so and offers **Use theme colours**; `theme.resolve` reports `override: true`. An interface
+font set in the file (`ui.font`, which Settings no longer shows) is shown under Settings › Terminal with **Use system font**. Term reports its window appearance and reacts to changes. Set `term.theme_file` to a theme file
 in any format accepted by `theme.import`. Default ANSI palettes are tested for 4.5:1 contrast on the default background.
 
 Ghostty-format colour files support RGB foreground, background and cursor, named colours, all 256 palette indices,
@@ -103,20 +111,22 @@ and `palette-generate` / `palette-harmonious` through the pinned libghostty-vt 0
 take precedence over generated ones. Cursor colours that depend on the cell and other UI-specific options are
 outside the terminal colour import. [Ghostty colour option reference](https://ghostty.org/docs/config/reference#palette)
 
-**Appearance** is independent of the terminal palette. Set `ui.appearance` to `system`, `light` or `dark`.
-`ui.light_palette` selects Light or Sand. `ui.dark_palette` selects Graphite or Aurora. Use `ui.accent`,
+**Appearance**: `ui.appearance` is `system` (default), `light` or `dark`; Settings does not ask for it (it shows one theme for
+each appearance and marks the one in use). Settings > Themes shows a swatch for each theme. Use `ui.accent`,
 `ui.workspace_colors` and the `ui.status_*` keys to override the supplied colours.
 Right-click a workspace and choose **Change Color…** to set an individual workspace swatch.
 See [workspace navigation](panels.md) for labels, status colours and rename shortcuts.
 `ui.pane_header` selects `minimal`, `compact` or `detailed`. The command palette calls these
-**Pane Headers: Single Line**, **Pane Headers: Two Lines** and **Pane Headers: Three Lines**.
+**Pane Headers: Folder**, **Pane Headers: Program** and **Pane Headers: Folder and Program**. Every density is one
+header row (the terminal starts at the same place in each); the detail after the title elides first.
 Use **Show Pane Headers** or **Hide Pane Headers** to set `ui.show_pane_header`.
 Use `ui.show_pane_cwd`, `ui.show_process`,
 `ui.show_pane_status` and `ui.show_process_icon` for directory, foreground executable, agent status,
-and process icon visibility.
+and the process tile.
 The command palette has **Pane Signals: Quiet**, **Full** and **Classic**. `ui.pane_signals` is `quiet`
-(default), `full` or `classic`. Quiet marks a pane that needs you or failed with a state-coloured edge and
-header tint, and a static top line while an agent works. Classic shows only the header status. Full adds a
+(default), `full` or `classic`. Quiet marks a pane that needs you or failed with a state-coloured edge
+(the header takes no tint), and a thin static top line on an unfocused pane while an agent works; the focused pane
+shows its accent focus ring instead. Classic shows only the header status. Full adds a
 soft ring just inside the edge of those panes. While the window is visible and focused, the halo of a pane that needs you
 pulses and a light moves along a working pane's top line. The motion runs on the GPU at about 30 frames a
 second, for at most four panes at once (others show the same marks standing still), and draws no frames when
@@ -130,11 +140,37 @@ count, the agents with their workspace and state, the newest notices and the not
 Mac Awake, New Workspace, Open Seyal, Settings and Quit. It is redrawn only when its content changes (from the
 state events the window already receives; there is no timer) and lives in the window's process, so it is gone
 once the window has closed. Agent, workspace and notice text passes `text_safe` before it reaches the menu.
-`ui.toasts` controls pop-up notices: `important` (default) pops up only errors and questions that need a
-person, `all` also shows short confirmations that fade after a few seconds, and `off` shows no pop-up, takes no
-focus and makes no sound, keeping every notice in the notification centre with a count. Errors and questions
-stay until dismissed and are announced to assistive technology. With toasts off, approvals and
-questions show as the needs-you mark and in the notification centre, and open only when asked for.
+The bell in the title bar opens the inbox (Cmd+Shift+B, Ctrl+Shift+B elsewhere, or Notifications > Show
+Notifications). It has three groups: Needs you (requests with Review and Reject, agents waiting with Show, problems
+with Clear), Working (agents at work and background processes) and Done (agents that finished a turn, finished or
+failed). The Needs you head hints the jump key. A list longer than the window scrolls by whole entries (wheel, or the
+keys), and an empty inbox says "You're all caught up". The bell's count is the size of Needs you. Up and Down walk the entries, Left, Right and Tab the buttons of the one
+selected, Enter presses the focused button and Esc closes it. Review opens the request's card, where all of the
+request is shown and Allow is answered; Reject answers no at once. The sidebar has no Agents section: the tab list
+owns the column, and what the section listed is in the inbox.
+`ui.toasts` controls pop-up notices. `important` (default) pops up errors, questions that need a person, agents
+that begin to wait and agents that fail; short feedback for something you just did (the key that finds nothing
+waiting, a copy, a font size) shows briefly, repeats merge into one with a count, and none of it is kept in the inbox
+or counted on the bell. `all` also shows a toast when an agent finishes a turn or exits (it fades after about ten
+seconds). `off` shows no pop-up, takes no focus and makes no sound, keeping every item in the inbox with a count.
+An agent toast reads `workspace > tab` then the message, and has **Jump**, which goes to that toast's own agent
+(its tab and workspace come to the front), and **Later**, which closes it; a waiting toast also closes by itself
+once the agent no longer waits. Errors, questions and waiting agents stay until dismissed and are announced to
+assistive technology. Toasts stack above the pane-close strip and below dialogs. With toasts off, approvals and
+questions show as the needs-you mark and in the inbox, and open only when asked for.
+Agent news takes one path. Core decides who is told (`notify.channel`, `notify.subagents`, muted agents, the tab a
+window reports it is showing, repeats) and raises an alert; with `notify.channel = "in_app"` the window shows a
+toast for it, and with `"system"` the service sends the system notification after `notify.delay_ms` (dropped if you
+looked at the agent meanwhile) with the done or request sound. News is: an agent needs you (inbox group Needs you),
+fails or exits (Done), or finishes a turn (Done; the agent is only idle, its state does not change). A turn
+counts as finished when an agent that was working reports idle (for example from its Stop hook), or when observed
+work lasted at least three seconds. The jump key (Cmd+J, Ctrl+Shift+J elsewhere) goes to the next agent that
+waits or the next pane with a pending request; its Info feedback when nothing waits is transient.
+Agent hooks run `seyalctl` (`$SEYAL_CLI`): the macOS bundle ships it beside the app, and `hooks.install` warns
+when no `seyalctl` can be found, because the hooks would then report nothing.
+The inbox's popover
+animates only when motion is allowed (reduced motion, the animations setting and the system settings all
+turn it off) and nothing runs once it has settled.
 Use `ui.text_size`, `ui.sidebar_width`, `ui.sidebar_padding`, `ui.sidebar_spacing`, `ui.pane_padding`,
 `ui.pane_gap`, `ui.window_inset` (macOS: side margin so the rounded window corners do not clip a pane; 0 turns it off, full screen has none), `ui.border_width`, `ui.corner_radius` and `ui.pane_radius` to adjust the interface.
 Use `term.font_size` to size the terminal text. A program can suppress its own ANSI colours when
@@ -182,20 +218,21 @@ table or from the website's settings reference, or when a default differs.
 
 | Key | Default | Saved by the Settings window to | What it does |
 | --- | --- | --- | --- |
-| `ui.appearance` | `"system"` | config file | Application appearance independently of the terminal palette |
-| `ui.light_palette` | `"light"` | config file | Application palette in light appearance |
-| `ui.dark_palette` | `"graphite"` | config file | Application palette in dark appearance |
+| `ui.appearance` | `"system"` | config file | Application appearance: system follows the operating system, or always light or dark. Chooses which of ui.light_palette and ui.dark_palette is in force |
+| `ui.font` | `"system"` | config file | The interface font for menus, labels and tabs: `system` (the platform interface face), or family names separated by commas; the first installed one is used, then the platform default. Changes apply live. On macOS `system` is the system's variable face, drawn at the optical size of each text (its point size, at least the face's smallest cut), so small text uses the open text cut and large headings the display cut; the other platforms use the first installed of their usual faces, then the platform sans-serif |
+| `ui.light_palette` | `"light"` | config file | The theme for light appearance: the window chrome, pane cards and the terminal colours (unless term.theme says otherwise) |
+| `ui.dark_palette` | `"graphite"` | config file | The theme for dark appearance: the window chrome, pane cards and the terminal colours (unless term.theme says otherwise) |
 | `ui.accent` | `""` | config file | Application accent override (#RRGGBB), or empty for the palette default |
 | `ui.workspace_colors` | `"#3662e3,#439288,#ca3a31,#883ae1"` | config file | Four workspace swatches in order, repeated across additional workspaces |
 | `ui.status_working` | `"#3662e3"` | config file | Colour for verified agent activity |
-| `ui.status_waiting` | `"#cc7c2e"` | config file | Colour for verified input or approval requests |
-| `ui.status_running` | `"#4ca154"` | config file | Colour for a running command or successful completion |
-| `ui.status_failed` | `"#ca3a31"` | config file | Colour for a verified failure |
-| `ui.status_idle` | `"#97a2b6"` | config file | Colour for verified idle state |
+| `ui.status_waiting` | `"#e08a1e"` | config file | Colour for verified input or approval requests |
+| `ui.status_running` | `"#2fa14a"` | config file | Colour for a running command or successful completion |
+| `ui.status_failed` | `"#d9453b"` | config file | Colour for a verified failure |
+| `ui.status_idle` | `"#97a2b6"` | config file | Colour for verified idle state. The five status colours are defaults for the light finishes; until you set one, the dark finishes use a brighter default that reads on dark surfaces. A colour you set applies to both, and chip words are darkened or lightened as needed to stay readable |
 | `ui.text_size` | `12` | config file | Text size of interface text (sidebar, tabs, popovers) in points |
 | `term.font_family` | `"monospace"` | config file | Font family for the terminal |
 | `term.font_size` | `14` | config file | Font size in points |
-| `ui.pane_header` | `"minimal"` | config file | Pane-header density |
+| `ui.pane_header` | `"minimal"` | config file | What the one-row pane header shows after the title: minimal the folder, compact the program, detailed both |
 | `term.animations` | `true` | config file | Enable pane and popover animations |
 | `term.reduced_motion` | `false` | config file | Disable animations (also honors the OS setting) |
 
@@ -203,7 +240,7 @@ table or from the website's settings reference, or when a default differs.
 
 | Key | Default | Saved by the Settings window to | What it does |
 | --- | --- | --- | --- |
-| `term.theme` | `"auto"` | config file | Terminal theme: auto follows your terminal config's theme, else the system light or dark appearance; dark and light are built in; shell applies no palette of ours |
+| `term.theme` | `"app"` | config file | Terminal colours: app (the default) uses the theme chosen for the current appearance (ui.light_palette or ui.dark_palette), so the whole app matches. To override on purpose: terminal_config follows your terminal config file's theme, else the system light or dark appearance; porcelain, sand, graphite or aurora pins that theme's terminal colours; shell applies no palette of ours. auto, dark and light are values older versions of Seyal wrote and now mean app |
 | `term.font_style` | `"normal"` | config file | Terminal font style |
 | `term.font_ligatures` | `false` | config file | Enable standard and contextual font ligatures |
 | `term.line_height` | `100` | config file | Line height as a percentage of the font default |
@@ -220,22 +257,32 @@ table or from the website's settings reference, or when a default differs.
 
 | Key | Default | Saved by the Settings window to | What it does |
 | --- | --- | --- | --- |
-| `ui.sidebar` | `"expanded"` | config file | The workspaces and agents sidebar: hidden, icons only, or full rows |
-| `ui.sidebar_mode` | `"panes"` | config file | Workspace navigator depth: workspaces only, workspaces and tabs, or workspaces, tabs and panes |
-| `ui.sidebar_width` | `32` | config file | Sidebar width in cells when expanded |
-| `ui.sidebar_padding` | `7` | config file | Horizontal workspace navigator padding in logical points |
-| `ui.sidebar_spacing` | `7` | config file | Space between workspace navigator rows in logical points |
-| `ui.right_panel` | `"auto"` | config file | The panel on the right: the focused pane's changed files and diff, or its folder; auto shows it while the pane has an agent or its repository has changes |
+| `ui.sidebar` | `"expanded"` | config file | The sidebar: hidden, a rail of tab tiles (`collapsed`, shown as Rail in Settings, about 80 pt), or full rows (`expanded`). Shown, it always lists agents and background processes in a pinned section under the tabs (on the rail, agents are small status tiles). Cmd+\ switches full and rail. Dragging the expanded sidebar narrower than about 210 pt switches it to the rail; dragging the rail out switches it back |
+| `ui.project_markers` | `".git,.hg,.jj,.svn"` | config file | File or folder names (comma separated, each one name, never a path; at most 16) that mark the top of a project. A tab nobody renamed is named after the nearest folder at or above its focused pane's directory that holds one; none found, the pane's own folder. Core finds it for local panes only and never counts the home folder or anything above it |
+| `ui.tabs` | `"sidebar"` | config file | Where the active workspace's tabs are listed (Settings' one Tab placement control, Sidebar, Rail or Title bar, sets this with `ui.sidebar`): in the sidebar, or as capsules in a tray in the title bar (`titlebar`). With `titlebar` the sidebar stays and shows only the agents and processes section, at full height; tabs also move to the title bar whenever the sidebar is hidden or the window is too narrow for it. No row of tabs sits under the title bar in either case |
+| `ui.sidebar_mode` | `"panes"` | config file | What the sidebar lists: the active workspace's tabs (`tabs`), those tabs with the active tab's panes nested under it (`panes`), or every workspace as a group header with its tabs nested under it (`workspaces`). The title-bar workspace dropdown is there at every depth. Applies while `ui.tabs = sidebar`; the rail always lists the active workspace's tabs |
+| `ui.sidebar_width` | `41` | config file | Sidebar width in cells when expanded; one cell is 174/28 pt, so 41 is about 256 pt, and Settings shows points. Double-click the sidebar's edge to return to this width |
+| `ui.sidebar_padding` | `14` | config file | Horizontal sidebar padding in logical points |
+| `ui.sidebar_spacing` | `2` | config file | Space between sidebar tab rows in logical points |
+| `ui.agents_height` | `224` | config file | Height in points of the sidebar's Agents & processes section (0 to 4000). Drag the divider above it to change it; it is saved when you let go. The window keeps it within what fits |
+| `ui.agents_collapsed` | `false` | config file | Fold the Agents & processes section to its header. Click the header to fold or open it; the choice is kept across restarts |
+| `ui.shortcut_hints` | `true` | config file | Hold the command key (Cmd on macOS) alone and, after `ui.shortcut_hints_delay_ms`, a small badge shows the shortcut on each sidebar tab row, rail item, title-bar tab, the workspace button and its dropdown rows, and the toolbar buttons. The badges are read from your key bindings. Any other key, a click or leaving the window hides them; with reduced motion they appear without animation |
+| `ui.shortcut_hints_delay_ms` | `450` | config file | How long the command key is held alone before the hints show, in milliseconds (150 to 2000) |
+| `ui.tab_hover_delay_ms` | `600` | config file | How long the pointer rests on a sidebar tab row or a title-bar tab before a card lists the tab's panes (name, folder and status), in milliseconds (150 to 2000). Leaving or clicking dismisses it |
+| `ui.right_panel` | `"hidden"` | config file | The panel on the right: `changes` (the focused pane's changed files and diff), `files` (its folder) or `activity` (agents and background work). It is closed (`hidden`) until you open it; `auto` shows Changes while the pane has an agent or its repository has changes |
+| `ui.right_panel_width` | `310` | config file | Right panel width in logical points (240 to 640, and at most half the window). Drag the panel's left edge to change it; double-click the edge to return to this width |
 | `ui.show_pane_header` | `true` | config file | Show the pane header and its controls |
 | `ui.show_pane_cwd` | `true` | config file | Show the working directory in pane details |
 | `ui.show_process` | `true` | config file | Show the active process name |
-| `ui.show_process_icon` | `false` | config file | Show a process icon beside process metadata |
+| `ui.show_process_icon` | `true` | config file | Show a process tile on sidebar rows, the rail, title-bar tabs and pane headers: a rounded glossy square with a white glyph (git, folder, build, test, logs, bench, agent, shell prompt and a few more) in a hue. The glyph and hue come from the process-icon manifest below. Off shows the neutral shell tile everywhere |
+| `ui.process_icons_context` | `true` | config file | A shell at its prompt takes its tile from the project its folder is in (`Cargo.toml`, `package.json`, `.git` and so on: the manifest's `@marker` lines) instead of the plain shell tile. The subtitle stays the folder and the program, such as `~/code/api · zsh`. The folder is read off the UI thread, at most 8 folders up and never above the repository root or your home folder |
+| `ui.process_icons` | `""` | config file | Extra process-icon entries, separated by semicolons, in the form `glyph #RRGGBB program program…`; `@marker FILE glyph` and `@launcher NAME [WORD…]` lines work too. They come before the shipped list and win over it. A name with a plus joins a program and its subcommand: `test #2fa36b cargo+test go+test npm+test` gives `cargo test`, `go test` and `npm test` the test tile (a flask) and shows that whole name beside the tab or pane instead of just `cargo`. Options and a toolchain such as `+nightly` between them are skipped. Shipped: `cargo test`, `cargo nextest`, `go test`, `npm`, `pnpm`, `yarn`, `bun` and `deno test`, `dotnet test`, `mvn test`, `gradle test`, and the programs `pytest jest vitest nextest tox rspec mocha phpunit ctest playwright cypress`. Glyphs: `shell git build agent test logs folder bench node remote vm python go ruby java k8s editor db monitor cloud container run`; an unknown glyph draws the shell prompt |
 | `ui.show_pane_status` | `true` | config file | Show verified pane status |
-| `ui.pane_padding` | `10` | config file | Padding between pane edges and terminal text in logical points |
-| `ui.pane_gap` | `2` | config file | Spacing between split panes in logical points |
+| `ui.pane_padding` | `18` | config file | Padding between a pane's side edges and its terminal text in logical points. The bottom edge keeps 4 less (14 at the default), and under a header the text starts 4 below it |
+| `ui.pane_gap` | `10` | config file | Spacing between split panes, and half of it around the pane grid, in logical points |
 | `ui.border_width` | `1` | config file | Pane and navigator border width in logical points |
 | `ui.corner_radius` | `5` | config file | Selection and control corner radius in logical points |
-| `ui.pane_radius` | `0` | config file | Pane corner radius in logical points |
+| `ui.pane_radius` | `14` | config file | Pane corner radius in logical points |
 | `ui.window_inset` | `5` | config file | Margin between the pane grid and the window's side edges in logical points, so rounded window corners do not clip a pane on macOS (0 turns it off; full screen has none) |
 | `mux.last_tab_behavior` | `"keep_empty"` | app data | Behavior when the last tab closes |
 | `mux.undo_close_secs` | `10` | app data | Seconds to retain closed pane sessions for undo |
@@ -246,8 +293,6 @@ table or from the website's settings reference, or when a default differs.
 | `confirm.tab` | `true` | app data | Ask before closing a tab that has nothing running (turned off by "Don't ask again") |
 | `confirm.workspace` | `true` | app data | Ask before closing a workspace that has nothing running (turned off by "Don't ask again") |
 | `quit.behavior` | `"ask"` | app data | Closing the window or quitting Seyal: ask what to do with running programs and agents, keep them running in the background, or stop everything (stop still asks while an agent is working or needs you) |
-| `ui.swipe` | `"sidebar"` | config file | What a horizontal trackpad swipe does: nothing, toggle the sidebar, or switch tabs |
-| `ui.pinch_zoom` | `false` | config file | Pinch gestures change the font size |
 | `term.focus_follows_pointer` | `false` | config file | Focus the pane under the pointer when it moves |
 
 ### Agents & attention
@@ -262,20 +307,20 @@ table or from the website's settings reference, or when a default differs.
 | `agents.spawn_max_children` | `4` | app data | Most panes, sessions and agents a tool inside a pane may start below it; more needs a person's approval |
 | `agents.spawn_max_depth` | `2` | app data | Deepest spawn tree a tool inside a pane may create; deeper needs a person's approval |
 | `agent.human_grace_secs` | `3` | app data | Automation waits this long after a person last typed |
-| `integrations.auto_register` | `true` | app data | On start, register Seyal's MCP server with installed agent CLIs (Claude, Codex) |
+| `integrations.auto_register` | `true` | app data | On start, register Seyal's MCP server with installed agent CLIs (Claude, Codex), only while mcp.grant is also on |
 | `integrations.auto_register_status` | `"Not run"` | Seyal writes it | Latest automatic Claude and Codex MCP registration result (read only) |
 
 ### Notifications
 
 | Key | Default | Saved by the Settings window to | What it does |
 | --- | --- | --- | --- |
-| `notify.channel` | `"in_app"` | app data | Where alerts for finished or waiting agents show: in the app, as a system notice, in the outer terminal, or not at all |
+| `notify.channel` | `"in_app"` | app data | Where alerts for finished or waiting agents show: in the app (a toast), as a system notice sent by the service, in the outer terminal, or not at all |
 | `notify.position` | `"top_right"` | app data | Corner where in-app alerts appear |
 | `notify.delay_ms` | `0` | app data | How long a client waits before showing an alert (it drops it if seen meanwhile) |
 | `notify.sound_done` | `"chime"` | app data | Sound name for a finished agent (empty: silent) |
 | `notify.sound_request` | `"ping"` | app data | Sound name for an agent waiting for a decision (empty: silent) |
 | `notify.subagents` | `"suppress"` | app data | Whether sub-agents raise their own alerts |
-| `ui.toasts` | `"important"` | config file | Pop-up notices: important shows only errors and questions that need a person, all also shows short confirmations, off shows none and keeps everything in the notification centre with a count |
+| `ui.toasts` | `"important"` | config file | Pop-up notices: important shows errors, agents that need you or fail, and brief feedback for what you just did; all also shows agents that finish; off shows none and keeps every item in the notification centre with a count |
 | `term.bell` | `"visual"` | config file | How a bell is announced; none suppresses session.bell events |
 
 ### Privacy & recording
@@ -288,7 +333,7 @@ table or from the website's settings reference, or when a default differs.
 | `timeline.max_age_mins` | `60` | app data | Minutes a state segment or snapshot is kept (needs consent: a person must change it) |
 | `update.last_check_status` | `""` | Seyal writes it | UTC date (YYYY.MM.DD) of the latest automatic update check; it keeps the check to once a day (a record, not a preference) (read only) |
 | `update.auto_check` | `false` | app data | At most once a day on start, look for a newer Seyal release (one request to the release source, no identifier sent). Off unless you turn it on; "update: check for updates" in the palette checks on request (needs consent: a person must change it) |
-| `mcp.grant` | `true` | app data | Let an untokened local MCP adapter hold the scoped mcp profile. Fresh installs default on; existing installations preserve their approved choice. Off, it holds nothing (needs consent: a person must change it) (Not in release 2026.12.16) |
+| `mcp.grant` | `true` | app data | Let an untokened local MCP adapter hold the scoped mcp profile (Settings > Agents, "Integrate with installed agents"). Fresh installs default on; existing installations preserve their approved choice. Off, it holds nothing (needs consent: a person must change it; see [agent integration](design/agent-integration-default.md)) (Not in release 2026.12.16) |
 | `clipboard.remote_write` | `false` | app data | Allow clipboard writes that come from a remote origin |
 
 ### Keyboard
@@ -305,18 +350,20 @@ table or from the website's settings reference, or when a default differs.
 | Key | Default | Saved by the Settings window to | What it does |
 | --- | --- | --- | --- |
 | `mux.column_presets` | `"0.33,0.5,0.66,1.0"` | app data | Widths (0.2 to 1.0 of the tab, comma separated) that layout.columns.cycle steps through |
+| `workspace.name_adjectives` | `"quiet,brisk,amber,gentle,lucid,mellow,nimble,patient,rugged,silver,steady,sunny,swift,tidy,velvet,wild,woolly,bright,calm,clever,cosy,crisp,dapper,eager,fresh,golden,hardy,hazy,humble,jolly,keen,lively,mossy,narrow,open,plucky,proud,rosy,sandy,serene"` | app data | Adjectives (comma separated) for generated workspace names such as `quiet-harbor`. A `workspace.create` without a name, from any client, picks one adjective and one noun and never repeats a name in use |
+| `workspace.name_nouns` | `"harbor,meadow,lantern,orchard,summit,willow,anchor,beacon,canyon,compass,delta,ember,fjord,glacier,grove,hollow,island,juniper,kettle,lagoon,marsh,nest,oasis,pebble,quarry,ridge,river,sparrow,thicket,tundra,valley,wharf,workshop,yard,atlas,bridge,cabin,dune,forge,garden"` | app data | Nouns (comma separated) for generated workspace names. An empty list falls back to the default |
 | `mux.drop_preview_delay_ms` | `150` | app data | How long a dragged pane hovers over a target before its drop preview shows |
-| `ui.sidebar_row` | `"{name}  {state}"` | config file | Sidebar row text with {name}, {state}, {tabs}, {kind} and {host} |
+| `ui.sidebar_row` | `"{name}  {state}"` | config file | Row text of the `sidebar.rows` action for other clients, with {name}, {state}, {tabs}, {kind} and {host}; Seyal's own sidebar does not use it and the window does not list it |
 | `term.title_template` | `"{title}"` | app data | Pane title text with {title}, {cwd}, {cwd_base}, {session}, {workspace}, {tab} and {host} |
 | `term.font_fallback` | `""` | config file | Additional font family preference |
 | `term.font_fallbacks` | `"JetBrains Mono,SF Mono,Menlo"` | config file | Comma-separated font family fallback chain when primary font is unavailable |
 | `term.theme_file` | `""` | config file | Path to a terminal colour theme in any format accepted by theme.import |
-| `term.theme_mode` | `"fixed"` | config file | fixed uses term.theme; auto follows the appearance a client reports |
+| `term.theme_mode` | `"fixed"` | config file | fixed uses term.theme; auto switches between term.theme_light and term.theme_dark as the appearance a client reports changes. Their default names, light and dark, mean the app theme for that appearance |
 | `term.theme_light` | `"light"` | config file | Theme (built-in or saved name) for a light appearance in auto mode |
 | `term.theme_dark` | `"dark"` | config file | Theme (built-in or saved name) for a dark appearance in auto mode |
 | `agents.wrappers` | `""` | app data | Wrapper process names (comma-separated or JSON array) to merge with manifest defaults for automatic agent detection |
 | `agent.hook_post_tool` | `false` | app data | Install an agent hook that runs after every tool call, so an answered approval ends at once (one process per tool call; any finished tool ends a pending approval; reinstall hooks after changing it) |
-| `activity.ignore` | `""` | app data | Program names (comma-separated or JSON array) the sidebar's background list leaves out, e.g. helper processes an agent starts |
+| `activity.ignore` | `""` | app data | Program names (comma-separated or JSON array) the inbox's Working group and the Agents & processes list leave out, e.g. helper processes an agent starts |
 | `activity.show_args` | `false` | app data | Show a background process's full command line (credentials masked) instead of only its program name |
 | `browser.executable` | `""` | app data | Browser the agent browser runs: a program name on PATH or a full path to any Chromium-family browser. Empty finds one (see docs/config.md) |
 | `browser.headed` | `false` | app data | Open agent browsers as visible windows by default (browser.open headed:true does it for one) |
@@ -328,23 +375,35 @@ table or from the website's settings reference, or when a default differs.
 | `update.release_source` | `""` | app data | https address of the latest-release document the update check reads. Empty uses the project's GitHub releases (see docs/config.md) (needs consent: a person must change it) |
 | `core.restore` | `"on"` | app data | Recreate the saved layout with new shells when the daemon starts |
 
-### Config file only
+### Limits
 
-The Settings window does not show these. Set them in the config file.
+The Settings window shows these as sliders or dropdowns of preset sizes (Terminal, Workspaces, Notifications, Agents & integrations and Advanced pages).
 
 | Key | Default | Saved by the Settings window to | What it does |
 | --- | --- | --- | --- |
-| `activity.max_items` | `100` | not shown in the window | Most agents and most background items activity.state reports |
-| `agent.report_ttl_secs` | `120` | not shown in the window | How long a reported agent state overrides observation |
-| `agent.settle_ms` | `1500` | not shown in the window | How long an agent's screen must stand still, when it matches no known text, before it reads idle instead of unknown |
-| `agent.wait_max_secs` | `900` | not shown in the window | The longest a reported approval or question keeps an agent blocked when no hook reports it answered |
-| `agents.detect_interval_ms` | `1000` | not shown in the window | How often the supervisor checks for auto-detectable agents; 0 disables detection |
-| `browser.max_instances` | `4` | not shown in the window | Most agent browsers open at once |
-| `jobs.retention_secs` | `3600` | not shown in the window | How long a finished job and its log are kept (a job may override) |
-| `mux.minimum_pane_cells` | `8` | not shown in the window | Minimum width and height for pane resize operations |
-| `remote.stale_secs` | `60` | not shown in the window | A remote host not heard from for this long is reported stale |
-| `term.bell_min_interval_ms` | `1000` | not shown in the window | Minimum gap between bell announcements per session |
-| `term.scrollback_bytes` | `10000000` | not shown in the window | Scrollback limit per pane in bytes |
-| `timeline.pane_bytes` | `4194304` | not shown in the window | Most memory one pane's timeline may use in bytes, counting the last screen it holds (estimated) and its state segments; the oldest snapshots go first (needs consent: a person must change it) |
-| `timeline.snapshot_interval_secs` | `10` | not shown in the window | Fewest seconds between two interval snapshots of one pane (needs consent: a person must change it) |
-| `timeline.total_bytes` | `33554432` | not shown in the window | Most memory all timelines together may use in bytes, counted the same way; the oldest snapshots go first, then held screens, then old segments (each pane keeps one) (needs consent: a person must change it) |
+| `activity.min_age_secs` | `2` | app data | Seconds a program in front of a shell (0 to 60) runs before activity.state lists it as running (`foreground:true`); keeps instant commands from flickering |
+| `activity.max_items` | `100` | app data | Most agents and most background items activity.state reports |
+| `agent.report_ttl_secs` | `120` | app data | How long a reported agent state overrides observation |
+| `agent.settle_ms` | `1500` | app data | How long an agent's screen must stand still, when it matches no known text, before it reads idle instead of unknown |
+| `agent.wait_max_secs` | `900` | app data | The longest a reported approval or question keeps an agent blocked when no hook reports it answered |
+| `agents.detect_interval_ms` | `1000` | app data | How often the supervisor checks for auto-detectable agents; 0 disables detection |
+| `browser.max_instances` | `4` | app data | Most agent browsers open at once |
+| `jobs.retention_secs` | `3600` | app data | How long a finished job and its log are kept (a job may override) |
+| `mux.minimum_pane_cells` | `8` | app data | Minimum width and height for pane resize operations |
+| `remote.stale_secs` | `60` | app data | A remote host not heard from for this long is reported stale |
+| `term.bell_min_interval_ms` | `1000` | app data | Minimum gap between bell announcements per session |
+| `term.scrollback_bytes` | `10000000` | app data | Scrollback limit per pane in bytes |
+| `timeline.pane_bytes` | `4194304` | app data | Most memory one pane's timeline may use in bytes, counting the last screen it holds (estimated) and its state segments; the oldest snapshots go first (needs consent: a person must change it) |
+| `timeline.snapshot_interval_secs` | `10` | app data | Fewest seconds between two interval snapshots of one pane (needs consent: a person must change it) |
+| `timeline.total_bytes` | `33554432` | app data | Most memory all timelines together may use in bytes, counted the same way; the oldest snapshots go first, then held screens, then old segments (each pane keeps one) (needs consent: a person must change it) |
+
+## Process icons
+
+The tile in front of a tab or pane says what runs in it. Which glyph and hue stand for which program is data, not code: the shipped default is `crates/seyal-term/src/process_icons.txt` (one entry per line: a glyph, a `#RRGGBB` colour, then bare program names in lower case), and `ui.process_icons` adds entries in the same form separated by `;`. Your entries are tried first. A program no entry names gets the run glyph on a hue taken from a stable hash of its name, so different unknown tools look different. Lines that start with `@` are not programs:
+
+- `@kind glyph #RRGGBB` sets the tile of something that is not a program: `notice`, `problem`, `action`, `host` and the file status hues `file-m`, `file-a`, `file-d`.
+- `@marker FILE glyph` gives a shell at its prompt the tile of its project (`ui.process_icons_context`). Seyal looks in the shell's folder, then each folder above it, up to the repository root or your home folder (never into it), for a file named `FILE` (`*.tf` matches an ending) and uses the nearest hit; earlier lines win inside one folder. The tile takes the hue of the entries for that glyph. Shipped: `Cargo.toml` build, `package.json` node, `pyproject.toml` `requirements.txt` `setup.py` python, `go.mod` go, `Gemfile` ruby, `pom.xml` `build.gradle` java, `Dockerfile` `compose.yaml` container, `*.tf` cloud, `.git` git; anywhere else the shell tile. Answers are cached per folder and refreshed in the background; nothing is read while drawing.
+- A program name written `program+subcommand` (for example `cargo+test`) matches that program run with that subcommand: the tile is the entry's and the sidebar names the pair, `cargo test`. It is data like every other entry, so `ui.process_icons = "test #2fa36b make+check"` adds one.
+- `@launcher NAME [WORD…]` names a program that runs another, so the tile is the one of the program it runs: `uv run`, `uvx`, `npx`, `bunx`, `pnpm dlx`, `poetry run`, `bundle exec`, `sudo`, `env`, `time`, `nohup` and `watch` are shipped. Options, `VAR=value` words and bare numbers in between are skipped; the command is the next word. Core gives the window the first words of the foreground command line (masked, at most 8 words of 64 characters) as `process_argv` in `panel.state` rows, only for a program that is not the shell; the window uses them to find the program and never shows them. The subtitle shows the program Core names, for example `uv`.
+
+Example: `ui.process_icons = "git #ef6a3a jj; test #2fa36b mytests; @notice bell #7c8496; @marker Makefile build; @launcher doas"`.

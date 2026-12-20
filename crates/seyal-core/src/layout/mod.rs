@@ -88,6 +88,7 @@ impl Tab {
             focus_history: Vec::new(),
             autobalance: None,
             zoomed_by: None,
+            floating: None,
         }
     }
 }
@@ -130,6 +131,19 @@ pub struct Tab {
     /// The client that zoomed the zoomed pane.
     #[serde(default)]
     pub zoomed_by: Option<String>,
+    /// A pane popped out of the tiling to float above it. The pane keeps its place in `root`
+    /// (so its spot is there to dock back to, and older builds that ignore this field still tile
+    /// it); the tiles are laid out as if it were absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub floating: Option<Floating>,
+}
+
+/// The one floating pane of a tab and where it sits.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Floating {
+    pub pane: String,
+    /// x, y, width, height as fractions of the tab area, so it survives window resizes.
+    pub rect: [f32; 4],
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -242,6 +256,7 @@ fn nf<T>(what: &str, id: &str) -> R<T> {
 }
 
 pub(crate) mod ext;
+mod float;
 mod modes;
 mod ops;
 mod templates;

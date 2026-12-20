@@ -54,6 +54,8 @@ pub(super) struct Field {
     pub key: String,
     pub label: String,
     pub help: Option<String>,
+    /// Faint text in an empty text box saying what to type.
+    pub placeholder: Option<String>,
     pub optional: bool,
     pub control: Control,
     /// Text, number and folder value.
@@ -76,6 +78,7 @@ impl Field {
             key: key.into(),
             label: label.into(),
             help: None,
+            placeholder: None,
             optional: false,
             control,
             text: String::new(),
@@ -157,6 +160,8 @@ pub(super) enum Kind {
 pub(super) struct Form {
     pub action: String,
     pub title: String,
+    /// One line under the title saying what the action does.
+    pub description: Option<String>,
     pub submit: String,
     pub fields: Vec<Field>,
     /// Field index, then Cancel, then the submit button.
@@ -207,6 +212,7 @@ impl Form {
         Self {
             action: action.into(),
             title: title.into(),
+            description: None,
             submit: submit.into(),
             fields,
             focus: 0,
@@ -513,6 +519,12 @@ impl Form {
                 ok &= field.error.is_none();
             }
         }
+        if ok && self.renames_to_the_same_name() {
+            if let Some(to) = self.fields.iter_mut().find(|f| f.key == "to") {
+                to.error = Some("Choose a different name.".into());
+            }
+            ok = false;
+        }
         if !ok && let Some(i) = self.fields.iter().position(|f| f.error.is_some()) {
             self.focus = i;
         }
@@ -520,6 +532,7 @@ impl Form {
     }
 
     /// Whether Run is available: nothing blocks the form and every consent is given.
+    #[cfg(test)]
     pub(super) fn can_run(&self) -> bool {
         self.blocked.is_none()
             && self.fields.iter().all(|f| {
@@ -554,6 +567,7 @@ impl Form {
     }
 
     /// A hand-over whose two ends are the same agent.
+    #[cfg(test)]
     fn hands_over_to_itself(&self) -> bool {
         if self.action != "agent.handover" {
             return false;

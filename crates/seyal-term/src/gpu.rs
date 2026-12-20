@@ -30,8 +30,12 @@ mod shader;
 #[cfg(test)]
 #[path = "gpu/tests.rs"]
 mod tests;
+#[path = "text_measure.rs"]
+pub(in crate::app) mod text_measure;
 #[path = "ui_gpu.rs"]
 mod ui_gpu;
+#[path = "ui_optical.rs"]
+mod ui_optical;
 #[path = "gpu/window.rs"]
 mod window;
 use self::atlas::*;
@@ -39,11 +43,14 @@ pub(crate) use self::frame::{FrameReadback, FrameTexture};
 use self::instances::*;
 use self::shader::*;
 pub(crate) use self::window::WindowGpu;
-pub(super) const POPOVER_TRAVEL: f32 = 10.0;
+/// The `popin` travel in points; a dialog or the palette (`drop`) travels two and a half times it.
+pub(super) const POPOVER_TRAVEL: f32 = 4.0;
 pub(crate) use images_gpu::{ImageDraw, ImageKey};
 use images_gpu::{ImagePainter, TEXTURE_CACHE_BYTES};
 use ui_gpu::UiRenderer;
-pub(crate) use ui_gpu::{Motion, UiColor, UiRect, UiScene, UiShape, UiText};
+pub(crate) use ui_gpu::{
+    Anchor, Fragment, LensKind, Motion, Radial, UiColor, UiRect, UiScene, UiShadow, UiShape, UiText,
+};
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -61,6 +68,23 @@ struct CellInstance {
 struct ViewUniform {
     size: [f32; 4],
     timeline: [f32; 4],
+    /// The popover surface's scale origin in device pixels (`.xy`), the unclamped spring progress
+    /// of an opening one (`.z`) and 1 in `.w` for a dialog or the palette.
+    popover: [f32; 4],
+    /// Linear luminance of what translucent UI fills usually sit on: the window (`.x`) and a
+    /// floating surface (`.y`). The UI shader uses it to composite fills as if blended in sRGB.
+    backdrop: [f32; 4],
+}
+
+/// The window and floating-surface luminances (linear light) behind translucent UI fills, from
+/// the terminal background that tells the finish apart.
+fn ui_backdrop(background: Rgb) -> [f32; 4] {
+    let luma = |[r, g, b, _]: UiColor| {
+        0.2126 * srgb_to_linear(r) + 0.7152 * srgb_to_linear(g) + 0.0722 * srgb_to_linear(b)
+    };
+    let dark = super::tokens::is_dark([background.0, background.1, background.2, 255]);
+    let window = luma([background.0, background.1, background.2, 255]);
+    [window, luma(super::tokens::popover_fill(dark)), 0.0, 0.0]
 }
 
 pub(crate) struct GpuPainter {
@@ -104,6 +128,14 @@ pub(super) struct FrameAnimation {
     pub pane_progress: f32,
     pub popover_progress: f32,
     pub popover_opening: bool,
+    /// Content that moves with the pane transform fades in with `pane_progress` (tab swap).
+    pub swap_fade: bool,
+    /// Where the popover layer scales from, in device pixels.
+    pub popover_origin: [f32; 2],
+    /// The opening spring's progress before clamping (it overshoots a little), and whether the
+    /// layer is a dialog or the palette (`drop`) rather than a popover (`popin`).
+    pub popover_raw: f32,
+    pub popover_drop: bool,
     /// Seconds on the looping frame clock that drives signal motion (zero when none runs).
     pub clock: f32,
 }
@@ -219,6 +251,8 @@ impl GpuPainter {
             contents: bytemuck::bytes_of(&ViewUniform {
                 size: [1.0, 1.0, 0.0, 0.0],
                 timeline: [1.0, 1.0, 1.0, 0.0],
+                popover: [0.0; 4],
+                backdrop: [0.0; 4],
             }),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
@@ -226,7 +260,7 @@ impl GpuPainter {
             label: Some("cell viewport layout"),
             entries: &[wgpu::BindGroupLayoutEntry {
                 binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                 ty: wgpu::BindingType::Buffer {
                     ty: wgpu::BufferBindingType::Uniform,
                     has_dynamic_offset: false,
@@ -277,7 +311,7 @@ impl GpuPainter {
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("instanced cell shader"),
-            source: wgpu::ShaderSource::Wgsl(CELL_SHADER.into()),
+            source: wgpu::ShaderSource::Wgsl(cell_shader().into()),
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("cell pipeline layout"),
@@ -375,6 +409,7 @@ impl GpuPainter {
             &mut font_system,
             ui_family.as_deref(),
         ));
+        text_measure::install(font_system.db(), ui_family.as_deref());
         let ui = UiRenderer::new(&device, format, &pipeline_layout, ui_family);
         let images = ImagePainter::new(&device, format, &bind_layout, TEXTURE_CACHE_BYTES);
         Self {
@@ -423,6 +458,23 @@ impl GpuPainter {
         self.format
     }
 
+    /// Chooses the interface face from the `ui.font` setting (a comma-separated list, or
+    /// `system`) and re-measures what the approval layout reserves per character.
+    pub(crate) fn set_ui_font(&mut self, wanted: &str) {
+        let family = ui_gpu::ui_family(self.font_system.db(), wanted);
+        if family.as_deref() != self.ui.family_name() {
+            super::approval::note_measured_em(
+                ui_gpu::widest_ascii_em(&mut self.font_system, family.as_deref()).0,
+            );
+            super::approval::note_glyph_ems(&ui_gpu::ascii_em_table(
+                &mut self.font_system,
+                family.as_deref(),
+            ));
+            text_measure::install(self.font_system.db(), family.as_deref());
+            self.ui.set_family(family);
+        }
+    }
+
     pub(crate) fn set_font_size(&mut self, points: f32) {
         self.font_size = points.clamp(6.0, 72.0);
     }
@@ -435,6 +487,10 @@ impl GpuPainter {
         line_height: f32,
     ) {
         self.resolved_family = choose_font_family(&family, &fallback, self.font_system.db());
+        self.ui.set_mono_family(
+            (!self.resolved_family.is_empty() && self.resolved_family != "monospace")
+                .then(|| self.resolved_family.clone()),
+        );
         self.font_style_italic = italic;
         self.ligatures = ligatures;
         self.line_height = line_height.clamp(0.8, 2.0);
@@ -488,6 +544,7 @@ impl GpuPainter {
     }
 
     pub(crate) fn resize_viewport(&mut self, width: u32, height: u32, scale: f32) -> (f32, f32) {
+        text_measure::set_scale(scale);
         let cell = self.measure_cells(scale);
         let cols = (width as f32 / cell.0).floor().max(1.0) as u16;
         let rows = (height as f32 / cell.1).floor().max(1.0) as u16;
@@ -505,6 +562,8 @@ impl GpuPainter {
             bytemuck::bytes_of(&ViewUniform {
                 size: [self.viewport.0, self.viewport.1, 0.0, 0.0],
                 timeline: [1.0, 1.0, 1.0, 0.0],
+                popover: [0.0; 4],
+                backdrop: [0.0; 4],
             }),
         );
         self.resize_storage(rows);
@@ -592,6 +651,7 @@ impl GpuPainter {
 
     /// Offsets are physical pixel deltas from the regular grid, indexed by
     /// screen row and column. The cursor uses the offset of its cell.
+    #[cfg(test)]
     pub(crate) fn upload_rows_positioned(
         &mut self,
         screen: &Screen,
@@ -825,6 +885,10 @@ impl GpuPainter {
                 pane_progress: 1.0,
                 popover_progress: 1.0,
                 popover_opening: true,
+                swap_fade: false,
+                popover_origin: [0.0; 2],
+                popover_raw: 1.0,
+                popover_drop: false,
                 clock: 0.0,
             },
         )
@@ -846,13 +910,32 @@ impl GpuPainter {
             &self.uniform,
             0,
             bytemuck::bytes_of(&ViewUniform {
-                size: [self.viewport.0, self.viewport.1, 0.0, 0.0],
+                size: [
+                    self.viewport.0,
+                    self.viewport.1,
+                    if animation.swap_fade { 1.0 } else { 0.0 },
+                    // The terminal background as packed sRGB bytes (the bits of a float): while a
+                    // swap fades, cells of exactly this colour draw nothing, so the card behind
+                    // them is not lightened by a second, separately fading rectangle.
+                    f32::from_bits(
+                        u32::from(screen.background.0) << 16
+                            | u32::from(screen.background.1) << 8
+                            | u32::from(screen.background.2),
+                    ),
+                ],
                 timeline: [
                     animation.pane_progress.clamp(0.0, 1.0),
                     animation.popover_progress.clamp(0.0, 1.0),
                     if animation.popover_opening { 1.0 } else { 0.0 },
                     animation.clock,
                 ],
+                popover: [
+                    animation.popover_origin[0],
+                    animation.popover_origin[1],
+                    animation.popover_raw,
+                    if animation.popover_drop { 1.0 } else { 0.0 },
+                ],
+                backdrop: ui_backdrop(screen.background),
             }),
         );
         if !self.ui.prepare(
@@ -970,6 +1053,7 @@ impl GpuPainter {
         frame.readback(&self.device, &self.queue)?.pixels()
     }
 
+    #[cfg(test)]
     pub(crate) fn render_snapshot(
         &mut self,
         size: (u32, u32),
@@ -983,6 +1067,24 @@ impl GpuPainter {
         );
         let target = FrameTexture::new(self, size, false);
         self.render(&target.view, size, screen, true)?;
+        Ok(target)
+    }
+
+    /// A snapshot part way through an animation (`animation` carries the progress, the swap
+    /// flag and the popover origin).
+    pub(crate) fn render_snapshot_animated(
+        &mut self,
+        size: (u32, u32),
+        screen: &Screen,
+        animation: FrameAnimation,
+    ) -> Result<FrameTexture, String> {
+        self.upload_rows_with_atlas_retry(
+            screen,
+            &(0..usize::from(self.rows)).collect::<Vec<_>>(),
+            true,
+        );
+        let target = FrameTexture::new(self, size, false);
+        self.render_animated(&target.view, None, screen, true, animation)?;
         Ok(target)
     }
 }
@@ -1022,15 +1124,3 @@ pub(crate) async fn create_headless() -> Result<(GpuPainter, wgpu::AdapterInfo, 
 }
 
 const IDENTITY_TRANSFORM: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
-
-/// Each printable ASCII glyph's width in em in the system UI face (as the window measures it at
-/// start-up), for tests that check text fits its box. `None` when there is no usable face.
-#[cfg(test)]
-pub(crate) fn measure_system_ui_glyphs() -> Option<Vec<f32>> {
-    let mut db = cosmic_text::fontdb::Database::new();
-    db.load_system_fonts();
-    let family = ui_gpu::system_ui_family(&db);
-    let mut fonts = FontSystem::new_with_locale_and_db("en-US".to_owned(), db);
-    let table = ui_gpu::ascii_em_table(&mut fonts, family.as_deref());
-    table.iter().all(|em| *em > 0.0).then_some(table)
-}

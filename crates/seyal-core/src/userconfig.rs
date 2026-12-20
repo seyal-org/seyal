@@ -517,4 +517,13 @@ mod tests {
         assert_eq!(p.keys[0].action, "pane.zoom_toggle");
         assert!(p.problems.is_empty(), "{:?}", p.problems);
     }
+
+    #[test]
+    fn every_sidebar_depth_loads_from_a_config_file() {
+        for depth in ["tabs", "panes", "workspaces"] {
+            let p = parse(&format!("[ui]\nsidebar_mode = \"{depth}\"\n"));
+            assert!(p.problems.is_empty(), "{depth}: {:?}", p.problems);
+            assert_eq!(p.values["ui.sidebar_mode"].0, json!(depth));
+        }
+    }
 }

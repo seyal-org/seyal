@@ -48,6 +48,7 @@ fn ime_commit_sends_each_committed_text_once_in_order_and_preedit_never_reaches_
         pane: "p1".into(),
         session: sid.clone(),
         rect: [0.0, 0.0, 1.0, 1.0],
+        floating: false,
     }];
     app.focused = "p1".into();
     let commits = [
@@ -104,7 +105,8 @@ fn every_interactive_accessibility_node_has_a_role_and_a_text_name_and_state_is_
         AccessiblePane {
             id: "pane-1".into(),
             screen: Arc::new(screen.clone()),
-            header: [10.0, 20.0, 350.0, 29.0],
+            header: [10.0, 20.0, 350.0, 42.0],
+            pop_out: None,
             zoomed: true,
             title: "Shell".into(),
             tab: "Terminal".into(),
@@ -113,7 +115,8 @@ fn every_interactive_accessibility_node_has_a_role_and_a_text_name_and_state_is_
         AccessiblePane {
             id: "pane-2".into(),
             screen: Arc::new(screen),
-            header: [400.0, 20.0, 350.0, 29.0],
+            header: [400.0, 20.0, 350.0, 42.0],
+            pop_out: None,
             zoomed: false,
             title: "Shell".into(),
             tab: "Terminal".into(),

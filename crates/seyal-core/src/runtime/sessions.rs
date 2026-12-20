@@ -271,6 +271,16 @@ impl Runtime {
             err("spawn_failed", e.to_string())
         })?;
         s.set_login_shell(login_shell);
+        // The cursor shape and blink the settings choose, until a program asks for another.
+        s.set_start_cursor(
+            crate::screen_sync::cursor_style_named(&self.setting_str("term.cursor_style"))
+                .unwrap_or(crate::engine::api::CursorStyle::Block),
+            self.settings
+                .locked()
+                .get("term.cursor_blink")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true),
+        );
         // Re-check the cap where we insert, so concurrent creates cannot exceed it.
         let mut m = self.sessions.locked();
         if m.len() >= MAX_SESSIONS && !m.contains_key(id) {

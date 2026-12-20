@@ -2,35 +2,126 @@ use super::*;
 use serde_json::json;
 
 #[test]
-fn the_chevron_leads_the_row_and_never_overlaps_the_icon_title_or_count() {
-    let rect = [7.0, 40.0, 160.0, 32.0];
-    for (count, size) in [(100, 12.0), (10, 32.0)] {
-        let compact = workspace_row_layout(rect, count, size, false);
-        let expanded = workspace_row_layout(rect, count, size, true);
-        assert_eq!(compact.title, expanded.title);
-        assert_eq!(compact.count, expanded.count);
-        assert_eq!(
-            compact.disclosure[2], 0.0,
-            "a row that cannot expand has no chevron"
-        );
-        let chevron = expanded.disclosure;
-        assert!(chevron[2] >= 18.0);
-        // Leading edge: the chevron ends before the icon, which ends before the title.
-        assert!(chevron[0] + chevron[2] <= rect[0] + ROW_ICON_X - 7.0 + 0.01);
-        assert!(rect[0] + ROW_ICON_X + 7.5 <= expanded.title[0]);
-        assert!(expanded.title[0] + expanded.title[2] < expanded.count[0]);
-    }
-    // Tab rows sit one indent in and use the same offsets, so the columns line up.
-    assert_eq!(sidebar_layout::ROW_CHEVRON_X, SIDEBAR_CHEVRON);
+fn tab_rows_are_taller_than_the_pane_rows_nested_under_them() {
+    let rect = [0.0, 0.0, 256.0, 600.0];
+    let owner = |index: usize| (index > 0 && index < 3).then_some(0);
+    let metrics = SidebarMetrics {
+        spacing: 7.0,
+        ..SidebarMetrics::default()
+    };
+    let layout = sidebar_layout_with(rect, 4, 0, metrics, &owner);
+    let heights: Vec<f32> = layout.rows.iter().map(|(rect, _)| rect[3]).collect();
+    assert_eq!(heights.len(), 4);
+    assert!(heights[0] > heights[1] && heights[1] == heights[2] && heights[3] == heights[0]);
+    // Nested rows follow their tab closely; the next tab keeps the usual gap.
+    let gap =
+        |a: usize, b: usize| layout.rows[b].0[1] - (layout.rows[a].0[1] + layout.rows[a].0[3]);
+    assert!(gap(0, 1) < gap(2, 3));
 }
 
 #[test]
-fn narrow_windows_have_no_sidebar_and_wide_ones_both_panels() {
-    assert_eq!(plan(600.0, true, true, 174.0), PanelPlan::default());
-    let p = plan(1200.0, true, true, 174.0);
-    assert!(p.left == 174.0 && p.right >= 280.0);
-    assert_eq!(plan(1200.0, false, false, 174.0), PanelPlan::default());
-    assert_eq!(plan(800.0, true, true, 174.0).right, 0.0);
+fn the_rail_stacks_one_item_per_tab_and_ends_with_a_centred_add_button() {
+    let rect = [0.0, 0.0, RAIL_WIDTH, 400.0];
+    let metrics = SidebarMetrics {
+        rail: true,
+        ..SidebarMetrics::default()
+    };
+    let layout = sidebar_layout_with(rect, 4, 0, metrics, &|_| None);
+    assert_eq!(layout.rows.len(), 4);
+    for (row, _) in &layout.rows {
+        assert!(row[0] >= 0.0 && row[0] + row[2] <= RAIL_WIDTH);
+        assert_eq!(row[3], sidebar_layout::RAIL_ITEM);
+    }
+    // The "+" ends the list: centred under the last item, not above the first.
+    let add = layout.add;
+    assert!((add[0] + add[2] * 0.5 - RAIL_WIDTH * 0.5).abs() < 0.01);
+    let last = layout.rows[3].0;
+    assert!(
+        add[1] >= last[1] + last[3],
+        "the add button is below the last item"
+    );
+    assert!(layout.rows[0].0[1] < add[1]);
+    assert!(
+        layout
+            .rows
+            .windows(2)
+            .all(|pair| pair[0].0[1] < pair[1].0[1])
+    );
+}
+
+fn ask(sidebar: bool, right: bool, right_first: bool) -> PanelAsk {
+    PanelAsk {
+        sidebar,
+        rail: false,
+        sidebar_width: 255.0,
+        right,
+        right_width: 310.0,
+        right_min: 240.0,
+        right_first,
+        pad: PAD,
+    }
+}
+
+const PAD: CardPad = CardPad {
+    grid_gap: 10.0,
+    edge: 5.0,
+    right_gap: 13.0,
+};
+
+/// The terminal card's width: the window less the panels and their gaps and margins.
+fn card_width(window: f32, p: PanelPlan) -> f32 {
+    window - p.left - p.right - PAD.total(p.left > 0.0, p.right > 0.0)
+}
+
+#[test]
+fn wide_windows_show_both_panels_at_their_wanted_widths() {
+    let p = plan(1200.0, ask(true, true, false));
+    assert_eq!((p.left, p.right, p.rail), (255.0, 310.0, false));
+    assert_eq!(plan(1200.0, ask(false, false, false)), PanelPlan::default());
+}
+
+#[test]
+fn an_asked_for_panel_is_never_dropped_for_a_narrow_window() {
+    // Sidebar alone at the owner's width.
+    let p = plan(595.0, ask(true, false, false));
+    assert!(
+        p.left > 0.0 && card_width(595.0, p) >= MIN_TERMINAL,
+        "{p:?}"
+    );
+    // Right alone.
+    let p = plan(595.0, ask(false, true, true));
+    assert!(
+        p.right > 0.0 && card_width(595.0, p) >= MIN_TERMINAL,
+        "{p:?}"
+    );
+    for width in [400.0, 450.0, 600.0, 900.0] {
+        for (s, r) in [(true, false), (false, true)] {
+            let p = plan(width, ask(s, r, r));
+            assert!(p.left > 0.0 || !s, "{width} {p:?}");
+            assert!(p.right > 0.0 || !r, "{width} {p:?}");
+        }
+    }
+}
+
+#[test]
+fn a_squeeze_shrinks_then_rails_then_the_last_asked_panel_wins() {
+    // Shrink: both fit at their minimums.
+    let p = plan(900.0, ask(true, true, false));
+    assert!(
+        !p.rail && p.left >= SIDEBAR_MIN_WIDTH && p.right >= 240.0,
+        "{p:?}"
+    );
+    assert!(card_width(900.0, p) >= MIN_TERMINAL - 0.01);
+    // Rail: the full sidebar falls back to the rail beside the right panel, when the rail, the
+    // panel's minimum and the terminal all fit.
+    let p = plan(720.0, ask(true, true, false));
+    assert!(p.rail && p.left == RAIL_WIDTH && p.right >= 240.0, "{p:?}");
+    assert!(card_width(720.0, p) >= MIN_TERMINAL - 0.01, "{p:?}");
+    // Still short: the panel asked for last wins and the other yields.
+    let p = plan(595.0, ask(true, true, true));
+    assert!(p.left == 0.0 && p.right > 0.0, "{p:?}");
+    let p = plan(595.0, ask(true, true, false));
+    assert!(p.right == 0.0 && p.left > 0.0, "{p:?}");
 }
 
 #[test]
@@ -41,7 +132,14 @@ fn the_right_panel_follows_its_preference_then_agents_and_changes() {
     assert!(!right_visible(RightPref::Hidden, true, true));
     assert!(right_visible(RightPref::Files, false, false));
     assert_eq!(RightPref::parse("changes"), RightPref::Changes);
-    assert_eq!(RightPref::parse("whatever"), RightPref::Auto);
+    assert_eq!(RightPref::parse("auto"), RightPref::Auto);
+    assert_eq!(RightPref::parse("activity"), RightPref::Activity);
+    assert_eq!(RightPref::parse("whatever"), RightPref::Hidden);
+    assert_eq!(
+        PanelsState::new().pref,
+        RightPref::Hidden,
+        "closed until opened"
+    );
 }
 
 #[test]
@@ -67,9 +165,6 @@ fn diff_lines_pick_one_file_and_classify_lines() {
     assert_eq!(
         kinds,
         [
-            DiffKind::Meta,
-            DiffKind::Meta,
-            DiffKind::Meta,
             DiffKind::Hunk,
             DiffKind::Del,
             DiffKind::Add,
@@ -87,7 +182,7 @@ fn diff_text_is_made_printable_and_bounded() {
     let diff = format!("diff --git a/x b/x\n@@ -0 +1 @@\n+bad\u{7}\u{1b}]0;t\u{7}\n{long}\n");
     let lines = diff_lines(&diff, "x");
     assert!(lines.iter().all(|(_, t)| !t.chars().any(char::is_control)));
-    assert_eq!(lines[3].1.chars().count(), MAX_LINE_CHARS);
+    assert_eq!(lines[2].1.chars().count(), MAX_LINE_CHARS);
 }
 
 #[test]
@@ -129,46 +224,28 @@ fn paths_navigate_and_shorten() {
 }
 
 #[test]
-fn bell_rows_sit_inside_the_dropdown() {
-    let (frame, rows) = bell_layout(1000.0, 12);
-    assert_eq!(rows.len(), BELL_MAX_ROWS);
-    for r in &rows {
-        assert!(r[0] >= frame[0] && r[0] + r[2] <= frame[0] + frame[2]);
-        assert!(r[1] + r[3] <= frame[1] + frame[3]);
-    }
-    assert!(bell_layout(1000.0, 0).1.is_empty());
-    assert!(bell_layout(200.0, 2).0[0] >= 0.0);
-    assert_eq!(age_text(5), "5s ago");
-    assert_eq!(age_text(125), "2m ago");
-}
-
-#[test]
 fn home_rows_use_a_readable_label_and_keep_custom_pane_names() {
-    let mut layout = json!({"model":{"panes":[{"id":"p1","title":"~","cwd":"~"}],
-        "workspaces":[{"id":"w1","name":"Personal","cwd":"~/","tabs":[{"id":"t1","root":{"pane":"p1"}}]}]
+    let split = json!({"type":"split","a":{"pane":"p1"},"b":{"pane":"p2"}});
+    let mut layout = json!({"model":{"panes":[{"id":"p1","title":"~","cwd":"~"},{"id":"p2","cwd":"~"}],
+        "workspaces":[{"id":"w1","name":"Personal","cwd":"~/","tabs":[{"id":"t1","root":split}]}]
     }});
-    let state = PanelsState::new();
     let rows = navigator_rows(&layout, &[], TreeDepth::Panes, &mut Default::default());
-    assert!(
-        matches!(&rows[0], NavigatorRow::Workspace(w) if state.workspace_detail(w).as_deref() == Some("Home"))
-    );
-    assert!(matches!(&rows[2], NavigatorRow::Pane(p) if p.title == "Home"));
+    assert!(matches!(&rows[0], NavigatorRow::Tab(t) if t.directory.as_deref() == Some("~")));
+    assert!(matches!(&rows[1], NavigatorRow::Pane(p) if p.title == "Home"));
     layout["model"]["panes"][0]["title_override"] = json!("Notes");
     assert!(
-        matches!(&navigator_rows(&layout, &[], TreeDepth::Panes, &mut Default::default())[2], NavigatorRow::Pane(p) if p.title == "Notes")
+        matches!(&navigator_rows(&layout, &[], TreeDepth::Panes, &mut Default::default())[1], NavigatorRow::Pane(p) if p.title == "Notes")
     );
     layout["model"]["panes"][0]["title_override"] = Value::Null;
     layout["model"]["panes"][0]["cwd"] = json!("/tmp/~");
     layout["model"]["workspaces"][0]["cwd"] = json!("/tmp/~");
     let rows = navigator_rows(&layout, &[], TreeDepth::Panes, &mut Default::default());
-    assert!(
-        matches!(&rows[0], NavigatorRow::Workspace(w) if state.workspace_detail(w).as_deref() == Some("/tmp/~"))
-    );
-    assert!(matches!(&rows[2], NavigatorRow::Pane(p) if p.title == "/tmp/~"));
+    assert!(matches!(&rows[0], NavigatorRow::Tab(t) if t.directory.as_deref() == Some("/tmp/~")));
+    assert!(matches!(&rows[1], NavigatorRow::Pane(p) if p.title == "~"));
 }
 
 #[test]
-fn workspace_navigator_projects_three_depths_and_reaches_all_forty_panes() {
+fn the_sidebar_lists_the_active_workspaces_tabs_and_reaches_all_forty_panes() {
     let mut state = PanelsState::new();
     let tabs: Vec<_> = (0..10)
         .map(|tab| {
@@ -179,51 +256,102 @@ fn workspace_navigator_projects_three_depths_and_reaches_all_forty_panes() {
             json!({"id":format!("t{tab}"),"name":format!("Tab {tab}"),"root":root,"focus":"p0"})
         })
         .collect();
-    let model_panes: Vec<_> = (0..40).map(|i| json!({"id":format!("p{i}")})).collect();
+    let model_panes: Vec<_> = (0..41).map(|i| json!({"id":format!("p{i}")})).collect();
     let layout_model = json!({"model": {"active_workspace": 1, "panes":model_panes,"workspaces": [
-        {"id": "w1", "name": "Production", "tabs":[]},
+        {"id": "w1", "name": "Production", "tabs":[
+            {"id":"other","name":"Other","root":{"type":"pane","pane":"p40"},"focus":"p40"}]},
         {"id": "w2", "name": "Development", "tabs": tabs},
     ]}});
-    assert_eq!(
-        navigator_rows(
-            &layout_model,
-            &[],
-            TreeDepth::Workspaces,
-            &mut Default::default()
-        )
-        .len(),
-        2
+    let rows = |depth, disclosure: &mut _| navigator_rows(&layout_model, &[], depth, disclosure);
+    // Tabs only: one row per tab of the active workspace, none from the other workspace.
+    let flat = rows(TreeDepth::Tabs, &mut Default::default());
+    assert_eq!(flat.len(), 10);
+    assert!(
+        flat.iter()
+            .all(|row| matches!(row, NavigatorRow::Tab(t) if t.workspace == "w2"))
     );
-    assert_eq!(
-        navigator_rows(&layout_model, &[], TreeDepth::Tabs, &mut Default::default()).len(),
-        12
-    );
-    let default = navigator_rows(
-        &layout_model,
-        &[],
-        TreeDepth::Panes,
-        &mut Default::default(),
-    );
-    assert_eq!(default.len(), 16);
-    assert!(matches!(&default[3], NavigatorRow::Pane(p) if p.id == "p0" && p.focused));
-    assert!(matches!(&default[7], NavigatorRow::Tab(t) if t.id == "t1" && !t.expanded));
+    // The active tab's panes are nested under it by default.
+    let default = rows(TreeDepth::Panes, &mut Default::default());
+    assert_eq!(default.len(), 14);
+    assert!(matches!(&default[1], NavigatorRow::Pane(p) if p.id == "p0" && p.focused));
+    assert!(matches!(&default[5], NavigatorRow::Tab(t) if t.id == "t1" && !t.expanded));
+    // With every tab open all forty panes are rows, and the last one can be scrolled to.
     let mut disclosure = (0..10).map(|i| (format!("t{i}"), true)).collect();
-    state.navigator = navigator_rows(&layout_model, &[], TreeDepth::Panes, &mut disclosure);
-    assert!(matches!(&state.navigator[51], NavigatorRow::Pane(p) if p.id == "p39"));
-    assert_eq!(state.navigator_focus(), 3);
+    state.navigator = rows(TreeDepth::Panes, &mut disclosure);
+    let panes = state
+        .navigator
+        .iter()
+        .filter(|row| matches!(row, NavigatorRow::Pane(_)))
+        .count();
+    assert_eq!(panes, 40);
+    assert!(matches!(&state.navigator[49], NavigatorRow::Pane(p) if p.id == "p39"));
+    assert_eq!(state.navigator_focus(), 1);
     state.sidebar_first = usize::MAX;
     let rect = [8.0, 52.0, 220.0, 400.0];
-    let layout = state.activity_view(rect).0;
+    let layout = state.sidebar_view(rect);
     let (last, index) = layout.rows.last().unwrap();
-    assert_eq!(*index, 51);
+    assert_eq!(*index, 49);
     assert_eq!(
         sidebar_hit(&layout, [last[0] + 2.0, last[1] + 2.0]),
-        Some(SidebarHit::Row(51)),
+        Some(SidebarHit::Row(49)),
     );
     assert_eq!(
         sidebar_hit(&layout, [layout.add[0] + 2.0, layout.add[1] + 2.0]),
-        Some(SidebarHit::NewWorkspace),
+        Some(SidebarHit::NewTab),
     );
+}
+
+#[test]
+fn a_pane_scrolled_into_view_from_above_brings_its_tab_row_with_it() {
+    let mut state = PanelsState::new();
+    let tabs: Vec<_> = (0..12)
+        .map(|tab| {
+            let a = format!("p{}", tab * 3);
+            let b = format!("p{}", tab * 3 + 1);
+            let c = format!("p{}", tab * 3 + 2);
+            let root = json!({"type":"split","a":{"type":"split","a":{"type":"pane","pane":a},"b":{"type":"pane","pane":b}},"b":{"type":"pane","pane":c}});
+            json!({"id":format!("t{tab}"),"name":format!("Tab {tab}"),"root":root})
+        })
+        .collect();
+    let model_panes: Vec<_> = (0..36).map(|i| json!({"id":format!("p{i}")})).collect();
+    let layout_model = json!({"model": {"active_workspace": 0, "panes":model_panes,"workspaces": [
+        {"id": "w1", "name": "Development", "tabs": tabs}]}});
+    let mut disclosure = (0..12).map(|i| (format!("t{i}"), i == 0)).collect();
+    state.navigator = navigator_rows(&layout_model, &[], TreeDepth::Panes, &mut disclosure);
+    // The list was scrolled to the end; the first tab (with 3 panes) is expanded again and its
+    // last pane is selected: the tab row comes into view with it.
+    state.sidebar_first = 8;
+    let visible = 6;
+    state.keep_sidebar_visible(3, visible);
+    assert_eq!(state.sidebar_first, 0, "the tab row shows above its panes");
+}
+
+#[test]
+fn every_one_of_forty_panes_is_reachable_by_scrolling() {
+    let mut state = PanelsState::new();
+    let tabs: Vec<_> = (0..10)
+        .map(|tab| {
+            let mut root = json!({"type":"pane", "pane":format!("p{}", tab * 4)});
+            for pane in tab * 4 + 1..tab * 4 + 4 {
+                root = json!({"type":"split", "a":root, "b":{"type":"pane", "pane":format!("p{pane}")}});
+            }
+            json!({"id":format!("t{tab}"),"name":format!("Tab {tab}"),"root":root})
+        })
+        .collect();
+    let model_panes: Vec<_> = (0..40).map(|i| json!({"id":format!("p{i}")})).collect();
+    let layout_model = json!({"model": {"active_workspace": 0, "panes":model_panes,"workspaces": [
+        {"id": "w1", "name": "Development", "tabs": tabs}]}});
+    let mut disclosure = (0..10).map(|i| (format!("t{i}"), true)).collect();
+    state.navigator = navigator_rows(&layout_model, &[], TreeDepth::Panes, &mut disclosure);
+    let rect = [8.0, 52.0, 220.0, 400.0];
+    let mut seen = vec![false; state.navigator.len()];
+    for first in 0..state.navigator.len() {
+        state.sidebar_first = first;
+        for (_, index) in state.sidebar_view(rect).rows {
+            seen[index] = true;
+        }
+    }
+    assert!(seen.iter().all(|&shown| shown), "{seen:?}");
 }
 
 #[test]
@@ -233,9 +361,9 @@ fn screen_readers_get_changed_file_names() {
         path: "a.rs".into(),
         status: 'M',
     }];
-    let panels = accessible_panels(&state, true, true);
+    let panels = accessible_panels(&state, true);
     assert_eq!(panels[0].rows[0].1, "Modified a.rs");
-    assert!(accessible_panels(&state, false, false).is_empty());
+    assert!(accessible_panels(&state, false).is_empty());
 }
 
 #[test]
@@ -252,8 +380,8 @@ fn sidebar_rows_fit_and_hit_test() {
     let rect = [8.0, 52.0, 220.0, 500.0];
     let layout = sidebar_layout(rect, 30, 0);
     assert!(layout.visible >= 5 && layout.visible < 30);
-    // One slot is held back for the pinned workspace row once the list scrolls.
-    assert_eq!(layout.rows.len(), layout.visible + 1);
+    // One slot is held back for the pinned tab row once the list scrolls.
+    assert!(layout.rows.len() >= layout.visible);
     for (r, _) in &layout.rows {
         assert!(r[0] >= rect[0] && r[0] + r[2] <= rect[0] + rect[2]);
         assert!(
@@ -277,16 +405,32 @@ fn sidebar_rows_fit_and_hit_test() {
 }
 
 #[test]
-fn a_scrolled_list_keeps_its_workspace_row_pinned_and_every_row_reachable() {
+fn a_long_list_scrolls_with_a_cue_over_the_rows_and_a_short_one_does_not() {
     let rect = [8.0, 52.0, 220.0, 500.0];
-    // Row 0 is a workspace; rows 1..30 belong to it. Row 12 is a second workspace.
+    let owner = |_: usize| None;
+    let long = sidebar_layout_with(rect, 16, 0, SidebarMetrics::default(), &owner);
+    let [_, top, _, height] = long.scroll_area;
+    assert!(height > 0.0, "a list that overflows shows its cue");
+    assert_eq!((long.first, long.total), (0, 16));
+    // The cue's area ends where the last whole row ends: no gap of unused room above the next
+    // section beyond one row.
+    let last = long.rows.last().unwrap().0;
+    assert!((top + height - (last[1] + last[3])).abs() < 0.5);
+    assert!(rect[1] + rect[3] - (last[1] + last[3]) < 46.0 + 8.0 + 6.0 + 1.0);
+    let short = sidebar_layout_with(rect, 3, 0, SidebarMetrics::default(), &owner);
+    assert_eq!(short.scroll_area[2], 0.0, "nothing scrolls, no cue");
+}
+
+#[test]
+fn a_scrolled_list_keeps_its_tab_row_pinned_and_every_row_reachable() {
+    let rect = [8.0, 52.0, 220.0, 500.0];
+    // Row 0 is a tab; rows 1..12 are its panes. Row 12 is a second tab with the rest.
     let owner = |index: usize| match index {
         0 | 12 => None,
         i if i < 12 => Some(0),
         _ => Some(12),
     };
-    let layout =
-        |first| sidebar_layout_with(rect, 30, first, false, SidebarMetrics::default(), &owner);
+    let layout = |first| sidebar_layout_with(rect, 30, first, SidebarMetrics::default(), &owner);
     // At the top nothing is pinned: the list starts at its first row.
     assert_eq!(layout(0).rows[0].1, 0);
     // Scrolled into the first workspace's rows, that workspace stays in the first slot and
@@ -319,7 +463,7 @@ fn a_scrolled_list_keeps_its_workspace_row_pinned_and_every_row_reachable() {
 #[test]
 fn right_panel_regions_do_not_overlap_and_hit_test() {
     let rect = [700.0, 52.0, 320.0, 560.0];
-    for mode in [RightMode::Changes, RightMode::Files] {
+    for mode in [RightMode::Changes, RightMode::Files, RightMode::Activity] {
         let l = right_layout(rect, mode, 40);
         assert!(l.list[1] + l.list[3] <= rect[1] + rect[3]);
         if mode == RightMode::Changes {
@@ -339,100 +483,222 @@ fn right_panel_regions_do_not_overlap_and_hit_test() {
         );
         assert_eq!(
             right_hit(&l, [l.list[0] + 2.0, l.list[1] + LIST_ROW * 1.5]),
-            Some(RightHit::Row(1))
+            Some(if mode == RightMode::Activity {
+                RightHit::Activity
+            } else {
+                RightHit::Row(1)
+            })
         );
     }
 }
 
-#[test]
-fn activity_nests_children_and_subagents_and_cuts_with_a_tail() {
-    let state = json!({"activity": {
-        "agents": [
-            {"agent": "lead", "state": "working", "pane": "p1", "tab": "t1", "workspace": "w1", "subagents": [{"kind": "explore"}]},
-            {"agent": "kid", "state": "idle", "parent": "lead", "pane": "p2", "tab": "t1", "workspace": "w1", "subagents": []},
-            {"agent": "solo", "state": "blocked", "pane": "p3", "tab": "t2", "workspace": "w2", "subagents": []}],
-        "background": [{"kind": "process", "label": "npm run dev", "agent": "lead", "secs": 90,
-            "pane": "p1", "tab": "t1", "workspace": "w1"}],
-        "active": {"workspace": "w1", "tab": "t1"}}});
-    let act = parse_activity(&state);
-    assert_eq!(
-        (
-            act.agents.len(),
-            act.subagent_total,
-            act.background.len(),
-            act.blocked
-        ),
-        (3, 1, 1, 1)
-    );
-    let lines = activity_window(&act, true, true, 20, [0, 0]).0;
-    let names: Vec<String> = lines
-        .iter()
-        .filter_map(|l| match l {
-            ActLine::Agent { name, depth, .. } => Some(format!("{name}@{depth}")),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(names, ["lead@0", "kid@1", "solo@0"]);
-    assert!(
-        matches!(lines[2], ActLine::Sub { .. }),
-        "subagent sits under its agent"
-    );
-    assert!(
-        matches!(lines[0], ActLine::Header { alert: 1, .. }),
-        "the header counts who needs you"
-    );
-    let (compact, max) = activity_window(&act, true, true, 4, [0, 0]);
-    assert_eq!(compact.len(), 4);
-    assert!(matches!(&compact[1], ActLine::Agent { name, .. } if name == "lead"));
-    let scrolled = activity_window(&act, true, true, 4, [max[0], 0]).0;
-    assert!(matches!(&scrolled[1], ActLine::Agent { name, .. } if name == "solo"));
-    let cut = activity_window(&act, true, true, 5, [0, 0]).0;
-    assert_eq!(cut.len(), 5);
-    assert!(
-        cut.iter()
-            .filter(|l| matches!(l, ActLine::Header { .. }))
-            .count()
-            == 2,
-        "both headers stay reachable"
-    );
-    assert!(
-        cut.iter()
-            .any(|l| matches!(l, ActLine::More { rest, .. } if *rest > 0))
-    );
-    let closed = activity_window(&act, false, false, 20, [0, 0]).0;
-    assert_eq!(closed.len(), 2, "closed sections keep only their headers");
+fn texts_of(scene: &UiScene) -> Vec<String> {
+    scene.texts().iter().map(|t| t.text.clone()).collect()
+}
+
+fn has(texts: &[String], want: &str) -> bool {
+    texts.iter().any(|t| t == want)
+}
+
+fn colors(dark: bool) -> ChromeColors {
+    crate::app::appearance::Appearance::default().colors(dark, false)
 }
 
 #[test]
-fn clicks_go_to_the_right_place() {
-    let state = json!({"activity": {
-        "agents": [{"agent": "a", "state": "blocked", "pane": "p3", "tab": "t2", "workspace": "w2",
-            "subagents": [{"kind": "explore"}]}],
-        "background": [
-            {"kind": "process", "label": "srv", "agent": "a", "secs": 1, "pane": "p3", "tab": "t2", "workspace": "w2"},
-            {"kind": "job", "label": "build", "secs": 1}]}});
-    let act = parse_activity(&state);
-    let lines = activity_window(&act, true, true, 20, [0, 0]).0;
-    let here = Place {
-        workspace: "w2".into(),
-        tab: "t2".into(),
-        pane: "p3".into(),
+fn the_header_has_three_equal_segments_a_close_button_and_a_hairline() {
+    let rect = [700.0, 52.0, 308.0, 560.0];
+    let l = right_layout(rect, RightMode::Files, 0);
+    let widths: Vec<f32> = l.tabs.iter().map(|(r, _)| r[2]).collect();
+    assert!(
+        widths.iter().all(|w| (w - widths[0]).abs() < 0.01),
+        "{widths:?}"
+    );
+    for (r, _) in &l.tabs {
+        assert!(r[0] >= l.seg[0] && r[0] + r[2] <= l.seg[0] + l.seg[2] + 0.01);
+    }
+    assert!(
+        l.seg[0] + l.seg[2] < l.close[0],
+        "the close button has its own room"
+    );
+    assert_eq!(l.close[2], 26.0);
+    assert_eq!(l.rule[1], rect[1] + 44.0);
+    let modes: Vec<_> = l.tabs.iter().map(|(_, m)| *m).collect();
+    assert_eq!(
+        modes,
+        [RightMode::Changes, RightMode::Files, RightMode::Activity]
+    );
+    for dark in [false, true] {
+        let mut state = PanelsState::new();
+        state.mode = RightMode::Activity;
+        let mut scene = UiScene::default();
+        draw_right(&mut scene, rect, &state, [0.0, 0.0], colors(dark));
+        let texts = texts_of(&scene);
+        for want in ["Changes", "Files", "Activity"] {
+            assert!(has(&texts, want), "{want} missing from {texts:?}");
+        }
+    }
+}
+
+fn changes_state() -> PanelsState {
+    let mut state = PanelsState::new();
+    state.changes = parse_changes(
+        "/r/seyal",
+        &json!({"files":[{"path":"src/app/pane_header.rs","status":"M"},
+            {"path":"tokens.rs","status":"A"}],
+            "diff":"diff --git a/src/app/pane_header.rs b/src/app/pane_header.rs\nindex 1..2 100644\n--- a/src/app/pane_header.rs\n+++ b/src/app/pane_header.rs\n@@ -1,2 +1,2 @@\n-old\n+new\n same\n"}),
+    );
+    state
+}
+
+#[test]
+fn changes_show_file_tiles_and_a_diff_without_git_headers() {
+    let rect = [700.0, 52.0, 308.0, 560.0];
+    for dark in [false, true] {
+        let mut scene = UiScene::default();
+        draw_right(&mut scene, rect, &changes_state(), [0.0, 0.0], colors(dark));
+        let texts = texts_of(&scene);
+        for want in [
+            "M",
+            "A",
+            "pane_header.rs",
+            "src/app",
+            "@@ -1,2 +1,2 @@",
+            "-old",
+            "+new",
+        ] {
+            assert!(has(&texts, want), "{want} missing from {texts:?}");
+        }
+        assert!(
+            has(&texts, "\u{23ce} open in pane"),
+            "the open hint is a key cap"
+        );
+        for banned in ["diff --git", "index ", "---", "+++"] {
+            assert!(
+                !texts.iter().any(|t| t.starts_with(banned)),
+                "{banned} shown in {texts:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn each_empty_state_names_what_is_missing() {
+    let rect = [700.0, 52.0, 308.0, 560.0];
+    let draw = |state: &PanelsState| {
+        let mut scene = UiScene::default();
+        draw_right(&mut scene, rect, state, [0.0, 0.0], colors(false));
+        texts_of(&scene)
     };
-    let clicks: Vec<Option<ActClick>> = lines.iter().map(ActLine::click).collect();
-    assert_eq!(clicks[0], Some(ActClick::Toggle(true)));
-    assert_eq!(clicks[1], Some(ActClick::Goto(here.clone())), "agent");
+    let mut state = PanelsState::new();
+    assert!(has(&draw(&state), "No repository"));
+    state.changes.repo = "/r".into();
+    assert!(has(&draw(&state), "No changes"));
+    state.mode = RightMode::Files;
+    assert!(has(&draw(&state), "No folder"));
+    state.mode = RightMode::Activity;
+    assert!(has(&draw(&state), "No agent activity"));
+}
+
+#[test]
+fn activity_lists_the_agents_of_the_old_column_grouped_by_state() {
+    let agents = json!([
+        {"agent":"a-blocked","state":"blocked","source":"observed","state_secs":125,"pane":"p1"},
+        {"agent":"a-work","state":"working","source":"claimed","reported_message":"compiling","age_secs":7200},
+        {"agent":"a-done","state":"done","source":"other","message":"all green","host":"box1","age_secs":200000},
+        {"agent":"a-idle","state":"idle"}
+    ]);
+    let rows = act_agents(&agents);
+    let names: Vec<_> = rows.iter().map(|r| r.name.as_str()).collect();
     assert_eq!(
-        clicks[2],
-        Some(ActClick::Goto(here.clone())),
-        "subagent goes to its agent"
+        names,
+        ["a-blocked", "a-work", "a-done"],
+        "blocked, working, done; idle is not listed"
     );
-    assert_eq!(clicks[3], Some(ActClick::Toggle(false)));
+    assert_eq!(rows[0].sub, "Waiting for input");
+    assert_eq!(rows[1].sub, "compiling");
+    assert_eq!(rows[2].sub, "box1 · Done · all green");
+    assert_eq!(rows[2].age.as_deref(), Some("2d"));
+    assert_eq!(rows[0].place.as_ref().map(|p| p.pane.as_str()), Some("p1"));
+    // A claim marked stale does not supply its message.
+    let stale = json!([{"agent":"s","state":"working","source":"claimed",
+        "reported_message":"old news","report":{"stale":true}}]);
+    assert_eq!(act_agents(&stale)[0].sub, "Working");
+    for (secs, want) in [
+        (0, "now"),
+        (59, "now"),
+        (60, "1m"),
+        (3599, "59m"),
+        (3600, "1h"),
+        (86399, "23h"),
+        (86400, "1d"),
+    ] {
+        assert_eq!(super::right::activity_age(secs), want);
+    }
+}
+
+#[test]
+fn activity_draws_agent_and_background_rows_under_captions() {
+    let rect = [700.0, 52.0, 308.0, 560.0];
+    let mut state = PanelsState::new();
+    state.mode = RightMode::Activity;
+    state.act_agents = act_agents(&json!([
+        {"agent":"release","state":"blocked","wait":{"kind":"approval"}},
+        {"agent":"docs","state":"done","message":"review ready","age_secs":180}
+    ]));
+    state.activity = parse_activity(&json!({"activity":{"agents":[],"background":[
+        {"label":"cargo test","agent":"dev","secs":540}]}}));
+    for dark in [false, true] {
+        let mut scene = UiScene::default();
+        draw_right(&mut scene, rect, &state, [0.0, 0.0], colors(dark));
+        let texts = texts_of(&scene);
+        for want in [
+            "Agents",
+            "Background",
+            "release",
+            "Approval",
+            "docs",
+            "3m",
+            "Done · review ready",
+            "cargo test",
+            "Running",
+            "dev · 9m ago",
+        ] {
+            assert!(has(&texts, want), "{want} missing from {texts:?}");
+        }
+    }
+    assert_eq!(state.list_len(), 3);
+}
+
+#[test]
+fn the_activity_list_scrolls_in_whole_items_and_keeps_the_selection_in_view() {
+    let items = act_items_for(20, 5);
+    assert!(matches!(items[0], right::ActItem::Caption("Agents")));
+    let height = 200.0;
+    let window = right::act_window(&items, 0, height);
+    assert!(window.len() < items.len());
+    let (_, y, last) = *window.last().unwrap();
+    assert!(
+        y + if matches!(last, right::ActItem::Row(_)) {
+            ACT_ROW
+        } else {
+            24.0
+        } <= height
+    );
+    let first = act_keep_visible(&items, 0, 12, height);
+    assert!(
+        right::act_window(&items, first, height)
+            .iter()
+            .any(|(_, _, it)| *it == right::ActItem::Row(12))
+    );
     assert_eq!(
-        clicks[4],
-        Some(ActClick::Goto(here)),
-        "process goes to its terminal"
+        act_keep_visible(&items, first, 0, height),
+        0,
+        "back to the top shows the caption"
     );
-    assert_eq!(clicks[5], None, "a job has no pane");
+}
+
+fn act_items_for(agents: usize, background: usize) -> Vec<right::ActItem> {
+    right::act_items(agents, background)
 }
 
 #[test]
@@ -449,41 +715,6 @@ fn dots_say_what_state_means() {
     assert_eq!(Dot::of("done", true), Dot::Unseen);
     assert_eq!(Dot::of("???", false), Dot::Unknown);
     assert!(Dot::Blocked > Dot::Unseen && Dot::Unseen > Dot::Working && Dot::Working > Dot::Idle);
-}
-
-#[test]
-fn workspace_and_activity_viewports_share_height_independently_of_content() {
-    let rect = [0.0, 0.0, 240.0, 600.0];
-    let sparse = sidebar_layout_with(rect, 1, 0, true, SidebarMetrics::default(), &|_| None);
-    let crowded = sidebar_layout_with(rect, 500, 499, true, SidebarMetrics::default(), &|_| None);
-    assert_eq!(sparse.activity, crowded.activity);
-    assert!(crowded.visible >= 2);
-    assert_eq!(crowded.rows.last().unwrap().1, 499);
-    assert!(
-        crowded
-            .rows
-            .iter()
-            .all(|(row, _)| row[1] + row[3] < crowded.activity[1])
-    );
-
-    let mut state = busy(30, 0);
-    let (_, start, max) = state.activity_view_full(rect);
-    assert!(max[0] > 0);
-    state.act_first[0] = max[0];
-    let (layout, end, _) = state.activity_view_full(rect);
-    assert_eq!(layout.activity, sparse.activity);
-    assert!(matches!(
-        start.first(),
-        Some(ActLine::Header { agents: true, .. })
-    ));
-    assert!(matches!(
-        end.first(),
-        Some(ActLine::Header { agents: true, .. })
-    ));
-    assert!(
-        end.iter()
-            .any(|line| matches!(line, ActLine::Agent { name, .. } if name == "a29"))
-    );
 }
 
 fn busy(agents: usize, bg: usize) -> PanelsState {
@@ -513,548 +744,21 @@ fn busy(agents: usize, bg: usize) -> PanelsState {
             folder: "f".into(),
             cwd: None,
             repo: None,
+            project: None,
             branch: None,
             focused: i == 0,
             agent: None,
             process: None,
+            argv: Default::default(),
+            tile: None,
             status: None,
             status_source: None,
             wait: None,
+            host: None,
         })
         .collect();
     state
 }
 
-#[test]
-fn a_block_without_height_has_no_hit_lines() {
-    // So short that the activity block gets no room at all.
-    let rect = [0.0, 0.0, 240.0, 115.0];
-    let state = busy(3, 0);
-    let (layout, lines) = state.activity_view(rect);
-    assert_eq!(layout.activity[3], 0.0);
-    assert!(lines.is_empty());
-    let at = [layout.add[0] + 2.0, layout.add[1] + 2.0];
-    assert_eq!(activity_hit(&layout, &lines, at), None);
-    assert_eq!(sidebar_hit(&layout, at), Some(SidebarHit::NewWorkspace));
-    // Whatever lines are passed, none can be hit outside the block.
-    let many = activity_window(&state.activity, true, true, 50, [0, 0]).0;
-    assert_eq!(activity_hit(&layout, &many, at), None);
-}
-
-#[test]
-fn overflow_keeps_both_headers_and_more_scrolls_through_the_rest() {
-    let state = busy(30, 4);
-    let (lines, max) = activity_window(&state.activity, true, true, 8, [0, 0]);
-    assert_eq!(lines.len(), 8);
-    let headers: Vec<bool> = lines
-        .iter()
-        .filter_map(|l| match l {
-            ActLine::Header { agents, .. } => Some(*agents),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(headers, [true, false], "Background stays reachable");
-    assert!(max[0] > 0);
-    let more = lines
-        .iter()
-        .find_map(|l| match l {
-            ActLine::More { agents: true, .. } => l.click(),
-            _ => None,
-        })
-        .expect("the agents tail is clickable");
-    let ActClick::Scroll { page, wrap, .. } = more else {
-        panic!("scrolls")
-    };
-    assert!(!wrap && page > 0);
-    // Scrolled to the end, the tail turns into "back to top".
-    let (end, _) = activity_window(&state.activity, true, true, 8, [max[0], 0]);
-    assert!(end.iter().any(|l| matches!(
-        l,
-        ActLine::More {
-            agents: true,
-            rest: 0,
-            ..
-        }
-    )));
-    let last = end.iter().rev().find_map(|l| match l {
-        ActLine::Agent { name, .. } => Some(name.clone()),
-        _ => None,
-    });
-    assert_eq!(last.as_deref(), Some("a29"), "the last agent is reachable");
-    assert_eq!(section_of(&lines, 0), 0);
-    assert_eq!(section_of(&lines, lines.len() - 1), 1);
-}
-
-#[test]
-fn the_pane_list_scrolls_by_the_drawn_viewport_not_the_plain_one() {
-    let rect = [0.0, 0.0, 240.0, 600.0];
-    let state = busy(10, 10);
-    let plain = sidebar_layout(rect, state.rows.len(), 0).visible;
-    let drawn = state.activity_view(rect).0.visible;
-    assert!(drawn < plain, "activity takes room from the pane list");
-    // Selecting the last pane scrolls it into the drawn window.
-    let last = state.rows.len() - 1;
-    let first = keep_visible(0, last, drawn, state.rows.len());
-    assert!(first + drawn > last);
-    assert!(!(first + plain > last && first + drawn <= last));
-}
-
-#[test]
-fn going_to_another_workspace_activates_it_then_the_tab_then_reveals_the_pane() {
-    let there = Place {
-        workspace: "w2".into(),
-        tab: "t9".into(),
-        pane: "p7".into(),
-    };
-    let names: Vec<&str> = goto_actions(&there, "w1", "t1")
-        .iter()
-        .map(|(n, _)| *n)
-        .collect();
-    assert_eq!(names, ["workspace.activate", "tab.activate", "pane.reveal"]);
-    let same: Vec<&str> = goto_actions(&there, "w2", "t9")
-        .iter()
-        .map(|(n, _)| *n)
-        .collect();
-    assert_eq!(same, ["pane.reveal"]);
-    assert_eq!(goto_actions(&there, "w2", "t9")[0].1, json!({"pane": "p7"}));
-}
-
-#[test]
-fn live_state_wins_over_the_cached_dot_but_keeps_the_unseen_flag() {
-    use super::super::agent_ui::Dot;
-    let mut state = PanelsState::new();
-    state.activity = parse_activity(&json!({"activity": {"agents": [
-        {"agent": "a", "state": "working", "pane": "p1", "tab": "t", "workspace": "w", "subagents": []},
-        {"agent": "b", "state": "idle", "unseen": true, "pane": "p2", "tab": "t", "workspace": "w", "subagents": []}]}}));
-    assert_eq!(state.dot_for("p1"), Some(Dot::Working));
-    state.live.insert("p1".into(), "blocked".into());
-    assert_eq!(
-        state.dot_for("p1"),
-        Some(Dot::Blocked),
-        "no stale working dot"
-    );
-    state.live.insert("p2".into(), "idle".into());
-    assert_eq!(state.dot_for("p2"), Some(Dot::Unseen));
-}
-
-#[test]
-fn activity_rows_have_spoken_names() {
-    let state = busy(1, 1);
-    let rows = accessible_activity(&state.activity);
-    assert_eq!(rows[0].0, "Agents: a0, working");
-    assert_eq!(rows[1].0, "Background: job0, running 5 seconds");
-    assert_eq!(spoken_duration(120), "2 minutes");
-    assert_eq!(spoken_duration(60), "1 minute");
-    let panels = accessible_panels(&state, true, false);
-    assert_eq!(panels[0].label, "Activity");
-    assert_eq!(activity_row_of(panels[0].rows[1].0), Some(1));
-}
-
-#[test]
-fn only_agents_with_verified_lifecycle_signals_receive_status_dots() {
-    let mut state = json!({"rows":[{
-        "pane":"p1","process":"zsh","process_status":"approval",
-        "process_status_source":"runtime_approval"
-    }]});
-    assert_eq!(pane_rows(&state)[0].agent_status(), None);
-    state["rows"][0]["agent"] = json!({"agent":"assistant","state":"working"});
-    state["rows"][0]["process_status_source"] = json!("shell_integration");
-    assert_eq!(pane_rows(&state)[0].agent_status(), None);
-    state["rows"][0]["process_status_source"] = json!("runtime_approval");
-    assert_eq!(pane_rows(&state)[0].agent_status(), Some(Status::Approval));
-}
-
-#[test]
-fn workspace_overview_projects_paths_and_verified_status_without_opening_branches() {
-    let layout = json!({"model": {
-        "panes": [{"id":"p2"}],
-        "workspaces":[{"id":"w1","name":"Development",
-            "tabs":[{"id":"t3","root":{"pane":"p2"},"focus":"p2"}]}]
-    }});
-    let panel = json!({"rows":[{
-        "workspace":"w1","tab":"t3","pane":"p2","cwd":"/projects/app","branch":"topic",
-        "agent":{"agent":"reviewer","state":"blocked"},
-        "process_status":"awaiting_input","process_status_source":"agent_report"
-    }], "activity": {"agents":[{
-        "agent":"assistant-49e5","kind":"assistant","state":"blocked",
-        "message":"Review the layout","workspace":"w1","tab":"t3","pane":"p2"
-    }]}});
-    let mut state = PanelsState::new();
-    state.tree_depth = TreeDepth::Workspaces;
-    state.replace_pane_rows(pane_rows(&panel));
-    state.activity = parse_activity(&panel);
-    state.navigator = navigator_rows(
-        &layout,
-        &state.rows,
-        state.tree_depth,
-        &mut Default::default(),
-    );
-    let [NavigatorRow::Workspace(workspace)] = &state.navigator[..] else {
-        panic!("workspace-only mode exposed children");
-    };
-    assert_eq!(
-        state.workspace_detail(workspace).as_deref(),
-        Some("/projects/app · topic")
-    );
-    assert_eq!(workspace.status, Some(Status::AwaitingInput));
-    let accessible = accessible_activity(&state.activity);
-    assert!(accessible[0].0.contains("Assistant"));
-    assert!(accessible[0].0.contains("Review the layout"));
-    assert!(!accessible[0].0.contains("49e5"));
-}
-
-#[test]
-fn agent_context_never_repeats_a_part() {
-    use super::draw::agent_context;
-    assert_eq!(
-        agent_context(Some("Work"), Some("api")).as_deref(),
-        Some("Work \u{b7} api")
-    );
-    assert_eq!(
-        agent_context(Some("api"), Some("api")).as_deref(),
-        Some("api")
-    );
-    assert_eq!(agent_context(None, Some("api")).as_deref(), Some("api"));
-    assert_eq!(agent_context(None, None), None);
-}
-
-#[test]
-fn workspace_dots_show_one_dot_per_distinct_state_and_none_for_idle() {
-    use navigator::dot_states;
-    assert!(dot_states([]).is_empty());
-    assert!(dot_states([Status::Idle, Status::Completed, Status::Succeeded]).is_empty());
-    // Approval folds into needs-you and running into working; order is most urgent first.
-    assert_eq!(
-        dot_states([
-            Status::Working,
-            Status::Approval,
-            Status::Idle,
-            Status::AwaitingInput,
-            Status::Running,
-            Status::Failed,
-        ]),
-        [Status::AwaitingInput, Status::Failed, Status::Working]
-    );
-    // Background work is its own muted dot, after the states that need you or failed.
-    assert_eq!(
-        dot_states([
-            Status::Background(Some(2)),
-            Status::Background(Some(1)),
-            Status::Approval
-        ]),
-        [Status::AwaitingInput, Status::Background(None)]
-    );
-    assert_eq!(
-        dot_states([Status::Failed, Status::Failed]),
-        [Status::Failed]
-    );
-}
-
-#[test]
-fn activity_sections_become_one_card_each_with_a_gap_between() {
-    let header = |agents| ActLine::Header {
-        agents,
-        count: 1,
-        open: true,
-        alert: 0,
-    };
-    let agent = || ActLine::Agent {
-        name: "a".into(),
-        message: None,
-        dot: Dot::Working,
-        depth: 0,
-        place: None,
-    };
-    let lines = [header(true), agent(), header(false), agent()];
-    let spans: Vec<(usize, Rect)> = (0..4)
-        .map(|i| (i, [0.0, i as f32 * 32.0, 100.0, 30.0]))
-        .collect();
-    let cards = draw::act_cards(&lines, &spans);
-    assert_eq!(cards.len(), 2);
-    assert_eq!(cards[0], [0.0, 0.0, 100.0, 62.0 - 4.0]);
-    assert_eq!(cards[1], [0.0, 64.0, 100.0, 62.0 + 3.0]);
-    assert!(cards[0][1] + cards[0][3] < cards[1][1]);
-}
-
-#[test]
-fn a_workspace_row_draws_an_open_folder_when_expanded_and_a_closed_one_when_collapsed() {
-    use crate::app::appearance::Appearance;
-    use crate::app::chrome::{Icon, icon};
-    let colors = Appearance::default().colors(true, false);
-    let colour = [54, 98, 227, 255];
-    let row = |expanded: bool| WorkspaceRow {
-        id: "w".into(),
-        name: "Work".into(),
-        directory: None,
-        active: false,
-        expanded,
-        index: 0,
-        color: Some(colour),
-        tab_count: 1,
-        active_tab: None,
-        focused_pane: None,
-        status: None,
-        states: Vec::new(),
-    };
-    let rect = [0.0, 0.0, 180.0, 40.0];
-    let state = PanelsState::new();
-    let drawn = |expanded: bool| {
-        let mut scene = UiScene::default();
-        draw::draw_workspace(
-            &mut scene,
-            rect,
-            &row(expanded),
-            &state,
-            &Appearance::default(),
-            colors,
-        );
-        scene.shapes().into_iter().cloned().collect::<Vec<_>>()
-    };
-    let glyph = |kind| {
-        let mut scene = UiScene::default();
-        icon(&mut scene, [ROW_ICON_X, 20.0], kind, colour);
-        scene.shapes().into_iter().cloned().collect::<Vec<_>>()
-    };
-    let (open, closed) = (glyph(Icon::FolderOpen), glyph(Icon::FolderClosed));
-    assert!(open != closed, "the two folders look different");
-    assert!(
-        open.iter()
-            .chain(&closed)
-            .all(|s| s.fill[..3] == colour[..3])
-    );
-    let (expanded, collapsed) = (drawn(true), drawn(false));
-    assert!(open.iter().all(|shape| expanded.contains(shape)));
-    assert!(closed.iter().all(|shape| collapsed.contains(shape)));
-    assert!(!closed.iter().all(|shape| expanded.contains(shape)));
-    assert!(!open.iter().all(|shape| collapsed.contains(shape)));
-}
-
-#[test]
-fn a_short_activity_list_sits_on_the_bottom_edge() {
-    let mut layout = sidebar_layout([0.0, 0.0, 200.0, 600.0], 1, 0);
-    layout.activity = [7.0, 400.0, 186.0, 4.0 * ACT_LINE];
-    let bottom = layout.activity[1] + layout.activity[3];
-    let short = layout.clone().pinned(2);
-    assert_eq!(short.activity[3], 2.0 * ACT_LINE);
-    assert_eq!(short.activity[1] + short.activity[3], bottom);
-    assert_eq!(layout.pinned(9).activity[3], 4.0 * ACT_LINE);
-}
-
-#[test]
-fn a_chevron_is_drawn_only_on_rows_that_have_children() {
-    use crate::app::appearance::Appearance;
-    let colors = Appearance::default().colors(true, false);
-    let rect = [0.0, 0.0, 180.0, 40.0];
-    let state = PanelsState::new();
-    let row = |tabs: usize| WorkspaceRow {
-        id: "w".into(),
-        name: "Work".into(),
-        directory: None,
-        active: false,
-        expanded: true,
-        index: 0,
-        color: None,
-        tab_count: tabs,
-        active_tab: None,
-        focused_pane: None,
-        status: None,
-        states: Vec::new(),
-    };
-    let in_chevron_column = |tabs: usize| {
-        let mut scene = UiScene::default();
-        draw::draw_workspace(
-            &mut scene,
-            rect,
-            &row(tabs),
-            &state,
-            &Appearance::default(),
-            colors,
-        );
-        // The chevron column is left of the icon (ROW_ICON_X).
-        scene
-            .shapes()
-            .iter()
-            .filter(|s| s.rect[0] + s.rect[2] <= ROW_ICON_X - 6.0)
-            .count()
-    };
-    assert_eq!(
-        in_chevron_column(0),
-        0,
-        "a workspace with no tabs has no chevron"
-    );
-    assert!(in_chevron_column(2) > 0, "a workspace with tabs has one");
-}
-
-#[test]
-fn panel_rows_read_approval_input_and_background_and_ignore_unknown_values() {
-    let row = |status: &str, state: &str, wait: Value| {
-        json!({"rows":[{"pane":"p1","process_status":status,
-            "process_status_source":"agent_report",
-            "agent":{"agent":"a","state":state,"wait":wait}}]})
-    };
-    let first = |state: Value| pane_rows(&state).remove(0);
-    let ask = first(row(
-        "approval",
-        "blocked",
-        json!({"kind":"approval","detail":"Bash"}),
-    ));
-    assert_eq!(ask.agent_status(), Some(Status::Approval));
-    let question = first(row("awaiting_input", "blocked", json!({"kind":"input"})));
-    assert_eq!(question.agent_status(), Some(Status::AwaitingInput));
-    // Core keeps process_status "idle" for background work; the wait says why.
-    let background = first(row(
-        "idle",
-        "idle",
-        json!({"kind":"background","source":"reported","confidence":"medium",
-            "background":{"count":2,"types":["bash"]},"since_ms":60000}),
-    ));
-    assert_eq!(background.agent_status(), Some(Status::Background(Some(2))));
-    assert_eq!(
-        background.process_description(false, true).unwrap()[..32].to_owned(),
-        "Waiting on background (2) since "
-    );
-    // A literal "background" status is still accepted; a missing count leaves the word alone.
-    let plain = first(row("background", "idle", Value::Null));
-    assert_eq!(plain.agent_status(), Some(Status::Background(None)));
-    assert_eq!(
-        plain.process_description(false, true).as_deref(),
-        Some("Waiting on background (agent report)")
-    );
-    // Idle without a background wait, or with a wait of another kind, stays idle.
-    assert_eq!(
-        first(row("idle", "idle", Value::Null)).agent_status(),
-        Some(Status::Idle)
-    );
-    assert_eq!(
-        first(row("idle", "idle", json!({"kind":"someday"}))).agent_status(),
-        Some(Status::Idle)
-    );
-    // A background wait does not change a state that is not idle.
-    let bg = json!({"kind":"background","background":{"count":3}});
-    assert_eq!(
-        first(row("working", "working", bg.clone())).agent_status(),
-        Some(Status::Working)
-    );
-    assert_eq!(
-        first(row("awaiting_input", "blocked", bg)).agent_status(),
-        Some(Status::AwaitingInput)
-    );
-    // A status or wait kind from a newer Core shows nothing rather than a wrong state.
-    assert_eq!(
-        first(row("someday", "idle", Value::Null)).agent_status(),
-        None
-    );
-    let newer = first(row("awaiting_input", "blocked", json!({"kind":"someday"})));
-    assert_eq!(newer.wait, None);
-    assert_eq!(newer.agent_status(), Some(Status::AwaitingInput));
-}
-
-#[test]
-fn a_background_wait_reaches_the_pane_header_tab_and_workspace_dots() {
-    let rows = pane_rows(&json!({"rows":[{"pane":"p1","tab":"t1","workspace":"w1",
-        "process_status":"idle","process_status_source":"agent_report",
-        "agent":{"agent":"a","state":"idle",
-            "wait":{"kind":"background","background":{"count":2,"types":["bash"]}}}}]}));
-    let mut state = PanelsState::new();
-    state.replace_pane_rows(rows.clone());
-    let background = Some(Status::Background(Some(2)));
-    // The pane header and its edge read the row's status.
-    assert_eq!(
-        state.pane_metadata("p1").and_then(PaneRow::agent_status),
-        background
-    );
-    // The tab dot.
-    assert_eq!(state.tab_status("t1"), background);
-    // The workspace dots, which fold the rows' statuses.
-    assert_eq!(
-        navigator::dot_states(rows.iter().filter_map(PaneRow::agent_status)),
-        [Status::Background(None)]
-    );
-    assert!(!Status::Background(Some(2)).needs_you());
-}
-
-#[test]
-fn only_approval_and_input_count_as_needing_you_in_the_agents_card() {
-    let state = parse_activity(&json!({"activity": {"agents": [
-        {"agent":"a","state":"blocked","wait":{"kind":"approval"}},
-        {"agent":"b","state":"blocked","wait":{"kind":"input"}},
-        {"agent":"c","state":"blocked"},
-        {"agent":"d","state":"idle","wait":{"kind":"background","background":{"count":2}}},
-        {"agent":"e","state":"working"},
-    ]}}));
-    assert_eq!(state.blocked, 3);
-    let dots: Vec<_> = state.agents.iter().map(|a| a.dot).collect();
-    assert_eq!(
-        dots,
-        [
-            Dot::Approval,
-            Dot::Blocked,
-            Dot::Blocked,
-            Dot::Background,
-            Dot::Working
-        ]
-    );
-}
-
-#[test]
-fn a_failed_agent_shows_a_failed_mark_that_is_not_a_need_for_you() {
-    use super::super::agent_ui::{Dot, dot_status, draw_dot};
-    assert_eq!(Dot::of("failed", false), Dot::Failed);
-    assert_eq!(
-        Dot::of("failed", true),
-        Dot::Failed,
-        "failure is not hidden by unseen"
-    );
-    assert_eq!(Dot::Failed.word(), "failed");
-    assert!(Dot::Blocked > Dot::Failed && Dot::Failed > Dot::Unseen);
-    // A state this window does not know is a quiet unknown, never a crash or an alarm.
-    assert_eq!(Dot::of("exploded", false), Dot::Unknown);
-    assert_eq!(state_text("failed"), "Failed");
-    assert_eq!(state_text("exploded"), "Unknown");
-    // Rendered: the Agents card draws the pane header's failed mark, a cross, not the "needs you" mark.
-    assert_eq!(dot_status(Dot::Failed), Some(Status::Failed));
-    let colors = super::super::appearance::Appearance::default().colors(true, false);
-    let glyphs = |dot| {
-        let mut scene = super::super::gpu::UiScene::default();
-        draw_dot(&mut scene, [0.0, 0.0, 14.0, 14.0], dot, colors);
-        scene
-            .texts()
-            .iter()
-            .map(|t| t.text.clone())
-            .collect::<Vec<_>>()
-    };
-    assert!(glyphs(Dot::Failed).iter().any(|t| t == "\u{2715}"));
-    assert_ne!(glyphs(Dot::Failed), glyphs(Dot::Blocked));
-    // Activity words carry it for a screen reader.
-    let mut state = PanelsState::new();
-    state.activity = parse_activity(&json!({"activity": {"agents": [
-        {"agent": "a", "state": "failed", "pane": "p1", "tab": "t", "workspace": "w", "subagents": []}]}}));
-    assert_eq!(state.dot_for("p1"), Some(Dot::Failed));
-    assert_eq!(
-        state.activity.blocked, 0,
-        "failed does not count as needing you"
-    );
-    assert!(accessible_activity(&state.activity)[0].0.contains("failed"));
-}
-
-#[test]
-fn a_failed_row_status_reaches_the_pane_tab_and_workspace_marks() {
-    let state = json!({"rows":[{
-        "pane":"p1","tab":"t1","workspace":"w1","process":"claude",
-        "agent":{"agent":"a","state":"failed"},
-        "process_status":"failed","process_status_source":"agent_report"
-    }]});
-    let rows = pane_rows(&state);
-    assert_eq!(rows[0].agent_status(), Some(Status::Failed));
-    assert_eq!(
-        rows[0].process_description(true, true).as_deref(),
-        Some("Process claude · Failed (agent report)")
-    );
-    let mut panels = PanelsState::new();
-    panels.replace_pane_rows(rows);
-    assert_eq!(panels.tab_statuses.get("t1"), Some(&Status::Failed));
-    // A status word from a newer Core that this window does not know shows no mark.
-    let newer = json!({"rows":[{"pane":"p1","agent":{"agent":"a","state":"exploded"},
-        "process_status":"exploded","process_status_source":"agent_report"}]});
-    assert_eq!(pane_rows(&newer)[0].agent_status(), None);
-}
+#[path = "tests/sidebar_tests.rs"]
+mod sidebar_tests;

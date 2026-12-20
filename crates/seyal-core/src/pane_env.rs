@@ -32,24 +32,6 @@ pub(crate) enum PaneRef<'a> {
     Existing(&'a str),
 }
 
-/// Absolute path of the command-line client: `SEYAL_CLI` when the daemon was started with one
-/// (the app that embeds the runtime sets it), else a `seyalctl` next to this program.
-fn cli_path() -> Option<String> {
-    let given = std::env::var_os("SEYAL_CLI").map(std::path::PathBuf::from);
-    if let Some(p) = given.filter(|p| p.is_absolute() && p.is_file()) {
-        return p.to_str().map(String::from);
-    }
-    let exe = std::env::current_exe().ok()?;
-    let dir = exe.parent()?;
-    // Test and bench binaries live one level down (`deps/`).
-    [Some(dir), dir.parent()]
-        .into_iter()
-        .flatten()
-        .map(|d| d.join("seyalctl"))
-        .find(|p| p.is_file())
-        .and_then(|p| p.to_str().map(String::from))
-}
-
 impl Runtime {
     pub(crate) fn register_pane_agent(&self, pane: &str, session: &str) -> String {
         let mut agents = self.agents.locked();
@@ -149,7 +131,7 @@ impl Runtime {
         };
         self.pane_tree.locked().record(session, pane_id.clone());
         env.push(("SEYAL_SESSION".into(), session.into()));
-        if let Some(cli) = cli_path() {
+        if let Some(cli) = crate::platform::process::cli_path() {
             env.push(("SEYAL_CLI".into(), cli));
         }
         let scoped_spawn = crate::pane_spawn::origin().is_some();

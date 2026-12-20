@@ -10,4 +10,4 @@
 | Grants, tool filtering, revocation | `crates/seyal-core/tests/grants.rs` |
 | `seyal-term --mcp` over stdio | `crates/seyal-term/tests/mcp_stdio.rs` (its live-window test is ignored: needs an active macOS desktop) |
 
-Not verified: a live authenticated Claude Code or Codex session using these tools; registration is checked as command construction only. To try by hand in a private state, set `HOME` and `SEYAL_STATE_DIR` to temporary directories and run `seyalctl setup --dry-run` to see the registration commands. You can turn the shared profile off or on with `seyalctl settings.set '{"key":"mcp.grant","value":false}'` or `true`.
+Not verified: a live authenticated Claude Code or Codex session using these tools; registration is checked as command construction only. To try by hand in a private state, set `HOME` and `SEYAL_STATE_DIR` to temporary directories and run `seyalctl setup --dry-run` to see the registration commands. Check the shared profile with `seyalctl settings.get '{"key":"mcp.grant"}'`, and turn it off or on with `seyalctl settings.set '{"key":"mcp.grant","value":false}'` or `true`.

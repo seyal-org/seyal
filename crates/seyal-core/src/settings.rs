@@ -62,752 +62,8 @@ pub(crate) fn require_consent(key: &str) -> Result<(), crate::proto::ErrorBody> 
     Ok(())
 }
 
-pub const DEFS: &[Def] = &[
-    Def {
-        key: "confirm.pane",
-        kind: Kind::Bool,
-        default: || json!(true),
-        description: "Ask before closing a pane that is running a program (an idle pane closes at once and can be reopened; turned off by \"Don't ask again\")",
-    },
-    Def {
-        key: "confirm.tab",
-        kind: Kind::Bool,
-        default: || json!(true),
-        description: "Ask before closing a tab that has nothing running (turned off by \"Don't ask again\")",
-    },
-    Def {
-        key: "confirm.workspace",
-        kind: Kind::Bool,
-        default: || json!(true),
-        description: "Ask before closing a workspace that has nothing running (turned off by \"Don't ask again\")",
-    },
-    Def {
-        key: "quit.behavior",
-        kind: Kind::Choice(&["ask", "keep", "stop"]),
-        default: || json!("ask"),
-        description: "Closing the window or quitting Seyal: ask what to do with running programs and agents, keep them running in the background, or stop everything (stop still asks while an agent is working or needs you)",
-    },
-    Def {
-        key: "mux.last_tab_behavior",
-        kind: Kind::Choice(&["keep_empty", "close_session"]),
-        default: || json!("keep_empty"),
-        description: "Behavior when the last tab closes",
-    },
-    Def {
-        key: "mux.undo_close_secs",
-        kind: Kind::Int(0, 300),
-        default: || json!(10),
-        description: "Seconds to retain closed pane sessions for undo",
-    },
-    Def {
-        key: "mux.minimum_pane_cells",
-        kind: Kind::Int(1, 200),
-        default: || json!(8),
-        description: "Minimum width and height for pane resize operations",
-    },
-    Def {
-        key: "ui.sidebar",
-        kind: Kind::Choice(&["hidden", "collapsed", "expanded"]),
-        default: || json!("expanded"),
-        description: "The workspaces and agents sidebar: hidden, icons only, or full rows",
-    },
-    Def {
-        key: "ui.right_panel",
-        kind: Kind::Choice(&["auto", "changes", "files", "hidden"]),
-        default: || json!("auto"),
-        description: "The panel on the right: the focused pane's changed files and diff, or its folder; auto shows it while the pane has an agent or its repository has changes",
-    },
-    Def {
-        key: "ui.sidebar_width",
-        kind: Kind::Int(12, 80),
-        default: || json!(32),
-        description: "Sidebar width in cells when expanded",
-    },
-    Def {
-        key: "ui.sidebar_mode",
-        kind: Kind::Choice(&["workspaces", "tabs", "panes"]),
-        default: || json!("panes"),
-        description: "Workspace navigator depth: workspaces only, workspaces and tabs, or workspaces, tabs and panes",
-    },
-    Def {
-        key: "ui.sidebar_padding",
-        kind: Kind::Int(0, 24),
-        default: || json!(7),
-        description: "Horizontal workspace navigator padding in logical points",
-    },
-    Def {
-        key: "ui.sidebar_spacing",
-        kind: Kind::Int(0, 20),
-        default: || json!(7),
-        description: "Space between workspace navigator rows in logical points",
-    },
-    Def {
-        key: "ui.text_size",
-        kind: Kind::Int(8, 32),
-        default: || json!(12),
-        description: "Text size of interface text (sidebar, tabs, popovers) in points",
-    },
-    Def {
-        key: "ui.appearance",
-        kind: Kind::Choice(&["system", "light", "dark"]),
-        default: || json!("system"),
-        description: "Application appearance independently of the terminal palette",
-    },
-    Def {
-        key: "ui.light_palette",
-        kind: Kind::Choice(&["light", "sand"]),
-        default: || json!("light"),
-        description: "Application palette in light appearance",
-    },
-    Def {
-        key: "ui.dark_palette",
-        kind: Kind::Choice(&["graphite", "aurora"]),
-        default: || json!("graphite"),
-        description: "Application palette in dark appearance",
-    },
-    Def {
-        key: "ui.accent",
-        kind: Kind::Color,
-        default: || json!(""),
-        description: "Application accent override (#RRGGBB), or empty for the palette default",
-    },
-    Def {
-        key: "ui.workspace_colors",
-        kind: Kind::ColorPalette,
-        default: || json!("#3662e3,#439288,#ca3a31,#883ae1"),
-        description: "Four workspace swatches in order, repeated across additional workspaces",
-    },
-    Def {
-        key: "ui.status_working",
-        kind: Kind::Color,
-        default: || json!("#3662e3"),
-        description: "Colour for verified agent activity",
-    },
-    Def {
-        key: "ui.status_waiting",
-        kind: Kind::Color,
-        default: || json!("#cc7c2e"),
-        description: "Colour for verified input or approval requests",
-    },
-    Def {
-        key: "ui.status_running",
-        kind: Kind::Color,
-        default: || json!("#4ca154"),
-        description: "Colour for a running command or successful completion",
-    },
-    Def {
-        key: "ui.status_failed",
-        kind: Kind::Color,
-        default: || json!("#ca3a31"),
-        description: "Colour for a verified failure",
-    },
-    Def {
-        key: "ui.status_idle",
-        kind: Kind::Color,
-        default: || json!("#97a2b6"),
-        description: "Colour for verified idle state",
-    },
-    Def {
-        key: "ui.pane_header",
-        kind: Kind::Choice(&["minimal", "compact", "detailed"]),
-        default: || json!("minimal"),
-        description: "Pane-header density",
-    },
-    Def {
-        key: "ui.show_pane_header",
-        kind: Kind::Bool,
-        default: || json!(true),
-        description: "Show the pane header and its controls",
-    },
-    Def {
-        key: "ui.show_pane_cwd",
-        kind: Kind::Bool,
-        default: || json!(true),
-        description: "Show the working directory in pane details",
-    },
-    Def {
-        key: "palette.keep_advanced",
-        kind: Kind::Bool,
-        default: || json!(false),
-        description: "Keep advanced commands visible in the command palette between openings",
-    },
-    Def {
-        key: "ui.show_process",
-        kind: Kind::Bool,
-        default: || json!(true),
-        description: "Show the active process name",
-    },
-    Def {
-        key: "ui.show_process_icon",
-        kind: Kind::Bool,
-        default: || json!(false),
-        description: "Show a process icon beside process metadata",
-    },
-    Def {
-        key: "ui.show_pane_status",
-        kind: Kind::Bool,
-        default: || json!(true),
-        description: "Show verified pane status",
-    },
-    Def {
-        key: "ui.pane_signals",
-        kind: Kind::Choice(&["classic", "quiet", "full"]),
-        default: || json!("quiet"),
-        description: "Pane state signals: classic shows only the header status, quiet also marks panes that need you or failed, full adds a ring and motion while the window is visible and focused",
-    },
-    Def {
-        key: "ui.status_item",
-        kind: Kind::Bool,
-        default: || json!(true),
-        description: "Show Seyal in the macOS menu bar: an icon that lists the agents and notices and reaches the window while it is in the background or minimised",
-    },
-    Def {
-        key: "ui.toasts",
-        kind: Kind::Choice(&["all", "important", "off"]),
-        default: || json!("important"),
-        description: "Pop-up notices: important shows only errors and questions that need a person, all also shows short confirmations, off shows none and keeps everything in the notification centre with a count",
-    },
-    Def {
-        key: "ui.pane_padding",
-        kind: Kind::Int(0, 24),
-        default: || json!(10),
-        description: "Padding between pane edges and terminal text in logical points",
-    },
-    Def {
-        key: "ui.pane_gap",
-        kind: Kind::Int(0, 16),
-        default: || json!(2),
-        description: "Spacing between split panes in logical points",
-    },
-    Def {
-        key: "ui.window_inset",
-        kind: Kind::Int(0, 16),
-        default: || json!(5),
-        description: "Margin between the pane grid and the window's side edges in logical points, so rounded window corners do not clip a pane on macOS (0 turns it off; full screen has none)",
-    },
-    Def {
-        key: "ui.border_width",
-        kind: Kind::Int(0, 4),
-        default: || json!(1),
-        description: "Pane and navigator border width in logical points",
-    },
-    Def {
-        key: "ui.corner_radius",
-        kind: Kind::Int(0, 16),
-        default: || json!(5),
-        description: "Selection and control corner radius in logical points",
-    },
-    Def {
-        key: "ui.pane_radius",
-        kind: Kind::Int(0, 16),
-        default: || json!(0),
-        description: "Pane corner radius in logical points",
-    },
-    Def {
-        key: "ui.sidebar_row",
-        kind: Kind::Text,
-        default: || json!("{name}  {state}"),
-        description: "Sidebar row text with {name}, {state}, {tabs}, {kind} and {host}",
-    },
-    Def {
-        key: "ui.swipe",
-        kind: Kind::Choice(&["off", "sidebar", "tabs"]),
-        default: || json!("sidebar"),
-        description: "What a horizontal trackpad swipe does: nothing, toggle the sidebar, or switch tabs",
-    },
-    Def {
-        key: "ui.pinch_zoom",
-        kind: Kind::Bool,
-        default: || json!(false),
-        description: "Pinch gestures change the font size",
-    },
-    Def {
-        key: "agents.auto_tab_cap",
-        kind: Kind::Int(0, 64),
-        default: || json!(4),
-        description: "Agents started with placement auto split the pane until the tab holds this many panes, then open a new tab (0: never open one for that reason)",
-    },
-    Def {
-        key: "agents.auto_scheme",
-        kind: Kind::Choice(&["longest_side", "tab"]),
-        default: || json!("longest_side"),
-        description: "Where an auto-placed agent splits: the longer side of the focused pane (a grid), or the tab's own insertion scheme",
-    },
-    Def {
-        key: "agents.spawn_max_children",
-        kind: Kind::Int(0, 64),
-        default: || json!(4),
-        description: "Most panes, sessions and agents a tool inside a pane may start below it; more needs a person's approval",
-    },
-    Def {
-        key: "agents.spawn_max_depth",
-        kind: Kind::Int(1, 4),
-        default: || json!(2),
-        description: "Deepest spawn tree a tool inside a pane may create; deeper needs a person's approval",
-    },
-    Def {
-        key: "agents.wrappers",
-        kind: Kind::Text,
-        default: || json!(""),
-        description: "Wrapper process names (comma-separated or JSON array) to merge with manifest defaults for automatic agent detection",
-    },
-    Def {
-        key: "activity.ignore",
-        kind: Kind::Text,
-        default: || json!(""),
-        description: "Program names (comma-separated or JSON array) the sidebar's background list leaves out, e.g. helper processes an agent starts",
-    },
-    Def {
-        key: "activity.max_items",
-        kind: Kind::Int(1, 1000),
-        default: || json!(100),
-        description: "Most agents and most background items activity.state reports",
-    },
-    Def {
-        key: "activity.show_args",
-        kind: Kind::Bool,
-        default: || json!(false),
-        description: "Show a background process's full command line (credentials masked) instead of only its program name",
-    },
-    Def {
-        key: "agents.autodetect",
-        kind: Kind::Bool,
-        default: || json!(true),
-        description: "Automatically create agent records when processes matching the manifest appear in a pane",
-    },
-    Def {
-        key: "agents.detect_interval_ms",
-        kind: Kind::Int(0, 60000),
-        default: || json!(1000),
-        description: "How often the supervisor checks for auto-detectable agents; 0 disables detection",
-    },
-    Def {
-        key: "layout.autobalance",
-        kind: Kind::Bool,
-        default: || json!(true),
-        description: "After a split, close, move or rotate, share each row and column equally; off keeps the ratios as dragged",
-    },
-    Def {
-        key: "mux.zoom_focus",
-        kind: Kind::Choice(&["unzoom", "follow", "keep"]),
-        default: || json!("unzoom"),
-        description: "Focusing another pane while one is zoomed: unzoom, move the zoom to it, or keep the zoom and only record the focus",
-    },
-    Def {
-        key: "mux.column_presets",
-        kind: Kind::Text,
-        default: || json!("0.33,0.5,0.66,1.0"),
-        description: "Widths (0.2 to 1.0 of the tab, comma separated) that layout.columns.cycle steps through",
-    },
-    Def {
-        key: "terminal.shell_integration",
-        kind: Kind::Bool,
-        default: || json!(true),
-        description: "Make the login shell (zsh, bash, fish) report prompts, command status and its directory; applies to shells started afterwards, never to an explicit program",
-    },
-    Def {
-        key: "terminal.click_to_move_cursor",
-        kind: Kind::Bool,
-        default: || json!(true),
-        description: "A plain click on the shell's command line moves its text cursor there (needs the shell integration's prompt marks; never when a program asked for the mouse)",
-    },
-    Def {
-        key: "mux.cwd_inherit",
-        kind: Kind::Choice(&["none", "source"]),
-        default: || json!("source"),
-        description: "Where a new split or tab starts: the shell's default, or the directory the source pane reports",
-    },
-    Def {
-        key: "mux.drop_preview_delay_ms",
-        kind: Kind::Int(0, 2000),
-        default: || json!(150),
-        description: "How long a dragged pane hovers over a target before its drop preview shows",
-    },
-    Def {
-        key: "term.title_template",
-        kind: Kind::Text,
-        default: || json!("{title}"),
-        description: "Pane title text with {title}, {cwd}, {cwd_base}, {session}, {workspace}, {tab} and {host}",
-    },
-    Def {
-        key: "term.font_family",
-        kind: Kind::Text,
-        default: || json!("monospace"),
-        description: "Font family for the terminal",
-    },
-    Def {
-        key: "term.font_size",
-        kind: Kind::Int(6, 72),
-        default: || json!(14),
-        description: "Font size in points",
-    },
-    Def {
-        key: "term.font_style",
-        kind: Kind::Choice(&["normal", "italic"]),
-        default: || json!("normal"),
-        description: "Terminal font style",
-    },
-    Def {
-        key: "term.font_fallback",
-        kind: Kind::Text,
-        default: || json!(""),
-        description: "Additional font family preference",
-    },
-    Def {
-        key: "term.font_fallbacks",
-        kind: Kind::Text,
-        default: || json!("JetBrains Mono,SF Mono,Menlo"),
-        description: "Comma-separated font family fallback chain when primary font is unavailable",
-    },
-    Def {
-        key: "term.font_ligatures",
-        kind: Kind::Bool,
-        default: || json!(false),
-        description: "Enable standard and contextual font ligatures",
-    },
-    Def {
-        key: "term.line_height",
-        kind: Kind::Int(80, 200),
-        default: || json!(100),
-        description: "Line height as a percentage of the font default",
-    },
-    Def {
-        key: "term.theme",
-        kind: Kind::Choice(&["auto", "dark", "light", "shell"]),
-        default: || json!("auto"),
-        description: "Terminal theme: auto follows your terminal config's theme, else the system light or dark appearance; dark and light are built in; shell applies no palette of ours",
-    },
-    Def {
-        key: "term.theme_file",
-        kind: Kind::Text,
-        default: || json!(""),
-        description: "Path to a terminal colour theme in any format accepted by theme.import",
-    },
-    Def {
-        key: "term.theme_mode",
-        kind: Kind::Choice(&["fixed", "auto"]),
-        default: || json!("fixed"),
-        description: "fixed uses term.theme; auto follows the appearance a client reports",
-    },
-    Def {
-        key: "term.theme_light",
-        kind: Kind::Text,
-        default: || json!("light"),
-        description: "Theme (built-in or saved name) for a light appearance in auto mode",
-    },
-    Def {
-        key: "term.theme_dark",
-        kind: Kind::Text,
-        default: || json!("dark"),
-        description: "Theme (built-in or saved name) for a dark appearance in auto mode",
-    },
-    Def {
-        key: "term.copy_on_release",
-        kind: Kind::Bool,
-        default: || json!(false),
-        description: "Copy the selection to the clipboard when the pointer is released",
-    },
-    Def {
-        key: "term.cursor_style",
-        kind: Kind::Choice(&["block", "bar", "underline"]),
-        default: || json!("block"),
-        description: "Default cursor shape",
-    },
-    Def {
-        key: "term.cursor_blink",
-        kind: Kind::Bool,
-        default: || json!(true),
-        description: "Blink the cursor",
-    },
-    Def {
-        key: "term.scrollback_bytes",
-        kind: Kind::Int(100_000, 1_000_000_000),
-        default: || json!(10_000_000),
-        description: "Scrollback limit per pane in bytes",
-    },
-    Def {
-        key: "integrations.auto_register",
-        kind: Kind::Bool,
-        default: || json!(true),
-        description: "On start, register Seyal's MCP server with installed agent CLIs (Claude, Codex)",
-    },
-    Def {
-        key: "integrations.auto_register_status",
-        kind: Kind::Text,
-        default: || json!("Not run"),
-        description: "Latest automatic Claude and Codex MCP registration result",
-    },
-    Def {
-        key: "update.auto_check",
-        kind: Kind::Bool,
-        default: || json!(false),
-        description: "At most once a day on start, look for a newer Seyal release (one request to the release source, no identifier sent). Off unless you turn it on; \"update: check for updates\" in the palette checks on request",
-    },
-    Def {
-        key: "update.release_source",
-        kind: Kind::Text,
-        default: || json!(""),
-        description: "https address of the latest-release document the update check reads. Empty uses the project's GitHub releases (see docs/config.md)",
-    },
-    Def {
-        key: "update.last_check_status",
-        kind: Kind::Text,
-        default: || json!(""),
-        description: "UTC date (YYYY.MM.DD) of the latest automatic update check; it keeps the check to once a day (a record, not a preference)",
-    },
-    Def {
-        key: "browser.executable",
-        kind: Kind::Text,
-        default: || json!(""),
-        description: "Browser the agent browser runs: a program name on PATH or a full path to any Chromium-family browser. Empty finds one (see docs/config.md)",
-    },
-    Def {
-        key: "browser.headed",
-        kind: Kind::Bool,
-        default: || json!(false),
-        description: "Open agent browsers as visible windows by default (browser.open headed:true does it for one)",
-    },
-    Def {
-        key: "browser.allowed_schemes",
-        kind: Kind::Text,
-        default: || json!("http,https,about,data"),
-        description: "URL schemes the agent browser may load (comma separated); add file to allow local files",
-    },
-    Def {
-        key: "browser.max_instances",
-        kind: Kind::Int(1, 32),
-        default: || json!(4),
-        description: "Most agent browsers open at once",
-    },
-    Def {
-        key: "browser.extra_args",
-        kind: Kind::Text,
-        default: || json!(""),
-        description: "Extra command-line flags for the agent browser (space separated), e.g. a proxy or window size",
-    },
-    Def {
-        key: "mcp.profile",
-        kind: Kind::Choice(&["curated", "full"]),
-        default: || json!("curated"),
-        description: "Tools the MCP server offers agents: a short curated set, or every action",
-    },
-    Def {
-        key: "mcp.grant",
-        kind: Kind::Bool,
-        default: || json!(true),
-        description: "Let an untokened MCP adapter hold the scoped mcp profile. Off, it holds nothing",
-    },
-    Def {
-        key: "mcp.tools_allow",
-        kind: Kind::Text,
-        default: || json!(""),
-        description: "Extra action names (comma separated) to expose as MCP tools in the curated profile",
-    },
-    Def {
-        key: "mcp.tools_deny",
-        kind: Kind::Text,
-        default: || json!(""),
-        description: "MCP tool names (comma separated) to hide from agents",
-    },
-    Def {
-        key: "term.reduced_motion",
-        kind: Kind::Bool,
-        default: || json!(false),
-        description: "Disable animations (also honors the OS setting)",
-    },
-    Def {
-        key: "term.animations",
-        kind: Kind::Bool,
-        default: || json!(true),
-        description: "Enable pane and popover animations",
-    },
-    Def {
-        key: "term.focus_follows_pointer",
-        kind: Kind::Bool,
-        default: || json!(false),
-        description: "Focus the pane under the pointer when it moves",
-    },
-    Def {
-        key: "agent.report_ttl_secs",
-        kind: Kind::Int(5, 86_400),
-        default: || json!(120),
-        description: "How long a reported agent state overrides observation",
-    },
-    Def {
-        key: "agent.wait_max_secs",
-        kind: Kind::Int(60, 86_400),
-        default: || json!(900),
-        description: "The longest a reported approval or question keeps an agent blocked when no hook reports it answered",
-    },
-    Def {
-        key: "agent.settle_ms",
-        kind: Kind::Int(200, 30_000),
-        default: || json!(crate::agent::SETTLE_DEFAULT_MS),
-        description: "How long an agent's screen must stand still, when it matches no known text, before it reads idle instead of unknown",
-    },
-    Def {
-        key: "agent.hook_post_tool",
-        kind: Kind::Bool,
-        default: || json!(false),
-        description: "Install an agent hook that runs after every tool call, so an answered approval ends at once (one process per tool call; any finished tool ends a pending approval; reinstall hooks after changing it)",
-    },
-    Def {
-        key: "agent.human_grace_secs",
-        kind: Kind::Int(0, 60),
-        default: || json!(3),
-        description: "Automation waits this long after a person last typed",
-    },
-    Def {
-        key: "timeline.states",
-        kind: Kind::Bool,
-        default: || json!(true),
-        description: "Record each pane's state changes (working, needs you, failed, done, idle, background with an agent's reported wait, unknown when the header shows none) in memory for pane.timeline; no screen content, nothing is written to disk",
-    },
-    Def {
-        key: "timeline.snapshots",
-        kind: Kind::Bool,
-        default: || json!(false),
-        description: "Opt in: also keep masked screen snapshots in memory (never on disk, empty after a restart) for pane.snapshot_at, readable by any caller allowed to read the pane for as long as timeline.max_age_mins; taken at state changes, at exit and at most every snapshot_interval_secs while the screen changes",
-    },
-    Def {
-        key: "timeline.scope",
-        kind: Kind::Choice(&["agents", "all"]),
-        default: || json!("agents"),
-        description: "Which panes the timeline records: those with an agent, or every pane",
-    },
-    Def {
-        key: "timeline.snapshot_interval_secs",
-        kind: Kind::Int(2, 300),
-        default: || json!(10),
-        description: "Fewest seconds between two interval snapshots of one pane",
-    },
-    Def {
-        key: "timeline.pane_bytes",
-        kind: Kind::Int(65_536, 268_435_456),
-        default: || json!(4_194_304),
-        description: "Most memory one pane's timeline may use in bytes, counting the last screen it holds (estimated) and its state segments; the oldest snapshots go first",
-    },
-    Def {
-        key: "timeline.total_bytes",
-        kind: Kind::Int(262_144, 2_147_483_648),
-        default: || json!(33_554_432),
-        description: "Most memory all timelines together may use in bytes, counted the same way; the oldest snapshots go first, then held screens, then old segments (each pane keeps one)",
-    },
-    Def {
-        key: "timeline.max_age_mins",
-        kind: Kind::Int(1, 1440),
-        default: || json!(60),
-        description: "Minutes a state segment or snapshot is kept",
-    },
-    Def {
-        key: "term.bell",
-        kind: Kind::Choice(&["visual", "audio", "both", "none"]),
-        default: || json!("visual"),
-        description: "How a bell is announced; none suppresses session.bell events",
-    },
-    Def {
-        key: "term.bell_min_interval_ms",
-        kind: Kind::Int(0, 60_000),
-        default: || json!(1000),
-        description: "Minimum gap between bell announcements per session",
-    },
-    Def {
-        key: "term.paste_warning",
-        kind: Kind::Choice(&["unsafe", "never"]),
-        default: || json!("unsafe"),
-        description: "Ask before pasting multiline or control-character text",
-    },
-    Def {
-        key: "notify.channel",
-        kind: Kind::Choice(&["in_app", "system", "outer", "off"]),
-        default: || json!("in_app"),
-        description: "Where alerts for finished or waiting agents show: in the app, as a system notice, in the outer terminal, or not at all",
-    },
-    Def {
-        key: "notify.delay_ms",
-        kind: Kind::Int(0, 30_000),
-        default: || json!(0),
-        description: "How long a client waits before showing an alert (it drops it if seen meanwhile)",
-    },
-    Def {
-        key: "notify.position",
-        kind: Kind::Choice(&["top_right", "top_left", "bottom_right", "bottom_left"]),
-        default: || json!("top_right"),
-        description: "Corner where in-app alerts appear",
-    },
-    Def {
-        key: "notify.sound_done",
-        kind: Kind::Text,
-        default: || json!("chime"),
-        description: "Sound name for a finished agent (empty: silent)",
-    },
-    Def {
-        key: "notify.sound_request",
-        kind: Kind::Text,
-        default: || json!("ping"),
-        description: "Sound name for an agent waiting for a decision (empty: silent)",
-    },
-    Def {
-        key: "notify.subagents",
-        kind: Kind::Choice(&["suppress", "show"]),
-        default: || json!("suppress"),
-        description: "Whether sub-agents raise their own alerts",
-    },
-    Def {
-        key: "keys.prefix",
-        kind: Kind::Text,
-        default: || json!("ctrl+b"),
-        description: "Prefix chords for key sequences, comma separated (at most three aliases)",
-    },
-    Def {
-        key: "keys.sequence_timeout_ms",
-        kind: Kind::Int(200, 10_000),
-        default: || json!(900),
-        description: "How long a started key sequence waits for its next chord before cancelling",
-    },
-    Def {
-        key: "keys.repeat_ms",
-        kind: Kind::Int(0, 5000),
-        default: || json!(600),
-        description: "How long a repeatable binding stays armed after it ran (0: never)",
-    },
-    Def {
-        key: "core.restore",
-        kind: Kind::Choice(&["on", "off"]),
-        default: || json!("on"),
-        description: "Recreate the saved layout with new shells when the daemon starts",
-    },
-    Def {
-        key: "clipboard.remote_write",
-        kind: Kind::Bool,
-        default: || json!(false),
-        description: "Allow clipboard writes that come from a remote origin",
-    },
-    Def {
-        key: "remote.stale_secs",
-        kind: Kind::Int(5, 86_400),
-        default: || json!(60),
-        description: "A remote host not heard from for this long is reported stale",
-    },
-    Def {
-        key: "jobs.retention_secs",
-        kind: Kind::Int(0, 604_800),
-        default: || json!(3600),
-        description: "How long a finished job and its log are kept (a job may override)",
-    },
-    Def {
-        key: "shell.program",
-        kind: Kind::Text,
-        default: || json!(""),
-        description: "Shell to start (empty: login shell)",
-    },
-    Def {
-        key: "terminal.image_paste",
-        kind: Kind::Choice(&["auto", "path", "ctrl_v"]),
-        default: || json!("auto"),
-        description: "How to paste images: auto -> file path when the clipboard has an image and no text, path -> file path whenever there is an image, ctrl_v -> never paste an image",
-    },
-];
+mod defs;
+pub use defs::DEFS;
 
 /// Whether a setting is about how one client looks and feels (it may differ per client) or
 /// about the shared session (it is the same for everyone).
@@ -1114,10 +370,45 @@ fn row(d: &Def, s: &Settings, client: Option<&str>, presentation: bool) -> Value
         "section": section, "scope": scope_of(d.key), "source": source, "portable": scope_of(d.key) == "client",
         "changed": value != (d.default)(), "deep_link": format!("settings:{}", d.key),
         "type": match d.kind { Kind::Bool => json!("bool"), Kind::Int(a, b) => json!({"int": [a, b]}), Kind::Text | Kind::Color | Kind::ColorPalette => json!("text"), Kind::Choice(c) => json!({"choice": c}) }});
+    v["allowed"] = json!(allowed_text(d));
+    v["example"] = json!(example_toml(d));
     if presentation {
         v["presentation"] = crate::settings_meta::presentation(d);
     }
     v
+}
+
+/// What a setting accepts, in a sentence an agent or a person can read without the code.
+fn allowed_text(d: &Def) -> String {
+    match d.kind {
+        Kind::Bool => "true or false".to_owned(),
+        Kind::Int(lo, hi) => format!("a whole number from {lo} to {hi}"),
+        Kind::Choice(c) => format!("one of: {}", c.join(", ")),
+        Kind::Color => "a colour as #RRGGBB, or empty for the default".to_owned(),
+        Kind::ColorPalette => "four colours as #RRGGBB, separated by commas".to_owned(),
+        Kind::Text => "text (see the description for its format)".to_owned(),
+    }
+}
+
+/// A line of the config file that sets the key, valid for its type: a choice or switch shows a
+/// value other than the default, so the example also shows what else is allowed.
+fn example_toml(d: &Def) -> String {
+    let default = (d.default)();
+    let value = match d.kind {
+        Kind::Bool => json!(!default.as_bool().unwrap_or(false)),
+        Kind::Choice(c) => json!(c.iter().find(|v| default != **v).or(c.first()).copied()),
+        Kind::Color if default == "" => json!("#2f6bff"),
+        _ => default,
+    };
+    let (table, name) = d.key.split_once('.').unwrap_or(("", d.key));
+    // JSON text of a string, number or bool is valid TOML; no setting holds anything else.
+    format!("[{table}]\n{name} = {value}")
+}
+
+/// The row without its presentation, which reads the machine (shells, sounds, browsers) and so
+/// is added after the settings lock is released and only for the rows a reply returns.
+fn bare_row(d: &Def, s: &Settings, client: Option<&str>) -> Value {
+    row(d, s, client, false)
 }
 
 fn self_get(st: &Settings, key: &str) -> Value {
@@ -1167,7 +458,7 @@ impl Runtime {
                     return Err(err("invalid_params", "scope is client or shared"));
                 }
                 let s = self.settings.locked();
-                let mut rows: Vec<(usize, Value)> = DEFS
+                let mut rows: Vec<(usize, Value, &'static Def)> = DEFS
                     .iter()
                     .filter(|d| {
                         q.section
@@ -1192,18 +483,24 @@ impl Runtime {
                             .or_else(|| strict(&label, 5))
                             .or_else(|| strict(help, 20))
                             .or_else(|| strict(d.description, 20))?;
-                        let v = row(d, &s, q.client.as_deref(), q.presentation);
-                        (!q.changed || v["changed"] == true).then_some((rank, v))
+                        let v = bare_row(d, &s, q.client.as_deref());
+                        (!q.changed || v["changed"] == true).then_some((rank, v, d))
                     })
                     .collect();
+                drop(s);
                 if q.query.is_some() {
                     rows.sort_by_key(|r| r.0);
                 }
                 Ok(json!(
                     rows.into_iter()
-                        .map(|r| r.1)
                         .skip(q.offset)
                         .take(q.limit.unwrap_or(usize::MAX))
+                        .map(|(_, mut v, d)| {
+                            if q.presentation {
+                                v["presentation"] = crate::settings_meta::presentation(d);
+                            }
+                            v
+                        })
                         .collect::<Vec<_>>()
                 ))
             }
@@ -1253,7 +550,11 @@ impl Runtime {
                     .iter()
                     .find(|d| d.key == a.key)
                     .ok_or_else(|| err("not_found", format!("no setting {}", a.key)))?;
-                let mut v = row(d, &s, a.client.as_deref(), a.presentation);
+                let mut v = bare_row(d, &s, a.client.as_deref());
+                drop(s);
+                if a.presentation {
+                    v["presentation"] = crate::settings_meta::presentation(d);
+                }
                 v["key"] = json!(a.key);
                 Ok(v)
             }

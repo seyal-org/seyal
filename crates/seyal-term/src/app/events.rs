@@ -117,12 +117,9 @@ impl ApplicationHandler<UserEvent> for App {
         }
         self.start_automatic_update_check();
         #[cfg(feature = "embedded")]
-        if self
-            .rt
-            .call("settings.get", json!({"key":"integrations.auto_register"}))
-            .ok()
-            .is_some_and(|value| value["value"].as_bool().unwrap_or(true))
-        {
+        // One human switch, Integrate with installed agents (`mcp.grant`), also decides whether
+        // the tool server is registered; `integrations.auto_register` is the finer TOML control.
+        if auto_register_allowed(|key| self.rt.call("settings.get", json!({ "key": key })).ok()) {
             let proxy = proxy.clone();
             match std::env::current_exe() {
                 Ok(executable) => {
@@ -235,6 +232,10 @@ impl ApplicationHandler<UserEvent> for App {
                 {
                     self.finish_workspace_rename(request.target_node == A11Y_RENAME_ACCEPT);
                 }
+                accesskit_winit::WindowEvent::ActionRequested(request)
+                    if request.target_tree == TreeId::ROOT
+                        && request.action == Action::Click
+                        && self.accessible_connections_click(request.target_node) => {}
                 // Pop-up rows first, by their own id range, whatever else is open.
                 accesskit_winit::WindowEvent::ActionRequested(request)
                     if request.target_tree == TreeId::ROOT
@@ -252,6 +253,18 @@ impl ApplicationHandler<UserEvent> for App {
                     if let Some(hit) = self.settings_hits().get(index as usize) {
                         self.settings_activate(hit.target.clone());
                     }
+                }
+                accesskit_winit::WindowEvent::ActionRequested(request)
+                    if request.target_tree == TreeId::ROOT
+                        && request.action == Action::Click
+                        && self.overlay == Overlay::Bell
+                        && let Some(slot) = request
+                            .target_node
+                            .0
+                            .checked_sub(accessibility::A11Y_INBOX + 1)
+                            .filter(|i| *i < 4 * 64) =>
+                {
+                    self.accessible_inbox_click((slot / 4) as usize, (slot % 4) as usize);
                 }
                 accesskit_winit::WindowEvent::ActionRequested(request)
                     if request.target_tree == TreeId::ROOT
@@ -291,20 +304,18 @@ impl ApplicationHandler<UserEvent> for App {
                 accesskit_winit::WindowEvent::ActionRequested(request)
                     if request.target_tree == TreeId::ROOT
                         && request.action == Action::Click
-                        && matches!(self.overlay, Overlay::None | Overlay::Work) =>
+                        && self.overlay == Overlay::None =>
                 {
-                    if request.target_node == accessibility::A11Y_NEW_WORKSPACE
+                    if request.target_node == accessibility::A11Y_NEW_TAB
                         && self.geometry().left_panel.is_some()
                     {
-                        self.new_workspace();
+                        self.new_tab();
                         self.sync();
                     } else if let Some(target) = self
                         .accessibility_ids
                         .navigation_target(request.target_node)
                     {
                         self.activate_accessible_navigation(target);
-                    } else if let Some(index) = panels::activity_row_of(request.target_node.0) {
-                        self.accessible_activity_click(index);
                     } else if let Some(id) = self
                         .accessibility_ids
                         .tab_of_node(request.target_node)
@@ -356,12 +367,7 @@ impl ApplicationHandler<UserEvent> for App {
                             .is_some_and(|kind| kind.starts_with("agent."))
                     })
                 }) {
-                    let who = event["agent"].as_str().filter(|n| !n.is_empty());
-                    self.last_announcement = match (who, event["state"].as_str()) {
-                        (Some(who), Some(state)) => format!("Agent {who} is now {state}."),
-                        (Some(who), None) => format!("Agent {who} changed."),
-                        _ => "An agent changed state.".to_owned(),
-                    };
+                    self.last_announcement = agent_announcement(event);
                     self.pending_announcement = None;
                     self.last_announcement_at = Instant::now();
                 }
@@ -459,8 +465,18 @@ impl ApplicationHandler<UserEvent> for App {
                     self.force_dirty = true;
                 }
             }
+            UserEvent::TileContext(cwd, glyph) => {
+                self.tile_context.store(cwd, glyph);
+                self.retile_panels();
+                self.sync();
+            }
             UserEvent::PanelState(state) => {
                 self.panel_state_finished(state);
+                self.sync();
+            }
+            UserEvent::SettingsReady => {
+                self.settings_poll();
+                self.force_dirty = true;
                 self.sync();
             }
             UserEvent::PaletteReady => {
@@ -482,6 +498,12 @@ impl ApplicationHandler<UserEvent> for App {
                 if name == "pane.reopen" && value.get("error").is_none() {
                     self.undo_toast = None;
                 }
+                if name == "remote.session" && value.get("error").is_none() {
+                    self.ssh_session_opened(&value);
+                }
+                if name.starts_with("host.") {
+                    self.hosts_answered(&name, &value);
+                }
                 self.note_action_result(&name, &value);
                 if name.starts_with("pane.")
                     || name.starts_with("tab.")
@@ -501,6 +523,22 @@ impl ApplicationHandler<UserEvent> for App {
         if let (Some(adapter), Some(window)) = (&mut self.accessibility, &self.window) {
             adapter.process_event(window, &e);
         }
+        // Any other input ends the shortcut hints, tooltips and the tab card.
+        match &e {
+            WindowEvent::KeyboardInput { event, .. }
+                if event.state == ElementState::Pressed
+                    && !hints::is_modifier_key(&event.logical_key) =>
+            {
+                self.dismiss_hints();
+            }
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                ..
+            }
+            | WindowEvent::MouseWheel { .. }
+            | WindowEvent::Focused(false) => self.dismiss_hints(),
+            _ => {}
+        }
         match e {
             WindowEvent::CloseRequested => self.window_close_requested(el),
             WindowEvent::Resized(z) => self.resize(z, self.scale),
@@ -515,6 +553,7 @@ impl ApplicationHandler<UserEvent> for App {
             }
             WindowEvent::ModifiersChanged(m) => {
                 self.modifiers = m.state();
+                self.hints_modifiers_changed();
                 self.update_hover_link();
                 if self.force_dirty {
                     self.sync();
@@ -553,6 +592,8 @@ impl ApplicationHandler<UserEvent> for App {
                 button: MouseButton::Left,
                 ..
             } => {
+                super::kit::set_press(Some(self.logical_pointer()));
+                self.force_dirty = true;
                 self.left_press();
             }
             WindowEvent::MouseInput {
@@ -573,7 +614,9 @@ impl ApplicationHandler<UserEvent> for App {
             WindowEvent::CursorLeft { .. }
                 if self.pane_drag.is_none()
                     && self.resize_drag.is_none()
-                    && self.sidebar_drag.is_none() =>
+                    && self.float_drag.is_none()
+                    && self.sidebar_drag.is_none()
+                    && self.right_drag.is_none() =>
             {
                 self.move_pointer((-1.0, -1.0));
             }
@@ -585,6 +628,8 @@ impl ApplicationHandler<UserEvent> for App {
                 button: MouseButton::Left,
                 ..
             } => {
+                super::kit::set_press(None);
+                self.force_dirty = true;
                 self.left_release();
             }
             WindowEvent::RedrawRequested => self.draw(),
@@ -606,12 +651,14 @@ impl ApplicationHandler<UserEvent> for App {
             }
             WindowEvent::Focused(focused) => {
                 self.window_focused = focused;
+                self.hints_modifiers_changed();
                 if focused {
                     self.panels.seen_pane = None;
                     self.mark_focused_seen();
                     self.take_over_sizing();
                 } else {
                     self.end_sidebar_drag(false);
+                    self.end_right_drag(false);
                 }
                 self.publish_window_state();
                 self.cursor_visible = true;
@@ -655,18 +702,20 @@ impl ApplicationHandler<UserEvent> for App {
             self.last_announcement_at = Instant::now();
             self.force_dirty = true;
         }
-        let cursor_should_blink = self.cursor_blink_setting
-            && self.motion_allowed()
-            && self.window_focused
-            && !self.window_occluded
-            && self.overlay == Overlay::None
-            && self
-                .screen
-                .as_ref()
-                .is_some_and(|screen| screen.cursor.is_some());
+        let cursor_should_blink = self.cursor_should_blink();
         if cursor_should_blink && self.last_cursor_blink.elapsed() >= Duration::from_millis(500) {
             self.cursor_visible = !self.cursor_visible;
             self.last_cursor_blink = Instant::now();
+            if self.overlay == Overlay::Settings {
+                self.force_dirty = true;
+            }
+            if let Some(w) = &self.window {
+                w.request_redraw();
+            }
+        } else if !cursor_should_blink && !self.cursor_visible {
+            // A cursor that stopped blinking (setting off, reduced motion) is left lit.
+            self.cursor_visible = true;
+            self.force_dirty = true;
             if let Some(w) = &self.window {
                 w.request_redraw();
             }
@@ -690,23 +739,55 @@ impl ApplicationHandler<UserEvent> for App {
         }
         self.open_attention_if_allowed();
         self.toast_tick(Instant::now());
+        let hints_due = self.hints_tick(Instant::now());
+        self.settings_poll();
         let active = self.active_transition();
+        let settings_frame = self.settings_frame_due();
+        if settings_frame {
+            // The sheet's scene is only rebuilt when something marks it dirty, so a fade or a
+            // slide needs a rebuild every frame it runs, and one more when it has ended.
+            self.force_dirty = true;
+        }
+        if self.scene_motion_frame(Instant::now()) {
+            // Built from the clock on the CPU: a rebuild per frame, and one when it has ended.
+            self.force_dirty = true;
+        }
         if active {
+            if self.toast_fading(Instant::now()) {
+                self.toast_was_animating = true;
+                self.force_dirty = true;
+            }
+            if self.focus_ring_moving(Instant::now())
+                || self.sidebar_lens_moving(Instant::now())
+                || self.ws_slide_pending()
+            {
+                // The ring is drawn on the CPU-built layer: rebuild it for this frame.
+                self.force_dirty = true;
+            }
             self.sync();
             if let Some(w) = &self.window {
                 w.request_redraw()
             }
             el.set_control_flow(ControlFlow::Poll)
         } else {
-            if self.transition.is_some() || self.popover_transition.is_some() {
+            if self.transition.is_some()
+                || self.popover_transition.is_some()
+                || !self.focus_ring_settled
+                || !self.sidebar_lens_settled
+                || self.ws_slide_pending()
+                || std::mem::take(&mut self.toast_was_animating)
+            {
                 self.force_dirty = true;
             }
             if self
                 .popover_transition
-                .is_some_and(|(started, _)| started.elapsed() >= Duration::from_millis(150))
+                .is_some_and(|(started, opening)| started.elapsed() >= self.popover_span(opening))
             {
                 let closing = self.popover_transition.is_some_and(|(_, opening)| !opening);
                 if closing {
+                    if self.overlay == Overlay::Settings {
+                        self.settings_sheet = None;
+                    }
                     self.overlay = Overlay::None;
                 }
                 self.popover_transition = None;
@@ -715,6 +796,9 @@ impl ApplicationHandler<UserEvent> for App {
                 }
             }
             self.sync();
+            if settings_frame && let Some(w) = &self.window {
+                w.request_redraw();
+            }
             self.transition = None;
             let now = Instant::now();
             let result_deadline = self
@@ -770,7 +854,11 @@ impl ApplicationHandler<UserEvent> for App {
             self.fade_due = self.notices.next_fade(self.toast_mode, now);
             let next = self.fade_due.map_or(next, |fade| next.min(fade));
             let next = self.poll_drop_hover().map_or(next, |wake| next.min(wake));
+            let next = hints_due.map_or(next, |due| next.min(due));
             let next = self.toast_wake(now).map_or(next, |wake| next.min(wake));
+            let next = self
+                .needs_pulse_tick(now)
+                .map_or(next, |wake| next.min(wake));
             let next = self
                 .pending_key_sequence
                 .as_ref()
@@ -800,6 +888,22 @@ impl ApplicationHandler<UserEvent> for App {
 
 // Reports this window's focus and GPU to the service (moved out of app.rs unchanged).
 impl App {
+    /// Whether the cursor blinks now. The pane cursor blinks when the focused pane's cursor
+    /// does (the setting, or what its program asked for with DECSCUSR); the preview in Settings
+    /// blinks with the setting. Both stand still for reduced motion and in an unfocused or
+    /// hidden window, and nothing is scheduled while neither is showing.
+    pub(super) fn cursor_should_blink(&self) -> bool {
+        let blink_wanted = match self.overlay {
+            Overlay::None => self
+                .screen
+                .as_ref()
+                .is_some_and(|screen| screen.cursor.is_some() && screen.cursor_blink),
+            Overlay::Settings => self.settings_cursor_preview_blinks(),
+            _ => false,
+        };
+        blink_wanted && self.motion_allowed() && self.window_focused && !self.window_occluded
+    }
+
     pub(super) fn publish_window_state(&mut self) {
         #[cfg(feature = "embedded")]
         self.report_window_state();
@@ -824,5 +928,81 @@ impl App {
             link.reporter.set(state.clone());
             link.last = state;
         }
+    }
+}
+
+/// Screen-reader text for an `agent.*` runtime event. The agent name and
+/// state travel in the event's `data` payload.
+fn agent_announcement(event: &serde_json::Value) -> String {
+    let data = &event["data"];
+    let who = data["agent"].as_str().filter(|n| !n.is_empty());
+    match (who, data["state"].as_str()) {
+        (Some(who), Some(state)) => format!("Agent {who} is now {state}."),
+        (Some(who), None) => format!("Agent {who} changed."),
+        _ => "An agent changed state.".to_owned(),
+    }
+}
+
+/// Whether the tool server may register itself with installed agents: only while both the human
+/// switch (`mcp.grant`) and the finer `integrations.auto_register` read on. A setting that cannot be
+/// read, or is not a plain `true`, means no registration, so an upgraded install that is off stays
+/// unregistered.
+#[cfg_attr(not(feature = "embedded"), allow(dead_code))]
+fn auto_register_allowed(get: impl Fn(&str) -> Option<serde_json::Value>) -> bool {
+    ["integrations.auto_register", "mcp.grant"]
+        .iter()
+        .all(|key| get(key).and_then(|value| value["value"].as_bool()) == Some(true))
+}
+
+#[cfg(test)]
+mod auto_register_tests {
+    use super::auto_register_allowed;
+    use serde_json::json;
+
+    fn reads(grant: Option<bool>, auto: Option<bool>) -> bool {
+        auto_register_allowed(|key| {
+            let value = match key {
+                "mcp.grant" => grant,
+                "integrations.auto_register" => auto,
+                _ => None,
+            };
+            value.map(|v| json!({ "value": v }))
+        })
+    }
+
+    #[test]
+    fn registration_follows_the_agent_switch_and_refuses_when_unsure() {
+        assert!(reads(Some(true), Some(true)));
+        assert!(
+            !reads(Some(false), Some(true)),
+            "the switch off never registers"
+        );
+        assert!(
+            !reads(Some(true), Some(false)),
+            "the finer setting off never registers"
+        );
+        assert!(
+            !reads(None, Some(true)),
+            "an unreadable switch never registers"
+        );
+        assert!(!auto_register_allowed(|_| Some(json!({ "value": "yes" }))));
+    }
+}
+
+#[cfg(test)]
+mod announcement_tests {
+    use super::agent_announcement;
+    use serde_json::json;
+
+    #[test]
+    fn agent_announcement_reads_the_data_payload() {
+        let event = json!({"kind":"agent.state","data":{"agent":"w1","state":"blocked"}});
+        assert_eq!(agent_announcement(&event), "Agent w1 is now blocked.");
+        let event = json!({"kind":"agent.seen","data":{"agent":"w1"}});
+        assert_eq!(agent_announcement(&event), "Agent w1 changed.");
+        assert_eq!(
+            agent_announcement(&json!({"kind":"agent.state"})),
+            "An agent changed state."
+        );
     }
 }

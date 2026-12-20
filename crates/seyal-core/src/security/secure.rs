@@ -1183,7 +1183,14 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
         "diagnostics.bundle" => {
             let literals = rt.redactions();
             let health = rt.call("core.health", json!({})).unwrap_or(Value::Null);
-            let settings = rt.call("settings.list", json!({})).unwrap_or(Value::Null);
+            let mut settings = rt.call("settings.list", json!({})).unwrap_or(Value::Null);
+            // The bundle is one frame: the schema text (`allowed`, `example`) is in settings.list.
+            if let Some(rows) = settings.as_array_mut() {
+                for row in rows.iter_mut().filter_map(Value::as_object_mut) {
+                    row.remove("allowed");
+                    row.remove("example");
+                }
+            }
             let hosts = rt.call("host.list", json!({})).ok().map(|v| {
                 json!(
                     v.as_array()

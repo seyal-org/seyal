@@ -1017,7 +1017,24 @@ impl Runtime {
         let auto_names: std::collections::HashSet<String> =
             self.observed_agents.locked().values().cloned().collect();
 
+        // A session an agent was started or registered on already has its agent: a record seen
+        // from the foreground program would be a second one for the same pane, with its own
+        // (unknown) state. The registered agent is the one; detection only fills the gaps.
+        let registered: std::collections::HashSet<String> = {
+            let observed: std::collections::HashSet<String> =
+                self.observed_agents.locked().values().cloned().collect();
+            self.agents
+                .locked()
+                .values()
+                .filter(|a| !observed.contains(&a.name))
+                .map(|a| a.session.clone())
+                .collect()
+        };
+
         for sid in sessions {
+            if registered.contains(&sid) {
+                continue;
+            }
             if let Ok(s) = self.get(&sid) {
                 let (_, fg_pid) = s.pids();
                 // The foreground group's leader. The kernel names its executable without a fork; the

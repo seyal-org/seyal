@@ -5,7 +5,7 @@ description: Find configuration keys and inspect the values your runtime uses.
 
 ## Inspect your settings
 
-Run `seyal --ctl settings.list` to inspect runtime values and `seyal --ctl config print` to inspect the configuration. Add `--changed` to the latter command to focus on settings changed from defaults. The [example TOML](https://github.com/seyal-org/seyal/blob/v2026.12.16/docs/config.example.toml) lists the settings supported by the repository version.
+Settings asks only for the choices that matter and picks good defaults for the rest; every finer setting is here and in your config file. Each setting is described completely, for people and for agents: `seyal --ctl settings.list` returns, for every key, its type, description, default, allowed values (`allowed`) and an example line for the config file (`example`), so an agent never needs the source. Run `seyal --ctl settings.list` to inspect runtime values and `seyal --ctl config print` to inspect the configuration. Add `--changed` to the latter command to focus on settings changed from defaults. The [example TOML](https://github.com/seyal-org/seyal/blob/v2026.12.16/docs/config.example.toml) lists the settings supported by the repository version.
 
 ## All settings
 
@@ -17,28 +17,29 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 
 | Key | Default | Use |
 | --- | --- | --- |
-| `ui.appearance` | `"system"` | Follow the system, or always use light or dark chrome. The terminal palette is chosen separately. |
-| `ui.light_palette` | `"light"` | Colours for the sidebar, tabs and pane headers in light appearance. |
-| `ui.dark_palette` | `"graphite"` | Colours for the sidebar, tabs and pane headers in dark appearance. |
+| `ui.appearance` | `"system"` | Follow the system, or always use light or dark. Settings shows one theme per appearance and marks the one in use, so it does not ask for this. |
+| `ui.font` | `"system"` | The interface font for menus, labels and tabs: `system` (the platform interface face), or family names separated by commas, the first installed one used. |
+| `ui.light_palette` | `"light"` | The theme for light appearance: `light` (shown as Porcelain) or `sand`. It colours the sidebar, tabs, pane cards and the terminal text, cursor, selection and colours. |
+| `ui.dark_palette` | `"graphite"` | The theme for dark appearance: `graphite` or `aurora`. It colours the whole app like the light one. |
 | `ui.accent` | `""` | Highlight colour for selection and focus. Empty uses the palette's own accent. |
 | `ui.workspace_colors` | `"#3662e3,#439288,#ca3a31,#883ae1"` | Used on tab stripes, focus outlines and the sidebar only. Status colours never use these. |
 | `ui.status_working` | `"#3662e3"` | Colour for verified agent activity. |
-| `ui.status_waiting` | `"#cc7c2e"` | Colour for an agent waiting for input or approval. |
-| `ui.status_running` | `"#4ca154"` | Colour for a running command or a successful finish. |
-| `ui.status_failed` | `"#ca3a31"` | Colour for a verified failure. |
-| `ui.status_idle` | `"#97a2b6"` | Colour for a verified idle agent. |
+| `ui.status_waiting` | `"#e08a1e"` | Colour for an agent waiting for input or approval. |
+| `ui.status_running` | `"#2fa14a"` | Colour for a running command or a successful finish. |
+| `ui.status_failed` | `"#d9453b"` | Colour for a verified failure. |
+| `ui.status_idle` | `"#97a2b6"` | Colour for a verified idle agent. These are the light-finish defaults; the dark finishes use brighter ones until you set a colour, and a colour you set applies to both. |
 | `ui.text_size` | `12` | Size of sidebar, tabs and dialogs. Does not change terminal text. |
 | `term.font_family` | `"monospace"` | The font used inside every pane. Needs a monospaced font. |
 | `term.font_size` | `14` | Size of terminal text. |
-| `ui.pane_header` | `"minimal"` | How much each pane header shows. |
+| `ui.pane_header` | `"minimal"` | What the one-row pane header shows after the title: `minimal` the folder, `compact` the program, `detailed` both. The header is one row in every mode. |
 | `term.animations` | `true` | Animate panes and popovers. |
-| `term.reduced_motion` | `false` | Turn animations off. Seyal also follows the system setting. |
+| `term.reduced_motion` | `false` | Turn animations off: tab and workspace switches, menus, lenses, toasts and panel resizing then jump straight to their end. Seyal also follows the system setting. |
 
 ### Terminal
 
 | Key | Default | Use |
 | --- | --- | --- |
-| `term.theme` | `"auto"` | Which colours the terminal uses, independent of the window appearance. |
+| `term.theme` | `"app"` | Which colours the terminal uses: `app` (the theme for the current appearance, so the whole app matches). To keep a different terminal palette on purpose: `terminal_config` (your terminal config's theme, else the system appearance), `porcelain`, `sand`, `graphite` or `aurora` (that theme's terminal colours always), or `shell` (the terminal engine's defaults). `auto`, `dark` and `light`, which older versions wrote, mean `app`. Settings has no separate choice; while an override is in force, Settings › Themes offers **Use theme colours**. |
 | `term.font_style` | `"normal"` | Normal or italic terminal text. |
 | `term.font_ligatures` | `false` | Join characters such as -> into one symbol when the font supports it. |
 | `term.line_height` | `100` | Row height as a percentage of the font's own. |
@@ -55,22 +56,32 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 
 | Key | Default | Use |
 | --- | --- | --- |
-| `ui.sidebar` | `"expanded"` | Show the workspace sidebar in full, as icons, or hide it. |
-| `ui.sidebar_mode` | `"panes"` | What the sidebar lists under each workspace. |
-| `ui.sidebar_width` | `32` | Width of the expanded sidebar. |
-| `ui.sidebar_padding` | `7` | Space at the sides of the sidebar rows. |
-| `ui.sidebar_spacing` | `7` | Space between sidebar rows. |
-| `ui.right_panel` | `"auto"` | Changed files and diff, or the folder, for the focused pane. Auto shows it while the pane has an agent or its repository has changes. |
+| `ui.sidebar` | `"expanded"` | Show the sidebar in full, as a rail of tab tiles (`collapsed`, called Rail in Settings), or hide it. Shown, it always lists agents and background processes under the tabs. **Not in release 2026.12.16**: the rail, and the sidebar listing tabs instead of workspaces. |
+| `ui.project_markers` | `".git,.hg,.jj,.svn"` | Names that mark the top folder of a project, separated by commas. A tab you have not renamed is named after the project its terminal is in, so `cd docs` inside `my-app` keeps the tab called `my-app`. Without a marker the tab uses the folder name. **Not in release 2026.12.16.** |
+| `ui.tabs` | `"sidebar"` | Where the active workspace's tabs are listed: in the sidebar or in the title bar (`titlebar`). Settings shows one **Tab placement** control, Sidebar, Rail or Title bar, which sets this and `ui.sidebar` together. With the tabs in the title bar the sidebar stays and shows only the agents and processes section. **Not in release 2026.12.16.** |
+| `ui.sidebar_mode` | `"panes"` | What the sidebar lists: the active workspace's tabs (`tabs`), those tabs with the active tab's panes under it (`panes`), or every workspace with its tabs nested under it (`workspaces`). The Settings window shows it only while Tab placement is Sidebar. **Not in release 2026.12.16**: the release lists workspaces, their tabs and panes. |
+| `ui.sidebar_width` | `41` | Width of the expanded sidebar, in steps of about 6 points (41 is about 256 points). Settings shows it in points. **Not in release 2026.12.16**: the default is 41 here and 32 in the release. |
+| `ui.sidebar_padding` | `14` | Space at the sides of the sidebar rows. |
+| `ui.sidebar_spacing` | `2` | Space between sidebar rows. |
+| `ui.agents_height` | `224` | Height of the Agents & processes section under the tabs. Drag its divider to change it. |
+| `ui.agents_collapsed` | `false` | Fold the Agents & processes section to its header. |
+| `ui.shortcut_hints` | `true` | Hold the command key alone to show each tab, workspace and button's shortcut as a small badge. Any other key, a click or leaving the window hides them. |
+| `ui.shortcut_hints_delay_ms` | `450` | How long to hold the command key before the hints show, in milliseconds. |
+| `ui.tab_hover_delay_ms` | `600` | How long to rest on a tab before a card lists its panes, in milliseconds. |
+| `ui.right_panel` | `"hidden"` | Changed files and diff, the folder, or agent and background activity, for the focused pane. Closed until you open it; Auto shows it while the pane has an agent or its repository has changes. **Not in release 2026.12.16**: the default there is `auto` and there is no Activity view. |
+| `ui.right_panel_width` | `310` | Width of the right panel in points. Drag its left edge to change it. **Not in release 2026.12.16.** |
 | `ui.show_pane_header` | `true` | Show each pane's header and its controls. |
 | `ui.show_pane_cwd` | `true` | Show the working directory in pane details. |
 | `ui.show_process` | `true` | Show the name of the program running in a pane. |
-| `ui.show_process_icon` | `false` | Show an icon beside the program name. |
+| `ui.show_process_icon` | `true` | Show a coloured tile with a glyph for the program on sidebar rows, the rail and pane headers. **Not in release 2026.12.16**: the default is on here and off in the release. |
+| `ui.process_icons_context` | `true` | A shell at its prompt takes the tile of the project it is in (Rust, Node, Python, Go, Ruby, Java, container, cloud or git), found from marker files in its folder or the ones above it. The subtitle stays the folder and the program. |
+| `ui.process_icons` | `""` | Extra process-icon entries separated by semicolons: a glyph (`shell git build agent test logs folder bench node remote vm python go ruby java k8s editor db monitor cloud container run`), a `#RRGGBB` colour and program names, for example `git #ef6a3a jj; test #2fa36b mytests`. `@marker FILE glyph` lines choose a shell's tile from files in its folder and `@launcher NAME [WORD...]` lines name programs that run another, such as `uv run`. Yours come before the shipped list; a program in no entry gets a run glyph in a hue taken from its name. |
 | `ui.show_pane_status` | `true` | Show verified agent status in pane headers. |
-| `ui.pane_padding` | `10` | Space between a pane's edge and its text. |
-| `ui.pane_gap` | `2` | Space between split panes. |
+| `ui.pane_padding` | `18` | Space between a pane's side edges and its text. The bottom keeps 4 less. |
+| `ui.pane_gap` | `10` | Space between split panes. |
 | `ui.border_width` | `1` | Thickness of pane and sidebar borders. |
 | `ui.corner_radius` | `5` | Roundness of selections and controls. |
-| `ui.pane_radius` | `0` | Roundness of pane corners. |
+| `ui.pane_radius` | `14` | Roundness of pane corners. |
 | `ui.window_inset` | `5` | Margin around the panes so rounded window corners do not clip them. 0 turns it off. (Not in release 2026.12.16) |
 | `mux.last_tab_behavior` | `"keep_empty"` | Keep an empty workspace, or end its session. |
 | `mux.undo_close_secs` | `10` | How long a closed pane's session is kept so you can reopen it. |
@@ -81,8 +92,6 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `confirm.tab` | `true` | Ask before closing an idle tab. |
 | `confirm.workspace` | `true` | Ask before closing an idle workspace. |
 | `quit.behavior` | `"ask"` | What closing the window or quitting does while programs or agents are running. Ask lists them first. Stop everything still asks while an agent is working or needs you. (Not in release 2026.12.16) |
-| `ui.swipe` | `"sidebar"` | What a horizontal swipe does. |
-| `ui.pinch_zoom` | `false` | Pinch gestures change the terminal font size. |
 | `term.focus_follows_pointer` | `false` | Focus the pane under the pointer when it moves. |
 
 ### Agents & attention
@@ -90,14 +99,14 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | Key | Default | Use |
 | --- | --- | --- |
 | `ui.status_item` | `true` | On macOS, an icon in the menu bar lists the agents and notices and brings the window back. It shows a count when something needs you. (Not in release 2026.12.16) |
-| `ui.pane_signals` | `"quiet"` | How a pane shows that an agent needs you or failed. Classic: header status only. Quiet: also marks the pane. Full: adds a ring and motion while the window is focused. (Not in release 2026.12.16) |
+| `ui.pane_signals` | `"quiet"` | How a pane shows that an agent needs you or failed. Classic: header status only. Quiet: also marks the pane. Full: adds a ring that pulses three times when a pane starts needing you, then holds still. (Not in release 2026.12.16) |
 | `agents.autodetect` | `true` | Notice agents you start in a pane by the program's name. |
 | `agents.auto_tab_cap` | `4` | New agents split the pane until the tab holds this many, then open a tab. 0 never opens one for that reason. |
 | `agents.auto_scheme` | `"longest_side"` | Split the longer side of the focused pane, or follow the tab's own scheme. |
 | `agents.spawn_max_children` | `4` | Most panes a tool inside a pane may start below it. More needs your approval. |
 | `agents.spawn_max_depth` | `2` | Deepest spawn tree a tool may create. Deeper needs your approval. |
 | `agent.human_grace_secs` | `3` | Automation waits this long after you last typed. |
-| `integrations.auto_register` | `true` | On start, register Seyal's tool server with the agent command-line tools you have installed. |
+| `integrations.auto_register` | `true` | On start, register Seyal's tool server with the agent command-line tools you have installed, only while `mcp.grant` is also on. (**Not in release 2026.12.16**) |
 | `integrations.auto_register_status` | `"Not run"` | What the latest automatic registration with the agent command-line tools reported. A record, not a preference. Seyal writes it; you cannot set it. |
 
 ### Notifications
@@ -110,7 +119,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `notify.sound_done` | `"chime"` | Sound name. Empty is silent. |
 | `notify.sound_request` | `"ping"` | Sound name. Empty is silent. |
 | `notify.subagents` | `"suppress"` | Whether sub-agents raise their own alerts. |
-| `ui.toasts` | `"important"` | Which pop-ups appear. Important only shows errors and questions that need you. All adds short confirmations. Off shows none, and everything stays in the notification centre. (Not in release 2026.12.16) |
+| `ui.toasts` | `"important"` | Which pop-ups appear. Important shows errors, agents that need you or fail, and brief feedback for what you just did. All also shows agents that finish. Off shows none, and everything stays in the notification centre. (Not in release 2026.12.16) |
 | `term.bell` | `"visual"` | How a bell from a program is announced. |
 
 ### Privacy & recording
@@ -123,7 +132,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `timeline.max_age_mins` | `60` | Older state changes and screens are deleted automatically. Only you can change it: a program needs your approval. (Not in release 2026.12.16) |
 | `update.last_check_status` | `""` | Date of the latest automatic update check. A record, not a preference. Seyal writes it; you cannot set it. |
 | `update.auto_check` | `false` | Once a day, ask the release address whether a newer Seyal exists. It sends nothing else. Only you can change it: a program needs your approval. |
-| `mcp.grant` | `true` | Allow an untokened local adapter the scoped MCP profile. Fresh installs default on; existing installations keep their approved choice. Off, agents cannot drive Seyal. Only you can change it: a program needs your approval. (Not in release 2026.12.16) |
+| `mcp.grant` | `true` | Allow an untokened local adapter the scoped MCP profile. Fresh installs default on; existing installations keep their approved choice. Off, agents cannot drive Seyal. Only you can change it: a program needs your approval. Settings > Agents shows it as **Integrate with installed agents**. (Not in release 2026.12.16) |
 | `clipboard.remote_write` | `false` | Allow clipboard writes that come from a remote host. |
 
 ### Keyboard
@@ -140,18 +149,20 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | Key | Default | Use |
 | --- | --- | --- |
 | `mux.column_presets` | `"0.33,0.5,0.66,1.0"` | The widths, from 0.2 to 1.0 of the tab, that the cycle-columns command steps through. Separate them with commas. |
+| `workspace.name_adjectives` | `"quiet,brisk,amber,gentle,lucid,mellow,nimble,patient,rugged,silver,steady,sunny,swift,tidy,velvet,wild,woolly,bright,calm,clever,cosy,crisp,dapper,eager,fresh,golden,hardy,hazy,humble,jolly,keen,lively,mossy,narrow,open,plucky,proud,rosy,sandy,serene"` | Adjectives (comma separated) for generated workspace names such as `quiet-harbor`. A `workspace.create` without a name, from any client, picks one adjective and one noun and never repeats a name in use |
+| `workspace.name_nouns` | `"harbor,meadow,lantern,orchard,summit,willow,anchor,beacon,canyon,compass,delta,ember,fjord,glacier,grove,hollow,island,juniper,kettle,lagoon,marsh,nest,oasis,pebble,quarry,ridge,river,sparrow,thicket,tundra,valley,wharf,workshop,yard,atlas,bridge,cabin,dune,forge,garden"` | Nouns (comma separated) for generated workspace names. An empty list falls back to the default |
 | `mux.drop_preview_delay_ms` | `150` | How long a dragged pane rests over a spot before Seyal shows where it would land. Typical: 150 ms. |
-| `ui.sidebar_row` | `"{name}  {state}"` | What each sidebar row says. Use {name}, {state}, {tabs}, {kind} and {host} where you want those details. |
+| `ui.sidebar_row` | `"{name}  {state}"` | What each row of the `sidebar.rows` action says, for other clients. Seyal's own sidebar does not use it, and Settings does not list it. |
 | `term.title_template` | `"{title}"` | What a pane's title says. Use {title}, {cwd}, {cwd_base}, {session}, {workspace}, {tab} and {host} where you want those details. |
 | `term.font_fallback` | `""` | One more font to try for characters the terminal font lacks. |
 | `term.font_fallbacks` | `"JetBrains Mono,SF Mono,Menlo"` | Fonts to try, in order, when the terminal font is missing or lacks a character. Separate them with commas. |
 | `term.theme_file` | `""` | Path to a colour theme file in a format Seyal can import. |
-| `term.theme_mode` | `"fixed"` | Use one terminal theme always, or switch between the light and dark themes below as the appearance changes. |
+| `term.theme_mode` | `"fixed"` | `auto` overrides the app theme in the terminal: it switches between `theme_light` and `theme_dark` as the appearance changes. Their defaults, `light` and `dark`, keep the app theme. |
 | `term.theme_light` | `"light"` | The theme used when the appearance is light and the theme follows it. A built-in or saved theme name. |
 | `term.theme_dark` | `"dark"` | The theme used when the appearance is dark and the theme follows it. A built-in or saved theme name. |
 | `agents.wrappers` | `""` | Programs, such as a launcher script, that start an agent for you, so Seyal still recognises it. Added to the built-in list. Separate them with commas. |
 | `agent.hook_post_tool` | `false` | Adds a small step after every tool call an agent makes, so an approval you answered clears at once. Each tool call starts one extra process. After changing it, run seyal --ctl hook install claude --yes (or codex --yes) again. (Not in release 2026.12.16) |
-| `activity.ignore` | `""` | Programs the sidebar's background list skips, such as helpers an agent starts. Separate them with commas. |
+| `activity.ignore` | `""` | Programs the inbox's Working group and the Agents & processes list skip, such as helpers an agent starts. Separate them with commas. |
 | `activity.show_args` | `false` | Show a background program's whole command line, with passwords masked, instead of only its name. |
 | `browser.executable` | `""` | The Chromium-based browser agents drive: a program name or a full path. Empty finds one for you. |
 | `browser.headed` | `false` | Open agent browsers as visible windows. Off runs them without a window. |
@@ -163,12 +174,13 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `update.release_source` | `""` | The https address Seyal checks for newer releases. Empty uses the project's GitHub releases. Only you can change it: a program needs your approval. |
 | `core.restore` | `"on"` | When Seyal's background service starts, recreate the saved layout with fresh shells. |
 
-### Config file only
+### Limits
 
-The Settings window does not show these. Set them in the config file.
+These are sliders or dropdowns of preset sizes in the Settings window (on the Terminal, Workspaces, Notifications, Agents and Advanced pages). You can also set them in the config file. The settings that only suit a text file are listed in [Customize](/configure/customize/#what-only-the-config-file-can-do).
 
 | Key | Default | Use |
 | --- | --- | --- |
+| `activity.min_age_secs` | `2` | How long a program in a terminal runs before it is listed under Agents & processes, so instant commands do not flicker. Typical: 2. |
 | `activity.max_items` | `100` | The most agents and background programs listed at once. Typical: 100. |
 | `agent.report_ttl_secs` | `120` | How long what an agent reports about itself outranks what Seyal sees. Typical: 120 seconds. |
 | `agent.settle_ms` | `1500` | When an agent's screen shows no text Seyal recognises, it counts as idle only after it has stopped changing for this long; until then its state is unknown, so a busy agent drawing its own timer is not taken for finished. Typical: 1500 ms. (Not in release 2026.12.16) |

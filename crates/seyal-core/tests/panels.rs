@@ -254,12 +254,21 @@ fn panel_toggle_flips_the_view_settings() {
     rt.call("panel.toggle", json!({"panel":"sidebar","on":true}))
         .unwrap();
     assert_eq!(value("ui.sidebar"), "expanded");
-    assert_eq!(value("ui.right_panel"), "auto");
+    // `compact` switches the full sidebar and the rail and never hides it.
+    rt.call("panel.toggle", json!({"panel":"compact"})).unwrap();
+    assert_eq!(value("ui.sidebar"), "collapsed");
+    rt.call("panel.toggle", json!({"panel":"compact"})).unwrap();
+    assert_eq!(value("ui.sidebar"), "expanded");
+    assert_eq!(value("ui.right_panel"), "hidden", "closed until opened");
     rt.call("panel.toggle", json!({"panel":"changes"})).unwrap();
     assert_eq!(value("ui.right_panel"), "changes");
     rt.call("panel.toggle", json!({"panel":"files"})).unwrap();
     assert_eq!(value("ui.right_panel"), "files");
-    rt.call("panel.toggle", json!({"panel":"files"})).unwrap();
+    rt.call("panel.toggle", json!({"panel":"activity"}))
+        .unwrap();
+    assert_eq!(value("ui.right_panel"), "activity");
+    rt.call("panel.toggle", json!({"panel":"activity"}))
+        .unwrap();
     assert_eq!(value("ui.right_panel"), "hidden");
     assert!(rt.call("panel.toggle", json!({"panel":"nope"})).is_err());
 }
