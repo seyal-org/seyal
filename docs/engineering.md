@@ -25,7 +25,7 @@ Rust conventions (lints, unsafe, panics, visibility, secrets, queues, file size)
 
 ## Reproducible checks (macOS and Linux)
 
-Prerequisites: Rust 1.100.1 (rust-toolchain.toml; installs rustfmt and clippy), Python 3.11 or later, git; Zig 0.15.2 is installed into `.tools/` on demand (`make setup`). macOS needs Command Line Tools SDK 26.3 or older for Zig (see `crates/seyal-core/scripts/with-zig.sh`). Linux building `seyal-term` also needs `build-essential pkg-config fonts-noto-color-emoji mesa-vulkan-drivers libvulkan1` (same as CI). Every build and test command uses `--locked`.
+Prerequisites: Rust 1.100.1 (rust-toolchain.toml; installs rustfmt and clippy), Python 3.11 or later, git; Zig 0.15.2 is installed into `.tools/` on demand (`make setup`). On macOS, `crates/seyal-core/scripts/with-zig.sh` keeps Zig 0.15.2 linking against the active SDK: when libSystem.tbd lists `arm64e-macos` without `arm64-macos` (Xcode or Command Line Tools 26.4 and later), it builds a compatibility overlay under `.tools/` so Zig can resolve Darwin symbols. rustc still uses the real SDK. Linux building `seyal-term` also needs `build-essential pkg-config fonts-noto-color-emoji mesa-vulkan-drivers libvulkan1` (same as CI). Every build and test command uses `--locked`.
 
 | CI step | Local command |
 | --- | --- |
