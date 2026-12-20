@@ -19,7 +19,7 @@ Review the diff and repeat the relevant command with `--yes` to apply it. The he
 **Not in release 2026.12.16.** If the installer prints `written` followed by the warning below, it wrote the hook configuration file. Reporting requires a `seyalctl` that Seyal can find next to the program or through the absolute path in `SEYAL_CLI`.
 
 ```text
-warning: no seyalctl was found next to this program and SEYAL_CLI is not set, so the installed hooks cannot report anything yet; install seyalctl (it ships with the app) or set SEYAL_CLI to its path
+warning: no seyalctl was found next to this program or at the path in SEYAL_CLI, so the installed hooks cannot report anything yet; install seyalctl (it ships with the app) or set SEYAL_CLI to its path
 ```
 
 | Agent | Configuration | Reports |
