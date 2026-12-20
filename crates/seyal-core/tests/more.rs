@@ -2136,8 +2136,49 @@ fn toml_hook_install_refuses_edited_blocks_strings_and_invalid_files() {
     rt.call("integration.hook_install", go.clone()).unwrap();
     assert_eq!(
         std::fs::read_to_string(&f).unwrap(),
-        format!("# seyal-managed:begin\n{snippet}\n# seyal-managed:end\n\n{plain}")
+        format!("# seyal-managed:begin\n{snippet}\n# seyal-managed:end\n{plain}")
     );
     rt.call("integration.hook_install", un).unwrap();
     assert_eq!(std::fs::read_to_string(&f).unwrap(), plain);
+}
+
+// AGT-019: the block is the only thing that changes; user bytes and line endings stay put
+#[test]
+fn toml_hook_install_changes_only_the_block_bytes() {
+    let (rt, d) = rt();
+    let f = d.join("config.toml");
+    let go = json!({"kind": "codex", "path": f.to_str().unwrap(), "confirm": true});
+    let mut un = go.clone();
+    un["op"] = json!("uninstall");
+    let snippet = rt
+        .call("integration.hook_snippet", json!({"kind": "codex"}))
+        .unwrap()["content"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    // CRLF endings and leading blank lines
+    let original = "\r\n\r\n# note\r\nmodel = \"x\"\r\n\r\n[tui]\r\nfoo = 1\r\n";
+    std::fs::write(&f, original).unwrap();
+    rt.call("integration.hook_install", go.clone()).unwrap();
+    let installed = std::fs::read_to_string(&f).unwrap();
+    let block = format!("# seyal-managed:begin\r\n{snippet}\r\n# seyal-managed:end\r\n");
+    assert_eq!(installed, format!("{block}{original}"));
+    rt.call("integration.hook_install", un.clone()).unwrap();
+    assert_eq!(std::fs::read(&f).unwrap(), original.as_bytes());
+    // a notify of the user's own with no block: uninstall is a no-op
+    let own = "notify = [\"/bin/true\"]\r\n";
+    std::fs::write(&f, own).unwrap();
+    let r = rt.call("integration.hook_install", un.clone()).unwrap();
+    assert_eq!(r["applied"], false);
+    assert_eq!(std::fs::read_to_string(&f).unwrap(), own);
+    // an exact snippet block under a table is not a root notify: refused, untouched
+    let under = format!("[other]\n# seyal-managed:begin\n{snippet}\n# seyal-managed:end\n");
+    for a in [&go, &un] {
+        std::fs::write(&f, &under).unwrap();
+        assert_eq!(
+            code(rt.call("integration.hook_install", a.clone())),
+            "refused"
+        );
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), under);
+    }
 }

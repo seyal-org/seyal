@@ -341,20 +341,27 @@ fn toml_install(pp: &Path, install: bool, confirm: bool, snippet: &str) -> CallR
             "the config is not valid TOML; it was not touched",
         ));
     };
-    let (mut outside, mut inside, mut in_block) = (Vec::new(), Vec::new(), false);
+    // Locate the block by byte range in the original text; nothing is split or rejoined.
+    let (mut outside, mut inside, mut in_block) = (String::new(), Vec::new(), false);
     let (mut begins, mut ends) = (0, 0);
-    for line in text.lines() {
-        match line.trim() {
+    let (mut start, mut stop, mut at) = (0, 0, 0);
+    for raw in text.split_inclusive('\n') {
+        let line = raw.trim();
+        let (from, to) = (at, at + raw.len());
+        at = to;
+        match line {
             TOML_BEGIN if !in_block => {
                 in_block = true;
                 begins += 1;
+                start = from;
             }
             TOML_END if in_block => {
                 in_block = false;
                 ends += 1;
+                stop = to;
             }
             _ if in_block => inside.push(line),
-            _ => outside.push(line),
+            _ => outside.push_str(raw),
         }
     }
     if in_block || begins != ends || begins > 1 {
@@ -371,11 +378,21 @@ fn toml_install(pp: &Path, install: bool, confirm: bool, snippet: &str) -> CallR
             "the managed block was edited; it was not touched",
         ));
     }
+    let changes = vec![
+        json!({"op": if install { "set" } else { "remove" }, "key": "notify", "event": "agent-turn-complete"}),
+    ];
+    // No block to remove: nothing to do, whatever else the file holds.
+    if !install && begins == 0 {
+        return Ok(if confirm {
+            json!({"applied": false, "changes": changes, "idempotent": true})
+        } else {
+            json!({"applied": false, "would_change": false, "changes": changes, "needs": "repeat with confirm:true to write; the file is backed up first"})
+        });
+    }
     // A notify of the user's own (outside our block) is theirs: refuse rather than shadow it.
     // TOML forbids a duplicate key, so adding ours next to it would break their config.
-    let mut rest = outside.join("\n");
     if install {
-        match root_notify(&rest) {
+        match root_notify(&outside) {
             Some(false) => {}
             Some(true) => {
                 return Err(err(
@@ -391,19 +408,14 @@ fn toml_install(pp: &Path, install: bool, confirm: bool, snippet: &str) -> CallR
             }
         }
     }
-    while rest.starts_with('\n') {
-        rest.remove(0);
-    }
-    let new = if install {
-        format!(
-            "{TOML_BEGIN}\n{snippet}\n{TOML_END}\n{}{rest}{}",
-            if rest.is_empty() { "" } else { "\n" },
-            if rest.is_empty() { "" } else { "\n" }
-        )
-    } else if rest.is_empty() {
-        String::new()
+    // Only the block's own lines are added or removed; every other byte is the original's.
+    let new = if install && begins == 1 {
+        text.clone()
+    } else if install {
+        let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
+        format!("{TOML_BEGIN}{eol}{snippet}{eol}{TOML_END}{eol}{text}")
     } else {
-        format!("{rest}\n")
+        format!("{}{}", &text[..start], &text[stop..])
     };
     // Every proposed write is checked: it must parse, and carry our root `notify` exactly when
     // installing and none when uninstalling.
@@ -416,14 +428,7 @@ fn toml_install(pp: &Path, install: bool, confirm: bool, snippet: &str) -> CallR
             "the change would not be valid TOML; it was not touched",
         ));
     }
-    let unchanged = if install {
-        begins == 1 && text == new
-    } else {
-        begins == 0
-    };
-    let changes = vec![
-        json!({"op": if install { "set" } else { "remove" }, "key": "notify", "event": "agent-turn-complete"}),
-    ];
+    let unchanged = text == new;
     if !confirm {
         return Ok(
             json!({"applied": false, "would_change": !unchanged, "changes": changes, "needs": "repeat with confirm:true to write; the file is backed up first"}),
@@ -442,7 +447,15 @@ fn toml_install(pp: &Path, install: bool, confirm: bool, snippet: &str) -> CallR
     Ok(json!({"applied": !unchanged, "changes": changes, "idempotent": true}))
 }
 
-/// Removes every command carrying `MARK` from one event's groups, whatever the event is called.
+/// The states `report_cmd` is ever called with: the only commands Seyal writes.
+const OUR_STATES: [&str; 3] = ["working", "blocked", "idle"];
+
+/// Whether a command is exactly one Seyal generates (a mere mention of the marker is not).
+fn is_ours(command: &str) -> bool {
+    OUR_STATES.iter().any(|s| report_cmd(s) == command)
+}
+
+/// Removes every command Seyal generates exactly from one event's groups, whatever the event is called.
 /// A group keeps the user's own commands and goes only when this emptied it. Returns whether
 /// anything was removed.
 fn strip_ours(list: &mut Vec<Value>) -> bool {
@@ -452,7 +465,7 @@ fn strip_ours(list: &mut Vec<Value>) -> bool {
             return true;
         };
         let n = cmds.len();
-        cmds.retain(|h| !h["command"].as_str().is_some_and(|c| c.contains(MARK)));
+        cmds.retain(|h| !h["command"].as_str().is_some_and(is_ours));
         removed |= cmds.len() != n;
         !(cmds.is_empty() && cmds.len() != n)
     });
@@ -460,7 +473,7 @@ fn strip_ours(list: &mut Vec<Value>) -> bool {
 }
 
 /// Install or remove Seyal's entries. Cleanup visits every event in the file and touches only
-/// commands carrying `MARK`, so an entry an earlier manifest placed under another name goes too.
+/// commands Seyal generates exactly, so an entry an earlier manifest placed under another name goes too.
 fn merge_hooks(doc: &mut Value, legacy: &LegacyHooks, install: bool) -> Vec<Value> {
     let mut changes = vec![];
     let Some(root) = doc.as_object_mut() else {
@@ -840,6 +853,18 @@ mod hook_tests {
         assert_eq!(doc["hooks"]["Beta"].as_array().unwrap().len(), 1);
         merge_hooks(&mut doc, &beta, false);
         assert_eq!(doc, json!({"hooks": {"Alpha": [theirs]}}), "{doc}");
+    }
+
+    /// A user command that only mentions the marker is never Seyal's.
+    #[test]
+    fn a_command_merely_mentioning_the_marker_survives() {
+        let mine = json!({"hooks": [{"type": "command", "command": format!("echo '{MARK}'")}]});
+        let before = json!({"hooks": {"PreToolUse": [mine]}});
+        let mut doc = before.clone();
+        merge_hooks(&mut doc, &legacy_of(KIND), true);
+        assert_eq!(doc["hooks"]["PreToolUse"], before["hooks"]["PreToolUse"]);
+        merge_hooks(&mut doc, &legacy_of(KIND), false);
+        assert_eq!(doc, before);
     }
 
     /// A group holding both a Seyal command and the user's own keeps the user's.
