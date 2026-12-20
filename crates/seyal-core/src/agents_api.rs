@@ -63,6 +63,7 @@ struct One {
 struct Prompt {
     agent: String,
     text: String,
+    holder: Option<String>,
     #[serde(default)]
     force: bool,
     #[serde(default)]
@@ -198,23 +199,30 @@ fn live_screen_fingerprint(screen: &crate::engine::api::Screen) -> Option<u64> {
     (screen.scroll.offset == 0).then(|| crate::session::screen_fingerprint(&screen_text(screen)))
 }
 
+fn capture_report_screen(
+    session: Option<&crate::session::Session>,
+    state: State,
+) -> (u64, Option<ReportedWork>) {
+    let Some(session) = session else {
+        return (
+            0,
+            (state == State::Working).then(|| ReportedWork::new(Instant::now(), None)),
+        );
+    };
+    if state != State::Working {
+        return (session.generation(), None);
+    }
+    let (generation, at, screen) = session.begin_work_screen();
+    let work = match screen {
+        Some(screen) => ReportedWork::new(at, live_screen_fingerprint(&screen)),
+        None => ReportedWork::after_pending_output(at),
+    };
+    (generation, Some(work))
+}
+
 impl Runtime {
     pub(crate) fn report_screen(&self, sid: &str, state: State) -> (u64, Option<ReportedWork>) {
-        let Ok(session) = self.get(sid) else {
-            return (
-                0,
-                (state == State::Working).then(|| ReportedWork::new(Instant::now(), None)),
-            );
-        };
-        if state != State::Working {
-            return (session.generation(), None);
-        }
-        let (generation, at, screen) = session.begin_work_screen();
-        let work = match screen {
-            Some(screen) => ReportedWork::new(at, live_screen_fingerprint(&screen)),
-            None => ReportedWork::after_pending_output(at),
-        };
-        (generation, Some(work))
+        capture_report_screen(self.get(sid).ok().as_deref(), state)
     }
 
     /// How long a recognised prompt must stand still before it reads idle
@@ -637,13 +645,34 @@ impl Runtime {
         require_ready: bool,
     ) -> CallResult {
         let a: Prompt = params(p)?;
+        let sid = self.x_session(&a.agent)?;
+        self.check_agent_session(&a.agent, &sid, expected)?;
+        let s = self.get(&sid)?;
+        let enqueue_deadline = Instant::now() + START_WINDOW;
+        let sample = loop {
+            match self.agent_state(&a.agent, Some(&sid)) {
+                Err(ref e)
+                    if !require_ready
+                        && crate::agents::transient_state_error(e)
+                        && Instant::now() < enqueue_deadline
+                        && !crate::runtime::lifecycle::cancelled() =>
+                {
+                    s.wait_change(
+                        s.generation(),
+                        enqueue_deadline
+                            .saturating_duration_since(Instant::now())
+                            .min(Duration::from_millis(100)),
+                    );
+                }
+                result => break result?,
+            }
+        };
         let AgentStateView {
-            session: sid,
             exited,
             lifecycle: (state, _),
             mut evidence,
             ..
-        } = self.agent_state(&a.agent, expected)?;
+        } = sample;
         if exited || state == State::Blocked {
             return Err(err(
                 "blocked",
@@ -653,7 +682,6 @@ impl Runtime {
         if require_ready && state != State::Idle {
             return Err(err("not_ready", "agent has no settled idle prompt"));
         }
-        let s = self.get(&sid)?;
         if !a.force && s.human_idle().is_some_and(|d| d < HUMAN_GRACE) {
             return Err(err(
                 "human_active",
@@ -679,7 +707,6 @@ impl Runtime {
             ));
         }
         let initial_generation = evidence.generation;
-        let enqueue_deadline = Instant::now() + START_WINDOW;
         let (submission, before) = loop {
             if s.snapshot().screen.scroll.offset != 0 {
                 return Err(err(
@@ -688,9 +715,18 @@ impl Runtime {
                 ));
             }
             let result = self.submit_agent_input(&a.agent, &sid, evidence, || {
-                let before = s.snapshot();
-                s.try_submit_prompt(a.text.clone(), evidence.screen_generation, !a.force)?;
-                Ok(before)
+                self.x_inner(|inner| {
+                    let holder = inner.per.get(&a.agent).filter(|per| per.session == sid)
+                        .and_then(|per| per.holder.as_deref());
+                    if let Some(current) = holder && a.holder.as_deref() != Some(current) {
+                        return Err(err("taken_over", format!(
+                            "{} is controlled by {current}; automation is refused until it is released", a.agent
+                        )));
+                    }
+                    let before = s.snapshot();
+                    s.try_submit_prompt(a.text.clone(), evidence.screen_generation, !a.force)?;
+                    Ok(before)
+                })
             });
             match result {
                 Err(e)
@@ -929,6 +965,9 @@ impl Runtime {
             return Ok(json!({"applied": false, "reason": "stale seq"}));
         }
         let sid = x.session.clone();
+        // Resolve the session handle before acquiring the model lock. Other
+        // runtime operations take the sessions lock before the model lock.
+        let session_handle = self.get(&sid).ok();
         // Hold the layout mapping through the report commit so the pane cannot be rebound.
         let model = occupant.as_ref().map(|_| self.model.locked());
         if let Some((pane, session, _, _)) = &occupant
@@ -954,7 +993,7 @@ impl Runtime {
         let initial_pane_reply =
             occupant.is_some() && x.submission_generation == 0 && submission.is_none();
         let reply = reply.filter(|_| correlated || initial_pane_reply);
-        let (screen_gen, work_screen) = self.report_screen(&sid, a.state);
+        let (screen_gen, work_screen) = capture_report_screen(session_handle.as_deref(), a.state);
         let report = Report {
             state: a.state,
             message,

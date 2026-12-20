@@ -206,6 +206,74 @@ fn an_unstamped_idle_hint_cannot_make_a_static_prompt_ready_after_reported_work(
 }
 
 #[test]
+fn a_direct_prompt_retries_pending_output_without_submitting_into_an_approval() {
+    let script = "
+        stty -echo
+        echo '>'
+        read trigger
+        printf '%s\n' \"$1\"
+        while IFS= read -r line; do printf 'received:%s\n' \"$line\"; done
+    ";
+    for (output, allowed) in [
+        ("esc to interrupt", true),
+        ("Do you want to proceed?", false),
+    ] {
+        let r = Runtime::new();
+        let agent = ok(
+            &r,
+            "agent.start",
+            json!({
+                "name":"intake", "kind":"generic", "argv":["/bin/sh", "-c", script, "intake", output],
+            }),
+        );
+        let session = r.session(agent["session"].as_str().unwrap()).unwrap();
+        until("initial idle prompt", || {
+            (state(&r, "intake") == "idle").then_some(())
+        });
+        let (pending, received) = std::sync::mpsc::channel();
+        let (unblock, resume) = std::sync::mpsc::channel();
+        session.set_tap(Some(Box::new(move |_| {
+            let _ = pending.send(());
+            let _ = resume.recv();
+            false
+        })));
+        session.write_raw(b"trigger\n".to_vec());
+        received.recv_timeout(Duration::from_secs(10)).unwrap();
+        let (calling, started) = std::sync::mpsc::channel();
+        let caller = {
+            let r = r.clone();
+            thread::spawn(move || {
+                calling.send(()).unwrap();
+                r.call(
+                    "agent.prompt",
+                    json!({"agent":"intake","text":"verify-payload"}),
+                )
+            })
+        };
+        started.recv_timeout(Duration::from_secs(10)).unwrap();
+        unblock.send(()).unwrap();
+        let result = caller.join().unwrap();
+        if allowed {
+            assert_eq!(result.unwrap()["sent"], true);
+        } else {
+            assert_eq!(result.unwrap_err().code, "blocked");
+        }
+        // Input is FIFO. Read the child's receipt for the sentinel before
+        // counting any earlier deliveries of the actual prompt.
+        session.write_raw(b"sentinel\n".to_vec());
+        let received = until("the sentinel receipt", || {
+            let view = ok(&r, "agent.get", json!({"agent":"intake"}));
+            let text = view["text"].as_str().unwrap();
+            text.contains("received:sentinel").then(|| text.to_owned())
+        });
+        assert_eq!(
+            received.matches("received:verify-payload").count(),
+            usize::from(allowed)
+        );
+    }
+}
+
+#[test]
 fn the_settle_window_is_a_setting_with_a_bounded_range() {
     let r = Runtime::new();
     let all = ok(&r, "settings.list", json!({}));

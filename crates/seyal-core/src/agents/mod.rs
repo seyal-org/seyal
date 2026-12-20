@@ -958,20 +958,22 @@ impl Runtime {
         require_ready: bool,
     ) -> CallResult {
         let name = p["agent"].as_str().unwrap_or("").to_string();
-        let holder = p["holder"].as_str().map(String::from);
         self.poll_reports();
-        let (v, sid) = self.x_guard_in_session(&name, holder.as_deref(), expected)?;
-        if v["lifecycle_state"] == "blocked" {
-            return Err(err(
-                "blocked",
-                "agent is waiting on an approval prompt; use agent.blocked then agent.answer, or attach and answer it natively",
-            ));
-        }
+        let sid = self.x_session(&name)?;
+        self.check_agent_session(&name, &sid, expected)?;
         let text = p["text"].as_str().unwrap_or("").to_string();
-        let turn_before = v["turn"].clone();
+        let turn_before = self.x_inner(|inner| {
+            inner
+                .per
+                .get(&name)
+                .filter(|per| per.session == sid)
+                .and_then(|per| per.turn.clone())
+        });
         let mut r = self.prompt_session(p, Some(&sid), require_ready)?;
         if let Ok(v) = self.x_view_in_session(&name, Some(&sid)) {
-            if !v["turn"].is_null() && v["turn"] != turn_before {
+            if let Some(turn) = v["turn"]["id"].as_str()
+                && Some(turn) != turn_before.as_deref()
+            {
                 r["turn"] = v["turn"].clone();
             }
             let agents = self.agents.locked();
