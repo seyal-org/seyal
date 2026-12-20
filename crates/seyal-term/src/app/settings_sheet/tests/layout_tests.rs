@@ -914,6 +914,10 @@ fn durations_read_in_the_largest_whole_unit() {
 
 #[test]
 fn the_tab_placement_control_and_the_hint_delay_slider_sit_beside_their_text() {
+    if !crate::app::gpu::text_measure::install_system_ui_for_tests() {
+        crate::test_support::skipped("no usable UI face on this machine");
+        return;
+    }
     let app = open();
     let sheet = sheet(&app);
     let data = model::PageData::default();
@@ -937,6 +941,10 @@ fn the_tab_placement_control_and_the_hint_delay_slider_sit_beside_their_text() {
 
 #[test]
 fn the_footer_note_wraps_instead_of_being_cut_in_a_narrow_window() {
+    if !crate::app::gpu::text_measure::install_system_ui_for_tests() {
+        crate::test_support::skipped("no usable UI face on this machine");
+        return;
+    }
     let mut app = open();
     app.viewport_size = (610, 600);
     app.setup_layout();

@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use super::Anim;
 use super::draw_extra::draw_popup;
-use super::measure::{tw, wrap};
+use super::measure::{tw, tw_in, wrap, wrap_in};
 use super::model::{ConfigAction, Ctl, Item, PageData, Preview, Row, Section};
 use super::rows::{
     COPY_W, MIN_ROW, PAD_X, RESET_W, RowLayout, consent_box, draw_toggle, grey_button, row_layout,
@@ -16,6 +16,7 @@ use super::rows::{
 use super::{SettingsSheet, Target};
 use crate::app::appearance::ChromeColors;
 use crate::app::gpu::{UiColor, UiRect, UiScene, UiShape, UiText};
+use crate::app::kit::Weight;
 use crate::app::tokens;
 
 pub(super) use super::rows::CTL_H;
@@ -1324,7 +1325,7 @@ pub(super) fn build_with(
     };
     let names = [cx1 - 30.0, foot_y + 8.0, 30.0, 18.0];
     let label = "Setting names";
-    let label_w = tw(label, 11.0) + 6.0;
+    let label_w = tw_in(Weight::Regular, label, 11.0) + 6.0;
     let label_rect = [names[0] - 8.0 - label_w, foot_y, label_w, FOOTER_H - 2.0];
     out.text_aligned(label_rect, label, c.muted, 11.0, false, 2);
     draw_toggle(
@@ -1339,7 +1340,7 @@ pub(super) fn build_with(
     let note_w = (label_rect[0] - cx0 - 12.0).max(0.0);
     // The note wraps to the strip (two lines at most) and is never cut short.
     if note_w > 120.0 {
-        let lines = wrap(saves, 11.0, note_w, 2);
+        let lines = wrap_in(saves, 11.0, note_w, 2, Weight::Regular);
         let top = foot_y + (FOOTER_H - 2.0 - lines.len() as f32 * 13.0) * 0.5;
         for (i, line) in lines.iter().enumerate() {
             out.text(
