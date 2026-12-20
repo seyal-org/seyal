@@ -176,9 +176,9 @@ struct AgentReports {
     reported_work: Option<ReportedWork>,
 }
 
-mod helpers;
-pub(crate) use helpers::turn_ended;
-use helpers::{capture_report_screen, live_screen_fingerprint, report_identity, session_exit_failure};
+mod state_evidence;
+pub(crate) use state_evidence::turn_ended;
+use state_evidence::{capture_report_screen, live_screen_fingerprint, report_identity, session_exit_failure};
 
 impl Runtime {
     pub(crate) fn report_screen(&self, sid: &str, state: State) -> (u64, Option<ReportedWork>) {

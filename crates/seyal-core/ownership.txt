@@ -70,11 +70,13 @@ runtime/hints.rs workspace
 # agents: agent lifecycle, activity, orchestration, dispatch
 agent.rs agents
 agents_api.rs agents
+agents_api agents
 agents agents
 activity.rs agents
 timeline.rs workspace
 timeline/tests.rs workspace
 hooks.rs agents
+hooks agents
 # work: work items, repositories
 work work
 work_api.rs work
@@ -151,11 +153,16 @@ layers platform work execution security agents events terminal remote plugins pe
 # gone fails the test until it is removed, and an upward import from any other file (even one whose
 # domain pair appears below) fails until it is justified in the PR.
 debt activity.rs session
+debt agent.rs session
 debt agents/lifecycle.rs pane_spawn
 debt agents/meta.rs engine
 debt agents/meta.rs terminal
 debt agents/ops.rs engine
 debt agents_api.rs engine
+debt agents_api.rs pane_env
+debt agents_api.rs session
+debt agents_api/state_evidence.rs engine
+debt agents_api/state_evidence.rs session
 debt persistence/lifecycle.rs pane_env
 debt persistence/persist.rs layout
 debt pool.rs access

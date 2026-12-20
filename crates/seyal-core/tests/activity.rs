@@ -149,14 +149,28 @@ fn cap_ranks_before_truncating_and_counts_cover_everything() {
 }
 
 #[test]
-fn reading_never_marks_seen_and_a_report_between_samples_counts() {
+fn reading_never_marks_seen_and_an_observed_turn_between_reads_counts() {
     let rt = Runtime::new();
-    let a = agent(&rt, "turn");
+    // Working on the screen for a moment, then a recognised idle prompt that holds still.
+    let a = rt
+        .call(
+            "agent.start",
+            json!({"kind":"worker","name":"turn","placement":"tab","argv":["/bin/sh","-c",
+                "echo 'esc to interrupt'; sleep 2; clear; printf '> '; sleep 317"]}),
+        )
+        .unwrap();
     let pane = a["pane"].as_str().unwrap().to_owned();
-    rt.call("agent.report", json!({"agent":"turn","state":"working"}))
-        .unwrap();
-    rt.call("agent.report", json!({"agent":"turn","state":"idle"}))
-        .unwrap();
+    let end = Instant::now() + Duration::from_secs(30);
+    loop {
+        let s = rt
+            .call("activity.state", json!({"processes":false}))
+            .unwrap();
+        if s["agents"][0]["unseen"] == true {
+            break;
+        }
+        assert!(Instant::now() < end, "the finished turn never counted: {s}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
     // The pane is focused (just created), yet no amount of reading clears the mark.
     for _ in 0..3 {
         let s = rt
