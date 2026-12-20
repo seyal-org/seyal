@@ -39,8 +39,9 @@ pub(crate) enum Conn {
 #[derive(Default)]
 pub(crate) struct Hosts {
     pub(crate) profiles: Vec<Profile>,
-    pub(crate) next: u64,
     pub(crate) conns: std::collections::HashMap<String, Conn>,
+    /// Identity of each managed master started by this runtime, independent of probe status.
+    pub(crate) masters: std::collections::HashMap<String, String>,
 }
 
 pub struct State {
@@ -117,11 +118,6 @@ impl State {
             .into_iter()
             .filter(|p| p.validate().is_ok())
             .collect();
-        let next = profiles
-            .iter()
-            .filter_map(|p| p.id.strip_prefix('h')?.parse::<u64>().ok())
-            .max()
-            .unwrap_or(0);
         let uid = current_uid();
         let ctl = PathBuf::from(format!(
             "/tmp/sc{uid}/{}-{}",
@@ -131,9 +127,8 @@ impl State {
         State {
             ctl,
             hosts: Mutex::new(Hosts {
-                conns: Default::default(),
                 profiles,
-                next,
+                ..Hosts::default()
             }),
             connection_locks: Mutex::default(),
             fwd: Mutex::new(Forwards::default()),
@@ -213,7 +208,7 @@ impl Drop for State {
     fn drop(&mut self) {
         let h = self.hosts.lock().unwrap_or_else(|e| e.into_inner());
         for p in &h.profiles {
-            if matches!(h.conns.get(&p.id), Some(Conn::Up(_)))
+            if (h.masters.contains_key(&p.id) || matches!(h.conns.get(&p.id), Some(Conn::Up(_))))
                 && let Ok(Some(c)) = self.ctl_path(p)
             {
                 let _ = exit_master(p, &c);

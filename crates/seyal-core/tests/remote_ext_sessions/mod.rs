@@ -2,6 +2,88 @@
 
 use super::*;
 
+#[test]
+fn a_deleted_profile_grant_cannot_authorize_its_replacement_after_restart() {
+    let (r, dir) = rt_in("ssh-host-id-restart");
+    let host = "replace-profile.example";
+    let destination = format!("me@{host}");
+    let deleted = add(&r, "original", host, json!({"port": 2222}));
+    let grant = ok(
+        &r,
+        "token.issue",
+        json!({
+            "label": "saved host fixture", "kind": "agent", "subject": "fixture",
+            "scopes": ["control"], "hosts": [destination, deleted], "ttl_secs": 60,
+        }),
+    );
+    ok(&r, "host.remove", json!({"host_id": deleted}));
+    drop(r);
+
+    let r = Runtime::with_state(Some(dir.join("layout.json")));
+    let replacement = add(&r, "replacement", host, json!({"port": 2200}));
+    assert_ne!(replacement, deleted);
+    let identity = ok(&r, "core.auth", json!({"token": grant["token"]}));
+    let mut caller = Caller::full();
+    caller.token = identity["token_id"].as_str().map(str::to_owned);
+    caller.scopes = serde_json::from_value(identity["scopes"].clone()).unwrap();
+    caller.hosts = serde_json::from_value(identity["hosts"].clone()).unwrap();
+    // Removing the original profile can already have logged a control-master exit.
+    let calls_before_open = log_lines(host);
+    access::with_caller(Some(caller), || {
+        assert_eq!(
+            code(
+                &r,
+                "remote.open_session",
+                json!({"host": destination, "host_id": replacement})
+            ),
+            "denied"
+        );
+        assert_eq!(
+            code(
+                &r,
+                "remote.open_session",
+                json!({"host": destination, "host_id": deleted})
+            ),
+            "not_found"
+        );
+    });
+    assert_eq!(log_lines(host), calls_before_open);
+}
+
+#[test]
+fn a_disconnected_profile_edit_announces_itself_and_invalidates_an_older_open() {
+    let (r, _d) = rt_in("ssh-profile-precondition");
+    let host = "edited-profile.example";
+    let id = add(&r, "edit fixture", host, json!({"port": 2222}));
+    let previous = ok(&r, "host.list", json!({}))[0]["host_connection"].clone();
+    let edited = ok(&r, "host.edit", json!({"host_id": id, "port": 2200}));
+    assert_ne!(edited["host_connection"], previous);
+    assert_eq!(edited["disconnected_for_edit"], false);
+    assert!(
+        r.events_after(0, Duration::ZERO)
+            .iter()
+            .any(|event| event.kind == "host.edited" && event.data["host_id"] == id)
+    );
+    assert_eq!(
+        code(
+            &r,
+            "remote.open_session",
+            json!({"host": format!("me@{host}"), "host_id": id, "host_connection": previous})
+        ),
+        "conflict"
+    );
+    assert_eq!(ok(&r, "session.list", json!({})), json!([]));
+    assert!(log_lines(host).is_empty());
+    let opened = ok(
+        &r,
+        "remote.open_session",
+        json!({
+            "host": format!("me@{host}"), "host_id": id, "host_connection": edited["host_connection"],
+        }),
+    );
+    assert!(opened["session"].is_string());
+}
+
 /// Two saved hosts that differ only by port are two servers: a session opened for a saved host
 /// connects as its profile says, and `host` stays the destination the pane reports.
 #[test]

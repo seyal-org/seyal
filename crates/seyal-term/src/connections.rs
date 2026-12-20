@@ -112,7 +112,7 @@ pub(super) fn parse_hosts(list: &Value) -> Vec<HostEntry> {
         .into_iter()
         .flatten()
         .filter_map(|host| {
-            let id = super::panels::plain(host["host_id"].as_str()?, 32);
+            let id = super::panels::plain(host["host_id"].as_str()?, 64);
             let name = super::panels::plain(host["host"].as_str()?, 255);
             let destination = match host["user"].as_str().filter(|u| !u.is_empty()) {
                 Some(user) => format!("{}@{name}", super::panels::plain(user, 64)),
@@ -198,6 +198,7 @@ impl Action {
 pub(super) struct Item {
     /// `None` is this machine.
     pub id: Option<String>,
+    pub connection: Option<String>,
     pub label: String,
     pub destination: String,
     pub link: Link,
@@ -251,6 +252,7 @@ pub(super) fn items(app: &App) -> Vec<Item> {
     }
     let local = Item {
         id: None,
+        connection: None,
         label: LOCAL_HOST.to_owned(),
         destination: String::new(),
         link: Link::Local,
@@ -285,6 +287,7 @@ pub(super) fn items(app: &App) -> Vec<Item> {
         }
         all.push(Item {
             id: Some(host.id.clone()),
+            connection: host.connection.clone(),
             label: host.label.clone(),
             destination: host.destination.clone(),
             link,
@@ -349,9 +352,9 @@ impl App {
     }
 
     fn saved_host(&self, row: &super::panels::PaneRow) -> Option<&HostEntry> {
+        let destination = row.host.as_deref()?;
         let id = row.host_id.as_deref()?;
         let connection = row.host_connection.as_deref()?;
-        let destination = row.host.as_deref()?;
         self.conn.hosts.iter().find(|host| {
             host.id == id
                 && host.connection.as_deref() == Some(connection)
@@ -1095,8 +1098,18 @@ impl App {
                         }
                     }
                     Action::OpenPane => {
+                        let Some(connection) = item.connection.as_deref() else {
+                            self.toast(
+                                "Update the Seyal service to open SSH panes from this window",
+                            );
+                            return;
+                        };
                         self.set_overlay(Overlay::None);
-                        self.open_host_pane(item.id.as_deref(), &item.destination);
+                        self.open_host_pane(
+                            item.id.as_deref(),
+                            &item.destination,
+                            Some(connection),
+                        );
                     }
                     Action::Connect | Action::Reconnect | Action::Retry => {
                         if let Some((name, params)) = host_call(&item, action) {
@@ -1112,13 +1125,21 @@ impl App {
     /// A new pane that runs an ssh session on `destination` beside the focused pane. A saved host
     /// (`host_id`) connects as its profile says: its port, identity, jump host and managed
     /// connection, not just its `user@host`.
-    pub(super) fn open_host_pane(&mut self, host_id: Option<&str>, destination: &str) {
+    pub(super) fn open_host_pane(
+        &mut self,
+        host_id: Option<&str>,
+        destination: &str,
+        connection: Option<&str>,
+    ) {
         if destination.is_empty() {
             return;
         }
         let mut params = json!({"host": destination});
         if let Some(id) = host_id {
             params["host_id"] = json!(id);
+            if let Some(connection) = connection {
+                params["host_connection"] = json!(connection);
+            }
         }
         self.launch_action("remote.open_session".to_owned(), params);
     }

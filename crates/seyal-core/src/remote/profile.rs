@@ -10,7 +10,7 @@ pub const MAX_PROFILES: usize = 64;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Profile {
-    /// Stable id (`h1`, `h2`, ...); labels may change, ids do not.
+    /// Stable opaque id. Labels may change, ids do not.
     pub id: String,
     pub label: String,
     pub host: String,

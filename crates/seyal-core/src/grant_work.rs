@@ -68,8 +68,17 @@ impl Runtime {
         match e.0 {
             "session" => self.session(&e.1).is_some(),
             "forward" => self.rx.fwd.locked().items.iter().any(|f| f.id == e.1),
-            _ => self.host_conn_up(&e.1),
+            _ => self.owns_master(e),
         }
+    }
+
+    fn owns_master(&self, e: &Entry) -> bool {
+        self.rx
+            .hosts
+            .locked()
+            .masters
+            .get(&e.1)
+            .is_some_and(|master| Some(master) == e.2.as_ref())
     }
 
     /// Drops finished work from `token`'s list (entries added meanwhile are untouched).
@@ -181,9 +190,19 @@ impl Runtime {
         id: &str,
         session: Option<String>,
     ) {
-        let Some(token) = Self::grant_token() else {
-            return;
-        };
+        let owner = self.record_owned(kind, id, session);
+        self.stop_if_grant_ended(owner);
+    }
+
+    /// Records resource ownership without running cleanup. Callers with resource locks release
+    /// them before checking whether the grant ended while the resource was starting.
+    pub(crate) fn record_owned(
+        &self,
+        kind: &'static str,
+        id: &str,
+        session: Option<String>,
+    ) -> Option<String> {
+        let token = Self::grant_token()?;
         self.rx
             .tokens
             .locked()
@@ -191,9 +210,17 @@ impl Runtime {
             .entry(token.clone())
             .or_default()
             .push((kind, id.to_string(), session));
-        if !self.grant_alive(&token) {
+        Some(token)
+    }
+
+    pub(crate) fn stop_if_grant_ended(self: &Arc<Self>, owner: Option<String>) -> bool {
+        if let Some(token) = owner
+            && !self.grant_alive(&token)
+        {
             self.stop_work_of(&[token]);
+            return true;
         }
+        false
     }
 
     /// Cancels the jobs and closes the agents started under any of `tokens`. Returns what was
@@ -236,17 +263,24 @@ impl Runtime {
                             .is_ok()
                 }
                 "host" => {
+                    let lock = self.rx.connection_lock(&e.1);
+                    let _events = self.defer_dispatch();
+                    let _connection = lock.locked();
+                    if !self.owns_master(&e) {
+                        return false;
+                    }
                     // Disconnecting closes every forward on the host. Forwards the grant opened
                     // are already closed (they sort first); one that remains is someone else's.
                     let others = self.rx.fwd.locked().items.iter().any(|f| f.host_id == e.1);
                     if others {
                         kept.push(e.1.clone());
                     }
-                    !others
-                        && self.work_alive(&e)
-                        && self
-                            .call("host.disconnect", json!({"host_id": e.1}))
-                            .is_ok()
+                    if !others && let Ok(profile) = self.host(&e.1) {
+                        self.disconnect(&profile);
+                        true
+                    } else {
+                        false
+                    }
                 }
                 _ => self.work_alive(&e) && self.call("agent.close", json!({"agent": e.1})).is_ok(),
             });

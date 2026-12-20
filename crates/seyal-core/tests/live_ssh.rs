@@ -190,6 +190,8 @@ fn setup() -> Option<Live> {
         conf("livebox", "known_hosts")
             + &conf("paneeditbox", "known_hosts")
             + "  ControlMaster auto\n  ControlPersist 60\n  ConnectTimeout 3\n"
+            + &conf("freepanebox", "known_hosts")
+            + "  ControlMaster auto\n  ControlPersist 60\n  ControlPath freepane.sock\n"
             + &conf("forgedbox", "known_hosts_forged")
             + &conf("unknownbox", "known_hosts_empty")
             + &conf("resolutionbox", "known_hosts_resolution")
@@ -208,6 +210,7 @@ fn setup() -> Option<Live> {
             r#"#!/bin/sh
 root="{}"
 case " $* " in
+  *" -- freepanebox ") cd "$root" || exit 1;;
   *" -- paneeditbox ")
     for arg do
       case "$arg" in
@@ -374,6 +377,15 @@ fn live_ssh_sessions_reuse_only_the_master_for_their_connection_settings() {
                 .trim(),
         )
     };
+
+    let free_socket = l.dir.join("freepane.sock");
+    let free = ok(&r, "remote.open_session", json!({"host": "freepanebox"}));
+    interactive(free["session"].as_str().unwrap());
+    assert!(
+        !free_socket.exists(),
+        "a free-form pane must not start a master from the SSH config"
+    );
+    ok(&r, "session.close", json!({"session": free["session"]}));
 
     let cold = open();
     interactive(&cold);

@@ -132,6 +132,79 @@ fn rows_offer_focus_only_when_a_pane_runs_there() {
 }
 
 #[test]
+fn long_destinations_match_the_saved_profile_and_offer_focus() {
+    let mut app = app();
+    let hostname = [
+        "a".repeat(63),
+        "b".repeat(63),
+        "c".repeat(63),
+        "d".repeat(61),
+    ]
+    .join(".");
+    let username = "u".repeat(64);
+    let destination = format!("{username}@{hostname}");
+    app.conn.hosts = parse_hosts(&json!([
+        {"host_id":"long", "host_connection":"expected", "label":"Long", "user": username, "host": hostname, "state":"connected"}
+    ]));
+    app.panels.rows = crate::app::panels::pane_rows(&json!({"rows":[
+        {"pane":"p1", "title":"t", "host_id":"long", "host_connection":"expected", "host": destination}
+    ]}));
+    assert_eq!(
+        app.panels.rows[0].host.as_deref(),
+        Some(destination.as_str())
+    );
+    let row = items(&app)
+        .into_iter()
+        .find(|row| row.id.as_deref() == Some("long"))
+        .unwrap();
+    assert_eq!(row.actions(), [Action::Focus, Action::OpenPane]);
+    assert_eq!(row.panes, ["p1"]);
+    assert_eq!(
+        app.pane_location(app.panels.rows.first()).unwrap().link,
+        Some(Link::Connected)
+    );
+}
+
+#[test]
+fn open_pane_refuses_an_endpoint_edited_after_the_row_was_loaded() {
+    let (mut app, _) = crate::app::ui_tests::app_with_real_tabs(1);
+    let host = app
+        .rt
+        .call(
+            "host.add",
+            json!({"label": "edit fixture", "host": "edited.invalid", "port": 2222}),
+        )
+        .unwrap();
+    app.refresh_hosts();
+    let before = sessions(&app);
+    let target = Target::Run {
+        id: host["host_id"].as_str().map(str::to_owned),
+        action: Action::OpenPane,
+    };
+    let connection = app.conn.hosts[0].connection.take();
+    app.run_connection_target(target.clone());
+    assert_eq!(
+        sessions(&app),
+        before,
+        "a legacy row cannot identify the endpoint"
+    );
+    app.conn.hosts[0].connection = connection;
+    app.rt
+        .call(
+            "host.edit",
+            json!({"host_id": host["host_id"], "port": 2200}),
+        )
+        .unwrap();
+    app.run_connection_target(target);
+    assert_eq!(sessions(&app), before);
+    assert!(
+        app.notices
+            .recent()
+            .any(|notice| notice.text.contains("saved host settings changed"))
+    );
+}
+
+#[test]
 fn a_connect_in_flight_shows_connecting_and_offers_nothing() {
     let mut app = app();
     app.conn.connecting.insert("h4".into(), 1);
@@ -356,7 +429,7 @@ fn open_pane_on_a_saved_host_asks_core_for_that_profile() {
     // `h1` is in the list but not saved in this Core: the id is what Core resolves, so it
     // refuses, where a bare `user@host` would have opened a session on whatever answers.
     let before = (app.views.len(), sessions(&app));
-    app.open_host_pane(Some("h1"), "me@alpha.example");
+    app.open_host_pane(Some("h1"), "me@alpha.example", None);
     assert_eq!((app.views.len(), sessions(&app)), before);
     // A saved host opens a pane marked with its destination and its profile.
     let saved = app
@@ -369,7 +442,7 @@ fn open_pane_on_a_saved_host_asks_core_for_that_profile() {
         .as_str()
         .unwrap()
         .to_owned();
-    app.open_host_pane(Some(&saved), "me@twin.invalid");
+    app.open_host_pane(Some(&saved), "me@twin.invalid", None);
     app.refresh_layout();
     assert_eq!(app.views.len(), before.0 + 1);
     let state = app.call("panel.state", json!({}));
@@ -488,7 +561,7 @@ fn ssh_pane_and_headless_profile_requests_are_refused_by_main() {
     assert_eq!(count(&mut client), before);
 
     let mut app = crate::app::ui_tests::window_on(&socket);
-    app.open_host_pane(Some(id), "profile.invalid");
+    app.open_host_pane(Some(id), "profile.invalid", None);
     assert!(
         app.notices
             .recent()

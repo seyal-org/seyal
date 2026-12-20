@@ -9,6 +9,76 @@ use serde_json::{Value, json};
 use super::Runtime;
 use crate::sync::LockExt;
 
+type AttachCheckpoint = std::cell::RefCell<Option<Box<dyn FnOnce()>>>;
+
+thread_local! {
+    static BEFORE_PANE_ATTACH: AttachCheckpoint = const { std::cell::RefCell::new(None) };
+}
+
+pub(super) fn before_pane_attach() {
+    if let Some(checkpoint) = BEFORE_PANE_ATTACH.with(|hook| hook.take()) {
+        checkpoint();
+    }
+}
+
+#[test]
+fn attachment_holds_the_session_until_the_pane_is_committed() {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let rt = Runtime::new();
+    let workspace = rt
+        .call("workspace.create", json!({"name": "attachment"}))
+        .unwrap();
+    let tab = rt
+        .call(
+            "tab.create",
+            json!({"workspace": workspace["workspace"], "argv": ["/bin/cat"]}),
+        )
+        .unwrap();
+    // Use the same attach handler as SSH Open Pane, with a local child.
+    let session = rt.new_session(&["/bin/cat".into()], None, None).unwrap();
+    let params = json!({"session": session, "pane": tab["pane"], "dir": "right"});
+    let (validated, ready) = mpsc::channel();
+    let (resume, wait) = mpsc::channel();
+    let attaching = rt.clone();
+    let attach_params = params.clone();
+    let thread = std::thread::spawn(move || {
+        BEFORE_PANE_ATTACH.with(|hook| {
+            *hook.borrow_mut() = Some(Box::new(move || {
+                validated.send(()).unwrap();
+                wait.recv_timeout(Duration::from_secs(10)).unwrap();
+            }));
+        });
+        attaching.call("pane.attach", attach_params)
+    });
+
+    ready.recv_timeout(Duration::from_secs(10)).unwrap();
+    // Close removes the session through this lock. Probe it after validation, before the split.
+    let close_would_block = matches!(
+        rt.sessions.try_lock(),
+        Err(std::sync::TryLockError::WouldBlock)
+    );
+    resume.send(()).unwrap();
+    rt.call("session.close", json!({"session": session}))
+        .unwrap();
+    let attached = thread.join().unwrap().unwrap();
+    assert!(close_would_block);
+    assert!(rt.session(&session).is_none());
+    let pane_id = attached["pane"].as_str().unwrap();
+    assert!(
+        rt.model
+            .locked()
+            .panes
+            .iter()
+            .any(|pane| { pane.session == session && pane.id == pane_id })
+    );
+    assert_eq!(
+        rt.call("pane.attach", params).unwrap_err().code,
+        "not_found"
+    );
+}
+
 fn dir(name: &str) -> std::path::PathBuf {
     crate::test_support::unique_dir(name)
 }

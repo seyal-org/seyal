@@ -662,6 +662,12 @@ const SITES: &[Site] = &[
         why: "a session with a program the caller names, or an ssh session",
     },
     Site {
+        file: "runtime/f19_state_tests.rs",
+        spawns: &[],
+        complete: None,
+        why: "test-only file (`#[cfg(test)]` at its declaration): starts a local PTY fixture",
+    },
+    Site {
         file: "runtime/layout_call/pane_edit.rs",
         spawns: &["pane.split", "pane.split_auto", "pane.restore"],
         complete: Some(&[

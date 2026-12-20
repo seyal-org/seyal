@@ -49,7 +49,18 @@ if [ -n "$op" ]; then
     cancel) [ -e "$ctl" ] || exit 255; exit 0;;
   esac
 fi
-if [ "$master" = 1 ]; then touch "$ctl"; exit 0; fi
+if [ "$master" = 1 ]; then
+    touch "$ctl"
+    case "$host" in
+      revoke-cold.example|revoke-reconnect.example)
+        if [ -p "$D/$host.resume" ]; then
+          exec 3<"$D/$host.resume"
+          printf '%s\n' "$ctl" > "$D/$host.started"
+          read -r resume <&3
+        fi;;
+    esac
+    exit 0
+fi
 case "$host" in drop*.example) dropping=1;; *) dropping=0;; esac
 if [ "$dropping" = 1 ]; then
   # The request reaches the far side and runs; the link dies before the answer comes back.

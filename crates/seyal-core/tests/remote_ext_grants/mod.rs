@@ -7,6 +7,16 @@
 
 use super::*;
 
+fn fake_master_socket(host: &str) -> PathBuf {
+    log_lines(host)
+        .into_iter()
+        .find_map(|line| {
+            line.split_whitespace()
+                .find_map(|arg| arg.strip_prefix("ControlPath=").map(PathBuf::from))
+        })
+        .expect("the SSH fixture logged a managed socket")
+}
+
 #[test]
 fn revoking_a_grant_closes_its_sessions_forwards_and_host_connection_and_leaves_others() {
     let (rt, sock, _d) = start_daemon("revokeall");
@@ -124,6 +134,120 @@ fn a_connection_the_person_opened_is_not_closed_by_a_grants_revocation() {
     assert_eq!(out["stopped"]["hosts_disconnected"], json!([]), "{out}");
     assert_eq!(
         mine.call("host.status", json!({"host_id": h})).unwrap()["state"],
+        "connected"
+    );
+}
+
+#[test]
+fn revocation_during_master_start_cleans_up_cold_connections_and_reconnects() {
+    use std::{
+        fs::OpenOptions, io::Write, os::unix::fs::OpenOptionsExt, process::Command, sync::mpsc,
+        time::Instant,
+    };
+
+    struct Resume(std::fs::File);
+    impl Drop for Resume {
+        fn drop(&mut self) {
+            let _ = self.0.write_all(b"resume\n");
+        }
+    }
+
+    for (host, reconnect) in [
+        ("revoke-cold.example", false),
+        ("revoke-reconnect.example", true),
+    ] {
+        let (r, _d) = rt_in(host);
+        let id = add(&r, "race fixture", host, json!({}));
+        if reconnect {
+            ok(&r, "host.connect", json!({"host_id": id}));
+            // Simulate a dead transport without letting a status probe clear the stale Up state.
+            std::fs::remove_file(fake_master_socket(host)).unwrap();
+        }
+        let signal = fake_dir().join(format!("{host}.resume"));
+        assert!(
+            Command::new("mkfifo")
+                .arg(&signal)
+                .status()
+                .unwrap()
+                .success()
+        );
+        // Keep both ends open until the fake SSH process has opened its own reader.
+        let reader = OpenOptions::new()
+            .read(true)
+            .custom_flags(rustix::fs::OFlags::NONBLOCK.bits() as i32)
+            .open(&signal)
+            .unwrap();
+        let resume = Resume(OpenOptions::new().write(true).open(signal).unwrap());
+        let token = ok(
+            &r,
+            "token.issue",
+            json!({"label": "fixture", "kind": "agent", "subject": host, "scopes": ["control"], "hosts": [id], "ttl_secs": 60}),
+        );
+        let owner = token["token_id"].as_str().unwrap().to_owned();
+        let (tx, rx) = mpsc::channel();
+        let connector = r.clone();
+        let host_id = id.clone();
+        let task = thread::spawn(move || {
+            tx.send(as_token(&owner, || {
+                connector.call("host.connect", json!({"host_id": host_id}))
+            }))
+            .unwrap();
+        });
+        let marker = fake_dir().join(format!("{host}.started"));
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let socket = loop {
+            if let Ok(path) = std::fs::read_to_string(&marker)
+                && let Some(path) = path.strip_suffix('\n')
+            {
+                break PathBuf::from(path);
+            }
+            assert!(
+                Instant::now() < deadline,
+                "SSH master startup did not reach the barrier"
+            );
+            thread::yield_now();
+        };
+        drop(reader);
+        assert!(socket.exists());
+        ok(&r, "token.revoke", json!({"token_id": token["token_id"]}));
+        drop(resume);
+        let error = rx
+            .recv_timeout(Duration::from_secs(15))
+            .expect("host connect must finish after revocation")
+            .unwrap_err();
+        assert_eq!(error.code, "denied");
+        task.join().unwrap();
+        assert!(
+            !socket.exists(),
+            "revocation must retire the master it started"
+        );
+        assert_eq!(
+            ok(&r, "host.status", json!({"host_id": id}))["state"],
+            "disconnected"
+        );
+    }
+}
+
+#[test]
+fn revocation_leaves_a_replacement_master_on_the_same_profile_running() {
+    let (r, _d) = rt_in("revocation-master-instance");
+    let host = "replacement-master.example";
+    let id = add(&r, "replacement fixture", host, json!({}));
+    let token = ok(
+        &r,
+        "token.issue",
+        json!({"label": "fixture", "kind": "agent", "subject": "fixture", "scopes": ["control"], "hosts": [id], "ttl_secs": 60}),
+    );
+    as_token(token["token_id"].as_str().unwrap(), || {
+        ok(&r, "host.connect", json!({"host_id": id}))
+    });
+    // Reconnect without publishing a Down state that could prune the old ownership record.
+    std::fs::remove_file(fake_master_socket(host)).unwrap();
+    ok(&r, "host.connect", json!({"host_id": id}));
+    let revoked = ok(&r, "token.revoke", json!({"token_id": token["token_id"]}));
+    assert_eq!(revoked["stopped"]["hosts_disconnected"], json!([]));
+    assert_eq!(
+        ok(&r, "host.status", json!({"host_id": id}))["state"],
         "connected"
     );
 }

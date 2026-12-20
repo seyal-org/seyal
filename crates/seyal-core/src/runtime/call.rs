@@ -101,6 +101,7 @@ impl Runtime {
         struct Rm {
             host: String,
             host_id: Option<String>,
+            host_connection: Option<String>,
             pane: Option<String>,
             command: Option<String>,
             path: Option<String>,
@@ -175,6 +176,9 @@ impl Runtime {
                 Ok(Value::Null)
             }
             "remote.session" | "remote.open_session" => {
+                if a.host_connection.is_some() && a.host_id.is_none() {
+                    return Err(err("invalid_params", "host_connection requires host_id"));
+                }
                 if let Some(pane) = &a.pane {
                     // Check attach authority before starting SSH. A target-restricted caller
                     // cannot already have the new session in its allowed targets.
@@ -187,6 +191,15 @@ impl Runtime {
                 let (argv, profile) = match a.host_id.as_deref() {
                     Some(id) => {
                         let profile = self.host(id)?;
+                        if a.host_connection
+                            .as_ref()
+                            .is_some_and(|key| key != &profile.connection_key())
+                        {
+                            return Err(err(
+                                "conflict",
+                                "the saved host settings changed; reopen Connections and try again",
+                            ));
+                        }
                         if crate::remote::ssh::destination(&profile) != a.host {
                             return Err(err(
                                 "invalid_params",
@@ -200,7 +213,14 @@ impl Runtime {
                             Some(profile),
                         )
                     }
-                    None => (crate::remote::session_argv(&a.host).map_err(fail)?, None),
+                    None => {
+                        let argv = if method == "remote.open_session" {
+                            crate::remote::pane_session_argv(&a.host)?
+                        } else {
+                            crate::remote::session_argv(&a.host).map_err(fail)?
+                        };
+                        (argv, None)
+                    }
                 };
                 let session = self.new_session(&argv, a.cols, a.rows)?;
                 {

@@ -424,7 +424,8 @@ pub(super) fn pane_rows(state: &Value) -> Vec<PaneRow> {
                 },
                 status_source: opt(&row["process_status_source"], 32),
                 wait,
-                host: opt(&row["host"], 255),
+                // A saved destination can include a 64-character user, @, and a 255-character host.
+                host: opt(&row["host"], 320),
                 host_id: opt(&row["host_id"], 64),
                 host_connection: opt(&row["host_connection"], 64),
                 host_port: row["host_port"]

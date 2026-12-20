@@ -47,21 +47,18 @@ impl Runtime {
                     dir: Dir,
                 }
                 let a: A = params(p)?;
-                self.get(&a.session)?;
-                if self
-                    .model
-                    .locked()
-                    .panes
-                    .iter()
-                    .any(|x| x.session == a.session)
-                {
+                // Hold the session entry through the split so teardown cannot remove it
+                // between validation and committing the pane.
+                let sessions = self.sessions.locked();
+                if !sessions.contains_key(&a.session) {
+                    return Err(err("not_found", format!("no session {}", a.session)));
+                }
+                before_pane_attach_seam();
+                let mut model = self.model.locked();
+                if model.panes.iter().any(|x| x.session == a.session) {
                     return Err(err("invalid_state", "that session already has a pane"));
                 }
-                let id = self
-                    .model
-                    .locked()
-                    .split(&a.pane, a.dir, 0.5, &a.session)
-                    .map_err(le)?;
+                let id = model.split(&a.pane, a.dir, 0.5, &a.session).map_err(le)?;
                 json!({"pane":id})
             }
             "pane.focus_directional" => {
@@ -114,4 +111,9 @@ impl Runtime {
         };
         Ok(Flow::Settled(out))
     }
+}
+
+fn before_pane_attach_seam() {
+    #[cfg(test)]
+    crate::runtime::f19_state_tests::before_pane_attach();
 }

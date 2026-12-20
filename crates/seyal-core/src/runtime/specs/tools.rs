@@ -251,9 +251,9 @@ pub(super) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "remote.open_session",
-        description: "Open an interactive SSH session. With host_id, use that saved profile and require its destination as host. With pane, attach to its right using the caller's pane.attach authority and close the new session if attachment fails",
+        description: "Open an interactive SSH session. With host_id, use that saved profile and require its destination as host. Supply host_connection from host.list to refuse a saved profile whose settings changed. With pane, attach to its right using the caller's pane.attach authority and close the new session if attachment fails",
         scope: "control",
-        params: "{host:string, host_id?:string, pane?:string, cols?, rows?}",
+        params: "{host:string, host_id?:string, host_connection?:string, pane?:string, cols?, rows?}",
     },
     ActionSpec {
         name: "plugin.stage",

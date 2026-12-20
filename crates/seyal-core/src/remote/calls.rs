@@ -46,7 +46,7 @@ impl Runtime {
         };
         // Callbacks may re-enter a host action. Dispatch them after releasing the host lock.
         let _events = connection.as_ref().map(|_| self.defer_dispatch());
-        let _connection = connection.as_ref().map(|lock| lock.locked());
+        let connection_guard = connection.as_ref().map(|lock| lock.locked());
         match m {
             "host.add" => {
                 let mut prof = Profile {
@@ -72,8 +72,15 @@ impl Runtime {
                         format!("label {} is already used", prof.label),
                     ));
                 }
-                h.next += 1;
-                prof.id = format!("h{}", h.next);
+                // An id is a grant target. Use a fresh identity independent of the saved list,
+                // so deleting a profile cannot make its old id available after a restart.
+                prof.id = format!(
+                    "h{}",
+                    token::random_hex(16).map_err(|e| err("internal", e.to_string()))?
+                );
+                if h.profiles.iter().any(|p| p.id == prof.id) {
+                    return Err(err("conflict", "generated host id is already in use"));
+                }
                 h.profiles.push(prof.clone());
                 self.rx.save_hosts(&h);
                 drop(h);
@@ -104,14 +111,19 @@ impl Runtime {
                     if let Some(x) = h.profiles.iter_mut().find(|x| x.id == new.id) {
                         *x = new.clone();
                     }
-                    let dropped = profile::connection_changed(&old, &new)
-                        && matches!(h.conns.remove(&old.id), Some(Conn::Up(_)));
+                    let dropped = if profile::connection_changed(&old, &new) {
+                        let was_up = matches!(h.conns.remove(&old.id), Some(Conn::Up(_)));
+                        was_up || h.masters.contains_key(&old.id)
+                    } else {
+                        false
+                    };
                     self.rx.save_hosts(&h);
                     dropped
                 };
                 if dropped {
                     self.disconnect(&old);
                 }
+                self.emit("host.edited", json!({"host_id": new.id}));
                 let mut v = self.host_view(&new);
                 v["disconnected_for_edit"] = json!(dropped);
                 Ok(v)
@@ -140,30 +152,43 @@ impl Runtime {
                     return Ok(self.host_view(&prof));
                 }
                 self.grant_kind_admit("host")?;
-                let r = if prof.managed_control {
-                    let r = self.start_master(&prof, to);
-                    // The grant that brought the connection up owns it (revoking it disconnects).
-                    if r.is_ok() {
-                        self.note_owned("host", &prof.id, None);
-                    }
-                    r
+                let result = if prof.managed_control {
+                    let master =
+                        token::random_hex(16).map_err(|e| err("internal", e.to_string()))?;
+                    self.rx.hosts.locked().masters.remove(&prof.id);
+                    self.start_master(&prof, to).map(|()| Some(master))
                 } else {
                     // Unmanaged: no shared connection; this is only a link test.
                     let t = self.transport(&prof, to.as_secs())?;
                     match t.run("true", None, to) {
-                        Ok(o) if o.status == Some(0) => Ok(()),
+                        Ok(o) if o.status == Some(0) => Ok(None),
                         Ok(o) => Err((ssh::classify(&o.stderr), o.stderr)),
                         Err(e) => Err((Fail::Timeout, e)),
                     }
                 };
-                match r {
-                    Ok(()) => {
-                        self.set_conn(&prof.id, Conn::Up(Instant::now()));
+                match result {
+                    Ok(master) => {
+                        let owner = if let Some(master) = master {
+                            self.publish_master(&prof.id, &master);
+                            self.record_owned("host", &prof.id, Some(master))
+                        } else {
+                            self.set_conn(&prof.id, Conn::Up(Instant::now()));
+                            None
+                        };
                         self.emit(
                             "host.state",
                             json!({"host_id": prof.id, "state": "connected"}),
                         );
                         let mut v = self.host_view(&prof);
+                        // Revocation cleanup may need this same host lock. A concurrently revoked
+                        // grant either saw the ownership record or is caught by this recheck.
+                        drop(connection_guard);
+                        if self.stop_if_grant_ended(owner) {
+                            return Err(err(
+                                "denied",
+                                "the grant ended while the host was connecting",
+                            ));
+                        }
                         if prof.forward_agent {
                             v["warning"] = json!("agent forwarding is on for this host");
                         }
@@ -187,6 +212,7 @@ impl Runtime {
                     Some(Conn::Up(_))
                 );
                 if prof.managed_control && was_up && !self.master_alive(&prof) {
+                    self.rx.hosts.locked().masters.remove(&prof.id);
                     // The connection died under us: forwards are gone with it; close our records.
                     self.drop_forwards(&prof.id, None);
                     // A connection that was up and is gone is a lost transport, not a clean

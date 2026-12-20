@@ -192,10 +192,20 @@ pub fn write_file_run(host: &str, path: &str, data: &[u8], timeout: Duration) ->
 
 /// Argv that opens an interactive remote session in a PTY.
 pub fn session_argv(host: &str) -> R<Vec<String>> {
+    interactive_argv(host, vec![ssh_program(), "-tt".into()]).map_err(|e| e.message)
+}
+
+pub(crate) fn pane_session_argv(host: &str) -> Result<Vec<String>, crate::proto::ErrorBody> {
+    interactive_argv(host, ssh::pane_prefix(None))
+}
+
+fn interactive_argv(
+    host: &str,
+    mut a: Vec<String>,
+) -> Result<Vec<String>, crate::proto::ErrorBody> {
     if !valid_host(host) {
-        return Err("invalid host".into());
+        return Err(crate::runtime::err("remote_failed", "invalid host"));
     }
-    let mut a = vec![ssh_program(), "-tt".to_string()];
     a.extend(HARDEN.iter().map(|s| s.to_string()));
     a.extend(
         ["-o", "ServerAliveInterval=15", "--", host]

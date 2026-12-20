@@ -31,16 +31,18 @@ impl Runtime {
             .ok_or_else(|| err("not_found", format!("no host {id}")))
     }
 
-    /// Whether the host's connection is up.
-    pub(crate) fn host_conn_up(&self, id: &str) -> bool {
-        matches!(self.rx.hosts.locked().conns.get(id), Some(Conn::Up(_)))
-    }
-
     pub(crate) fn set_conn(&self, id: &str, c: Conn) {
         if matches!(c, Conn::Up(_)) {
             self.touch_host(id);
         }
         self.rx.hosts.locked().conns.insert(id.into(), c);
+    }
+
+    pub(crate) fn publish_master(&self, id: &str, master: &str) {
+        self.touch_host(id);
+        let mut hosts = self.rx.hosts.locked();
+        hosts.masters.insert(id.into(), master.into());
+        hosts.conns.insert(id.into(), Conn::Up(Instant::now()));
     }
 
     /// Records an ssh failure on the host: auth failures stop further automatic attempts.
@@ -246,7 +248,11 @@ impl Runtime {
             let _ = exit_master(p, &c);
             let _ = std::fs::remove_file(c);
         }
-        self.set_conn(&p.id, Conn::Down);
+        {
+            let mut hosts = self.rx.hosts.locked();
+            hosts.masters.remove(&p.id);
+            hosts.conns.insert(p.id.clone(), Conn::Down);
+        }
         self.emit(
             "host.state",
             json!({"host_id": p.id, "state": "disconnected"}),
