@@ -338,7 +338,6 @@ const TOML_END: &str = "# seyal-managed:end";
 
 /// The managed block for a TOML config: one top-level `notify` entry between marker lines.
 /// Only that block is ever added or removed; a `notify` the user wrote is never replaced.
-
 fn toml_install(
     pp: &Path,
     install: bool,
