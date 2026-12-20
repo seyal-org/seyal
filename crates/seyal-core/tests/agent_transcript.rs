@@ -14,19 +14,19 @@ fn ok(r: &Arc<Runtime>, m: &str, p: Value) -> Value {
         .unwrap_or_else(|e| panic!("{m}: {} {}", e.code, e.message))
 }
 
-fn new_pane(r: &Arc<Runtime>) -> String {
-    let ws = ok(r, "workspace.create", json!({"name": "w"}))["workspace"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+fn new_agent(r: &Arc<Runtime>, name: &str, kind: &str, provider_session: &str) -> String {
+    let started = ok(
+        r,
+        "agent.start",
+        json!({"name": name, "kind": kind, "placement": "tab",
+            "argv": ["/bin/sh", "-c", "sleep 337"]}),
+    );
     ok(
         r,
-        "tab.create",
-        json!({"workspace": ws, "argv": ["/bin/sh", "-c", "sleep 337"]}),
-    )["pane"]
-        .as_str()
-        .unwrap()
-        .to_owned()
+        "agent.report",
+        json!({"agent": name, "state": "working", "provider_session": provider_session}),
+    );
+    started["pane"].as_str().unwrap().to_owned()
 }
 
 /// A claude-like transcript with the given assistant messages under the test HOME's
@@ -35,7 +35,7 @@ fn transcript(name: &str, messages: &[&str]) -> String {
     let home = PathBuf::from(std::env::var_os("HOME").expect("tests/common sets HOME"));
     let dir = home.join(".claude/projects/census");
     std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join(format!("{name}-{}.jsonl", std::process::id()));
+    let path = dir.join(format!("{name}.jsonl"));
     let mut body = String::new();
     body.push_str(&json!({"message": {"role": "user", "content": "USERWORDS"}}).to_string());
     body.push('\n');
@@ -68,7 +68,7 @@ fn stop_hook(r: &Arc<Runtime>, pane: &str, path: &str) -> String {
 #[test]
 fn a_hook_names_the_transcript_and_a_read_returns_assistant_text_without_the_path() {
     let r = Runtime::new();
-    let pane = new_pane(&r);
+    let pane = new_agent(&r, "hook", "claude", "hook");
     let path = transcript("hook", &["first", "second", "third"]);
     let agent = stop_hook(&r, &pane, &path);
 
@@ -129,7 +129,7 @@ fn a_hook_names_the_transcript_and_a_read_returns_assistant_text_without_the_pat
 #[test]
 fn only_the_agents_own_hook_can_name_a_transcript() {
     let r = Runtime::new();
-    let pane = new_pane(&r);
+    let pane = new_agent(&r, "only", "claude", "only");
     let path = transcript("only", &["mine"]);
     // A first report registers the pane's agent without any path.
     let agent = ok(&r, "pane.report", json!({"pane": pane, "state": "working"}))["agent"]
@@ -182,49 +182,57 @@ fn only_the_agents_own_hook_can_name_a_transcript() {
 }
 
 #[test]
-fn a_path_outside_the_roots_or_of_the_wrong_kind_reads_nothing_and_a_new_value_replaces() {
+fn foreign_sessions_and_rejected_reports_cannot_replace_the_transcript() {
     let r = Runtime::new();
-    let pane = new_pane(&r);
-    let home = PathBuf::from(std::env::var_os("HOME").unwrap());
-    let outside = home.join("elsewhere.jsonl");
+    let pane = new_agent(&r, "one", "claude", "one");
+    let other = new_agent(&r, "two", "claude", "two");
+    let own = transcript("one", &["from one"]);
+    let foreign = transcript("two", &["from two"]);
+    stop_hook(&r, &other, &foreign);
+
+    let report = |path: &str, seq: u64, event: &str| {
+        ok(
+            &r,
+            "pane.report",
+            json!({"pane": pane, "seq": seq,
+            "hook": {"kind": "claude", "event": event, "fields": {"transcript_path": path}}}),
+        )
+    };
+    let read = || ok(&r, "thread.transcript", json!({"agent": "one"}));
+    assert_eq!(report(&foreign, 1, "Stop")["applied"], true);
+    assert_eq!(read()["available"], false);
+    assert_eq!(report(&own, 2, "Stop")["applied"], true);
+
+    // A distinct, otherwise eligible path for the same provider session makes an
+    // accidental replacement observable even if session validation is correct.
+    let alternate = PathBuf::from(&own)
+        .parent()
+        .unwrap()
+        .join("alternate/one.jsonl");
+    std::fs::create_dir_all(alternate.parent().unwrap()).unwrap();
+    std::fs::copy(&foreign, &alternate).unwrap();
+    let alternate = alternate.to_str().unwrap();
+    assert_eq!(report(alternate, 1, "Stop")["applied"], false);
+    assert_eq!(report(alternate, 3, "NoSuchEvent")["applied"], false);
+    assert_eq!(read()["entries"], json!([{"text": "from one"}]));
+    assert_eq!(report(alternate, 3, "Stop")["applied"], true);
+    assert_eq!(read()["entries"], json!([{"text": "from two"}]));
+}
+
+#[test]
+fn an_own_session_filename_outside_the_manifest_roots_is_unavailable() {
+    let r = Runtime::new();
+    let pane = new_agent(&r, "outside", "claude", "outside");
+    let path = PathBuf::from(std::env::var_os("HOME").unwrap()).join("outside.jsonl");
     std::fs::write(
-        &outside,
-        json!({"message": {"role": "assistant", "content": "OUTSIDE"}}).to_string(),
+        &path,
+        json!({"message": {"role": "assistant", "content": "outside"}}).to_string(),
     )
     .unwrap();
-    for bad in [
-        outside.to_str().unwrap().to_owned(),
-        "/etc/passwd".to_owned(),
-        format!("{}/.claude/projects/../../elsewhere.jsonl", home.display()),
-        ".claude/projects/x.jsonl".to_owned(),
-    ] {
-        let agent = stop_hook(&r, &pane, &bad);
-        let got = ok(&r, "thread.transcript", json!({"agent": agent}));
-        assert_eq!(got["available"], false, "{bad}: {got}");
-        // The reason says nothing about the path or what exists.
-        assert!(!got.to_string().contains("elsewhere"), "{got}");
-    }
-    // A new value replaces the old one.
-    let (one, two) = (
-        transcript("one", &["from one"]),
-        transcript("two", &["from two"]),
-    );
-    let agent = stop_hook(&r, &pane, &one);
-    assert_eq!(
-        ok(&r, "thread.transcript", json!({"agent": agent}))["entries"][0]["text"],
-        "from one"
-    );
-    stop_hook(&r, &pane, &two);
-    assert_eq!(
-        ok(&r, "thread.transcript", json!({"agent": agent}))["entries"][0]["text"],
-        "from two"
-    );
-    // A path that is not under a root takes over too: the old one does not linger.
-    stop_hook(&r, &pane, "/etc/passwd");
-    assert_eq!(
-        ok(&r, "thread.transcript", json!({"agent": agent}))["available"],
-        false
-    );
+    let agent = stop_hook(&r, &pane, path.to_str().unwrap());
+    let got = ok(&r, "thread.transcript", json!({"agent": agent}));
+    assert_eq!(got["available"], false);
+    assert!(got.get("entries").is_none());
 }
 
 #[test]
@@ -251,7 +259,7 @@ fn closing_the_agent_forgets_the_path_and_a_manifest_kind_can_name_its_own_field
             "select": {"path": ["who"], "equals": "bot"},
             "text": {"path": ["body"], "item_types": ["say"], "field": "words"}}}}});
     ok(&r, "agent.manifest_load", json!({"json": m.to_string()}));
-    let pane = new_pane(&r);
+    let pane = new_agent(&r, "custom", "zeta", "t");
     let agent = ok(
         &r,
         "pane.report",

@@ -32,6 +32,13 @@ pub(crate) enum PaneRef<'a> {
     Existing(&'a str),
 }
 
+pub(crate) type PaneReportOccupant<'a> = (
+    &'a str,
+    &'a str,
+    std::time::Instant,
+    Option<crate::agent::TranscriptRef>,
+);
+
 impl Runtime {
     pub(crate) fn register_pane_agent(&self, pane: &str, session: &str) -> String {
         let mut agents = self.agents.locked();
@@ -284,12 +291,8 @@ impl Runtime {
             if let Some(path) = crate::hooks::transcript_field_value(&profile, &fields) {
                 transcript = Some((h.kind.clone(), path));
             }
-            // An event that says nothing about state changes nothing (its transcript path is
-            // still the agent's own word about where its conversation is).
+            // An unmapped event changes nothing.
             let Some(m) = crate::hooks::map_event(&profile, &h.event, &fields) else {
-                if let Some((kind, path)) = transcript.take() {
-                    self.note_transcript(&a.pane, kind, path);
-                }
                 return Ok(json!({"applied": false, "mapped": false}));
             };
             a.state = json!(m.state);
@@ -304,35 +307,25 @@ impl Runtime {
             .find(|x| x.id == a.pane)
             .map(|x| x.session.clone())
             .ok_or_else(|| err("not_found", format!("no pane {}", a.pane)))?;
-        let name = self.register_pane_agent(&a.pane, &session);
-        self.agent_call(
-            "agent.report",
-            json!({"agent": name, "state": a.state, "message": a.message, "seq": a.seq, "wait": a.wait, "reply": a.reply}),
-        )
-        .inspect(|_| {
-            if let Some((kind, path)) = transcript {
-                self.note_transcript(&a.pane, kind, path);
-            }
-        })
-        .map(|r| json!({"agent": name, "applied": r["applied"]}))
-    }
-
-    /// Keeps `path` (a transcript file a hook of `kind` named) on the agent of `pane`'s session,
-    /// privately: a new value replaces the old one, and nothing serializes it.
-    fn note_transcript(&self, pane: &str, kind: String, path: String) {
-        let Some(session) = self
-            .model
-            .locked()
-            .panes
-            .iter()
-            .find(|x| x.id == pane)
-            .map(|x| x.session.clone())
-        else {
-            return;
-        };
-        let name = self.register_pane_agent(pane, &session);
-        if let Some(a) = self.agents.locked().get_mut(&name) {
-            a.transcript = Some(crate::agent::TranscriptRef { kind, path });
+        if let Some(caller) = crate::access::ambient()
+            && let Some(sessions) = caller.sessions
+            && !sessions.contains(&session)
+        {
+            return Err(err("denied", "pane session changed"));
         }
+        let name = self.register_pane_agent(&a.pane, &session);
+        let created = self
+            .agents
+            .locked()
+            .get(&name)
+            .filter(|agent| agent.session == session)
+            .map(|agent| agent.created)
+            .ok_or_else(|| err("not_found", "pane occupant changed"))?;
+        let transcript = transcript.map(|(kind, path)| crate::agent::TranscriptRef { kind, path });
+        self.apply_agent_report(
+            json!({"agent": name, "state": a.state, "message": a.message, "seq": a.seq, "wait": a.wait, "reply": a.reply}),
+            Some((&a.pane, &session, created, transcript)),
+        )
+        .map(|r| json!({"agent": name, "applied": r["applied"]}))
     }
 }

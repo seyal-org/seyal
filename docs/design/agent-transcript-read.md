@@ -51,15 +51,11 @@ Only a hook field named by the manifest key `hooks.transcript_field` of the agen
 - a kind with a hooks profile that Core maps itself sends the whole bounded hook payload (`pane.report {hook:{kind, event, fields}}`); Core reads the named field of it;
 - a built-in kind mapped by `seyalctl agent hook` sends `transcript:{kind, path}` beside the state, and Core keeps it only when the active manifest's kind names a `transcript_field`.
 
-The path is stored privately on the agent record (`Agent.transcript`; the type is neither `Serialize` nor `Debug`). A new value replaces the old one. It is cleared when the record goes (close, removal), when the occupant is gone (the shell is back at its prompt) and when the agent record is replaced. It is never accepted from `thread.transcript` params, from `agent.report` params (extra fields are ignored; tested), or from the plain `seyalctl agent report`.
+**Not in release 2026.12.16.** The path is stored privately only when `pane.report` applies to the current occupant, the hook kind matches the occupant's registered kind, and the filename identifies the provider session already associated by an unscoped control caller using `agent.report {agent, state, provider_session}`. The filename stem must match the session ID, with a dated rollout prefix allowed for UUID session IDs. Stale, unmapped and rejected reports leave the path alone. It is cleared when the occupant leaves, the record is replaced or removed, or the provider session changes.
 
 ## Confinement, re-checked at every read
 
-1. The path is absolute, at most 4 KiB, has no `..` component and ends in `.jsonl`.
-2. The named path itself is a **regular file** by `symlink_metadata` (a final symlink, a FIFO, a device and a directory stop here, before any open).
-3. Its canonical path (every link resolved) lies under a root from the kind's manifest `transcript.roots` (`~/` expanded from `HOME`; roots are canonicalised too, so a root that is itself a link works and a link that leaves a root does not).
-4. It is opened read-only with `O_NOFOLLOW | O_NONBLOCK`, and the open file must be a regular file with the **device and inode that were checked** and the **effective uid of Core**.
-5. Anything that fails is `available:false` with one of three generic reasons; the reply never says whether a file exists elsewhere. Where the platform cannot do the identity and ownership checks (non-Unix) the answer is `available:false`.
+**Not in release 2026.12.16.** The absolute `.jsonl` path is limited to 4 KiB, has no `..` component and must be under a configured root. Core expands `~/` from `HOME` and opens each directory relative to the preceding directory descriptor with `O_NOFOLLOW`, including the configured root. The file is opened read-only with `O_NOFOLLOW | O_NONBLOCK`. Descriptor metadata must identify a regular file owned by Core's effective uid and determines the bounded tail offset. A failure returns `available:false` without revealing the path.
 
 Roots are manifest data: built in `~/.claude/projects` (claude) and `~/.codex/sessions` (codex); a user manifest may override them, is validated like other manifest fields (1 to 4 absolute or `~/` directories, no `..`, no control characters), and a change to `transcript` or `hooks.transcript_field` for an existing kind counts as an execution change (`exec_differs`), so loading it needs `approve` scope, as for launch and hook commands.
 
@@ -77,7 +73,7 @@ Roots are manifest data: built in `~/.claude/projects` (claude) and `~/.codex/se
 - **Tool calls, tool results and thinking**, in any form.
 - A **caller-supplied path**, a path from `agent.report`, or a path from any non-hook source.
 - **Sibling, cousin and grandparent reads**; a child reading more than its parent's newest message.
-- **Following a conversation across a resume** (a new transcript file for the same conversation): the path is whatever the latest hook named.
+- **Not in release 2026.12.16.** If a resume changes the provider session ID, an unscoped control caller must update the association before the next hook can replace the path.
 - **Live tailing**, subscription or push of new messages: each call is one bounded read.
 - **Persisting the extracted text** anywhere (no thread entry, no event, no store); the path is not persisted either and does not survive a restart.
 - A **native adapter** reading the provider's session API.

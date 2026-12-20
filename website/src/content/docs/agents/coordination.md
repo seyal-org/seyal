@@ -30,7 +30,7 @@ The receiving agent reports with `agent.result` from its own pane identity. Use 
 
 ## Read an agent's transcript
 
-**Not in release 2026.12.16.** `thread.transcript {"agent":"child","limit":3}` returns the newest assistant messages (1 to 20, default 1) from the file the agent's own program keeps for its conversation, when the agent's hook has named it (see [hooks](/agents/integrations/)). It is read when you ask and nothing is stored. A parent reads its children and further descendants, and an agent reads itself. A child can read back only its direct parent's newest message (`limit` 1, or no limit), and nothing else of the parent; siblings, grandparents and unrelated agents are denied.
+**Not in release 2026.12.16.** `thread.transcript {"agent":"child","limit":3}` returns the newest assistant messages (1 to 20, default 1) from the file the agent's own program keeps for its conversation, after an accepted hook report names the file for the occupant’s registered provider session. An unscoped control caller sets that session with `agent.report {agent, state, provider_session}`. Seyal reads the messages on demand and keeps only the path on the agent record. A parent reads its children and further descendants, and an agent reads itself. A child can read back only its direct parent's newest message (`limit` 1, or no limit), and nothing else of the parent; siblings, grandparents and unrelated agents are denied.
 
 ```json
 {"agent": "child", "available": true, "entries": [{"text": "..."}], "truncated": false,

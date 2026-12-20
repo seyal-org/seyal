@@ -231,7 +231,7 @@ fn write_transcript(name: &str) -> String {
     let home = PathBuf::from(std::env::var_os("HOME").expect("tests/common sets HOME"));
     let dir = home.join(".claude/projects/lineage");
     std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join(format!("{name}-{}.jsonl", std::process::id()));
+    let path = dir.join(format!("{name}.jsonl"));
     let line = |t: String| {
         json!({"type": "assistant", "message": {"role": "assistant",
             "content": [{"type": "text", "text": t}]}})
@@ -254,6 +254,11 @@ fn name_transcript(rt: &Arc<Runtime>, agent: &str, path: &str) {
         .to_owned();
     ok(
         rt,
+        "agent.report",
+        json!({"agent": agent, "state": "working", "provider_session": agent}),
+    );
+    ok(
+        rt,
         "pane.report",
         json!({"pane": pane, "hook": {"kind": "claude", "event": "Stop",
             "fields": {"transcript_path": path}}}),
@@ -269,16 +274,16 @@ fn transcript_reads_follow_the_lineage_a_parent_reads_down_and_a_child_reads_one
         ok(
             &rt,
             "agent.start",
-            json!({"name": n, "kind": "standin", "argv": standin, "placement": "tab"}),
+            json!({"name": n, "kind": "claude", "argv": standin, "placement": "tab"}),
         );
     }
     let mut root = connect(&sock, &token_of(&rt, "root"));
     for n in ["kid", "sib"] {
-        root.call("agent.start", json!({"name": n, "kind": "standin", "argv": standin, "placement": "tab", "parent": "root", "focus": false}))
+        root.call("agent.start", json!({"name": n, "kind": "claude", "argv": standin, "placement": "tab", "parent": "root", "focus": false}))
             .unwrap();
     }
     let mut kid = connect(&sock, &token_of(&rt, "kid"));
-    kid.call("agent.start", json!({"name": "grand", "kind": "standin", "argv": standin, "placement": "tab", "parent": "kid", "focus": false}))
+    kid.call("agent.start", json!({"name": "grand", "kind": "claude", "argv": standin, "placement": "tab", "parent": "kid", "focus": false}))
         .unwrap();
     let mut grand = connect(&sock, &token_of(&rt, "grand"));
     for n in ["root", "kid", "sib", "grand", "loner"] {
