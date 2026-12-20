@@ -62,9 +62,14 @@ impl Runtime {
             let mut m = self.sessions.locked();
             m.drain().collect()
         };
-        for (id, s) in &all {
+        for (_, s) in &all {
             s.terminate();
-            self.drop_session_env(id);
+        }
+        let ended: std::collections::HashSet<String> =
+            all.iter().map(|(id, _)| id.clone()).collect();
+        self.tokens().remove_pane_sessions(&ended);
+        for id in &ended {
+            self.cleanup_unpublished_session(id, None);
             self.prune_session_meta(id);
         }
         let n = all.len();

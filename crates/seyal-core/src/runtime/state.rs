@@ -65,7 +65,7 @@ pub const SPECS: &[ActionSpec] = &[
     ),
     spec(
         "session.resume",
-        "Start an explicitly requested command in a restored pane. Never derived from terminal output",
+        "Start an explicitly requested command for a restored session, including one detached or retained for undo. Never derived from terminal output",
         "control",
         "{session, argv:[string]}",
     ),
@@ -445,18 +445,6 @@ impl Runtime {
                 v
             })),
             "session.resize" => Some(self.resize_with_authority(p.clone())),
-            "session.list" => Some(self.call_core(m, p.clone()).map(|mut v| {
-                let meta = self.st.meta.locked();
-                for item in v.as_array_mut().into_iter().flatten() {
-                    let id = item["session"].as_str().unwrap_or("").to_string();
-                    let md = meta.get(&id).cloned().unwrap_or_default();
-                    item["origin"] = json!(md.origin.unwrap_or("created"));
-                    item["note"] = json!(md.note);
-                    item["resize_owner"] = json!(md.resize_owner);
-                    item["guarded_resize_owner"] = json!(true);
-                }
-                v
-            })),
             "core.info" => Some(self.call_core(m, p.clone()).map(|mut v| {
                 v["state_schema"] = json!(persist::SCHEMA);
                 v["telemetry"] = json!(false);
@@ -489,6 +477,8 @@ impl Runtime {
         }
         let _late_dispatch = self.defer_dispatch();
         let _one = self.st.gate.lock().unwrap_or_else(|e| e.into_inner());
+        #[cfg(test)]
+        self.checkpoint_layout_gate(m);
         let expected = p
             .as_object_mut()
             .and_then(|o| o.remove("expected_revision"))

@@ -236,6 +236,9 @@ impl Runtime {
                         self.end_session(s);
                     }
                 }
+                for s in &sessions {
+                    self.prune_session_meta(s);
+                }
                 json!({"closed_panes": panes, "kept_sessions": if a.keep_sessions { sessions } else { Vec::new() }})
             }
             "tab.create" => {

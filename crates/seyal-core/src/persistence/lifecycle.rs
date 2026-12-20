@@ -159,6 +159,7 @@ impl Runtime {
                     note: Some(RESTORED_NOTE.into()),
                     ..Default::default()
                 },
+                None,
             ) {
                 Ok(()) => {
                     if let Some(p) = self.model.locked().panes.iter_mut().find(|p| p.id == pane) {
@@ -483,7 +484,6 @@ impl Runtime {
                 Ok(json!({"restored_from": bak, "restart_required": true}))
             }
             "session.resume" => {
-                let _replace = self.session_replace_serial.locked();
                 #[derive(Deserialize)]
                 #[serde(deny_unknown_fields)]
                 struct A {
@@ -491,12 +491,17 @@ impl Runtime {
                     argv: Vec<String>,
                 }
                 let a: A = params(p)?;
-                let origin = self.st.meta.locked().get(&a.session).and_then(|m| m.origin);
+                let (origin, incumbent) = {
+                    let sessions = self.sessions.locked();
+                    let incumbent = sessions.get(&a.session).cloned();
+                    let origin = self.st.meta.locked().get(&a.session).and_then(|m| m.origin);
+                    (origin, incumbent)
+                };
                 if origin != Some("restored") {
                     return Err(err(
                         "not_resumable",
                         format!(
-                            "{} is not a restored pane; only restored panes can be resumed",
+                            "{} is not a restored session; only restored sessions can be resumed",
                             a.session
                         ),
                     ));
@@ -509,20 +514,8 @@ impl Runtime {
                         "resume needs an explicit argv from the caller; commands are never taken from terminal output",
                     ));
                 }
-                self.get(&a.session)?;
-                let pane = self
-                    .model
-                    .locked()
-                    .panes
-                    .iter()
-                    .find(|pane| pane.session == a.session)
-                    .map(|pane| pane.id.clone())
-                    .ok_or_else(|| {
-                        err(
-                            "not_resumable",
-                            format!("{} is not attached to a pane", a.session),
-                        )
-                    })?;
+                let incumbent = incumbent
+                    .ok_or_else(|| err("not_found", format!("no session {}", a.session)))?;
                 let note = format!("resumed by request: {}", a.argv[0]);
                 self.spawn_session_for_with_meta(
                     &a.session,
@@ -531,12 +524,13 @@ impl Runtime {
                     None,
                     None,
                     &[],
-                    crate::pane_env::PaneRef::Existing(&pane),
+                    crate::pane_env::PaneRef::None,
                     SessMeta {
                         origin: Some("resumed"),
                         note: Some(note.clone()),
                         ..Default::default()
                     },
+                    Some(incumbent),
                 )?;
                 for pane in self.model.locked().panes.iter_mut() {
                     if pane.session == a.session {

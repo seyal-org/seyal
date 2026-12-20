@@ -96,7 +96,7 @@ impl Runtime {
             ));
         }
         #[cfg(test)]
-        self.checkpoint_session_start(crate::runtime::SessionStartCheckpoint::ConsentChecked, None);
+        self.checkpoint(crate::runtime::RuntimeCheckpoint::ConsentChecked, None);
         let already_owned = {
             let mut tokens = self.tokens();
             let owned = tokens
@@ -455,11 +455,11 @@ mod tests {
             changed: std::sync::Condvar::new(),
         });
         let pids = Arc::new(std::sync::Mutex::new(Vec::new()));
-        *rt.session_start_checkpoint.lock().unwrap() = Some(Arc::new({
+        *rt.runtime_checkpoint.lock().unwrap() = Some(Arc::new({
             let gate = Arc::clone(&gate);
             let pids = Arc::clone(&pids);
             move |_, point, pid| {
-                if point == crate::runtime::SessionStartCheckpoint::ProcessStarted {
+                if point == crate::runtime::RuntimeCheckpoint::ProcessStarted {
                     if let Some(pid) = pid {
                         pids.lock().unwrap().push(pid);
                     }
@@ -529,39 +529,92 @@ mod tests {
     #[test]
     fn shared_opt_out_between_consent_check_and_publication_reaps_the_child() {
         let rt = Runtime::new();
+        let person = Caller::full();
+        access::with_caller(Some(person.clone()), || {
+            rt.call("settings.set", json!({"key":"mcp.grant", "value":true}))
+        })
+        .unwrap();
+        let mut shared = Caller::full();
+        shared.token = Some(crate::profiles::OPT_IN_TOKEN.into());
+        let seed = access::with_caller(Some(shared.clone()), || {
+            rt.call("session.create", json!({"argv": child_argv()}))
+        })
+        .unwrap();
         let mut caller = Caller::full();
         caller.token = Some(crate::profiles::OPT_IN_TOKEN.into());
-        rt.settings
-            .locked()
-            .values
-            .insert("mcp.grant".into(), serde_json::json!(true));
         let child_pid = Arc::new(std::sync::Mutex::new(None));
-        *rt.session_start_checkpoint.locked() = Some(Arc::new({
+        let process_started = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let at_publication = Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
+        let release = Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
+        *rt.runtime_checkpoint.locked() = Some(Arc::new({
             let child_pid = Arc::clone(&child_pid);
+            let process_started = Arc::clone(&process_started);
+            let at_publication = Arc::clone(&at_publication);
+            let release = Arc::clone(&release);
             move |rt, point, pid| {
-                if point == crate::runtime::SessionStartCheckpoint::ConsentChecked {
-                    rt.settings
-                        .locked()
-                        .values
-                        .insert("mcp.grant".into(), serde_json::json!(false));
-                } else if point == crate::runtime::SessionStartCheckpoint::ProcessStarted {
+                if point == crate::runtime::RuntimeCheckpoint::ProcessStarted {
                     *child_pid.lock().unwrap() = pid;
+                    process_started.store(true, std::sync::atomic::Ordering::Release);
+                } else if point == crate::runtime::RuntimeCheckpoint::ConsentChecked
+                    && process_started.load(std::sync::atomic::Ordering::Acquire)
+                {
+                    let (lock, cv) = &*at_publication;
+                    *lock.lock().unwrap() = true;
+                    cv.notify_all();
+                    let (lock, cv) = &*release;
+                    let mut released = lock.lock().unwrap();
+                    while !*released {
+                        released = cv.wait(released).unwrap();
+                    }
                 }
             }
         }));
         let cursor = rt.last_seq();
-        let error = access::with_caller(Some(caller), || {
-            rt.call("session.create", json!({"argv": child_argv()}))
-                .unwrap_err()
-        });
+        let start = {
+            let rt = Arc::clone(&rt);
+            std::thread::spawn(move || {
+                access::with_caller(Some(caller), || {
+                    rt.call("session.create", json!({"argv": child_argv()}))
+                })
+            })
+        };
+        {
+            let (lock, cv) = &*at_publication;
+            let mut reached = lock.lock().unwrap();
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while !*reached {
+                let remaining = until.saturating_duration_since(std::time::Instant::now());
+                assert!(!remaining.is_zero(), "publication checkpoint timed out");
+                let (next, timed) = cv.wait_timeout(reached, remaining).unwrap();
+                reached = next;
+                assert!(
+                    !timed.timed_out() || *reached,
+                    "publication checkpoint timed out"
+                );
+            }
+        }
+        access::with_caller(Some(person.clone()), || {
+            rt.call("settings.set", json!({"key":"mcp.grant", "value":false}))
+        })
+        .unwrap();
+        assert!(rt.session(seed["session"].as_str().unwrap()).is_none());
+        {
+            let (lock, cv) = &*release;
+            *lock.lock().unwrap() = true;
+            cv.notify_all();
+        }
+        let error = start.join().unwrap().unwrap_err();
         assert_eq!(error.code, "denied");
         assert_eq!(rt.sessions.locked().len(), 0);
         assert!(rt.st.meta.locked().is_empty());
         assert!(rt.model.locked().panes.is_empty());
         assert!(rt.rx.tokens.locked().owned.is_empty());
-        assert!(
+        assert_eq!(
             rt.events_after(cursor, std::time::Duration::ZERO)
-                .is_empty()
+                .iter()
+                .filter(|event| event.kind == "session.created")
+                .count(),
+            0
         );
         wait_for_child_exit(child_pid.lock().unwrap().expect("started child pid"));
         let _ = rt.shutdown(std::time::Duration::from_secs(1));

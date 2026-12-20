@@ -38,6 +38,11 @@ pub fn violations() -> u64 {
     VIOLATIONS.load(Ordering::SeqCst)
 }
 
+#[cfg(test)]
+pub(crate) fn held_names() -> Vec<&'static str> {
+    HELD.with(|held| held.borrow().iter().map(|(_, name)| *name).collect())
+}
+
 /// Ranks, lowest taken first. Keep in step with `docs/runtime.md` and the scan in
 /// `scripts/check-boundaries.py`.
 pub mod rank {
@@ -355,7 +360,7 @@ mod tests {
         let _s = sessions.try_lock().expect("free");
         let other = Ranked::new(rank::PERSIST, "persist", 0);
         let msg = violation_message(std::panic::AssertUnwindSafe(|| {
-            let _p = other.locked(); // persist (3) after sessions (4) and model (8) are held
+            let _p = other.locked(); // persist is earlier in the order than the held locks
         }));
         assert!(
             msg.contains("lock order inversion"),

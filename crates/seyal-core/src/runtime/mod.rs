@@ -108,10 +108,10 @@ pub struct Runtime {
     pub(crate) requests: Mutex<crate::requests::Requests>,
     pub(crate) pane_tree: crate::lockrank::Ranked<crate::pane_spawn::Tree>,
     pub(crate) pane_spawn_serial: Mutex<()>,
-    /// Serializes replacements of an existing session id while its next process is prepared.
-    pub(crate) session_replace_serial: Mutex<()>,
     #[cfg(test)]
-    pub(crate) session_start_checkpoint: Mutex<Option<SessionStartHook>>,
+    pub(crate) runtime_checkpoint: Mutex<Option<RuntimeCheckpointHook>>,
+    #[cfg(test)]
+    pub(crate) layout_gate_checkpoint: Mutex<Option<LayoutGateHook>>,
     #[cfg(test)]
     pub(crate) test_session_quota: std::sync::atomic::AtomicUsize,
     /// Programs being started that are not yet recorded (`pane_peer::Starting`).
@@ -168,14 +168,19 @@ pub struct Runtime {
 }
 
 #[cfg(test)]
-pub(crate) type SessionStartHook =
-    Arc<dyn Fn(&Runtime, SessionStartCheckpoint, Option<i32>) + Send + Sync>;
+pub(crate) type RuntimeCheckpointHook =
+    Arc<dyn Fn(&Runtime, RuntimeCheckpoint, Option<i32>) + Send + Sync>;
+
+#[cfg(test)]
+pub(crate) type LayoutGateHook = Arc<dyn Fn(&Runtime, &str) + Send + Sync>;
 
 #[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SessionStartCheckpoint {
+pub(crate) enum RuntimeCheckpoint {
     ProcessStarted,
     ConsentChecked,
+    PaneAttachLocked,
+    PaneReopenLocked,
 }
 
 #[derive(Clone)]
@@ -426,9 +431,10 @@ impl Runtime {
                 "pane_tree",
             ),
             pane_spawn_serial: Mutex::default(),
-            session_replace_serial: Mutex::default(),
             #[cfg(test)]
-            session_start_checkpoint: Mutex::new(None),
+            runtime_checkpoint: Mutex::new(None),
+            #[cfg(test)]
+            layout_gate_checkpoint: Mutex::new(None),
             #[cfg(test)]
             test_session_quota: std::sync::atomic::AtomicUsize::new(0),
             starting: Default::default(),
@@ -614,14 +620,26 @@ impl Runtime {
     }
 
     #[cfg(test)]
-    pub(crate) fn checkpoint_session_start(&self, point: SessionStartCheckpoint, pid: Option<i32>) {
+    pub(crate) fn checkpoint(&self, point: RuntimeCheckpoint, pid: Option<i32>) {
         let hook = self
-            .session_start_checkpoint
+            .runtime_checkpoint
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
         if let Some(hook) = hook {
             hook(self, point, pid);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn checkpoint_layout_gate(&self, method: &str) {
+        let hook = self
+            .layout_gate_checkpoint
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        if let Some(hook) = hook {
+            hook(self, method);
         }
     }
 

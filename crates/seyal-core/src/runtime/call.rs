@@ -288,8 +288,23 @@ impl Runtime {
             "session.list" => {
                 let m = self.sessions.locked();
                 let names = self.model.locked().session_names.clone();
+                let metadata = self.st.meta.locked();
                 let want = p["match"].as_str().map(str::to_lowercase);
-                let mut v: Vec<_> = m.iter().filter(|(k, _)| want.as_ref().is_none_or(|w| k.to_lowercase() == *w || names.get(*k).is_some_and(|n| n.to_lowercase().contains(w.as_str())))).map(|(k, s)| json!({"session": k, "name":names.get(k), "generation": s.generation()})).collect();
+                let mut v: Vec<_> = m
+                    .iter()
+                    .filter(|(k, _)| {
+                        want.as_ref().is_none_or(|w| {
+                            k.to_lowercase() == *w
+                                || names.get(*k).is_some_and(|n| n.to_lowercase().contains(w))
+                        })
+                    })
+                    .map(|(k, s)| {
+                        let md = metadata.get(k).cloned().unwrap_or_default();
+                        json!({"session": k, "name": names.get(k), "generation": s.generation(),
+                            "origin": md.origin.unwrap_or("created"), "note": md.note,
+                            "resize_owner": md.resize_owner, "guarded_resize_owner": true})
+                    })
+                    .collect();
                 v.sort_by_key(|x| {
                     x["session"]
                         .as_str()
@@ -320,7 +335,6 @@ impl Runtime {
                 Ok(Value::Null)
             }
             "session.close" => {
-                let _replace = self.session_replace_serial.locked();
                 let a: Id = params(p)?;
                 self.get(&a.session)?;
                 self.end_session(&a.session);

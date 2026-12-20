@@ -48,7 +48,12 @@ impl Runtime {
                     dir: Dir,
                 }
                 let a: A = params(p)?;
-                self.get(&a.session)?;
+                let sessions = self.sessions.locked();
+                #[cfg(test)]
+                self.checkpoint(crate::runtime::RuntimeCheckpoint::PaneAttachLocked, None);
+                if !sessions.contains_key(&a.session) {
+                    return Err(err("not_found", format!("no session {}", a.session)));
+                }
                 if self
                     .model
                     .locked()
@@ -63,6 +68,7 @@ impl Runtime {
                     .locked()
                     .split(&a.pane, a.dir, 0.5, &a.session)
                     .map_err(le)?;
+                drop(sessions);
                 json!({"pane":id})
             }
             "pane.focus_directional" => {

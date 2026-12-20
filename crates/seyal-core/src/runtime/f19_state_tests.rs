@@ -28,38 +28,50 @@ fn health(rt: &Arc<Runtime>) -> Value {
 #[test]
 fn core_health_can_race_real_session_publication_with_rank_checks_enabled() {
     let rt = Runtime::new();
-    let issued = rt
-        .call(
-            "token.issue",
-            json!({"label": "race", "kind": "agent", "subject": "race", "scopes": ["read", "task", "control"], "ttl_secs": 600}),
-        )
-        .unwrap();
+    crate::access::with_caller(Some(crate::access::Caller::full()), || {
+        rt.call("settings.set", json!({"key":"mcp.grant", "value":true}))
+    })
+    .unwrap();
     let mut caller = crate::access::Caller::full();
-    caller.scopes = vec!["read".into(), "task".into(), "control".into()];
-    caller.token = Some(issued["token_id"].as_str().unwrap().to_string());
+    caller.token = Some(crate::profiles::OPT_IN_TOKEN.into());
+    let (started_tx, started_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    *rt.runtime_checkpoint.locked() = Some(std::sync::Arc::new({
+        let release_rx = std::sync::Mutex::new(release_rx);
+        let process_started = std::sync::atomic::AtomicBool::new(false);
+        let child_pid = std::sync::Mutex::new(None);
+        move |_, point, pid| {
+            if point == crate::runtime::RuntimeCheckpoint::ProcessStarted {
+                *child_pid.lock().unwrap() = pid;
+                process_started.store(true, std::sync::atomic::Ordering::Release);
+            } else if point == crate::runtime::RuntimeCheckpoint::ConsentChecked
+                && process_started.load(std::sync::atomic::Ordering::Acquire)
+            {
+                started_tx.send(*child_pid.lock().unwrap()).unwrap();
+                release_rx.lock().unwrap().recv().unwrap();
+            }
+        }
+    }));
     let before = crate::lockrank::violations();
     let starter = {
         let rt = rt.clone();
         let caller = caller.clone();
-        std::thread::spawn(move || {
-            crate::access::with_caller(Some(caller), || {
-                for _ in 0..8 {
-                    let id = match sleeper(&rt) {
-                        Ok(id) => id,
-                        Err(error) => panic!("session start failed: {error}"),
-                    };
-                    assert!(rt.call("session.close", json!({"session": id})).is_ok());
-                }
-            });
-        })
+        std::thread::spawn(move || crate::access::with_caller(Some(caller), || sleeper(&rt)))
     };
-    for _ in 0..32 {
-        assert!(matches!(
-            health(&rt)["status"].as_str(),
-            Some("ok" | "degraded")
-        ));
-    }
-    assert!(starter.join().is_ok());
+    let child = started_rx
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .unwrap();
+    assert!(
+        child.is_some(),
+        "shared MCP start reached the real PTY path"
+    );
+    assert!(matches!(
+        health(&rt)["status"].as_str(),
+        Some("ok" | "degraded")
+    ));
+    release_tx.send(()).unwrap();
+    let id = starter.join().unwrap().unwrap();
+    rt.call("session.close", json!({"session":id})).unwrap();
     assert_eq!(crate::lockrank::violations(), before);
     let _report = rt.shutdown(std::time::Duration::from_secs(2));
 }

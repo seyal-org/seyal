@@ -143,11 +143,17 @@ impl Runtime {
                 }
                 let limit = a.limit.unwrap_or(25).clamp(1, MAX_RESULTS);
                 let hit = |s: &str| s.to_lowercase().contains(&q);
-                let meta = self.st.meta.locked().clone();
+                let sessions = self.sessions.locked();
+                let live: std::collections::HashSet<String> = sessions.keys().cloned().collect();
+                let live_sessions: std::collections::HashMap<String, Arc<crate::session::Session>> =
+                    sessions
+                        .iter()
+                        .map(|(id, session)| (id.clone(), Arc::clone(session)))
+                        .collect();
                 let mut out: Vec<Value> = vec![];
                 let model = self.model.locked().clone();
-                let live: std::collections::HashSet<String> =
-                    self.sessions.locked().keys().cloned().collect();
+                let meta = self.st.meta.locked().clone();
+                drop(sessions);
                 let mut seen_sessions = std::collections::HashSet::new();
                 for w in &model.workspaces {
                     for t in &w.tabs {
@@ -165,8 +171,8 @@ impl Runtime {
                             let name = model.session_names.get(&pane.session);
                             let title = pane.title_override.as_deref().unwrap_or(&pane.title);
                             // What is on the pane now and where its shell says it is.
-                            let (preview, cwd) = self
-                                .session(&pane.session)
+                            let (preview, cwd) = live_sessions
+                                .get(&pane.session)
                                 .map(|s| {
                                     let screen = s.snapshot().screen;
                                     let lines: Vec<String> = screen
