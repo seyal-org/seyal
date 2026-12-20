@@ -820,6 +820,11 @@ impl Session {
             && shared.screen_ready_for_input()
     }
 
+    pub(crate) fn matches_published_screen(&self, generation: u64, exited: bool) -> bool {
+        let shared = self.shared.0.locked();
+        shared.generation == generation && shared.exited == exited
+    }
+
     /// Clipboard writes a program requested since the last call.
     pub fn take_clipboard(&self) -> Vec<String> {
         std::mem::take(&mut self.shared.0.locked().clipboard)
@@ -841,7 +846,7 @@ impl Session {
         }
         let (batch, _applying) = {
             let mut shared = self.shared.0.locked();
-            if shared.status.is_empty() {
+            if shared.status.is_empty() || shared.applying_status != 0 {
                 return;
             }
             shared.applying_status += 1;
@@ -1006,6 +1011,7 @@ fn run(
     let mut viewport_changed = false;
     let mut published_view = (cols, usize::from(rows), 0);
     let mut processed_screen_updates = 0;
+    let mut carried_status = std::collections::VecDeque::new();
     // Since when the program has been mid synchronized update.
     let mut repaint_since: Option<std::time::Instant> = None;
     while !done {
@@ -1198,15 +1204,11 @@ fn run(
             }
         }
         let _ = writer.flush();
-        let status = engine.take_status();
-        if !status.is_empty() {
-            let mut s = shared.0.locked();
-            for body in status {
-                if s.status.len() >= 64 {
-                    s.status.pop_front();
-                }
-                s.status.push_back(body);
+        for body in engine.take_status() {
+            if carried_status.len() >= 64 {
+                carried_status.pop_front();
             }
+            carried_status.push_back(body);
         }
         // A short gap between read chunks is common even under a flood. Wait on
         // the channel until the next frame deadline instead of rebuilding the
@@ -1261,6 +1263,13 @@ fn run(
             s.generation += 1;
             s.changed = Some(std::time::Instant::now());
             s.output_at = output_at;
+            // A status and the screen that accompanies it become visible together.
+            for body in carried_status.drain(..) {
+                if s.status.len() >= 64 {
+                    s.status.pop_front();
+                }
+                s.status.push_back(body);
+            }
             if baseline.is_some() {
                 s.viewport_baseline = baseline;
             }

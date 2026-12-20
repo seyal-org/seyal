@@ -482,7 +482,6 @@ impl Runtime {
             .rposition(|b| *b == b'\n')
             .map(|i| i + 1)
             .unwrap_or(0);
-        let consumed = start + end as u64;
         let mut position = start;
         for line in buf[..end].split_inclusive(|b| *b == b'\n').take(64) {
             position += line.len() as u64;
@@ -501,9 +500,15 @@ impl Runtime {
                 && p.report_offset == saved_offset
                 && p.report_file_epoch == epoch
             {
-                p.report_offset = consumed;
+                p.report_offset = position;
             }
         });
+        if position < start + end as u64 {
+            return Err(err(
+                "report_changed",
+                "more complete report lines are queued",
+            ));
+        }
         Ok(())
     }
 
@@ -610,12 +615,22 @@ impl Runtime {
                 reply,
             };
             agent.record_report(report, correlated, submission.is_none(), work_screen);
+            let completion = if correlated {
+                self.get(sid)
+                    .ok()
+                    .and_then(|session| self.reserve_report_completion(agent, &session))
+            } else {
+                None
+            };
             let checkpoint = (correlated
                 || matches!(state, State::Working | State::Blocked)
                 || (terminal_claim && matches!(state, State::Done | State::Failed)))
             .then(|| self.note_reported(name, sid, state, correlated))
             .flatten();
             drop(agents);
+            if let Some(event) = completion {
+                self.emit("agent.state", event);
+            }
             if let Some((dir, turn)) = checkpoint {
                 self.queue_checkpoint(name, state.to_string_lower(), dir, turn);
             }

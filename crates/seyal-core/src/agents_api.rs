@@ -225,6 +225,52 @@ impl Runtime {
         capture_report_screen(self.get(sid).ok().as_deref(), state)
     }
 
+    /// Reserve a stamped completion before another report can replace its turn.
+    /// The caller holds the agent lock and publishes the captured event after release.
+    pub(crate) fn reserve_report_completion(
+        &self,
+        agent: &mut Agent,
+        session: &crate::session::Session,
+    ) -> Option<Value> {
+        let report = agent.submission_report.as_ref()?;
+        if agent.completion_emitted
+            || !matches!(report.state, State::Idle | State::Done | State::Failed)
+        {
+            return None;
+        }
+        let snap = session.snapshot();
+        let live = snap.screen.scroll.offset == 0;
+        let observed = if live {
+            self.observe_agent_screen(&agent.kind, &screen_text(&snap.screen))
+                .0
+        } else {
+            State::Unknown
+        };
+        let limits = self.report_limits();
+        let (state, source) = lifecycle(
+            Some(report),
+            agent.report.as_ref(),
+            (observed, live),
+            snap.exited,
+            true,
+            agent.awaiting_reported_idle,
+            limits,
+        );
+        if !matches!(state, State::Idle | State::Done | State::Failed)
+            || !session.matches_published_screen(snap.generation, snap.exited)
+        {
+            return None;
+        }
+        let wait = wait_for(Some(report), state, source, Instant::now(), limits)
+            .map(|wait| wait.to_json(0));
+        agent.completion_emitted = true;
+        Some(json!({
+            "agent": agent.name, "session": agent.session, "state": state, "wait": wait,
+            "turn_finished": true,
+            "submission": {"session": agent.session, "generation": agent.submission_generation},
+        }))
+    }
+
     /// How long a recognised prompt must stand still before it reads idle
     /// (`agent.settle_ms`).
     pub(crate) fn settle_window(&self) -> Duration {
@@ -647,8 +693,10 @@ impl Runtime {
         wait: impl Fn(Duration),
     ) -> Result<AgentStateView, crate::proto::ErrorBody> {
         loop {
-            self.poll_report(name, Some(sid))?;
-            match self.agent_state(name, Some(sid)) {
+            match self
+                .poll_report(name, Some(sid))
+                .and_then(|()| self.agent_state(name, Some(sid)))
+            {
                 Err(ref e)
                     if !require_ready
                         && crate::agents::transient_state_error(e)
@@ -1039,6 +1087,13 @@ impl Runtime {
             crate::agents::integ::thread_push(self, &a.agent, "reported", "reply", text);
         }
         drop(model);
+        let completion = if correlated {
+            session_handle
+                .as_deref()
+                .and_then(|session| self.reserve_report_completion(x, session))
+        } else {
+            None
+        };
         if starts_turn {
             self.x_per(&a.agent, &sid, |per| per.report_done = false);
         }
@@ -1049,6 +1104,9 @@ impl Runtime {
         .then(|| self.note_reported(&a.agent, &sid, a.state, correlated))
         .flatten();
         drop(ag);
+        if let Some(event) = completion {
+            self.emit("agent.state", event);
+        }
         if correlated {
             let _ = self.agent_state(&a.agent, Some(&sid));
         }
@@ -1194,8 +1252,10 @@ impl Runtime {
                     let mut any_matched = false;
                     let mut all_matched = true;
                     for (name, sid) in &targets {
-                        self.poll_report(name, Some(sid))?;
-                        let (st, src, matched) = match self.agent_state(name, Some(sid)) {
+                        let sample = self
+                            .poll_report(name, Some(sid))
+                            .and_then(|()| self.agent_state(name, Some(sid)));
+                        let (st, src, matched) = match sample {
                             Ok(view) => {
                                 let (st, src) = view.lifecycle;
                                 (st, src, until.contains(&st))

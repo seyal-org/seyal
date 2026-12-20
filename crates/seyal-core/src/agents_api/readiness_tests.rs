@@ -105,3 +105,80 @@ sleep 60"#;
     assert!(retries.get() >= 1);
     assert_eq!(state.lifecycle.0, State::Blocked);
 }
+
+#[test]
+fn one_osc_batch_preserves_completion_before_the_next_turn_starts() {
+    let rt = Runtime::new();
+    let started = rt.call("agent.start", json!({
+        "name":"batch", "kind":"generic", "argv":["/bin/sh", "-c", "stty -echo; echo ready; sleep 60"],
+    })).unwrap();
+    let sid = started["session"].as_str().unwrap();
+    let stamp = rt
+        .call("agent.prompt", json!({"agent":"batch","text":"work"}))
+        .unwrap()["submission"]
+        .clone();
+    let old_generation = stamp["generation"].as_u64().unwrap();
+    let token = rt.x_inner(|inner| inner.per["batch"].token.clone());
+    let done = json!({"token":token,"seq":1,"state":"done","submission":stamp});
+    let working = json!({"token":token,"seq":2,"state":"working"});
+    let after = rt.last_seq();
+    let session = rt.get(sid).unwrap();
+    session.inject_output(format!("\x1b]7501;{done}\x07\x1b]7501;{working}\x07").into_bytes());
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        rt.poll_report("batch", Some(sid)).unwrap();
+        if rt.agent_reports("batch", Some(sid)).unwrap().generation != old_generation {
+            break;
+        }
+        assert!(Instant::now() < deadline, "next turn report did not arrive");
+        session.wait_change(session.generation(), Duration::from_millis(20));
+    }
+    rt.poll_report("batch", Some(sid)).unwrap();
+    let events = rt.call("events.poll", json!({"after":after})).unwrap();
+    let completed: Vec<_> = events
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|event| event["kind"] == "agent.state" && event["data"]["turn_finished"] == true)
+        .collect();
+    assert_eq!(completed.len(), 1, "{events}");
+    assert_eq!(completed[0]["data"]["submission"], stamp);
+    assert_eq!(
+        rt.agent_state("batch", Some(sid)).unwrap().lifecycle.0,
+        State::Working
+    );
+}
+
+#[test]
+fn an_approval_after_the_first_file_batch_is_still_applied() {
+    let rt = Runtime::new();
+    rt.call("agent.start", json!({
+        "name":"file-batch", "kind":"generic", "argv":["/bin/sh", "-c", "stty -echo; echo '>'; sleep 60"],
+    })).unwrap();
+    let (path, token) = rt.x_inner(|inner| {
+        let per = &inner.per["file-batch"];
+        (per.report_path.clone().unwrap(), per.token.clone())
+    });
+    let mut batch = "bad report\n".repeat(64);
+    batch.push_str(
+        &json!({
+            "token":token, "seq":1, "state":"blocked", "wait":{"kind":"approval"},
+        })
+        .to_string(),
+    );
+    batch.push('\n');
+    std::fs::write(path, batch).unwrap();
+    let blocked = rt
+        .call(
+            "agent.wait",
+            json!({
+                "agents":["file-batch"], "until":["blocked"], "timeout_ms":5000,
+            }),
+        )
+        .unwrap();
+    assert_eq!(blocked["satisfied"], true);
+    let refused = rt
+        .call("agent.prompt", json!({"agent":"file-batch","text":"work"}))
+        .unwrap_err();
+    assert_eq!(refused.code, "blocked");
+}

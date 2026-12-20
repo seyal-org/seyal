@@ -502,6 +502,7 @@ impl Runtime {
         name: &str,
         expected: Option<&str>,
     ) -> Result<(Value, String, StateEvidence), ErrorBody> {
+        self.poll_report(name, expected)?;
         let (v, evidence) = self.x_view_with_evidence(name, expected)?;
         let sid = v["session"].as_str().unwrap_or("").to_string();
         let st = v["lifecycle_state"]
@@ -915,11 +916,11 @@ impl Runtime {
         let start = Instant::now();
         let end = start + Duration::from_millis(timeout_ms);
         loop {
-            if self.poll_report(name, Some(sid)).is_err() {
-                return json!({"ready": false, "reason": "no_session"});
-            }
             let snap = s.snapshot();
-            let view = match self.x_view_in_session(name, Some(sid)) {
+            let sample = self
+                .poll_report(name, Some(sid))
+                .and_then(|()| self.x_view_in_session(name, Some(sid)));
+            let view = match sample {
                 Ok(view) => view,
                 Err(ref e) if transient_state_error(e) && Instant::now() < end => {
                     s.wait_change(
