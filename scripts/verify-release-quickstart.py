@@ -204,6 +204,11 @@ def guide_params(commands: list[tuple[str, str]], action: str) -> dict:
         url = urlsplit(source)
         if not source.startswith("https://") or not url.hostname or any(c.isspace() for c in source):
             raise ValueError(f"{page}: update.latest must use an HTTPS source")
+        # urlsplit validates the port lazily. Check it before rewriting the scheme.
+        try:
+            _ = url.port
+        except ValueError as exc:
+            raise ValueError(f"{page}: update.latest has an invalid HTTPS port") from exc
     if action == "settings.reset" and (
         params.keys() != {"all", "confirm"} or params["all"] is not True or params["confirm"] is not True
     ):
@@ -653,6 +658,7 @@ EXPECTED = {
     "a missing image": "image",
     "pagination in the release settings query": "fenced settings.list",
     "a misspelled update source": "fenced update.latest",
+    "an invalid update source port": "fenced update.latest",
     "a bulk reset without confirmation": "fenced settings.reset",
     "a numeric marketplace version": "fenced market.install",
 }
@@ -674,6 +680,7 @@ def self_test(docs: Path, release: str, sha256: str) -> int:
             "a missing image": ("start/quick-start.md", lambda s: s + "\n![x](/images/missing.png)\n"),
             "pagination in the release settings query": ("agents/configuration.md", lambda s: s.replace('"query":"cursor"', '"query":"cursor","limit":3', 1)),
             "a misspelled update source": ("help/updates.md", lambda s: s.replace('"source":', '"sources":', 1)),
+            "an invalid update source port": ("help/updates.md", lambda s: s.replace("https://example.com/", "https://example.com:abc/", 1)),
             "a bulk reset without confirmation": ("configure/customize.md", lambda s: s.replace(',"confirm":true', '', 1)),
             "a numeric marketplace version": ("configure/marketplace.md", lambda s: s.replace('"name":"example"', '"name":"example","version":1', 1)),
         }

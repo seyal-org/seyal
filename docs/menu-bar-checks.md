@@ -12,7 +12,7 @@ Menus cannot be clicked by automation here (System Events is refused), so the mo
    not appear. macOS's Start Dictation and Emoji & Symbols are not Seyal items: check whether they do anything useful
    with Seyal's text input (unverified; note the result). Also check that Enter Full Screen and ⌃⌘F both toggle full
    screen once, never twice.
-2. Seyal > Settings… opens the Settings sheet. The palette's Settings… does the same.
+2. Seyal > Settings… and the palette's Settings… entry open the Settings sheet. (**Not in release 2026.12.16**)
 3. File: New Workspace and New Tab create them; Split Pane Right/Down split; Command Palette… opens the palette;
    Go to Workspace… opens it filtered to workspaces; Close Pane/Tab/Other Tabs/Workspace ask as their keys do; Close
    Window behaves like the red button (asks only when something runs).

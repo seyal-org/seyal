@@ -11,7 +11,7 @@ or the [development branch](config.example.toml), whose example includes keys ma
 A bad entry is reported with its line and omitted from the parsed values. Reload resets a previously applied ordinary
 setting if its new value is invalid or its entry is removed. On the development branch, consent settings retain their approved values pending approval. (**Not in release 2026.12.16**)
 A TOML syntax error leaves the last good settings active. The runtime polls the file every 2 s and applies it when it changes.
-Use `config.reload` to apply the file immediately, or choose **Reload Configuration File** in the palette (**Not in release 2026.12.16**). Shared changes made with
+Choose `config.reload` in the release palette to apply the file immediately. The development label is **Reload Configuration File** (**Not in release 2026.12.16**). Shared changes made with
 `settings.set` persist in app data. Overrides sent with a `client` ID last only for the running service. Release 2026.12.16
 applies valid file values on startup and reload. On the development branch, file changes to consent settings follow
 the approval flow below. (**Not in release 2026.12.16**)
@@ -133,7 +133,7 @@ Use **Show Pane Headers** or **Hide Pane Headers** to set `ui.show_pane_header`.
 Use `ui.show_pane_cwd`, `ui.show_process`,
 `ui.show_pane_status` and `ui.show_process_icon` for directory, foreground executable, agent status,
 and the process tile.
-**Not in release 2026.12.16.** The command palette has **Pane Signals: Quiet**, **Full** and **Classic**. `ui.pane_signals` is `quiet`
+**Not in release 2026.12.16.** The command palette has **Pane Signals: Quiet**, **Pane Signals: Full** and **Pane Signals: Classic**. `ui.pane_signals` is `quiet`
 (default), `full` or `classic`. Quiet marks a pane that needs you or failed with a state-coloured edge
 (the header takes no tint), and a thin static top line on an unfocused pane while an agent works; the focused pane
 shows its accent focus ring instead. Classic shows only the header status. Full adds a
@@ -240,7 +240,7 @@ See [consent hardening](design/consent-hardening.md), [security](security.md) an
 | `ui.text_size` | `12` | config file | Text size of interface text (sidebar, tabs, popovers) in points |
 | `term.font_family` | `"monospace"` | config file | Font family for the terminal |
 | `term.font_size` | `14` | config file | Font size in points |
-| `ui.pane_header` | `"minimal"` | config file | Release presets are Single Line, Two Lines and Three Lines. Development presets use one row and show the folder (`minimal`), program (`compact`) or both (`detailed`) after the title. (**Not in release 2026.12.16**) |
+| `ui.pane_header` | `"minimal"` | config file | Release presets are **Pane Headers: Single Line**, **Pane Headers: Two Lines** and **Pane Headers: Three Lines**. Development presets use one row and show the folder (`minimal`), program (`compact`) or both (`detailed`) after the title. (**Not in release 2026.12.16**) |
 | `term.animations` | `true` | config file | Enable pane and popover animations |
 | `term.reduced_motion` | `false` | config file | Disable animations. Seyal also honors system reduced motion and disables animations when macOS Increase Contrast is on at startup. |
 
@@ -252,7 +252,7 @@ See [consent hardening](design/consent-hardening.md), [security](security.md) an
 | `term.font_style` | `"normal"` | config file | Terminal font style |
 | `term.font_ligatures` | `false` | config file | Enable standard and contextual font ligatures |
 | `term.line_height` | `100` | config file | Line height as a percentage of the font default |
-| `term.cursor_style` | `"block"` | config file | Default cursor shape |
+| `term.cursor_style` | `"block"` | config file | Default cursor shape. On the development branch, changing it reapplies the default in existing panes. An unfocused pane draws an outline if the program’s cursor is visible. (**Not in release 2026.12.16** applies to live changes and the unfocused cursor.) |
 | `term.cursor_blink` | `true` | config file | Blink the cursor |
 | `term.copy_on_release` | `false` | config file | Copy the selection to the clipboard when the pointer is released |
 | `term.paste_warning` | `"unsafe"` | app data | Ask before pasting multiline or control-character text when bracketed paste is off. `never` skips the prompt |

@@ -33,7 +33,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `ui.text_size` | `12` | Size of sidebar, tabs and dialogs. Does not change terminal text. |
 | `term.font_family` | `"monospace"` | The font used inside every pane. Needs a monospaced font. |
 | `term.font_size` | `14` | Size of terminal text. |
-| `ui.pane_header` | `"minimal"` | The release palette calls `minimal`, `compact` and `detailed` **Single Line**, **Two Lines** and **Three Lines**. The development branch uses one row in every mode, with **Folder**, **Program** and **Folder and Program** presets. (**Not in release 2026.12.16**) |
+| `ui.pane_header` | `"minimal"` | The release palette calls `minimal`, `compact` and `detailed` **Pane Headers: Single Line**, **Pane Headers: Two Lines** and **Pane Headers: Three Lines**. The development branch uses one row in every mode, with **Pane Headers: Folder**, **Pane Headers: Program** and **Pane Headers: Folder and Program** presets. (**Not in release 2026.12.16**) |
 | `term.animations` | `true` | Animate panes and popovers. |
 | `term.reduced_motion` | `false` | Turn interface animations off. Seyal also honors the system’s reduced-motion preference and disables animations when macOS Increase Contrast is on at startup. |
 
@@ -45,7 +45,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `term.font_style` | `"normal"` | Normal or italic terminal text. |
 | `term.font_ligatures` | `false` | Join characters such as -> into one symbol when the font supports it. |
 | `term.line_height` | `100` | Row height as a percentage of the font's own. |
-| `term.cursor_style` | `"block"` | Default text cursor shape. On the development branch, changes reapply the default in existing panes. Programs can set their own shape again. (**Not in release 2026.12.16**) |
+| `term.cursor_style` | `"block"` | Default text cursor shape. On the development branch, changes reapply the default in existing panes. Programs can set their own shape again. Unfocused panes draw an outline when the program’s cursor is visible. (**Not in release 2026.12.16** applies to live changes and the unfocused cursor.) |
 | `term.cursor_blink` | `true` | Default text cursor blink. On the development branch, changes reapply the default in existing panes. Programs can set their own blink behavior again. (**Not in release 2026.12.16**) |
 | `term.copy_on_release` | `false` | Copy the selection to the clipboard as soon as you release the pointer. |
 | `term.paste_warning` | `"unsafe"` | Ask before pasting several lines or control characters when bracketed paste is off. `never` skips the prompt. |

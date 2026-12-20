@@ -76,7 +76,7 @@ Keep the file under 64 KiB. Start it with `version = 1`.
 
 ## How changes apply
 
-Seyal checks the file every couple of seconds and applies it when it changes. To apply it at once, run the **Reload Configuration File** command in the palette (**Not in release 2026.12.16**; the action `config.reload` is in the release), or:
+Seyal checks the file every couple of seconds and applies it when it changes. To apply it at once, choose `config.reload` in the release palette. The development label is **Reload Configuration File** (**Not in release 2026.12.16**). You can also run:
 
 ```sh
 seyal --ctl config reload
