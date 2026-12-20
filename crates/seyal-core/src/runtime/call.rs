@@ -320,7 +320,6 @@ impl Runtime {
                 Ok(Value::Null)
             }
             "session.close" => {
-                let _replace = self.session_replace_serial.locked();
                 let a: Id = params(p)?;
                 self.get(&a.session)?;
                 self.end_session(&a.session);

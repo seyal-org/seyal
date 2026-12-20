@@ -62,9 +62,12 @@ impl Runtime {
             let mut m = self.sessions.locked();
             m.drain().collect()
         };
-        for (id, s) in &all {
+        for (_, s) in &all {
             s.terminate();
-            self.drop_session_env(id);
+        }
+        let ids = all.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>();
+        self.drop_sessions_env(&ids);
+        for id in &ids {
             self.prune_session_meta(id);
         }
         let n = all.len();
@@ -393,6 +396,21 @@ mod tests {
         assert!(done.load(Ordering::SeqCst), "the short helper was joined");
         assert_eq!(report.abandoned_threads, 1, "{report:?}");
         drop(block_tx);
+    }
+
+    #[test]
+    fn shutdown_signals_all_panes_then_retires_their_credentials_together() {
+        let rt = Runtime::new();
+        for _ in 0..3 {
+            rt.call("pane.new", json!({"argv":["/bin/sh", "-c", "sleep 30"]})).unwrap();
+        }
+        assert_eq!(rt.tokens().items.iter().filter(|g| matches!(&g.origin, Some(crate::security::token::Origin::Pane(_)))).count(), 3);
+        let report = rt.shutdown(Duration::from_secs(2));
+        assert_eq!(report.sessions_closed, 3);
+        assert!(!rt.tokens().items.iter().any(|g| matches!(&g.origin, Some(crate::security::token::Origin::Pane(_)))));
+        assert!(rt.sessions.locked().is_empty());
+        assert_eq!(rt.model.locked().panes.len(), 3, "shutdown retains saved pane references");
+        assert_eq!(rt.st.meta.locked().len(), 3, "pane-referenced launch metadata remains available");
     }
 
     /// A helper started while shutdown is already joining (a reader that starts its own helper) is

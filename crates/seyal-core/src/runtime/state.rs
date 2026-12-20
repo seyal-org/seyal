@@ -59,7 +59,7 @@ pub const SPECS: &[ActionSpec] = &[
     ),
     spec(
         "state.rollback",
-        "Put the pre-migration state file back for an older build; freezes saving until restart. store: layout (default), settings, tokens, work or more",
+        "Put a supported pre-migration state file back for an older build; token-store rollback is fenced because it can erase ownership data. Freezes saving until restart. store: layout (default), settings, work or more",
         "admin",
         "{store?}",
     ),
@@ -445,18 +445,21 @@ impl Runtime {
                 v
             })),
             "session.resize" => Some(self.resize_with_authority(p.clone())),
-            "session.list" => Some(self.call_core(m, p.clone()).map(|mut v| {
+            "session.list" => Some({
+                let sessions = self.sessions.locked();
+                let model = self.model.locked();
                 let meta = self.st.meta.locked();
-                for item in v.as_array_mut().into_iter().flatten() {
-                    let id = item["session"].as_str().unwrap_or("").to_string();
-                    let md = meta.get(&id).cloned().unwrap_or_default();
-                    item["origin"] = json!(md.origin.unwrap_or("created"));
-                    item["note"] = json!(md.note);
-                    item["resize_owner"] = json!(md.resize_owner);
-                    item["guarded_resize_owner"] = json!(true);
-                }
-                v
-            })),
+                let want = p["match"].as_str().map(str::to_lowercase);
+                let mut rows = sessions.iter()
+                    .filter(|(id, _)| want.as_ref().is_none_or(|w| id.to_lowercase() == *w || model.session_names.get(*id).is_some_and(|n| n.to_lowercase().contains(w.as_str()))))
+                    .map(|(id, session)| {
+                        let md = meta.get(id).cloned().unwrap_or_default();
+                        json!({"session":id,"name":model.session_names.get(id),"generation":session.generation(),
+                            "origin":md.origin.unwrap_or("created"),"note":md.note,"host":md.host,"resize_owner":md.resize_owner,"guarded_resize_owner":true})
+                    }).collect::<Vec<_>>();
+                rows.sort_by_key(|x| x["session"].as_str().map(|s| s[1..].parse::<u64>().unwrap_or(0)));
+                Ok(json!(rows))
+            }),
             "core.info" => Some(self.call_core(m, p.clone()).map(|mut v| {
                 v["state_schema"] = json!(persist::SCHEMA);
                 v["telemetry"] = json!(false);

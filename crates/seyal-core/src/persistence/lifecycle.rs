@@ -421,6 +421,9 @@ impl Runtime {
                 )
             }
             "state.rollback" if p["store"].as_str().is_some_and(|s| s != "layout") => {
+                if p["store"].as_str() == Some("tokens") {
+                    return Err(err("unsupported", "token grants cannot be rolled back in place: schema 2 is fenced from older writers. For a cold downgrade, keep this tokens.json unchanged, start the older build with a separate state copy, and reissue grants there; do not restore the schema 0 backup over this file."));
+                }
                 let dir = self
                     .st
                     .dir
@@ -483,7 +486,6 @@ impl Runtime {
                 Ok(json!({"restored_from": bak, "restart_required": true}))
             }
             "session.resume" => {
-                let _replace = self.session_replace_serial.locked();
                 #[derive(Deserialize)]
                 #[serde(deny_unknown_fields)]
                 struct A {
@@ -491,16 +493,6 @@ impl Runtime {
                     argv: Vec<String>,
                 }
                 let a: A = params(p)?;
-                let origin = self.st.meta.locked().get(&a.session).and_then(|m| m.origin);
-                if origin != Some("restored") {
-                    return Err(err(
-                        "not_resumable",
-                        format!(
-                            "{} is not a restored pane; only restored panes can be resumed",
-                            a.session
-                        ),
-                    ));
-                }
                 if a.argv.first().is_none_or(|c| c.is_empty())
                     || a.argv.iter().any(|x| x.contains('\0'))
                 {
@@ -509,34 +501,41 @@ impl Runtime {
                         "resume needs an explicit argv from the caller; commands are never taken from terminal output",
                     ));
                 }
-                self.get(&a.session)?;
-                let pane = self
-                    .model
-                    .locked()
-                    .panes
-                    .iter()
-                    .find(|pane| pane.session == a.session)
-                    .map(|pane| pane.id.clone())
-                    .ok_or_else(|| {
-                        err(
-                            "not_resumable",
-                            format!("{} is not attached to a pane", a.session),
-                        )
-                    })?;
+                let (incumbent, restored) = {
+                    let sessions = self.sessions.locked();
+                    let incumbent = sessions.get(&a.session).cloned();
+                    let meta = self.st.meta.locked();
+                    let restored = meta
+                        .get(&a.session)
+                        .is_some_and(|m| m.origin == Some("restored"));
+                    (incumbent, restored)
+                };
+                if !restored {
+                    return Err(err(
+                        "not_resumable",
+                        format!(
+                            "{} is not a restored session; only restored sessions can be resumed",
+                            a.session
+                        ),
+                    ));
+                }
+                let incumbent = incumbent
+                    .ok_or_else(|| err("not_found", format!("no session {}", a.session)))?;
                 let note = format!("resumed by request: {}", a.argv[0]);
-                self.spawn_session_for_with_meta(
+                self.spawn_session_for_with_meta_checked(
                     &a.session,
                     &a.argv,
                     None,
                     None,
                     None,
                     &[],
-                    crate::pane_env::PaneRef::Existing(&pane),
+                    crate::pane_env::PaneRef::Uncredentialed,
                     SessMeta {
                         origin: Some("resumed"),
                         note: Some(note.clone()),
                         ..Default::default()
                     },
+                    Some(&incumbent),
                 )?;
                 for pane in self.model.locked().panes.iter_mut() {
                     if pane.session == a.session {

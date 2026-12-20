@@ -305,28 +305,32 @@ pub fn creator_live(rt: &Runtime, creator: &Option<Caller>) -> bool {
         })
 }
 
-/// Why a stored creator's token no longer counts: gone, or from another policy revision.
+/// Why a stored creator's token no longer counts, including an ambiguous legacy pane row.
 pub fn creator_dead_reason(rt: &Runtime, creator: &Option<Caller>) -> &'static str {
-    let stale_rev = creator
+    let token_id = creator
         .as_ref()
-        .and_then(|c| c.token.as_deref())
-        .is_some_and(|t| {
-            rt.tokens().items.iter().any(|g| {
-                g.id == t
-                    && g.active(crate::security::token::now())
-                    && g.policy_revision
-                        .is_some_and(|r| r != crate::policy::POLICY_REVISION)
-            })
-        });
+        .and_then(|c| c.token.as_deref());
+    let reason: Option<&'static str> = token_id.and_then(|id| {
+        let tokens = rt.tokens();
+        tokens
+            .items
+            .iter()
+            .find(|grant| grant.id == id)
+            .and_then(|grant| grant.unusable_reason(crate::security::token::now()))
+    });
     if creator
         .as_ref()
         .is_some_and(|c| c.token.as_deref() == Some(crate::profiles::OPT_IN_TOKEN))
     {
         "mcp.grant was turned off"
-    } else if stale_rev {
+    } else if reason == Some("ambiguous_legacy_pane") {
+        "ambiguous legacy pane credential; restart its pane, or issue a replacement user grant and update its client"
+    } else if reason == Some("policy_revision") {
         "token predates the current policy revision; reissue it"
-    } else {
+    } else if matches!(reason, Some("expired" | "revoked")) {
         "token revoked or expired"
+    } else {
+        "token record is missing; reissue it if this stored work should continue"
     }
 }
 
@@ -346,7 +350,7 @@ pub fn run_as(
     if !creator_live(rt, creator) {
         return Err(err(
             "auth_failed",
-            "the token this was created under is revoked or expired",
+            format!("stored work stopped: {}", creator_dead_reason(rt, creator)),
         ));
     }
     access::with_caller(Some(caller.clone()), || {

@@ -12,7 +12,7 @@ use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
 pub use portable_pty::Child;
 
 pub struct Pty {
-    master: Box<dyn MasterPty + Send>,
+    master: Option<Box<dyn MasterPty + Send>>,
     cell_size: Option<(u32, u32)>,
 }
 
@@ -70,10 +70,13 @@ pub fn spawn(
     if let Some(cwd) = cwd {
         command.cwd(cwd);
     }
+    // Credentials are never inherited from the daemon's own environment. The runtime may
+    // explicitly add this PTY's pane token below after clearing the inherited value.
+    command.env_remove("SEYAL_TOKEN");
+    command.env_remove("SEYAL_PANE_TOKEN");
     if env.iter().any(|(name, _)| *name == "SEYAL_PANE_TOKEN") {
         // The runtime supplies this PTY's identity. A daemon launched inside another
-        // terminal could otherwise pass down its own token or pane id.
-        command.env_remove("SEYAL_TOKEN");
+        // terminal could otherwise pass down its own pane id.
         command.env_remove("SEYAL_PANE");
     }
     for (name, value) in env {
@@ -103,7 +106,7 @@ pub fn spawn(
     let writer = pair.master.take_writer()?;
     Ok(Spawned {
         pty: Pty {
-            master: pair.master,
+            master: Some(pair.master),
             cell_size: None,
         },
         reader,
@@ -115,25 +118,25 @@ pub fn spawn(
 impl Pty {
     /// The master descriptor, for handing the terminal to a successor daemon.
     pub fn raw_fd(&self) -> Option<std::os::fd::RawFd> {
-        self.master.as_raw_fd()
+        self.master.as_ref()?.as_raw_fd()
     }
 
     /// The kernel's idea of the terminal size.
     pub fn size(&self) -> Option<(u16, u16)> {
-        self.master.get_size().ok().map(|s| (s.cols, s.rows))
+        self.master.as_ref()?.get_size().ok().map(|s| (s.cols, s.rows))
     }
 
     /// The terminal device name the programs in this pane have as their controlling terminal
     /// (`ttys004`, `pts/3`), without the `/dev/` prefix, when the system can say.
     pub fn tty_name(&self) -> Option<String> {
-        let path = self.master.tty_name()?;
+        let path = self.master.as_ref()?.tty_name()?;
         let name = path.to_string_lossy();
         Some(name.strip_prefix("/dev/").unwrap_or(&name).to_owned())
     }
 
     /// The process group currently in front, if the system can say.
     pub fn foreground(&self) -> Option<i32> {
-        self.master.process_group_leader()
+        self.master.as_ref()?.process_group_leader()
     }
 
     pub fn resize(&mut self, cols: u16, rows: u16) -> Result<()> {
@@ -154,9 +157,15 @@ impl Pty {
             dimensions.pixel_width = pixels(dimensions.cols, width);
             dimensions.pixel_height = pixels(dimensions.rows, height);
         }
-        self.master.resize(dimensions)?;
+        self.master.as_mut().ok_or_else(|| anyhow::anyhow!("PTY master is closed"))?.resize(dimensions)?;
         self.cell_size = cell_size;
         Ok(())
+    }
+
+    /// Closes the master descriptor during rejected-session disposal. Published PTYs never call
+    /// this; the worker owns the remaining cloned reader/writer handles until they finish.
+    pub(crate) fn close_master(&mut self) {
+        self.master.take();
     }
 }
 
@@ -292,12 +301,16 @@ pub fn adopt(fd: std::os::fd::OwnedFd, pid: i32, cols: u16, rows: u16) -> Result
         (width > 0 && height > 0).then_some((u32::from(width), u32::from(height)))
     });
     let mut pty = Pty {
-        master: Box::new(master),
+        master: Some(Box::new(master)),
         cell_size,
     };
     let _ = pty.resize(cols, rows);
-    let reader = pty.master.try_clone_reader()?;
-    let writer = pty.master.take_writer()?;
+    let master = pty
+        .master
+        .as_mut()
+        .ok_or_else(|| anyhow::anyhow!("new PTY master is absent"))?;
+    let reader = master.try_clone_reader()?;
+    let writer = master.take_writer()?;
     Ok(Spawned {
         pty,
         reader,

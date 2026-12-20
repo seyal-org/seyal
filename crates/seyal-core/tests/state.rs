@@ -109,10 +109,11 @@ fn restore_can_be_turned_off() {
 fn resume_needs_an_explicit_argv_and_never_reads_terminal_output() {
     let dir = tmp("resume");
     let state = dir.join("layout.json");
-    let session;
+    let (session, pane);
     {
         let rt = Runtime::with_state(Some(state.clone()));
-        let (_, _, s) = one_tab(&rt, &["/bin/sh", "-c", "echo 'rm -rf /precious'; sleep 30"]);
+        let (_, p, s) = one_tab(&rt, &["/bin/sh", "-c", "echo 'rm -rf /precious'; sleep 30"]);
+        pane = p;
         session = s;
         wait_for("banner", 5, || text(&rt, &session).contains("precious"));
     }
@@ -131,12 +132,18 @@ fn resume_needs_an_explicit_argv_and_never_reads_terminal_output() {
     assert!(e(json!({"session": "s999", "argv": ["x"]})).starts_with("not_resumable"));
     // Nothing was started by any of the refusals.
     assert!(!text(&rt, &session).contains("precious"));
-    let ok = rt
-        .call(
-            "session.resume",
-            json!({"session": session, "argv": ["/bin/sh","-c","echo requested-run; sleep 5"]}),
-        )
+    // Retain the restored session for undo, then resume it without an attached pane. A
+    // session-targeted caller gets only control and cannot pass a new pane credential through.
+    rt.call("pane.close", json!({"pane":pane,"confirm":true}))
         .unwrap();
+    let mut caller = seyal_core::access::Caller::full();
+    caller.scopes = vec!["control".into()];
+    caller.sessions = Some(vec![session.clone()]);
+    caller.actions = Some(vec!["session.resume".into()]);
+    let ok = seyal_core::access::with_caller(Some(caller), || rt.call(
+        "session.resume",
+        json!({"session": session, "argv": ["/bin/sh","-c","if env | grep -Eq '^(SEYAL_TOKEN|SEYAL_PANE_TOKEN)='; then echo HAS_SEYAL_CREDENTIAL; else echo NO_SEYAL_CREDENTIAL; fi; echo requested-run; sleep 5"]}),
+    )).unwrap();
     assert_eq!(
         (ok["origin"].as_str(), ok["requested"].as_bool()),
         (Some("resumed"), Some(true))
@@ -144,6 +151,7 @@ fn resume_needs_an_explicit_argv_and_never_reads_terminal_output() {
     wait_for("resumed run", 5, || {
         text(&rt, &session).contains("requested-run")
     });
+    assert!(text(&rt, &session).contains("NO_SEYAL_CREDENTIAL"));
     assert_eq!(
         rt.call("session.list", json!({})).unwrap()[0]["origin"],
         "resumed"

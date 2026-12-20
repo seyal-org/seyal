@@ -109,11 +109,12 @@ pub struct Runtime {
     pub(crate) pane_tree: crate::lockrank::Ranked<crate::pane_spawn::Tree>,
     pub(crate) pane_spawn_serial: Mutex<()>,
     /// Serializes replacements of an existing session id while its next process is prepared.
-    pub(crate) session_replace_serial: Mutex<()>,
     #[cfg(test)]
     pub(crate) session_start_checkpoint: Mutex<Option<SessionStartHook>>,
     #[cfg(test)]
     pub(crate) test_session_quota: std::sync::atomic::AtomicUsize,
+    #[cfg(test)]
+    pub(crate) test_rejected_cleanup_saturated: std::sync::atomic::AtomicBool,
     /// Programs being started that are not yet recorded (`pane_peer::Starting`).
     pub(crate) starting: crate::pane_peer::Starting,
     pub(crate) approvals: Mutex<crate::approvals::Approvals>,
@@ -426,11 +427,12 @@ impl Runtime {
                 "pane_tree",
             ),
             pane_spawn_serial: Mutex::default(),
-            session_replace_serial: Mutex::default(),
             #[cfg(test)]
             session_start_checkpoint: Mutex::new(None),
             #[cfg(test)]
             test_session_quota: std::sync::atomic::AtomicUsize::new(0),
+            #[cfg(test)]
+            test_rejected_cleanup_saturated: std::sync::atomic::AtomicBool::new(false),
             starting: Default::default(),
             approvals: Mutex::new(Default::default()),
             request_cv: std::sync::Condvar::new(),

@@ -427,7 +427,8 @@ fn stores(rt: &Arc<Runtime>) -> Value {
 /// Rewrites a versioned file as the bare payload an older build wrote.
 fn make_legacy(file: &Path) -> Vec<u8> {
     let v: Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
-    assert_eq!(v["store_schema"], 1, "{file:?} is versioned");
+    let expected = if file.ends_with("tokens.json") { 2 } else { 1 };
+    assert_eq!(v["store_schema"], expected, "{file:?} is versioned");
     let bare = serde_json::to_vec(&v["data"]).unwrap();
     std::fs::write(file, &bare).unwrap();
     bare
@@ -462,7 +463,11 @@ fn other_stores_are_versioned_migrate_from_old_files_with_backup_and_roll_back()
         rt.call("resume.rules", json!({"enabled": true, "rules": [{"command": "echo", "keep_flags": ["--keep"], "value_flags": [], "drop_flags": []}]})).unwrap();
         for (name, f) in &files {
             let v: Value = serde_json::from_slice(&std::fs::read(f).unwrap()).unwrap();
-            assert_eq!(v["store_schema"], 1, "{name} is written versioned");
+            assert_eq!(
+                v["store_schema"],
+                if *name == "tokens" { 2 } else { 1 },
+                "{name} is written versioned"
+            );
         }
     }
     // What an older build left on disk: the bare payloads.
@@ -521,7 +526,22 @@ fn other_stores_are_versioned_migrate_from_old_files_with_backup_and_roll_back()
     assert_eq!(v["store_schema"], 1);
 
     // Rolling back puts the old bytes back, and saving stays frozen so nothing overwrites them.
+    rt.call("token.issue", json!({"label":"post-migration","kind":"device","subject":"post-migration","scopes":["read"],"ttl_secs":600})).unwrap();
     for (name, f, bytes) in &legacy {
+        if *name == "tokens" {
+            let current = std::fs::read(f).unwrap();
+            let error = rt
+                .call("state.rollback", json!({"store": name}))
+                .unwrap_err();
+            assert_eq!(error.code, "unsupported");
+            assert_eq!(
+                std::fs::read(f).unwrap(),
+                current,
+                "token rollback preserves schema 2"
+            );
+            assert_ne!(current, *bytes);
+            continue;
+        }
         let r = rt.call("state.rollback", json!({"store": name})).unwrap();
         assert_eq!(r["restart_required"], true);
         assert_eq!(&std::fs::read(f).unwrap(), bytes, "{name} rolled back");

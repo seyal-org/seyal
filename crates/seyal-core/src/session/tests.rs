@@ -16,6 +16,70 @@ fn text(s: &Screen) -> String {
         .join("\n")
 }
 
+#[test]
+fn rejected_cleanup_is_bounded_reaps_direct_child_and_skips_a_blocked_reader() {
+    let marker = crate::test_support::unique_dir("rejected-slave-holder");
+    std::fs::create_dir_all(&marker).unwrap();
+    let holder_file = marker.join("holder-pid");
+    let argv = vec![
+        "/bin/sh".into(),
+        "-c".into(),
+        format!("sleep 30 & echo $! > '{}'; wait", holder_file.display()),
+    ];
+    let permit = RejectedPermit::reserve().expect("cleanup capacity available before fork");
+    let session = Session::spawn(&argv, 80, 24, || {}).unwrap();
+    let parent = i32::try_from(session.pids().0.unwrap()).unwrap();
+    let until = Instant::now() + Duration::from_secs(3);
+    while !holder_file.exists() {
+        assert!(Instant::now() < until, "slave holder did not start");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let holder: i32 = std::fs::read_to_string(&holder_file).unwrap().trim().parse().unwrap();
+    permit.dispose(session);
+    let until = Instant::now() + Duration::from_secs(3);
+    while crate::platform::sys::exists(parent) {
+        assert!(Instant::now() < until, "direct rejected child was not reaped while slave stayed open");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    let other = RejectedPermit::reserve().expect("blocked reader consumes one bounded slot only");
+    let other_session = Session::spawn(&["/bin/sh".into(), "-c".into(), "sleep 30".into()], 80, 24, || {}).unwrap();
+    let other_pid = i32::try_from(other_session.pids().0.unwrap()).unwrap();
+    other.dispose(other_session);
+    let until = Instant::now() + Duration::from_secs(3);
+    while crate::platform::sys::exists(other_pid) {
+        assert!(Instant::now() < until, "unrelated rejected child cleanup was blocked");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    let _ = std::process::Command::new("/bin/kill").args(["-KILL", &holder.to_string()]).status();
+    let until = Instant::now() + Duration::from_secs(3);
+    loop {
+        if let Some(permit) = RejectedPermit::reserve() {
+            drop(permit);
+            break;
+        }
+        assert!(Instant::now() < until, "blocked-reader slot was not reclaimed after slave closed");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let _ = crate::test_support::remove_own(&marker);
+}
+
+#[test]
+fn rejected_cleanup_reservation_is_fixed_capacity_and_recovers() {
+    let mut permits = Vec::new();
+    while let Some(permit) = RejectedPermit::reserve() { permits.push(permit); }
+    assert!(!permits.is_empty());
+    assert!(RejectedPermit::reserve().is_none());
+    permits.clear();
+    let until = Instant::now() + Duration::from_secs(3);
+    loop {
+        if let Some(permit) = RejectedPermit::reserve() { drop(permit); break; }
+        assert!(Instant::now() < until, "cleanup capacity did not recover");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 fn wait_for(s: &Session, needle: &str) -> bool {
     let end = Instant::now() + Duration::from_secs(120); // a failure deadline only
     while Instant::now() < end {

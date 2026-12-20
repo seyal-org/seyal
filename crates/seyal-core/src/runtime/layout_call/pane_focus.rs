@@ -48,7 +48,10 @@ impl Runtime {
                     dir: Dir,
                 }
                 let a: A = params(p)?;
-                self.get(&a.session)?;
+                let sessions = self.sessions.locked();
+                if !sessions.contains_key(&a.session) {
+                    return Err(err("not_found", format!("no session {}", a.session)));
+                }
                 if self
                     .model
                     .locked()
@@ -58,11 +61,8 @@ impl Runtime {
                 {
                     return Err(err("invalid_state", "that session already has a pane"));
                 }
-                let id = self
-                    .model
-                    .locked()
-                    .split(&a.pane, a.dir, 0.5, &a.session)
-                    .map_err(le)?;
+                let id = self.model.locked().split(&a.pane, a.dir, 0.5, &a.session).map_err(le)?;
+                drop(sessions);
                 json!({"pane":id})
             }
             "pane.focus_directional" => {

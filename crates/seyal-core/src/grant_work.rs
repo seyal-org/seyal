@@ -49,6 +49,7 @@ impl Runtime {
     /// the publication transaction: concurrent starts cannot both claim the same final slot.
     pub(crate) fn admit_session_publication(
         &self,
+        tokens: &mut crate::security::token::Tokens,
         live: &std::collections::HashSet<String>,
         session: &str,
     ) -> Result<(), ErrorBody> {
@@ -57,7 +58,6 @@ impl Runtime {
             .as_deref()
             .filter(|id| *id != crate::profiles::OPT_IN_TOKEN)
         {
-            let mut tokens = self.tokens();
             let active = tokens
                 .items
                 .iter()
@@ -89,58 +89,44 @@ impl Runtime {
         if !opt_in {
             return Ok(());
         }
-        if !self.mcp_grant_enabled() {
+        let owned = tokens
+            .owned
+            .entry(crate::profiles::OPT_IN_TOKEN.into())
+            .or_default();
+        owned.retain(|e| e.0 != "session" || live.contains(&e.1));
+        let already_owned = owned.iter().any(|e| e.0 == "session" && e.1 == session);
+        let limit = self.session_quota_limit();
+        if owned.iter().filter(|e| e.0 == "session").count() >= limit && !already_owned {
             return Err(err(
-                "denied",
-                "mcp.grant was turned off before session publication",
+                "busy",
+                format!("this grant already has {limit} live sessions; close some first"),
             ));
         }
-        #[cfg(test)]
-        self.checkpoint_session_start(crate::runtime::SessionStartCheckpoint::ConsentChecked, None);
-        let already_owned = {
-            let mut tokens = self.tokens();
-            let owned = tokens
-                .owned
-                .entry(crate::profiles::OPT_IN_TOKEN.into())
-                .or_default();
-            owned.retain(|e| e.0 != "session" || live.contains(&e.1));
-            let already_owned = owned.iter().any(|e| e.0 == "session" && e.1 == session);
-            let limit = self.session_quota_limit();
-            if owned.iter().filter(|e| e.0 == "session").count() >= limit && !already_owned {
-                return Err(err(
-                    "busy",
-                    format!("this grant already has {limit} live sessions; close some first"),
-                ));
-            }
-            if !already_owned {
-                owned.push(("session", session.to_string(), None));
-            }
-            already_owned
-        };
-        // Never hold the settings and token guards together. If opt-out landed after the first
-        // check, remove our reservation before returning; the unpublished PTY is then disposed.
-        if !self.mcp_grant_enabled() {
-            // A duplicate publication may have found an existing reservation. Roll back only
-            // the reservation this attempt added, leaving the incumbent session's ownership.
-            if !already_owned {
-                self.rollback_session_ownership(crate::profiles::OPT_IN_TOKEN, session);
-            }
-            return Err(err(
-                "denied",
-                "mcp.grant was turned off before session publication",
-            ));
+        if !already_owned {
+            owned.push(("session", session.to_string(), None));
         }
         Ok(())
     }
 
-    pub(crate) fn rollback_session_ownership(&self, token: &str, session: &str) {
-        let mut tokens = self.tokens();
-        if let Some(owned) = tokens.owned.get_mut(token) {
-            owned.retain(|e| !(e.0 == "session" && e.1 == session));
-            if owned.is_empty() {
-                tokens.owned.remove(token);
+    /// Checks opt-in consent outside the token lock, which publication holds through the swap.
+    pub(crate) fn check_session_publication_consent(&self) -> Result<(), ErrorBody> {
+        if Self::grant_token().as_deref() == Some(crate::profiles::OPT_IN_TOKEN) {
+            if !self.mcp_grant_enabled() {
+                return Err(err(
+                    "denied",
+                    "mcp.grant was turned off before session publication",
+                ));
+            }
+            #[cfg(test)]
+            self.checkpoint_session_start(crate::runtime::SessionStartCheckpoint::ConsentChecked, None);
+            if !self.mcp_grant_enabled() {
+                return Err(err(
+                    "denied",
+                    "mcp.grant was turned off before session publication",
+                ));
             }
         }
+        Ok(())
     }
 
     pub(crate) fn grant_token() -> Option<String> {
@@ -564,6 +550,30 @@ mod tests {
                 .is_empty()
         );
         wait_for_child_exit(child_pid.lock().unwrap().expect("started child pid"));
+        let _ = rt.shutdown(std::time::Duration::from_secs(1));
+    }
+
+    #[test]
+    fn rejected_cleanup_saturation_refuses_before_fork_or_pane_token_issue() {
+        let rt = Runtime::new();
+        rt.test_rejected_cleanup_saturated
+            .store(true, std::sync::atomic::Ordering::Release);
+        let starts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        *rt.session_start_checkpoint.locked() = Some(Arc::new({
+            let starts = Arc::clone(&starts);
+            move |_, point, _| {
+                if point == crate::runtime::SessionStartCheckpoint::ProcessStarted {
+                    starts.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+            }
+        }));
+        let error = rt.call("pane.new", json!({"argv": child_argv()})).unwrap_err();
+        assert_eq!(error.code, "busy");
+        assert!(error.message.contains("cleanup is at capacity"));
+        assert_eq!(starts.load(std::sync::atomic::Ordering::Relaxed), 0);
+        assert!(rt.sessions.locked().is_empty());
+        assert!(rt.model.locked().panes.is_empty());
+        assert!(rt.tokens().items.is_empty());
         let _ = rt.shutdown(std::time::Duration::from_secs(1));
     }
 

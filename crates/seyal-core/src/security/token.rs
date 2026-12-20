@@ -101,7 +101,9 @@ impl Grant {
             "profile": self.profile, "actions": self.actions, "single_use": self.single_use, "used": self.used,
             "policy_revision": self.policy_revision,
             "isolation": crate::access::isolation_status()["managed_callers"],
-            "revoked": self.revoked, "active": self.active(now())})
+            "revoked": self.revoked, "active": self.authenticatable(now()),
+            "usable": self.authenticatable(now()),
+            "unusable_reason": self.unusable_reason(now())})
     }
     pub fn active(&self, at: u64) -> bool {
         !self.revoked && at < self.expires
@@ -114,6 +116,14 @@ impl Grant {
                 .policy_revision
                 .is_none_or(|revision| revision == crate::policy::POLICY_REVISION)
             && !(self.origin.is_none() && legacy_pane_shape(self))
+    }
+
+    pub(crate) fn unusable_reason(&self, at: u64) -> Option<&'static str> {
+        if self.revoked { Some("revoked") }
+        else if at >= self.expires { Some("expired") }
+        else if self.policy_revision.is_some_and(|revision| revision != crate::policy::POLICY_REVISION) { Some("policy_revision") }
+        else if self.origin.is_none() && legacy_pane_shape(self) { Some("ambiguous_legacy_pane") }
+        else { None }
     }
 }
 
@@ -131,7 +141,7 @@ pub struct Tokens {
 }
 
 /// On-disk schema of tokens.json (0 was the bare array).
-pub const STORE_SCHEMA: u32 = 1;
+pub const STORE_SCHEMA: u32 = 2;
 
 impl Tokens {
     pub fn load(file: Option<PathBuf>) -> Tokens {
@@ -184,6 +194,11 @@ impl Tokens {
     /// stays in effect in memory even if the disk refuses it. See [`Tokens::durable`].
     fn save(&mut self) {
         let _ = self.commit();
+    }
+
+    /// Persists the table after a lifecycle transaction has released its other locks.
+    pub(crate) fn save_current(&mut self) {
+        self.save();
     }
 
     /// Tries again after a failed save (a no-op when the last save worked or the store is frozen).
@@ -365,9 +380,14 @@ impl Tokens {
             }
         }
         let at = now();
-        self.items
-            .retain(|g| g.active(at) || at < g.expires.saturating_add(86_400));
-        if self.items.len() >= MAX_TOKENS {
+        // Preserve unusable legacy and policy-mismatched rows for diagnosis. Revoked rows are
+        // immediately reclaimable; other rows retain the ordinary one-day expiry grace.
+        let original_items = self.items.clone();
+        let original_next = self.next;
+        self.items.retain(|g| !g.revoked && at < g.expires.saturating_add(86_400));
+        let usable = self.items.iter().filter(|g| g.authenticatable(at)).count();
+        if usable >= MAX_TOKENS {
+            self.items = original_items;
             return Err(("busy".into(), "too many tokens; revoke some".into()));
         }
         let secret = format!(
@@ -401,8 +421,8 @@ impl Tokens {
         // A grant that cannot be stored would vanish at restart: refuse it instead of issuing a
         // secret the caller believes is durable.
         if let Err(e) = self.commit() {
-            self.items.pop();
-            self.next -= 1;
+            self.items = original_items;
+            self.next = original_next;
             return Err(e);
         }
         Ok((id, secret))
@@ -430,14 +450,25 @@ impl Tokens {
 
     /// Retires only runtime-issued credentials owned by `session`.
     pub fn remove_pane_session(&mut self, session: &str) -> usize {
-        let before = self.items.len();
-        self.items
-            .retain(|g| !matches!(&g.origin, Some(Origin::Pane(owner)) if owner == session));
-        let n = before - self.items.len();
+        self.remove_pane_sessions(&[session.to_string()])
+    }
+
+    /// Retires pane credentials for several sessions with one durable store rewrite.
+    pub fn remove_pane_sessions(&mut self, sessions: &[String]) -> usize {
+        let n = self.remove_pane_sessions_in_memory(sessions);
         if n > 0 {
             self.save();
         }
         n
+    }
+
+    /// Retires pane credentials in memory; lifecycle callers persist after releasing session locks.
+    pub(crate) fn remove_pane_sessions_in_memory(&mut self, sessions: &[String]) -> usize {
+        let sessions: std::collections::HashSet<&str> = sessions.iter().map(String::as_str).collect();
+        let before = self.items.len();
+        self.items
+            .retain(|g| !matches!(&g.origin, Some(Origin::Pane(owner)) if sessions.contains(owner.as_str())));
+        before - self.items.len()
     }
 
     /// Removes one pane credential created for a start that failed before publication.
@@ -457,17 +488,26 @@ impl Tokens {
 
     /// Keeps the credential just published and retires older pane credentials for its session.
     pub fn replace_pane_credentials(&mut self, session: &str, keep_secret: Option<&str>) -> usize {
+        let n = self.replace_pane_credentials_in_memory(session, keep_secret);
+        if n > 0 {
+            self.save();
+        }
+        n
+    }
+
+    /// Replaces pane credentials in memory without doing disk I/O under a lifecycle lock.
+    pub(crate) fn replace_pane_credentials_in_memory(
+        &mut self,
+        session: &str,
+        keep_secret: Option<&str>,
+    ) -> usize {
         let keep_hash = keep_secret.map(hash);
         let before = self.items.len();
         self.items.retain(|g| {
             !matches!(&g.origin, Some(Origin::Pane(owner)) if owner == session)
                 || keep_hash.as_ref().is_some_and(|hash| hash == &g.hash)
         });
-        let n = before - self.items.len();
-        if n > 0 {
-            self.save();
-        }
-        n
+        before - self.items.len()
     }
 
     /// Retires pane credentials whose sessions are not live during startup.
@@ -479,18 +519,6 @@ impl Tokens {
         self.items.retain(
             |g| !matches!(&g.origin, Some(Origin::Pane(session)) if !live.contains(session)),
         );
-        let n = before - self.items.len();
-        if n > 0 {
-            self.save();
-        }
-        n
-    }
-
-    /// Deletes every grant whose subject starts with `prefix` (not just revoking: tokens of
-    /// short-lived panes would otherwise fill the table). Returns how many went.
-    pub fn remove_prefix(&mut self, prefix: &str) -> usize {
-        let before = self.items.len();
-        self.items.retain(|g| !g.subject.starts_with(prefix));
         let n = before - self.items.len();
         if n > 0 {
             self.save();
@@ -581,6 +609,7 @@ fn legacy_pane_shape(g: &Grant) -> bool {
     let Some(session) = g.subject.strip_prefix("pane-session:") else {
         return false;
     };
+    if !numbered_id(session, 's') { return false; }
     let singleton = vec![session.to_string()];
     let scopes = if g.panes.is_some() {
         vec!["input".to_string(), "read".to_string(), "spawn".to_string()]
@@ -589,7 +618,7 @@ fn legacy_pane_shape(g: &Grant) -> bool {
     };
     let label_matches = match &g.panes {
         None => g.label == format!("session {session}"),
-        Some(panes) if panes.len() == 1 => g.label == format!("pane {}", panes[0]),
+        Some(panes) if panes.len() == 1 && numbered_id(&panes[0], 'p') => g.label == format!("pane {}", panes[0]),
         Some(_) => false,
     };
     g.kind == "agent"
@@ -601,6 +630,13 @@ fn legacy_pane_shape(g: &Grant) -> bool {
         && g.actions.is_none()
         && !g.single_use
         && !g.used
+}
+
+fn numbered_id(value: &str, prefix: char) -> bool {
+    value.strip_prefix(prefix).is_some_and(|digits| {
+        !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
+            && digits.parse::<u64>().is_ok_and(|number| number > 0)
+    })
 }
 
 #[cfg(test)]
@@ -785,6 +821,16 @@ mod tests {
         assert!(tokens.verify(&attached_with_session_label).is_ok());
         assert_eq!(tokens.items.len(), 3);
 
+        let arbitrary_session = Grant {
+            id: "t900".into(), label: "session unusual".into(), kind: "agent".into(),
+            subject: "pane-session:ordinary".into(), scopes: vec!["input".into(), "read".into()],
+            sessions: Some(vec!["ordinary".into()]), panes: None, hosts: None,
+            expires: now() + 600, revoked: false, hash: hash("arbitrary"), profile: None,
+            actions: None, single_use: false, used: false,
+            policy_revision: Some(crate::policy::POLICY_REVISION), origin: None,
+        };
+        assert!(!legacy_pane_shape(&arbitrary_session));
+
         let rt = crate::runtime::Runtime::new();
         let old_shape = rt
             .call(
@@ -797,6 +843,99 @@ mod tests {
         rt.tokens().items[0].origin = None;
         assert!(!rt.token_active(&old_id));
         let _ = rt.shutdown(std::time::Duration::from_secs(1));
+    }
+
+    #[test]
+    fn legacy_and_policy_mismatched_rows_are_visible_but_do_not_consume_issuance_slots() {
+        let mut tokens = Tokens::default();
+        let at = now();
+        let mut legacy = Grant {
+            id: "t1".into(), label: "session s1".into(), kind: "agent".into(),
+            subject: "pane-session:s1".into(), scopes: vec!["input".into(), "read".into()],
+            sessions: Some(vec!["s1".into()]), panes: None, hosts: None,
+            expires: at + 10_000, revoked: false, hash: hash("legacy"), profile: None,
+            actions: None, single_use: false, used: false, policy_revision: Some(crate::policy::POLICY_REVISION), origin: None,
+        };
+        tokens.items.push(legacy.clone());
+        for i in 2..=MAX_TOKENS {
+            legacy.id = format!("t{i}");
+            legacy.subject = format!("user-{i}");
+            legacy.label = format!("user grant {i}");
+            legacy.hash = hash(&format!("user-{i}"));
+            legacy.policy_revision = Some(crate::policy::POLICY_REVISION + 1);
+            legacy.origin = Some(Origin::User);
+            tokens.items.push(legacy.clone());
+        }
+        tokens.next = MAX_TOKENS as u64;
+        let before = tokens.items.clone();
+        let (issued, _) = tokens.issue("fresh", "device", "fresh", vec!["read".into()], None, 600).unwrap();
+        assert_eq!(tokens.items.len(), MAX_TOKENS + 1);
+        assert!(tokens.items.iter().take(MAX_TOKENS).zip(before).all(|(a, b)| a.id == b.id && a.hash == b.hash));
+        assert!(tokens.items.iter().find(|g| g.id == issued).unwrap().authenticatable(at));
+        assert_eq!(tokens.items[0].unusable_reason(at), Some("ambiguous_legacy_pane"));
+        assert_eq!(tokens.items[1].unusable_reason(at), Some("policy_revision"));
+    }
+
+    #[test]
+    fn revoke_frees_a_usable_slot_and_failed_issue_restores_the_original_table() {
+        let mut tokens = Tokens::default();
+        let mut first = String::new();
+        for i in 0..MAX_TOKENS {
+            let (id, _) = tokens.issue(&format!("grant {i}"), "device", &format!("user-{i}"), vec!["read".into()], None, 600).unwrap();
+            if i == 0 { first = id; }
+        }
+        assert!(tokens.revoke(&first));
+        assert!(tokens.issue("replacement", "device", "replacement", vec!["read".into()], None, 600).is_ok());
+
+        let mut failed = Tokens::default();
+        let (id, _) = failed.issue("existing", "device", "existing", vec!["read".into()], None, 600).unwrap();
+        let old_next = failed.next;
+        failed.items[0].revoked = true;
+        let old_items = failed.items.clone();
+        let dir = crate::test_support::unique_dir("token-issue-failure");
+        std::fs::create_dir_all(&dir).unwrap();
+        failed.file = Some(dir.clone()); // writing over a directory fails atomically
+        assert!(failed.issue("new", "device", "new", vec!["read".into()], None, 600).is_err());
+        assert_eq!(failed.next, old_next);
+        assert_eq!(failed.items[0].id, id);
+        assert_eq!(failed.items.len(), old_items.len());
+        assert_eq!(failed.items[0].hash, old_items[0].hash);
+        let _ = crate::test_support::remove_own(&dir);
+    }
+
+    #[test]
+    fn schema_two_migrates_full_legacy_rows_and_old_reader_freezes_without_rewriting() {
+        let dir = crate::test_support::unique_dir("token-schema-two");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("tokens.json");
+        let mut rows = Vec::new();
+        for i in 1..=MAX_TOKENS {
+            rows.push(Grant {
+                id: format!("t{i}"), label: format!("session s{i}"), kind: "agent".into(),
+                subject: format!("pane-session:s{i}"), scopes: vec!["input".into(), "read".into()],
+                sessions: Some(vec![format!("s{i}")]), panes: None, hosts: None,
+                expires: now() + 600, revoked: false, hash: hash(&format!("legacy-{i}")),
+                profile: None, actions: None, single_use: false, used: false,
+                policy_revision: Some(crate::policy::POLICY_REVISION), origin: None,
+            });
+        }
+        std::fs::write(&file, serde_json::to_vec(&json!({"store_schema": 1, "data": rows})).unwrap()).unwrap();
+        let mut loaded = Tokens::load(Some(file.clone()));
+        assert_eq!(loaded.store.migrated_from, Some(1));
+        let (id, _) = loaded.issue("replacement", "device", "replacement", vec!["read".into()], None, 600).unwrap();
+        assert_eq!(loaded.items.len(), MAX_TOKENS + 1);
+        assert_eq!(loaded.items.iter().filter(|g| g.unusable_reason(now()) == Some("ambiguous_legacy_pane")).count(), MAX_TOKENS);
+        assert_eq!(loaded.items.last().unwrap().id, id);
+        let bytes = std::fs::read(&file).unwrap();
+        let (_, old_status) = crate::store_schema::open_as::<Vec<Grant>>(&file, 1, &|_, p| Some(p));
+        assert_eq!(old_status.found, Some(2));
+        assert!(old_status.frozen.is_some());
+        assert_eq!(std::fs::read(&file).unwrap(), bytes);
+        drop(loaded);
+        let restarted = Tokens::load(Some(file.clone()));
+        assert_eq!(restarted.items.len(), MAX_TOKENS + 1);
+        assert_eq!(restarted.items[0].view()["unusable_reason"], "ambiguous_legacy_pane");
+        let _ = crate::test_support::remove_own(&dir);
     }
 
     #[test]
