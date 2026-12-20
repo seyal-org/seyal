@@ -6,7 +6,7 @@
 //! delivered through the pane's authenticated `pane.report`) and kept privately on the agent
 //! record; a caller never supplies a path and no reply ever carries one. Every read re-checks the
 //! path against the kind's `transcript.roots`, opens it without following links or blocking, and
-//! confirms what was opened is the regular file that was checked and is owned by this user. Only
+//! confirms the opened descriptor refers to a regular file owned by this user. Only
 //! the last 1 MiB is read; only the assistant text the manifest selects is returned (never tool
 //! input or output, never thinking), masked, bounded per message and in total. Design:
 //! `docs/design/agent-transcript-read.md`.
@@ -44,13 +44,13 @@ const MAX_PATH: usize = 4096;
 pub(crate) enum Refusal {
     /// The path is not absolute, has `..`, is not `.jsonl` or is too long.
     BadPath,
-    /// The real path is not under any root, or no root exists.
+    /// The path is not under any configured root.
     Outside,
     /// Not a regular file (a link, a FIFO, a device, a directory).
     NotRegular,
     /// Missing or unreadable.
     Unreadable,
-    /// What was opened is not what was checked, or it is not this user's file.
+    /// The opened file is not owned by this user.
     Changed,
     /// This platform cannot check ownership and identity.
     #[cfg(not(unix))]
@@ -64,30 +64,55 @@ pub(crate) struct Extract {
     pub truncated: bool,
 }
 
-/// The directories a profile allows, `~/` expanded from `home` and resolved (a root that does not
-/// exist or has no home to expand from is left out).
+/// A provider session names its own file, either directly or in a dated rollout.
+pub(crate) fn belongs_to_session(named: &crate::agent::TranscriptRef, id: &str) -> bool {
+    if !super::launch::resume_id_ok(id) {
+        return false;
+    }
+    let path = Path::new(&named.path);
+    let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+        return false;
+    };
+    let dated = stem
+        .strip_prefix("rollout-")
+        .and_then(|s| s.split_at_checked(20))
+        .filter(|(date, session)| {
+            session.len() == 36
+                && session.bytes().enumerate().all(|(i, b)| match i {
+                    8 | 13 | 18 | 23 => b == b'-',
+                    _ => b.is_ascii_hexdigit(),
+                })
+                && date
+                    .bytes()
+                    .zip(b"0000-00-00T00-00-00-")
+                    .all(|(b, pattern)| {
+                        if *pattern == b'0' {
+                            b.is_ascii_digit()
+                        } else {
+                            b == *pattern
+                        }
+                    })
+        });
+    dated.map_or(stem, |(_, session)| session) == id
+}
+
+/// Expand the configured roots without resolving any links.
 fn resolve_roots(roots: &[String], home: Option<&Path>) -> Vec<PathBuf> {
     roots
         .iter()
-        .filter_map(|r| {
-            let p = match r.strip_prefix("~/") {
-                Some(rest) => home.filter(|h| h.is_absolute())?.join(rest),
-                None => PathBuf::from(r),
-            };
-            std::fs::canonicalize(p).ok()
+        .filter_map(|r| match r.strip_prefix("~/") {
+            Some(rest) => Some(home.filter(|h| h.is_absolute())?.join(rest)),
+            None => Some(PathBuf::from(r)),
         })
-        .filter(|p| p.parent().is_some())
         .collect()
 }
 
-/// Opens the transcript at `path` if, and only if, it passes every check, in this order: a plain
-/// absolute `.jsonl` path with no `..`; the named file is a regular file (a final link and a FIFO
-/// stop here, before any open); its real path, with every link resolved, lies under a root; it is
-/// opened with `O_NOFOLLOW | O_NONBLOCK` and the open file has the identity of what was checked
-/// and belongs to this user.
+/// Walk from the filesystem root to the configured root, then to the file, using
+/// directory descriptors so a replaced parent cannot redirect a subsequent open.
 #[cfg(unix)]
 fn open_confined(path: &str, roots: &[PathBuf]) -> Result<std::fs::File, Refusal> {
-    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    use rustix::fs::{Mode, OFlags, open, openat};
+    use std::os::unix::fs::MetadataExt;
     use std::path::Component;
 
     let named = Path::new(path);
@@ -101,29 +126,40 @@ fn open_confined(path: &str, roots: &[PathBuf]) -> Result<std::fs::File, Refusal
     {
         return Err(Refusal::BadPath);
     }
-    let meta = |p: &Path| std::fs::symlink_metadata(p).map_err(|_| Refusal::Unreadable);
-    if !meta(named)?.file_type().is_file() {
-        return Err(Refusal::NotRegular);
-    }
-    let real = std::fs::canonicalize(named).map_err(|_| Refusal::Unreadable)?;
-    if !roots.iter().any(|r| real.starts_with(r)) {
-        return Err(Refusal::Outside);
-    }
-    let checked = meta(&real)?;
-    if !checked.file_type().is_file() {
-        return Err(Refusal::NotRegular);
-    }
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(&real)
-        .map_err(|_| Refusal::Unreadable)?;
-    let opened = file.metadata().map_err(|_| Refusal::Unreadable)?;
-    if !opened.file_type().is_file()
-        || opened.dev() != checked.dev()
-        || opened.ino() != checked.ino()
-        || opened.uid() != rustix::process::geteuid().as_raw()
+    let (root, relative) = roots
+        .iter()
+        .filter_map(|root| {
+            named
+                .strip_prefix(root)
+                .ok()
+                .map(|relative| (root, relative))
+        })
+        .find(|(_, relative)| !relative.as_os_str().is_empty())
+        .ok_or(Refusal::Outside)?;
+    let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
+    let dir_flags = flags | OFlags::DIRECTORY;
+    let refuse = |e| match e {
+        rustix::io::Errno::LOOP | rustix::io::Errno::NOTDIR => Refusal::NotRegular,
+        _ => Refusal::Unreadable,
+    };
+    let mut dir = open("/", dir_flags, Mode::empty()).map_err(refuse)?;
+    for component in root
+        .components()
+        .skip(1)
+        .chain(relative.parent().ok_or(Refusal::BadPath)?.components())
     {
+        let Component::Normal(name) = component else {
+            return Err(Refusal::BadPath);
+        };
+        dir = openat(&dir, name, dir_flags, Mode::empty()).map_err(refuse)?;
+    }
+    let name = relative.file_name().ok_or(Refusal::BadPath)?;
+    let file = std::fs::File::from(openat(&dir, name, flags, Mode::empty()).map_err(refuse)?);
+    let opened = file.metadata().map_err(|_| Refusal::Unreadable)?;
+    if !opened.is_file() {
+        return Err(Refusal::NotRegular);
+    }
+    if opened.uid() != rustix::process::geteuid().as_raw() {
         return Err(Refusal::Changed);
     }
     Ok(file)
@@ -342,6 +378,25 @@ mod tests {
     const GOOD: &str = ".claude/projects/p/s.jsonl";
 
     #[test]
+    fn a_dated_rollout_matches_only_its_full_session_id() {
+        let named = crate::agent::TranscriptRef {
+            kind: String::new(),
+            path:
+                "/sessions/rollout-2026-12-20T01-02-03-11111111-2222-4333-8444-555555555555.jsonl"
+                    .into(),
+        };
+        assert!(belongs_to_session(
+            &named,
+            "11111111-2222-4333-8444-555555555555"
+        ));
+        assert!(!belongs_to_session(&named, "555555555555"));
+        assert!(!belongs_to_session(
+            &named,
+            "rollout-2026-12-20T01-02-03-11111111-2222-4333-8444-555555555555"
+        ));
+    }
+
+    #[test]
     fn a_file_under_the_root_is_read_and_anything_else_is_refused() {
         let h = Home::new("confine");
         let ok = h.file(GOOD, format!("{}\n", claude_line("hello")).as_bytes());
@@ -401,13 +456,19 @@ mod tests {
         let via = h.0.join(".claude/projects/out/s.jsonl");
         assert_eq!(
             read_claude(&h, via.to_str().unwrap(), 1),
-            Err(Refusal::Outside)
+            Err(Refusal::NotRegular)
         );
-        // A root that is itself a link resolves, and files under its target are in.
-        let moved = h.file("real-projects/q/s.jsonl", claude_line("moved").as_bytes());
-        crate::test_support::remove_own(h.1.join(".claude/projects")).unwrap();
-        symlink(h.0.join("real-projects"), h.0.join(".claude/projects")).unwrap();
-        assert_eq!(read_claude(&h, &moved, 1).unwrap().entries, ["moved"]);
+        // A symlink to an in-root directory is also refused.
+        symlink(
+            h.0.join(".claude/projects/p"),
+            h.0.join(".claude/projects/in"),
+        )
+        .unwrap();
+        let via = h.0.join(".claude/projects/in/s.jsonl");
+        assert_eq!(
+            read_claude(&h, via.to_str().unwrap(), 1),
+            Err(Refusal::NotRegular)
+        );
     }
 
     #[test]

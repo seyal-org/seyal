@@ -171,9 +171,10 @@ impl Runtime {
             .agents
             .locked()
             .get_mut(name)
-            .filter(|a| a.session == sid && a.transcript.is_some())
+            .filter(|a| a.session == sid)
         {
             a.transcript = None;
+            a.provider_session = None;
         }
     }
 
@@ -544,6 +545,97 @@ impl Runtime {
         Ok(())
     }
 
+    pub(crate) fn apply_agent_report(
+        self: &Arc<Self>,
+        p: Value,
+        occupant: Option<crate::pane_env::PaneReportOccupant<'_>>,
+    ) -> CallResult {
+        let a: Rep = params(p)?;
+        if a.reply.is_some() && !matches!(a.state, State::Idle | State::Done | State::Failed) {
+            return Err(err(
+                "invalid_params",
+                "reply goes with idle, done or failed: it is what ended the turn",
+            ));
+        }
+        // The status line and the reply are claims: masked, then bounded, before they
+        // are kept or shown.
+        let message = a
+            .message
+            .map(|m| crate::platform::clip(&self.scrub_text(&m), REPORT_MESSAGE_MAX));
+        let reply = a
+            .reply
+            .map(|r| crate::platform::clip(&self.scrub_text(&r), REPLY_MAX))
+            .filter(|r| !r.trim().is_empty());
+        // Masked and bounded before it is kept or shown.
+        let wait = a
+            .wait
+            .map(|w| w.into_wait(a.state, |s| self.scrub_text(s)))
+            .transpose()?;
+        let mut ag = self.agents.locked();
+        let x = ag
+            .get_mut(&a.agent)
+            .ok_or_else(|| err("not_found", format!("no agent {}", a.agent)))?;
+        if let Some((pane, session, created, _)) = &occupant
+            && (x.pane.as_deref() != Some(pane) || x.session != *session || x.created != *created)
+        {
+            return Ok(json!({"applied": false, "reason": "pane occupant changed"}));
+        }
+        if x.report
+            .as_ref()
+            .is_some_and(|r| a.seq != 0 && a.seq <= r.seq)
+        {
+            return Ok(json!({"applied": false, "reason": "stale seq"}));
+        }
+        let sid = x.session.clone();
+        let screen_gen = self.get(&sid).map(|s| s.generation()).unwrap_or(0);
+        // Hold the layout mapping through the report commit so the pane cannot be rebound.
+        let model = occupant.as_ref().map(|_| self.model.locked());
+        if let Some((pane, session, _, _)) = &occupant
+            && !model.as_ref().is_some_and(|model| {
+                model
+                    .panes
+                    .iter()
+                    .any(|p| p.id == *pane && p.session == *session)
+            })
+        {
+            return Ok(json!({"applied": false, "reason": "pane occupant changed"}));
+        }
+        // Only the unscoped control action can supply the identity. A pane report
+        // forwards state and can name a file but cannot choose the provider session.
+        if let Some(ps) = a.provider_session {
+            if x.provider_session.as_deref() != Some(&ps) {
+                x.transcript = None;
+            }
+            x.provider_session = Some(ps);
+        }
+        x.report = Some(Report {
+            state: a.state,
+            message,
+            seq: a.seq,
+            at: Instant::now(),
+            wait,
+            screen_gen,
+            set_aside: false,
+            reply: reply.clone(),
+        });
+        if let Some((_, _, _, Some(named))) = occupant
+            && x.kind == named.kind
+            && x.provider_session
+                .as_deref()
+                .is_some_and(|id| crate::agents::transcript::belongs_to_session(&named, id))
+        {
+            x.transcript = Some(named);
+        }
+        drop(model);
+        drop(ag);
+        if let Some(text) = &reply {
+            crate::agents::integ::thread_push(self, &a.agent, "reported", "reply", text);
+        }
+        // A turn that starts and ends between two samples still counts.
+        self.note_reported(&a.agent, &sid, a.state);
+        Ok(json!({"applied": true}))
+    }
+
     pub(crate) fn agent_call(self: &Arc<Self>, method: &str, p: Value) -> CallResult {
         match method {
             "agent.start" => {
@@ -640,63 +732,7 @@ impl Runtime {
                 let a: One = params(p)?;
                 self.agent_json(&a.agent, true, None)
             }
-            "agent.report" => {
-                let a: Rep = params(p)?;
-                if a.reply.is_some()
-                    && !matches!(a.state, State::Idle | State::Done | State::Failed)
-                {
-                    return Err(err(
-                        "invalid_params",
-                        "reply goes with idle, done or failed: it is what ended the turn",
-                    ));
-                }
-                // The status line and the reply are claims: masked, then bounded, before they
-                // are kept or shown.
-                let message = a
-                    .message
-                    .map(|m| crate::platform::clip(&self.scrub_text(&m), REPORT_MESSAGE_MAX));
-                let reply = a
-                    .reply
-                    .map(|r| crate::platform::clip(&self.scrub_text(&r), REPLY_MAX))
-                    .filter(|r| !r.trim().is_empty());
-                // Masked and bounded before it is kept or shown.
-                let wait = a
-                    .wait
-                    .map(|w| w.into_wait(a.state, |s| self.scrub_text(s)))
-                    .transpose()?;
-                let mut ag = self.agents.locked();
-                let x = ag
-                    .get_mut(&a.agent)
-                    .ok_or_else(|| err("not_found", format!("no agent {}", a.agent)))?;
-                if x.report
-                    .as_ref()
-                    .is_some_and(|r| a.seq != 0 && a.seq <= r.seq)
-                {
-                    return Ok(json!({"applied": false, "reason": "stale seq"}));
-                }
-                if let Some(ps) = a.provider_session {
-                    x.provider_session = Some(ps);
-                }
-                let sid = x.session.clone();
-                let screen_gen = self.get(&sid).map(|s| s.generation()).unwrap_or(0);
-                x.report = Some(Report {
-                    state: a.state,
-                    message,
-                    seq: a.seq,
-                    at: Instant::now(),
-                    wait,
-                    screen_gen,
-                    set_aside: false,
-                    reply: reply.clone(),
-                });
-                drop(ag);
-                if let Some(text) = &reply {
-                    crate::agents::integ::thread_push(self, &a.agent, "reported", "reply", text);
-                }
-                // A turn that starts and ends between two samples still counts.
-                self.note_reported(&a.agent, &sid, a.state);
-                Ok(json!({"applied": true}))
-            }
+            "agent.report" => self.apply_agent_report(p, None),
             "agent.prompt" => self.prompt_session(p, None),
             "agent.wait" => {
                 let a: Wait = params(p)?;
