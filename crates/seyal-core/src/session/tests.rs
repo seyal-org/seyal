@@ -57,6 +57,40 @@ fn automatic_enqueue_rejects_unpublished_output_and_new_human_input() {
     assert_eq!(drafted.unwrap_err().code, "human_active");
 }
 
+#[test]
+fn output_after_a_resize_is_newer_than_the_published_viewport_baseline() {
+    let argv = [
+        "/bin/sh".into(),
+        "-c".into(),
+        "stty -echo; echo 'working'; read trigger; printf 'finished\n> '; sleep 60".into(),
+    ];
+    let session = Session::spawn(&argv, 40, 5, || {}).unwrap();
+    assert!(wait_for(&session, "working"));
+    session.resize(60, 5).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let (at, baseline) = loop {
+        let snap = session.snapshot();
+        if snap.screen.cols == 60
+            && let Some(baseline) = snap.viewport_baseline
+        {
+            break baseline;
+        }
+        assert!(Instant::now() < deadline, "resize did not publish");
+        session.wait_change(
+            snap.generation,
+            deadline.saturating_duration_since(Instant::now()),
+        );
+    };
+    session.write_raw(b"trigger\n".to_vec());
+    assert!(wait_for(&session, "finished"));
+    let updated = session.snapshot();
+    assert!(updated.output_at.is_some_and(|time| time > at));
+    assert_ne!(
+        screen_fingerprint(&crate::runtime::screen_text(&updated.screen)),
+        baseline
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn explicit_child_working_directory_is_applied() {

@@ -6,7 +6,11 @@
 //! three independent facts and are kept in separate fields.
 
 use crate::sync::LockExt;
-use std::{collections::BTreeMap, sync::Arc, time::Instant};
+use std::{
+    collections::BTreeMap,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use serde_json::{Value, json};
 
@@ -135,28 +139,42 @@ impl Runtime {
             json!({"task": id, "parent": parent, "child": name}),
         );
         let submitted = if let Some(text) = p["prompt"].as_str() {
-            let ready = self.wait_ready(name, child_session, super::READY_TIMEOUT_MS);
-            if self
-                .get(child_session)?
-                .human_idle()
-                .is_some_and(|idle| idle <= launch_started.elapsed())
-            {
-                return Err(err(
-                    "human_active",
-                    "a person typed in the child session during startup",
-                ));
-            }
-            if ready["ready"] == true {
+            let end = Instant::now() + Duration::from_millis(super::READY_TIMEOUT_MS);
+            let session = self.get(child_session)?;
+            loop {
+                let left = end.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    break Some(false);
+                }
+                let ready = self.wait_ready(name, child_session, (left.as_millis() as u64).max(1));
+                if session
+                    .human_idle()
+                    .is_some_and(|idle| idle <= launch_started.elapsed())
+                {
+                    return Err(err(
+                        "human_active",
+                        "a person typed in the child session during startup",
+                    ));
+                }
+                if ready["ready"] != true {
+                    break Some(false);
+                }
+                let generation = session.generation();
                 match self.ext_prompt(
                     json!({"agent": name, "text": text}),
                     Some(child_session),
                     true,
                 ) {
                     Err(e) if e.code == "human_active" => return Err(e),
-                    result => Some(result.is_ok()),
+                    Err(e) if e.code == "not_ready" || super::transient_state_error(&e) => {
+                        session.wait_change(
+                            generation,
+                            end.saturating_duration_since(Instant::now())
+                                .min(Duration::from_millis(100)),
+                        );
+                    }
+                    result => break Some(result.is_ok()),
                 }
-            } else {
-                Some(false)
             }
         } else {
             None

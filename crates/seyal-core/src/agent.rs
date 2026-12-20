@@ -554,26 +554,22 @@ impl ReportedWork {
     pub(crate) fn new(at: Instant, screen: Option<u64>) -> Self {
         Self { at, screen }
     }
-    pub(crate) fn screen_fingerprint(text: &str) -> u64 {
-        use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
-        BuildHasherDefault::<DefaultHasher>::default().hash_one(text.trim_end())
-    }
-
     fn awaits_output(
         self,
         text: &str,
         output_at: Option<Instant>,
-        viewport_at: Option<Instant>,
+        viewport_baseline: Option<(Instant, u64)>,
     ) -> bool {
-        viewport_at.is_some_and(|t| t >= self.at)
-            || !output_at.is_some_and(|t| t > self.at)
-            || !self
-                .screen
-                .is_some_and(|before| before != Self::screen_fingerprint(text))
+        let (baseline_at, baseline) = viewport_baseline
+            .filter(|(at, _)| *at >= self.at)
+            .map_or((self.at, self.screen), |(at, hash)| (at, Some(hash)));
+        !output_at.is_some_and(|t| t > baseline_at)
+            || !baseline.is_some_and(|before| before != crate::session::screen_fingerprint(text))
     }
 
     pub(crate) fn awaits_live_output(self, text: &str, snap: &crate::session::Snapshot) -> bool {
-        snap.screen.scroll.offset != 0 || self.awaits_output(text, snap.output_at, snap.viewport_at)
+        snap.screen.scroll.offset != 0
+            || self.awaits_output(text, snap.output_at, snap.viewport_baseline)
     }
 }
 
@@ -776,7 +772,7 @@ mod tests {
         let now = Instant::now();
         let work = ReportedWork {
             at: now - Duration::from_secs(60),
-            screen: Some(ReportedWork::screen_fingerprint("> ")),
+            screen: Some(crate::session::screen_fingerprint("> ")),
         };
         let working = report(State::Working, None, work.at);
         let idle = report(State::Idle, None, now);
@@ -817,8 +813,12 @@ mod tests {
             );
         }
         // Output and viewport updates cannot be combined into a different live prompt.
-        assert!(work.awaits_output("history\n> ", Some(now), Some(now)));
-        assert!(work.awaits_output("history\n> ", Some(now), Some(now - Duration::from_secs(1))));
+        let moved_view = "history\n> ";
+        let baseline = Some((now, crate::session::screen_fingerprint(moved_view)));
+        assert!(work.awaits_output(moved_view, Some(now), baseline));
+        let later = now + Duration::from_secs(1);
+        assert!(work.awaits_output(moved_view, Some(later), baseline));
+        assert!(!work.awaits_output("new output\n> ", Some(later), baseline));
         assert_eq!(
             project(
                 Some(&idle),

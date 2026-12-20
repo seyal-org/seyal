@@ -126,8 +126,8 @@ struct Shared {
     changed: Option<std::time::Instant>,
     /// Most recent PTY output reflected in the published screen.
     output_at: Option<std::time::Instant>,
-    /// Most recent client change that could alter which text the viewport shows.
-    viewport_at: Option<std::time::Instant>,
+    /// Published text after the most recent client change to the viewport.
+    viewport_baseline: Option<(std::time::Instant, u64)>,
     /// Output already read or injected by Core that has not reached a published screen.
     pending_output: usize,
 }
@@ -159,7 +159,7 @@ pub struct Snapshot {
     pub screen: Arc<Screen>,
     pub generation: u64,
     pub(crate) output_at: Option<std::time::Instant>,
-    pub(crate) viewport_at: Option<std::time::Instant>,
+    pub(crate) viewport_baseline: Option<(std::time::Instant, u64)>,
     /// The child has exited and its output is drained.
     pub exited: bool,
     /// The program's output ended. The child may still be running (`exited` is false then).
@@ -656,7 +656,7 @@ impl Session {
             screen: Arc::clone(&s.screen),
             generation: s.generation,
             output_at: s.output_at,
-            viewport_at: s.viewport_at,
+            viewport_baseline: s.viewport_baseline,
             exited: s.exited,
             output_ended: s.eof,
         }
@@ -858,7 +858,8 @@ fn run(
     let mut last_publish = std::time::Instant::now();
     let mut awaiting_input_echo = false;
     let mut output_at = None;
-    let mut viewport_at = None;
+    let mut viewport_changed = false;
+    let mut published_scroll_offset = 0;
     let mut processed_output = 0;
     // Since when the program has been mid synchronized update.
     let mut repaint_since: Option<std::time::Instant> = None;
@@ -891,14 +892,15 @@ fn run(
             batch += 1;
             if matches!(
                 &m,
-                Msg::Key(_)
-                    | Msg::Wheel(_)
+                Msg::Wheel(_)
                     | Msg::Scroll(_)
                     | Msg::Resize(..)
                     | Msg::CellSize(..)
                     | Msg::JumpPrompt(..)
-            ) {
-                viewport_at = Some(std::time::Instant::now());
+            ) || (published_scroll_offset != 0
+                && matches!(&m, Msg::Key(_) | Msg::PasteAndSubmit(_)))
+            {
+                viewport_changed = true;
             }
             match m {
                 Msg::Output(bytes) => {
@@ -1108,13 +1110,24 @@ fn run(
             let bell = engine.take_bell();
             let clip = engine.take_clipboard();
             let bracketed = engine.bracketed_paste();
+            published_scroll_offset = screen.scroll.offset;
+            // Take the baseline after the viewport change and any output in the
+            // same publication. Only subsequent output can corroborate readiness.
+            let baseline = std::mem::take(&mut viewport_changed).then(|| {
+                (
+                    last_publish,
+                    screen_fingerprint(&crate::runtime::screen_text(&screen)),
+                )
+            });
             let mut s = shared.0.locked();
             s.screen = Arc::new(screen);
             s.shell_phase = engine.shell_phase();
             s.generation += 1;
             s.changed = Some(std::time::Instant::now());
             s.output_at = output_at;
-            s.viewport_at = viewport_at;
+            if baseline.is_some() {
+                s.viewport_baseline = baseline;
+            }
             s.pending_output -= std::mem::take(&mut processed_output);
             s.bell |= bell;
             s.bracketed = bracketed;
@@ -1131,6 +1144,11 @@ fn run(
             shared.1.notify_all();
         }
     }
+}
+
+pub(crate) fn screen_fingerprint(text: &str) -> u64 {
+    use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
+    BuildHasherDefault::<DefaultHasher>::default().hash_one(text.trim_end())
 }
 
 #[cfg(test)]

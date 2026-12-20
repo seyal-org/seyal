@@ -124,7 +124,7 @@ fn an_idle_prompt_in_scrollback_cannot_establish_automated_readiness() {
         let view = get();
         (view["state"] == "idle").then_some(view)
     });
-    assert_eq!(historical["lifecycle_state"], "unknown");
+    assert_eq!(historical["lifecycle_state"], "working");
     ok(
         &r,
         "agent.report",

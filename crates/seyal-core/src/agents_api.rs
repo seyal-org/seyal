@@ -206,7 +206,7 @@ impl Runtime {
         (
             snap.generation,
             (snap.screen.scroll.offset == 0)
-                .then(|| ReportedWork::screen_fingerprint(&screen_text(&snap.screen))),
+                .then(|| crate::session::screen_fingerprint(&screen_text(&snap.screen))),
         )
     }
 
