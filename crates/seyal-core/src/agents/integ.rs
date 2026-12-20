@@ -408,7 +408,7 @@ fn toml_install(pp: &Path, install: bool, confirm: bool, snippet: &str) -> CallR
 fn strip_ours(list: &mut Vec<Value>) -> bool {
     let mut removed = false;
     list.retain_mut(|g| {
-        let Some(cmds) = g["hooks"].as_array_mut() else {
+        let Some(cmds) = g.get_mut("hooks").and_then(Value::as_array_mut) else {
             return true;
         };
         let n = cmds.len();
@@ -829,6 +829,22 @@ mod hook_tests {
             json!({"hooks": {"Stop": [{"hooks": [mine]}]}}),
             "{doc}"
         );
+    }
+
+    /// Entries the cleanup does not own (scalars, groups without `hooks`) are left as they were,
+    /// and nothing is inserted into them.
+    #[test]
+    fn foreign_entries_under_any_event_are_left_untouched() {
+        let legacy = legacy_of(KIND);
+        let foreign = json!({"hooks": {
+            "Custom": [42, {"note": "x"}, {"hooks": "not a list"}],
+            "Stop": [{"hooks": [cmd("echo mine")]}],
+        }});
+        let mut doc = foreign.clone();
+        merge_hooks(&mut doc, &legacy, true);
+        merge_hooks(&mut doc, &legacy, false);
+        assert_eq!(doc["hooks"]["Custom"], foreign["hooks"]["Custom"], "{doc}");
+        assert_eq!(doc["hooks"]["Stop"], foreign["hooks"]["Stop"], "{doc}");
     }
 
     fn report_cmd_entry(state: &str) -> Value {
