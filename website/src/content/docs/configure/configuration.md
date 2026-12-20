@@ -35,8 +35,8 @@ Light and Sand are the themes for light appearance. Graphite and Aurora are the 
 (Not in release 2026.12.16.) On macOS, choose **Keep Mac Awake** in the action palette, turn on the switch, and submit to prevent idle sleep while the service runs. It starts off whenever the service starts. Reopening the window against the same service keeps the current hold. It uses the battery like any awake Mac, so turn it off on battery when you do not need it. The display can still sleep, and closing the lid still sleeps a laptop. On other platforms the CLI reports that the hold is unsupported.
 
 ```sh
-seyal --ctl power.keep_awake '{"on":true}'
-seyal --ctl power.status
+seyal --ctl power.keep_awake '{"on":true}' # Not in release 2026.12.16
+seyal --ctl power.status # Not in release 2026.12.16
 ```
 
 `on` is required (`true` or `false`). An agent connected through MCP cannot turn it on: the call is refused. You turn it on yourself, from the menu, the palette or the command line.
