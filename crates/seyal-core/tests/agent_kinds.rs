@@ -190,3 +190,46 @@ fn a_fictional_kind_with_legacy_json_data_gets_the_older_installer() {
         serde_json::from_str(&std::fs::read_to_string(&f).unwrap()).unwrap();
     assert_eq!(after, theirs);
 }
+
+#[test]
+fn setup_previews_the_active_profile_without_running_it_and_requires_consent() {
+    use seyal_core::{runtime::Runtime, server};
+    use std::{process::Command, thread, time::Duration};
+
+    let rt = Runtime::new();
+    rt.call("settings.set", json!({"key": "mcp.grant", "value": false}))
+        .unwrap();
+    let marker = common::root().join("zeta-setup-ran");
+    let profile = json!({"version": 1, "kinds": {"zeta": {
+        "command": ["/usr/bin/touch"],
+        "mcp_list": [marker],
+        "mcp_add": ["fictional-attach", "{name}"],
+    }}});
+    rt.call("agent.manifest_load", json!({"json": profile.to_string()}))
+        .unwrap();
+    let socket = common::unique_socket("zeta-setup");
+    thread::spawn({
+        let (rt, socket) = (rt.clone(), socket.clone());
+        move || server::serve(rt, &socket).unwrap()
+    });
+    common::wait_ready(&socket);
+    let setup = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_seyalctl"))
+            .env("SEYAL_SOCKET", &socket)
+            .env_remove("SEYAL_TOKEN")
+            .env_remove("SEYAL_PANE_TOKEN")
+            .args(["setup", "zeta"])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let preview = setup(&["--dry-run"]);
+    assert!(preview.status.success(), "{preview:?}");
+    assert!(String::from_utf8_lossy(&preview.stdout).contains("fictional-attach seyal"));
+    assert!(!marker.exists());
+    let denied = setup(&[]);
+    assert!(!denied.status.success(), "{denied:?}");
+    assert!(String::from_utf8_lossy(&denied.stderr).contains("requires consent"));
+    assert!(!marker.exists());
+    rt.shutdown(Duration::from_secs(5));
+}

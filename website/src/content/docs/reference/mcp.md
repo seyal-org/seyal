@@ -9,13 +9,13 @@ An MCP-compatible client can call Seyal actions through a stdio server. Start th
 
 The desktop app attempts registration with installed Claude Code and Codex clients at startup, but only while both `mcp.grant` (Settings > Agents > Integrate with installed agents) and `integrations.auto_register` are on; turning them on registers at the next start. (**Not in release 2026.12.16**) For a manual setup, add an MCP server named `seyal` with **stdio** transport, the absolute path to the bundled executable, and one argument, `--mcp`. For a standard macOS install the executable is `/Applications/Seyal.app/Contents/MacOS/seyal-term`. Adjust it if the app lives elsewhere.
 
-With [Seyal Core](/reference/headless/), configure the `seyal-mcp` executable with no arguments. Core can preview its built-in registration commands.
+With [Seyal Core](/reference/headless/), configure the `seyal-mcp` executable with no arguments. Core can preview registration commands without running the profile’s list or add command. **Not in release 2026.12.16**
 
 ```sh
 seyalctl setup --dry-run
 ```
 
-Run `seyalctl setup` to register both supported clients found on the machine, or `seyalctl setup codex` to register only Codex. An agent kind is registered through the `mcp_list` and `mcp_add` forms in its manifest entry (built in for Claude and Codex), so a kind you add with `agent.manifest_load` can declare its own; a kind without them is reported as not registrable, never guessed. Each installed agent gets its own result, and a failure for one is shown by name even when another registered. **Not in release 2026.12.16**
+With the daemon running and `mcp.grant` enabled, run `seyalctl setup` to register installed clients that have registration forms in the active manifest, or `seyalctl setup codex` to register only Codex. An agent kind is registered through the `mcp_list` and `mcp_add` forms in its manifest entry (built in for Claude and Codex), so a kind you add with `agent.manifest_load` can declare its own; a kind without them is reported as not registrable, never guessed. Each installed agent gets its own result, and a failure for one is shown by name even when another registered. **Not in release 2026.12.16**
 
 See [Agent integrations](/agents/integrations/) for the individual agent setup paths.
 
@@ -47,7 +47,7 @@ The shared profile permits reading, terminal input, task actions, and session co
 
 ## Discover tools and verify
 
-Ask the MCP client to use `tools/list` and try a read action such as listing the recognized agents. An empty agent list is a valid result. The curated names include `seyal_agent_list` and `seyal_layout_get`. `seyal_call` can dispatch other allowed actions by name. **Not in release 2026.12.16:** that includes `thread.transcript`, which an agent in a pane can use to read its descendants' newest assistant messages, or its direct parent's newest message ([coordinate agents](/agents/coordination/#read-an-agents-transcript)). Each call is checked against the grant.
+Ask the MCP client to use `tools/list` and try a read action such as listing the recognized agents. An empty agent list is a valid result. The curated names include `seyal_agent_list` and `seyal_layout_get`. `seyal_call` can dispatch other allowed actions by name. **Not in release 2026.12.16:** that includes `thread.transcript`, which an agent in a pane can use to read its descendants' newest assistant messages, or its own newest messages ([coordinate agents](/agents/coordination/#read-an-agents-transcript)). Each call is checked against the grant.
 
 Set `SEYAL_MCP_PROFILE=full` in the client environment to list all tools available to the caller. This changes discovery only. If calls report that the MCP profile is off, check the selected runtime, token or shared grant, and requested scope.
 

@@ -32,13 +32,6 @@ pub enum Outcome {
     Failed(String),
 }
 
-fn on_path(program: &str) -> bool {
-    let mut c = crate::childenv::command("sh");
-    c.args(["-c", &format!("command -v {program} >/dev/null 2>&1")]);
-    crate::childenv::run_output(c, crate::childenv::PS_TIMEOUT, 4096)
-        .is_ok_and(|o| o.success() && o.complete)
-}
-
 fn mcp_binary() -> Option<PathBuf> {
     let p = std::fs::canonicalize(std::env::current_exe().ok()?)
         .ok()?
@@ -78,8 +71,21 @@ pub fn register_in(
         );
     };
     let program = km.command[0].clone();
-    if !on_path(&program) {
-        return (Outcome::NotInstalled, vec![]);
+    // How the agent starts our MCP server: `seyal-term --mcp` from the app, `seyal-mcp` from the CLI.
+    let Some(launch) =
+        launch.or_else(|| mcp_binary().map(|p| vec![p.to_string_lossy().to_string()]))
+    else {
+        return (
+            Outcome::Failed("seyal-mcp not found next to this program".into()),
+            vec![],
+        );
+    };
+    let mut cmd: Vec<String> = std::iter::once(program.clone())
+        .chain(km.mcp_add.iter().map(|a| a.replace("{name}", NAME)))
+        .collect();
+    cmd.extend(launch);
+    if dry_run {
+        return (Outcome::Registered, cmd);
     }
     let mut list = crate::childenv::command(&program);
     list.args(&km.mcp_list);
@@ -103,26 +109,13 @@ pub fn register_in(
                 vec![],
             );
         }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return (Outcome::NotInstalled, vec![]);
+        }
         Err(e) => return (Outcome::Failed(e.to_string()), vec![]),
     };
     if listed.lines().any(|l| l.trim_start().starts_with(NAME)) {
         return (Outcome::AlreadyRegistered, vec![]);
-    }
-    // How the agent starts our MCP server: `seyal-term --mcp` from the app, `seyal-mcp` from the CLI.
-    let Some(launch) =
-        launch.or_else(|| mcp_binary().map(|p| vec![p.to_string_lossy().to_string()]))
-    else {
-        return (
-            Outcome::Failed("seyal-mcp not found next to this program".into()),
-            vec![],
-        );
-    };
-    let mut cmd: Vec<String> = std::iter::once(program)
-        .chain(km.mcp_add.iter().map(|a| a.replace("{name}", NAME)))
-        .collect();
-    cmd.extend(launch);
-    if dry_run {
-        return (Outcome::Registered, cmd);
     }
     let mut reg = crate::childenv::command(&cmd[0]);
     reg.args(&cmd[1..]);

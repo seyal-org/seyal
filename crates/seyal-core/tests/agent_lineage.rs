@@ -1,6 +1,4 @@
-//! Lineage reads (#388): a parent reads its descendants' threads; a child reads only its direct
-//! parent's last reported reply. Everything else of the parent stays closed to the child, and an
-//! agent with no spawn link has no parent to read.
+//! Pane tokens can read their own results and their descendants’ results.
 mod common;
 
 use std::{
@@ -67,7 +65,7 @@ fn denied(c: &mut Client, m: &str, p: Value) {
 }
 
 #[test]
-fn a_child_reads_only_its_direct_parents_last_reply_and_a_parent_reads_down() {
+fn a_child_cannot_read_its_parents_reply_and_a_parent_reads_down() {
     let rt = Runtime::new();
     let sock = tmp_sock(rt.clone());
     let standin = json!(["/bin/sh", "-c", STANDIN]);
@@ -117,8 +115,8 @@ fn a_child_reads_only_its_direct_parents_last_reply_and_a_parent_reads_down() {
         json!({"agent": "root", "source": "typed", "role": "prompt", "text": "private prompt text"}),
     );
 
-    // The child may read the parent's last reply: one entry, bounded, masked, no prompt.
-    let got = kid
+    // The root may read its own last reply.
+    let got = root
         .call(
             "thread.get",
             json!({"agent": "root", "role": "reply", "limit": 1}),
@@ -132,9 +130,13 @@ fn a_child_reads_only_its_direct_parents_last_reply_and_a_parent_reads_down() {
     assert!(!text.contains("abcdefghijklmnopqrstuvwxyz0123"), "masked");
     assert!(!got.to_string().contains("private prompt text"));
 
-    // Nothing else of the parent is open to the child.
+    // The parent’s results are private to the child.
     for (m, p) in [
         ("thread.get", json!({"agent": "root"})),
+        (
+            "thread.get",
+            json!({"agent": "root", "role": "reply", "limit": 1}),
+        ),
         (
             "thread.get",
             json!({"agent": "root", "role": "reply", "limit": 2}),
@@ -157,20 +159,33 @@ fn a_child_reads_only_its_direct_parents_last_reply_and_a_parent_reads_down() {
     ] {
         denied(&mut kid, m, p);
     }
-    // A grandchild may read its parent, not the root.
-    assert!(
-        grand
-            .call(
-                "thread.get",
-                json!({"agent": "kid", "role": "reply", "limit": 1})
-            )
-            .is_ok()
+    denied(
+        &mut grand,
+        "thread.get",
+        json!({"agent": "kid", "role": "reply", "limit": 1}),
     );
     denied(
         &mut grand,
         "thread.get",
         json!({"agent": "root", "role": "reply", "limit": 1}),
     );
+    ok(
+        &rt,
+        "thread.append",
+        json!({"agent": "kid", "source": "typed", "role": "reply", "text": "child result"}),
+    );
+    let reply = root
+        .call("thread.get", json!({"agent": "kid", "role": "reply"}))
+        .unwrap();
+    assert_eq!(reply["entries"][0]["text"], "child result");
+    let mut sibling = connect(&sock, &token_of(&rt, "sib"));
+    for agent in ["root", "kid"] {
+        denied(
+            &mut sibling,
+            "thread.get",
+            json!({"agent": agent, "role": "reply", "limit": 1}),
+        );
+    }
     // The parent reads down, to the child and to the grandchild.
     for who in ["kid", "grand"] {
         assert!(
@@ -201,12 +216,11 @@ fn a_closed_parents_name_taken_by_another_agent_gives_no_read() {
         "agent.report",
         json!({"agent": "root", "state": "idle", "reply": "one"}),
     );
-    assert!(
-        kid.call(
-            "thread.get",
-            json!({"agent": "root", "role": "reply", "limit": 1})
-        )
-        .is_ok()
+    // A child never reads its parent's reply (finding 1): only its own and its descendants' results.
+    denied(
+        &mut kid,
+        "thread.get",
+        json!({"agent": "root", "role": "reply", "limit": 1}),
     );
     ok(
         &rt,
@@ -271,7 +285,7 @@ fn name_transcript(rt: &Arc<Runtime>, agent: &str, path: &str) {
 }
 
 #[test]
-fn transcript_reads_follow_the_lineage_a_parent_reads_down_and_a_child_reads_one_message_up() {
+fn transcript_reads_follow_lineage_downward() {
     let rt = Runtime::new();
     let sock = tmp_sock(rt.clone());
     let standin = json!(["/bin/sh", "-c", STANDIN]);
@@ -321,13 +335,17 @@ fn transcript_reads_follow_the_lineage_a_parent_reads_down_and_a_child_reads_one
     // The path is never in a reply.
     assert!(!got.to_string().contains(".jsonl"), "{got}");
 
-    // The child reads its direct parent's newest message, with or without naming limit 1.
+    let mut sibling = connect(&sock, &token_of(&rt, "sib"));
+    for agent in ["root", "kid"] {
+        denied(&mut sibling, "thread.transcript", json!({"agent": agent}));
+    }
+
+    // The child cannot read the parent’s transcript at either default or explicit limit.
     for p in [
         json!({"agent": "root", "limit": 1}),
         json!({"agent": "root"}),
     ] {
-        let got = kid.call("thread.transcript", p).unwrap();
-        assert_eq!(texts(&got), ["root two"], "{got}");
+        denied(&mut kid, "thread.transcript", p);
     }
     // Nothing more of the parent, and nobody else: two messages, a sibling, the unlinked agent.
     denied(
@@ -359,11 +377,11 @@ fn transcript_reads_follow_the_lineage_a_parent_reads_down_and_a_child_reads_one
         kid.call("thread.transcript", json!({"agent": "grand"}))
             .is_ok()
     );
-    // A grandchild reads its parent, not the root (a grandparent).
-    let got = grand
-        .call("thread.transcript", json!({"agent": "kid", "limit": 1}))
-        .unwrap();
-    assert_eq!(texts(&got), ["kid two"], "{got}");
+    denied(
+        &mut grand,
+        "thread.transcript",
+        json!({"agent": "kid", "limit": 1}),
+    );
     denied(
         &mut grand,
         "thread.transcript",

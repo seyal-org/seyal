@@ -77,9 +77,9 @@ pub(super) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "agent.manifest",
-        description: "Active detection manifest: source, sha256, version, kinds",
+        description: "Active detection manifest and optional MCP registration profiles",
         scope: "read",
-        params: "{}",
+        params: "{registration?:bool}",
     },
     ActionSpec {
         name: "agent.manifest_load",

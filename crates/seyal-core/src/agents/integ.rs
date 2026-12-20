@@ -84,13 +84,13 @@ pub const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "thread.get",
-        description: "Conversation entries of an agent with their source labels; the raw session is untouched. role keeps only prompts, replies, edits or commands. A child agent may read only its direct parent's last reply (role:reply, limit:1); a parent may read its descendants",
+        description: "Conversation entries of an agent with their source labels; the raw session is untouched. role keeps only prompts, replies, edits or commands. A pane agent may read its own thread and its descendants’ threads",
         scope: "read",
         params: "{agent, limit?, role?}",
     },
     ActionSpec {
         name: "thread.transcript",
-        description: "The newest assistant messages (limit, default 1, at most 20) from the provider's own transcript file, read on demand: assistant text only, masked, each cut to 8 KiB and 64 KiB in all. A claim from that file, never Seyal's record; the path is never shown. A parent may read its descendants and an agent itself; a child may read only its direct parent, limit 1",
+        description: "The newest assistant messages (limit, default 1, at most 20) from the provider's own transcript file, read on demand: assistant text only, masked, each cut to 8 KiB and 64 KiB in all. A claim from that file, never Seyal's record; the path is never shown. A pane agent may read its own transcript and its descendants’ transcripts",
         scope: "read",
         params: "{agent, limit?}",
     },

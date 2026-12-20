@@ -233,9 +233,15 @@ where
         let mut no_call = |_: &str, _: Value| -> Result<Value, String> {
             Err("this request does not use the daemon".into())
         };
-        while !failed.load(SeqCst)
-            && let Some(line) = read_line_bounded(input, MAX_LINE_BYTES)?
-        {
+        let read_result = loop {
+            if failed.load(SeqCst) {
+                break Ok(());
+            }
+            let line = match read_line_bounded(input, MAX_LINE_BYTES) {
+                Ok(Some(line)) => line,
+                Ok(None) => break Ok(()),
+                Err(e) => break Err(e),
+            };
             let text = match line {
                 Line::TooLong { skipped } => {
                     send(too_long(skipped));
@@ -314,10 +320,12 @@ where
                     write_reply(&mut output, reply);
                 }
             });
+        };
+        for (_, cancellation) in waits.lock().unwrap().iter() {
+            cancellation.cancel();
         }
-        // End of input: let the workers drain what was accepted, then stop.
         drop(tx);
-        Ok(())
+        read_result
     })?;
     match out.into_inner().unwrap_or_else(|e| e.into_inner()).1 {
         Some(e) => Err(e),
