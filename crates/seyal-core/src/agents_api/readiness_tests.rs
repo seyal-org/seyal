@@ -311,10 +311,18 @@ fn a_prompt_wait_keeps_its_submission_while_report_batches_drain() {
         (per.report_path.clone().unwrap(), per.token.clone())
     });
     let stamp = json!({"session":sid,"generation":generation});
-    let mut batch = "bad report\n".repeat(64);
+    let mut batch = "bad report\n".repeat(63);
     batch.push_str(
         &json!({
-            "token":token, "seq":1, "state":"idle", "submission":stamp, "reply":"complete",
+            "token":token, "seq":1, "state":"blocked", "submission":stamp,
+            "wait":{"kind":"approval"},
+        })
+        .to_string(),
+    );
+    batch.push('\n');
+    batch.push_str(
+        &json!({
+            "token":token, "seq":2, "state":"idle", "submission":stamp, "reply":"complete",
         })
         .to_string(),
     );

@@ -924,7 +924,7 @@ impl Runtime {
                 Some("exited")
             } else if crate::runtime::lifecycle::cancelled() {
                 Some("cancelled")
-            } else if st == State::Blocked {
+            } else if st == State::Blocked && (!reports_pending || src == Source::Observed) {
                 Some("blocked")
             } else if !reports_pending
                 && started
