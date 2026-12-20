@@ -244,13 +244,9 @@ impl Model {
             .flat_map(|w| &mut w.tabs)
             .find(|t| t.id == tab)
             .ok_or_else(|| LayoutError::NotFound(format!("no tab {tab}")))?;
-        let mut ids = Vec::new();
-        if let Some(r) = &t.root {
-            r.panes(&mut ids);
-        }
-        let max = ids.len().saturating_sub(1);
+        let max = t.column_panes().len().saturating_sub(1);
         t.scroll_offset =
-            ((t.scroll_offset as i128) + (offset as i128)).clamp(0, max as i128) as usize;
+            ((t.column_offset() as i128) + (offset as i128)).clamp(0, max as i128) as usize;
         Ok(t.scroll_offset)
     }
 
@@ -316,13 +312,9 @@ impl Model {
                 }
                 let float = t.live_float();
                 if t.layout_mode == LayoutMode::Columns {
-                    let mut ids = Vec::new();
-                    if let Some(r) = &t.root {
-                        r.panes(&mut ids);
-                    }
-                    ids.retain(|id| float.is_none_or(|f| &f.pane != id));
-                    for (i, pane) in ids.iter().enumerate() {
-                        let x = (i as isize - t.scroll_offset as isize) as f32 * t.column_width;
+                    let offset = t.column_offset();
+                    for (i, pane) in t.column_panes().iter().enumerate() {
+                        let x = (i as isize - offset as isize) as f32 * t.column_width;
                         out.push((pane.clone(), [x, 0.0, t.column_width, 1.0]));
                     }
                 } else if let Some(r) = t.tiled_root() {

@@ -15,6 +15,25 @@ pub(crate) fn clamp_float_rect(r: [f32; 4]) -> [f32; 4] {
 }
 
 impl Tab {
+    /// The panes Columns mode lays out in a row: every pane but a live floating one.
+    pub(super) fn column_panes(&self) -> Vec<String> {
+        let mut ids = Vec::new();
+        if let Some(r) = &self.root {
+            r.panes(&mut ids);
+        }
+        let float = self.live_float();
+        ids.retain(|id| float.is_none_or(|f| &f.pane != id));
+        ids
+    }
+
+    /// The first visible column. The stored scroll position can name a column that floating a
+    /// pane (or closing one) removed, which would leave only offscreen tiles, so it is read
+    /// against the columns there are.
+    pub(super) fn column_offset(&self) -> usize {
+        self.scroll_offset
+            .min(self.column_panes().len().saturating_sub(1))
+    }
+
     fn tiled_count(&self) -> usize {
         let mut ids = Vec::new();
         if let Some(r) = &self.root {
@@ -175,6 +194,32 @@ mod tests {
         let back = m.tab_rects(&t).unwrap();
         assert_eq!(back[1].1, [0.5, 0.0, 0.5, 0.5]);
         assert_eq!(back[2], (c, [0.5, 0.5, 0.5, 0.5]));
+    }
+
+    /// Columns mode scrolls over the tiles only: with two full-width columns scrolled to the
+    /// second, floating either pane must leave the remaining tile on screen.
+    #[test]
+    fn floating_a_pane_never_scrolls_the_last_column_offscreen() {
+        for floated in [0, 1] {
+            let mut m = Model::default();
+            let w = m.create_workspace("main");
+            let (t, a) = m.create_tab(&w, "one", "s1").unwrap();
+            let b = m.split(&a, Dir::Right, 0.5, "s2").unwrap();
+            let panes = [a, b];
+            m.set_columns(&t, 1.0).unwrap();
+            assert_eq!(m.scroll_columns(&t, 1).unwrap(), 1);
+            m.float_pane(&panes[floated], None).unwrap();
+            let tiles: Vec<_> = m
+                .tab_rects(&t)
+                .unwrap()
+                .into_iter()
+                .filter(|(id, _)| id != &panes[floated])
+                .collect();
+            assert_eq!(tiles.len(), 1);
+            assert_eq!(tiles[0].1, [0.0, 0.0, 1.0, 1.0], "float {floated}");
+            // Scrolling counts the tiles too: there is nowhere to go.
+            assert_eq!(m.scroll_columns(&t, 1).unwrap(), 0);
+        }
     }
 
     #[test]
