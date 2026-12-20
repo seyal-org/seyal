@@ -339,3 +339,56 @@ fn a_prompt_wait_keeps_its_submission_while_report_batches_drain() {
         1
     );
 }
+
+#[test]
+fn unreadable_report_file_preserves_a_known_backlog_until_recovery() {
+    let rt = Runtime::new();
+    let started = rt.call("agent.start", json!({
+        "name":"report-recovery", "kind":"generic", "argv":["/bin/sh", "-c", "stty -echo; echo '>'; sleep 60"],
+    })).unwrap();
+    let sid = started["session"].as_str().unwrap();
+    let session = rt.get(sid).unwrap();
+    let (path, token) = rt.x_inner(|inner| {
+        let per = &inner.per["report-recovery"];
+        (per.report_path.clone().unwrap(), per.token.clone())
+    });
+    match std::fs::remove_file(&path) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => panic!("remove test report file: {error}"),
+    }
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let poll = loop {
+        if let Some(poll) = session.begin_file_report_poll() {
+            break poll;
+        }
+        assert!(Instant::now() < deadline, "report poll did not retire");
+        std::thread::yield_now();
+    };
+    poll.finish(true);
+    assert_eq!(
+        rt.poll_report("report-recovery", Some(sid))
+            .unwrap_err()
+            .code,
+        "report_changed"
+    );
+    assert!(session.snapshot().reports_pending);
+    std::fs::write(
+        path,
+        format!(
+            "{}\n",
+            json!({"token":token,"seq":1,"state":"blocked",
+        "wait":{"kind":"approval"}})
+        ),
+    )
+    .unwrap();
+    let result = rt
+        .call(
+            "agent.wait",
+            json!({
+                "agents":["report-recovery"], "until":["blocked"], "timeout_ms":5000,
+            }),
+        )
+        .unwrap();
+    assert_eq!(result["satisfied"], true);
+}

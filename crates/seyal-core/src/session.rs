@@ -237,10 +237,15 @@ pub struct Snapshot {
 
 pub(crate) struct FileReportPoll<'a> {
     shared: &'a Mutex<Shared>,
+    had_backlog: bool,
     complete_lines_remaining: Option<bool>,
 }
 
 impl FileReportPoll<'_> {
+    pub(crate) fn had_backlog(&self) -> bool {
+        self.had_backlog
+    }
+
     pub(crate) fn finish(mut self, complete_lines_remaining: bool) {
         self.complete_lines_remaining = Some(complete_lines_remaining);
     }
@@ -860,6 +865,7 @@ impl Session {
         shared.reading_report_file = true;
         Some(FileReportPoll {
             shared: &self.shared.0,
+            had_backlog: shared.report_file_backlog,
             complete_lines_remaining: None,
         })
     }

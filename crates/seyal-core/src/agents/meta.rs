@@ -454,11 +454,21 @@ impl Runtime {
                 "agent changed while polling its reports",
             ));
         };
-        let Ok(mut f) = std::fs::File::open(&path) else {
-            poll.finish(false);
-            return Ok(());
+        let read_error = |error| {
+            err(
+                "report_changed",
+                format!("agent report file is temporarily unreadable: {error}"),
+            )
         };
-        let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+        let mut f = match std::fs::File::open(&path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound && !poll.had_backlog() => {
+                poll.finish(false);
+                return Ok(());
+            }
+            Err(error) => return Err(read_error(error)),
+        };
+        let len = f.metadata().map_err(read_error)?.len();
         if len < saved_offset {
             let Some(new_epoch) = self.x_inner(|i| {
                 let p = i.per.get_mut(name).filter(|p| {
@@ -486,9 +496,17 @@ impl Runtime {
         } else {
             saved_offset
         };
-        let _ = f.seek(SeekFrom::Start(start));
+        f.seek(SeekFrom::Start(start)).map_err(read_error)?;
         let mut buf = vec![];
-        let _ = f.take(REPORT_READ).read_to_end(&mut buf);
+        f.take(REPORT_READ)
+            .read_to_end(&mut buf)
+            .map_err(read_error)?;
+        if (buf.len() as u64) < (len - start).min(REPORT_READ) {
+            return Err(err(
+                "report_changed",
+                "agent report file changed during the read",
+            ));
+        }
         // Only complete lines; the partial tail is re-read next time.
         let end = buf
             .iter()
