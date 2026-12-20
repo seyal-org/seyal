@@ -5,7 +5,15 @@ description: Upgrade your installed app and prepare for runtime changes.
 
 ## Check for a newer release
 
-Run `seyal --ctl update.latest`, or press **Cmd+Shift+P** and search for **update: check for updates**. It sends one request to the GitHub latest-release address and prints whether a newer release exists. It never downloads or installs anything. The notice always suggests the Homebrew command, even if you installed from an archive; for an archive install, download the new archive instead. You can point the check at another address with `update.release_source`. To check once a day when Seyal starts, set `update.auto_check` to `true`; it is off by default.
+In release 2026.12.16, press **Cmd+Shift+P** and search for **update: check for updates**. The development palette calls it **Check for Updates**. (**Not in release 2026.12.16** applies to the new label.) The window checks the project’s GitHub latest-release address by default. `update.release_source` changes the destination for window checks, including automatic checks when `update.auto_check = true`.
+
+The CLI command `seyal --ctl update.latest` uses the built-in GitHub address by default. To use a different source, replace the placeholder URL below with an HTTPS endpoint that returns JSON with a `tag_name` containing a valid calendar version such as `v2026.12.16`.
+
+```sh
+seyal --ctl update.latest '{"source":"https://example.com/releases/latest"}'
+```
+
+The check reports whether a newer release exists. Install the update yourself using Homebrew or the archive below.
 
 ## Homebrew
 
@@ -21,4 +29,6 @@ Download the matching Apple Silicon archive from [Seyal releases](https://github
 
 Save your work and review [session restore behavior](/terminal/session-state/). Replacing the window app and restarting the service have different consequences for running shells. Token compatibility can also change between releases. Check the [upgrade notes](https://github.com/seyal-org/seyal/blob/v2026.12.16/docs/upgrade.md) for changes that affect your version.
 
-**Not in release 2026.12.16:** Policy revision 11 uses `profile/<host_id>` in a token's `hosts` allowlist for a saved SSH profile. A scoped `remote.open_session` for that profile also needs its unprefixed SSH destination, such as `me@example.com`. Reissue the grant with both entries, for example `"hosts": ["profile/h1", "me@example.com"]`.
+When upgrading from release 2026.12.16 to the development branch, reissue tokens from the older policy revision and recreate schedules and subscriptions tied to them. The service refuses tokens from an older policy revision and stops work stored under them. (**Not in release 2026.12.16** applies to this upgrade.)
+
+(**Not in release 2026.12.16** applies to policy revision 11.) A saved SSH profile uses `profile/<host_id>` in a token's `hosts` allowlist. A scoped `remote.open_session` for that profile also needs its unprefixed SSH destination, such as `me@example.com`. Reissue the grant with both entries, for example `"hosts": ["profile/h1", "me@example.com"]`.

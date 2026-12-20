@@ -5,23 +5,28 @@ description: "Find the default shortcuts and inspect your effective bindings."
 
 | Task | macOS default |
 | --- | --- |
-| New workspace | Cmd+N |
+| New workspace | Cmd+Shift+N |
 | New tab | Cmd+T |
 | Split right / down | Cmd+D / Cmd+Shift+D |
-| Pop the focused pane out to float, or back in | Cmd+Option+O |
+| Pop the focused pane out to float, or back in (not in release 2026.12.16) | Cmd+Option+O |
 | Search terminal scrollback | Cmd+F |
 | Open the action palette | Cmd+Shift+P |
 | Open Settings (Ctrl+, on Linux; not in release 2026.12.16) | Cmd+, |
-| Switch the sidebar between full and rail | Cmd+Backslash |
-| Show or hide the sidebar | Cmd+Option+Backslash |
+| Switch the sidebar between full and rail (**Not in release 2026.12.16**). In the release this shows or hides the sidebar. | Cmd+Backslash |
+| Show or hide the sidebar (not in release 2026.12.16) | Cmd+Option+Backslash |
+| Open or close the notifications inbox (not in release 2026.12.16) | Cmd+Shift+B |
+| Open or close the [Connections popover](/terminal/connecting-machines/#see-your-connections) (**Not in release 2026.12.16**) | Cmd+Shift+K |
+| View activity. The development branch opens the right panel’s Activity view (**Not in release 2026.12.16**). | Cmd+Option+0 |
+| [Undo a pane close](/terminal/session-state/) | Cmd+Shift+T or Cmd+P |
+| [Quit Seyal](/terminal/session-state/). In release 2026.12.16, the app exits and leaves the background service running. On the development branch, `quit.behavior = "ask"` stops the service without a dialog if the running list is empty, even if background work was filtered out. Use `"keep"` to leave work running. (**Not in release 2026.12.16** applies to `quit.behavior`.) | Cmd+Q |
 | Rename the pane / tab / workspace | Ctrl+Shift+F2 / Ctrl+Shift+F3 / Ctrl+Shift+F4 |
 | Show changes / files | Cmd+Shift+G / Cmd+Shift+O |
-| Jump to a blocked agent | Cmd+J |
+| Jump to a blocked agent. Panes with pending requests also count on the development branch (**Not in release 2026.12.16**). | Cmd+J |
 | Inspect effective shortcuts | Cmd+? |
 
-Use the palette for actions such as resizing, moving panes, or choosing a layout. See the [complete keyboard reference](https://github.com/seyal-org/seyal/blob/v2026.12.16/docs/term-keys.md).
+Use the palette for actions such as resizing or choosing a layout. See [moving a running terminal](/terminal/layout/#move-a-running-terminal) to move a pane to another tab. See the [complete keyboard reference](https://github.com/seyal-org/seyal/blob/v2026.12.16/docs/term-keys.md).
 
-**Not in release 2026.12.16.** Hold **Cmd** by itself for about half a second to see the shortcut on every tab, workspace and toolbar button. Any other key, a click or switching away hides them. Turn this off with `ui.shortcut_hints`.
+**Not in release 2026.12.16.** Hold **Cmd** on macOS or **Ctrl+Shift** elsewhere for about half a second. Badges appear on visible tabs 1–9 of the active workspace, workspaces with quick slots, and the Sidebar, Changes, Notifications and New Tab controls when shown. Press another key, click, or switch away to hide them. Turn them off with `ui.shortcut_hints`.
 
 
 ## Navigate and copy
@@ -30,20 +35,22 @@ Click a pane to focus it. Drag to select text, then press **Cmd+C**. When a term
 
 ## Use the command palette
 
-Press **Cmd+Shift+P** and type what you want to do, such as "split", "new tab" or "find". Commands are grouped (Panes, Tabs, Agents, Settings and so on) and show their shortcut when they have one. With nothing typed you see the commands you ran recently, or a short list of popular ones. A command that cannot run right now is greyed out and says why.
+Press **Cmd+Shift+P** or click **Jump to anything** when shown in the title bar. Type what you want to do, such as “split”, “new tab” or “find”. In release 2026.12.16, **Actions** is the title of the palette’s flat list. On the development branch, **Actions** groups the main commands in the results. Commands can show shortcuts or explain why they are unavailable, and the empty search can show **Recent** or **Popular** commands. (**Not in release 2026.12.16**)
 
-- Move with the arrow keys and press **Enter** to run. Press **Esc** to close.
-- With nothing typed, the palette also works as a tab switcher: it lists the tabs of every workspace first, under **Tabs** (the program's tile, `workspace · folder`, the agent state, and the number key for tabs in this workspace), then **Actions**. The footer names **↑↓ move** and **↩ open**, with a caption on the right. Typing a workspace, folder or program name finds a tab too, and **Enter** switches to it. (Not in release 2026.12.16)
+- Move with the arrow keys and press **Enter** to select a command. Press **Esc** to close.
+- With nothing typed, the palette shows tabs from every workspace under **Tabs**, above the command suggestions. Typing a workspace, folder or program name finds tabs too. Press **Enter** to switch to the selected tab. (**Not in release 2026.12.16**)
 - Press **Tab** to include advanced commands; with nothing found, a button offers them too. It turns off again each time the palette closes, unless you set `palette.keep_advanced` to `true`. A last row such as "12 more commands" loads the next page. (Not in release 2026.12.16)
-- **Start Agent** and **Hand Over to Another Agent** are advanced commands (Not in release 2026.12.16). You do not need them to run an agent: start `claude` or `codex` in a pane and Seyal recognises it. Scripts and agents reach the same commands through `seyalctl` and MCP.
-- Common commands such as **New Tab**, **Split Pane**, **Split Pane Down** and **Close Pane** run at once on the current pane.
-- Other commands open a form that asks only what is needed: a choice, a switch, a number, text, or a picker for an agent, pane, tab or workspace, with **Choose...** for a folder. **Esc** goes back to the list, **Tab** moves between fields, **Enter** runs.
+- On the development branch, press **Tab** to find **Start Agent…** and **Hand Over to Another Agent…** under advanced commands. (**Not in release 2026.12.16**) You can also start an installed agent directly in a pane. Scripts can use the `agent.start` and `agent.handover` actions.
+- In release 2026.12.16, choose `tab.create` and enter the workspace ID, or choose `pane.split` and enter the pane ID and a direction such as `right` or `down`. Press **Enter** after each value, then press **Enter** at each remaining optional prompt to use its default. Find IDs with `seyal --ctl layout.get`. For an immediate action, use **Cmd+T** for a new tab or **Cmd+D** / **Cmd+Shift+D** to split.
+- On the development branch, **New Tab**, **Split Pane** and **Split Pane Down** run at once. (**Not in release 2026.12.16**)
+- In release 2026.12.16, select `pane.close`, type the pane ID, press **Enter**, and confirm if asked. To close the focused pane, use **Cmd+W**. The development palette calls the command **Close Pane**. (**Not in release 2026.12.16** applies to the new label.) See the [pane confirmation rules](/terminal/session-state/#confirm-a-pane-tab-or-workspace-close).
+- On the development branch, a command can open a form with several fields. **Tab** moves between controls. Press **Enter** to submit or use a focused button. **Esc** returns to the list when you opened the form from it. (**Not in release 2026.12.16**)
 - **Start Agent** (an advanced command; Not in release 2026.12.16) lists the agents Seyal finds on your computer, then asks for a name, folder, what the agent may do without asking, and where to open it (new tab, split right, split below or auto layout). A mode that lets the agent skip approval prompts shows a warning and needs you to turn on its own switch before **Start** works.
 
-Search for **Sidebar**, **Appearance**, **Palette**, or **Pane Headers** to change the corresponding [layout](/terminal/layout/) or [appearance](/configure/configuration/#change-the-theme) setting. Actions that remove something show a confirmation card.
+Search for **Sidebar**, **Appearance**, **Palette**, or **Pane Headers** to change the corresponding [layout](/terminal/layout/) or [appearance](/configure/configuration/#change-the-theme) setting.
 
-The Keymap overlay lists every binding with the same title the palette uses and its keys on the right. Search Panes lists all your panes until you type, then narrows them.
+In release 2026.12.16, the Keymap shows action IDs and Search Panes starts with no results until you type. On the development branch, the Keymap uses palette titles with keys on the right, and Search Panes lists all panes before you type. (**Not in release 2026.12.16**)
 
 ## Inspect and customize
 
-Press **Cmd+?** for the effective bindings and conflicts. See [configuration](/configure/configuration/) to override a binding and the [full keyboard reference](https://github.com/seyal-org/seyal/blob/v2026.12.16/docs/term-keys.md) for additional defaults and platform differences.
+Press **Cmd+?** to see the effective bindings. Release 2026.12.16 installs default sequences such as **Ctrl+B**, then **D**, for each configured prefix. On the development branch, press **Tab** in the palette and choose the prefix preset under **Keyboard Shortcut Style…**. It installs sequences for the first configured prefix and replaces any previous preset, including Modal. Add explicit bindings for any additional prefixes you still use. (**Not in release 2026.12.16** applies to the preset.) See [configuration](/configure/configuration/) to override a binding and the [full keyboard reference](https://github.com/seyal-org/seyal/blob/v2026.12.16/docs/term-keys.md) for other defaults and platform differences.

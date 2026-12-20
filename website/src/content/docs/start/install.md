@@ -68,10 +68,14 @@ See [Update Seyal](/help/updates/).
 
 ## Roll back
 
-Rolling back means reinstalling an earlier archive from the [releases page](https://github.com/seyal-org/seyal/releases); the Homebrew tap carries only the current version. First stop the background service, because closing the window leaves it running: run `seyal --stop-all`, which **ends all your shells**. Read the [upgrade notes](https://github.com/seyal-org/seyal/blob/v2026.12.16/docs/upgrade.md) first: tokens issued before an upgrade can stop working, and a state file written by a newer version is set aside, which can lose later settings changes at restart.
+Rolling back means reinstalling an earlier archive from the [releases page](https://github.com/seyal-org/seyal/releases). The Homebrew tap carries only the current version. First run `seyal --stop-all` to stop the background service and **end all your shells**.
+
+If a state file uses a schema newer than the older build supports, Seyal leaves it at its original path and freezes that store. Changes to the frozen store cannot persist. Corrupt files may be set aside. See [storage troubleshooting](/help/troubleshooting/).
+
+If the rollback changes the policy revision, reissue affected tokens and recreate their scheduled work. See [Update Seyal](/help/updates/#before-restarting-the-service).
 
 ## Uninstall
 
-Save your work first, then run `seyal --stop-all` to stop the background service. This **ends all your shells**, and closing the window alone does not. With Homebrew, run `brew uninstall --cask seyal-org/tap/seyal`. For a manual install, delete `Seyal.app` from Applications. Your settings and state stay on disk until you remove them. See [local data](/help/support/#local-data-and-privacy) for their locations.
+Save your work first, then run `seyal --stop-all` to stop the background service. This **ends all your shells**. With Homebrew, run `brew uninstall --cask seyal-org/tap/seyal`. For a manual install, delete `Seyal.app` from Applications. Your settings and state stay on disk until you remove them. See [local data](/help/support/#local-data-and-privacy) for their locations.
 
 Next: [Quick start](/start/quick-start/) or [platform support](/help/platforms/).

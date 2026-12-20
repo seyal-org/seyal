@@ -3,7 +3,7 @@ title: Concepts
 description: Learn how workspaces, tabs, and panes organize your terminals, and what keeps running after you close the window.
 ---
 
-A Seyal window shows your workspaces and terminals. The background service owns the running shells, so you can close the window and pick up where you left off.
+A Seyal window shows your workspaces and terminals. The background service owns the shells. If you keep it running, you can reopen the window and pick up where you left off.
 
 ## How terminals are organized
 
@@ -20,7 +20,7 @@ For example, a workspace called **API** could have a **Development** tab split b
 
 ## What stays running
 
-Closing the window leaves your shells running in the background service. Closing a pane and confirming ends its shell. After a service restart, Seyal can restore the layout and working directories with fresh shells. [See what happens when you close, quit, or restart Seyal](/terminal/session-state/).
+In release 2026.12.16, closing a window connected to the background service leaves its shells running. On the development branch, `quit.behavior` controls whether to keep the service running, ask, or stop it. (**Not in release 2026.12.16**) Closing a pane can keep its shell briefly for undo if its tab stays open and unchanged. After a service restart, Seyal can restore the layout and working directories with fresh shells. See [session state](/terminal/session-state/).
 
 A **service session** has its own layout and terminal sessions. To keep a separate environment for work, open a named session with `seyal --session work`. [List and target named sessions from the CLI](/reference/cli/).
 

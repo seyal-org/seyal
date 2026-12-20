@@ -5,15 +5,17 @@ description: Find blocked agents, finished work, and recent changes.
 
 ## Check the bell
 
-Click the bell, or press **Cmd+Shift+B** (**Ctrl+Shift+B** on Linux and Windows), to open the inbox. The number on the bell is how many entries need you. The inbox has three groups:
+In release 2026.12.16, clicking the bell opens a pending request when one is available to review. Otherwise the bell lists waiting and finished agents across workspaces. **Cmd+J** cycles through blocked agents.
 
-- **Needs you** lists requests, agents waiting for input and problems. A request has **Review**, which opens the full request where you can allow it, and **Reject**, which answers no at once. An agent has **Show**.
-- **Working** lists agents at work and the background work they started. A plain program running in a terminal is not listed here; find it under Agents & processes in the sidebar, or in the right panel's Activity.
-- **Done** lists agents that finished a turn, finished or failed. Finishing a turn needs a hook or a few seconds of observed work; see [how agent status works](/agents/).
+On the development branch, click the bell or press **Cmd+Shift+B** (**Ctrl+Shift+B** on Linux and Windows) to open the inbox. The number on the bell counts the entries under **Needs you**. The inbox has three groups (**Not in release 2026.12.16**).
 
-A long list scrolls by whole entries, and an empty inbox says "You're all caught up".
+- **Needs you** lists requests, agents waiting for input and problems. An approval has **Review** to open the full request and **Reject** to answer no at once. A question has **Answer**, and a blocked agent row has **Show**. (**Not in release 2026.12.16**)
+- **Working** lists agents marked as working and background processes associated with an agent. Use the sidebar’s **Agents & processes** or the right panel’s **Activity** for other terminal programs and running jobs. (**Not in release 2026.12.16**)
+- **Done** lists agents that finished a turn, finished or failed. Core raises a finished-turn alert on a Working-to-Idle transition when the idle state was reported or the preceding work lasted at least three seconds. The inbox lists an eligible unread turn alert only while its agent remains idle. Seeing or clearing the alert removes the entry. (**Not in release 2026.12.16**)
 
-Nothing is highlighted when the inbox opens. Entries read as the message itself (for an approval, `Approve: ...`), `Finished: ...` or `Failed: ...`. Use the arrow keys to move between entries and between the buttons of one, **Enter** to press a button and **Esc** to close. Press **Cmd+J** to go to the next agent that is blocked, or the next pane with a pending request; it switches to that tab. If nothing is waiting, Seyal shows a brief notice that is not kept in the inbox. When an agent begins to wait or fails, a toast names its workspace and tab and offers **Jump**, which goes to that toast's own agent, and **Later**.
+A long list scrolls by whole entries. An empty inbox says “You're all caught up”. (**Not in release 2026.12.16**)
+
+Use Up and Down to move between entries, Left and Right to move between buttons, **Enter** to activate the focused button or a row without buttons, and **Esc** to close. **Cmd+J** visits both blocked agents and panes with pending requests. If nothing is waiting, Seyal shows brief feedback. An alert about an agent can offer **Jump** to that agent or **Later** to dismiss the pop-up. (**Not in release 2026.12.16**)
 
 ![Seyal 2026.12.16 activity view with one agent blocked, one working, and one finished](/images/release-2026-12-16/agent-activity.png)
 
@@ -21,7 +23,11 @@ Nothing is highlighted when the inbox opens. Entries read as the message itself 
 
 ## Receive system notifications
 
-Seyal decides once who should be told, then shows it where `notify.channel` says. With the default `in_app`, the window shows a toast. With `system`, the background service sends a system notification when an agent needs you, fails or finishes, after `notify.delay_ms`, and drops it if you looked at the agent meanwhile. If the focused window already shows that agent, Seyal sends nothing. Check the agent's pane and macOS notification settings if an expected alert is missing.
+In release 2026.12.16, the background service sends a system notification when an agent becomes blocked or finishes, unless its pane is active in a focused window. This happens regardless of `notify.channel`.
+
+On the development branch, Core suppresses an agent’s alerts when a focused window shows its tab, even if another pane in that tab has keyboard focus. This applies before in-app or system delivery. (**Not in release 2026.12.16**)
+
+The development default `notify.channel = "in_app"` shows agent pop-ups at the bottom right without waiting for `notify.delay_ms`. With `notify.channel = "system"`, the background service can notify when an agent needs you, fails or finishes. It also skips an emitted alert if the agent’s pane is active in a focused window when the service receives it. The default delay of zero sends eligible alerts immediately. With a positive `notify.delay_ms`, the service waits and sends only if the alert is still unread. A window with its own embedded runtime sends eligible system alerts immediately. (**Not in release 2026.12.16**)
 
 ## Answer a request or approval
 
@@ -30,8 +36,8 @@ Seyal decides once who should be told, then shows it where `notify.channel` says
 Press **Cmd+Shift+A** to open pending requests. A card hangs below the toolbar and says who asked, what will change, which pane or item it touches, how risky it is, and how long is left. What the agent wrote is shown separately and is not checked by Seyal. If the card is taller than the window, scroll it with the arrow keys, **Page Up** and **Page Down**, or the wheel.
 
 - **Allow once** (or **Allow schedule**) and **Don't allow** answer it. **Don't allow** is selected first. With keyboard focus on the card, press **Y** to allow (only while **Allow** is available) or **N** to deny.
-- Seyal withholds **Allow** when it has no safety review for the request, rates it as unrated, could only show part of the details, or you have not yet scrolled to the end of a long card. You can still choose **Open pane** or **Don't allow**.
-- **Esc** or **Not now** sets a request aside without answering. It stays in the inbox, so you can come back to it.
+- Seyal withholds **Allow** when it has no safety review for the request, rates it as unrated, could only show part of the details, or you have not yet scrolled to the end of a long card. You can still choose **Don't allow**. **Open pane** is available if the card can display the request and knows the requesting pane.
+- Press **Esc** to set a focused request aside without answering. Question cards also offer **Not now**. It stays in the inbox, so you can come back to it.
 - A question can ask you to pick one option, tick several, or type text. Seyal tells you when a choice or a text does not fit what was asked.
 
 An action approval covers the specific action and parameters presented to you.
@@ -40,18 +46,22 @@ An action approval covers the specific action and parameters presented to you.
 
 **Not in release 2026.12.16.**
 
-Errors stay on screen until you dismiss them. Press **Cmd+Shift+Backspace** (**Ctrl+Shift+Backspace** on Linux and Windows) to dismiss the newest one, or click **Dismiss**. Choose **Details** for the technical reason. Problems stay listed in the inbox afterwards.
+Error pop-ups have no timer. The window shows up to three pop-ups at once. Press **Cmd+Shift+Backspace** (**Ctrl+Shift+Backspace** on Linux and Windows) to dismiss the newest one, or click **Dismiss** on an error pop-up. **Details** appears when the notice has technical details. Problems stay listed in the inbox afterwards.
 
-Set `ui.toasts` to choose what interrupts you: `important` (default) shows errors, agents that need you or fail, and brief feedback for what you just did, `all` also shows agents that finish, and `off` shows no pop-ups, no sound and no system notifications, and does not open requests by itself. Requests still wait in the inbox with a count.
+Set `ui.toasts` to choose which pop-ups appear. `important` (default) includes errors, agents that need you or fail, and brief feedback. `all` adds finished-agent pop-ups. `off` hides these pop-ups and prevents the background service from scheduling further agent notifications. An already scheduled service notification can still arrive. Requests remain available in the inbox. (**Not in release 2026.12.16**)
 
-A paste that could run commands (several lines or control characters) asks first. **Cancel** is selected; press **Y** or choose **Paste** to send it. Opening anything else cancels the paste.
+## Confirm a paste
+
+Seyal can ask before pasting multiple lines or control characters. It skips the prompt when the receiving program has bracketed paste on or `term.paste_warning` is `"never"`. In release 2026.12.16, press **Y** to paste or **Esc** to cancel. On the development branch, the prompt has **Cancel** selected. Press **Y** or choose **Paste** to send it. (**Not in release 2026.12.16** applies to the card.)
 
 For scripts and headless clients, `attention.list` shows blocked agents and pending requests. Use `request.list` for request details. An agent can ask a question or offer a choice through `request.create`. It uses `approval.request` when it needs authorization for an exact runtime action. A message in an agent’s terminal is separate from either tool.
 
 ## Review activity and changes
 
-Press **Cmd+Option+0** to open the Activity view of the right panel: your agents (needs input, working, done, failed) and background work, each with a status chip. Click a row, or select it with the arrow keys and press **Enter**, to jump to its pane. Press the shortcut again to close it. Use the Changes view for the diff. Use the pane and repository output to verify a completed task before relying on its results.
+In the release, **Cmd+Option+0** opens background activity, observed changes and review diff pages.
+
+On the development branch, **Cmd+Option+0** opens or closes **Activity** in the right panel. To jump to a pane, click a row linked to that pane or select it and press **Enter**. Use **Changes** for the diff. (**Not in release 2026.12.16**)
 
 See [how agent status works](/agents/).
 
-On macOS the **Notifications** menu and the menu-bar icon reach the same list; see [Menu bar](/terminal/menu-bar/).
+On macOS, the **Notifications** menu and the menu-bar icon can open the inbox (**Not in release 2026.12.16**). See [Menu bar](/terminal/menu-bar/).

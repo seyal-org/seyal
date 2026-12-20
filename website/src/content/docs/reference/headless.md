@@ -39,4 +39,6 @@ An empty `argv` starts your login shell. Use the ID returned by the create or li
 
 Printing a unit leaves its installation up to the operator. Review the executable and socket paths before deploying it. If using an explicit socket, pass its path to the daemon's status, reload, and stop commands too.
 
+Reload keeps the last good configuration if the file has a TOML syntax error. A bad value can reset an ordinary setting previously applied from the file. See [how changes apply](/configure/customize/#how-changes-apply).
+
 Stopping the daemon ends its live terminals. A later launch can recreate the saved layout with new shells. Inspect a runtime's health with `seyalctl core.health` and see [Troubleshooting](/help/troubleshooting/) if the daemon is unreachable.
