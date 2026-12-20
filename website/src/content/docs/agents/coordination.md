@@ -26,9 +26,13 @@ The receiving agent reports with `agent.result` from its own pane identity. Use 
 
 **Not in release 2026.12.16.** An idle report stamped for the current submission or a recognised idle prompt held for `agent.settle_ms` establishes readiness. Unrecognised output remains unknown even when static. Delegation reports `prompt_submitted: false` when its child never becomes ready during startup.
 
+**Not in release 2026.12.16.** When a working report expires, a prompt that was already visible during that work cannot establish readiness or finish the turn. A later settled screen or a terminal report stamped for the current submission can establish completion.
+
 **Not in release 2026.12.16.** An unstamped working report received after a correlated terminal report starts a new generation and revokes readiness until an idle report carries the new stamp.
 
 **Not in release 2026.12.16.** A stamped `agent.report` with `idle`, `done`, or `failed` needs a positive `seq` greater than every sequence accepted through that action for the current submission. A foreign stamp is rejected as `stale submission` before updating state or metadata.
+
+**Not in release 2026.12.16.** Omit `submission` or `wait` when you have none. The action, report file and terminal report channel reject any report that supplies a malformed stamp or wait, including `null`, before applying the report.
 
 **Not in release 2026.12.16.** Completion emits one `agent.state` event per submission with `turn_finished: true` and the `submission` stamp. A correlated terminal report can trigger it as soon as Seyal accepts the report, even when nobody reads the agent state or waits for the turn.
 
@@ -38,11 +42,11 @@ The receiving agent reports with `agent.result` from its own pane identity. Use 
 
 ## Read an agent’s reply
 
-**Not in release 2026.12.16.** Before the first managed submission, the current pane occupant's hook can record an initial reply in its thread. After a managed prompt, built-in hooks send unstamped status hints and any reply text they include is discarded.
+**Not in release 2026.12.16.** Before the first managed submission, the current pane occupant's hook can record an initial reply in its thread. After a managed prompt, built-in hooks send unstamped status hints. Those hints cannot provide correlated completion or publish reply text for the submitted turn.
 
 **Not in release 2026.12.16.** An agent that reports the end of the current submitted turn with its original `submission` stamp and a `reply` leaves that reply in its thread, masked and at most 8 KiB. When that report ends the prompt wait, `agent.prompt` with `wait` returns it as `reply`, labelled `reported`, and a parent reads a child's replies with `thread.get {"agent":"child","role":"reply"}`. A pane token can read its own replies and its descendants’ replies. A reply is what the agent said, not proof the work is correct: check tests and diffs.
 
-**Not in release 2026.12.16.** If no reply arrives, use the wait outcome to determine the turn's status and call `thread.transcript` for assistant text when available.
+**Not in release 2026.12.16.** If no reply arrives, use the wait outcome to determine the turn's status. When available, `thread.transcript` can provide recent assistant text from the registered conversation, independent of which turn the wait tracked.
 
 ## Read an agent's transcript
 
