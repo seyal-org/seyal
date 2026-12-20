@@ -24,11 +24,17 @@ fn submission(r: &Arc<Runtime>, agent: &str, previous: &Value) -> Value {
 }
 
 fn report(r: &Arc<Runtime>, state: &str, stamp: &Value, reply: Option<&str>) {
+    let seq = match (stamp.is_null(), state) {
+        (true, _) => 0,
+        (false, "working") => 12,
+        (false, _) => 13,
+    };
     ok(
         r,
         "agent.report",
         json!({
             "agent": "late", "state": state, "submission": stamp, "reply": reply,
+            "seq": seq,
         }),
     );
 }
@@ -128,7 +134,7 @@ fn a_reported_reply_is_masked_bounded_kept_and_returned_by_the_wait() {
     ok(
         &r,
         "agent.report",
-        json!({"agent": "rep", "state": "idle", "reply": long, "submission": stamp}),
+        json!({"agent": "rep", "state": "idle", "reply": long, "submission": stamp, "seq": 1}),
     );
     until("the wait to end", || waiter.is_finished());
     let done = waiter.join().unwrap();
@@ -197,18 +203,114 @@ fn correlated_completion_reaches_event_reader_once_without_sampling() {
     );
     let stamp = ok(&r, "agent.prompt", json!({"agent":"late","text":"go"}))["submission"].clone();
     let after = r.last_seq();
+    let completed = || {
+        ok(&r, "events.poll", json!({"after": after}))
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|event| {
+                event["kind"] == "agent.state" && event["data"]["turn_finished"] == true
+            })
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let replies = || ok(&r, "thread.get", json!({"agent": "late", "role": "reply"}));
     report(&r, "working", &stamp, None);
-    report(&r, "idle", &stamp, None);
-    report(&r, "idle", &stamp, None);
-    let events = ok(&r, "events.poll", json!({"after": after}));
-    let completed: Vec<_> = events
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|event| event["kind"] == "agent.state" && event["data"]["turn_finished"] == true)
-        .collect();
-    assert_eq!(completed.len(), 1, "{events}");
-    assert_eq!(completed[0]["data"]["submission"], stamp);
+    let send = |p| ok(&r, "agent.report", p);
+    let mut idle =
+        json!({"agent":"late","state":"idle","submission":stamp,"reply":"current reply"});
+    let stale = json!({"applied":false,"reason":"stale seq"});
+    assert_eq!(send(idle.clone()), stale);
+    assert_eq!(
+        send(json!({"agent":"late","state":"working","submission":stamp})),
+        json!({"applied":true})
+    );
+    for seq in [0, 12] {
+        idle["seq"] = json!(seq);
+        assert_eq!(send(idle.clone()), stale);
+    }
+    assert!(completed().is_empty());
+    assert_eq!(replies()["entries"], json!([]));
+
+    idle["seq"] = json!(13);
+    assert_eq!(send(idle.clone()), json!({"applied":true}));
+    assert_eq!(send(idle), stale);
+    let events = completed();
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(events[0]["data"]["submission"], stamp);
+    let thread = replies();
+    assert_eq!(thread["entries"].as_array().unwrap().len(), 1, "{thread}");
+    assert_eq!(thread["entries"][0]["text"], "current reply");
+}
+
+#[test]
+fn a_replacement_occupant_rejects_the_previous_sessions_stamp() {
+    let r = Runtime::new();
+    let start = || {
+        ok(
+            &r,
+            "agent.start",
+            json!({
+                "name":"late","kind":"generic","argv":["/bin/sh","-c","sleep 60"]
+            }),
+        )
+    };
+    start();
+    let stamp = ok(&r, "agent.prompt", json!({"agent":"late","text":"go"}))["submission"].clone();
+    ok(&r, "agent.close", json!({"agent":"late"}));
+    start();
+    let get = || ok(&r, "agent.get", json!({"agent":"late"}));
+    let before = get();
+    assert_ne!(before["session"], stamp["session"]);
+    assert!(before["submission"].is_null());
+    let after = r.last_seq();
+    assert_eq!(
+        ok(
+            &r,
+            "agent.report",
+            json!({
+                "agent":"late","state":"done","submission":stamp,"seq":12,
+                "provider_session":"old-provider","message":"old state","reply":"old reply"
+            })
+        ),
+        json!({"applied":false,"reason":"stale submission"})
+    );
+    let current = get();
+    for key in [
+        "state",
+        "source",
+        "lifecycle_state",
+        "submission",
+        "provider_session",
+        "reported_message",
+    ] {
+        assert_eq!(current[key], before[key], "{key}");
+    }
+    let wait = ok(
+        &r,
+        "agent.wait",
+        json!({"agents":["late"],"until":["done"],"timeout_ms":100}),
+    );
+    assert_eq!(wait["timed_out"], true, "{wait}");
+    assert_ne!(wait["agents"][0]["state"], "done", "{wait}");
+    assert_eq!(
+        ok(
+            &r,
+            "agent.report",
+            json!({"agent":"late","state":"working"})
+        ),
+        json!({"applied":true})
+    );
+    assert_eq!(get()["lifecycle_state"], "working");
+    assert!(get()["submission"].is_null());
+    let events = ok(&r, "events.poll", json!({"after":after}));
+    assert!(
+        events
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|event| event["data"]["turn_finished"] != true)
+    );
 }
 
 #[test]
@@ -273,7 +375,7 @@ fn children_stay_unsettled_until_all_live_children_report_correlated_terminal_st
     ok(
         &r,
         "agent.report",
-        json!({"agent":"other","state":"idle","submission":other}),
+        json!({"agent":"other","state":"idle","submission":other,"seq":1}),
     );
     assert_eq!(children()["all_children_settled"], false);
     assert_eq!(events(), 0);

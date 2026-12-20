@@ -1959,7 +1959,7 @@ fn fan_holds_a_live_slot_after_an_uncorrelated_done() {
     ok(
         &r,
         "agent.report",
-        json!({"agent":agent,"state":"idle","submission":stamp}),
+        json!({"agent":agent,"state":"idle","submission":stamp,"seq":1}),
     );
     assert_eq!(status(), "started");
 }

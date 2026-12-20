@@ -546,7 +546,11 @@ impl Runtime {
             } else {
                 seq > p.report_seq
             };
-            if !ok_token || state == State::Unknown || !ordered {
+            if !ok_token
+                || state == State::Unknown
+                || !ordered
+                || (submission.is_some() && !correlated)
+            {
                 p.reports_rejected += 1;
                 return false;
             }

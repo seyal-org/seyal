@@ -526,6 +526,8 @@ pub struct Agent {
     pub report: Option<Report>,
     pub(crate) submission_generation: u64,
     pub(crate) submission_report: Option<Report>,
+    /// Highest accepted agent.report sequence for this generation.
+    pub(crate) submission_seq: u64,
     /// A turn started outside managed input after a correlated terminal report.
     pub(crate) awaiting_reported_idle: bool,
     /// Shared by the observed fallback and correlated report intake for this generation.
@@ -573,11 +575,13 @@ impl Agent {
         let terminal = matches!(report.state, State::Idle | State::Done | State::Failed);
         if correlated {
             self.awaiting_reported_idle &= report.state != State::Idle;
+            self.submission_seq = self.submission_seq.max(report.seq);
             self.submission_report = Some(report.clone());
         } else if unstamped && self.starts_reported_turn(report.state) {
             self.awaiting_reported_idle = true;
             if let Some(generation) = next_submission_generation() {
                 self.submission_generation = generation;
+                self.submission_seq = 0;
                 self.completion_emitted = false;
             }
             self.submission_report = None;
