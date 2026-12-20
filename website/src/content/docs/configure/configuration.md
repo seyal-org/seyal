@@ -21,7 +21,8 @@ Press **Cmd+Shift+P** on macOS or **Ctrl+Shift+P** on Linux and type the command
 | --- | --- |
 | App appearance | **Appearance: System**, **Appearance: Light**, or **Appearance: Dark** |
 | Theme | **Palette: Light**, **Palette: Sand**, **Palette: Graphite**, or **Palette: Aurora** |
-| Terminal colors back on the theme | **Terminal Colours: Match the App Theme** (**Not in release 2026.12.16**) |
+| Terminal colors in release 2026.12.16 | **Terminal Theme: Follow System and Config**, **Terminal Theme: Light**, **Terminal Theme: Dark**, or **Terminal Theme: Shell Defaults** |
+| Terminal colors back to the app theme | **Terminal Colours: Match the App Theme** (**Not in release 2026.12.16**) |
 
 Light and Sand are the themes for light appearance. Graphite and Aurora are the themes for dark appearance. In release 2026.12.16, terminal colors default to your terminal config or system appearance.
 

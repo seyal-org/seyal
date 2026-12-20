@@ -7,7 +7,7 @@ description: Find configuration keys and inspect the values your runtime uses.
 
 Run `seyal --ctl settings.list` to see each setting’s current value, type, description and default. The development response also includes allowed values (`allowed`) and a TOML example (`example`). (**Not in release 2026.12.16**)
 
-Run `seyal --ctl config print` to inspect the configuration. Add `--changed` to see settings that differ from the defaults. The [example TOML](https://github.com/seyal-org/seyal/blob/v2026.12.16/docs/config.example.toml) lists the settings supported in release 2026.12.16.
+Run `seyal --ctl config print` to inspect the configuration. Add `--changed` to omit settings whose source is the built-in default. The [example TOML](https://github.com/seyal-org/seyal/blob/v2026.12.16/docs/config.example.toml) lists the settings supported in release 2026.12.16.
 
 ## All settings
 
@@ -90,7 +90,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `mux.zoom_focus` | `"unzoom"` | What focusing another pane does while one is zoomed. |
 | `mux.cwd_inherit` | `"source"` | Where a new split or tab starts: your shell's default, or the folder of the pane it came from. |
 | `layout.autobalance` | `true` | Share space equally after a split, close or move. |
-| `confirm.pane` | `true` | Ask before closing a pane that is running a program. An idle pane closes at once and can be reopened for a while. |
+| `confirm.pane` | `true` | In release 2026.12.16, this controls confirmation for idle panes. Running work still prompts. On the development branch, this controls confirmation for panes running a program, and idle panes generally close immediately. Seyal still asks if an agent in the pane has a pending request or the close would also close the workspace. (**Not in release 2026.12.16**) |
 | `confirm.tab` | `true` | Ask before closing an idle tab. |
 | `confirm.workspace` | `true` | Ask before closing an idle workspace. |
 | `quit.behavior` | `"ask"` | What closing the window or quitting does while programs or agents are running. Ask lists them first. Stop everything still asks while an agent is working or needs you. (Not in release 2026.12.16) |

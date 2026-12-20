@@ -22,4 +22,8 @@ Use [tasks and review records](/terminal/tasks/) when you need to keep the goal,
 
 ## Pick up work later
 
-Close the window to leave shells running. Reopen Seyal to return to the same runtime. Read [session state and restore](/terminal/session-state/) before ending the service or rebooting.
+In release 2026.12.16, closing the window keeps shells running in the background service. Reopen Seyal to return to the same runtime.
+
+On the development branch, set `quit.behavior = "keep"` to leave shells running, or choose **Keep running in background and close** if prompted. With `quit.behavior = "stop"`, closing can end shells without asking. (**Not in release 2026.12.16**)
+
+See [session state and restore](/terminal/session-state/) before ending the service or rebooting.

@@ -31,15 +31,15 @@ In either pane, run:
 export SEYAL_QUICKSTART=ready
 ```
 
+On the development branch, set `quit.behavior = "keep"` to keep shells running when you close the window, or choose **Keep running in background and close** if prompted. (**Not in release 2026.12.16**)
+
 Close the window with the red close button, then open Seyal again. In the same pane, run:
 
 ```sh
 printf '%s\n' "$SEYAL_QUICKSTART"
 ```
 
-Seeing `ready` means you returned to the same live shell. Use the window close button to leave the shells running. **Cmd+W** closes a pane, which may be reopened briefly by default.
-
-On the development branch, if the window asks what to do, choose **Keep running in background and close**. (**Not in release 2026.12.16**)
+Seeing `ready` means you returned to the same live shell. In release 2026.12.16, closing the window leaves the shells running in the background service. **Cmd+W** closes a pane, which may be reopened briefly by default.
 
 If the service stops, reopening with layout restore enabled brings back the layout with fresh shells. The variable is gone. See [session state](/terminal/session-state/).
 
