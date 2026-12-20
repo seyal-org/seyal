@@ -5,6 +5,7 @@ use super::profile::Profile;
 use crate::proto::ErrorBody;
 use crate::remote::hosts::Conn;
 use crate::remote::hosts::port;
+use crate::remote::hosts::try_connection;
 use crate::remote::{forward, ssh};
 use crate::runtime::CallResult;
 use crate::runtime::Runtime;
@@ -17,6 +18,15 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use std::time::Instant;
+
+fn forward_refused(stderr: &str) -> bool {
+    // These messages require a definitive reply to this request from the mux server.
+    stderr.lines().any(|line| {
+        let line = line.strip_prefix("mux_client_forward: ").unwrap_or(line);
+        line.starts_with("Master refused forwarding request:")
+            || line.starts_with("forwarding request failed:")
+    })
+}
 
 struct ForwardSlot<'a> {
     store: &'a Mutex<Forwards>,
@@ -55,6 +65,7 @@ impl Runtime {
         fwd: Fwd,
     ) -> Result<Option<ErrorBody>, ErrorBody> {
         let mut cmd = crate::childenv::command(ssh::program());
+        cmd.env("LC_ALL", "C");
         cmd.args(ssh::argv_forward(
             profile,
             Some(ctl),
@@ -63,15 +74,8 @@ impl Runtime {
         ));
         let uncertainty = match crate::remote::run(cmd, None, Duration::from_secs(15)) {
             Ok(o) if o.status == Some(0) => None,
-            Ok(o) if o.status.is_some() => {
-                return Err(err(
-                    "forward_failed",
-                    if o.stderr.is_empty() {
-                        "ssh refused the forward".into()
-                    } else {
-                        o.stderr
-                    },
-                ));
+            Ok(o) if o.status == Some(255) && forward_refused(&o.stderr) => {
+                return Err(err("forward_failed", o.stderr));
             }
             _ if Self::cancel_forward(profile, ctl, &fwd)
                 || self.master_exited(&profile.id).unwrap_or(false) =>
@@ -105,7 +109,7 @@ impl Runtime {
         let host_id = need(p, "host_id")?;
         let lock = self.rx.connection_lock(host_id);
         let _events = self.defer_dispatch();
-        let connection = lock.locked();
+        let connection = try_connection(&lock)?;
         let prof = self.host(host_id)?;
         let reverse = match need(p, "direction")? {
             "local" => false,
@@ -219,7 +223,7 @@ impl Runtime {
         let host_id = need(p, "host_id")?;
         let lock = self.rx.connection_lock(host_id);
         let _events = self.defer_dispatch();
-        let connection = lock.locked();
+        let connection = try_connection(&lock)?;
         let prof = self.host(host_id)?;
         let remote = need(p, "remote_socket")?;
         if !forward::socket_ok(remote) {
@@ -299,5 +303,25 @@ impl Runtime {
         Ok(
             json!({"forward_id": id, "socket": local, "target": remote, "note": "private socket (0600 in a 0700 directory). A connection to it holds the remote daemon's full scope; prefer host.api with forward_id, which is narrowed to your scopes"}),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::forward_refused;
+
+    #[test]
+    fn only_a_master_rejection_confirms_that_the_forward_was_refused() {
+        for stderr in [
+            "Master refused forwarding request: denied",
+            "mux_client_forward: Master refused forwarding request: denied",
+            "mux_client_forward: forwarding request failed: port already in use",
+        ] {
+            assert!(forward_refused(stderr));
+        }
+        assert!(!forward_refused(
+            "mux_client_forward: read from master failed: Broken pipe"
+        ));
+        assert!(!forward_refused("muxclient: master forward request failed"));
     }
 }

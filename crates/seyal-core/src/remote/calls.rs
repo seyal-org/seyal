@@ -7,6 +7,7 @@ use crate::remote::Output;
 use crate::remote::hosts::Conn;
 use crate::remote::hosts::dur;
 use crate::remote::hosts::fail_err;
+use crate::remote::hosts::try_connection;
 use crate::remote::ssh::Transport;
 use crate::remote::{copy, ports, profile, ssh, version};
 use crate::runtime::CallResult;
@@ -52,7 +53,7 @@ impl Runtime {
         };
         // Callbacks may re-enter a host action. Dispatch them after releasing the host lock.
         let _events = connection.as_ref().map(|_| self.defer_dispatch());
-        let connection_guard = connection.as_ref().map(|lock| lock.locked());
+        let connection_guard = connection.as_deref().map(try_connection).transpose()?;
         match m {
             "host.add" => {
                 let mut prof = Profile {
@@ -286,7 +287,7 @@ impl Runtime {
                 let host = find()?.host_id;
                 let lock = self.rx.connection_lock(&host);
                 let _events = self.defer_dispatch();
-                let _connection = lock.locked();
+                let _connection = try_connection(&lock)?;
                 let x = find()?;
                 let prof = self.host(&x.host_id)?;
                 let c = self.rx.ctl_path(&prof).map_err(|e| err("internal", e))?;
@@ -567,12 +568,10 @@ impl Runtime {
     /// Whether a token is still valid (not revoked, not expired).
     pub(crate) fn token_active(&self, id: &str) -> bool {
         let at = token::now();
-        self.tokens().items.iter().any(|g| {
-            g.id == id
-                && g.active(at)
-                && g.policy_revision
-                    .is_none_or(|r| r == crate::policy::POLICY_REVISION)
-        })
+        self.tokens()
+            .items
+            .iter()
+            .any(|g| g.id == id && g.active(at) && g.policy_is_current())
     }
 
     pub(crate) fn ports_result(o: &Output) -> CallResult {

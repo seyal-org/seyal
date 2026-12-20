@@ -56,8 +56,13 @@ if [ -n "$op" ]; then
       fi
       case "$fwd" in /*:/*) ln -sf "${fwd#*:}" "${fwd%%:*}";; esac
       if [ -e "$D/$host.lost-forward-reply" ]; then kill -KILL "$$"; fi
+      if [ -e "$D/$host.lost-forward-255" ]; then
+        touch "$D/$host.forward-listener"
+        echo "mux_client_forward: read from master failed: Broken pipe" >&2
+        exit 255
+      fi
       exit 0;;
-    cancel) [ -e "$ctl" ] || exit 255; exit 0;;
+    cancel) [ -e "$ctl" ] || exit 255; rm -f "$D/$host.forward-listener"; exit 0;;
   esac
 fi
 if [ "$host" = slow-check.example ] && [ "$port" = 2222 ]; then
@@ -70,7 +75,7 @@ if [ "$master" = 1 ]; then
     parent="$PPID"
     printf '%s\n' "$$" > "$D/$host.master-pid"
     case "$host" in
-      revoke-cold.example|revoke-reconnect.example|shutdown-start.example)
+      revoke-cold.example|revoke-reconnect.example|shutdown-start.example|paused-control-pool.example)
         if [ -p "$D/$host.resume" ]; then
           exec 3<"$D/$host.resume"
           printf '%s\n' "$ctl" > "$D/$host.started"
@@ -436,6 +441,12 @@ fn forwards_default_to_loopback_conflict_and_clean_up_on_disconnect() {
         ok(&r, "forward.list", json!({})).as_array().unwrap().len(),
         2
     );
+    let before_disconnect = log_lines("fwd.ok");
+    assert!(
+        before_disconnect
+            .iter()
+            .any(|line| line.contains("-O cancel -L"))
+    );
     ok(&r, "host.disconnect", json!({"host_id": h}));
     assert!(
         ok(&r, "forward.list", json!({}))
@@ -445,9 +456,14 @@ fn forwards_default_to_loopback_conflict_and_clean_up_on_disconnect() {
         "forwards die with the connection"
     );
     assert!(
-        log_lines("fwd.ok")
+        log_lines("fwd.ok")[before_disconnect.len()..]
             .iter()
-            .any(|l| l.contains("-O cancel -R 127.0.0.1:9100"))
+            .all(|line| !line.contains("-O cancel"))
+    );
+    assert!(
+        log_lines("fwd.ok")[before_disconnect.len()..]
+            .iter()
+            .any(|line| line.contains("-O exit"))
     );
     let events = r.events_after(0, Duration::from_millis(1));
     assert!(events.iter().filter(|e| e.kind == "forward.closed").count() >= 3);

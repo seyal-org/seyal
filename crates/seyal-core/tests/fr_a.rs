@@ -858,7 +858,7 @@ fn every_targeted_action_requires_its_targets_and_every_other_mutating_action_is
         actions: None,
         token: None,
     };
-    let caller = full(&["s1"], &["p1"], &["h1"]);
+    let caller = full(&["s1"], &["p1"], &["h1", "profile/h1"]);
     let good = |kind: &str| match kind {
         "session" => "s1",
         "pane" => "p1",

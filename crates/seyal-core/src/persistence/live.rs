@@ -35,7 +35,6 @@ use crate::{
 };
 
 const SCHEMA: &str = "seyal.handoff.live/2";
-const LEGACY_SCHEMA: &str = "seyal.handoff.live/1";
 const MAX_FDS: usize = 200;
 const MAX_MSG: usize = 16 << 20;
 const STEP: Duration = Duration::from_secs(15);
@@ -420,7 +419,10 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
 /// A successor only takes over from a predecessor speaking the same wire protocol; anything
 /// else is refused so the predecessor keeps serving (and a cold restart stays the fallback).
 pub fn check_compat(msg: &Value) -> Result<(), String> {
-    if msg["schema"] != SCHEMA && msg["schema"] != LEGACY_SCHEMA {
+    if msg["schema"] != SCHEMA {
+        if msg["schema"] == "seyal.handoff.live/1" {
+            return Err("legacy live/1 does not preserve SSH ownership; use a cold restart".into());
+        }
         return Err(format!("unsupported handoff schema {}", msg["schema"]));
     }
     let theirs = msg["daemon"]["protocol"].as_u64();
@@ -483,31 +485,53 @@ fn adopted_meta(session: &Value) -> SessMeta {
     meta
 }
 
-/// Successor: take the sessions the old daemon sends. Returns the connection to report on.
-pub fn adopt(rt: &Arc<Runtime>, hs: &Path) -> Result<UnixStream, String> {
-    let mut conn = UnixStream::connect(hs).map_err(|e| format!("connect {}: {e}", hs.display()))?;
+/// A validated handoff offer, read before the successor can write any runtime state.
+pub struct Incoming {
+    conn: UnixStream,
+    message: Value,
+    fds: Vec<OwnedFd>,
+}
+
+pub fn receive(hs: &Path) -> Result<Incoming, ErrorBody> {
+    let mut conn =
+        UnixStream::connect(hs).map_err(|e| bad(format!("connect {}: {e}", hs.display())))?;
+    if crate::peer::peer_uid_of(&conn) != Some(crate::platform::sys::uid()) {
+        return Err(bad("handoff peer is another user"));
+    }
     let _ = conn.set_read_timeout(Some(STEP));
     let _ = conn.set_write_timeout(Some(STEP));
-    let fail = |conn: &mut UnixStream, why: String| {
-        let _ = write_msg(conn, &json!({"error": why}));
-        why
-    };
     let mut h = [0u8; 4];
-    let (n, mut fds) = recv_with_fds(&conn, &mut h).map_err(|e| e.to_string())?;
+    let (n, fds) = recv_with_fds(&conn, &mut h).map_err(|e| bad(e.to_string()))?;
     if n != 4 {
-        return Err(fail(&mut conn, "short header".into()));
+        return Err(bad(reject_offer(&mut conn, "short header".into())));
     }
-    let msg = read_body(&mut conn, u32::from_be_bytes(h) as usize).map_err(|e| e.to_string())?;
-    check_compat(&msg).map_err(|e| fail(&mut conn, e))?;
-    let list = msg["sessions"].as_array().cloned().unwrap_or_default();
+    let message =
+        read_body(&mut conn, u32::from_be_bytes(h) as usize).map_err(|e| bad(e.to_string()))?;
+    check_compat(&message).map_err(|e| bad(reject_offer(&mut conn, e)))?;
+    Ok(Incoming { conn, message, fds })
+}
+
+fn reject_offer(conn: &mut UnixStream, why: String) -> String {
+    let _ = write_msg(conn, &json!({"error": why}));
+    why
+}
+
+/// Successor: take the sessions the old daemon sends. Returns the connection to report on.
+pub fn adopt(rt: &Arc<Runtime>, incoming: Incoming) -> Result<UnixStream, String> {
+    let Incoming {
+        mut conn,
+        message,
+        fds,
+    } = incoming;
+    let list = message["sessions"].as_array().cloned().unwrap_or_default();
     if list.len() != fds.len() {
-        return Err(fail(
+        return Err(reject_offer(
             &mut conn,
             "descriptor count does not match sessions".into(),
         ));
     }
     let mut adopted = vec![];
-    for (s, fd) in list.iter().zip(fds.drain(..)) {
+    for (s, fd) in list.iter().zip(fds) {
         let id = s["session"].as_str().unwrap_or("");
         let pid = s["pid"].as_i64().unwrap_or(0) as i32;
         let (cols, rows) = (
@@ -522,7 +546,7 @@ pub fn adopt(rt: &Arc<Runtime>, hs: &Path) -> Result<UnixStream, String> {
             && rustix::termios::isatty(&fd)
             && crate::platform::sys::exists(pid);
         if !ok {
-            return Err(fail(
+            return Err(reject_offer(
                 &mut conn,
                 format!("session {id:?} is not a live terminal"),
             ));
@@ -535,7 +559,7 @@ pub fn adopt(rt: &Arc<Runtime>, hs: &Path) -> Result<UnixStream, String> {
             rows,
             s["replay"].as_str().unwrap_or("").as_bytes(),
         )
-        .map_err(|e| fail(&mut conn, e.message))?;
+        .map_err(|e| reject_offer(&mut conn, e.message))?;
         rt.st.meta.locked().insert(id.to_string(), adopted_meta(s));
         adopted.push(id.to_string());
     }
@@ -585,7 +609,7 @@ mod tests {
         let rt = Runtime::new();
         let pane = rt.call("pane.new", json!({"argv": ["/bin/cat"]})).unwrap();
         let session = pane["session"].as_str().unwrap();
-        // A /1 predecessor omitted this field altogether.
+        // A missing or unusable endpoint must never be inferred to mean local.
         let unknown = adopted_meta(&json!({"session": session}));
         assert!(
             adopted_meta(&json!({"endpoint":{"kind":"ssh","host":"test.example","port":70000}}))

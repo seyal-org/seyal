@@ -94,6 +94,13 @@ impl Grant {
     pub fn active(&self, at: u64) -> bool {
         !self.revoked && at < self.expires
     }
+
+    pub(crate) fn policy_is_current(&self) -> bool {
+        // Unversioned lists predate the split between destinations and saved profile IDs.
+        self.policy_revision.map_or(self.hosts.is_none(), |r| {
+            r == crate::policy::POLICY_REVISION
+        })
+    }
 }
 
 /// One job or agent a grant started: kind, id and, for an agent, the session it lives in.
@@ -403,10 +410,7 @@ impl Tokens {
             None => denied("unknown token"),
             Some(g) if g.revoked => denied("token revoked"),
             Some(g) if !g.active(now()) => denied("token expired"),
-            Some(g)
-                if g.policy_revision
-                    .is_some_and(|r| r != crate::policy::POLICY_REVISION) =>
-            {
+            Some(g) if !g.policy_is_current() => {
                 denied("token was issued under another policy revision; issue a new one")
             }
             Some(g) if subject.is_some_and(|s| s != g.subject) => {
@@ -495,6 +499,9 @@ mod tests {
         // A grant that predates the field is accepted; one from another revision is not.
         t.items[0].policy_revision = None;
         assert!(t.verify(&secret).is_ok());
+        t.items[0].hosts = Some(vec!["profile/h1".into()]);
+        assert_eq!(t.verify(&secret).unwrap_err().0, "auth_failed");
+        t.items[0].hosts = None;
         t.items[0].policy_revision = Some(crate::policy::POLICY_REVISION + 1);
         assert_eq!(t.present(&secret, None).unwrap_err().0, "auth_failed");
         t.items[0].policy_revision = Some(9);

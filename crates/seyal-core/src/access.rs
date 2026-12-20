@@ -48,13 +48,27 @@ pub const OPEN: &[&str] = &[
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Kind {
+pub(crate) enum Kind {
     Session,
     Pane,
     Host,
+    HostProfile,
 }
 
-use Kind::{Host, Pane, Session};
+use Kind::{Host, HostProfile, Pane, Session};
+
+impl Kind {
+    /// The grant list carries bare SSH destinations and tagged saved-profile IDs.
+    pub(crate) fn grant_key(self, value: &str) -> Option<std::borrow::Cow<'_, str>> {
+        const PROFILE_PREFIX: &str = "profile/";
+        match self {
+            HostProfile if !value.is_empty() => Some(format!("{PROFILE_PREFIX}{value}").into()),
+            HostProfile => None,
+            Host if value.starts_with(PROFILE_PREFIX) => None,
+            _ => Some(value.into()),
+        }
+    }
+}
 
 /// Per action: the parameters that name a target, checked against the caller's list of that kind.
 /// Unless explicitly optional, each target must be supplied.
@@ -64,7 +78,7 @@ fn schema(method: &str) -> Option<&'static [(&'static str, Kind)]> {
     const PP: &[(&str, Kind)] = &[("a", Pane), ("b", Pane)];
     const SP: &[(&str, Kind)] = &[("session", Session), ("pane", Pane)];
     const PT: &[(&str, Kind)] = &[("pane", Pane), ("target", Pane)];
-    const H: &[(&str, Kind)] = &[("host_id", Host)];
+    const H: &[(&str, Kind)] = &[("host_id", HostProfile)];
     const HH: &[(&str, Kind)] = &[("host", Host)];
     Some(match method {
         "session.close"
@@ -168,7 +182,7 @@ fn schema(method: &str) -> Option<&'static [(&'static str, Kind)]> {
         | "remote.fetch_open" | "remote.open_url" => H,
         "remote.exec" | "remote.read_file" | "remote.write_file" | "remote.session"
         | "compose.attach" => HH,
-        "remote.open_session" => &[("host", Host), ("host_id", Host), ("pane", Pane)],
+        "remote.open_session" => &[("host", Host), ("host_id", HostProfile), ("pane", Pane)],
         _ => return None,
     })
 }
@@ -358,9 +372,12 @@ impl Caller {
             let list = match kind {
                 Session => &self.sessions,
                 Pane => &self.panes,
-                Host => &self.hosts,
+                Host | HostProfile => &self.hosts,
             };
-            let ok = matches!((list, params[*key].as_str()), (Some(l), Some(v)) if l.iter().any(|a| a == v));
+            let grant_key = params[*key]
+                .as_str()
+                .and_then(|value| kind.grant_key(value));
+            let ok = matches!((list, grant_key), (Some(l), Some(v)) if l.iter().any(|a| a == v.as_ref()));
             if !ok {
                 return Err(self.denied(method));
             }
@@ -409,14 +426,15 @@ impl Caller {
     /// target, so work the action starts cannot reach beyond it.
     pub(crate) fn approved(action: &str, scope: &str, params: &Value) -> Caller {
         let (mut sessions, mut panes, mut hosts) = (None, None, None);
-        for (param, kind) in target_params(action) {
+        for &(param, kind) in schema(action).unwrap_or_default() {
             let v = params[param]
                 .as_str()
-                .map(|s| vec![s.to_string()])
+                .and_then(|s| kind.grant_key(s))
+                .map(|s| vec![s.into_owned()])
                 .unwrap_or_default();
             let slot = match kind {
-                "session" => &mut sessions,
-                "pane" => &mut panes,
+                Session => &mut sessions,
+                Pane => &mut panes,
                 _ => &mut hosts,
             };
             slot.get_or_insert_with(Vec::new).extend(v);
@@ -517,6 +535,7 @@ pub fn target_params(method: &str) -> Vec<(&'static str, &'static str)> {
                     Session => "session",
                     Pane => "pane",
                     Host => "host",
+                    HostProfile => "host_profile",
                 },
             )
         })

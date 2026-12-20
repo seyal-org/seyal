@@ -68,17 +68,8 @@ impl Runtime {
         match e.0 {
             "session" => self.session(&e.1).is_some(),
             "forward" => self.rx.fwd.locked().items.iter().any(|f| f.id == e.1),
-            _ => self.owns_master(e),
+            _ => self.owns_ssh_master(&e.1, e.2.as_deref()),
         }
-    }
-
-    fn owns_master(&self, e: &Entry) -> bool {
-        self.rx
-            .hosts
-            .locked()
-            .masters
-            .get(&e.1)
-            .is_some_and(|master| Some(&master.generation) == e.2.as_ref())
     }
 
     /// Drops finished work from `token`'s list (entries added meanwhile are untouched).
@@ -301,33 +292,14 @@ impl Runtime {
                     }
                     false
                 }
-                "host" => {
-                    let lock = self.rx.connection_lock(&e.1);
-                    let _events = self.defer_dispatch();
-                    let _connection = lock.locked();
-                    if !self.owns_master(&e) {
-                        return false;
-                    }
-                    // The exact generation stays queued until its last forward closes, including
-                    // a forward registered while this revoke was waiting for the connection lock.
-                    let remains = self.rx.fwd.locked().items.iter().any(|f| f.host_id == e.1);
-                    if remains {
-                        kept.push(e.1.clone());
-                        retry();
-                        return false;
-                    }
-                    if let Ok(profile) = self.host(&e.1) {
-                        if self.disconnect(&profile).is_ok() {
-                            return true;
-                        }
-                        // Retry this exact generation on the next sweep. The grant itself stays revoked.
+                "host" => match self.retire_owned_master(&e.1, e.2.as_deref()) {
+                    Ok(retired) => retired,
+                    Err(_) => {
                         retry();
                         kept.push(e.1.clone());
                         false
-                    } else {
-                        false
                     }
-                }
+                },
                 _ => self.work_alive(&e) && self.call("agent.close", json!({"agent": e.1})).is_ok(),
             });
             if stopped {

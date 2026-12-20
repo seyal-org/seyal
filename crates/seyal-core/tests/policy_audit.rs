@@ -603,12 +603,20 @@ fn every_action_row_obeys_the_effect_and_sensitivity_rules() {
         HOST_PARAM_UNCHECKED,
         &|r| {
             let p = ACTIONS.iter().find(|a| a.name == r.name).unwrap().params;
-            let keys: Vec<String> = schema::parse(p).into_iter().map(|a| a.name).collect();
             r.class == "targeted"
-                && keys
-                    .iter()
-                    .any(|k| k == "remote_host" || k == "host" || k == "host_id")
-                && !r.targets.iter().any(|(_, k)| *k == "host")
+                && schema::parse(p).iter().any(|parameter| {
+                    let key = parameter.name.as_str();
+                    let kind = match key {
+                        "host" | "remote_host" => "host",
+                        "host_id" => "host_profile",
+                        _ => return false,
+                    };
+                    !policy::is_target_data(r.name, key)
+                        && !r
+                            .targets
+                            .iter()
+                            .any(|&(param, target)| param == key && target == kind)
+                })
         },
     );
     // R6: the credential set is exactly the reviewed one.

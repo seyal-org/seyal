@@ -74,7 +74,7 @@ pub fn find(name: &str) -> Option<&'static Profile> {
 fn has_host_target(action: &str) -> bool {
     access::target_params(action)
         .iter()
-        .any(|(_, kind)| *kind == "host")
+        .any(|(_, kind)| matches!(*kind, "host" | "host_profile"))
 }
 
 /// Families a granted caller may only observe, never change: its own consent and configuration

@@ -727,6 +727,9 @@ const WAIT_SITES: &[(&str, &[&str])] = &[
     ("events/script.rs", &["script.invoke", "script.exec"]),
     ("work/tools.rs", &["tool.call"]),
     ("pool.rs", &[]),
+    ("remote/conn.rs", &["host.connect"]),
+    // Reaps the master and its lifeline after signalling their own process group.
+    ("remote/hosts.rs", &[]),
     ("requests.rs", &["request.wait"]),
     (
         "runtime/call.rs",

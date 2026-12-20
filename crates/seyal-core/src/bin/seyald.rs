@@ -118,6 +118,14 @@ fn main() -> anyhow::Result<()> {
         .map(Into::into)
         .unwrap_or_else(server::default_socket);
     let state = path.with_file_name("layout.json");
+    let incoming = adopt
+        .as_deref()
+        .map(seyal_core::persistence::live::receive)
+        .transpose()
+        .unwrap_or_else(|error| {
+            eprintln!("handoff failed: {}", error.message);
+            std::process::exit(1);
+        });
     // One writer per state directory: another live process on it (a service, a window's own
     // runtime) refuses this start with a clear message instead of racing it for the files.
     let rt = match Runtime::try_with_state(Some(state)) {
@@ -138,7 +146,7 @@ fn main() -> anyhow::Result<()> {
         rt,
         path,
         argv,
-        adopt,
+        incoming,
         &if explicit {
             Vec::new()
         } else {

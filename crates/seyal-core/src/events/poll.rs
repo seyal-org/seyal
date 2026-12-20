@@ -8,7 +8,7 @@ use std::{sync::Arc, time::Duration};
 use serde_json::Value;
 
 use crate::{
-    access::Caller,
+    access::{Caller, Kind},
     runtime::{CallResult, Runtime},
 };
 use seyal_protocol::{EventPoll, GapReason};
@@ -21,17 +21,20 @@ pub fn visible_to(caller: &Caller, data: &Value) -> bool {
         return true;
     }
     let mut named = false;
-    for (key, list) in [
-        ("session", &caller.sessions),
-        ("pane", &caller.panes),
-        ("host_id", &caller.hosts),
-        ("host", &caller.hosts),
+    for (key, list, kind) in [
+        ("session", &caller.sessions, Kind::Session),
+        ("pane", &caller.panes, Kind::Pane),
+        ("host_id", &caller.hosts, Kind::HostProfile),
+        ("host", &caller.hosts, Kind::Host),
     ] {
         let Some(v) = data.get(key).and_then(Value::as_str) else {
             continue;
         };
         named = true;
-        if list.as_ref().is_some_and(|l| !l.iter().any(|a| a == v)) {
+        if list.as_ref().is_some_and(|l| {
+            kind.grant_key(v)
+                .is_none_or(|key| !l.iter().any(|a| a == key.as_ref()))
+        }) {
             return false;
         }
     }

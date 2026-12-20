@@ -8,6 +8,7 @@ use crate::proto::ErrorBody;
 use crate::remote::Output;
 use crate::remote::hosts::fail_err;
 use crate::remote::hosts::retire_master;
+use crate::remote::hosts::try_connection;
 use crate::remote::hosts::{Conn, Master};
 use crate::remote::hosts::{control_master, control_master_within};
 use crate::remote::ssh::{self, Transport};
@@ -16,10 +17,40 @@ use crate::runtime::err;
 use crate::sync::LockExt;
 use serde_json::Value;
 use serde_json::json;
+use std::os::unix::process::CommandExt;
 use std::path::Path;
-use std::process::Stdio;
+use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 use std::time::Instant;
+
+// The daemon holds the only write end of the watcher's stdin. EOF also happens on abrupt exit.
+// The watcher leads a dedicated group so it can signal SSH and its helpers without a PID lookup.
+const MASTER_LIFELINE: &str = r#"
+trap '' TERM
+IFS= read -r unused
+kill -s TERM 0
+sleep 0.2
+kill -s KILL 0
+"#;
+
+fn spawn_watched_master(ssh: &mut Command) -> std::io::Result<(Child, Child)> {
+    let mut watcher = crate::childenv::command("/bin/sh");
+    crate::childenv::own_group(&mut watcher);
+    let mut watcher = watcher
+        .args(["-c", MASTER_LIFELINE])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    match ssh.process_group(watcher.id() as i32).spawn() {
+        Ok(child) => Ok((child, watcher)),
+        Err(error) => {
+            let _ = watcher.kill();
+            let _ = watcher.wait();
+            Err(error)
+        }
+    }
+}
 
 impl Runtime {
     pub(crate) fn host(&self, id: &str) -> Result<Profile, ErrorBody> {
@@ -241,7 +272,6 @@ impl Runtime {
             return Err((Fail::Other, e.to_string()));
         }
         let mut c = crate::childenv::command(ssh::program());
-        crate::childenv::own_group(&mut c);
         c.args(ssh::base_args(p, Some(&ctl), to.as_secs()))
             .args([
                 "-o",
@@ -264,9 +294,12 @@ impl Runtime {
             if hosts.stopping || hosts.handing_off || self.life.stopping() {
                 return Err((Fail::Other, "SSH master startup is closed".into()));
             }
+            let (child, watcher) =
+                spawn_watched_master(&mut c).map_err(|e| (Fail::Other, format!("ssh: {e}")))?;
             let mut master = Master {
                 generation: generation.into(),
-                child: c.spawn().map_err(|e| (Fail::Other, format!("ssh: {e}")))?,
+                child,
+                watcher,
                 socket: ctl.clone(),
                 stderr: None,
             };
@@ -347,9 +380,51 @@ impl Runtime {
         })
     }
 
+    pub(crate) fn owns_ssh_master(&self, host_id: &str, generation: Option<&str>) -> bool {
+        self.rx
+            .hosts
+            .locked()
+            .masters
+            .get(host_id)
+            .is_some_and(|master| Some(master.generation.as_str()) == generation)
+    }
+
+    /// Retires only the generation started by the revoked grant. An error leaves it queued for
+    /// retry by grant cleanup. Forwards still using the master must close first.
+    pub(crate) fn retire_owned_master(
+        &self,
+        host_id: &str,
+        generation: Option<&str>,
+    ) -> Result<bool, ErrorBody> {
+        let lock = self.rx.connection_lock(host_id);
+        let _events = self.defer_dispatch();
+        let _connection = try_connection(&lock)?;
+        if !self.owns_ssh_master(host_id, generation) {
+            return Ok(false);
+        }
+        if self
+            .rx
+            .fwd
+            .locked()
+            .items
+            .iter()
+            .any(|f| f.host_id == host_id)
+        {
+            return Err(err("busy", "forwards are still using this SSH master"));
+        }
+        let Ok(profile) = self.host(host_id) else {
+            return Ok(false);
+        };
+        self.disconnect(&profile)?;
+        Ok(true)
+    }
+
     pub(crate) fn reap_ssh_masters(&self) {
         let ids: Vec<_> = self.rx.hosts.locked().masters.keys().cloned().collect();
         for id in ids {
+            if !self.master_exited(&id).unwrap_or(false) {
+                continue;
+            }
             let lock = self.rx.connection_lock(&id);
             let _events = self.defer_dispatch();
             let Ok(_connection) = lock.try_lock() else {
@@ -387,25 +462,6 @@ impl Runtime {
 
     pub(crate) fn disconnect(&self, p: &Profile) -> Result<(), ErrorBody> {
         if let Some(c) = self.rx.ctl_path(p).map_err(|e| err("internal", e))? {
-            let forwards: Vec<_> = self
-                .rx
-                .fwd
-                .locked()
-                .items
-                .iter()
-                .filter(|x| x.host_id == p.id)
-                .cloned()
-                .collect();
-            for forward in forwards {
-                if Self::cancel_forward(p, &c, &forward) {
-                    let mut state = self.rx.fwd.locked();
-                    if let Some(index) = state.items.iter().position(|x| x.id == forward.id) {
-                        let removed = state.items.remove(index);
-                        drop(state);
-                        self.forward_closed(removed, "host_disconnected");
-                    }
-                }
-            }
             retire_master(p, &c)?;
             self.forget_master(&p.id);
             let _ = std::fs::remove_file(c);

@@ -1081,7 +1081,7 @@ fn restricted_connections_cannot_reach_other_sessions_panes_or_hosts() {
     let mut h = Client::connect(&sock).unwrap();
     h.call(
         "core.restrict",
-        json!({"scopes":["read"],"target":{"hosts":["h1"]}}),
+        json!({"scopes":["read"],"target":{"hosts":["profile/h1"]}}),
     )
     .unwrap();
     assert!(

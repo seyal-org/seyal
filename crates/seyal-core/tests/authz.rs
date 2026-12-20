@@ -839,7 +839,7 @@ fn composed_paths_run_as_the_initiating_caller_flow_script_subscription_bridge_a
             .collect(),
         sessions: Some(vec![mine.clone()]),
         panes: Some(vec![]),
-        hosts: Some(vec![hid.clone()]),
+        hosts: Some(vec![format!("profile/{hid}")]),
         actions: None,
         token: None,
     };

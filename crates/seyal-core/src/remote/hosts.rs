@@ -9,7 +9,7 @@
 use std::{
     path::{Path, PathBuf},
     process::{Child, ExitStatus},
-    sync::{Arc, Mutex, Weak},
+    sync::{Arc, Mutex, MutexGuard, TryLockError, Weak},
     time::{Duration, Instant},
 };
 
@@ -53,6 +53,7 @@ pub(crate) struct Hosts {
 pub(crate) struct Master {
     pub(crate) generation: String,
     pub(crate) child: Child,
+    pub(crate) watcher: Child,
     pub(crate) socket: PathBuf,
     pub(crate) stderr: Option<crate::childenv::Capture>,
 }
@@ -63,21 +64,28 @@ impl Master {
     }
 
     pub(crate) fn signal_stop(&mut self) {
-        if matches!(self.exited(), Ok(None)) {
+        if matches!(self.watcher.try_wait(), Ok(None)) {
             let _ = crate::platform::sys::signal_group(
-                self.child.id() as i32,
+                self.watcher.id() as i32,
                 rustix::process::Signal::KILL,
             );
+            let _ = self.watcher.kill();
+        }
+        if matches!(self.exited(), Ok(None)) {
             let _ = self.child.kill();
         }
+    }
+
+    fn reaped(&mut self) -> bool {
+        matches!(self.exited(), Ok(Some(_))) && matches!(self.watcher.try_wait(), Ok(Some(_)))
     }
 }
 
 impl Drop for Master {
     fn drop(&mut self) {
-        if matches!(self.exited(), Ok(None)) {
-            crate::childenv::kill_group(&mut self.child);
-        }
+        self.signal_stop();
+        let _ = self.child.wait();
+        let _ = self.watcher.wait();
         let _ = std::fs::remove_file(&self.socket);
     }
 }
@@ -223,9 +231,7 @@ impl State {
         loop {
             let remaining = {
                 let mut hosts = self.hosts.locked();
-                hosts
-                    .masters
-                    .retain(|_, m| !matches!(m.exited(), Ok(Some(_))));
+                hosts.masters.retain(|_, m| !m.reaped());
                 hosts.masters.len()
             };
             if remaining == 0 {
@@ -383,6 +389,17 @@ impl Drop for State {
         let hosts = self.hosts.get_mut().unwrap_or_else(|e| e.into_inner());
         hosts.masters.clear();
         let _ = std::fs::remove_dir_all(&self.ctl);
+    }
+}
+
+/// Lock one connection without making a control worker wait behind a network operation.
+pub(crate) fn try_connection(lock: &Mutex<()>) -> Result<MutexGuard<'_, ()>, ErrorBody> {
+    match lock.try_lock() {
+        Ok(guard) => Ok(guard),
+        Err(TryLockError::Poisoned(error)) => Ok(crate::sync::recover(error)),
+        Err(TryLockError::WouldBlock) => {
+            Err(err("busy", "another SSH operation is using this host"))
+        }
     }
 }
 

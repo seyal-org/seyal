@@ -496,7 +496,7 @@ fn a_granted_adapter_cannot_arm_the_opt_in_for_every_other_adapter() {
 fn a_token_naming_hosts_reaches_exactly_those_hosts_through_the_mcp_profile() {
     let rt = Runtime::new();
     let mut c = Caller::full();
-    c.hosts = Some(vec!["h1".into()]);
+    c.hosts = Some(vec!["profile/h1".into()]);
     profiles::find("mcp").unwrap().narrow(&mut c);
     assert!(
         rt.gate(&c, "host.status", &json!({"host_id": "h1"}))

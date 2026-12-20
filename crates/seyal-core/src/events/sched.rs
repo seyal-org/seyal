@@ -315,10 +315,7 @@ pub fn creator_dead_reason(rt: &Runtime, creator: &Option<Caller>) -> &'static s
         .and_then(|c| c.token.as_deref())
         .is_some_and(|t| {
             rt.tokens().items.iter().any(|g| {
-                g.id == t
-                    && g.active(crate::security::token::now())
-                    && g.policy_revision
-                        .is_some_and(|r| r != crate::policy::POLICY_REVISION)
+                g.id == t && g.active(crate::security::token::now()) && !g.policy_is_current()
             })
         });
     if creator

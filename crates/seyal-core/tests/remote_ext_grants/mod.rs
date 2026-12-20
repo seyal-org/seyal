@@ -196,6 +196,125 @@ fn a_forward_with_a_lost_reply_is_still_owned_and_can_be_revoked() {
 }
 
 #[test]
+fn a_forward_exit_255_after_a_lost_reply_stays_owned_on_someone_elses_master() {
+    let (r, _dir) = rt_in("lost-forward-255");
+    let name = "forward-reply-255.example";
+    let host = add(&r, "lost reply", name, json!({}));
+    ok(&r, "host.connect", json!({"host_id":host}));
+    let socket = fake_master_socket(name);
+    let grant = ok(
+        &r,
+        "token.issue",
+        json!({
+            "label":"fixture","kind":"agent","subject":name,"scopes":["control"],"ttl_secs":60
+        }),
+    );
+    let lost = fake_dir().join(format!("{name}.lost-forward-255"));
+    let reject = fake_dir().join(format!("{name}.reject-cancel"));
+    let listener = fake_dir().join(format!("{name}.forward-listener"));
+    std::fs::write(&lost, []).unwrap();
+    std::fs::write(&reject, []).unwrap();
+    as_token(grant["token_id"].as_str().unwrap(), || {
+        assert_eq!(
+            code(
+                &r,
+                "forward.open",
+                json!({
+                    "host_id":host,"direction":"reverse","listen_port":49101,"target_port":3000
+                })
+            ),
+            "outcome_uncertain"
+        );
+    });
+    assert!(listener.exists());
+    let forward = ok(&r, "forward.list", json!({}))[0]["forward_id"].clone();
+    std::fs::remove_file(reject).unwrap();
+    let out = ok(&r, "token.revoke", json!({"token_id":grant["token_id"]}));
+    assert_eq!(out["stopped"]["forwards_closed"], json!([forward]));
+    assert_eq!(out["stopped"]["hosts_disconnected"], json!([]));
+    assert!(!listener.exists());
+    assert!(socket.exists());
+    assert_eq!(
+        ok(&r, "host.status", json!({"host_id":host}))["state"],
+        "connected"
+    );
+}
+
+#[test]
+fn paused_connect_does_not_hold_control_workers_needed_by_other_hosts() {
+    use std::{fs::OpenOptions, io::Write, process::Command, sync::mpsc, time::Instant};
+
+    let (r, socket, _dir) = start_daemon("control-pool");
+    let host = "paused-control-pool.example";
+    let id = add(&r, "paused", host, json!({}));
+    let other = add(&r, "other", "unrelated-control.example", json!({}));
+    let fifo = fake_dir().join(format!("{host}.resume"));
+    assert!(
+        Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let mut resume = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(fifo)
+        .unwrap();
+    let mut connector = Client::connect(&socket).unwrap();
+    let connect_id = id.clone();
+    let task = thread::spawn(move || {
+        connector.call(
+            "host.connect",
+            json!({"host_id":connect_id,"timeout_ms":25000}),
+        )
+    });
+    let marker = fake_dir().join(format!("{host}.started"));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !marker.exists() {
+        assert!(
+            Instant::now() < deadline,
+            "connect did not reach the barrier"
+        );
+        thread::yield_now();
+    }
+    let (tx, rx) = mpsc::channel();
+    let mut requests = Vec::new();
+    for target in (0..8).map(|_| id.clone()).chain([other.clone()]) {
+        let mut client = Client::connect(&socket).unwrap();
+        let tx = tx.clone();
+        requests.push(thread::spawn(move || {
+            let reply = client.call("host.status", json!({"host_id":target}));
+            let _ = tx.send((target, reply));
+        }));
+    }
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let replies: Vec<_> = (0..requests.len())
+        .map_while(|_| {
+            rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .ok()
+        })
+        .collect();
+    resume.write_all(b"resume\n").unwrap();
+    task.join().unwrap().unwrap();
+    for request in requests {
+        request.join().unwrap();
+    }
+    assert_eq!(replies.len(), 9, "control calls stalled behind connect");
+    for (target, reply) in replies {
+        if target == other {
+            assert_eq!(reply.unwrap()["state"], "disconnected");
+        } else {
+            let e = reply.unwrap_err();
+            assert!(
+                matches!(e, seyal_core::client::ClientError::Service(ref e) if e.code == "busy" && e.message.contains("another SSH operation")),
+                "{e}"
+            );
+        }
+    }
+}
+
+#[test]
 fn inconclusive_master_commands_preserve_the_socket_and_its_grant_owner() {
     let (r, _dir) = rt_in("master-control-failure");
     let host = "pending-master.example";
@@ -430,7 +549,7 @@ fn revocation_during_master_start_cleans_up_cold_connections_and_reconnects() {
         let token = ok(
             &r,
             "token.issue",
-            json!({"label": "fixture", "kind": "agent", "subject": host, "scopes": ["control"], "hosts": [id], "ttl_secs": 60}),
+            json!({"label": "fixture", "kind": "agent", "subject": host, "scopes": ["control"], "hosts": [format!("profile/{id}")], "ttl_secs": 60}),
         );
         let owner = token["token_id"].as_str().unwrap().to_owned();
         let (tx, rx) = mpsc::channel();
@@ -488,7 +607,7 @@ fn revocation_leaves_a_replacement_master_on_the_same_profile_running() {
     let token = ok(
         &r,
         "token.issue",
-        json!({"label": "fixture", "kind": "agent", "subject": "fixture", "scopes": ["control"], "hosts": [id], "ttl_secs": 60}),
+        json!({"label": "fixture", "kind": "agent", "subject": "fixture", "scopes": ["control"], "hosts": [format!("profile/{id}")], "ttl_secs": 60}),
     );
     as_token(token["token_id"].as_str().unwrap(), || {
         ok(&r, "host.connect", json!({"host_id": id}))

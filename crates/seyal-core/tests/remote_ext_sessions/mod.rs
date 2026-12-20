@@ -3,6 +3,68 @@
 use super::*;
 
 #[test]
+fn a_bare_destination_grant_cannot_open_a_saved_profile_with_a_legacy_id() {
+    let (r, dir) = rt_in("legacy-host-target");
+    drop(r);
+    // This ID predates opaque saved-profile IDs. It is also a valid bare SSH alias.
+    let profiles = json!([{"id":"h1","label":"legacy fixture","host":"h1","port":2222}]);
+    let ext = dir.join("ext");
+    std::fs::create_dir_all(&ext).unwrap();
+    std::fs::write(ext.join("hosts.json"), profiles.to_string()).unwrap();
+    let r = Runtime::with_state(Some(dir.join("layout.json")));
+    let imported = ok(&r, "host.list", json!({}));
+    assert_eq!(imported[0]["host_id"], "h1");
+    assert_eq!(imported[0]["port"], 2222);
+    let issue = |hosts: Value| {
+        let grant = ok(
+            &r,
+            "token.issue",
+            json!({
+                "label":"fixture","kind":"agent","subject":"legacy","scopes":["read","control"],
+                "hosts":hosts,"ttl_secs":60
+            }),
+        );
+        let auth = ok(&r, "core.auth", json!({"token":grant["token"]}));
+        let mut caller = Caller::full();
+        caller.scopes = serde_json::from_value(auth["scopes"].clone()).unwrap();
+        caller.hosts = serde_json::from_value(auth["hosts"].clone()).unwrap();
+        caller.token = auth["token_id"].as_str().map(str::to_owned);
+        caller
+    };
+    let saved = json!({"host":"h1","host_id":"h1"});
+    let bare = issue(json!(["h1"]));
+    let event = json!({"host_id":"h1"});
+    assert!(!seyal_core::events::poll::visible_to(&bare, &event));
+    access::with_caller(Some(bare), || {
+        assert_eq!(code(&r, "remote.open_session", saved.clone()), "denied");
+        assert_eq!(code(&r, "host.status", json!({"host_id":"h1"})), "denied");
+        assert!(ok(&r, "remote.open_session", json!({"host":"h1"}))["session"].is_string());
+    });
+    let profile_only = issue(json!(["profile/h1"]));
+    assert!(seyal_core::events::poll::visible_to(&profile_only, &event));
+    assert!(
+        r.gate(&profile_only, "host.status", &json!({"host_id":"h1"}))
+            .is_ok()
+    );
+    assert!(
+        r.gate(&profile_only, "remote.open_session", &json!({"host":"h1"}))
+            .is_err()
+    );
+    assert!(
+        r.gate(
+            &profile_only,
+            "remote.open_session",
+            &json!({"host":"profile/h1"})
+        )
+        .is_err()
+    );
+    let both = issue(json!(["h1", "profile/h1"]));
+    access::with_caller(Some(both), || {
+        assert!(ok(&r, "remote.open_session", saved)["session"].is_string());
+    });
+}
+
+#[test]
 fn handoff_preserves_the_broadcast_boundary_between_ports_on_one_host() {
     use std::process::{Command, Stdio};
 
@@ -150,7 +212,7 @@ fn a_deleted_profile_grant_cannot_authorize_its_replacement_after_restart() {
         "token.issue",
         json!({
             "label": "saved host fixture", "kind": "agent", "subject": "fixture",
-            "scopes": ["control"], "hosts": [destination, deleted], "ttl_secs": 60,
+            "scopes": ["control"], "hosts": [destination, format!("profile/{deleted}")], "ttl_secs": 60,
         }),
     );
     ok(&r, "host.remove", json!({"host_id": deleted}));
@@ -454,7 +516,7 @@ fn a_saved_profile_and_attachment_require_their_own_authority() {
     let other = add(&r, "other", host, json!({"port": 2202}));
     let destination = format!("me@{host}");
     let mut caller = Caller::full();
-    caller.hosts = Some(vec![destination.clone(), granted.clone()]);
+    caller.hosts = Some(vec![destination.clone(), format!("profile/{granted}")]);
     r.gate(&caller, "remote.session", &json!({"host": destination}))
         .expect("the destination-only grant still works for a bare host");
     r.gate(

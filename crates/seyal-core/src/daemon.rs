@@ -15,7 +15,7 @@ pub fn run(
     rt: Arc<Runtime>,
     socket: PathBuf,
     restart_args: Vec<String>,
-    adopt: Option<PathBuf>,
+    adopt: Option<crate::persistence::live::Incoming>,
     others: &[PathBuf],
 ) -> Result<()> {
     crate::persistence::live::set_socket(&socket);
@@ -66,8 +66,8 @@ pub fn run(
             }
         }
     });
-    if let Some(hs) = adopt {
-        let mut conn = match crate::persistence::live::adopt(&rt, &hs) {
+    if let Some(incoming) = adopt {
+        let mut conn = match crate::persistence::live::adopt(&rt, incoming) {
             Ok(c) => c,
             Err(e) => {
                 eprintln!("handoff failed: {e}");

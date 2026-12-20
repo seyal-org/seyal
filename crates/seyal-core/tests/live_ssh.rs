@@ -188,6 +188,7 @@ fn setup() -> Option<Live> {
     std::fs::write(
         dir.join("config"),
         conf("livebox", "known_hosts")
+            + &conf("lifelinebox", "known_hosts")
             + &conf("paneeditbox", "known_hosts")
             + "  ControlMaster auto\n  ControlPersist 60\n  ConnectTimeout 3\n"
             + &conf("freepanebox", "known_hosts")
@@ -211,6 +212,13 @@ fn setup() -> Option<Live> {
 root="{}"
 case " $* " in
   *" -- freepanebox ") cd "$root" || exit 1;;
+  *" -- lifelinebox "*)
+    for arg do
+      case "$arg" in
+        ControlPath=*) printf '%s\n' "${{arg#ControlPath=}}" > "$root/lifeline-socket";;
+        ControlMaster=yes) printf '%s\n' "$$" > "$root/lifeline-master-pid";;
+      esac
+    done;;
   *" -- paneeditbox "*)
     for arg do
       case "$arg" in
@@ -295,6 +303,20 @@ fn open_forward(r: &Arc<Runtime>, params: Value) -> (u16, Value) {
         }
     }
     panic!("forward.open: no free port after 20 tries; last error: {last}");
+}
+
+fn assert_forwarded_ssh_banner(port: u16) {
+    let mut stream = TcpStream::connect_timeout(
+        &std::net::SocketAddr::from(([127, 0, 0, 1], port)),
+        Duration::from_secs(3),
+    )
+    .unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let mut prefix = [0; 4];
+    stream.read_exact(&mut prefix).unwrap();
+    assert_eq!(&prefix, b"SSH-");
 }
 
 fn free_port() -> u16 {
@@ -513,6 +535,11 @@ fn live_ssh_sessions_reuse_only_the_master_for_their_connection_settings() {
 
     ok(&r, "host.edit", json!({"host_id": id, "port": l.port}));
     ok(&r, "host.connect", json!({"host_id": id}));
+    let (forward_port, forward) = open_forward(
+        &r,
+        json!({"host_id":id,"direction":"local","target_port":22}),
+    );
+    assert_forwarded_ssh_banner(forward_port);
     let master_pid: i32 = std::fs::read_to_string(l.dir.join("pane-master-pid"))
         .unwrap()
         .trim()
@@ -531,6 +558,11 @@ fn live_ssh_sessions_reuse_only_the_master_for_their_connection_settings() {
     );
     assert!(socket().exists());
     assert_eq!(
+        ok(&r, "forward.list", json!({}))[0]["forward_id"],
+        forward["forward_id"]
+    );
+    assert_forwarded_ssh_banner(forward_port);
+    assert_eq!(
         ok(
             &r,
             "host.edit",
@@ -547,6 +579,130 @@ fn live_ssh_sessions_reuse_only_the_master_for_their_connection_settings() {
         rustix::process::test_kill_process(pid),
         Err(rustix::io::Errno::SRCH)
     );
+}
+
+#[test]
+fn killing_the_daemon_closes_a_real_ssh_master_and_its_forward() {
+    struct RetireFixture<'a> {
+        config: &'a Path,
+        socket: &'a Path,
+        armed: bool,
+    }
+    impl Drop for RetireFixture<'_> {
+        fn drop(&mut self) {
+            if self.armed {
+                let _ = Command::new("ssh")
+                    .arg("-F")
+                    .arg(self.config)
+                    .arg("-S")
+                    .arg(self.socket)
+                    .args(["-o", "ConnectTimeout=1", "-O", "exit", "--", "lifelinebox"])
+                    .output();
+            }
+        }
+    }
+
+    let l = need_live!();
+    let sock = common::unique_dir("ssh-parent-exit").join("core.sock");
+    let mut daemon = common::Daemon {
+        child: Command::new(env!("CARGO_BIN_EXE_seyald"))
+            .arg(&sock)
+            .env("SEYAL_SSH", l.dir.join("ssh"))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+        extra: vec![],
+    };
+    common::wait_ready(&sock);
+    let mut client = seyal_core::client::Client::connect(&sock).unwrap();
+    let profile = client
+        .call(
+            "host.add",
+            json!({"host":"lifelinebox","label":"lifeline fixture"}),
+        )
+        .unwrap();
+    let host_id = &profile["host_id"];
+    client
+        .call("host.connect", json!({"host_id":host_id}))
+        .unwrap();
+    let master_pid: i64 = std::fs::read_to_string(l.dir.join("lifeline-master-pid"))
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    let ctl = PathBuf::from(
+        std::fs::read_to_string(l.dir.join("lifeline-socket"))
+            .unwrap()
+            .trim(),
+    );
+    let config = l.dir.join("config");
+    let mut cleanup = RetireFixture {
+        config: &config,
+        socket: &ctl,
+        armed: true,
+    };
+    assert!(ctl.exists());
+    let port = (0..20)
+        .find_map(|_| {
+            let port = free_port();
+            match client.call(
+                "forward.open",
+                json!({"host_id":host_id,"direction":"local","listen_port":port,"target_port":22}),
+            ) {
+                Ok(_) => Some(port),
+                Err(seyal_core::client::ClientError::Service(e))
+                    if matches!(e.code.as_str(), "port_in_use" | "forward_failed") =>
+                {
+                    None
+                }
+                Err(e) => panic!("forward.open: {e}"),
+            }
+        })
+        .expect("a local port for the forwarding test");
+    assert_forwarded_ssh_banner(port);
+
+    daemon.kill().unwrap();
+    assert!(!daemon.wait().unwrap().success());
+    let pid_text = master_pid.to_string();
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let state = Command::new("ps")
+            .args(["-o", "stat=", "-p", &pid_text])
+            .output()
+            .unwrap();
+        let exited = !state.status.success()
+            || String::from_utf8_lossy(&state.stdout)
+                .trim_start()
+                .starts_with('Z');
+        let forwarding = TcpStream::connect_timeout(
+            &std::net::SocketAddr::from(([127, 0, 0, 1], port)),
+            Duration::from_millis(100),
+        )
+        .is_ok();
+        if exited && !forwarding {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "master or forward survived the daemon"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let probe = Command::new("ssh")
+        .arg("-F")
+        .arg(&config)
+        .arg("-S")
+        .arg(&ctl)
+        .args(["-O", "check", "--", "lifelinebox"])
+        .output()
+        .unwrap();
+    assert!(
+        !probe.status.success(),
+        "the old control socket still answers"
+    );
+    cleanup.armed = false;
 }
 
 #[test]

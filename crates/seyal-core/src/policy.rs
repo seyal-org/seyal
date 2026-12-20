@@ -20,7 +20,7 @@ use crate::{access, policy_table, runtime::ActionSpec};
 /// in scope, targets, effect, sensitivity, idempotency, cancellation or delegation). A test compares
 /// the registry with `tests/fixtures/policy-snapshot.json` and fails on a change that did not bump
 /// it, so clients can rely on `api.schema.policy_revision` to detect such changes.
-pub const POLICY_REVISION: u32 = 10;
+pub const POLICY_REVISION: u32 = 11;
 
 /// What an action does to the world, coarsest first. A caller's scope bounds the effect it may
 /// request; the effect also says what an approval or schedule would be authorizing.
@@ -284,6 +284,11 @@ const TARGET_NAMES: &[&str] = &["session", "pane", "host", "host_id"];
 /// hostname field (the target is `host_id`). Reviewed exceptions, each with its reason.
 const NOT_TARGETS: &[(&str, &str)] = &[("host.edit", "host")];
 
+/// Whether this parameter is editable data despite sharing a target parameter's name.
+pub fn is_target_data(action: &str, parameter: &str) -> bool {
+    NOT_TARGETS.contains(&(action, parameter))
+}
+
 /// Everything wrong with the registry; empty when it is consistent. Run by CI (`tests/authz.rs`)
 /// and at the first `Runtime::new`, which refuses to start on a non-empty result.
 pub fn problems(specs: &[ActionSpec]) -> Vec<String> {
@@ -348,7 +353,7 @@ pub fn problems(specs: &[ActionSpec]) -> Vec<String> {
             for a in &args {
                 if TARGET_NAMES.contains(&a.name.as_str())
                     && !declared.contains(&a.name.as_str())
-                    && !NOT_TARGETS.contains(&(n, a.name.as_str()))
+                    && !is_target_data(n, &a.name)
                 {
                     out.push(format!(
                         "{n}: parameter {} names a target but is not in the declared target schema {declared:?}",
