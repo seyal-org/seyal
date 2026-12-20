@@ -334,6 +334,13 @@ fn toml_install(pp: &Path, install: bool, confirm: bool, snippet: &str) -> CallR
     } else {
         String::new()
     };
+    // Nothing is decided from raw lines until the whole file is known to be valid TOML.
+    let Ok(original) = text.parse::<toml_edit::DocumentMut>() else {
+        return Err(err(
+            "refused",
+            "the config is not valid TOML; it was not touched",
+        ));
+    };
     let (mut outside, mut inside, mut in_block) = (Vec::new(), Vec::new(), false);
     let (mut begins, mut ends) = (0, 0);
     for line in text.lines() {
@@ -354,6 +361,14 @@ fn toml_install(pp: &Path, install: bool, confirm: bool, snippet: &str) -> CallR
         return Err(err(
             "refused",
             "the managed block is damaged or duplicated; it was not touched",
+        ));
+    }
+    // A block is ours only when it holds exactly our one line and that line is a root `notify`
+    // of the parsed file (a marker pair inside a string, or a block after a table header, is not).
+    if begins == 1 && (inside != [snippet] || !original.contains_key("notify")) {
+        return Err(err(
+            "refused",
+            "the managed block was edited; it was not touched",
         ));
     }
     // A notify of the user's own (outside our block) is theirs: refuse rather than shadow it.
@@ -390,14 +405,19 @@ fn toml_install(pp: &Path, install: bool, confirm: bool, snippet: &str) -> CallR
     } else {
         format!("{rest}\n")
     };
-    if install && new.parse::<toml_edit::DocumentMut>().is_err() {
+    // Every proposed write is checked: it must parse, and carry our root `notify` exactly when
+    // installing and none when uninstalling.
+    let valid = new
+        .parse::<toml_edit::DocumentMut>()
+        .is_ok_and(|d| d.contains_key("notify") == install);
+    if !valid {
         return Err(err(
             "refused",
-            "the composed config would not be valid TOML; it was not touched",
+            "the change would not be valid TOML; it was not touched",
         ));
     }
     let unchanged = if install {
-        begins == 1 && inside == [snippet] && text == new
+        begins == 1 && text == new
     } else {
         begins == 0
     };

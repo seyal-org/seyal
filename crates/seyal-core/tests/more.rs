@@ -2085,3 +2085,59 @@ fn toml_hook_install_is_a_managed_block_and_never_shadows_user_notify() {
         "invalid_params"
     );
 }
+
+// AGT-019: the managed block is only ever ours, and every write is validated
+#[test]
+fn toml_hook_install_refuses_edited_blocks_strings_and_invalid_files() {
+    let (rt, d) = rt();
+    let f = d.join("config.toml");
+    let go = json!({"kind": "codex", "path": f.to_str().unwrap(), "confirm": true});
+    let mut un = go.clone();
+    un["op"] = json!("uninstall");
+    let snippet = rt
+        .call("integration.hook_snippet", json!({"kind": "codex"}))
+        .unwrap()["content"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(
+        snippet.starts_with("notify = [\"/bin/sh\", \"-c\", \""),
+        "{snippet}"
+    );
+    let refused = |rt: &Arc<Runtime>, a: &Value, body: &str| {
+        std::fs::write(&f, body).unwrap();
+        assert_eq!(
+            code(rt.call("integration.hook_install", a.clone())),
+            "refused",
+            "{body}"
+        );
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), body);
+    };
+    // (a) a block holding a table header would turn `x` into a duplicate root key
+    let edited =
+        format!("x = 1\n# seyal-managed:begin\n{snippet}\n[other]\n# seyal-managed:end\nx = 2\n");
+    refused(&rt, &un, &edited);
+    refused(&rt, &go, &edited);
+    // (b) a marker pair inside a multiline string is the user's text
+    let in_string = "s = \"\"\"\n# seyal-managed:begin\nkeep me\n# seyal-managed:end\n\"\"\"\n";
+    std::fs::write(&f, in_string).unwrap();
+    assert_eq!(
+        code(rt.call("integration.hook_install", un.clone())),
+        "refused"
+    );
+    assert_eq!(std::fs::read_to_string(&f).unwrap(), in_string);
+    refused(&rt, &go, in_string);
+    // (c) an invalid original is never modified
+    refused(&rt, &go, "this is = not [valid\n");
+    refused(&rt, &un, "this is = not [valid\n");
+    // (d) the normal round trip, with the snippet bytes unchanged
+    let plain = "model = \"x\"\n";
+    std::fs::write(&f, plain).unwrap();
+    rt.call("integration.hook_install", go.clone()).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&f).unwrap(),
+        format!("# seyal-managed:begin\n{snippet}\n# seyal-managed:end\n\n{plain}")
+    );
+    rt.call("integration.hook_install", un).unwrap();
+    assert_eq!(std::fs::read_to_string(&f).unwrap(), plain);
+}

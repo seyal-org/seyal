@@ -33,7 +33,7 @@ The first edit to an existing configuration keeps a `.before-seyal` backup. Inst
 
 **Not in release 2026.12.16:** a `toml_notify` entry is a single row, exactly `["agent-turn-complete", "idle"]`.
 
-**Not in release 2026.12.16:** for `json` settings, uninstalling and installing again remove only the commands Seyal added (the ones it marked), under any event in the file, and leave your own hooks, including ones in the same group. An event left with no hooks after that is removed. A `toml_notify` kind adds or removes only its managed block, and refuses to install beside a `notify` key of your own.
+**Not in release 2026.12.16:** for `json` settings, uninstalling and installing again remove only the commands Seyal added (the ones it marked), under any event in the file, and leave your own hooks, including ones in the same group. An event left with no hooks after that is removed. A `toml_notify` kind adds or removes only its managed block. It refuses invalid TOML, refuses to install beside a root `notify` key of your own, and refuses to touch a managed block that was edited.
 
 **Not in release 2026.12.16:** changing `legacy_hooks` on a kind that already exists needs approval, as changing its `hooks` profile does.
 
