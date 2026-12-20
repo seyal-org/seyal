@@ -67,6 +67,8 @@ mod health_banner;
 mod hints;
 #[path = "app/hover_card.rs"]
 mod hover_card;
+#[path = "icon_metrics.rs"]
+mod icon_metrics;
 #[path = "input.rs"]
 mod input;
 #[cfg(test)]

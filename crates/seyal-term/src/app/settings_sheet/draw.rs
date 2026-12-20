@@ -927,7 +927,12 @@ pub(super) fn build_with(
         };
         super::draw_extra::section_icon(
             &mut out,
-            [r[0] + icon * 0.5 + 2.0, r[1] + 5.0, 20.0, 20.0],
+            [
+                r[0] + icon * 0.5 + 2.0,
+                r[1] + (NAV_ROW - crate::app::icon_metrics::SETTINGS_NAV) * 0.5,
+                crate::app::icon_metrics::SETTINGS_NAV,
+                crate::app::icon_metrics::SETTINGS_NAV,
+            ],
             &sec.id,
             ink,
         );

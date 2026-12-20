@@ -24,7 +24,7 @@ const MIN_BODY: f32 = 56.0;
 const ROW: f32 = 46.0;
 const CAPTION: f32 = 24.0;
 const PAD: f32 = 8.0;
-/// A rail item: a 32 pt tile with room around it.
+/// A rail item: a 28 pt tile with room around it.
 const RAIL_ROW: f32 = 44.0;
 /// The most the rail's section keeps while the tab list is long (agents, processes, "+N").
 const RAIL_MIN_ROWS: usize = 4;
@@ -216,7 +216,12 @@ impl PanelsState {
         if self.rail_shown() {
             let items = self.rail_items();
             if items.is_empty() {
-                layout.empty = Some([x + (w - 32.0) * 0.5, y + 10.0, 32.0, 32.0]);
+                layout.empty = Some([
+                    x + (w - crate::app::icon_metrics::TILE_RAIL) * 0.5,
+                    y + 10.0,
+                    crate::app::icon_metrics::TILE_RAIL,
+                    crate::app::icon_metrics::TILE_RAIL,
+                ]);
                 return layout;
             }
             let room = (((h - 10.0) / RAIL_ROW).floor() as usize).max(1);
@@ -614,7 +619,7 @@ pub(in crate::app) fn rail_more_tile(
     colors: ChromeColors,
 ) {
     use crate::app::tokens;
-    let size = 32.0;
+    let size = crate::app::icon_metrics::TILE_RAIL;
     let tile = [
         rect[0] + (rect[2] - size) * 0.5,
         rect[1] + (rect[3] - size.min(rect[3])) * 0.5,
@@ -661,7 +666,7 @@ fn draw_rail_agent(
             (process_tile(state, bg), Some(Status::Running))
         }
     };
-    let size = 32.0;
+    let size = crate::app::icon_metrics::TILE_RAIL;
     let at = [
         rect[0] + (rect[2] - size) * 0.5,
         rect[1] + (rect[3] - size) * 0.5,
@@ -725,7 +730,7 @@ fn draw_row(
             )
         }
     };
-    let tile_size = 22.0;
+    let tile_size = crate::app::icon_metrics::TILE_ROW;
     let tile_x = x + 8.0;
     // A row's state is its chip; the tile carries no dot.
     super::draw::tile(

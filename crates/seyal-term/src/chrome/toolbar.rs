@@ -15,13 +15,21 @@ fn draw_jump(scene: &mut UiScene, [x, y, w, h]: Rect, hot: bool, colors: ChromeC
         },
         NONE,
     );
-    icon(scene, [x + 11.0 + 7.0, y + h * 0.5], Icon::Search, t3);
+    icon(
+        scene,
+        [
+            x + 11.0 + super::super::icon_metrics::SEARCH_GLYPH * 0.5,
+            y + h * 0.5,
+        ],
+        Icon::Search,
+        t3,
+    );
     let chord = super::kit::format_chord(JUMP_CHORD, super::kit::MAC);
     let chord_w = super::kit::text_width(&chord, 11.0) + 4.0;
     label(
         scene,
         [
-            x + 11.0 + 14.0 + 8.0,
+            x + 11.0 + super::super::icon_metrics::SEARCH_GLYPH + 8.0,
             y,
             (w - 10.0 - chord_w - 33.0 - 8.0).max(0.0),
             h,
@@ -101,7 +109,7 @@ const BAR_PAD_RIGHT: f32 = 14.0;
 const CAPSULE_PAD_LEFT: f32 = 8.0;
 const CAPSULE_PAD_RIGHT: f32 = 12.0;
 const CAPSULE_GAP: f32 = 8.0;
-const CAPSULE_TILE: f32 = 18.0;
+const CAPSULE_TILE: f32 = super::super::icon_metrics::TILE_COMPACT;
 /// Space between the tray and the "+" / "⋯" buttons beside it.
 const TRAY_BUTTONS_GAP: f32 = 6.0;
 
@@ -516,7 +524,7 @@ impl Toolbar {
                 shape(scene, *rect, 11.0, NONE, colors.accent);
             }
             // The tile carries the program and, as its corner dot, the verified status.
-            let tile = 18.0;
+            let tile = CAPSULE_TILE;
             super::process_tile::draw(
                 scene,
                 [x + 8.0, y + (h - tile) * 0.5],

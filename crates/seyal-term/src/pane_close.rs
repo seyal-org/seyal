@@ -502,7 +502,7 @@ pub(crate) struct Layout {
 
 pub(crate) const DIALOG_WIDTH: f32 = 380.0;
 const PAD: f32 = 20.0;
-const TILE: f32 = 36.0;
+const TILE: f32 = super::icon_metrics::TILE_DIALOG;
 const TITLE_LINE: f32 = 20.0;
 const TEXT_LINE: f32 = 18.0;
 const BUTTON_H: f32 = 30.0;

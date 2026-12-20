@@ -86,7 +86,7 @@ Increase Contrast: the client reads the macOS preference and uses it to turn ani
   - title-bar capsule 15 (tray) / 11 (tab)
   - popover 16
   - menu row and button 9–10
-  - process tile: 10 (32 pt), 9 (30 pt), 6 (18 pt)
+  - process tile: 9 (28 pt), 8 (26 pt), 6 (18 pt), 5 (16 pt)
   - chip 9
 - `ui.pane_radius`, `ui.pane_gap` and `ui.border_width` stay user settings, with the defaults above.
 
@@ -97,17 +97,18 @@ A tile is a rounded square: a two-stop gradient of the process colour, a top glo
 The mapping from executable to glyph and colour is a **manifest**. Seyal ships a documented default, the user can extend or override it in config, and unknown executables get a neutral terminal tile. `ui.show_process_icon` defaults to `true`.
 
 Sizes:
-- 32 pt in the rail
-- 30 pt in the inbox
-- 24 pt in sidebar rows and headers
-- 18 pt for nested pane rows
+- 28 pt in the rail
+- 26 pt in the inbox
+- 18 pt in sidebar rows and headers
+- 16 pt for nested pane rows
+- 18 pt title-bar workspace orb, matching the sidebar row tile
 
 ## 5. Components
 
 Each component lists its states: default, hover, selected, keyboard focus, disabled, busy, failure, and narrow or overflow.
 
 - **Workspace button** (title bar): orb in the workspace colour, name, host subtitle, a pip with the waiting count of *other* workspaces, and a chevron. It opens the workspace dropdown.
-- **Jump to anything** (title bar): 190 x 32 pt, radius 11, `tray` fill (`hover` under the pointer), a 14 pt search glyph, 12.5 pt text and the palette chord at the right (11 pt), all in `text-3`. It sits 8 pt before the bell and opens the command palette (the same open-palette action as the shortcut). It hides when the bar lacks room beside the workspace button, and title-bar tabs keep their room before it does; it takes no hold-⌘ badge because it shows its chord.
+- **Jump to anything** (title bar): 190 x 32 pt, radius 11, `tray` fill (`hover` under the pointer), a 13 pt search glyph, 12.5 pt text and the palette chord at the right (11 pt), all in `text-3`. It sits 8 pt before the bell and opens the command palette (the same open-palette action as the shortcut). It hides when the bar lacks room beside the workspace button, and title-bar tabs keep their room before it does; it takes no hold-⌘ badge because it shows its chord.
 - **Workspace dropdown:**
   - "Filter or create…" field
   - rows grouped by host, each with a check for current, orb, name, waiting pip and ⌥⌘1–9
