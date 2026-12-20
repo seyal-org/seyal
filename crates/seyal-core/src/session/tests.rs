@@ -47,14 +47,54 @@ fn automatic_enqueue_rejects_unpublished_output_and_new_human_input() {
     session.write_raw(b"trigger\n".to_vec());
     received.recv_timeout(Duration::from_secs(10)).unwrap();
     let pending = session.try_submit_raw(b"automatic\r".to_vec(), screen_generation);
+    let direct = session.try_submit_prompt("direct".into(), screen_generation, true);
     unblock.send(()).unwrap();
     assert_eq!(pending.unwrap_err().code, "not_ready");
+    assert_eq!(direct.unwrap_err().code, "not_ready");
     assert!(wait_for(&session, "approve this action"));
 
     let screen_generation = session.generation();
     session.type_text("draft".into());
     let drafted = session.try_submit_raw(b"automatic\r".to_vec(), screen_generation);
     assert_eq!(drafted.unwrap_err().code, "human_active");
+}
+
+#[test]
+fn output_read_before_work_intake_only_sets_the_deferred_baseline() {
+    let argv = [
+        "/bin/sh".into(),
+        "-c".into(),
+        "stty -echo; echo ready; read first; echo 'old prompt'; read second; echo 'new prompt'; sleep 60".into(),
+    ];
+    let session = Session::spawn(&argv, 40, 5, || {}).unwrap();
+    assert!(wait_for(&session, "ready"));
+    let (read, received) = mpsc::channel();
+    let (unblock, released) = mpsc::channel();
+    session.set_tap(Some(Box::new(move |_| {
+        let _ = read.send(());
+        let _ = released.recv();
+        false
+    })));
+    session.write_raw(b"first\n".to_vec());
+    received.recv_timeout(Duration::from_secs(10)).unwrap();
+    let (_, at, baseline) = session.begin_work_screen();
+    let work = crate::agent::ReportedWork::after_pending_output(at);
+    unblock.send(()).unwrap();
+    assert!(baseline.is_none());
+
+    assert!(wait_for(&session, "old prompt"));
+    let old = session.snapshot();
+    assert!(old.output_at.is_some_and(|received_at| received_at <= at));
+    let (captured_at, fingerprint) = old.work_baseline(at).unwrap();
+    assert!(captured_at >= at);
+    let old_text = crate::runtime::screen_text(&old.screen);
+    assert_eq!(fingerprint, Some(screen_fingerprint(&old_text)));
+    assert!(work.awaits_live_output(&old_text, &old));
+
+    session.write_raw(b"second\n".to_vec());
+    assert!(wait_for(&session, "new prompt"));
+    let latest = session.snapshot();
+    assert!(!work.awaits_live_output(&crate::runtime::screen_text(&latest.screen), &latest));
 }
 
 #[test]
@@ -172,7 +212,13 @@ fn a_no_op_before_the_first_output_does_not_make_a_viewport_baseline() {
         "stty -echo; read trigger; echo first-prompt; sleep 60".into(),
     ];
     let session = Session::spawn(&argv, 40, 5, || {}).unwrap();
-    assert!(!session.jump_prompt(-1).unwrap());
+    let initial_generation = session.generation();
+    session.scroll(Scroll::Bottom);
+    assert_ne!(
+        session.wait_change(initial_generation, Duration::from_secs(10)),
+        initial_generation
+    );
+    assert!(session.snapshot().viewport_baseline.is_none());
     session.write_raw(b"trigger\n".to_vec());
     assert!(wait_for(&session, "first-prompt"));
     assert!(session.snapshot().viewport_baseline.is_none());

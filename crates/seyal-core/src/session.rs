@@ -52,7 +52,7 @@ const READ_CHUNK: usize = 64 * 1024;
 const SYNC_MAX: std::time::Duration = std::time::Duration::from_millis(1000);
 
 enum Msg {
-    Output(Vec<u8>),
+    Output(Vec<u8>, std::time::Instant),
     /// The output side of the PTY ended (the child may still be running).
     Eof,
     /// The child was reaped with this exit code (sent after `Eof`; see `reap_after_eof`).
@@ -114,7 +114,7 @@ impl Msg {
     }
 
     fn needs_screen_update(&self) -> bool {
-        matches!(self, Self::Output(_)) || self.may_move_viewport()
+        matches!(self, Self::Output(..)) || self.may_move_viewport()
     }
 }
 
@@ -149,6 +149,39 @@ struct Shared {
     viewport_baseline: Option<(std::time::Instant, u64)>,
     /// Queued PTY output or viewport requests that have not reached a published screen.
     pending_screen_updates: usize,
+    /// The first published screen after pending updates at work intake have drained.
+    deferred_work_screen: Option<DeferredWorkScreen>,
+}
+
+#[derive(Clone, Copy)]
+enum DeferredWorkScreen {
+    Pending(std::time::Instant),
+    Captured {
+        requested_at: std::time::Instant,
+        captured_at: std::time::Instant,
+        fingerprint: Option<u64>,
+    },
+}
+
+impl Shared {
+    fn register_output(&mut self) -> std::time::Instant {
+        self.pending_screen_updates += 1;
+        std::time::Instant::now()
+    }
+
+    fn retire_screen_updates(&mut self, count: usize) {
+        self.pending_screen_updates -= count;
+        if self.pending_screen_updates == 0
+            && let Some(DeferredWorkScreen::Pending(requested_at)) = self.deferred_work_screen
+        {
+            self.deferred_work_screen = Some(DeferredWorkScreen::Captured {
+                requested_at,
+                captured_at: std::time::Instant::now(),
+                fingerprint: (self.screen.scroll.offset == 0)
+                    .then(|| screen_fingerprint(&crate::runtime::screen_text(&self.screen))),
+            });
+        }
+    }
 }
 
 /// Observer of raw program output (for opt-in capture). Returns false to detach itself.
@@ -179,10 +212,27 @@ pub struct Snapshot {
     pub generation: u64,
     pub(crate) output_at: Option<std::time::Instant>,
     pub(crate) viewport_baseline: Option<(std::time::Instant, u64)>,
+    deferred_work_screen: Option<DeferredWorkScreen>,
     /// The child has exited and its output is drained.
     pub exited: bool,
     /// The program's output ended. The child may still be running (`exited` is false then).
     pub output_ended: bool,
+}
+
+impl Snapshot {
+    pub(crate) fn work_baseline(
+        &self,
+        work_at: std::time::Instant,
+    ) -> Option<(std::time::Instant, Option<u64>)> {
+        match self.deferred_work_screen {
+            Some(DeferredWorkScreen::Captured {
+                requested_at,
+                captured_at,
+                fingerprint,
+            }) if requested_at == work_at => Some((captured_at, fingerprint)),
+            _ => None,
+        }
+    }
 }
 
 impl Session {
@@ -295,8 +345,8 @@ impl Session {
         let mut reader = spawned.reader;
         let out = tx.clone();
         if !replay.is_empty() {
-            shared.0.locked().pending_screen_updates += 1;
-            let _ = tx.send(Msg::Output(replay.to_vec()));
+            let received_at = shared.0.locked().register_output();
+            let _ = tx.send(Msg::Output(replay.to_vec(), received_at));
         }
         let tap: Arc<Mutex<Option<Tap>>> = Arc::new(Mutex::new(None));
         let reader_tap = tap.clone();
@@ -316,14 +366,17 @@ impl Session {
                             Ok(0) | Err(_) => break,
                             Ok(n) => {
                                 // Register the chunk before it can enter the engine queue.
-                                reader_state.0.locked().pending_screen_updates += 1;
+                                let received_at = reader_state.0.locked().register_output();
                                 {
                                     let mut g = reader_tap.locked();
                                     if g.as_mut().is_some_and(|t| !t(&buf[..n])) {
                                         *g = None;
                                     }
                                 }
-                                if out.send(Msg::Output(buf[..n].to_vec())).is_err() {
+                                if out
+                                    .send(Msg::Output(buf[..n].to_vec(), received_at))
+                                    .is_err()
+                                {
                                     return;
                                 }
                             }
@@ -459,7 +512,8 @@ impl Session {
     /// Feeds bytes to the terminal emulator as if the program had printed them. The program
     /// itself is not touched; used to clear or reset the emulator without killing the child.
     pub fn inject_output(&self, bytes: Vec<u8>) {
-        self.send(Msg::Output(bytes));
+        let received_at = self.shared.0.locked().register_output();
+        let _ = self.tx.send(Msg::Output(bytes, received_at));
     }
 
     pub fn key(&self, press: KeyPress) {
@@ -544,7 +598,7 @@ impl Session {
     pub(crate) fn try_submit_prompt(
         &self,
         text: String,
-        expected_screen: Option<u64>,
+        expected_screen: u64,
         protect_draft: bool,
     ) -> Result<(), crate::proto::ErrorBody> {
         self.try_submit(Msg::PasteAndSubmit(text), expected_screen, protect_draft)
@@ -556,13 +610,13 @@ impl Session {
         bytes: Vec<u8>,
         expected_screen: u64,
     ) -> Result<(), crate::proto::ErrorBody> {
-        self.try_submit(Msg::Raw(bytes), Some(expected_screen), true)
+        self.try_submit(Msg::Raw(bytes), expected_screen, true)
     }
 
     fn try_submit(
         &self,
         msg: Msg,
-        expected_screen: Option<u64>,
+        expected_screen: u64,
         protect_draft: bool,
     ) -> Result<(), crate::proto::ErrorBody> {
         let human = self.human.locked();
@@ -576,11 +630,9 @@ impl Session {
         // cannot get in front of a submission authorized by an older snapshot.
         let mut shared = self.shared.0.locked();
         if shared.exited
-            || expected_screen.is_some_and(|generation| {
-                generation != shared.generation
-                    || shared.pending_screen_updates != 0
-                    || shared.screen.scroll.offset != 0
-            })
+            || expected_screen != shared.generation
+            || shared.pending_screen_updates != 0
+            || shared.screen.scroll.offset != 0
         {
             return Err(crate::runtime::err(
                 "not_ready",
@@ -641,7 +693,7 @@ impl Session {
         self.shared.0.locked().pending_screen_updates += 1;
         let result = self.pty.locked().resize_with_cell_size(cols, rows, cell);
         if result.is_err() || self.tx.send(Msg::Resize(cols, rows, cell)).is_err() {
-            self.shared.0.locked().pending_screen_updates -= 1;
+            self.shared.0.locked().retire_screen_updates(1);
         }
         result?;
         Ok(())
@@ -709,9 +761,24 @@ impl Session {
             generation: s.generation,
             output_at: s.output_at,
             viewport_baseline: s.viewport_baseline,
+            deferred_work_screen: s.deferred_work_screen,
             exited: s.exited,
             output_ended: s.eof,
         }
+    }
+
+    /// Work starting while output is pending must use the first caught-up screen.
+    /// Returning no screen reserves that baseline for this work observation.
+    pub(crate) fn begin_work_screen(&self) -> (u64, std::time::Instant, Option<Arc<Screen>>) {
+        let mut shared = self.shared.0.locked();
+        let at = std::time::Instant::now();
+        let screen = if shared.pending_screen_updates == 0 {
+            Some(Arc::clone(&shared.screen))
+        } else {
+            shared.deferred_work_screen = Some(DeferredWorkScreen::Pending(at));
+            None
+        };
+        (shared.generation, at, screen)
     }
 
     /// Blocks until the generation exceeds `after`, the child exits, or `timeout` passes.
@@ -948,8 +1015,8 @@ fn run(
             processed_screen_updates += usize::from(m.needs_screen_update());
             viewport_changed |= m.may_move_viewport();
             match m {
-                Msg::Output(bytes) => {
-                    output_at = Some(std::time::Instant::now());
+                Msg::Output(bytes, received_at) => {
+                    output_at = Some(received_at);
                     input_echo |= std::mem::take(&mut awaiting_input_echo);
                     engine.feed(&bytes);
                     let reply = engine.take_replies();
@@ -1174,7 +1241,7 @@ fn run(
             if baseline.is_some() {
                 s.viewport_baseline = baseline;
             }
-            s.pending_screen_updates -= std::mem::take(&mut processed_screen_updates);
+            s.retire_screen_updates(std::mem::take(&mut processed_screen_updates));
             s.bell |= bell;
             s.bracketed = bracketed;
             let room = crate::engine::api::MAX_CLIPBOARD_QUEUE.saturating_sub(s.clipboard.len());
@@ -1192,8 +1259,10 @@ fn run(
             // A no-op request may finish without a frame. Retire it without
             // replacing the viewport baseline.
             viewport_changed = false;
-            shared.0.locked().pending_screen_updates -=
-                std::mem::take(&mut processed_screen_updates);
+            shared
+                .0
+                .locked()
+                .retire_screen_updates(std::mem::take(&mut processed_screen_updates));
         }
     }
 }

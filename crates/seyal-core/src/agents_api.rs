@@ -194,20 +194,27 @@ fn report_identity(report: &Report) -> ReportIdentity {
     (report.at, report.seq, report.set_aside)
 }
 
+fn live_screen_fingerprint(screen: &crate::engine::api::Screen) -> Option<u64> {
+    (screen.scroll.offset == 0).then(|| crate::session::screen_fingerprint(&screen_text(screen)))
+}
+
 impl Runtime {
-    pub(crate) fn report_screen(&self, sid: &str, state: State) -> (u64, Option<u64>) {
+    pub(crate) fn report_screen(&self, sid: &str, state: State) -> (u64, Option<ReportedWork>) {
         let Ok(session) = self.get(sid) else {
-            return (0, None);
+            return (
+                0,
+                (state == State::Working).then(|| ReportedWork::new(Instant::now(), None)),
+            );
         };
         if state != State::Working {
             return (session.generation(), None);
         }
-        let snap = session.snapshot();
-        (
-            snap.generation,
-            (snap.screen.scroll.offset == 0)
-                .then(|| crate::session::screen_fingerprint(&screen_text(&snap.screen))),
-        )
+        let (generation, at, screen) = session.begin_work_screen();
+        let work = match screen {
+            Some(screen) => ReportedWork::new(at, live_screen_fingerprint(&screen)),
+            None => ReportedWork::after_pending_output(at),
+        };
+        (generation, Some(work))
     }
 
     /// How long a recognised prompt must stand still before it reads idle
@@ -244,8 +251,8 @@ impl Runtime {
             .map_err(|e| err("not_ready", e.message))?;
         let generation = crate::agent::next_submission_generation()
             .ok_or_else(|| err("limit", "submission generation exhausted"))?;
-        let (_, work_screen) = self.report_screen(session, State::Working);
-        let pending = ReportedWork::new(Instant::now(), work_screen);
+        let screen = self.get(session)?.snapshot().screen;
+        let pending = ReportedWork::new(Instant::now(), live_screen_fingerprint(&screen));
         let result = send()?;
         self.x_per(name, session, |per| per.report_done = false);
         agent.submission_generation = generation;
@@ -634,7 +641,7 @@ impl Runtime {
             session: sid,
             exited,
             lifecycle: (state, _),
-            evidence,
+            mut evidence,
             ..
         } = self.agent_state(&a.agent, expected)?;
         if exited || state == State::Blocked {
@@ -671,15 +678,53 @@ impl Runtime {
                 "prompt contains control characters; use agent.keys for keys",
             ));
         }
-        let (submission, before) = self.submit_agent_input(&a.agent, &sid, evidence, || {
-            let before = s.snapshot();
-            s.try_submit_prompt(
-                a.text.clone(),
-                require_ready.then_some(evidence.screen_generation),
-                !a.force,
-            )?;
-            Ok(before)
-        })?;
+        let initial_generation = evidence.generation;
+        let enqueue_deadline = Instant::now() + START_WINDOW;
+        let (submission, before) = loop {
+            if s.snapshot().screen.scroll.offset != 0 {
+                return Err(err(
+                    "not_ready",
+                    "return to the live screen before submitting",
+                ));
+            }
+            let result = self.submit_agent_input(&a.agent, &sid, evidence, || {
+                let before = s.snapshot();
+                s.try_submit_prompt(a.text.clone(), evidence.screen_generation, !a.force)?;
+                Ok(before)
+            });
+            match result {
+                Err(e)
+                    if !require_ready
+                        && e.code == "not_ready"
+                        && Instant::now() < enqueue_deadline
+                        && !crate::runtime::lifecycle::cancelled() =>
+                {
+                    s.wait_change(
+                        evidence.screen_generation,
+                        enqueue_deadline
+                            .saturating_duration_since(Instant::now())
+                            .min(Duration::from_millis(100)),
+                    );
+                    match self.agent_state(&a.agent, Some(&sid)) {
+                        Ok(view) => {
+                            if view.evidence.generation != initial_generation {
+                                return Err(err("turn_replaced", "another prompt was submitted"));
+                            }
+                            if view.exited || view.lifecycle.0 == State::Blocked {
+                                return Err(err(
+                                    "blocked",
+                                    "agent cannot receive a prompt in its current state",
+                                ));
+                            }
+                            evidence = view.evidence;
+                        }
+                        Err(ref e) if crate::agents::transient_state_error(e) => continue,
+                        Err(e) => return Err(e),
+                    }
+                }
+                result => break result?,
+            }
+        };
         if !a.wait {
             return Ok(json!({"sent": true, "submission": submission}));
         }
@@ -884,7 +929,6 @@ impl Runtime {
             return Ok(json!({"applied": false, "reason": "stale seq"}));
         }
         let sid = x.session.clone();
-        let (screen_gen, work_screen) = self.report_screen(&sid, a.state);
         // Hold the layout mapping through the report commit so the pane cannot be rebound.
         let model = occupant.as_ref().map(|_| self.model.locked());
         if let Some((pane, session, _, _)) = &occupant
@@ -910,6 +954,7 @@ impl Runtime {
         let initial_pane_reply =
             occupant.is_some() && x.submission_generation == 0 && submission.is_none();
         let reply = reply.filter(|_| correlated || initial_pane_reply);
+        let (screen_gen, work_screen) = self.report_screen(&sid, a.state);
         let report = Report {
             state: a.state,
             message,

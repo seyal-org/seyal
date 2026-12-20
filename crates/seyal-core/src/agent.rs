@@ -548,11 +548,24 @@ pub(crate) struct ReportDetails {
 pub(crate) struct ReportedWork {
     at: Instant,
     screen: Option<u64>,
+    deferred: bool,
 }
 
 impl ReportedWork {
     pub(crate) fn new(at: Instant, screen: Option<u64>) -> Self {
-        Self { at, screen }
+        Self {
+            at,
+            screen,
+            deferred: false,
+        }
+    }
+
+    pub(crate) fn after_pending_output(at: Instant) -> Self {
+        Self {
+            at,
+            screen: None,
+            deferred: true,
+        }
     }
     fn awaits_output(
         self,
@@ -568,8 +581,18 @@ impl ReportedWork {
     }
 
     pub(crate) fn awaits_live_output(self, text: &str, snap: &crate::session::Snapshot) -> bool {
-        snap.screen.scroll.offset != 0
-            || self.awaits_output(text, snap.output_at, snap.viewport_baseline)
+        if snap.screen.scroll.offset != 0 {
+            return true;
+        }
+        let baseline = if self.deferred {
+            let Some((at, screen)) = snap.work_baseline(self.at) else {
+                return true;
+            };
+            Self::new(at, screen)
+        } else {
+            self
+        };
+        baseline.awaits_output(text, snap.output_at, snap.viewport_baseline)
     }
 }
 
@@ -640,13 +663,10 @@ impl Agent {
         report: Report,
         correlated: bool,
         unstamped: bool,
-        screen: Option<u64>,
+        work: Option<ReportedWork>,
     ) {
         if report.state == State::Working {
-            self.reported_work = Some(ReportedWork {
-                at: report.at,
-                screen,
-            });
+            self.reported_work = work;
         } else if correlated && matches!(report.state, State::Idle | State::Done | State::Failed) {
             self.reported_work = None;
         }
@@ -770,10 +790,10 @@ mod tests {
     #[test]
     fn reported_work_needs_new_output_and_changed_text_to_settle() {
         let now = Instant::now();
-        let work = ReportedWork {
-            at: now - Duration::from_secs(60),
-            screen: Some(crate::session::screen_fingerprint("> ")),
-        };
+        let work = ReportedWork::new(
+            now - Duration::from_secs(60),
+            Some(crate::session::screen_fingerprint("> ")),
+        );
         let working = report(State::Working, None, work.at);
         let idle = report(State::Idle, None, now);
         let project = |correlated, hint, observed, text, output_at, exited| {
