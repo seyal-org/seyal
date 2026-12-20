@@ -30,3 +30,5 @@ Download the matching Apple Silicon archive from [Seyal releases](https://github
 Save your work and review [session restore behavior](/terminal/session-state/). Replacing the window app and restarting the service have different consequences for running shells.
 
 When upgrading from release 2026.12.16 to the development branch, reissue tokens from the older policy revision and recreate schedules and subscriptions tied to them. The service refuses tokens from an older policy revision and stops work stored under them. (**Not in release 2026.12.16** applies to this upgrade.)
+
+Older pane credentials do not have a runtime ownership marker. Seyal preserves unmarked records for inspection and refuses one that exactly matches the former pane credential shape, since that exact shape could also have been a user grant. Restart the pane session to issue a marked replacement. Ordinary user grants are preserved even when they use a `pane-session:` subject.

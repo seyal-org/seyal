@@ -36,6 +36,7 @@ impl Runtime {
             "pane.detach" => {
                 let a: P = params(p)?;
                 let (session, empty) = self.model.locked().close_pane(&a.pane).map_err(le)?;
+                self.prune_session_meta(&session);
                 // The session stays alive and keeps its name; nothing is terminated.
                 json!({"session":session,"tab_empty":empty})
             }

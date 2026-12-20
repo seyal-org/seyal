@@ -58,12 +58,14 @@ impl Runtime {
     /// Kills every session's child and drops the sessions (their threads end and are joined by the
     /// drop, off this thread, so one stuck session cannot hold the shutdown past its bound).
     fn close_sessions(&self) -> usize {
-        let all: Vec<Arc<Session>> = {
+        let all: Vec<(String, Arc<Session>)> = {
             let mut m = self.sessions.locked();
-            m.drain().map(|(_, s)| s).collect()
+            m.drain().collect()
         };
-        for s in &all {
+        for (id, s) in &all {
             s.terminate();
+            self.drop_session_env(id);
+            self.prune_session_meta(id);
         }
         let n = all.len();
         if n > 0 {

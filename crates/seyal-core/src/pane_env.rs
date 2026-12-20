@@ -175,17 +175,14 @@ impl Runtime {
     ) -> Result<String, crate::proto::ErrorBody> {
         let subject = format!("{SUBJECT}{session}");
         let mut tokens = self.tokens();
-        // A restored session replaces its previous credential.
-        tokens.remove_subject(&subject);
         let mut scopes = vec!["read".into(), "input".into()];
         if pane.is_some() {
             scopes.push("spawn".into());
         }
         let label = pane.map_or_else(|| format!("session {session}"), |p| format!("pane {p}"));
         tokens
-            .issue_targets(
+            .issue_pane(
                 &label,
-                "agent",
                 &subject,
                 scopes,
                 (
@@ -194,6 +191,7 @@ impl Runtime {
                     None,
                 ),
                 TOKEN_TTL_SECS,
+                session,
             )
             .map(|(_, secret)| secret)
             .map_err(|(code, message)| {
@@ -203,17 +201,30 @@ impl Runtime {
 
     /// Called when a session ends: its token goes, and so does an unused pane reservation.
     pub(crate) fn drop_session_env(&self, session: &str) {
-        self.pane_tree.locked().end(session);
-        self.rx
-            .tokens
-            .locked()
-            .remove_subject(&format!("{SUBJECT}{session}"));
-        self.model.locked().release_pane(session);
+        self.cleanup_unpublished_session(session, None);
+        self.tokens().remove_pane_session(session);
+    }
+
+    /// Cleans up setup for a session that failed before publication, preserving any earlier
+    /// credential unless this attempt issued a specific replacement secret.
+    pub(crate) fn cleanup_unpublished_session(&self, session: &str, pane_token: Option<&str>) {
+        let incumbent = self.sessions.locked().contains_key(session);
+        if !incumbent {
+            self.pane_tree.locked().end(session);
+        }
+        if let Some(secret) = pane_token {
+            self.tokens().remove_pane_credential(session, secret);
+        }
+        if !incumbent {
+            self.model.locked().release_pane(session);
+        }
     }
 
     /// At start: tokens of sessions that no longer exist are gone.
     pub(crate) fn drop_stale_pane_tokens(&self) {
-        self.tokens().remove_prefix(SUBJECT);
+        let live: std::collections::HashSet<String> =
+            self.sessions.locked().keys().cloned().collect();
+        self.tokens().remove_stale_pane_sessions(&live);
     }
 
     /// `pane.report`: the program in a pane says what it is doing. It becomes the report of the

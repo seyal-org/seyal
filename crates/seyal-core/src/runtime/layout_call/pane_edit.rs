@@ -498,6 +498,7 @@ impl Runtime {
                     self.end_session(&entry.pane.session);
                 };
                 if self.session(&closed.pane.session).is_none() {
+                    self.prune_session_meta(&closed.pane.session);
                     return Err(err("not_found", "closed pane session has expired"));
                 }
                 let pane_id = closed.pane.id.clone();

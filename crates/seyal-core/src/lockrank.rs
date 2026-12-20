@@ -45,12 +45,13 @@ pub mod rank {
     pub const SAVE_WRITTEN: u8 = 2;
     pub const PERSIST: u8 = 3;
     pub const SESSIONS: u8 = 4;
-    pub const ALERTS: u8 = 5;
-    pub const SETTINGS: u8 = 6;
-    pub const CONFIG_KEYS: u8 = 7;
-    pub const MODEL: u8 = 8;
-    pub const PANE_TREE: u8 = 9;
-    pub const MORE_SAVE_WRITTEN: u8 = 10;
+    pub const TOKENS: u8 = 5;
+    pub const ALERTS: u8 = 6;
+    pub const SETTINGS: u8 = 7;
+    pub const CONFIG_KEYS: u8 = 8;
+    pub const MODEL: u8 = 9;
+    pub const PANE_TREE: u8 = 10;
+    pub const MORE_SAVE_WRITTEN: u8 = 11;
 }
 
 thread_local! {
@@ -327,10 +328,12 @@ mod tests {
         let msg = violation_message(std::panic::AssertUnwindSafe(|| {
             let _s = sessions.locked();
         }));
-        assert!(
-            msg.contains("taking sessions (rank 4) while holding model (rank 8)"),
-            "{msg}"
+        let expected = format!(
+            "taking sessions (rank {}) while holding model (rank {})",
+            rank::SESSIONS,
+            rank::MODEL
         );
+        assert!(msg.contains(&expected), "{msg}");
     }
 
     #[test]

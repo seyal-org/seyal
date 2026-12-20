@@ -375,6 +375,7 @@ const LAYOUT_MUTATIONS: &[&str] = &[
     "pane.close",
     "pane.terminate",
     "pane.reopen",
+    "pane.detach",
     "pane.focus",
     "pane.zoom",
     "pane.cycle",
@@ -593,6 +594,7 @@ mod prewarm_tests {
             assert!(SESSION_CREATING.contains(&m), "{m}");
             assert!(LAYOUT_MUTATIONS.contains(&m), "{m} is a layout edit");
         }
+        assert!(LAYOUT_MUTATIONS.contains(&"pane.detach"));
     }
 }
 

@@ -38,6 +38,14 @@ pub type Targets = (
     Option<Vec<String>>,
 );
 
+/// Internal ownership for grants that runtime lifecycle code may retire.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "session", rename_all = "snake_case")]
+pub(crate) enum Origin {
+    User,
+    Pane(String),
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Grant {
     pub id: String,
@@ -72,6 +80,10 @@ pub struct Grant {
     /// The `policy::POLICY_REVISION` it was issued under; `None` for a grant that predates this.
     #[serde(default)]
     pub policy_revision: Option<u32>,
+    /// Runtime ownership marker. `None` is an older unmarked record and is never deleted as a
+    /// pane credential; ambiguous legacy pane-shaped records require reissue at authentication.
+    #[serde(default)]
+    pub(crate) origin: Option<Origin>,
 }
 
 /// What a grant is limited to beyond scopes and targets.
@@ -93,6 +105,15 @@ impl Grant {
     }
     pub fn active(&self, at: u64) -> bool {
         !self.revoked && at < self.expires
+    }
+
+    /// Whether a stored grant can authenticate or continue owning work on this revision.
+    pub(crate) fn authenticatable(&self, at: u64) -> bool {
+        self.active(at)
+            && self
+                .policy_revision
+                .is_none_or(|revision| revision == crate::policy::POLICY_REVISION)
+            && !(self.origin.is_none() && legacy_pane_shape(self))
     }
 }
 
@@ -263,6 +284,55 @@ impl Tokens {
         ttl_secs: u64,
         extras: Extras,
     ) -> Result<(String, String), (String, String)> {
+        self.issue_with_origin(
+            label,
+            kind,
+            subject,
+            scopes,
+            targets,
+            ttl_secs,
+            extras,
+            Some(Origin::User),
+        )
+    }
+
+    /// Issues a runtime-owned credential for one pane session.
+    pub fn issue_pane(
+        &mut self,
+        label: &str,
+        subject: &str,
+        scopes: Vec<String>,
+        targets: Targets,
+        ttl_secs: u64,
+        session: &str,
+    ) -> Result<(String, String), (String, String)> {
+        self.issue_with_origin(
+            label,
+            "agent",
+            subject,
+            scopes,
+            targets,
+            ttl_secs,
+            Extras::default(),
+            Some(Origin::Pane(session.to_string())),
+        )
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "one grant, every bound and owner named"
+    )]
+    fn issue_with_origin(
+        &mut self,
+        label: &str,
+        kind: &str,
+        subject: &str,
+        scopes: Vec<String>,
+        targets: Targets,
+        ttl_secs: u64,
+        extras: Extras,
+        origin: Option<Origin>,
+    ) -> Result<(String, String), (String, String)> {
         let (sessions, panes, hosts) = targets;
         let bad = |m: &str| Err(("invalid_params".to_string(), m.to_string()));
         if !matches!(kind, "device" | "agent") {
@@ -326,6 +396,7 @@ impl Tokens {
             single_use: extras.single_use,
             used: false,
             policy_revision: Some(crate::policy::POLICY_REVISION),
+            origin,
         });
         // A grant that cannot be stored would vanish at restart: refuse it instead of issuing a
         // secret the caller believes is durable.
@@ -350,6 +421,64 @@ impl Tokens {
     pub fn remove_subject(&mut self, subject: &str) -> usize {
         let before = self.items.len();
         self.items.retain(|g| g.subject != subject);
+        let n = before - self.items.len();
+        if n > 0 {
+            self.save();
+        }
+        n
+    }
+
+    /// Retires only runtime-issued credentials owned by `session`.
+    pub fn remove_pane_session(&mut self, session: &str) -> usize {
+        let before = self.items.len();
+        self.items
+            .retain(|g| !matches!(&g.origin, Some(Origin::Pane(owner)) if owner == session));
+        let n = before - self.items.len();
+        if n > 0 {
+            self.save();
+        }
+        n
+    }
+
+    /// Removes one pane credential created for a start that failed before publication.
+    pub fn remove_pane_credential(&mut self, session: &str, secret: &str) -> usize {
+        let secret_hash = hash(secret);
+        let before = self.items.len();
+        self.items.retain(|g| {
+            !matches!(&g.origin, Some(Origin::Pane(owner)) if owner == session)
+                || g.hash != secret_hash
+        });
+        let n = before - self.items.len();
+        if n > 0 {
+            self.save();
+        }
+        n
+    }
+
+    /// Keeps the credential just published and retires older pane credentials for its session.
+    pub fn replace_pane_credentials(&mut self, session: &str, keep_secret: Option<&str>) -> usize {
+        let keep_hash = keep_secret.map(hash);
+        let before = self.items.len();
+        self.items.retain(|g| {
+            !matches!(&g.origin, Some(Origin::Pane(owner)) if owner == session)
+                || keep_hash.as_ref().is_some_and(|hash| hash == &g.hash)
+        });
+        let n = before - self.items.len();
+        if n > 0 {
+            self.save();
+        }
+        n
+    }
+
+    /// Retires pane credentials whose sessions are not live during startup.
+    pub fn remove_stale_pane_sessions(
+        &mut self,
+        live: &std::collections::HashSet<String>,
+    ) -> usize {
+        let before = self.items.len();
+        self.items.retain(
+            |g| !matches!(&g.origin, Some(Origin::Pane(session)) if !live.contains(session)),
+        );
         let n = before - self.items.len();
         if n > 0 {
             self.save();
@@ -413,6 +542,9 @@ impl Tokens {
                 denied("token belongs to a different caller")
             }
             Some(g) if g.single_use && g.used => denied("single-use token already used"),
+            Some(g) if g.origin.is_none() && legacy_pane_shape(g) => {
+                denied("legacy pane credential must be reissued by restarting its session")
+            }
             Some(g) => Ok(g),
         }
     }
@@ -445,9 +577,36 @@ impl Tokens {
     }
 }
 
+fn legacy_pane_shape(g: &Grant) -> bool {
+    let Some(session) = g.subject.strip_prefix("pane-session:") else {
+        return false;
+    };
+    let singleton = vec![session.to_string()];
+    let scopes = if g.panes.is_some() {
+        vec!["input".to_string(), "read".to_string(), "spawn".to_string()]
+    } else {
+        vec!["input".to_string(), "read".to_string()]
+    };
+    let label_matches = match &g.panes {
+        None => g.label == format!("session {session}"),
+        Some(panes) if panes.len() == 1 => g.label == format!("pane {}", panes[0]),
+        Some(_) => false,
+    };
+    g.kind == "agent"
+        && label_matches
+        && g.sessions.as_ref() == Some(&singleton)
+        && g.scopes == scopes
+        && g.hosts.is_none()
+        && g.profile.is_none()
+        && g.actions.is_none()
+        && !g.single_use
+        && !g.used
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sync::LockExt as _;
 
     #[test]
     fn issue_verify_revoke_and_no_escalation() {
@@ -482,6 +641,165 @@ mod tests {
     }
 
     #[test]
+    fn pane_retirement_preserves_user_grants_with_the_same_subject() {
+        let file = tmp_state();
+        let rt = crate::runtime::Runtime::with_state(Some(file.clone()));
+        let subject = "pane-session:s7";
+        let user = rt
+            .call(
+                "token.issue",
+                json!({"label": "User grant", "kind": "agent", "subject": subject,
+                    "scopes": ["read"], "sessions": ["s7"], "ttl_secs": 600}),
+            )
+            .unwrap();
+        let mut tokens = rt.tokens();
+        let pane = tokens
+            .issue_pane(
+                "pane p7",
+                subject,
+                vec!["read".into(), "input".into(), "spawn".into()],
+                (Some(vec!["s7".into()]), Some(vec!["p7".into()]), None),
+                600,
+                "s7",
+            )
+            .unwrap();
+
+        assert_eq!(tokens.remove_pane_session("s7"), 1);
+        assert!(tokens.verify(user["token"].as_str().unwrap()).is_ok());
+        assert_eq!(tokens.verify(&pane.1).unwrap_err().0, "auth_failed");
+        drop(tokens);
+
+        let pane = rt
+            .tokens()
+            .issue_pane(
+                "pane p7",
+                subject,
+                vec!["read".into(), "input".into(), "spawn".into()],
+                (Some(vec!["s7".into()]), Some(vec!["p7".into()]), None),
+                600,
+                "s7",
+            )
+            .unwrap();
+        rt.end_session("s7");
+        assert!(rt.tokens().verify(user["token"].as_str().unwrap()).is_ok());
+        assert!(rt.tokens().verify(&pane.1).is_err());
+        let _ = rt.shutdown(std::time::Duration::from_secs(1));
+
+        let restarted = crate::runtime::Runtime::with_state(Some(file));
+        assert!(
+            restarted
+                .tokens()
+                .verify(user["token"].as_str().unwrap())
+                .is_ok()
+        );
+        let _ = restarted.shutdown(std::time::Duration::from_secs(1));
+    }
+
+    #[test]
+    fn failed_replacement_removes_only_its_new_pane_credential() {
+        let mut tokens = Tokens::default();
+        let targets = (Some(vec!["s10".into()]), Some(vec!["p10".into()]), None);
+        let old = tokens
+            .issue_pane(
+                "pane p10",
+                "pane-session:s10",
+                vec!["read".into(), "input".into(), "spawn".into()],
+                targets.clone(),
+                600,
+                "s10",
+            )
+            .unwrap();
+        let failed = tokens
+            .issue_pane(
+                "pane p10",
+                "pane-session:s10",
+                vec!["read".into(), "input".into(), "spawn".into()],
+                targets.clone(),
+                600,
+                "s10",
+            )
+            .unwrap();
+        assert_eq!(tokens.remove_pane_credential("s10", &failed.1), 1);
+        assert!(tokens.verify(&old.1).is_ok());
+        assert!(tokens.verify(&failed.1).is_err());
+
+        let published = tokens
+            .issue_pane(
+                "pane p10",
+                "pane-session:s10",
+                vec!["read".into(), "input".into(), "spawn".into()],
+                targets,
+                600,
+                "s10",
+            )
+            .unwrap();
+        assert_eq!(
+            tokens.replace_pane_credentials("s10", Some(&published.1)),
+            1
+        );
+        assert!(tokens.verify(&old.1).is_err());
+        assert!(tokens.verify(&published.1).is_ok());
+    }
+
+    #[test]
+    fn ambiguous_legacy_pane_shape_requires_reissue_and_is_preserved() {
+        let mut tokens = Tokens::default();
+        let (_, secret) = tokens
+            .issue_targets(
+                "session s8",
+                "agent",
+                "pane-session:s8",
+                vec!["read".into(), "input".into()],
+                (Some(vec!["s8".into()]), None, None),
+                600,
+            )
+            .unwrap();
+        tokens.items[0].origin = None;
+        let (_, ordinary) = tokens
+            .issue(
+                "ordinary",
+                "agent",
+                "pane-session:ordinary",
+                vec!["read".into()],
+                None,
+                600,
+            )
+            .unwrap();
+        tokens.items[1].origin = None;
+        let (_, attached_with_session_label) = tokens
+            .issue_targets(
+                "session s8",
+                "agent",
+                "pane-session:s8",
+                vec!["read".into(), "input".into(), "spawn".into()],
+                (Some(vec!["s8".into()]), Some(vec!["p8".into()]), None),
+                600,
+            )
+            .unwrap();
+        tokens.items[2].origin = None;
+
+        assert_eq!(tokens.verify(&secret).unwrap_err().0, "auth_failed");
+        assert_eq!(tokens.remove_pane_session("s8"), 0);
+        assert_eq!(tokens.remove_stale_pane_sessions(&Default::default()), 0);
+        assert!(tokens.verify(&ordinary).is_ok());
+        assert!(tokens.verify(&attached_with_session_label).is_ok());
+        assert_eq!(tokens.items.len(), 3);
+
+        let rt = crate::runtime::Runtime::new();
+        let old_shape = rt
+            .call(
+                "token.issue",
+                json!({"label": "session s9", "kind": "agent", "subject": "pane-session:s9",
+                    "scopes": ["read", "input"], "sessions": ["s9"], "ttl_secs": 600}),
+            )
+            .unwrap();
+        let old_id = old_shape["token_id"].as_str().unwrap().to_string();
+        rt.tokens().items[0].origin = None;
+        assert!(!rt.token_active(&old_id));
+        let _ = rt.shutdown(std::time::Duration::from_secs(1));
+    }
+
+    #[test]
     fn a_grant_from_another_policy_revision_or_caller_is_refused() {
         let mut t = Tokens::default();
         let (_, secret) = t
@@ -503,6 +821,30 @@ mod tests {
             "auth_failed"
         );
         assert!(t.present(&secret, Some("alice")).is_ok());
+    }
+
+    #[test]
+    fn a_presented_single_use_grant_remains_valid_for_its_bound_connection() {
+        let mut tokens = Tokens::default();
+        let (id, secret) = tokens
+            .issue_with(
+                "once",
+                "agent",
+                "caller",
+                vec!["read".into()],
+                (None, None, None),
+                600,
+                Extras {
+                    single_use: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        tokens.present(&secret, None).unwrap();
+        assert!(tokens.items[0].used);
+        assert_eq!(tokens.items[0].id, id);
+        assert!(tokens.items[0].authenticatable(now()));
+        assert_eq!(tokens.verify(&secret).unwrap_err().0, "auth_failed");
     }
 
     /// Secret-in-diagnostics check (docs/rust-standards.md): the secret must not appear in the
@@ -533,9 +875,19 @@ mod tests {
         );
     }
 
-    use crate::sync::LockExt as _;
-
     fn poison<T: Send>(m: &std::sync::Mutex<T>) {
+        std::thread::scope(|sc| {
+            let _ = sc
+                .spawn(|| {
+                    let _g = m.lock().unwrap();
+                    panic!("interrupted mutation");
+                })
+                .join();
+        });
+        assert!(m.is_poisoned());
+    }
+
+    fn poison_ranked<T: Send>(m: &crate::lockrank::Ranked<T>) {
         std::thread::scope(|sc| {
             let _ = sc
                 .spawn(|| {
@@ -582,7 +934,7 @@ mod tests {
             };
             g.items.push(extra);
         }
-        poison(&rt.rx.tokens);
+        poison_ranked(&rt.rx.tokens);
         let t = rt.tokens();
         eprintln!(
             "F11 | poisoned token lock | expected only disk-confirmed grants, revocation kept | observed ids={:?}",
@@ -623,7 +975,7 @@ mod tests {
             .unwrap();
         let file = rt.rx.tokens.locked().file.clone().unwrap();
         std::fs::write(&file, b"{ torn").unwrap();
-        poison(&rt.rx.tokens);
+        poison_ranked(&rt.rx.tokens);
         let t = rt.tokens();
         assert!(
             t.items.is_empty() && t.verify(&secret).is_err(),
@@ -655,7 +1007,7 @@ mod tests {
             .tokens()
             .issue("a", "device", "x", vec!["read".into()], None, 600)
             .unwrap();
-        poison(&rt.rx.tokens);
+        poison_ranked(&rt.rx.tokens);
         poison(&rt.approvals);
         let repaired = rt.repair_poisoned_locks();
         assert!(
@@ -663,5 +1015,58 @@ mod tests {
             "{repaired:?}"
         );
         assert!(rt.tokens().verify(&secret).is_err());
+    }
+
+    #[test]
+    fn real_session_start_revalidates_a_poisoned_token_against_disk() {
+        let rt = crate::runtime::Runtime::with_state(Some(tmp_state()));
+        let issued = rt
+            .call(
+                "token.issue",
+                json!({"label": "grant", "kind": "agent", "subject": "owner",
+                    "scopes": ["read", "task", "control"], "ttl_secs": 600}),
+            )
+            .unwrap();
+        let id = issued["token_id"].as_str().unwrap().to_string();
+        let pid = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let mut caller = crate::access::Caller::full();
+        caller.scopes = vec!["read".into(), "task".into(), "control".into()];
+        caller.token = Some(id);
+        *rt.session_start_checkpoint.lock().unwrap() = Some(std::sync::Arc::new({
+            let pid = std::sync::Arc::clone(&pid);
+            move |rt, point, child_pid| {
+                if point != crate::runtime::SessionStartCheckpoint::ProcessStarted {
+                    return;
+                }
+                *pid.lock().unwrap() = child_pid;
+                let file = rt.rx.tokens.locked().file.clone().unwrap();
+                let mut disk = Tokens::load(Some(file));
+                assert_eq!(disk.remove_subject("owner"), 1);
+                poison_ranked(&rt.rx.tokens);
+            }
+        }));
+        let cursor = rt.last_seq();
+        let error = crate::access::with_caller(Some(caller), || {
+            rt.call(
+                "session.create",
+                json!({"argv": ["/bin/sh", "-c", "exec sleep 30"]}),
+            )
+            .unwrap_err()
+        });
+        assert_eq!(error.code, "denied");
+        assert!(rt.tokens().items.is_empty());
+        assert!(rt.sessions.locked().is_empty());
+        assert!(rt.st.meta.locked().is_empty());
+        assert!(
+            rt.events_after(cursor, std::time::Duration::ZERO)
+                .is_empty()
+        );
+        let pid = pid.lock().unwrap().expect("session child pid");
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while crate::platform::sys::exists(pid) {
+            assert!(std::time::Instant::now() < until, "child was not reaped");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let _ = rt.shutdown(std::time::Duration::from_secs(1));
     }
 }
