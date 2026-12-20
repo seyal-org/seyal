@@ -367,6 +367,43 @@ def runtime_checks(box: Sandbox, release: str, docs: Path | None, window: bool) 
         worktree_guide_checks(box)
         ssh_guide_checks(box)
         agent_guide_checks(box)
+        update_guide_checks(box)
+        settings_reset_guide_checks(box)
+
+
+def update_guide_checks(box: Sandbox) -> None:
+    """Exercise the update source argument without fetching from an external server."""
+    # A supplied HTTP URL reaches the source validator, which rejects it before any request.
+    # Omitting or ignoring the argument would select the built-in HTTPS endpoint instead.
+    done = box.ctl("update.latest", json.dumps({"source": "http://example.invalid/releases/latest"}))
+    error = json.loads(done.stdout).get("error", {})
+    check("guide: update.latest uses the supplied source and rejects HTTP",
+          done.returncode == 2 and error.get("code") == "update_check_failed"
+          and error.get("message") == "update.release_source must be an https address")
+
+
+def settings_reset_guide_checks(box: Sandbox) -> None:
+    """Replay the bulk reset last, since it resets the shared settings of this fixture."""
+    config = Path(box.call("config.init")["path"])
+    contents = config.read_bytes()
+    font = {"key": "term.font_size"}
+    cursor = {"key": "term.cursor_blink"}
+    font_default = box.call("settings.get", font)["default"]
+    cursor_default = box.call("settings.get", cursor)["default"]
+    font_override = 16 if font_default != 16 else 17
+    box.call("settings.set", {**font, "value": font_override})
+    box.call("settings.set", {**cursor, "value": not cursor_default})
+
+    refused = box.ctl("settings.reset", '{"all":true}')
+    check("guide: bulk settings reset requires confirmation",
+          refused.returncode != 0 and "confirmation_required" in refused.stdout + refused.stderr
+          and box.call("settings.get", font)["value"] == font_override
+          and box.call("settings.get", cursor)["value"] == (not cursor_default))
+    box.call("settings.reset", {"all": True, "confirm": True})
+    check("guide: confirmed bulk reset restores shared defaults and preserves the config file",
+          box.call("settings.get", font)["value"] == font_default
+          and box.call("settings.get", cursor)["value"] == cursor_default
+          and config.read_bytes() == contents)
 
 
 def worktree_guide_checks(box: Sandbox) -> None:

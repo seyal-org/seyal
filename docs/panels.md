@@ -88,9 +88,10 @@ window side; both have tests).
   fewer of them (close and expand first) rather than a second row, and a pane that does not show them gives
   their room to the title and path.
 - **Floating pane.** With more than one pane in the tab, a header's **Pop Out** control (`pane.float_toggle`; ⌘⌥O / Ctrl+Alt+O) lifts that pane out of the tiling to float above it as a card with the floating elevation and the focus ring. Core stores one floating pane per tab and its rectangle as fractions of the tab area (`pane.float_rect`), so it survives window resizes and a restart; the pane keeps its place in the split tree, so **Pop In** (`pane.dock`) returns it exactly where it was. Closing the other tiles docks it. A pop-out or pop-in glides over `fast` like any layout change and is instant under reduced motion; dragging the header or an edge draws only while the pointer moves. A tab with one pane has nothing to pop out of: the control is absent and the action is refused.
-- **Hold-key hints.** The tab number badges sit over each sidebar row's tile, so they cover no title,
-  subtitle or status chip; the bell's badge stops short of its count, and a badge that would still touch
-  the count (the right-panel button's) hangs below its button. No badge overlaps another badge or a pip.
+- **Hold-key hints.** Hold Cmd on macOS or Ctrl+Shift elsewhere for badges. In the sidebar, the badges
+  sit over the tiles of visible tabs 1–9 in the active workspace. Workspace rows need a quick slot to show a badge.
+  The toolbar shows badges for Sidebar, Changes, Notifications and New Tab when those controls are visible.
+  The bell’s badge stops short of its count, and the right-panel badge moves below its button if it needs space.
 - **Jump to anything.** The title bar has a 190 x 32 pt field (tray fill, search glyph, the palette chord at
   its right) before the bell. A click runs the same open-palette action as the shortcut and the menu. It
   hides when the bar lacks room beside the workspace button, and tabs in the title bar keep their room

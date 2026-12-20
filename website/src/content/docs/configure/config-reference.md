@@ -67,8 +67,8 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `ui.sidebar_spacing` | `2` | Space between sidebar rows. (**Not in release 2026.12.16**) The release default is `7`. |
 | `ui.agents_height` | `224` | Height of **Agents & processes** when tabs are in the full sidebar. Drag its divider to change it. (**Not in release 2026.12.16**) |
 | `ui.agents_collapsed` | `false` | Fold **Agents & processes** to its header when tabs are in the full sidebar. (**Not in release 2026.12.16**) |
-| `ui.shortcut_hints` | `true` | Hold the command key alone to show each tab, workspace and button's shortcut as a small badge. Any other key, a click or leaving the window hides them. (**Not in release 2026.12.16**) |
-| `ui.shortcut_hints_delay_ms` | `450` | How long to hold the command key before the hints show, in milliseconds. (**Not in release 2026.12.16**) |
+| `ui.shortcut_hints` | `true` | Hold **Cmd** on macOS or **Ctrl+Shift** elsewhere to show badges for visible tabs 1–9 of the active workspace, workspaces with quick slots, and selected toolbar controls. (**Not in release 2026.12.16**) |
+| `ui.shortcut_hints_delay_ms` | `450` | Milliseconds to hold **Cmd** on macOS or **Ctrl+Shift** elsewhere before the badges appear. (**Not in release 2026.12.16**) |
 | `ui.tab_hover_delay_ms` | `600` | How long to rest on a tab before a card lists its panes, in milliseconds. (**Not in release 2026.12.16**) |
 | `ui.right_panel` | `"hidden"` | Changed files and diff, the folder, or agent and background activity, for the focused pane. Closed until you open it; Auto shows it while the pane has an agent or its repository has changes. **Not in release 2026.12.16**: the default there is `auto` and there is no Activity view. |
 | `ui.right_panel_width` | `310` | Width of the right panel in points. Drag its left edge to change it. **Not in release 2026.12.16.** |

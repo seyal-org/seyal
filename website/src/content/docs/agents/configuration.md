@@ -60,8 +60,8 @@ config.reload -> denied: config.reload is not among the actions this grant allow
 
 When you edit the file yourself, follow this order:
 
-1. Get the path: `seyal --ctl config path`.
-2. Read the current file and change only the lines you mean to.
+1. Run `seyal --ctl config path`. This recipe applies to a path ending in `.toml`. If it points to a legacy `.conf` file, keep the old file and translate the settings you want to keep into a new TOML file at the [configured TOML location](/configure/customize/#where-the-file-is). If you set `SEYAL_CONFIG` to the legacy path, point it to the TOML file when you next start the service.
+2. If the TOML path is a symlink, resolve it to the target. Read the current file and change only the lines you mean to.
 3. Prepare the whole new text of the file.
 4. Validate the new text without applying it. Pass it as `text`; this works on a fresh install:
 
@@ -70,7 +70,7 @@ When you edit the file yourself, follow this order:
    ```
 
    The run returned `"ok":true` and the parsed values with their line numbers. A bad value returns `"ok":false` with the field, line and message. Validating with `path` requires a folder allowed in `files.roots`. Use `text` when no roots are configured.
-5. Write the text to a new `.toml` file in the same folder, then rename it over the real one (`mv`). Seyal applies it within a couple of seconds, or at once with `seyal --ctl config reload`.
+5. Write the validated text to a temporary file in the target’s directory, preserve the existing file permissions, and rename it over the target. The symlink stays in place. Seyal applies it within a couple of seconds, or at once with `seyal --ctl config reload`.
 6. Confirm with `seyal --ctl config.origin '{"key":"term.cursor_style"}'`. The run returned `"from":"config"` with the file and line. `seyal --ctl config print --changed` omits settings whose source is the built-in default.
 
 Keep the file valid TOML starting with `version = 1` and at most 64 KiB. A syntax error keeps the last good settings active. An invalid value is reported and skipped. If the file had previously applied that ordinary setting, reload resets it to its default. On the development branch, `config.issues` lists consent changes held for approval. The `config.validate` and `config.check` actions preview them under `held`. The `config check` CLI command reports protected bindings that the file cannot set. (**Not in release 2026.12.16**)

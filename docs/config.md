@@ -133,13 +133,12 @@ The command palette has **Pane Signals: Quiet**, **Full** and **Classic**. `ui.p
 (default), `full` or `classic`. Quiet marks a pane that needs you or failed with a state-coloured edge
 (the header takes no tint), and a thin static top line on an unfocused pane while an agent works; the focused pane
 shows its accent focus ring instead. Classic shows only the header status. Full adds a
-soft ring just inside the edge of those panes. While the window is visible and focused, the halo of a pane that needs you
-pulses and a light moves along a working pane's top line. The motion runs on the GPU at about 30 frames a
+soft ring just inside the edge of those panes. While the window is visible and focused, the ring pulses three times when a pane starts needing you, then holds still. A light moves along a working pane’s top line. The motion runs on the GPU at about 30 frames a
 second, for at most four panes at once (others show the same marks standing still), and draws no frames when
 no pane is in those states. It is off, leaving the static marks, when `term.reduced_motion` or
 `term.animations = false` applies, when the OS asks for reduced motion, or in high contrast. Either way the
 header status has a glyph and a word, with the word dropped in narrow panes. In a split tab the focused
-pane has an accent ring around its card.
+pane has an accent ring around its card. (**Not in release 2026.12.16** applies to pane signals and the focus ring.)
 `ui.status_item` (default `true`, macOS) shows the Seyal icon in the menu bar. It lists agents and notices and shows the **Needs you** count for blocked agents, pending requests and uncleared problems. The icon goes away when the window closes, even if the service stays running. (**Not in release 2026.12.16**)
 In release 2026.12.16, the bell opens an eligible pending request or lists waiting and finished agents. The service sends system notifications for unwatched agents that become blocked or done regardless of `notify.channel`.
 
@@ -267,8 +266,8 @@ table or from the website's settings reference, or when a default differs.
 | `ui.sidebar_spacing` | `2` | config file | Space between sidebar tab rows in logical points |
 | `ui.agents_height` | `224` | config file | Height in points of Agents & processes (0 to 4000) when tabs are in the full sidebar. Drag the divider to change it within the room available |
 | `ui.agents_collapsed` | `false` | config file | Fold Agents & processes to its header when tabs are in the full sidebar. Click the header to fold or open it |
-| `ui.shortcut_hints` | `true` | config file | Hold the command key (Cmd on macOS) alone to show shortcut badges on tabs, workspaces and toolbar buttons. Another key, a click or leaving the window hides them. (**Not in release 2026.12.16**) |
-| `ui.shortcut_hints_delay_ms` | `450` | config file | How long the command key is held alone before the hints show, in milliseconds (150 to 2000) |
+| `ui.shortcut_hints` | `true` | config file | Hold Cmd on macOS or Ctrl+Shift elsewhere to show badges for visible tabs 1–9 of the active workspace, workspaces with quick slots, and selected toolbar controls. Another key, a click or leaving the window hides them. (**Not in release 2026.12.16**) |
+| `ui.shortcut_hints_delay_ms` | `450` | config file | Milliseconds to hold Cmd on macOS or Ctrl+Shift elsewhere before the badges appear (150 to 2000). (**Not in release 2026.12.16**) |
 | `ui.tab_hover_delay_ms` | `600` | config file | How long the pointer rests on a sidebar tab row or a title-bar tab before a card lists the tab's panes (name, folder and status), in milliseconds (150 to 2000). Leaving or clicking dismisses it |
 | `ui.right_panel` | `"hidden"` | config file | The panel on the right: `changes` (the focused pane's changed files and diff), `files` (its folder) or `activity` (agents and background work). It is closed (`hidden`) until you open it; `auto` shows Changes while the pane has an agent or its repository has changes |
 | `ui.right_panel_width` | `310` | config file | Right panel width in logical points (240 to 640, and at most half the window). Drag the panel's left edge to change it; double-click the edge to return to this width |
