@@ -460,7 +460,27 @@ impl Runtime {
             return Err(err("busy", "too many sessions"));
         }
         let live: std::collections::HashSet<String> = m.keys().cloned().collect();
+        let mut tokens = self.tokens();
+        let newly_reserved = match self.admit_session_publication(&mut tokens, &live, id) {
+            Ok(newly_reserved) => newly_reserved,
+            Err(error) => {
+                drop(tokens);
+                drop(m);
+                drop(layout_gate);
+                if incumbent.is_none() {
+                    self.cleanup_unpublished_session(id, pane_token.as_deref());
+                }
+                rejected_permit.dispose(s);
+                return Err(error);
+            }
+        };
+        // Keep sessions serialized while consent is re-read outside the token lock. If opt-out
+        // races this read, its cleanup removes the reservation before the token lock is reacquired.
+        drop(tokens);
         if let Err(error) = self.check_session_publication_consent() {
+            let mut tokens = self.tokens();
+            self.rollback_session_publication(&mut tokens, id, newly_reserved);
+            drop(tokens);
             drop(m);
             drop(layout_gate);
             if incumbent.is_none() {
@@ -470,15 +490,30 @@ impl Runtime {
             return Err(error);
         }
         let mut tokens = self.tokens();
-        if let Err(error) = self.admit_session_publication(&mut tokens, &live, id) {
-            drop(tokens);
-            drop(m);
-            drop(layout_gate);
-            if incumbent.is_none() {
-                self.cleanup_unpublished_session(id, pane_token.as_deref());
+        if let Some(token) = Self::grant_token() {
+            let owner = if token == crate::profiles::OPT_IN_TOKEN {
+                crate::profiles::OPT_IN_TOKEN
+            } else {
+                token.as_str()
+            };
+            let reserved = tokens.owned.get(owner).is_some_and(|entries| {
+                entries
+                    .iter()
+                    .any(|entry| entry.0 == "session" && entry.1 == id)
+            });
+            if !reserved {
+                drop(tokens);
+                drop(m);
+                drop(layout_gate);
+                if incumbent.is_none() {
+                    self.cleanup_unpublished_session(id, pane_token.as_deref());
+                }
+                rejected_permit.dispose(s);
+                return Err(err(
+                    "denied",
+                    "session ownership was withdrawn before publication",
+                ));
             }
-            rejected_permit.dispose(s);
-            return Err(error);
         }
         let mut model = placement.as_ref().map(|_| self.model.locked());
         let placement_commit = match (placement.as_ref(), model.as_mut()) {
@@ -505,7 +540,7 @@ impl Runtime {
         let placement_result = match placement_commit {
             Ok(result) => result,
             Err(error) => {
-                self.rollback_session_publication(&mut tokens, id);
+                self.rollback_session_publication(&mut tokens, id, newly_reserved);
                 drop(model);
                 drop(tokens);
                 drop(m);
@@ -523,6 +558,11 @@ impl Runtime {
         let mut table = self.st.meta.locked();
         table.insert(id.to_string(), metadata);
         drop(table);
+        if placement_result.is_some() {
+            // This is part of publishing the saved-host pane: persist the event while the
+            // session transaction is still held, with callbacks deferred by the caller.
+            self.emit("session.created", json!({"session": id}));
+        }
         drop(model);
         drop(tokens);
         drop(m);
@@ -538,7 +578,6 @@ impl Runtime {
                 .revision
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             self.save_layout();
-            self.emit("session.created", json!({"session": id}));
             self.emit("layout.changed", json!({"action": "remote.open_session"}));
         }
         drop(layout_gate);

@@ -241,27 +241,34 @@ impl Runtime {
                         crate::terminal::paste::assess(&a.text)
                     };
                 // Typing into panes of several machines at once is a mutation on each of them.
-                let hosts: std::collections::BTreeSet<String> = {
+                let hosts: std::collections::BTreeMap<String, String> = {
                     let meta = self.st.meta.locked();
                     sessions
                         .iter()
                         .map(|(_, sid)| {
-                            meta.get(sid)
-                                .and_then(|m| {
-                                    m.saved_host_route
-                                        .as_ref()
-                                        .map(|route| {
-                                            format!(
-                                                "{} [{}]",
-                                                m.saved_host_label
-                                                    .as_deref()
-                                                    .unwrap_or("saved host"),
-                                                route
+                            meta.get(sid).map_or_else(
+                                || ("local".to_owned(), "local".to_owned()),
+                                |m| {
+                                    m.saved_host_route.as_ref().map_or_else(
+                                        || {
+                                            let destination = m.host.as_deref().unwrap_or("local");
+                                            (format!("adhoc|{destination}"), destination.to_owned())
+                                        },
+                                        |route| {
+                                            (
+                                                format!("saved|{route}"),
+                                                format!(
+                                                    "{} [{}]",
+                                                    m.saved_host_label
+                                                        .as_deref()
+                                                        .unwrap_or("saved host"),
+                                                    m.host.as_deref().unwrap_or("saved route")
+                                                ),
                                             )
-                                        })
-                                        .or_else(|| m.host.clone())
-                                })
-                                .unwrap_or_else(|| "local".into())
+                                        },
+                                    )
+                                },
+                            )
                         })
                         .collect()
                 };
@@ -272,7 +279,7 @@ impl Runtime {
                 if !reasons.is_empty() && !a.confirm {
                     return answer(
                         json!({"sent": [], "needs_confirm": true, "reasons": reasons,
-                        "unprotected_panes": plain, "hosts": hosts,
+                        "unprotected_panes": plain, "hosts": hosts.values().collect::<Vec<_>>(),
                         "next": "repeat with confirm:true to broadcast"}),
                     );
                 }

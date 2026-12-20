@@ -587,6 +587,37 @@ impl Runtime {
         if a.host_id.is_empty() || a.pane.is_empty() {
             return Err(err("invalid_params", "host_id and pane are required"));
         }
+        if let Some(token_id) = crate::access::ambient().and_then(|caller| caller.token) {
+            let tokens = self.tokens();
+            let grant = tokens
+                .items
+                .iter()
+                .find(|grant| grant.id == token_id && grant.authenticatable(token::now()));
+            let exact_saved_host_grant = grant.is_some_and(|grant| {
+                grant.profile.is_none()
+                    && grant.policy_revision == Some(crate::policy::POLICY_REVISION)
+                    && grant.origin == Some(token::Origin::User)
+                    && grant.actions.as_ref().is_some_and(|actions| {
+                        actions.len() == 1 && actions[0] == "remote.open_session"
+                    })
+                    && grant.scopes.iter().any(|scope| scope == "read")
+                    && grant.scopes.iter().any(|scope| scope == "control")
+                    && grant
+                        .hosts
+                        .as_ref()
+                        .is_some_and(|hosts| hosts.contains(&a.host_id))
+                    && grant
+                        .panes
+                        .as_ref()
+                        .is_some_and(|panes| panes.contains(&a.pane))
+            });
+            if !exact_saved_host_grant {
+                return Err(err(
+                    "denied",
+                    "remote.open_session needs an issued single-action saved-host grant with this host and pane",
+                ));
+            }
+        }
         let placement = crate::runtime::SavedHostPlacement::parse(
             a.pane.clone(),
             &a.placement,
@@ -621,7 +652,13 @@ impl Runtime {
                 host: Some(endpoint.clone()),
                 saved_host_id: Some(prof.id.clone()),
                 saved_host_label: Some(prof.label.clone()),
-                saved_host_route: Some(format!("{}|{}|{port_route}", prof.id, endpoint)),
+                saved_host_route: Some(format!(
+                    "{}|{}|{}|{}",
+                    prof.id,
+                    endpoint,
+                    port_route,
+                    prof.proxy_jump.as_deref().unwrap_or("")
+                )),
                 ..Default::default()
             },
         )?;

@@ -15,6 +15,29 @@ fn saved_host_open_commits_route_location_and_events_with_placement() {
         json!({"argv":["/bin/sh", "-c", "sleep 60"]}),
     );
     let anchor = created["pane"].as_str().unwrap().to_string();
+    let ordinary = ok(
+        &r,
+        "token.issue",
+        json!({"label":"ordinary token","kind":"agent","subject":"ordinary-saved-host-test",
+            "scopes":["read","control"],"panes":[anchor.clone()],"hosts":[host.clone()],"ttl_secs":600}),
+    );
+    let mut caller = seyal_core::access::Caller::full();
+    caller.scopes = vec!["read".into(), "control".into()];
+    caller.panes = Some(vec![anchor.clone()]);
+    caller.hosts = Some(vec![host.clone()]);
+    caller.actions = Some(vec!["remote.open_session".into()]);
+    caller.token = Some(ordinary["token_id"].as_str().unwrap().to_owned());
+    let denied = seyal_core::access::with_caller(Some(caller), || {
+        r.call(
+            "remote.open_session",
+            json!({"host_id":host,"pane":anchor,"placement":"split"}),
+        )
+    })
+    .unwrap_err();
+    assert_eq!(
+        denied.code, "denied",
+        "a generic token cannot be promoted by its caller allowlist"
+    );
     let before_sessions = ok(&r, "session.list", json!({})).as_array().unwrap().len();
     assert_eq!(
         code(
@@ -131,6 +154,23 @@ fn saved_host_open_commits_route_location_and_events_with_placement() {
         created_at < layout_at,
         "creation publishes before layout notification"
     );
+    let detached = ok(&r, "pane.detach", json!({"pane":pane}));
+    assert_eq!(detached["session"], session);
+    let attached = ok(
+        &r,
+        "pane.attach",
+        json!({"session":session,"pane":anchor,"dir":"right"}),
+    );
+    let attached_pane = attached["pane"].as_str().unwrap();
+    let attached_title = ok(&r, "pane.titles", json!({}))
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["pane"] == attached_pane)
+        .unwrap()
+        .clone();
+    assert_eq!(attached_title["saved_host"]["id"], host);
+    assert_eq!(attached_title["saved_host"]["label"], "build box");
     drop(r);
     let restored = Runtime::with_state(Some(d.join("layout.json")));
     let titles = ok(&restored, "pane.titles", json!({}));
@@ -138,7 +178,7 @@ fn saved_host_open_commits_route_location_and_events_with_placement() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|x| x["pane"] == pane)
+        .find(|x| x["pane"] == attached_pane)
         .unwrap();
     assert_eq!(historical["saved_host"]["label"], "build box");
     let rows = ok(&restored, "panel.state", json!({"processes":false}));
@@ -146,7 +186,7 @@ fn saved_host_open_commits_route_location_and_events_with_placement() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|x| x["pane"] == pane)
+        .find(|x| x["pane"] == attached_pane)
         .unwrap();
     assert!(
         row["host"].is_null(),

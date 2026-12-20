@@ -149,12 +149,15 @@ fn delegation(name: &str, scope: &str, effect: Effect) -> (bool, bool) {
     // `bulk.transfer` belongs to the connection that opened the transfer: a later approval or
     // schedule has no such connection, so it can carry neither.
     let owned_by_connection = name == "bulk.transfer";
-    let approvable = !privileged && !name.starts_with("approval.") && !owned_by_connection;
+    let special_dispatch = name == "remote.open_session";
+    let approvable =
+        !privileged && !name.starts_with("approval.") && !owned_by_connection && !special_dispatch;
     let schedulable = (!privileged || brokered)
         && !name.starts_with("schedule.")
         && !name.starts_with("script.")
         && !name.starts_with("flow.")
         && !owned_by_connection
+        && !special_dispatch
         && name != "core.stop";
     (approvable, schedulable)
 }

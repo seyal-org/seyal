@@ -355,7 +355,7 @@
     "receipt.start": "scope=control effect=mutate sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true",
     "remote.exec": "scope=control effect=execute sens=normal idem=once cancel=cancellable class=targeted targets=[host:host] approvable=true schedulable=true",
     "remote.fetch_open": "scope=control effect=execute sens=normal idem=once cancel=none class=targeted targets=[host_id:host] approvable=true schedulable=true",
-    "remote.open_session": "scope=control effect=execute sens=normal idem=once cancel=none class=targeted targets=[host_id:host,pane:pane] approvable=true schedulable=true",
+    "remote.open_session": "scope=control effect=execute sens=normal idem=once cancel=none class=targeted targets=[host_id:host,pane:pane] approvable=false schedulable=false",
     "remote.open_url": "scope=control effect=execute sens=normal idem=once cancel=none class=targeted targets=[host_id:host] approvable=true schedulable=true",
     "remote.read_file": "scope=control effect=observe sens=content idem=safe cancel=deadline class=targeted targets=[host:host] approvable=true schedulable=true",
     "remote.session": "scope=control effect=execute sens=normal idem=once cancel=none class=targeted targets=[host:host] approvable=true schedulable=true",

@@ -154,18 +154,41 @@ pub struct Tokens {
 /// On-disk schema of tokens.json (0 was the bare array).
 pub const STORE_SCHEMA: u32 = 2;
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct StoredTokens {
+    #[serde(default)]
+    next: u64,
+    items: Vec<Grant>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum StoredPayload {
+    Current(StoredTokens),
+    Legacy(Vec<Grant>),
+}
+
 impl Tokens {
     pub fn load(file: Option<PathBuf>) -> Tokens {
         let (payload, store) = match &file {
-            Some(f) => crate::store_schema::open_as::<Vec<Grant>>(f, STORE_SCHEMA, &|_, p| Some(p)),
+            Some(f) => {
+                crate::store_schema::open_as::<StoredPayload>(f, STORE_SCHEMA, &|_, payload| {
+                    Some(payload)
+                })
+            }
             None => (None, Default::default()),
         };
-        let items: Vec<Grant> = payload.unwrap_or_default();
-        let next = items
+        let (items, persisted_next) = match payload {
+            Some(StoredPayload::Current(stored)) => (stored.items, stored.next),
+            Some(StoredPayload::Legacy(items)) => (items, 0),
+            None => (Vec::new(), 0),
+        };
+        let rows_next = items
             .iter()
             .filter_map(|g| g.id.strip_prefix('t')?.parse::<u64>().ok())
             .max()
             .unwrap_or(0);
+        let next = persisted_next.max(rows_next);
         Tokens {
             items,
             next,
@@ -186,8 +209,11 @@ impl Tokens {
                 "the token store is frozen (rolled back, or from a newer build) and cannot be saved until restart".into(),
             ));
         }
-        let v = serde_json::to_value(&self.items)
-            .map_err(|e| ("internal".to_string(), e.to_string()))?;
+        let v = serde_json::to_value(StoredTokens {
+            next: self.next,
+            items: self.items.clone(),
+        })
+        .map_err(|e| ("internal".to_string(), e.to_string()))?;
         let r = crate::store_schema::write(f, STORE_SCHEMA, &v);
         self.store.note_write(&r);
         r.map_err(|e| {
@@ -1158,6 +1184,38 @@ mod tests {
             restarted.items[0].view()["unusable_reason"],
             "ambiguous_legacy_pane"
         );
+        let _ = crate::test_support::remove_own(&dir);
+    }
+
+    #[test]
+    fn pruned_highest_token_id_survives_reload_and_is_never_reissued() {
+        let dir = crate::test_support::unique_dir("token-high-water");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("tokens.json");
+        let mut tokens = Tokens::load(Some(file.clone()));
+        let (first, _) = tokens
+            .issue("first", "device", "first", vec!["read".into()], None, 600)
+            .unwrap();
+        assert_eq!(first, "t1");
+        tokens.items[0].expires = 0;
+        tokens.items[0].revoked = true;
+        tokens.commit().unwrap();
+
+        let (second, _) = tokens
+            .issue("second", "device", "second", vec!["read".into()], None, 600)
+            .unwrap();
+        assert_eq!(second, "t2");
+        assert!(tokens.items.iter().all(|grant| grant.id != first));
+        let stored: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        assert_eq!(stored["data"]["next"], 2);
+        assert_eq!(stored["data"]["items"][0]["id"], "t2");
+
+        let mut reloaded = Tokens::load(Some(file.clone()));
+        assert_eq!(reloaded.next, 2);
+        let (third, _) = reloaded
+            .issue("third", "device", "third", vec!["read".into()], None, 600)
+            .unwrap();
+        assert_eq!(third, "t3");
         let _ = crate::test_support::remove_own(&dir);
     }
 

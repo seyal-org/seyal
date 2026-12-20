@@ -230,11 +230,34 @@ impl Item {
     }
 }
 
-fn panes_on(app: &App, destination: Option<&str>) -> Vec<String> {
+fn panes_on(app: &App, host: Option<&HostEntry>) -> Vec<String> {
+    let Some(host) = host else {
+        return app
+            .panels
+            .rows
+            .iter()
+            .filter(|row| row.host.is_none())
+            .map(|row| row.pane.clone())
+            .collect();
+    };
+    let unambiguous = app
+        .conn
+        .hosts
+        .iter()
+        .filter(|candidate| candidate.destination == host.destination)
+        .count()
+        == 1;
     app.panels
         .rows
         .iter()
-        .filter(|row| row.host.as_deref() == destination)
+        .filter(|row| {
+            row.saved_host
+                .as_ref()
+                .is_some_and(|saved| saved.id == host.id)
+                || (unambiguous
+                    && row.saved_host.is_none()
+                    && row.host.as_deref() == Some(host.destination.as_str()))
+        })
         .map(|row| row.pane.clone())
         .collect()
 }
@@ -271,7 +294,7 @@ pub(super) fn items(app: &App) -> Vec<Item> {
         } else {
             host.link
         };
-        let panes = panes_on(app, Some(&host.destination));
+        let panes = panes_on(app, Some(host));
         let mut subtitle = format!(
             "{} \u{b7} {} \u{b7} {}",
             host.destination,

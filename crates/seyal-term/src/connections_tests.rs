@@ -120,6 +120,40 @@ fn rows_offer_focus_only_when_a_pane_runs_there() {
 }
 
 #[test]
+fn saved_pane_focus_uses_profile_identity_and_ad_hoc_matching_is_unambiguous() {
+    let mut app = app();
+    app.conn.hosts.push(HostEntry {
+        id: "h6".into(),
+        label: "alpha alias".into(),
+        destination: "me@alpha.example".into(),
+        transport: "ssh".into(),
+        link: Link::Connected,
+        reason: None,
+    });
+    let mut rows = crate::app::panels::pane_rows(&json!({"rows":[
+        {"pane":"saved-one","title":"t","host":"me@alpha.example",
+         "saved_host":{"id":"h1","label":"old alpha","endpoint":"me@alpha.example"}},
+        {"pane":"saved-two","title":"t","host":"me@alpha.example",
+         "saved_host":{"id":"h6","label":"alpha alias","endpoint":"me@alpha.example"}},
+        {"pane":"ad-hoc","title":"t","host":"me@alpha.example"}
+    ]}));
+    app.panels.rows.append(&mut rows);
+    let listed = items(&app);
+    let alpha = listed
+        .iter()
+        .find(|item| item.id.as_deref() == Some("h1"))
+        .unwrap();
+    let alias = listed
+        .iter()
+        .find(|item| item.id.as_deref() == Some("h6"))
+        .unwrap();
+    assert_eq!(alpha.panes, ["saved-one"]);
+    assert_eq!(alias.panes, ["saved-two"]);
+    assert_eq!(alpha.actions(), [Action::Focus, Action::OpenPane]);
+    assert_eq!(alias.actions(), [Action::Focus, Action::OpenPane]);
+}
+
+#[test]
 fn a_connect_in_flight_shows_connecting_and_keeps_open_pane_available() {
     let mut app = app();
     app.conn.connecting.insert("h4".into());
@@ -411,6 +445,13 @@ fn no_saved_hosts_shows_the_empty_state_with_add_host() {
         pop.hit([button[0] + 4.0, button[1] + 4.0]),
         Some(Target::AddHost)
     );
+}
+
+#[test]
+fn public_saved_host_action_in_palette_opens_connections_for_the_profile_pick() {
+    let mut app = App::with_runtime(None, super::super::Runtime::new());
+    app.open_palette_for("remote.open_session");
+    assert_eq!(app.overlay, Overlay::Connections);
 }
 
 #[test]

@@ -17,28 +17,26 @@ fn text(s: &Screen) -> String {
 }
 
 #[test]
-fn rejected_cleanup_is_bounded_reaps_direct_child_and_skips_a_blocked_reader() {
-    let marker = crate::test_support::unique_dir("rejected-slave-holder");
-    std::fs::create_dir_all(&marker).unwrap();
-    let holder_file = marker.join("holder-pid");
-    let argv = vec![
-        "/bin/sh".into(),
-        "-c".into(),
-        format!("sleep 30 & echo $! > '{}'; wait", holder_file.display()),
-    ];
-    let permit = RejectedPermit::reserve().expect("cleanup capacity available before fork");
-    let session = Session::spawn(&argv, 80, 24, || {}).unwrap();
+fn rejected_cleanup_waits_for_blocked_writer_and_reclaims_its_own_slot() {
+    let cleaner = IsolatedRejectedCleaner::new();
+    let permit = cleaner
+        .reserve()
+        .expect("cleanup capacity available before fork");
+    let mut session = Session::spawn(
+        &["/bin/sh".into(), "-c".into(), "sleep 30".into()],
+        80,
+        24,
+        || {},
+    )
+    .unwrap();
     let parent = i32::try_from(session.pids().0.unwrap()).unwrap();
-    let until = Instant::now() + Duration::from_secs(3);
-    while !holder_file.exists() {
-        assert!(Instant::now() < until, "slave holder did not start");
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    let holder: i32 = std::fs::read_to_string(&holder_file)
-        .unwrap()
-        .trim()
-        .parse()
-        .unwrap();
+    let (started_tx, started_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    session.writer_thread = Some(std::thread::spawn(move || {
+        started_tx.send(()).unwrap();
+        release_rx.recv().unwrap();
+    }));
+    started_rx.recv_timeout(Duration::from_secs(3)).unwrap();
     permit.dispose(session);
     let until = Instant::now() + Duration::from_secs(3);
     while crate::platform::sys::exists(parent) {
@@ -48,56 +46,36 @@ fn rejected_cleanup_is_bounded_reaps_direct_child_and_skips_a_blocked_reader() {
         );
         std::thread::sleep(Duration::from_millis(10));
     }
-
-    let other = RejectedPermit::reserve().expect("blocked reader consumes one bounded slot only");
-    let other_session = Session::spawn(
-        &["/bin/sh".into(), "-c".into(), "sleep 30".into()],
-        80,
-        24,
-        || {},
-    )
-    .unwrap();
-    let other_pid = i32::try_from(other_session.pids().0.unwrap()).unwrap();
-    other.dispose(other_session);
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(
+        cleaner.reserved(),
+        1,
+        "the rejected slot stays occupied while its writer is gated"
+    );
+    release_tx.send(()).unwrap();
     let until = Instant::now() + Duration::from_secs(3);
-    while crate::platform::sys::exists(other_pid) {
+    while cleaner.reserved() != 0 {
+        std::thread::sleep(Duration::from_millis(10));
         assert!(
             Instant::now() < until,
-            "unrelated rejected child cleanup was blocked"
+            "the rejected slot was not reclaimed after the gated writer ended"
         );
-        std::thread::sleep(Duration::from_millis(10));
     }
-
-    let _ = std::process::Command::new("/bin/kill")
-        .args(["-KILL", &holder.to_string()])
-        .status();
-    let until = Instant::now() + Duration::from_secs(3);
-    loop {
-        if let Some(permit) = RejectedPermit::reserve() {
-            drop(permit);
-            break;
-        }
-        assert!(
-            Instant::now() < until,
-            "blocked-reader slot was not reclaimed after slave closed"
-        );
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    let _ = crate::test_support::remove_own(&marker);
 }
 
 #[test]
 fn rejected_cleanup_reservation_is_fixed_capacity_and_recovers() {
+    let cleaner = IsolatedRejectedCleaner::new();
     let mut permits = Vec::new();
-    while let Some(permit) = RejectedPermit::reserve() {
+    while let Some(permit) = cleaner.reserve() {
         permits.push(permit);
     }
     assert!(!permits.is_empty());
-    assert!(RejectedPermit::reserve().is_none());
+    assert!(cleaner.reserve().is_none());
     permits.clear();
     let until = Instant::now() + Duration::from_secs(3);
     loop {
-        if let Some(permit) = RejectedPermit::reserve() {
+        if let Some(permit) = cleaner.reserve() {
             drop(permit);
             break;
         }

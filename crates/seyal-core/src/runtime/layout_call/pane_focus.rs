@@ -61,11 +61,27 @@ impl Runtime {
                 {
                     return Err(err("invalid_state", "that session already has a pane"));
                 }
-                let id = self
-                    .model
-                    .locked()
-                    .split(&a.pane, a.dir, 0.5, &a.session)
-                    .map_err(le)?;
+                let saved_host = self.st.meta.locked().get(&a.session).and_then(|metadata| {
+                    metadata
+                        .saved_host_id
+                        .as_ref()
+                        .zip(metadata.saved_host_label.as_ref())
+                        .map(|(id, label)| crate::layout::SavedHost {
+                            id: id.clone(),
+                            label: label.clone(),
+                            endpoint: metadata.host.clone().unwrap_or_default(),
+                        })
+                });
+                let id = {
+                    let mut model = self.model.locked();
+                    let id = model.split(&a.pane, a.dir, 0.5, &a.session).map_err(le)?;
+                    if let Some(saved_host) = saved_host
+                        && let Some(record) = model.panes.iter_mut().find(|pane| pane.id == id)
+                    {
+                        record.saved_host = Some(saved_host);
+                    }
+                    id
+                };
                 drop(sessions);
                 json!({"pane":id})
             }

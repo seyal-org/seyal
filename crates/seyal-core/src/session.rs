@@ -152,6 +152,8 @@ pub struct Session {
     /// Tells the engine thread to stop even when its queue is full (a `Stop` message would not fit).
     stop: Arc<std::sync::atomic::AtomicBool>,
     threads: Vec<JoinHandle<()>>,
+    /// Only rejected cleanup waits for this writer; ordinary session drop detaches it.
+    writer_thread: Option<JoinHandle<()>>,
     /// The child is the user's login shell (started with no argv), which sends prompt marks;
     /// any other child may print marks of its own, and that says nothing about a shell.
     login_shell: bool,
@@ -313,7 +315,7 @@ impl Session {
                     }
                 })?;
 
-        let mut writer = crate::pty_input::spawn_input_writer(spawned.writer)?;
+        let (mut writer, writer_thread) = crate::pty_input::spawn_input_writer(spawned.writer)?;
         let state = shared.clone();
         // The engine is not `Send`: it is created, used and dropped on its own thread.
         let (ready_tx, ready) = mpsc::channel::<Result<(), String>>();
@@ -344,6 +346,7 @@ impl Session {
             closing,
             stop,
             threads: vec![reader_thread, engine_thread],
+            writer_thread: Some(writer_thread),
             login_shell,
         })
     }
@@ -744,11 +747,23 @@ impl Session {
     }
 
     fn prepare_rejected(&self) {
-        // Disarm Drop before ownership reaches the worker. `terminate` first checks/reaps under
-        // the child mutex and takes the one allowed signal; Drop must never signal the PID again.
+        // Disarm Drop before ownership reaches the worker. Signal the still-owned group and
+        // leader together: descendants may hold the PTY slave after the shell exits.
         self.rejected_drop_disarmed
             .store(true, std::sync::atomic::Ordering::Release);
-        self.terminate();
+        if !self
+            .child_termination_owned
+            .swap(true, std::sync::atomic::Ordering::AcqRel)
+        {
+            let mut child = self.child.locked();
+            if matches!(child.try_wait(), Ok(None)) {
+                if let Some(pid) = child.process_id().and_then(|pid| i32::try_from(pid).ok()) {
+                    let _ = crate::platform::sys::signal_group(pid, rustix::process::Signal::KILL);
+                }
+                let _ = child.kill();
+            }
+        }
+        self.stop_engine();
         self.pty.locked().close_master();
     }
 
@@ -766,7 +781,14 @@ impl Session {
             }
         }
         self.threads = pending;
-        self.threads.is_empty()
+        let writer_finished = self
+            .writer_thread
+            .as_ref()
+            .is_none_or(JoinHandle::is_finished);
+        if writer_finished && let Some(writer) = self.writer_thread.take() {
+            let _ = writer.join();
+        }
+        self.threads.is_empty() && self.writer_thread.is_none()
     }
 
     /// Stops the engine thread without blocking. The flag is what cannot be lost: while a program
@@ -808,7 +830,7 @@ const REJECTED_CAPACITY: usize = 256;
 
 struct RejectedCleaner {
     tx: std::sync::mpsc::SyncSender<Session>,
-    reserved: std::sync::atomic::AtomicUsize,
+    reserved: std::sync::Arc<std::sync::atomic::AtomicUsize>,
 }
 
 static REJECTED_CLEANER: std::sync::OnceLock<std::sync::Arc<RejectedCleaner>> =
@@ -823,23 +845,13 @@ impl RejectedPermit {
     /// Atomically reserves one bounded cleanup slot before child creation.
     pub(crate) fn reserve() -> Option<Self> {
         let cleaner = REJECTED_CLEANER.get_or_init(|| {
-            let (tx, rx) = std::sync::mpsc::sync_channel::<Session>(REJECTED_CAPACITY);
-            let cleaner = std::sync::Arc::new(RejectedCleaner {
-                tx,
-                reserved: std::sync::atomic::AtomicUsize::new(0),
-            });
-            let owner = std::sync::Arc::clone(&cleaner);
-            if std::thread::Builder::new()
-                .name("seyal-rejected-pty-cleaner".into())
-                .spawn(move || rejected_cleanup_loop(rx, owner))
-                .is_err()
-            {
-                cleaner
-                    .reserved
-                    .store(REJECTED_CAPACITY, std::sync::atomic::Ordering::Release);
-            }
+            let (cleaner, _) = RejectedCleaner::spawn("seyal-rejected-pty-cleaner");
             cleaner
         });
+        Self::reserve_from(std::sync::Arc::clone(cleaner))
+    }
+
+    fn reserve_from(cleaner: std::sync::Arc<RejectedCleaner>) -> Option<Self> {
         let mut count = cleaner.reserved.load(std::sync::atomic::Ordering::Acquire);
         loop {
             if count >= REJECTED_CAPACITY {
@@ -853,7 +865,7 @@ impl RejectedPermit {
             ) {
                 Ok(_) => {
                     return Some(Self {
-                        cleaner: std::sync::Arc::clone(cleaner),
+                        cleaner: std::sync::Arc::clone(&cleaner),
                         handed_off: false,
                     });
                 }
@@ -887,9 +899,55 @@ impl Drop for RejectedPermit {
     }
 }
 
+#[cfg(test)]
+pub(crate) struct IsolatedRejectedCleaner {
+    cleaner: std::sync::Arc<RejectedCleaner>,
+}
+
+#[cfg(test)]
+impl IsolatedRejectedCleaner {
+    pub(crate) fn new() -> Self {
+        let (cleaner, _) = RejectedCleaner::spawn("seyal-test-rejected-pty-cleaner");
+        Self { cleaner }
+    }
+
+    pub(crate) fn reserve(&self) -> Option<RejectedPermit> {
+        RejectedPermit::reserve_from(std::sync::Arc::clone(&self.cleaner))
+    }
+
+    pub(crate) fn reserved(&self) -> usize {
+        self.cleaner
+            .reserved
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+}
+
+impl RejectedCleaner {
+    fn spawn(name: &str) -> (std::sync::Arc<Self>, Option<JoinHandle<()>>) {
+        let (tx, rx) = std::sync::mpsc::sync_channel(REJECTED_CAPACITY);
+        let reserved = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let cleaner = std::sync::Arc::new(Self {
+            tx,
+            reserved: std::sync::Arc::clone(&reserved),
+        });
+        match std::thread::Builder::new()
+            .name(name.into())
+            .spawn(move || rejected_cleanup_loop(rx, reserved))
+        {
+            Ok(thread) => (cleaner, Some(thread)),
+            Err(_) => {
+                cleaner
+                    .reserved
+                    .store(REJECTED_CAPACITY, std::sync::atomic::Ordering::Release);
+                (cleaner, None)
+            }
+        }
+    }
+}
+
 fn rejected_cleanup_loop(
     rx: std::sync::mpsc::Receiver<Session>,
-    owner: std::sync::Arc<RejectedCleaner>,
+    reserved: std::sync::Arc<std::sync::atomic::AtomicUsize>,
 ) {
     let mut sessions = Vec::<Session>::with_capacity(REJECTED_CAPACITY);
     loop {
@@ -898,19 +956,19 @@ fn rejected_cleanup_loop(
         } else {
             rx.recv_timeout(std::time::Duration::from_millis(10)).ok()
         };
-        if let Some(session) = incoming {
-            sessions.push(session);
-            while let Ok(session) = rx.try_recv() {
-                sessions.push(session);
+        if let Some(message) = incoming {
+            sessions.push(message);
+            while let Ok(message) = rx.try_recv() {
+                sessions.push(message);
             }
+        } else if sessions.is_empty() {
+            return;
         }
         let mut i = 0;
         while i < sessions.len() {
             if sessions[i].rejected_child_reaped() && sessions[i].join_finished_threads() {
                 sessions.swap_remove(i);
-                owner
-                    .reserved
-                    .fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+                reserved.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
             } else {
                 i += 1;
             }

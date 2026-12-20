@@ -52,7 +52,7 @@ impl Runtime {
         tokens: &mut crate::security::token::Tokens,
         live: &std::collections::HashSet<String>,
         session: &str,
-    ) -> Result<(), ErrorBody> {
+    ) -> Result<bool, ErrorBody> {
         let token = Self::grant_token();
         if let Some(id) = token
             .as_deref()
@@ -82,12 +82,12 @@ impl Runtime {
             if !already_owned {
                 owned.push(("session", session.to_string(), None));
             }
-            return Ok(());
+            return Ok(!already_owned);
         }
 
         let opt_in = token.as_deref() == Some(crate::profiles::OPT_IN_TOKEN);
         if !opt_in {
-            return Ok(());
+            return Ok(false);
         }
         let owned = tokens
             .owned
@@ -105,7 +105,7 @@ impl Runtime {
         if !already_owned {
             owned.push(("session", session.to_string(), None));
         }
-        Ok(())
+        Ok(!already_owned)
     }
 
     /// Checks opt-in consent outside the token lock, which publication holds through the swap.
@@ -138,7 +138,11 @@ impl Runtime {
         &self,
         tokens: &mut crate::security::token::Tokens,
         session: &str,
+        newly_reserved: bool,
     ) {
+        if !newly_reserved {
+            return;
+        }
         let Some(id) = Self::grant_token() else {
             return;
         };
@@ -465,7 +469,7 @@ mod tests {
         let mut caller = Caller::full();
         caller.token = Some("grant".into());
         access::with_caller(Some(caller), || {
-            rt.rollback_session_publication(&mut tokens, "rejected-session")
+            rt.rollback_session_publication(&mut tokens, "rejected-session", true)
         });
         assert_eq!(
             tokens.owned["grant"],
@@ -570,14 +574,32 @@ mod tests {
             .values
             .insert("mcp.grant".into(), serde_json::json!(true));
         let child_pid = Arc::new(std::sync::Mutex::new(None));
+        let opt_out = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let opt_out_call = Arc::new(std::sync::Mutex::new(None));
+        let runtime = Arc::downgrade(&rt);
         *rt.session_start_checkpoint.locked() = Some(Arc::new({
             let child_pid = Arc::clone(&child_pid);
-            move |rt, point, pid| {
+            let opt_out = Arc::clone(&opt_out);
+            let opt_out_call = Arc::clone(&opt_out_call);
+            move |_, point, pid| {
                 if point == crate::runtime::SessionStartCheckpoint::ConsentChecked {
-                    rt.settings
-                        .locked()
-                        .values
-                        .insert("mcp.grant".into(), serde_json::json!(false));
+                    let Some(rt) = runtime.upgrade() else {
+                        return;
+                    };
+                    let test_runtime = Arc::clone(&rt);
+                    let opt_out = Arc::clone(&opt_out);
+                    let call = std::thread::spawn(move || {
+                        let result = access::as_embedding(|| {
+                            test_runtime
+                                .call("settings.set", json!({"key":"mcp.grant", "value":false}))
+                        });
+                        opt_out.store(result.is_ok(), std::sync::atomic::Ordering::Release);
+                    });
+                    let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
+                    while rt.mcp_grant_enabled() && std::time::Instant::now() < until {
+                        std::thread::yield_now();
+                    }
+                    *opt_out_call.lock().unwrap() = Some(call);
                 } else if point == crate::runtime::SessionStartCheckpoint::ProcessStarted {
                     *child_pid.lock().unwrap() = pid;
                 }
@@ -589,13 +611,24 @@ mod tests {
                 .unwrap_err()
         });
         assert_eq!(error.code, "denied");
+        if let Some(call) = opt_out_call.lock().unwrap().take() {
+            call.join().unwrap();
+        }
+        assert!(opt_out.load(std::sync::atomic::Ordering::Acquire));
         assert_eq!(rt.sessions.locked().len(), 0);
         assert!(rt.st.meta.locked().is_empty());
         assert!(rt.model.locked().panes.is_empty());
         assert!(rt.rx.tokens.locked().owned.is_empty());
+        let events = rt.events_after(cursor, std::time::Duration::ZERO);
+        assert!(events.iter().any(|event| {
+            event.kind == "settings.changed"
+                && event.data["key"] == "mcp.grant"
+                && event.data["value"] == false
+        }));
         assert!(
-            rt.events_after(cursor, std::time::Duration::ZERO)
-                .is_empty()
+            events
+                .iter()
+                .all(|event| { event.kind != "session.created" && event.kind != "layout.changed" })
         );
         wait_for_child_exit(child_pid.lock().unwrap().expect("started child pid"));
         let _ = rt.shutdown(std::time::Duration::from_secs(1));
