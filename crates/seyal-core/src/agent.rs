@@ -22,6 +22,16 @@ pub enum State {
 }
 
 impl State {
+    pub(crate) fn validate_reply(self, has_reply: bool) -> Result<(), crate::proto::ErrorBody> {
+        if has_reply && !matches!(self, Self::Idle | Self::Done | Self::Failed) {
+            return Err(crate::runtime::err(
+                "invalid_params",
+                "reply goes with idle, done or failed: it is what ended the turn",
+            ));
+        }
+        Ok(())
+    }
+
     pub fn to_string_lower(self) -> &'static str {
         match self {
             State::Idle => "idle",

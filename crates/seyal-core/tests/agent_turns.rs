@@ -102,11 +102,12 @@ fn pane_report_rejects_malformed_fields_before_registering_an_agent() {
         }),
     );
     let args = json!({"pane":tab["pane"], "state":"working"});
-    let agents = || ok(&r, "agent.list", json!({}))["agents"].clone();
+    let agents = || ok(&r, "agent.list", json!({})).as_array().unwrap().len();
     let before = agents();
     for (field, value) in [
         ("submission", Value::Null),
         ("wait", json!({"kind":"approval"})),
+        ("reply", json!("working replies are invalid")),
     ] {
         let mut invalid = args.clone();
         invalid[field] = value;
@@ -116,7 +117,12 @@ fn pane_report_rejects_malformed_fields_before_registering_an_agent() {
         );
         assert_eq!(agents(), before);
     }
+    let mut foreign = args.clone();
+    foreign["submission"] = json!({"session":"elsewhere","generation":1});
+    assert_eq!(ok(&r, "pane.report", foreign)["reason"], "stale submission");
+    assert_eq!(agents(), before);
     assert_eq!(ok(&r, "pane.report", args)["applied"], true);
+    assert_eq!(agents(), before + 1);
 }
 
 #[test]

@@ -801,12 +801,7 @@ impl Runtime {
         occupant: Option<crate::pane_env::PaneReportOccupant<'_>>,
     ) -> CallResult {
         let a: Rep = params(p)?;
-        if a.reply.is_some() && !matches!(a.state, State::Idle | State::Done | State::Failed) {
-            return Err(err(
-                "invalid_params",
-                "reply goes with idle, done or failed: it is what ended the turn",
-            ));
-        }
+        a.state.validate_reply(a.reply.is_some())?;
         // The status line and the reply are claims: masked, then bounded, before they
         // are kept or shown.
         let message = a

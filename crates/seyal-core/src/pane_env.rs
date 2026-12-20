@@ -310,6 +310,7 @@ impl Runtime {
             a.reply = m.reply;
         }
         let state: crate::agent::State = params(a.state)?;
+        state.validate_reply(a.reply.is_some())?;
         if let Some(wait) = &supplied_wait {
             wait.validate(state)?;
         }
@@ -327,7 +328,15 @@ impl Runtime {
         {
             return Err(err("denied", "pane session changed"));
         }
-        let name = self.register_pane_agent(&a.pane, &session);
+        let name = if a.details.submission.is_some() {
+            let agents = self.agents.locked();
+            let Some(agent) = agents.values().find(|a| a.session == session) else {
+                return Ok(json!({"applied": false, "reason": "stale submission"}));
+            };
+            agent.name.clone()
+        } else {
+            self.register_pane_agent(&a.pane, &session)
+        };
         let created = self
             .agents
             .locked()
