@@ -14,7 +14,8 @@ pub(super) struct Ws {
 }
 #[derive(Deserialize)]
 pub(super) struct NewWs {
-    pub(super) name: String,
+    /// Absent or empty: a generated adjective-noun name.
+    pub(super) name: Option<String>,
     #[serde(default)]
     pub(super) unique_name: bool,
     pub(super) cwd: Option<String>,

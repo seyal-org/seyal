@@ -1,42 +1,43 @@
 //! Draws the request card and the paste prompt from their layouts (`request_layout.rs`).
 
 use super::{App, Colors, UiColor, UiScene, UiText, nonempty, paint_text, shape};
+use crate::app::kit::ButtonKind;
 use crate::app::request_card::Risk;
 use crate::app::request_layout::{Item, Laid, Tone};
+use crate::app::tokens;
 
 fn light(colors: &Colors) -> bool {
     colors.surface[0] > 200
 }
 
 fn risk_color(risk: Risk, colors: &Colors) -> UiColor {
-    let light = light(colors);
-    match (risk, light) {
-        (Risk::Low, true) => [27, 125, 62, 255],
-        (Risk::Low, false) => [110, 205, 140, 255],
-        (Risk::Medium, true) => [160, 92, 16, 255],
-        (Risk::Medium, false) => [240, 170, 80, 255],
-        (Risk::High | Risk::Unrated, true) => [190, 40, 52, 255],
-        (Risk::High | Risk::Unrated, false) => [240, 120, 128, 255],
-    }
+    use crate::app::tokens::{RiskTone, risk_ink};
+    let tone = match risk {
+        Risk::Low => RiskTone::Low,
+        Risk::Medium => RiskTone::Medium,
+        Risk::High | Risk::Unrated => RiskTone::High,
+    };
+    risk_ink(tone, !light(colors))
 }
 
 pub(super) fn color(tone: Tone, colors: &Colors) -> UiColor {
     match tone {
         Tone::Primary => colors.primary,
         Tone::Muted => colors.muted,
-        Tone::Accent => colors.blue,
-        Tone::OnAccent => colors.on_blue,
+        Tone::Accent => tokens::on_fill(colors.chrome.accent).0,
+        Tone::AccentText => tokens::accent_ink(colors.chrome.accent, colors.chrome.dark),
+        Tone::OnAccent => tokens::ON_LENS,
         Tone::Danger => risk_color(Risk::High, colors),
         Tone::Inset => colors.inset,
         Tone::Border => colors.border,
-        Tone::Tint => colors.blue_tint,
+        Tone::Tint => tokens::accent_tint(colors.surface, colors.chrome.accent),
         Tone::Risk(r) => risk_color(r, colors),
     }
 }
 
 /// Paints a layout. Text is ASCII Seyal laid out to fit, so the renderer must not cut it.
 fn paint(scene: &mut UiScene, laid: &Laid, colors: &Colors) {
-    shape(scene, laid.panel, colors.surface, colors.border, 15.0, 22.0);
+    super::dialog_surface(scene, laid.panel, colors);
     for item in &laid.items {
         match item {
             Item::Box {
@@ -55,6 +56,25 @@ fn paint(scene: &mut UiScene, laid: &Laid, colors: &Colors) {
                     *shadow,
                 );
             }
+            Item::Button {
+                rect,
+                label,
+                primary,
+                focused,
+                enabled,
+            } => super::button(
+                scene,
+                *rect,
+                label,
+                if *primary {
+                    ButtonKind::Primary
+                } else {
+                    ButtonKind::Secondary
+                },
+                *focused,
+                !*enabled,
+                colors,
+            ),
             Item::Text {
                 rect,
                 text,

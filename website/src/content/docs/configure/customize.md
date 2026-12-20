@@ -9,15 +9,9 @@ Rows and steps marked **Not in release 2026.12.16** are on the development branc
 
 ## The Settings window (Not in release 2026.12.16)
 
-Choose **Seyal > Settings…** in the app menu (macOS), or open the palette (**Cmd+Shift+P** on macOS, **Ctrl+Shift+P** on Linux) and choose **Settings…**. Changes apply at once. Under each setting the window says where it is saved:
+Choose **Seyal > Settings…** in the app menu (macOS), or open the palette (**Cmd+Shift+P** on macOS, **Ctrl+Shift+P** on Linux) and choose **Settings…**. The window is a sheet that floats over the dimmed workspace, with the pages on the left and the settings beside them. **Esc**, the close button or a click outside the sheet closes it; it fades in and out unless you turned animations off. On the Interface page the Tabs settings come first, then Motion. Changes apply at once. A line at the bottom of each page says where settings are saved: visual settings (looks, fonts, themes, the cursor) are written into your config file, so they follow the file if you back it up; the rest are kept in Seyal's app data and are not in your file, though you can still put them in the file yourself. If the window cannot write the file, the line says changes apply to this session only. A description wraps to two lines; the note at the bottom wraps too, and neither is cut short. Tab placement is one control with three choices: Sidebar, Rail or Title bar. A setting that does not apply now, such as Sidebar depth while tabs are in the title bar, is hidden.
 
-| The window says | Meaning |
-| --- | --- |
-| Saved to your config file | The setting is written into your config file, so it follows the file if you back it up. This is true of looks, fonts, themes and the cursor. |
-| Saved in Seyal's app data, not your config file | The setting is kept by Seyal and is not in your file. You can still put it in the file yourself. |
-| This session only | The window could not write the file this time. |
-
-The window groups settings as Appearance, Terminal, Workspaces & tabs, Agents & attention, Notifications, Privacy & recording, Keyboard and Advanced. The [settings reference](/configure/config-reference/) lists every setting, its default and what it does.
+The window has ten pages: General, Interface, Themes, Terminal, Workspaces, Shortcuts, Agents, Notifications, Privacy and Advanced. Search sits at the top of the sidebar. Turn on **Setting names** (bottom right of the page) to see each setting's config-file key. A setting changed from its default shows a small dot; point at the row, or tab to it, to reveal **Reset** and a copy button. Settings that only make sense as text (such as `term.title_template`) are in Advanced under **Configuration file only**, with a **Copy TOML** button. The [settings reference](/configure/config-reference/) lists every setting, its default and what it does.
 
 ## What only the config file can do
 
@@ -28,13 +22,14 @@ The window cannot do these. Each is a table in the file.
 | `[keys]` | Bind a shortcut to any action, switch a default off with `"none"`, or set key sequences such as `"ctrl+b d"`. Use **Cmd+?** to check the result. |
 | `[actions."pane.split"]` (**Not in release 2026.12.16**) | Rename a command in the palette, hide or show it, add search words, and set how its form asks for details. |
 | `[workspace_colors]` | Give a workspace a color by its exact name. Right-click a workspace and choose **Change Color…** to write it for you. |
-| Limits (**Not in release 2026.12.16**) | Memory and count limits. The window does not show them. See the next section. |
+| Test runners (**Not in release 2026.12.16**) | Programs such as `cargo test`, `go test`, `npm test`, `pytest`, `jest` and `vitest` get a flask tile, and the sidebar names `cargo test` rather than `cargo`. Add your own in `ui.process_icons`, for example `test #2fa36b make+check` (a `+` joins a program and its subcommand). |
+| Settings that suit text (**Not in release 2026.12.16**) | `update.release_source`, `ui.sidebar_row`, `term.title_template`, `ui.process_icons`, `workspace.name_adjectives`, `workspace.name_nouns`, `mux.column_presets`, `term.font_fallback`, `ui.project_markers`, `agents.wrappers`, `activity.ignore`, `mcp.tools_allow`, `mcp.tools_deny`, `browser.extra_args`, `browser.allowed_schemes`, `term.theme_mode`, `term.theme_light` and `term.theme_dark`. The window shows each value under Advanced > **Configuration file only** and copies the TOML line for you, except `ui.sidebar_row`, which only other clients use and the window does not list. |
 
 Every other setting is in the window and can also be written in the file. A setting's table name is the first part of its name in the [settings reference](/configure/config-reference/): `confirm.pane` is `pane` in the `[confirm]` table.
 
-## Limits are set in the file (Not in release 2026.12.16)
+## Limits (Not in release 2026.12.16)
 
-These thirteen limits are meant to be set once and forgotten, so the Settings window does not show them. Set them in the config file. Each has a safe default; change one only when you have a reason. Sizes are in bytes, times in seconds or milliseconds as the name says.
+The Settings window shows these limits as sliders or dropdowns of preset sizes. You can also set them in the config file. Each has a safe default; change one only when you have a reason. Sizes are in bytes, times in seconds or milliseconds as the name says.
 
 | Setting | What it limits | At the limit | Default |
 | --- | --- | --- | --- |
@@ -43,6 +38,7 @@ These thirteen limits are meant to be set once and forgotten, so the Settings wi
 | `timeline.total_bytes` (**Not in release 2026.12.16**) | Memory for saved history across all panes | The oldest screens go first, then older state changes; each pane keeps its latest | 33,554,432 bytes (32 MiB) |
 | `timeline.snapshot_interval_secs` (**Not in release 2026.12.16**) | Shortest time between two saved screens of one pane | A changing screen is saved at most this often | 10 seconds |
 | `mux.minimum_pane_cells` | Smallest width and height a resize may give a pane | A resize does not go below it | 8 cells |
+| `activity.min_age_secs` | Seconds a program runs before it is listed as running | A shorter command never appears in Agents & processes | 2 seconds |
 | `activity.max_items` | Agents and background programs listed at once | Seyal reports no more than this | 100 |
 | `browser.max_instances` | Agent browsers open together | A new one is refused until one closes | 4 |
 | `agents.detect_interval_ms` | How often Seyal looks for newly started agents | 0 turns automatic detection off | 1000 ms |
@@ -100,7 +96,7 @@ It prints the file path and `ok`, or one line per problem as `path:line: setting
 
 ## Fonts, themes and your terminal config
 
-`term.theme = "auto"` (the default) follows the theme in your existing Ghostty config when you have one, and otherwise the system light or dark appearance. `term.font_family` set to `"monospace"` does the same for fonts. The command `seyal --ctl font.resolve` shows which font and size are in use and where each came from. Set `term.theme_file` to a color file, or run `seyal --ctl theme.import` to turn one into a named theme (saved themes live in Seyal's app data, not the file).
+The terminal uses the app theme (`term.theme = "app"`, the default). `term.theme = "terminal_config"` follows the theme in your existing Ghostty config instead when you have one, and otherwise the system light or dark appearance. Older versions wrote `auto`, `dark` or `light` here; those now follow the app theme too. `term.font_family` set to `"monospace"` does the same for fonts. The command `seyal --ctl font.resolve` shows which font and size are in use and where each came from. Set `term.theme_file` to a color file, or run `seyal --ctl theme.import` to turn one into a named theme (saved themes live in Seyal's app data, not the file).
 
 ## What is never in the file
 

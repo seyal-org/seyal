@@ -90,3 +90,57 @@ fn the_example_file_names_every_editable_setting() {
         );
     }
 }
+
+/// The settings the window shows only as text to copy (`file_only` in the presentation) are the
+/// ones the written lists name: the paragraph in `docs/config.md` and the website's Customize page.
+#[test]
+fn the_config_file_only_lists_match_the_registry() {
+    const CUSTOMIZE: &str =
+        include_str!("../../../website/src/content/docs/configure/customize.md");
+    let r = Runtime::new();
+    let all = r
+        .call("settings.list", json!({"presentation": true}))
+        .unwrap_or_else(|e| panic!("settings.list: {} {}", e.code, e.message));
+    let mut only: Vec<String> = all
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["presentation"]["file_only"] == true)
+        .map(|row| row["key"].as_str().unwrap().to_owned())
+        .collect();
+    only.sort();
+    assert!(!only.is_empty());
+    let named = |text: &str| -> Vec<String> {
+        let mut keys: Vec<String> = text
+            .split('`')
+            .skip(1)
+            .step_by(2)
+            .filter(|t| {
+                t.contains('.')
+                    && all
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|row| row["key"].as_str() == Some(t))
+            })
+            .map(str::to_owned)
+            .collect();
+        keys.sort();
+        keys.dedup();
+        keys
+    };
+    let paragraph = CONFIG_MD
+        .lines()
+        .find(|l| l.starts_with("**Config file only.**"))
+        .expect("docs/config.md has the Config file only paragraph");
+    assert_eq!(
+        named(paragraph),
+        only,
+        "docs/config.md Config file only paragraph"
+    );
+    let row = CUSTOMIZE
+        .lines()
+        .find(|l| l.starts_with("| Settings that suit text"))
+        .expect("customize.md has the config-file-only row");
+    assert_eq!(named(row), only, "website Customize config-file-only row");
+}

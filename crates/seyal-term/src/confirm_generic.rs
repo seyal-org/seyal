@@ -191,7 +191,10 @@ pub(crate) fn generic(action: &str, params: &Value, entry: Option<&Value>) -> Co
         .into();
         button = if on { "Trust" } else { "Stop Trusting" }.into();
     }
-    let mut lead = lead(description);
+    let mut lead = entry
+        .and_then(|e| e["consequence"].as_str())
+        .map(clean)
+        .unwrap_or_else(|| lead(description));
     if lead.is_empty() {
         lead = "This action asks for confirmation before it runs.".to_owned();
     }

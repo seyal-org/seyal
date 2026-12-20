@@ -117,6 +117,7 @@ runtime_modules! {
     mod vcs_api;
     pub mod work;
     pub mod workspace;
+    mod workspace_names;
     mod work_api;
     pub mod work_cli;
     mod work_review;

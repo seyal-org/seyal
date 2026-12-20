@@ -1,15 +1,17 @@
 #[path = "popover_card.rs"]
 mod card;
 
-use super::chrome::LOCAL_HOST;
+use super::appearance::ChromeColors;
 use super::confirm::Layout as ConfirmLayout;
 use super::gpu::{UiColor, UiRect, UiScene, UiShape, UiText};
-use super::palette::palette_window;
-use super::{App, Overlay, active_workspace_tabs};
+use super::tokens;
+use super::{App, Overlay};
 use serde_json::Value;
 
 #[path = "popover_confirm.rs"]
 mod confirm_draw;
+#[path = "popover_overflow.rs"]
+pub(super) mod overflow;
 #[path = "popover_quit.rs"]
 mod quit_draw;
 #[path = "popover_strip.rs"]
@@ -26,53 +28,49 @@ const ROW: f32 = 30.0;
 const GUTTER: f32 = 12.0;
 const MARGIN: f32 = 16.0;
 const PAD: f32 = 14.0;
+/// Where the palette-style list overlays hang from the top of the window.
+const DROP_TOP: f32 = 74.0;
+/// The width of those overlays (the palette's).
+const DROP_WIDTH: f32 = 560.0;
+/// The room of an overlay's empty state.
+const DROP_EMPTY: f32 = 150.0;
 const CLEAR: UiColor = [0; 4];
 
 struct Colors {
+    chrome: ChromeColors,
     surface: UiColor,
     border: UiColor,
     inset: UiColor,
     primary: UiColor,
     muted: UiColor,
-    blue: UiColor,
-    on_blue: UiColor,
-    on_blue_muted: UiColor,
-    blue_tint: UiColor,
-    blue_text: UiColor,
     backdrop: UiColor,
 }
 
+/// `over` blended `amount` of the way toward `tint`, opaque.
+fn blend(over: UiColor, tint: UiColor, amount: f32) -> UiColor {
+    let mix = |a: u8, b: u8| (f32::from(a) + (f32::from(b) - f32::from(a)) * amount).round() as u8;
+    [
+        mix(over[0], tint[0]),
+        mix(over[1], tint[1]),
+        mix(over[2], tint[2]),
+        255,
+    ]
+}
+
 impl Colors {
+    /// Every colour derives from the finish's tokens, so a dialog follows Porcelain, Graphite
+    /// and the other finishes (and the user's accent) instead of carrying its own blues.
     fn for_app(app: &App) -> Self {
         let chrome = app.chrome_colors();
-        if !chrome.dark {
-            Self {
-                surface: chrome.surface,
-                border: chrome.border,
-                inset: chrome.canvas,
-                primary: chrome.text,
-                muted: chrome.muted,
-                blue: [29, 94, 195, 255],
-                on_blue: [255; 4],
-                on_blue_muted: [226, 239, 255, 255],
-                blue_tint: [224, 236, 255, 255],
-                blue_text: [29, 82, 167, 255],
-                backdrop: [20, 30, 48, 70],
-            }
-        } else {
-            Self {
-                surface: chrome.surface,
-                border: chrome.border,
-                inset: chrome.canvas,
-                primary: chrome.text,
-                muted: chrome.muted,
-                blue: [125, 177, 250, 255],
-                on_blue: [18, 31, 50, 255],
-                on_blue_muted: [31, 49, 75, 255],
-                blue_tint: [40, 59, 89, 255],
-                blue_text: [166, 201, 255, 255],
-                backdrop: [7, 10, 16, 112],
-            }
+        let fill = super::tokens::popover_fill(chrome.dark);
+        Self {
+            chrome,
+            surface: fill,
+            border: super::tokens::popover_ring(chrome.dark),
+            inset: super::tokens::field(chrome.dark),
+            primary: chrome.text,
+            muted: super::tokens::text_secondary(chrome.dark),
+            backdrop: super::tokens::scrim(chrome.dark),
         }
     }
 }
@@ -92,6 +90,15 @@ impl Panel {
         Self::new([(width - w) * 0.5, (height - h) * 0.5, w, h])
     }
 
+    /// A panel hung from the top like the palette: `preferred` wide, `DROP_TOP` from the top.
+    fn dropped(width: f32, height: f32, preferred: f32, content_height: f32) -> Self {
+        let w = (width - 2.0 * MARGIN).max(0.0).min(preferred);
+        let h = (height - DROP_TOP - MARGIN)
+            .max(0.0)
+            .min(content_height + 2.0 * PAD);
+        Self::new([(width - w) * 0.5, DROP_TOP.min(height * 0.25), w, h])
+    }
+
     fn new(rect: UiRect) -> Self {
         Self {
             rect,
@@ -105,8 +112,45 @@ impl Panel {
     }
 
     fn draw(self, scene: &mut UiScene, colors: &Colors) {
-        shape(scene, self.rect, colors.surface, colors.border, 15.0, 22.0);
+        dialog_surface(scene, self.rect, colors);
     }
+}
+
+/// A dialog's surface: the kit's floating surface at the dialog radius (18).
+fn dialog_surface(scene: &mut UiScene, rect: UiRect, colors: &Colors) {
+    super::kit::popover_surface(scene, rect, super::kit::Radius::Dialog, colors.chrome);
+}
+
+/// A dialog button on the kit: primary, destructive or secondary, with the accent focus ring
+/// when `focused`. The label is drawn by the kit.
+fn button(
+    scene: &mut UiScene,
+    rect: UiRect,
+    label: &str,
+    kind: super::kit::ButtonKind,
+    focused: bool,
+    disabled: bool,
+    colors: &Colors,
+) {
+    // A button that cannot be pressed yet never wears the primary fill.
+    let kind = if disabled {
+        super::kit::ButtonKind::Secondary
+    } else {
+        kind
+    };
+    super::kit::pill_button(
+        scene,
+        rect,
+        label,
+        kind,
+        super::kit::ButtonState {
+            focused,
+            disabled,
+            ..Default::default()
+        },
+        None,
+        colors.chrome,
+    );
 }
 
 fn inset([x, y, w, h]: UiRect, dx: f32, dy: f32) -> UiRect {
@@ -126,6 +170,18 @@ fn nonempty(rect: UiRect) -> bool {
     rect[2] > 0.0 && rect[3] > 0.0
 }
 
+/// A surface that asked for a shadow floats: it takes the floating elevation tier.
+pub(super) fn floating(shadow: f32, fill: UiColor) -> [super::gpu::UiShadow; 2] {
+    if shadow > 0.0 {
+        super::tokens::elevation(
+            super::tokens::Elevation::Floating,
+            super::tokens::is_dark(fill),
+        )
+    } else {
+        Default::default()
+    }
+}
+
 fn shape(
     scene: &mut UiScene,
     rect: UiRect,
@@ -141,7 +197,7 @@ fn shape(
             fill,
             border,
             radii: [radius; 4],
-            shadow,
+            shadows: floating(shadow, fill),
             ..Default::default()
         });
     }
@@ -199,40 +255,24 @@ fn input(
     shape(scene, rect, colors.inset, colors.border, 8.0, 0.0);
     let label = inset(rect, GUTTER, 0.0);
     let value = format!("{query}{preedit}");
+    let field = UiText {
+        rect: label,
+        text: value.clone(),
+        color: colors.primary,
+        size: 14.0,
+        caret: true,
+        ..Default::default()
+    };
     if value.is_empty() {
-        text(
-            scene,
-            column(label, 5.0, label[2]),
-            placeholder,
-            colors.muted,
-            14.0,
-            false,
-        );
-    }
-    paint_text(
-        scene,
-        UiText {
-            rect: label,
-            text: value,
-            color: colors.primary,
-            size: 14.0,
-            caret: true,
-            ..Default::default()
-        },
-    );
-}
-
-fn row_capacity(height: f32, fixed_height: f32, max_rows: usize) -> usize {
-    (((height - 2.0 * (MARGIN + PAD) - fixed_height) / ROW).floor() as usize).min(max_rows)
-}
-
-fn row_color(scene: &mut UiScene, rect: UiRect, selected: bool, colors: &Colors) -> UiColor {
-    if selected {
-        shape(scene, inset(rect, 0.0, 1.0), colors.blue, CLEAR, 7.0, 0.0);
-        colors.on_blue
+        scene.caret_and_hint(field, placeholder, colors.muted);
     } else {
-        colors.primary
+        paint_text(scene, field);
     }
+}
+
+/// How many `row`-tall rows fit under `fixed_height` of other content in a window `height` tall.
+fn row_capacity(height: f32, fixed_height: f32, row: f32, max_rows: usize) -> usize {
+    (((height - 2.0 * (MARGIN + PAD) - fixed_height) / row).floor() as usize).min(max_rows)
 }
 
 #[path = "form_ui.rs"]
@@ -310,6 +350,58 @@ impl WorkspaceRenameLayout {
     }
 }
 
+/// The in-place rename field: the card fill, a 2 pt accent ring, and the name selected.
+fn draw_inline_rename(app: &App, scene: &mut UiScene, field: UiRect) {
+    let colors = app.chrome_colors();
+    let radius = 7.0;
+    // The ring sits outside the field, so the text does not move when it appears.
+    scene.shape(UiShape {
+        rect: field,
+        fill: super::tokens::popover_fill(colors.dark),
+        border: colors.accent,
+        border_width: Some(2.0),
+        radii: [radius; 4],
+        ..UiShape::default()
+    });
+    let mut name = app.query.clone();
+    let mut caret = app.workspace_name_caret.min(name.len());
+    if !app.preedit.is_empty() {
+        if app.workspace_name_selected {
+            name.clone_from(&app.preedit);
+            caret = name.len();
+        } else {
+            name.insert_str(caret, &app.preedit);
+            caret += app.preedit.len();
+        }
+    }
+    let text_rect = inset(field, 8.0, 0.0);
+    if app.workspace_name_selected && app.preedit.is_empty() && !name.is_empty() {
+        // Typing replaces the selected name: show it selected.
+        let width = (name.chars().count() as f32 * 7.2 + 2.0).min(text_rect[2]);
+        let mut wash = colors.accent;
+        wash[3] = 70;
+        scene.shape(UiShape {
+            rect: [text_rect[0] - 1.0, field[1] + 4.0, width, field[3] - 8.0],
+            fill: wash,
+            radii: [3.0; 4],
+            ..UiShape::default()
+        });
+    }
+    paint_text(
+        scene,
+        UiText {
+            rect: text_rect,
+            text: name,
+            color: colors.text,
+            size: 13.0,
+            weight: true,
+            caret: !app.workspace_name_selected || !app.preedit.is_empty(),
+            caret_index: Some(caret),
+            ..Default::default()
+        },
+    );
+}
+
 fn draw_workspace_rename(app: &App, scene: &mut UiScene, width: f32, height: f32, colors: &Colors) {
     let layout = WorkspaceRenameLayout::new(width, height);
     layout.panel.draw(scene, colors);
@@ -329,7 +421,7 @@ fn draw_workspace_rename(app: &App, scene: &mut UiScene, width: f32, height: f32
         true,
     );
     let field_border = if app.selected == 0 {
-        colors.blue
+        colors.chrome.accent
     } else {
         colors.border
     };
@@ -351,7 +443,7 @@ fn draw_workspace_rename(app: &App, scene: &mut UiScene, width: f32, height: f32
         shape(
             scene,
             inset(layout.field, 3.0, 3.0),
-            colors.blue_tint,
+            tokens::accent_tint(colors.surface, colors.chrome.accent),
             CLEAR,
             4.0,
             0.0,
@@ -381,37 +473,19 @@ fn draw_workspace_rename(app: &App, scene: &mut UiScene, width: f32, height: f32
         .zip(["Cancel", action])
         .enumerate()
     {
-        let primary = index == 1 && enabled;
-        let fill = if primary { colors.blue } else { colors.inset };
-        let ink = if primary {
-            colors.on_blue
-        } else if index == 1 {
-            colors.muted
-        } else {
-            colors.primary
-        };
-        shape(
+        let primary = index == 1;
+        button(
             scene,
             rect,
-            fill,
-            if primary { fill } else { colors.border },
-            7.0,
-            0.0,
-        );
-        if app.selected == index + 1 {
-            shape(scene, inset(rect, -2.0, -2.0), CLEAR, colors.blue, 9.0, 0.0);
-        }
-        paint_text(
-            scene,
-            UiText {
-                rect: inset(rect, 4.0, 0.0),
-                text: title.into(),
-                color: ink,
-                size: 13.0,
-                weight: true,
-                align_center: true,
-                ..Default::default()
+            title,
+            if primary {
+                super::kit::ButtonKind::Primary
+            } else {
+                super::kit::ButtonKind::Secondary
             },
+            app.selected == index + 1,
+            primary && !enabled,
+            colors,
         );
     }
 }
@@ -458,226 +532,9 @@ fn draw_parameters(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
     );
 }
 
-#[derive(Debug, PartialEq, Eq)]
-pub(super) enum SessionTarget {
-    Session(String),
-    NewSession,
-    AddRemoteHost,
-}
-
-#[derive(Debug, PartialEq)]
-pub(super) struct SessionHit {
-    pub(super) rect: UiRect,
-    pub(super) target: SessionTarget,
-}
-
-struct SessionLayout {
-    panel: Panel,
-    tabs: Vec<Value>,
-    first: usize,
-    count: usize,
-    footer: f32,
-}
-
-impl SessionLayout {
-    const GROUP: f32 = 74.0;
-    const TOP: f32 = 98.0;
-    const FOOT: f32 = 40.0;
-
-    fn new(app: &App, width: f32, height: f32) -> Self {
-        let tabs = filtered_session_tabs(app);
-        let capacity = row_capacity(height, Self::TOP + Self::FOOT, 9);
-        let (first, count) = palette_window(tabs.len(), app.selected, capacity);
-        let visible = if tabs.is_empty() {
-            capacity.min(1)
-        } else {
-            count
-        };
-        let footer = Self::TOP + ROW * visible as f32;
-        let panel = Panel::centered(width, height, 520.0, footer + Self::FOOT);
-        Self {
-            panel,
-            tabs,
-            first,
-            count,
-            footer,
-        }
-    }
-
-    fn rows(&self) -> impl Iterator<Item = (usize, &Value, UiRect)> {
-        self.tabs
-            .iter()
-            .enumerate()
-            .skip(self.first)
-            .take(self.count)
-            .map(|(index, tab)| {
-                let rect = self
-                    .panel
-                    .band(Self::TOP + (index - self.first) as f32 * ROW, ROW);
-                (index, tab, rect)
-            })
-    }
-
-    fn buttons(&self) -> [(UiRect, SessionTarget); 2] {
-        let footer = self.panel.band(self.footer + 9.0, ROW);
-        let width = (footer[2] - 8.0).max(0.0) * 0.5;
-        [
-            (column(footer, 0.0, width), SessionTarget::NewSession),
-            (
-                column(footer, width + 8.0, width),
-                SessionTarget::AddRemoteHost,
-            ),
-        ]
-    }
-}
-
-pub(super) fn filtered_session_tabs(app: &App) -> Vec<Value> {
-    let query = app.query.to_lowercase();
-    active_workspace_tabs(&app.last_layout)
-        .iter()
-        .enumerate()
-        .filter_map(|(index, tab)| {
-            let title = super::tabstrip::tab_title(tab, index);
-            if !query.is_empty() && !title.to_lowercase().contains(&query) {
-                return None;
-            }
-            let mut tab = tab.clone();
-            tab["name"] = Value::String(title);
-            Some(tab)
-        })
-        .collect()
-}
-
-pub(super) fn session_switcher_hits(app: &App, width: f32, height: f32) -> Vec<SessionHit> {
-    if app.overlay != Overlay::Sessions {
-        return Vec::new();
-    }
-    let layout = SessionLayout::new(app, width, height);
-    layout
-        .rows()
-        .filter_map(|(_, tab, rect)| {
-            Some((rect, SessionTarget::Session(tab["id"].as_str()?.into())))
-        })
-        .chain(layout.buttons())
-        .filter(|(rect, _)| nonempty(*rect))
-        .map(|(rect, target)| SessionHit { rect, target })
-        .collect()
-}
-
-fn draw_sessions(app: &App, scene: &mut UiScene, width: f32, height: f32, colors: &Colors) {
-    let layout = SessionLayout::new(app, width, height);
-    let panel = layout.panel;
-    panel.draw(scene, colors);
-    heading(scene, panel.band(0.0, 25.0), "Switch Session", colors);
-    input(
-        scene,
-        panel.band(30.0, 36.0),
-        &app.query,
-        &app.preedit,
-        "Filter or create…",
-        colors,
-    );
-    let group = panel.band(SessionLayout::GROUP, 22.0);
-    text(
-        scene,
-        column(group, GUTTER, group[2]),
-        LOCAL_HOST,
-        colors.muted,
-        12.0,
-        true,
-    );
-    if layout.tabs.is_empty() && layout.footer > SessionLayout::TOP {
-        let row = panel.band(SessionLayout::TOP, ROW);
-        text(
-            scene,
-            inset(row, GUTTER, 0.0),
-            "No matching sessions",
-            colors.muted,
-            13.0,
-            false,
-        );
-    }
-    for (index, tab, rect) in layout.rows() {
-        let selected = index == app.selected;
-        let primary = row_color(scene, rect, selected, colors);
-        let label = inset(rect, GUTTER, 0.0);
-        let hint_width = if index < 9 {
-            32.0_f32.min(label[2] * 0.25)
-        } else {
-            0.0
-        };
-        if tab["id"].as_str() == Some(app.tab.as_str()) {
-            text(scene, column(label, 0.0, 18.0), "✓", primary, 14.0, true);
-        }
-        text(
-            scene,
-            column(label, 22.0, (label[2] - 22.0 - hint_width).max(0.0)),
-            field(tab, "name", "Terminal"),
-            primary,
-            14.0,
-            true,
-        );
-        if index < 9 {
-            paint_text(
-                scene,
-                UiText {
-                    rect: column(label, label[2] - hint_width, hint_width),
-                    text: format!("⌘{}", index + 1),
-                    color: if selected {
-                        colors.on_blue_muted
-                    } else {
-                        colors.muted
-                    },
-                    size: 12.0,
-                    align_right: true,
-                    ..Default::default()
-                },
-            );
-        }
-    }
-    shape(
-        scene,
-        panel.band(layout.footer + 3.0, 1.0),
-        colors.border,
-        CLEAR,
-        0.0,
-        0.0,
-    );
-    for (rect, target) in layout.buttons() {
-        let (label, color) = match target {
-            SessionTarget::NewSession => ("New Session", colors.blue_text),
-            _ => ("Add Remote Host…", colors.primary),
-        };
-        shape(scene, rect, colors.inset, CLEAR, 7.0, 0.0);
-        let label_rect = inset(rect, 9.0, 0.0);
-        let key_width = if target == SessionTarget::NewSession && rect[2] >= 130.0 {
-            31.0
-        } else {
-            0.0
-        };
-        text(
-            scene,
-            column(label_rect, 0.0, (label_rect[2] - key_width).max(0.0)),
-            label,
-            color,
-            13.0,
-            true,
-        );
-        if key_width > 0.0 {
-            paint_text(
-                scene,
-                UiText {
-                    rect: column(label_rect, label_rect[2] - key_width, key_width),
-                    text: "⌘N".into(),
-                    color: colors.muted,
-                    size: 12.0,
-                    align_right: true,
-                    ..Default::default()
-                },
-            );
-        }
-    }
-}
+pub(super) use overflow::{
+    SessionTarget, filtered_tabs as filtered_session_tabs, hits as session_switcher_hits,
+};
 
 fn field<'a>(value: &'a Value, key: &str, fallback: &'a str) -> &'a str {
     value[key].as_str().unwrap_or(fallback)
@@ -688,7 +545,7 @@ fn draw_attention(app: &App, scene: &mut UiScene, width: f32, height: f32, color
 }
 
 /// The confirmation card: question, what it is about, what will end, and two buttons. The action
-/// button is red; the focused button has a blue outline.
+/// button is red; the focused button has the accent ring.
 fn draw_confirm(app: &App, scene: &mut UiScene, width: f32, height: f32, colors: &Colors) {
     let Some(card) = &app.confirm else {
         return;
@@ -735,12 +592,12 @@ fn draw_confirm(app: &App, scene: &mut UiScene, width: f32, height: f32, colors:
             scene,
             boxed,
             if card.dont_ask {
-                colors.blue
+                colors.chrome.accent
             } else {
                 colors.inset
             },
             if card.dont_ask {
-                colors.blue
+                colors.chrome.accent
             } else {
                 colors.border
             },
@@ -766,43 +623,48 @@ fn draw_confirm(app: &App, scene: &mut UiScene, width: f32, height: f32, colors:
             false,
         );
     }
-    let light = colors.surface[0] > 200;
-    let (danger, on_danger) = if light {
-        ([196, 43, 58, 255], [255; 4])
-    } else {
-        ([236, 108, 118, 255], [38, 14, 18, 255])
-    };
-    for (index, rect, label, fill, ink) in [
-        (0, layout.cancel, "Cancel", colors.inset, colors.primary),
-        (1, layout.accept, card.label.as_str(), danger, on_danger),
-    ] {
-        let border = if card.focus == index {
-            colors.blue
-        } else if index == 0 {
-            colors.border
-        } else {
-            fill
-        };
-        shape(scene, rect, fill, border, 7.0, 0.0);
-        if card.focus == index {
-            shape(scene, inset(rect, -2.0, -2.0), CLEAR, colors.blue, 9.0, 0.0);
-        }
-        text(scene, inset(rect, GUTTER, 0.0), label, ink, 13.0, true);
-    }
+    button(
+        scene,
+        layout.cancel,
+        "Cancel",
+        super::kit::ButtonKind::Secondary,
+        card.focus == 0,
+        false,
+        colors,
+    );
+    button(
+        scene,
+        layout.accept,
+        card.label.as_str(),
+        super::kit::ButtonKind::Destructive,
+        card.focus == 1,
+        false,
+        colors,
+    );
 }
 
 fn draw_legacy(app: &App, scene: &mut UiScene, width: f32, height: f32, colors: &Colors) {
-    let (title, footer, items, top) = match app.overlay {
-        Overlay::Keymap => ("Keymap", "↑ ↓  Inspect", &app.key_bindings, 30.0),
+    use super::kit::{self, HeaderStyle, RowSpec, RowState};
+    let (title, keys, items, top) = match app.overlay {
+        Overlay::Keymap => (
+            "Keymap",
+            &[("\u{2191}\u{2193}", "inspect")][..],
+            &app.key_bindings,
+            30.0,
+        ),
         Overlay::Search => (
             "Search Panes",
-            "↑ ↓  Select     ↵  Focus",
+            &[("\u{2191}\u{2193}", "select"), ("\u{21b5}", "focus")][..],
             &app.search_results,
             75.0,
         ),
         Overlay::Hints => (
             "Hints",
-            "↑ ↓  Select     ↵ / 1–9  Copy     O  Open URL",
+            &[
+                ("\u{2191}\u{2193}", "select"),
+                ("\u{21b5}", "copy"),
+                ("O", "open URL"),
+            ][..],
             &app.hint_results,
             30.0,
         ),
@@ -812,83 +674,168 @@ fn draw_legacy(app: &App, scene: &mut UiScene, width: f32, height: f32, colors: 
         .key_conflicts
         .first()
         .filter(|_| app.overlay == Overlay::Keymap);
-    let foot = if conflict.is_some() { 54.0 } else { 28.0 };
-    let capacity = row_capacity(height, top + foot, 10);
+    let foot = if conflict.is_some() { 62.0 } else { 38.0 };
+    let row = kit::ROW_PALETTE;
+    let capacity = row_capacity(height - DROP_TOP, top + foot, row, 8);
     let start = app.selected.min(items.len());
     let count = items.len().saturating_sub(start).min(capacity);
     let empty = items.is_empty() && capacity > 0;
-    let bottom = top + ROW * if empty { 1.0 } else { count as f32 };
-    let panel = Panel::centered(width, height, 600.0, bottom + foot);
+    let bottom = top
+        + if empty {
+            DROP_EMPTY
+        } else {
+            row * count as f32
+        };
+    let panel = Panel::dropped(width, height, DROP_WIDTH, bottom + foot);
     panel.draw(scene, colors);
-    heading(scene, panel.band(0.0, 25.0), title, colors);
+    kit::section_header(
+        scene,
+        panel.band(0.0, 25.0),
+        title,
+        Some(items.len()),
+        None,
+        HeaderStyle::Group,
+        colors.chrome,
+    );
     if app.overlay == Overlay::Search {
-        input(
+        kit::filter_field(
             scene,
-            panel.band(30.0, 36.0),
+            panel.band(28.0, kit::FIELD_HEIGHT),
             &app.query,
             &app.preedit,
-            "Filter panes…",
-            colors,
+            "Filter panes\u{2026}",
+            colors.chrome,
         );
     }
     if empty {
-        let label = match app.overlay {
-            Overlay::Search => "No matching panes",
-            Overlay::Hints => "No visible URLs, paths or hashes",
-            _ => "No key bindings",
+        let searched = !app.query.trim().is_empty();
+        let (head, detail) = match app.overlay {
+            Overlay::Search if searched => ("No matching panes", "Try a different word."),
+            Overlay::Search => ("No panes yet", "Open a terminal and it is listed here."),
+            Overlay::Hints => (
+                "No visible URLs, paths or hashes",
+                "Hints appear for what is on screen.",
+            ),
+            _ => ("No key bindings", "Bindings you set show up here."),
         };
-        text(
+        let tile = match app.overlay {
+            Overlay::Search => super::process_tile::TileKind::Process(None),
+            Overlay::Keymap => super::process_tile::TileKind::Action("command"),
+            _ => super::process_tile::TileKind::Notice,
+        };
+        kit::empty_state(
             scene,
-            inset(panel.band(top, ROW), GUTTER, 0.0),
-            label,
-            colors.muted,
-            13.0,
-            false,
+            panel.band(top, DROP_EMPTY),
+            tile,
+            head,
+            detail,
+            None,
+            colors.chrome,
         );
     }
     for (offset, item) in items.iter().skip(start).take(count).enumerate() {
-        let rect = panel.band(top + offset as f32 * ROW, ROW);
-        let selected = offset == 0 && app.overlay != Overlay::Keymap;
-        let color = row_color(scene, rect, selected, colors);
-        let text_value = match app.overlay {
-            Overlay::Keymap => format!(
-                "{} → {} · {}",
-                field(item, "chord", ""),
-                field(item, "action", ""),
-                if item["default"] == true {
-                    "default"
-                } else {
-                    "custom"
-                }
+        let rect = panel.band(top + offset as f32 * row, row);
+        // The lens is on the first row shown: the list scrolls with the selection.
+        let state = if offset == 0 {
+            RowState::Selected
+        } else {
+            RowState::Normal
+        };
+        let tile_token = (app.overlay == Overlay::Search)
+            .then(|| app.panels.pane_tile(item["pane"].as_str().unwrap_or("")))
+            .flatten();
+        let (title, hint, subtitle, leading) = match app.overlay {
+            Overlay::Keymap => {
+                let named = field(item, "title", "");
+                let detail = field(item, "detail", "");
+                let custom = item["default"] != true;
+                (
+                    if named.is_empty() {
+                        field(item, "action", "").to_owned()
+                    } else {
+                        named.to_owned()
+                    },
+                    String::new(),
+                    match (detail.is_empty(), custom) {
+                        (true, false) => None,
+                        (true, true) => Some("custom".to_owned()),
+                        (false, false) => Some(detail.to_owned()),
+                        (false, true) => Some(format!("{detail} \u{b7} custom")),
+                    },
+                    kit::Leading::None,
+                )
+            }
+            Overlay::Search => (
+                // A pane with no title of its own is named for what runs in it.
+                Some(field(item, "title", "").trim())
+                    .filter(|t| !t.is_empty())
+                    .map(str::to_owned)
+                    .or_else(|| tile_token.map(super::process_tile::program_name))
+                    .filter(|t| !t.is_empty())
+                    .unwrap_or_else(|| "Terminal".to_owned()),
+                String::new(),
+                Some(
+                    [
+                        field(item, "tab_name", ""),
+                        field(item, "workspace_name", ""),
+                    ]
+                    .iter()
+                    .filter(|t| !t.is_empty())
+                    .copied()
+                    .collect::<Vec<_>>()
+                    .join(" \u{b7} "),
+                )
+                .filter(|t| !t.is_empty()),
+                kit::Leading::Tile(super::process_tile::TileKind::Process(tile_token)),
             ),
-            Overlay::Search => super::search_preview(item, false).trim_start().to_owned(),
-            _ => format!(
-                "[{}] {}",
-                field(item, "kind", "hint"),
-                field(item, "text", "")
+            _ => (
+                field(item, "text", "").to_owned(),
+                field(item, "kind", "hint").to_owned(),
+                None,
+                kit::Leading::None,
             ),
         };
-        text(
+        kit::menu_row(
             scene,
-            inset(rect, GUTTER, 0.0),
-            text_value,
-            color,
-            14.0,
-            false,
+            rect,
+            &RowSpec {
+                hint: Some(hint.as_str()).filter(|h| !h.is_empty()),
+                subtitle: subtitle.as_deref(),
+                leading,
+                ..RowSpec::new(&super::text_safe::clean(&title))
+            },
+            state,
+            colors.chrome,
+        );
+        if app.overlay == Overlay::Keymap {
+            keymap_caps(scene, rect, field(item, "chord", ""), state, colors);
+        }
+    }
+    if count > 0 {
+        // The thumb rides in the panel's margin, clear of the selected row's lens.
+        let [lx, ly, lw, lh] = panel.band(top, row * count as f32);
+        kit::scroll_affordance(
+            scene,
+            [lx, ly, lw + PAD, lh],
+            start,
+            count,
+            items.len(),
+            kit::surface_fill(colors.chrome),
+            colors.chrome,
         );
     }
-    text(
-        scene,
-        panel.band(bottom + 3.0, 24.0),
-        footer,
-        colors.muted,
-        12.0,
-        false,
-    );
+    let [rx, ry, rw, _] = panel.band(bottom + 6.0, 1.0);
+    scene.shape(UiShape {
+        rect: [rx - PAD, ry, rw + 2.0 * PAD, 1.0],
+        fill: tokens::line(colors.chrome.dark),
+        border_width: Some(0.0),
+        ..UiShape::default()
+    });
+    footer_keys(scene, panel.band(bottom + 12.0, 24.0), keys, colors);
     if let Some(conflict) = conflict {
         text(
             scene,
-            panel.band(bottom + 29.0, 24.0),
+            panel.band(bottom + 38.0, 24.0),
             format!(
                 "Conflict: {} shadows {}",
                 field(conflict, "action", ""),
@@ -901,11 +848,65 @@ fn draw_legacy(app: &App, scene: &mut UiScene, width: f32, height: f32, colors: 
     }
 }
 
+/// A binding's chord as one cap per step, right-aligned on the row so the keys line up in a
+/// column whatever the title is.
+fn keymap_caps(
+    scene: &mut UiScene,
+    rect: UiRect,
+    chord: &str,
+    state: super::kit::RowState,
+    colors: &Colors,
+) {
+    use super::kit::{CapSurface, RowState, format_chord, keycap, keycap_width};
+    let surface = if state == RowState::Selected {
+        CapSurface::OnPrimary
+    } else {
+        CapSurface::Plain
+    };
+    let mut right = rect[0] + rect[2] - 12.0;
+    for step in chord.split_whitespace().rev() {
+        let label = format_chord(step, cfg!(target_os = "macos"));
+        right -= keycap_width(&label);
+        keycap(
+            scene,
+            right,
+            rect[1] + rect[3] * 0.5,
+            &label,
+            surface,
+            colors.chrome,
+        );
+        right -= 4.0;
+    }
+}
+
+/// A footer line of keycaps, each followed by what it does.
+fn footer_keys(scene: &mut UiScene, rect: UiRect, keys: &[(&str, &str)], colors: &Colors) {
+    let mid = rect[1] + rect[3] * 0.5;
+    let mut x = rect[0] + 2.0;
+    for (cap, label) in keys {
+        x += super::kit::keycap(
+            scene,
+            x,
+            mid,
+            cap,
+            super::kit::CapSurface::Plain,
+            colors.chrome,
+        ) + 6.0;
+        let w = super::kit::text_width(label, 11.0) + 10.0;
+        text(
+            scene,
+            [x, rect[1], w, rect[3]],
+            *label,
+            tokens::text_tertiary(colors.chrome.dark),
+            11.0,
+            false,
+        );
+        x += w + 12.0;
+    }
+}
+
 pub(super) fn draw_overlay(app: &App, scene: &mut UiScene, width: f32, height: f32) {
-    if matches!(app.overlay, Overlay::None | Overlay::Work | Overlay::Find)
-        || width <= 0.0
-        || height <= 0.0
-    {
+    if matches!(app.overlay, Overlay::None | Overlay::Find) || width <= 0.0 || height <= 0.0 {
         return;
     }
     if app.overlay == Overlay::WorkspaceMenu {
@@ -913,12 +914,26 @@ pub(super) fn draw_overlay(app: &App, scene: &mut UiScene, width: f32, height: f
             scene.start_overlay();
             scene.start_popover();
             let colors = app.chrome_colors();
-            super::panels::draw_workspace_menu(scene, menu, width, height, app.selected, colors);
+            let lit = if app.menu_lens {
+                app.selected
+            } else {
+                usize::MAX
+            };
+            super::panels::draw_workspace_menu(scene, menu, width, height, lit, colors);
         }
         return;
     }
     if app.overlay == Overlay::Settings {
+        // The sheet floats over the dimmed window and opens and closes like the palette.
         scene.start_overlay();
+        shape(
+            scene,
+            [0.0, 0.0, width, height],
+            super::tokens::scrim(app.chrome_colors().dark),
+            CLEAR,
+            0.0,
+            0.0,
+        );
         scene.start_popover();
         app.draw_settings(scene);
         return;
@@ -927,15 +942,52 @@ pub(super) fn draw_overlay(app: &App, scene: &mut UiScene, width: f32, height: f
         scene.start_overlay();
         scene.start_popover();
         let chrome = app.chrome_colors();
-        super::panels::draw_bell(
+        let entries = app.inbox_entries();
+        super::panels::draw_inbox(
             scene,
-            width,
-            &app.panels.bell,
-            app.attention_count(),
-            app.selected,
-            app.logical_pointer(),
+            (width, height),
+            &super::panels::InboxView {
+                entries: &entries,
+                keyed: app.menu_lens,
+                selected: app.selected,
+                act: app.inbox_act,
+                pointer: app.logical_pointer(),
+                first: app.inbox_first,
+                leaving: app.inbox_leaving.as_ref().and_then(|(entry, rect, at)| {
+                    let t = at.elapsed().as_secs_f32() / super::motion::SLIDE_OUT.as_secs_f32();
+                    (t < 1.0).then(|| (entry.clone(), *rect, super::motion::Curve::EASE_OUT.at(t)))
+                }),
+            },
             chrome,
         );
+        return;
+    }
+    if app.overlay == Overlay::Workspaces {
+        // A dropdown anchored to its button: no backdrop, it slides from the title bar.
+        scene.start_popover();
+        super::workspaces::draw(app, scene, width, height);
+        return;
+    }
+    if app.overlay == Overlay::Connections {
+        // Hangs from the footer chip: no backdrop.
+        scene.start_popover();
+        super::connections::draw(app, scene, width, height);
+        return;
+    }
+    if app.overlay == Overlay::Sessions {
+        // The tab overflow hangs from its "⋯" button, like the workspace dropdown: no backdrop.
+        scene.start_popover();
+        overflow::draw(app, scene, width, height);
+        return;
+    }
+    if app.overlay == Overlay::Palette
+        && app.renaming_sidebar_item()
+        && let Some(field) = app.inline_rename_rect()
+    {
+        // The name is edited where it is shown: no backdrop, no dialog.
+        scene.start_overlay();
+        scene.start_popover();
+        draw_inline_rename(app, scene, field);
         return;
     }
     let colors = Colors::for_app(app);
@@ -957,178 +1009,12 @@ pub(super) fn draw_overlay(app: &App, scene: &mut UiScene, width: f32, height: f
         Overlay::Palette if app.pending_action.is_some() => {
             draw_parameters(app, scene, width, height, &colors)
         }
-        Overlay::Palette => palette_ui::draw(app, scene, width, height, &colors),
-        Overlay::Sessions => draw_sessions(app, scene, width, height, &colors),
+        Overlay::Palette => palette_ui::draw(app, scene, width, height),
         Overlay::Attention => draw_attention(app, scene, width, height, &colors),
         Overlay::Confirm => draw_confirm(app, scene, width, height, &colors),
         Overlay::Quit => quit_draw::draw(app, scene, width, height, &colors),
         Overlay::Paste => card::draw_paste(app, scene, width, height, &colors),
         _ => draw_legacy(app, scene, width, height, &colors),
-    }
-}
-
-pub(super) fn draw_activity_sidebar(app: &App, scene: &mut UiScene, rect: UiRect, agents: &Value) {
-    if !nonempty(rect) {
-        return;
-    }
-    let colors = Colors::for_app(app);
-    let panel = Panel::new(rect);
-    shape(scene, rect, colors.inset, colors.border, 12.0, 0.0);
-    text(
-        scene,
-        panel.band(0.0, 24.0),
-        "Activity",
-        colors.primary,
-        15.0,
-        true,
-    );
-
-    let mut y = 33.0;
-    let items = agents.as_array().map_or(&[][..], Vec::as_slice);
-    let mut has_items = false;
-    for (heading, state) in [
-        ("Blocked", "blocked"),
-        ("Working", "working"),
-        ("Done", "done"),
-        ("Failed", "failed"),
-    ] {
-        let mut group = items
-            .iter()
-            .filter(|item| item["state"] == state)
-            .take(4)
-            .peekable();
-        if group.peek().is_none() {
-            continue;
-        }
-        has_items = true;
-        if panel.band(y, 22.0 + 78.0)[3] < 100.0 {
-            break;
-        }
-        text(
-            scene,
-            panel.band(y, 22.0),
-            heading,
-            colors.muted,
-            12.0,
-            true,
-        );
-        y += 22.0;
-        for item in group {
-            let card = panel.band(y, 78.0);
-            if card[3] < 78.0 {
-                return;
-            }
-            draw_agent(scene, card, item, state, &colors);
-            y += 84.0;
-        }
-        y += 6.0;
-    }
-    if !has_items {
-        text(
-            scene,
-            panel.band(y, 24.0),
-            "No agent activity",
-            colors.muted,
-            13.0,
-            false,
-        );
-    }
-}
-
-fn draw_agent(scene: &mut UiScene, rect: UiRect, agent: &Value, state: &str, colors: &Colors) {
-    shape(scene, rect, colors.surface, colors.border, 9.0, 0.0);
-    let [x, y, w, _] = inset(rect, 9.0, 0.0);
-    let dot = if state == "blocked" {
-        colors.blue
-    } else {
-        colors.muted
-    };
-    shape(scene, [x, y + 13.0, 6.0, 6.0], dot, CLEAR, 3.0, 0.0);
-
-    let age = agent["state_secs"]
-        .as_u64()
-        .or_else(|| agent["age_secs"].as_u64())
-        .map(activity_age);
-    let age_width = if age.is_some() {
-        30.0_f32.min(w * 0.25)
-    } else {
-        0.0
-    };
-    text(
-        scene,
-        column([x, y + 5.0, w, 20.0], 13.0, (w - 13.0 - age_width).max(0.0)),
-        field(agent, "agent", "Agent"),
-        colors.primary,
-        13.0,
-        true,
-    );
-    if let Some(age) = age {
-        paint_text(
-            scene,
-            UiText {
-                rect: column([x, y + 5.0, w, 20.0], w - age_width, age_width),
-                text: age,
-                color: colors.muted,
-                size: 11.0,
-                align_right: true,
-                ..Default::default()
-            },
-        );
-    }
-
-    let (evidence, fill, color) = match field(agent, "source", "unknown") {
-        "observed" => ("Observed", colors.blue_tint, colors.blue_text),
-        "claimed" | "reported" => ("Claimed", colors.inset, colors.muted),
-        other => (other, colors.inset, colors.muted),
-    };
-    let chip_width = 69.0_f32.min(w * 0.55);
-    let chip = [x, y + 28.0, chip_width, 20.0];
-    shape(scene, chip, fill, CLEAR, 6.0, 0.0);
-    text(scene, inset(chip, 7.0, 0.0), evidence, color, 11.0, true);
-    let host = agent["host"]
-        .as_str()
-        .or_else(|| agent["host_id"].as_str())
-        .unwrap_or(LOCAL_HOST);
-    text(
-        scene,
-        column([x, y + 28.0, w, 20.0], chip_width + 7.0, w),
-        host,
-        colors.muted,
-        11.0,
-        false,
-    );
-
-    let fallback = match (state, super::agent_ui::Wait::parse(&agent["wait"])) {
-        ("blocked", Some(wait)) => wait.headline(),
-        ("blocked", None) => "Waiting for input".to_owned(),
-        ("working", _) => "Working".to_owned(),
-        _ => "Finished".to_owned(),
-    };
-    let detail = agent["message"]
-        .as_str()
-        .or_else(|| {
-            (matches!(evidence, "Claimed") && agent["report"]["stale"] != true)
-                .then(|| agent["reported_message"].as_str())
-                .flatten()
-        })
-        .filter(|detail| !detail.is_empty())
-        .unwrap_or(&fallback);
-    text(
-        scene,
-        [x, y + 51.0, w, 20.0],
-        detail,
-        colors.primary,
-        12.0,
-        false,
-    );
-}
-
-fn activity_age(seconds: u64) -> String {
-    match seconds {
-        0..60 => "now".into(),
-        60..3600 => format!("{}m", seconds / 60),
-        3600..86400 => format!("{}h", seconds / 3600),
-        _ => format!("{}d", seconds / 86400),
     }
 }
 

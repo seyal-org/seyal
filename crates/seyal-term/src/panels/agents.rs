@@ -1,0 +1,814 @@
+//! The sidebar's pinned "Agents & processes" section: every agent with its state, tab and folder,
+//! and the background processes that run, always on screen. It sits under the tab list with a
+//! draggable divider, folds to its header, and never goes away. With the tabs in the title bar
+//! it is the whole sidebar; on the compact rail its agents are small status tiles.
+//!
+//! The section sizes to its content inside the sidebar, takes the room the tab list leaves free
+//! (never less than [`AGENTS_DEFAULT`] while there is that much to show) and scrolls with an
+//! "N more" cue when its content is longer. A height the person dragged it to is kept as set.
+//!
+//! The rows come from the same `panel.state` activity the inbox reads (`Activity`).
+
+use super::*;
+use crate::app::chrome::{Icon, icon};
+use crate::app::tabstrip;
+
+/// The header of the section (title, count, fold chevron).
+pub(in crate::app) const AGENTS_HEADER: f32 = 34.0;
+/// The height the section opens at when the person never dragged its divider: it is also the
+/// least it keeps (for as much content) when the tab list is long. A section at this height is
+/// "automatic": it follows its content. Any other saved height was dragged and is kept.
+pub(in crate::app) const AGENTS_DEFAULT: f32 = 224.0;
+/// The least the open section shows under its header: one two-line row.
+const MIN_BODY: f32 = 56.0;
+const ROW: f32 = 46.0;
+const CAPTION: f32 = 24.0;
+const PAD: f32 = 8.0;
+/// A rail item: a 32 pt tile with room around it.
+const RAIL_ROW: f32 = 44.0;
+/// The most the rail's section keeps while the tab list is long (agents, processes, "+N").
+const RAIL_MIN_ROWS: usize = 4;
+/// The least the tab list keeps, whatever the section wants: a heading and two rows.
+const TABS_KEEP: f32 = 130.0;
+/// The rail's least: three items, the "+N" tile and the "+", so its agents and processes (two
+/// items and their own "+N" tile) share a short window with the tabs instead of taking it.
+const RAIL_TABS_KEEP: f32 = 306.0;
+/// The line under an overflowing list that says how many rows are out of view.
+const MORE_CUE: f32 = 20.0;
+/// How far the divider's grab area reaches above and below the section's top edge.
+const GRAB: f32 = 5.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::app) enum Item {
+    Agent(usize),
+    Process(usize),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Entry {
+    Caption(&'static str),
+    Row(Item),
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(in crate::app) struct AgentsLayout {
+    pub section: Rect,
+    /// The strip that resizes the section; empty when it cannot be dragged.
+    pub divider: Rect,
+    /// The header; a click on it folds or opens the section (empty on the rail).
+    pub header: Rect,
+    pub rows: Vec<(Rect, Item)>,
+    pub captions: Vec<(Rect, &'static str)>,
+    /// Where the "nothing running" text (or the rail's empty tile) goes.
+    pub empty: Option<Rect>,
+    /// The "N more" cue under a list that overflows (the rail's "+N" tile): where, and how many
+    /// rows are out of view.
+    pub more: Option<(Rect, usize)>,
+    /// How many entries (rows and captions) there are, and how many are shown.
+    pub entries: usize,
+    pub visible: usize,
+    pub rail: bool,
+}
+
+fn entry_height(entry: &Entry) -> f32 {
+    match entry {
+        Entry::Caption(_) => CAPTION,
+        Entry::Row(_) => ROW,
+    }
+}
+
+impl PanelsState {
+    /// The agents that are listed: those that are not a subagent of another.
+    fn listed_agents(&self) -> Vec<usize> {
+        self.activity
+            .agents
+            .iter()
+            .enumerate()
+            .filter(|(_, agent)| agent.parent.is_none())
+            .map(|(index, _)| index)
+            .collect()
+    }
+
+    fn entries(&self) -> Vec<Entry> {
+        let mut out = Vec::new();
+        let agents = self.listed_agents();
+        if !agents.is_empty() {
+            out.push(Entry::Caption("Agents"));
+            out.extend(agents.into_iter().map(|i| Entry::Row(Item::Agent(i))));
+        }
+        if !self.activity.background.is_empty() {
+            out.push(Entry::Caption("Processes"));
+            out.extend((0..self.activity.background.len()).map(|i| Entry::Row(Item::Process(i))));
+        }
+        out
+    }
+
+    /// Every listed item with a key that stays the same while it lives (for a screen reader).
+    pub(in crate::app) fn activity_items(&self) -> Vec<(String, Item)> {
+        let agents = self.listed_agents().into_iter().map(|i| {
+            (
+                format!("agent:{}", self.activity.agents[i].name),
+                Item::Agent(i),
+            )
+        });
+        let processes = self.activity.background.iter().enumerate().map(|(i, bg)| {
+            (
+                format!(
+                    "process:{}:{}",
+                    bg.owner.as_deref().unwrap_or_default(),
+                    bg.label
+                ),
+                Item::Process(i),
+            )
+        });
+        agents.chain(processes).collect()
+    }
+
+    /// What the rail lists: the agents, then the processes, each a small tile.
+    fn rail_items(&self) -> Vec<Item> {
+        self.listed_agents()
+            .into_iter()
+            .map(Item::Agent)
+            .chain((0..self.activity.background.len()).map(Item::Process))
+            .collect()
+    }
+
+    /// The height the section's content wants.
+    fn agents_content_height(&self) -> f32 {
+        if self.rail_shown() {
+            return self.rail_items().len().max(1) as f32 * RAIL_ROW + 14.0;
+        }
+        let entries = self.entries();
+        let body: f32 = if entries.is_empty() {
+            40.0
+        } else {
+            entries.iter().map(entry_height).sum()
+        };
+        AGENTS_HEADER + body + PAD
+    }
+
+    /// How many things the section lists (the header's count).
+    pub(in crate::app) fn agents_count(&self) -> usize {
+        self.listed_agents().len() + self.activity.background.len()
+    }
+
+    /// Splits the sidebar into the tab list on top and the section under it. The section is the
+    /// whole sidebar with the tabs in the title bar. Otherwise it is as tall as its content, up
+    /// to what the tab list leaves free (and never below [`AGENTS_DEFAULT`] while the content is
+    /// that long), so an empty workspace gives it the room and a long tab list cannot squeeze it
+    /// out. A dragged height replaces all of that.
+    pub(in crate::app) fn agents_split(&self, rect: Rect) -> (Rect, Rect) {
+        let [x, y, w, h] = rect;
+        let rail = self.rail_shown();
+        let section = if self.tabs_titlebar {
+            h
+        } else if self.agents_collapsed && !rail {
+            AGENTS_HEADER + PAD
+        } else {
+            let metrics = SidebarMetrics {
+                rail,
+                ..self.sidebar_metrics
+            };
+            let needed = sidebar_layout::list_height(
+                self.navigator_len(),
+                metrics,
+                &sidebar_layout::RowShape {
+                    owner: &|index| self.owning_row(index),
+                    group: &|index| self.is_group(index),
+                },
+            );
+            let keep = needed.min(if rail { RAIL_TABS_KEEP } else { TABS_KEEP });
+            let ceiling = (h - keep).max(0.0);
+            let least = if rail {
+                (RAIL_ROW + 14.0).min(h)
+            } else {
+                (AGENTS_HEADER + MIN_BODY).min(h)
+            };
+            let content = self.agents_content_height();
+            let floor = if rail {
+                RAIL_MIN_ROWS as f32 * RAIL_ROW + 14.0
+            } else {
+                AGENTS_DEFAULT
+            };
+            let dragged = !rail && (self.agents_height - AGENTS_DEFAULT).abs() > 0.5;
+            let wanted = if dragged {
+                self.agents_height.min((h * 0.7).max(least))
+            } else {
+                content.min((h - needed).max(floor))
+            };
+            wanted.min(ceiling.max(least)).max(least)
+        };
+        (
+            [x, y, w, (h - section).max(0.0)],
+            [x, y + h - section, w, section],
+        )
+    }
+
+    pub(in crate::app) fn agents_layout(&self, section: Rect) -> AgentsLayout {
+        let [x, y, w, h] = section;
+        let entries = self.entries();
+        let mut layout = AgentsLayout {
+            section,
+            entries: entries.len(),
+            rail: self.rail_shown(),
+            ..Default::default()
+        };
+        if self.rail_shown() {
+            let items = self.rail_items();
+            if items.is_empty() {
+                layout.empty = Some([x + (w - 32.0) * 0.5, y + 10.0, 32.0, 32.0]);
+                return layout;
+            }
+            let room = (((h - 10.0) / RAIL_ROW).floor() as usize).max(1);
+            let total = items.len();
+            // A list that does not fit gives its last slot to a "+N" tile.
+            let overflow = total > room && room > 1;
+            let shown = if overflow { room - 1 } else { room };
+            let first = self.agents_first.min(total.saturating_sub(shown));
+            let slot_rect = |slot: usize| {
+                [
+                    x + 9.0,
+                    y + 8.0 + slot as f32 * RAIL_ROW,
+                    w - 18.0,
+                    RAIL_ROW,
+                ]
+            };
+            for (slot, item) in items.into_iter().skip(first).take(shown).enumerate() {
+                layout.rows.push((slot_rect(slot), item));
+            }
+            layout.visible = layout.rows.len();
+            if overflow {
+                let hidden = total - layout.visible;
+                layout.more = Some((slot_rect(shown), hidden));
+            }
+            layout.entries = total;
+            return layout;
+        }
+        layout.header = [x, y, w, AGENTS_HEADER];
+        if !self.tabs_titlebar && !self.agents_collapsed {
+            layout.divider = [x, y - GRAB, w, GRAB * 2.0];
+        }
+        if self.agents_collapsed && !self.tabs_titlebar {
+            return layout;
+        }
+        let body_top = y + AGENTS_HEADER;
+        let body_bottom = y + h - PAD;
+        if entries.is_empty() {
+            layout.empty = Some([x + 14.0, body_top + 4.0, (w - 28.0).max(0.0), 36.0]);
+            return layout;
+        }
+        // A list that fits whole starts at the top; one that does not keeps a line for its
+        // "N more" cue.
+        let total: f32 = entries.iter().map(entry_height).sum();
+        let overflow = total > body_bottom - body_top;
+        let body_bottom = if overflow {
+            body_bottom - MORE_CUE
+        } else {
+            body_bottom
+        };
+        // The scroll position counts entries; keep it inside the list.
+        let first = if overflow {
+            self.agents_first.min(entries.len().saturating_sub(1))
+        } else {
+            0
+        };
+        let mut cursor = body_top;
+        let mut shown_rows = 0;
+        for (at, entry) in entries.iter().enumerate().skip(first) {
+            let height = entry_height(entry);
+            // A caption needs the first row of its group under it, or it hangs alone.
+            let needs = match (entry, entries.get(at + 1)) {
+                (Entry::Caption(_), Some(next)) => height + entry_height(next),
+                _ => height,
+            };
+            if cursor + needs > body_bottom {
+                break;
+            }
+            let rect = [x + PAD, cursor, (w - 2.0 * PAD).max(0.0), height];
+            match entry {
+                Entry::Caption(text) => layout.captions.push((rect, text)),
+                Entry::Row(item) => {
+                    layout.rows.push((rect, *item));
+                    shown_rows += 1;
+                }
+            }
+            layout.visible += 1;
+            cursor += height;
+        }
+        if overflow {
+            let rows = entries
+                .iter()
+                .filter(|entry| matches!(entry, Entry::Row(_)))
+                .count();
+            layout.more = Some((
+                [x + PAD, body_bottom, (w - 2.0 * PAD).max(0.0), MORE_CUE],
+                rows.saturating_sub(shown_rows),
+            ));
+        }
+        layout
+    }
+
+    /// The text of an agent row's second line: its tab, then its folder.
+    fn agent_detail(&self, agent: &AgentNode) -> String {
+        self.place_detail(agent.place.as_ref())
+    }
+
+    /// The tab a thing runs in, then its folder.
+    fn place_detail(&self, place: Option<&Place>) -> String {
+        let Some(place) = place else {
+            return String::new();
+        };
+        let tab = self
+            .navigator
+            .iter()
+            .find_map(|row| match row {
+                NavigatorRow::Tab(tab) if tab.id == place.tab => Some(tab.title.as_str()),
+                _ => None,
+            })
+            .or_else(|| {
+                self.workspace_names
+                    .get(&place.workspace)
+                    .map(String::as_str)
+            })
+            .unwrap_or_default();
+        let path = self
+            .pane_metadata(&place.pane)
+            .and_then(|row| row.cwd.as_deref())
+            .map(tabstrip::tilde_path);
+        match (tab.is_empty(), path) {
+            (false, Some(path)) => format!("{tab} \u{b7} {path}"),
+            (true, Some(path)) => path,
+            (false, None) => tab.to_owned(),
+            (true, None) => String::new(),
+        }
+    }
+
+    /// Where a thing runs, as the person names it: workspace, tab and pane.
+    pub(in crate::app) fn place_trail(&self, place: &Place) -> String {
+        let tab = self.navigator.iter().find_map(|row| match row {
+            NavigatorRow::Tab(tab) if tab.id == place.tab => Some(tab.title.clone()),
+            _ => None,
+        });
+        let pane = self
+            .pane_metadata(&place.pane)
+            .map(|row| row.title.clone())
+            .filter(|title| !title.is_empty() && Some(title) != tab.as_ref());
+        [
+            self.workspace_name(&place.workspace).map(str::to_owned),
+            tab.filter(|tab| !tab.is_empty()),
+            pane,
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" \u{203a} ")
+    }
+
+    fn process_detail(&self, item: &BgItem) -> String {
+        let age = super::bell::age_text(item.secs);
+        [
+            item.owner.clone().unwrap_or_default(),
+            self.place_detail(item.place.as_ref()),
+            age,
+        ]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" \u{b7} ")
+    }
+
+    /// What the agent says its state is: the chip's word and status.
+    pub(in crate::app) fn agent_status(agent: &AgentNode) -> Option<Status> {
+        Some(match agent.dot {
+            Dot::Approval => Status::Approval,
+            Dot::Blocked => Status::AwaitingInput,
+            Dot::Working => Status::Working,
+            Dot::Background => Status::Background(None),
+            Dot::Failed => Status::Failed,
+            Dot::Unseen => Status::Completed,
+            Dot::Idle => Status::Idle,
+            Dot::Unknown => return None,
+        })
+    }
+
+    /// The row a screen reader or the keyboard gets for an item.
+    pub(in crate::app) fn item_description(&self, item: Item) -> Option<String> {
+        match item {
+            Item::Agent(index) => {
+                let agent = self.activity.agents.get(index)?;
+                let state = Self::agent_status(agent).map_or_else(String::new, |s| s.label());
+                let detail = self.agent_detail(agent);
+                Some(
+                    [
+                        format!("Agent {}", agent.title).as_str(),
+                        state.as_str(),
+                        detail.as_str(),
+                    ]
+                    .into_iter()
+                    .filter(|part| !part.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                )
+            }
+            Item::Process(index) => {
+                let item = self.activity.background.get(index)?;
+                Some(format!(
+                    "Process {}, {}",
+                    item.label,
+                    self.process_detail(item)
+                ))
+            }
+        }
+    }
+
+    pub(in crate::app) fn item_place(&self, item: Item) -> Option<&Place> {
+        match item {
+            Item::Agent(index) => self.activity.agents.get(index)?.place.as_ref(),
+            Item::Process(index) => self.activity.background.get(index)?.place.as_ref(),
+        }
+    }
+}
+
+/// A chip: the word in a tinted capsule, with a dot (a ring for background work).
+fn chip(
+    scene: &mut UiScene,
+    [x, y, w, h]: Rect,
+    word: &str,
+    status: Status,
+    colors: ChromeColors,
+) -> f32 {
+    let size = 10.5;
+    let width = (crate::app::kit::text_width_w(word, size, crate::app::kit::Weight::Semibold)
+        + 26.0)
+        .min(w);
+    if width < 40.0 {
+        return 0.0;
+    }
+    let rect = [x + w - width, y + (h - 18.0) * 0.5, width, 18.0];
+    let base = colors.status_color(status);
+    let mut tint = base;
+    tint[3] = if colors.dark { 40 } else { 36 };
+    shape(scene, rect, 9.0, tint, NONE);
+    let (dx, dy) = (rect[0] + 10.0, rect[1] + 9.0);
+    if matches!(status, Status::Background(_)) {
+        shape(scene, [dx - 3.5, dy - 3.5, 7.0, 7.0], 3.5, NONE, base);
+    } else {
+        shape(scene, [dx - 3.0, dy - 3.0, 6.0, 6.0], 3.0, base, NONE);
+    }
+    let text = colors.status_ink(status);
+    label(
+        scene,
+        [rect[0] + 17.0, rect[1], width - 20.0, 18.0],
+        word,
+        size,
+        text,
+        true,
+    );
+    width
+}
+
+/// The words a state chip shows. Done work reads "Done", as in the inbox.
+fn chip_word(agent: &AgentNode) -> Option<(String, Status)> {
+    let status = PanelsState::agent_status(agent)?;
+    let word = match agent.dot {
+        Dot::Unseen => "Done".to_owned(),
+        Dot::Idle => return None,
+        Dot::Approval => "Needs you".to_owned(),
+        Dot::Blocked => "Needs input".to_owned(),
+        _ => status.label(),
+    };
+    Some((word, status))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(in crate::app) fn draw_agents(
+    scene: &mut UiScene,
+    layout: &AgentsLayout,
+    state: &PanelsState,
+    pointer: Point,
+    colors: ChromeColors,
+    appearance: &super::super::appearance::Appearance,
+) {
+    use crate::app::tokens;
+    let [x, y, w, _] = layout.section;
+    let t2 = tokens::text_secondary(colors.dark);
+    let t3 = tokens::text_tertiary(colors.dark);
+    // The line that sets the section off from the tabs.
+    if !state.tabs_titlebar {
+        shape(
+            scene,
+            [x + 10.0, y, (w - 20.0).max(0.0), 1.0],
+            0.0,
+            tokens::line(colors.dark),
+            NONE,
+        );
+    }
+    if layout.rail {
+        for &(rect, item) in &layout.rows {
+            draw_rail_agent(scene, rect, item, state, pointer, colors, appearance);
+        }
+        if let Some((rect, hidden)) = layout.more {
+            rail_more_tile(scene, rect, hidden, colors);
+        }
+        if let Some(rect) = layout.empty {
+            // Nothing runs: a faint tile with a quiet glyph marks where agents will appear. It
+            // says so on hover ("No agents or processes running") and to a screen reader.
+            let hot = contains(rect, pointer);
+            shape(
+                scene,
+                rect,
+                9.0,
+                if hot {
+                    tokens::row_hover(colors.dark)
+                } else {
+                    tokens::tray(colors.dark)
+                },
+                NONE,
+            );
+            icon(scene, [rect[0] + 16.0, rect[1] + 16.0], Icon::Idle, t2);
+        }
+        return;
+    }
+    // Header: the title, the count and the fold chevron.
+    let [hx, hy, hw, hh] = layout.header;
+    if contains(layout.header, pointer) {
+        shape(
+            scene,
+            [hx + 4.0, hy + 2.0, hw - 8.0, hh - 4.0],
+            9.0,
+            tokens::hover(colors.dark),
+            NONE,
+        );
+    }
+    let title = "Agents & processes";
+    let title_w = crate::app::kit::text_width_w(title, 11.5, crate::app::kit::Weight::Semibold);
+    label(
+        scene,
+        [hx + 14.0, hy + 8.0, title_w + 4.0, 18.0],
+        title,
+        11.5,
+        t2,
+        true,
+    );
+    let count = state.agents_count();
+    if count > 0 {
+        label(
+            scene,
+            [hx + 14.0 + title_w + 10.0, hy + 8.0, 30.0, 18.0],
+            &count.to_string(),
+            11.5,
+            t2,
+            false,
+        );
+    }
+    icon(
+        scene,
+        [hx + hw - 20.0, hy + hh * 0.5],
+        if state.agents_collapsed && !state.tabs_titlebar {
+            Icon::ChevronRight
+        } else {
+            Icon::ChevronDown
+        },
+        t3,
+    );
+    for &(rect, text) in &layout.captions {
+        label(
+            scene,
+            [rect[0] + 6.0, rect[1] + 6.0, rect[2] - 12.0, 14.0],
+            text,
+            11.0,
+            t2,
+            true,
+        );
+    }
+    if let Some(rect) = layout.empty {
+        label(
+            scene,
+            rect,
+            "No agents or processes running",
+            12.0,
+            t2,
+            false,
+        );
+    }
+    for &(rect, item) in &layout.rows {
+        draw_row(scene, rect, item, state, pointer, colors, appearance);
+    }
+    if let Some((rect, hidden)) = layout.more {
+        label(
+            scene,
+            [rect[0] + 6.0, rect[1] + 2.0, rect[2] - 12.0, rect[3] - 2.0],
+            &format!("{hidden} more"),
+            11.0,
+            t2,
+            false,
+        );
+    }
+}
+
+/// What did not fit on the rail: a tile that counts it, centred in `rect`.
+pub(in crate::app) fn rail_more_tile(
+    scene: &mut UiScene,
+    rect: Rect,
+    hidden: usize,
+    colors: ChromeColors,
+) {
+    use crate::app::tokens;
+    let size = 32.0;
+    let tile = [
+        rect[0] + (rect[2] - size) * 0.5,
+        rect[1] + (rect[3] - size.min(rect[3])) * 0.5,
+        size,
+        size.min(rect[3]),
+    ];
+    shape(scene, tile, 9.0, tokens::tray(colors.dark), NONE);
+    scene.text(UiText {
+        rect: tile,
+        text: format!("+{hidden}"),
+        size: 11.0,
+        color: tokens::text_on_tray(colors.dark),
+        weight: true,
+        align_center: true,
+        ..Default::default()
+    });
+}
+
+fn draw_rail_agent(
+    scene: &mut UiScene,
+    rect: Rect,
+    item: Item,
+    state: &PanelsState,
+    pointer: Point,
+    colors: ChromeColors,
+    appearance: &super::super::appearance::Appearance,
+) {
+    use crate::app::tokens;
+    if contains(rect, pointer) {
+        shape(scene, rect, 12.0, tokens::row_hover(colors.dark), NONE);
+    }
+    let (process, status) = match item {
+        Item::Agent(index) => {
+            let Some(agent) = state.activity.agents.get(index) else {
+                return;
+            };
+            (agent_tile(state, agent), PanelsState::agent_status(agent))
+        }
+        // A process is a tile with the running dot, smaller company for the agents above it.
+        Item::Process(index) => {
+            let Some(bg) = state.activity.background.get(index) else {
+                return;
+            };
+            (process_tile(state, bg), Some(Status::Running))
+        }
+    };
+    let size = 32.0;
+    let at = [
+        rect[0] + (rect[2] - size) * 0.5,
+        rect[1] + (rect[3] - size) * 0.5,
+    ];
+    // The dot is the state: the rail has no room for a chip.
+    super::draw::tile(
+        scene,
+        at,
+        size,
+        Some(&process),
+        status,
+        colors.sidebar,
+        colors,
+        appearance,
+    );
+}
+
+fn draw_row(
+    scene: &mut UiScene,
+    rect: Rect,
+    item: Item,
+    state: &PanelsState,
+    pointer: Point,
+    colors: ChromeColors,
+    appearance: &super::super::appearance::Appearance,
+) {
+    use crate::app::tokens;
+    let [x, y, w, h] = rect;
+    let hovered = contains(rect, pointer);
+    if hovered {
+        shape(
+            scene,
+            rect,
+            colors.metrics.radius,
+            tokens::row_hover(colors.dark),
+            NONE,
+        );
+    }
+    let t2 = tokens::text_secondary(colors.dark);
+    let (title, detail, chip_info, process) = match item {
+        Item::Agent(index) => {
+            let Some(agent) = state.activity.agents.get(index) else {
+                return;
+            };
+            (
+                agent.title.clone(),
+                state.agent_detail(agent),
+                chip_word(agent),
+                Some(agent_tile(state, agent)),
+            )
+        }
+        Item::Process(index) => {
+            let Some(bg) = state.activity.background.get(index) else {
+                return;
+            };
+            (
+                bg.label.clone(),
+                state.process_detail(bg),
+                Some(("Running".to_owned(), Status::Running)),
+                Some(process_tile(state, bg)),
+            )
+        }
+    };
+    let tile_size = 22.0;
+    let tile_x = x + 8.0;
+    // A row's state is its chip; the tile carries no dot.
+    super::draw::tile(
+        scene,
+        [tile_x, y + (h - tile_size) * 0.5],
+        tile_size,
+        process.as_deref(),
+        None,
+        colors.sidebar,
+        colors,
+        appearance,
+    );
+    let text_x = tile_x + tile_size + 10.0;
+    let mut right = x + w - 8.0;
+    if hovered {
+        // The action of the row; the whole row does the same on a click.
+        let show = "Show";
+        let show_w = crate::app::kit::text_width(show, 11.5) + 12.0;
+        let rect = [right - show_w, y + (h - 20.0) * 0.5, show_w, 20.0];
+        shape(scene, rect, 7.0, tokens::tray(colors.dark), NONE);
+        label(
+            scene,
+            [rect[0] + 6.0, rect[1], show_w - 12.0, rect[3]],
+            show,
+            11.5,
+            colors.sidebar_text,
+            false,
+        );
+        right -= show_w + 6.0;
+    } else if let Some((word, status)) = chip_info {
+        let room = (right - text_x - 56.0).max(0.0);
+        let used = chip(scene, [right - room, y, room, h], &word, status, colors);
+        if used > 0.0 {
+            right -= used + 6.0;
+        }
+    }
+    let text_w = (right - text_x).max(0.0);
+    scene.text(UiText {
+        rect: [text_x, y + 6.0, text_w, 18.0],
+        text: title,
+        color: colors.sidebar_text,
+        size: 13.0,
+        medium: true,
+        ellipsize_middle: true,
+        ..UiText::default()
+    });
+    // The second line stops short of the chip and ends in an ellipsis.
+    scene.text(UiText {
+        rect: [text_x, y + 24.0, text_w, 15.0],
+        text: detail,
+        color: if hovered { t2 } else { colors.sidebar_muted },
+        size: 11.0,
+        ..UiText::default()
+    });
+}
+
+/// The tile an agent row shows: its pane's tile, as the sidebar row and inbox resolve it, else its
+/// name. A program the icon list does not know is still an agent, so it gets the agent glyph, not
+/// the generic run tile.
+pub(super) fn agent_tile(state: &PanelsState, agent: &AgentNode) -> String {
+    let token = agent
+        .place
+        .as_ref()
+        .and_then(|place| state.pane_tile(&place.pane))
+        .map(str::to_owned)
+        .unwrap_or_else(|| agent.title.to_lowercase());
+    crate::app::process_tile::agent_token(&token)
+}
+
+/// The tile a process row shows: the pane's own tile for the program in front of its shell, else
+/// the program's name (the manifest decides the glyph and hue).
+fn process_tile(state: &PanelsState, bg: &BgItem) -> String {
+    bg.place
+        .as_ref()
+        .filter(|_| bg.foreground)
+        .and_then(|place| state.pane_tile(&place.pane))
+        .map(str::to_owned)
+        .unwrap_or_else(|| {
+            let program = if bg.program.is_empty() {
+                bg.label.split_whitespace().next().unwrap_or_default()
+            } else {
+                &bg.program
+            };
+            program.to_lowercase()
+        })
+}

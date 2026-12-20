@@ -21,7 +21,7 @@ Press **Cmd+D** to split right, or **Cmd+Shift+D** to split down. Click the new 
 
 ## 3. Find an action by name
 
-Press **Cmd+Shift+P** (the **Jump to anything** bar at the top shows the shortcut), type `split`, and press **Enter** to run a match, or **Esc** to leave. Every Seyal action is listed here, including ones without a shortcut. See [keyboard shortcuts](/start/keyboard/).
+Press **Cmd+Shift+P** (or choose **Command Palette…** from the **File** menu), type `split`, and press **Enter** to run a match, or **Esc** to leave. Every Seyal action is listed here, including ones without a shortcut. See [keyboard shortcuts](/start/keyboard/).
 
 ## 4. Close the window and come back
 
@@ -52,7 +52,7 @@ The first lists your live terminal sessions. The second prints the config file l
 
 ## 6. Optional: run a coding agent
 
-In a pane, start a coding agent you have already installed, the way you normally would. Seyal doesn’t install or sign in to agents for you. When it recognizes an agent waiting for input, the sidebar and bell show it, and **Cmd+J** jumps to it. Status can be wrong or missing for an agent Seyal doesn’t recognize, so read the pane itself when it matters. Live sessions with Claude Code and Codex have not been verified in this release. See [agents](/agents/).
+In a pane, start a coding agent you have already installed, the way you normally would. Seyal doesn’t install or sign in to agents for you. When it recognizes an agent waiting for input, the tab list, the pane header and the bell's inbox show it, and **Cmd+J** jumps to it, switching to its tab. When it finishes a turn it shows in the inbox, and with `ui.toasts = "all"` as a toast. Status can be wrong or missing for an agent Seyal doesn’t recognize, so read the pane itself when it matters. Live sessions with Claude Code and Codex have not been verified in this release. See [agents](/agents/).
 
 In a Git checkout, press **Cmd+Shift+G**, or use the right-panel button in the top bar, to see changed files and their diff beside your terminal. The window must be wide enough to show the panel.
 

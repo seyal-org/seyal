@@ -5,22 +5,26 @@ use crate::app::tabstrip;
 use serde_json::Value;
 use std::collections::HashMap;
 
+/// A workspace group header (`ui.sidebar_mode = workspaces`): every workspace is listed, with
+/// its tabs nested under it while the group is open.
 #[derive(Debug, PartialEq)]
 pub(in crate::app) struct WorkspaceRow {
     pub id: String,
     pub name: String,
-    pub directory: Option<String>,
-    pub active: bool,
-    pub expanded: bool,
+    /// Its position in the model, for the palette colour when it has no colour of its own.
     pub index: usize,
+    /// Its own `#RRGGBB` colour, when set.
     pub color: Option<super::UiColor>,
+    pub active: bool,
+    /// Its tabs are listed under it.
+    pub expanded: bool,
     pub tab_count: usize,
-    pub active_tab: Option<String>,
-    pub focused_pane: Option<String>,
+    /// Tabs whose verified status needs the person.
+    pub waiting: usize,
+    /// The most urgent verified status among its panes.
     pub status: Option<Status>,
-    /// One entry per distinct state among the workspace's panes, most urgent first; see
-    /// [`dot_states`].
-    pub states: Vec<Status>,
+    /// Its ⌥⌘N quick slot.
+    pub quick_slot: Option<u8>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -33,46 +37,30 @@ pub(in crate::app) struct TabRow {
     pub pane_count: usize,
     pub status: Option<Status>,
     pub persistent_disclosure: bool,
-}
-
-/// The states that earn a dot on a workspace row: needs you, failed, working, background work.
-/// Approval and input count as needs you and running as working; background work is its own
-/// muted dot that does not need you; idle and finished panes show nothing. Each appears once.
-pub(in crate::app) fn dot_states(statuses: impl IntoIterator<Item = Status>) -> Vec<Status> {
-    let present: Vec<Status> = statuses
-        .into_iter()
-        .filter_map(|status| match status {
-            Status::AwaitingInput | Status::Approval => Some(Status::AwaitingInput),
-            Status::Failed => Some(Status::Failed),
-            Status::Working | Status::Running => Some(Status::Working),
-            Status::Background(_) => Some(Status::Background(None)),
-            _ => None,
-        })
-        .collect();
-    [
-        Status::AwaitingInput,
-        Status::Failed,
-        Status::Working,
-        Status::Background(None),
-    ]
-    .into_iter()
-    .filter(|status| present.contains(status))
-    .collect()
+    /// The tilde-abbreviated path of the tab's focused pane.
+    pub directory: Option<String>,
+    /// The foreground program of the tab's focused pane.
+    pub process: Option<String>,
+    /// What the tile stands for when that is not `process` (see `PaneRow::tile`).
+    pub tile: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(in crate::app) enum TreeDepth {
-    Workspaces,
+    /// The active workspace's tabs.
     Tabs,
+    /// Those tabs, with the active tab's panes under it.
     #[default]
     Panes,
+    /// Every workspace as a group header, its tabs nested under it.
+    Workspaces,
 }
 
 impl TreeDepth {
     pub(in crate::app) fn parse(value: &str) -> Self {
         match value {
-            "workspaces" => Self::Workspaces,
             "tabs" => Self::Tabs,
+            "workspaces" => Self::Workspaces,
             _ => Self::Panes,
         }
     }
@@ -83,12 +71,11 @@ pub(in crate::app) struct TerminalRow {
     pub id: String,
     pub title: String,
     pub workspace: String,
-    pub workspace_index: usize,
-    pub workspace_color: Option<super::UiColor>,
     pub focused: bool,
     pub cwd: Option<String>,
     pub has_custom_title: bool,
     pub process: Option<String>,
+    pub tile: Option<String>,
     pub status: Option<Status>,
 }
 
@@ -130,6 +117,11 @@ impl NavigatorRow {
     }
 }
 
+/// The sidebar's rows: the active workspace's tabs, and under the tabs that are open their
+/// panes. Other workspaces are in the title-bar dropdown (`workspaces.rs`). At
+/// [`TreeDepth::Workspaces`] every workspace is a group header with its tabs nested under it
+/// (no panes); the group is open when it is active or was opened, and not folded
+/// (`workspace.collapse`).
 pub(in crate::app) fn navigator_rows(
     layout: &Value,
     panes: &[PaneRow],
@@ -138,78 +130,109 @@ pub(in crate::app) fn navigator_rows(
 ) -> Vec<NavigatorRow> {
     let model = &layout["model"];
     let pane_values = model["panes"].as_array().map_or(&[][..], Vec::as_slice);
-    let layout_panes: HashMap<_, _> = pane_values
-        .iter()
-        .filter_map(|pane| Some((pane["id"].as_str()?, pane)))
-        .collect();
-    let live: HashMap<_, _> = panes
-        .iter()
-        .map(|pane| (pane.pane.as_str(), pane))
-        .collect();
-    let mut workspace_states: HashMap<&str, Vec<Status>> = HashMap::new();
-    for row in panes {
-        if let Some(status) = row.agent_status() {
-            workspace_states
-                .entry(row.workspace.as_str())
-                .or_default()
-                .push(status);
-        }
-    }
-    let mut workspace_statuses = HashMap::new();
-    if depth == TreeDepth::Workspaces {
-        for row in panes {
-            if let Some(status) = row.agent_status() {
-                let current = workspace_statuses
-                    .entry(row.workspace.as_str())
-                    .or_insert(status);
-                if status.priority() > current.priority() {
-                    *current = status;
-                }
-            }
-        }
-    }
-    let active_workspace = model["active_workspace"].as_u64().unwrap_or(0);
+    let source = Source {
+        layout_panes: pane_values
+            .iter()
+            .filter_map(|pane| Some((pane["id"].as_str()?, pane)))
+            .collect(),
+        live: panes
+            .iter()
+            .map(|pane| (pane.pane.as_str(), pane))
+            .collect(),
+    };
+    let active_workspace = model["active_workspace"].as_u64().unwrap_or(0) as usize;
+    let workspaces = model["workspaces"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice);
     let mut out = Vec::new();
     let mut kept = HashMap::new();
-    for (workspace_index, workspace) in model["workspaces"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .enumerate()
-    {
+    if depth == TreeDepth::Workspaces {
+        for (index, workspace) in workspaces.iter().enumerate() {
+            let Some(id) = workspace["id"].as_str() else {
+                continue;
+            };
+            let active = index == active_workspace;
+            let tabs = workspace["tabs"].as_array().map_or(&[][..], Vec::as_slice);
+            let mut rows = Vec::new();
+            source.tabs(
+                workspace,
+                active,
+                depth,
+                tab_disclosure,
+                &mut kept,
+                &mut rows,
+            );
+            let tab_statuses = || {
+                rows.iter().filter_map(|row| match row {
+                    NavigatorRow::Tab(tab) => tab.status,
+                    _ => None,
+                })
+            };
+            let expanded =
+                workspace["collapsed"] != true && (active || workspace["disclosure_set"] == true);
+            out.push(NavigatorRow::Workspace(WorkspaceRow {
+                id: id.to_owned(),
+                name: opt(&workspace["name"], 120)
+                    .unwrap_or_else(|| crate::app::DEFAULT_WORKSPACE_NAME.into()),
+                index,
+                color: workspace["color"]
+                    .as_str()
+                    .and_then(crate::app::appearance::hex_color),
+                active,
+                expanded,
+                tab_count: tabs.len(),
+                waiting: tab_statuses().filter(|status| status.needs_you()).count(),
+                status: tab_statuses().max_by_key(|status| status.priority()),
+                quick_slot: workspace["quick_slot"]
+                    .as_u64()
+                    .and_then(|n| u8::try_from(n).ok())
+                    .filter(|n| (1..=9).contains(n)),
+            }));
+            if expanded {
+                out.extend(rows);
+            }
+        }
+    } else if let Some(workspace) = workspaces.get(active_workspace) {
+        source.tabs(workspace, true, depth, tab_disclosure, &mut kept, &mut out);
+    }
+    *tab_disclosure = kept;
+    out
+}
+
+/// What the rows are projected from: the layout's panes and the live pane metadata.
+struct Source<'a> {
+    layout_panes: HashMap<&'a str, &'a Value>,
+    live: HashMap<&'a str, &'a PaneRow>,
+}
+
+impl Source<'_> {
+    fn directory<'s>(&'s self, id: &str) -> Option<&'s str> {
+        self.live
+            .get(id)
+            .and_then(|row| row.cwd.as_deref())
+            .or_else(|| self.layout_panes.get(id)?.get("cwd")?.as_str())
+    }
+
+    /// The rows of one workspace's tabs, each followed by its panes when it is open.
+    /// `active` is whether the workspace is the active one: only there is a tab selected.
+    fn tabs(
+        &self,
+        workspace: &Value,
+        active: bool,
+        depth: TreeDepth,
+        tab_disclosure: &HashMap<String, bool>,
+        kept: &mut HashMap<String, bool>,
+        out: &mut Vec<NavigatorRow>,
+    ) {
         let Some(id) = workspace["id"].as_str() else {
-            continue;
+            return;
         };
         let name = opt(&workspace["name"], 120).unwrap_or_else(|| "Workspace".into());
-        let active = workspace_index as u64 == active_workspace;
-        let workspace_color = workspace["color"]
-            .as_str()
-            .and_then(crate::app::appearance::hex_color);
         let active_tab = workspace["active_tab"].as_u64().unwrap_or(0) as usize;
         let tabs = workspace["tabs"].as_array().map_or(&[][..], Vec::as_slice);
-        let expanded = depth != TreeDepth::Workspaces
-            && workspace["collapsed"] != true
-            && (active || workspace["disclosure_set"] == true);
-        out.push(NavigatorRow::Workspace(WorkspaceRow {
-            id: id.to_owned(),
-            name: name.clone(),
-            directory: opt(&workspace["cwd"], 256),
-            active,
-            expanded,
-            index: workspace_index,
-            color: workspace_color,
-            tab_count: tabs.len(),
-            focused_pane: tabs
-                .get(active_tab)
-                .and_then(|tab| tab["focus"].as_str())
-                .map(str::to_owned),
-            status: workspace_statuses.get(id).copied(),
-            states: dot_states(workspace_states.get(id).into_iter().flatten().copied()),
-            active_tab: tabs
-                .get(active_tab)
-                .and_then(|tab| tab["id"].as_str())
-                .map(str::to_owned),
-        }));
+        let live = &self.live;
+        // A pane row is named by its folder alone; the tab row shows the whole path.
+        let leaf_title = |path: &str| plain(&tabstrip::cwd_name(path), 256);
         for (index, tab) in tabs.iter().enumerate() {
             let Some(tab_id) = tab["id"].as_str() else {
                 continue;
@@ -224,70 +247,68 @@ pub(in crate::app) fn navigator_rows(
                 }
                 disclosed
             };
-            if !expanded {
-                continue;
-            }
             let selected = active && index == active_tab;
-            let tab_expanded = depth == TreeDepth::Panes && disclosed.unwrap_or(selected);
             let mut ids = Vec::new();
             tabstrip::collect(&tab["root"], &mut ids);
-            let directory = |id: &str| {
-                live.get(id)
-                    .and_then(|row| row.cwd.as_deref())
-                    .or_else(|| layout_panes.get(id)?.get("cwd")?.as_str())
-            };
+            // A tab with one pane has nothing to nest: no tree, no disclosure.
+            let tab_expanded =
+                depth == TreeDepth::Panes && ids.len() > 1 && disclosed.unwrap_or(selected);
             let status = ids
                 .iter()
                 .filter_map(|id| live.get(id.as_str())?.agent_status())
                 .max_by_key(|status| status.priority());
+            let lead = tab["focus"]
+                .as_str()
+                .filter(|focus| ids.iter().any(|id| id == focus))
+                .or_else(|| ids.first().map(String::as_str));
             out.push(NavigatorRow::Tab(TabRow {
                 id: tab_id.to_owned(),
                 workspace: id.to_owned(),
-                title: tabstrip::tab_title(tab, index),
+                title: tabstrip::tab_title_in(
+                    tab,
+                    index,
+                    lead.and_then(|id| {
+                        tabstrip::naming_dir(live.get(id)?.project.as_deref(), self.directory(id))
+                    }),
+                ),
                 active: selected,
                 expanded: tab_expanded,
                 pane_count: ids.len(),
                 status,
                 persistent_disclosure,
+                directory: lead
+                    .and_then(|id| self.directory(id))
+                    .map(tabstrip::tilde_path),
+                process: lead.and_then(|id| live.get(id)?.process.clone()),
+                tile: lead.and_then(|id| live.get(id)?.tile.clone()),
             }));
             if !tab_expanded {
                 continue;
             }
             for id in ids {
-                let Some(pane) = layout_panes.get(id.as_str()) else {
+                let Some(pane) = self.layout_panes.get(id.as_str()) else {
                     continue;
                 };
                 let live = live.get(id.as_str()).copied();
-                let cwd = directory(&id);
+                let cwd = self.directory(&id);
                 let custom = opt(&pane["title_override"], 120);
                 let has_custom_title = custom.is_some();
                 let title = custom
-                    .or_else(|| {
-                        cwd.map(|path| {
-                            if tabstrip::is_home_path(path) {
-                                "Home".to_owned()
-                            } else {
-                                plain(&crate::app::display_cwd(path), 256)
-                            }
-                        })
-                    })
+                    .or_else(|| cwd.map(leaf_title))
                     .unwrap_or_else(|| "Terminal".into());
                 let focused = selected && tab["focus"] == id;
                 out.push(NavigatorRow::Pane(TerminalRow {
-                    id,
                     title,
                     workspace: name.clone(),
-                    workspace_index,
-                    workspace_color,
                     focused,
                     cwd: cwd.map(str::to_owned),
                     has_custom_title,
                     process: live.and_then(|row| row.process.clone()),
+                    tile: live.and_then(|row| row.tile.clone()),
                     status: live.and_then(PaneRow::agent_status),
+                    id,
                 }));
             }
         }
     }
-    *tab_disclosure = kept;
-    out
 }

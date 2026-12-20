@@ -339,3 +339,24 @@ fn agent_orchestration_is_out_of_the_default_palette_but_still_in_the_registry()
     // Callers can still run them.
     ok(&r, "agent.presets", json!({}));
 }
+
+#[test]
+fn a_word_search_does_not_return_actions_whose_only_hit_is_in_loose_text() {
+    let r = Runtime::new();
+    let s = ok(
+        &r,
+        "actions.search",
+        json!({"query": "settings", "limit": 50}),
+    );
+    let titles: Vec<String> = s["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["presentation"]["title"].as_str().unwrap_or("").to_owned())
+        .collect();
+    assert!(!titles.iter().any(|t| t == "Close Tab"), "{titles:?}");
+    assert!(
+        titles.iter().any(|t| t.starts_with("Reset Settings")),
+        "{titles:?}"
+    );
+}

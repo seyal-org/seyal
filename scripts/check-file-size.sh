@@ -10,7 +10,8 @@ base="$root/scripts/file-size-baseline.txt"
 [ "$#" -gt 0 ] || set -- .
 status=0
 for dir in "$@"; do
-    for file in $(find "$root/$dir" \( -name target -o -name worktrees -o -name .tools \) -prune -o -name '*.rs' -print); do
+    # Vendored upstream sources keep their upstream structure and are checked by their own provenance.
+    for file in $(find "$root/$dir" \( -name target -o -name worktrees -o -name .tools -o -name third_party \) -prune -o -name '*.rs' -print); do
         lines=$(wc -l <"$file" | tr -d ' ')
         rel=${file#"$root"/}; rel=${rel#./}
         cap=$(grep -v '^#' "$allow" | awk -v f="$rel" '$1 == f { print $2 }')

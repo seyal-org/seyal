@@ -167,13 +167,13 @@ pub const SPECS: &[ActionSpec] = &[
     ),
     spec(
         "theme.apply",
-        "Make a built-in or saved theme the chosen theme. Save a built-in, automatic or shell choice in TOML with config:true.",
+        "Choose the terminal colours: app (follow the app theme, the default), terminal_config, shell, a built-in (porcelain, sand, graphite, aurora) or a saved theme. Anything but app overrides the app theme. Save a built-in, terminal_config, shell or app choice in TOML with config:true. The older names auto, dark and light ask for terminal_config, graphite and porcelain.",
         "control",
         "{name, config?:bool}",
     ),
     spec(
         "theme.resolve",
-        "The theme in force for an appearance (dark or light) a client reports, following term.theme_mode",
+        "The terminal colours in force for an appearance (dark or light) a client reports: {theme, source, override, mode}. override is true when they are not the app theme (term.theme, term.theme_file or term.theme_mode chose otherwise)",
         "read",
         "{appearance?:dark|light}",
     ),

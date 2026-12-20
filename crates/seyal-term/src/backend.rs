@@ -305,16 +305,33 @@ impl Backend {
         }
     }
 
-    /// True once the terminal has the theme.
-    pub(crate) fn set_theme(&self, session: &str, theme: Option<Theme>) -> bool {
+    /// True once the terminal has the theme and its default cursor (shape: block, bar or
+    /// underline; and whether it blinks).
+    pub(crate) fn set_theme(
+        &self,
+        session: &str,
+        theme: Option<Theme>,
+        cursor: (&'static str, bool),
+    ) -> bool {
         match self {
             #[cfg(feature = "embedded")]
             Backend::Local(rt) => rt.session(session).is_some_and(|s| {
                 s.set_theme(theme);
+                s.set_default_cursor(
+                    match cursor.0 {
+                        "bar" => seyal_protocol::screen::CursorStyle::Bar,
+                        "underline" => seyal_protocol::screen::CursorStyle::Underline,
+                        _ => seyal_protocol::screen::CursorStyle::Block,
+                    },
+                    cursor.1,
+                );
                 true
             }),
             Backend::Remote(r) => r
-                .call("session.theme", json!({"session": session, "theme": theme}))
+                .call(
+                    "session.theme",
+                    json!({"session": session, "theme": theme, "cursor_style": cursor.0, "cursor_blink": cursor.1}),
+                )
                 .is_ok(),
         }
     }

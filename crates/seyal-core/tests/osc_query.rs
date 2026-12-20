@@ -17,9 +17,9 @@ fn run(theme: &Theme, script: &str, want: &str) -> String {
     let r = Runtime::new();
     // The session starts with the theme in place: core applies `term.theme` before the first read.
     let name = if *theme == Theme::seyal_light() {
-        "light"
+        "porcelain"
     } else {
-        "dark"
+        "graphite"
     };
     ok(
         &r,
@@ -114,12 +114,15 @@ fn vim_detects_the_background_from_the_session_environment() {
     }
     let dir = std::env::temp_dir().join(format!("syvim-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    for (name, want) in [("light", "background=light"), ("dark", "background=dark")] {
+    for (name, theme, want) in [
+        ("light", "porcelain", "background=light"),
+        ("dark", "graphite", "background=dark"),
+    ] {
         let r = Runtime::new();
         ok(
             &r,
             "settings.set",
-            json!({"key": "term.theme", "value": name}),
+            json!({"key": "term.theme", "value": theme}),
         );
         let out = dir.join(name);
         let script = "TERM=xterm-256color vim -u DEFAULTS -i NONE -n; echo VIM-DONE";

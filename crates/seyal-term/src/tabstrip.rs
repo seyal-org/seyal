@@ -3,8 +3,11 @@
 use serde_json::Value;
 
 pub(crate) const TAB_GAP: f32 = 2.0;
-pub(crate) const TAB_MIN_WIDTH: f32 = 92.0;
-pub(crate) const TAB_MAX_WIDTH: f32 = 144.0;
+/// A capsule never gets narrower than this (tile, a readable name, room for its status); past
+/// that the strip scrolls. The active capsule also keeps room for its close button.
+pub(crate) const TAB_MIN_WIDTH: f32 = 108.0;
+pub(crate) const TAB_MIN_ACTIVE: f32 = 132.0;
+pub(crate) const TAB_MAX_WIDTH: f32 = 200.0;
 pub(crate) const CLOSE_SIZE: f32 = 18.0;
 
 pub(super) fn is_generic(name: &str) -> bool {
@@ -15,42 +18,25 @@ pub(super) fn is_generic(name: &str) -> bool {
         || name.eq_ignore_ascii_case("shell")
 }
 
-pub(super) fn home_relative_path(path: &str) -> Option<&std::path::Path> {
-    use std::{
-        path::{Path, PathBuf},
-        sync::OnceLock,
-    };
-    static HOME_PATHS: OnceLock<Option<(PathBuf, Option<PathBuf>)>> = OnceLock::new();
-    let home = HOME_PATHS.get_or_init(|| {
-        let home = PathBuf::from(std::env::var_os("HOME")?);
-        if home.as_os_str().is_empty() {
-            return None;
-        }
-        let resolved = home.canonicalize().ok();
-        Some((home, resolved))
-    });
-    let path = Path::new(path);
-    let (configured, resolved) = home.as_ref()?;
-    path.strip_prefix(configured)
-        .ok()
-        .or_else(|| path.strip_prefix(resolved.as_deref()?).ok())
+/// The path as a person writes it: `~` and `~/rel` under the home directory (however the
+/// platform spells it: see [`super::place`]), otherwise as given.
+pub(super) fn tilde_path(path: &str) -> String {
+    super::place::tilde(path, super::place::homes())
 }
 
-pub(super) fn is_home_path(path: &str) -> bool {
-    path.trim_end_matches('/') == "~"
-        || home_relative_path(path).is_some_and(|relative| relative.as_os_str().is_empty())
-}
-
-/// The last path component, or `Home` / `/` for a home or root directory.
+/// The last path component, or `Home` / the root for a home or root directory.
 pub(super) fn cwd_name(cwd: &str) -> String {
-    let trimmed = cwd.trim_end_matches('/');
-    if trimmed.is_empty() {
-        return "/".into();
+    super::place::folder_name(cwd, super::place::homes())
+}
+
+/// The folder a tab or pane is named after: the project root Core reported when it holds the
+/// working directory (a stale or untrusted answer that does not is ignored), else the
+/// working directory itself.
+pub(super) fn naming_dir<'a>(project: Option<&'a str>, cwd: Option<&'a str>) -> Option<&'a str> {
+    match (project, cwd) {
+        (Some(project), Some(cwd)) if super::place::is_within(project, cwd) => Some(project),
+        (_, cwd) => cwd,
     }
-    if is_home_path(cwd) {
-        return "Home".into();
-    }
-    trimmed.rsplit('/').next().unwrap_or(trimmed).to_owned()
 }
 
 pub(super) fn collect(node: &Value, out: &mut Vec<String>) {
@@ -63,14 +49,163 @@ pub(super) fn collect(node: &Value, out: &mut Vec<String>) {
 }
 
 /// Automatic names follow workspace order. Explicit names stay with the tab when it moves.
+#[cfg(test)]
 pub(crate) fn tab_title(tab: &Value, index: usize) -> String {
-    tab["name"]
+    tab_title_in(tab, index, None)
+}
+
+/// The title with the focused pane's folder known. A tab nobody renamed (Core leaves out
+/// `name_is_custom` then) shows that folder's name; a renamed tab keeps its name; with no
+/// folder known the automatic name is `Terminal N`.
+pub(crate) fn tab_title_in(tab: &Value, index: usize, directory: Option<&str>) -> String {
+    let named = tab["name"]
         .as_str()
-        .filter(|name| tab["name_is_custom"] == true || !is_generic(name))
-        .map_or_else(
-            || format!("Terminal {}", index + 1),
-            crate::app::text_safe::clean,
-        )
+        .filter(|name| tab["name_is_custom"] == true || !is_generic(name));
+    let auto = tab["name_is_custom"] != true;
+    let folder = directory.filter(|d| auto && !d.trim().is_empty());
+    match (folder, named) {
+        (Some(path), _) => crate::app::text_safe::clean(&cwd_name(path)),
+        (None, Some(name)) => crate::app::text_safe::clean(name),
+        (None, None) => format!("Terminal {}", index + 1),
+    }
+}
+
+/// How wide each capsule is when `natural` widths have `room` between them (gaps included):
+/// the natural widths when they fit, otherwise every capsule narrower than the cap `c` is left
+/// alone and the wider ones share what is left, none below its minimum. When even the minimums
+/// do not fit they are what is returned, and the strip scrolls.
+pub(crate) fn fit_widths(natural: &[f32], mins: &[f32], room: f32) -> Vec<f32> {
+    let gaps = TAB_GAP * natural.len().saturating_sub(1) as f32;
+    let want: Vec<f32> = natural
+        .iter()
+        .zip(mins)
+        .map(|(n, m)| n.clamp(*m, TAB_MAX_WIDTH.max(*m)))
+        .collect();
+    let width = |cap: f32| -> Vec<f32> {
+        want.iter()
+            .zip(mins)
+            .map(|(w, m)| w.min(cap).max(*m))
+            .collect()
+    };
+    let total = |widths: &[f32]| widths.iter().sum::<f32>() + gaps;
+    if total(&want) <= room {
+        return want;
+    }
+    let least = width(0.0);
+    if total(&least) >= room {
+        return least;
+    }
+    let (mut lo, mut hi) = (0.0_f32, TAB_MAX_WIDTH);
+    for _ in 0..24 {
+        let mid = 0.5 * (lo + hi);
+        if total(&width(mid)) <= room {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    width(lo)
+}
+
+/// The scroll of the title-bar strip: an offset in points that glides to its target. A new
+/// target starts from the offset drawn at that moment, so it never jumps. Without motion it
+/// snaps. At rest it asks for no frames.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct StripScroll {
+    from: f32,
+    target: f32,
+    started: Option<std::time::Instant>,
+    /// When the offset last changed, so the selection lens can stay on its capsule meanwhile.
+    touched: Option<std::time::Instant>,
+    /// The tab that was last brought into view, how many tabs there were and how wide the strip
+    /// was: when any of them changes the active tab is brought into view again.
+    followed: Option<(String, usize, i32)>,
+}
+
+/// How long after a wheel event the strip counts as still being scrolled.
+const SCROLL_SETTLE: std::time::Duration = std::time::Duration::from_millis(90);
+
+pub(crate) const STRIP_GLIDE: std::time::Duration = std::time::Duration::from_millis(220);
+
+impl StripScroll {
+    /// The offset to draw at `now`.
+    pub(crate) fn offset(&self, now: std::time::Instant) -> f32 {
+        let Some(started) = self.started else {
+            return self.target;
+        };
+        let t = now.saturating_duration_since(started).as_secs_f32() / STRIP_GLIDE.as_secs_f32();
+        if t >= 1.0 {
+            return self.target;
+        }
+        self.from + (self.target - self.from) * super::motion::Curve::EASE_OUT.at(t)
+    }
+
+    /// The offset the strip is heading for.
+    pub(crate) fn target(&self) -> f32 {
+        self.target
+    }
+
+    /// Glide to `target` (or jump, without `motion`).
+    pub(crate) fn go_to(&mut self, target: f32, now: std::time::Instant, motion: bool) {
+        let target = if target.is_finite() {
+            target.max(0.0)
+        } else {
+            0.0
+        };
+        if (target - self.target).abs() < 0.01 {
+            return;
+        }
+        self.from = self.offset(now);
+        self.target = target;
+        self.started = motion.then_some(now);
+        self.touched = Some(now);
+    }
+
+    /// Move to `target` at once, as a trackpad does under the fingers.
+    pub(crate) fn jump_to(&mut self, target: f32, now: std::time::Instant) {
+        self.from = target.max(0.0);
+        self.target = self.from;
+        self.started = None;
+        self.touched = Some(now);
+    }
+
+    /// True while the strip is being scrolled (a glide, or a wheel event just now).
+    pub(crate) fn scrolling(&self, now: std::time::Instant) -> bool {
+        self.moving(now)
+            || self
+                .touched
+                .is_some_and(|at| now.saturating_duration_since(at) < SCROLL_SETTLE)
+    }
+
+    /// True while the glide runs: the scene must be rebuilt for each frame.
+    pub(crate) fn moving(&self, now: std::time::Instant) -> bool {
+        self.started
+            .is_some_and(|started| now.saturating_duration_since(started) < STRIP_GLIDE)
+    }
+
+    /// Whether the active tab is to be brought into view: it, the tab count or the strip's
+    /// width differ from the last time. Remembers them.
+    pub(crate) fn follow_due(&mut self, tab: &str, count: usize, view: f32) -> bool {
+        let key = (tab.to_owned(), count, view.round() as i32);
+        if self.followed.as_ref() == Some(&key) {
+            return false;
+        }
+        self.followed = Some(key);
+        true
+    }
+}
+
+/// The offset that brings the capsule `[start, start + width)` into a strip `view` wide, moving
+/// `current` no further than needed and leaving `margin` clear on the side it came from.
+pub(crate) fn reveal_offset(current: f32, start: f32, width: f32, view: f32, margin: f32) -> f32 {
+    if start - margin < current {
+        start - margin
+    } else if start + width + margin > current + view {
+        start + width + margin - view
+    } else {
+        current
+    }
+    .max(0.0)
 }
 
 #[cfg(test)]
@@ -88,5 +223,161 @@ mod tests {
             tab_title(&json!({"name":"Shell","name_is_custom":true}), 1),
             "Shell"
         );
+    }
+
+    #[test]
+    fn an_unrenamed_tab_shows_its_folder_and_a_renamed_one_keeps_its_name() {
+        let auto = json!({"name":"~","name_is_custom":false});
+        assert_eq!(tab_title_in(&auto, 0, Some("/work/api/")), "api");
+        assert_eq!(tab_title_in(&auto, 0, None), "Terminal 1");
+        let named = json!({"name":"Build","name_is_custom":true});
+        assert_eq!(tab_title_in(&named, 0, Some("/work/api")), "Build");
+        // Without a folder an unrenamed tab keeps the name it has.
+        assert_eq!(tab_title_in(&json!({"name":"Build"}), 0, None), "Build");
+    }
+
+    fn mins(n: usize, active: usize) -> Vec<f32> {
+        (0..n)
+            .map(|i| {
+                if i == active {
+                    TAB_MIN_ACTIVE
+                } else {
+                    TAB_MIN_WIDTH
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn capsules_share_the_room_shrink_with_the_count_and_hold_at_their_minimum() {
+        let room = 600.0;
+        let mut last = f32::MAX;
+        for count in 2..=12 {
+            let widths = fit_widths(&vec![150.0; count], &mins(count, 0), room);
+            let total: f32 = widths.iter().sum::<f32>() + TAB_GAP * (count - 1) as f32;
+            let inactive = widths[1];
+            assert!(
+                inactive <= last + 0.01,
+                "{count}: never wider with more tabs"
+            );
+            last = inactive;
+            assert!(
+                widths
+                    .iter()
+                    .zip(mins(count, 0))
+                    .all(|(w, m)| *w >= m - 0.01)
+            );
+            if count <= 3 {
+                assert_eq!(
+                    widths,
+                    vec![150.0; count],
+                    "{count} fit at their natural width"
+                );
+            } else if mins(count, 0).iter().sum::<f32>() + TAB_GAP * (count - 1) as f32 <= room {
+                assert!(
+                    (total - room).abs() < 0.5,
+                    "{count} tabs fill the room: {total}"
+                );
+            } else {
+                // Past the minimum the strip scrolls: the minimums are what is laid out.
+                assert_eq!(widths, mins(count, 0));
+            }
+        }
+        assert_eq!(last, TAB_MIN_WIDTH, "twelve tabs are at the minimum");
+    }
+
+    #[test]
+    fn a_short_capsule_keeps_its_width_while_the_long_ones_give_way() {
+        let widths = fit_widths(&[110.0, 200.0, 200.0], &mins(3, 0), 420.0);
+        assert_eq!(widths[1], widths[2]);
+        assert!(widths[1] < 200.0 && widths[1] > TAB_MIN_WIDTH);
+        assert!(widths[0] >= TAB_MIN_ACTIVE);
+    }
+
+    #[test]
+    fn the_selected_tab_is_brought_into_view_with_the_least_movement() {
+        // Already inside: no movement.
+        assert_eq!(reveal_offset(100.0, 150.0, 110.0, 400.0, 14.0), 100.0);
+        // Hidden to the right: its right edge (and margin) lines up with the strip's.
+        assert_eq!(reveal_offset(0.0, 600.0, 110.0, 400.0, 14.0), 324.0);
+        // Hidden to the left: its left edge (and margin) does.
+        assert_eq!(reveal_offset(500.0, 120.0, 110.0, 400.0, 14.0), 106.0);
+        // Never before the start.
+        assert_eq!(reveal_offset(50.0, 4.0, 110.0, 400.0, 14.0), 0.0);
+    }
+
+    #[test]
+    fn the_strip_glides_then_rests_and_snaps_without_motion() {
+        let t0 = std::time::Instant::now();
+        let mut scroll = StripScroll::default();
+        assert!(!scroll.moving(t0), "idle draws no frames");
+        scroll.go_to(300.0, t0, true);
+        assert!(scroll.moving(t0));
+        let mid = scroll.offset(t0 + STRIP_GLIDE / 2);
+        assert!(mid > 150.0 && mid < 300.0, "ease-out: {mid}");
+        // A new target mid-flight starts from where it is drawn.
+        let now = t0 + STRIP_GLIDE / 4;
+        let drawn = scroll.offset(now);
+        scroll.go_to(0.0, now, true);
+        assert_eq!(scroll.offset(now), drawn);
+        let end = now + STRIP_GLIDE;
+        assert_eq!(scroll.offset(end), 0.0);
+        assert!(!scroll.moving(end), "at rest again");
+        // Reduced motion: it is there at once and never asks for a frame.
+        let mut still = StripScroll::default();
+        still.go_to(300.0, t0, false);
+        assert_eq!(still.offset(t0), 300.0);
+        assert!(!still.moving(t0));
+    }
+
+    #[test]
+    fn the_active_tab_is_followed_once_per_change_of_tab_count_or_width() {
+        let mut scroll = StripScroll::default();
+        assert!(scroll.follow_due("t1", 5, 400.0));
+        assert!(
+            !scroll.follow_due("t1", 5, 400.0),
+            "a wheel scroll is left alone"
+        );
+        assert!(scroll.follow_due("t2", 5, 400.0));
+        assert!(scroll.follow_due("t2", 6, 400.0));
+        assert!(scroll.follow_due("t2", 6, 380.0));
+    }
+
+    #[test]
+    fn a_tab_is_named_after_its_project_only_when_the_project_holds_its_folder() {
+        let named = json!({"name":"~","name_is_custom":false});
+        let project = Some("/home/ana/code/system-setup");
+        let cwd = Some("/home/ana/code/system-setup/docs");
+        assert_eq!(
+            tab_title_in(&named, 0, naming_dir(project, cwd)),
+            "system-setup"
+        );
+        assert_eq!(tab_title_in(&named, 0, naming_dir(None, cwd)), "docs");
+        // A stale answer (the shell has left that project) is ignored.
+        assert_eq!(
+            tab_title_in(&named, 0, naming_dir(project, Some("/home/ana/notes"))),
+            "notes"
+        );
+        // A look-alike sibling is not inside it.
+        assert_eq!(
+            tab_title_in(
+                &named,
+                0,
+                naming_dir(project, Some("/home/ana/code/system-setup-old"))
+            ),
+            "system-setup-old"
+        );
+        // Windows-style paths follow the same rule.
+        assert_eq!(
+            tab_title_in(
+                &named,
+                0,
+                naming_dir(Some("C:\\Dev\\App"), Some("c:\\dev\\app\\src\\ui"))
+            ),
+            "App"
+        );
+        // An explicit rename always wins.
+        let renamed = json!({"name":"build","name_is_custom":true});
+        assert_eq!(tab_title_in(&renamed, 0, naming_dir(project, cwd)), "build");
     }
 }

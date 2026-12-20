@@ -140,19 +140,35 @@ impl InputTransition {
 
 impl App {
     pub(super) fn set_session_theme(&self, session: &str, theme: Option<Theme>) -> bool {
+        let cursor = self.cursor_default();
         if let (Some(worker), Some(proxy)) = (&self.resize_dispatch, self.proxy.clone()) {
             let session = session.to_owned();
             worker.submit(move |worker| {
                 if worker
-                    .call("session.theme", json!({"session":session,"theme":theme}))
+                    .call(
+                        "session.theme",
+                        json!({"session":session,"theme":theme,"cursor_style":cursor.0,"cursor_blink":cursor.1}),
+                    )
                     .is_err()
                 {
                     let _ = proxy.send_event(UserEvent::ThemeFailed(session));
                 }
             })
         } else {
-            self.proxy.is_none() && self.rt.set_theme(session, theme)
+            self.proxy.is_none() && self.rt.set_theme(session, theme, cursor)
         }
+    }
+
+    /// The default cursor the settings choose, as the name and blink `session.theme` takes.
+    pub(super) fn cursor_default(&self) -> (&'static str, bool) {
+        (
+            match self.cursor_style {
+                CursorStyle::Bar => "bar",
+                CursorStyle::Underline => "underline",
+                _ => "block",
+            },
+            self.cursor_blink_setting,
+        )
     }
 
     pub(super) fn terminal_input(&self, method: &'static str, params: Value) {
@@ -482,6 +498,12 @@ mod tests {
                 json!({"workspace":workspace["workspace"],"argv":["/bin/cat"]}),
             )
             .unwrap();
+        // A second pane, so the tab lists its panes in the sidebar.
+        rt.call(
+            "pane.split",
+            json!({"pane":old["pane"],"dir":"right","argv":["/bin/cat"]}),
+        )
+        .unwrap();
         let mut app = App::with_runtime(None, rt.clone());
         app.refresh_layout();
         let pane = old["pane"].as_str().unwrap().to_owned();

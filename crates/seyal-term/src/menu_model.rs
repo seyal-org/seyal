@@ -241,6 +241,7 @@ pub(crate) fn model(state: &MenuState) -> Vec<Menu> {
             title: "View",
             role: Role::Plain,
             entries: vec![
+                cmd("Sidebar Rail", Command::CompactSidebar, true),
                 cmd("Toggle Sidebar", Command::ToggleSidebar, true),
                 cmd("Show Changed Files", Command::ToggleChanges, pane),
                 cmd("Show Folder", Command::ToggleFiles, pane),

@@ -38,7 +38,16 @@ pub(crate) enum Command {
     NextPane,
     PreviousPane,
     ClosePane,
+    /// Lifts the focused pane out of the tiling to float, or docks it back.
+    PopOutPane,
     JumpToAttention,
+    /// The bell's inbox: open it, or close it.
+    ToggleInbox,
+    /// The Connections popover of the sidebar footer.
+    ToggleConnections,
+    /// Full sidebar and compact rail, one after the other (the sidebar stays on screen).
+    CompactSidebar,
+    /// Shows or hides the sidebar.
     ToggleSidebar,
     /// The right panel as the focused pane's changed files, or as its folder.
     ToggleChanges,
@@ -59,6 +68,8 @@ pub(crate) enum Command {
     /// 1-based workspace quick slot.
     WorkspaceSlot(u8),
     Activity,
+    /// The Settings window (Command+, on macOS, Ctrl+, elsewhere).
+    OpenSettings,
 }
 
 /// The base key for a typed character: shifted symbols map back to the key that makes them.
@@ -109,6 +120,7 @@ pub(crate) fn command(mac: bool, mods: Mods, key: Key) -> Option<Command> {
             return None;
         }
         return match (mods.alt, mods.shift, key) {
+            (false, false, Key::Char(',')) => Some(OpenSettings),
             (false, false, Key::Char('t')) => Some(NewTab),
             (false, true, Key::Char('t')) => Some(ReopenClosed),
             (false, true, Key::Char('n')) => Some(NewWorkspace),
@@ -121,7 +133,10 @@ pub(crate) fn command(mac: bool, mods: Mods, key: Key) -> Option<Command> {
             (false, true, Key::Char('d')) => Some(SplitDown),
             (false, false, Key::Char('w')) => Some(ClosePane),
             (false, false, Key::Char('j')) => Some(JumpToAttention),
-            (false, false, Key::Char('\\')) => Some(ToggleSidebar),
+            (false, true, Key::Char('b')) => Some(ToggleInbox),
+            (false, true, Key::Char('k')) => Some(ToggleConnections),
+            (false, false, Key::Char('\\')) => Some(CompactSidebar),
+            (true, false, Key::Char('\\')) => Some(ToggleSidebar),
             (false, true, Key::Char('g')) => Some(ToggleChanges),
             (false, true, Key::Char('o')) => Some(ToggleFiles),
             (false, _, Key::Char('=')) => Some(FontLarger),
@@ -133,6 +148,7 @@ pub(crate) fn command(mac: bool, mods: Mods, key: Key) -> Option<Command> {
             (true, false, Key::Up) => Some(PreviousPrompt),
             (true, false, Key::Down) => Some(NextPrompt),
             (true, false, Key::Char('i')) => Some(ToggleBroadcast),
+            (true, false, Key::Char('o')) => Some(PopOutPane),
             (true, false, Key::Char('0')) => Some(Activity),
             (true, false, Key::Char(c @ '1'..='9')) => digit(c).map(WorkspaceSlot),
             _ => None,
@@ -144,6 +160,7 @@ pub(crate) fn command(mac: bool, mods: Mods, key: Key) -> Option<Command> {
             return match key {
                 Key::PageDown => Some(NextTab),
                 Key::PageUp => Some(PreviousTab),
+                Key::Char(',') => Some(OpenSettings),
                 _ => None,
             };
         }
@@ -160,7 +177,9 @@ pub(crate) fn command(mac: bool, mods: Mods, key: Key) -> Option<Command> {
             Key::Char('e') => Some(SplitDown),
             Key::Char('w') => Some(ClosePane),
             Key::Char('j') => Some(JumpToAttention),
-            Key::Char('\\') => Some(ToggleSidebar),
+            Key::Char('b') => Some(ToggleInbox),
+            Key::Char('k') => Some(ToggleConnections),
+            Key::Char('\\') => Some(CompactSidebar),
             Key::Char('g') => Some(ToggleChanges),
             Key::Char('o') => Some(ToggleFiles),
             Key::Char('=') => Some(FontLarger),
@@ -177,6 +196,8 @@ pub(crate) fn command(mac: bool, mods: Mods, key: Key) -> Option<Command> {
             (true, Key::Up) => Some(PreviousPrompt),
             (true, Key::Down) => Some(NextPrompt),
             (false, Key::Char('0')) => Some(Activity),
+            (false, Key::Char('\\')) => Some(ToggleSidebar),
+            (false, Key::Char('o')) => Some(PopOutPane),
             (false, Key::Char(c @ '1'..='9')) => digit(c).map(WorkspaceSlot),
             _ => None,
         };
@@ -197,6 +218,7 @@ fn command_action(
         SplitRight => ("pane.split", Some(("dir", "right"))),
         SplitDown => ("pane.split", Some(("dir", "down"))),
         ClosePane => ("pane.close", None),
+        PopOutPane => ("pane.float_toggle", None),
         JumpToAttention => ("attention.jump", None),
         FontLarger => ("font.adjust", None),
         Find => ("session.find", None),
@@ -221,12 +243,59 @@ pub(crate) fn default_chord(mac: bool, action: &str, dir: Option<&str>) -> Optio
         .map(|(_, _, mods, key)| (*mods, *key))
 }
 
+/// The default chord that runs `wanted`, found by asking [`command`] itself, so the table above
+/// stays the only source. Fewest modifiers first.
+pub(crate) fn chord_of_command(mac: bool, wanted: Command) -> Option<(Mods, Key)> {
+    let named = [Key::PageUp, Key::PageDown, Key::Up, Key::Down];
+    let keys: Vec<Key> = ('a'..='z')
+        .chain('0'..='9')
+        .chain(['=', '-', '[', ']', '\\', ','])
+        .map(Key::Char)
+        .chain(named)
+        .collect();
+    let mut best: Option<(usize, Mods, Key)> = None;
+    for bits in 0u8..16 {
+        let mods = Mods {
+            ctrl: bits & 1 != 0,
+            alt: bits & 2 != 0,
+            shift: bits & 4 != 0,
+            logo: bits & 8 != 0,
+        };
+        let weight = bits.count_ones() as usize;
+        if best.is_some_and(|(w, _, _)| w <= weight) {
+            continue;
+        }
+        if let Some(key) = keys
+            .iter()
+            .find(|key| command(mac, mods, **key) == Some(wanted))
+        {
+            best = Some((weight, mods, *key));
+        }
+    }
+    best.map(|(_, mods, key)| (mods, key))
+}
+
+/// The registry action and its fixed parameters that a default-key command stands for, so a
+/// chord the person bound to that action can replace the default one in a hint.
+pub(crate) fn command_equivalent(
+    command: Command,
+) -> Option<(&'static str, Option<(&'static str, &'static str)>)> {
+    use Command::*;
+    match command {
+        ToggleSidebar => Some(("panel.toggle", Some(("panel", "sidebar")))),
+        ToggleChanges => Some(("panel.toggle", Some(("panel", "changes")))),
+        ToggleFiles => Some(("panel.toggle", Some(("panel", "files")))),
+        Activity => Some(("panel.toggle", Some(("panel", "activity")))),
+        other => command_action(other),
+    }
+}
+
 /// Every default chord with its action, fewest modifiers first.
 fn default_table(mac: bool) -> Vec<(&'static str, Option<&'static str>, Mods, Key)> {
     let named = [Key::PageUp, Key::PageDown, Key::Up, Key::Down, Key::F11];
     let keys: Vec<Key> = ('a'..='z')
         .chain('0'..='9')
-        .chain(['=', '-', '[', ']', '\\'])
+        .chain(['=', '-', '[', ']', '\\', ','])
         .map(Key::Char)
         .chain(named)
         .collect();
@@ -345,7 +414,10 @@ mod tests {
         assert_eq!(mac(CMD_SHIFT, c('d')), Some(SplitDown));
         assert_eq!(mac(CMD, c('w')), Some(ClosePane));
         assert_eq!(mac(CMD, c('j')), Some(JumpToAttention));
-        assert_eq!(mac(CMD, c('\\')), Some(ToggleSidebar));
+        assert_eq!(mac(CMD_SHIFT, c('b')), Some(ToggleInbox));
+        assert_eq!(mac(CMD_SHIFT, c('k')), Some(ToggleConnections));
+        assert_eq!(mac(CMD, c('\\')), Some(CompactSidebar));
+        assert_eq!(mac(CMD_ALT, c('\\')), Some(ToggleSidebar));
         assert_eq!(mac(CMD_SHIFT, c('g')), Some(ToggleChanges));
         assert_eq!(mac(CMD_SHIFT, c('o')), Some(ToggleFiles));
         assert_eq!(mac(CTRL_CMD, c('f')), Some(ToggleFullscreen));
@@ -364,6 +436,22 @@ mod tests {
     }
 
     #[test]
+    fn command_comma_opens_settings_and_never_switches_tabs() {
+        // Command+, (Ctrl+, elsewhere) is Settings, as everywhere on the platform; it used to
+        // fall through to the leader keys, where comma moved to the previous workspace.
+        assert_eq!(command(true, CMD, c(',')), Some(OpenSettings));
+        assert_eq!(command(false, CTRL, c(',')), Some(OpenSettings));
+        assert_eq!(chord_of_command(true, OpenSettings), Some((CMD, c(','))));
+        assert_eq!(chord_of_command(false, OpenSettings), Some((CTRL, c(','))));
+        for mac in [true, false] {
+            assert!(!matches!(
+                command(mac, if mac { CMD } else { CTRL }, c(',')),
+                Some(PreviousTab | NextTab | PreviousPane | NextPane)
+            ));
+        }
+    }
+
+    #[test]
     fn other_platform_table_matches_the_documented_keys() {
         let other = |m, k| command(false, m, k);
         assert_eq!(other(CTRL_SHIFT, c('t')), Some(NewTab));
@@ -377,6 +465,8 @@ mod tests {
         assert_eq!(other(CTRL_SHIFT, c('e')), Some(SplitDown));
         assert_eq!(other(CTRL_SHIFT, c('w')), Some(ClosePane));
         assert_eq!(other(CTRL_SHIFT, c('j')), Some(JumpToAttention));
+        assert_eq!(other(CTRL_SHIFT, c('b')), Some(ToggleInbox));
+        assert_eq!(other(CTRL_SHIFT, c('k')), Some(ToggleConnections));
         assert_eq!(other(CTRL_SHIFT, c('z')), Some(ReopenClosed));
         assert_eq!(other(CTRL_SHIFT, c('f')), Some(Find));
         assert_eq!(other(CTRL_SHIFT, c('g')), Some(ToggleChanges));
@@ -457,5 +547,38 @@ mod tests {
             ["\u{2318}", "="]
         );
         assert!(labels(true, "pane.zoom_toggle", None).is_none());
+    }
+
+    #[test]
+    fn a_command_finds_its_default_chord_with_fewest_modifiers() {
+        let cmd = Mods {
+            ctrl: false,
+            alt: false,
+            shift: false,
+            logo: true,
+        };
+        assert_eq!(
+            chord_of_command(true, Command::TabAt(3)),
+            Some((cmd, Key::Char('3')))
+        );
+        let alt_cmd = Mods { alt: true, ..cmd };
+        assert_eq!(
+            chord_of_command(true, Command::WorkspaceSlot(2)),
+            Some((alt_cmd, Key::Char('2')))
+        );
+        assert_eq!(
+            chord_of_command(true, Command::CompactSidebar),
+            Some((cmd, Key::Char('\\')))
+        );
+        let ctrl_shift = Mods {
+            ctrl: true,
+            alt: false,
+            shift: true,
+            logo: false,
+        };
+        assert_eq!(
+            chord_of_command(false, Command::NewTab),
+            Some((ctrl_shift, Key::Char('t')))
+        );
     }
 }

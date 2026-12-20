@@ -28,8 +28,7 @@ fn font_setting(app: &App) -> i64 {
 
 fn toast_text(app: &App) -> String {
     app.notices
-        .recent()
-        .next()
+        .latest()
         .map(|n| n.text.clone())
         .unwrap_or_default()
 }
@@ -198,13 +197,39 @@ fn panel_commands_show_and_hide_the_sidebar_and_the_right_panel() {
 }
 
 #[test]
-fn activity_opens_the_work_page_from_the_top() {
+fn activity_opens_the_right_panel_on_its_activity_segment() {
     let (mut app, _) = app_with_real_tabs(1);
-    app.work_page = 3;
-    app.selected = 2;
+    app.viewport_size = (1280, 760);
+    app.cell = (8.0, 16.0);
+    app.settings();
+    assert!(
+        !app.panels.right_shown(),
+        "the panel is closed until opened"
+    );
     app.run_command(Command::Activity);
-    assert!(app.overlay == Overlay::Work);
-    assert_eq!((app.work_page, app.selected), (0, 0));
+    assert!(app.overlay == Overlay::None, "no activity column any more");
+    assert!(app.panels.right_shown());
+    assert_eq!(app.panels.mode, super::panels::RightMode::Activity);
+    assert_eq!(
+        app.call("settings.get", json!({"key":"ui.right_panel"}))["value"],
+        "activity"
+    );
+    assert!(app.geometry().right_panel.is_some());
+    app.run_command(Command::Activity);
+    assert!(
+        !app.panels.right_shown(),
+        "the same command closes it again"
+    );
+}
+
+#[test]
+fn the_right_panel_is_closed_by_default() {
+    let (app, _) = app_with_real_tabs(1);
+    assert_eq!(
+        app.call("settings.get", json!({"key":"ui.right_panel"}))["value"],
+        "hidden"
+    );
+    assert!(!app.panels.right_shown());
 }
 
 #[test]

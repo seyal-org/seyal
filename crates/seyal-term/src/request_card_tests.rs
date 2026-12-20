@@ -57,7 +57,8 @@ fn texts(laid: &layout::Laid) -> Vec<String> {
         .iter()
         .filter_map(|i| match i {
             Item::Text { text, .. } => Some(text.clone()),
-            _ => None,
+            Item::Button { label, .. } => Some(label.clone()),
+            Item::Box { .. } => None,
         })
         .collect()
 }

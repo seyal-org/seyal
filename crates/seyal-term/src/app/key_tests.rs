@@ -7,7 +7,7 @@ use super::ui_tests::{
 };
 use super::*;
 
-const BASE_KEYS: &str = "abcdefghijklmnopqrstuvwxyz0123456789[]\\=-";
+const BASE_KEYS: &str = "abcdefghijklmnopqrstuvwxyz0123456789[]\\=-,";
 
 fn state_of(mods: keys::Mods) -> ModifiersState {
     let mut state = ModifiersState::empty();
@@ -171,26 +171,20 @@ fn the_palette_leader_opens_the_overlays_and_escape_dismisses_each() {
 }
 
 #[test]
-fn the_work_overlay_pages_with_the_arrow_keys_and_escape_closes_it() {
+fn command_comma_opens_the_settings_sheet_and_keeps_the_tab() {
     let sock = serve_for_window_tests(Runtime::new());
     let mut app = window_on(&sock);
-    app.set_overlay(Overlay::Work);
-    app.work_page = 0;
-    press_named(&mut app, NamedKey::ArrowRight);
-    assert_eq!(app.work_page, 1);
-    press_named(&mut app, NamedKey::ArrowLeft);
-    assert_eq!(app.work_page, 0);
-    // Left from the first page wraps to the last of the three.
-    press_named(&mut app, NamedKey::ArrowLeft);
-    assert_eq!(app.work_page, 2);
-    press_named(&mut app, NamedKey::ArrowRight);
-    press_named(&mut app, NamedKey::ArrowRight);
-    assert_eq!(app.work_page, 1);
-    // Enter on page 1 drills into page 2.
-    press_named(&mut app, NamedKey::Enter);
-    assert_eq!(app.work_page, 2);
-    press_named(&mut app, NamedKey::Escape);
-    assert_dismissed(&app);
+    let tab = app.tab.clone();
+    let workspace = app.workspace.clone();
+    let (mods, key) = chord_for(keys::Command::OpenSettings);
+    assert_eq!(key, ',');
+    press_char(&mut app, mods, ",");
+    assert!(
+        app.overlay == Overlay::Settings,
+        "the settings sheet opened"
+    );
+    assert!(app.settings_sheet.is_some());
+    assert_eq!((app.tab.clone(), app.workspace.clone()), (tab, workspace));
 }
 
 #[test]
@@ -341,7 +335,10 @@ fn the_workspace_chords_do_not_dismiss_a_popup_on_either_platform() {
         ModifiersState::CONTROL | ModifiersState::SHIFT
     };
     press_char(&mut app, leader, ".");
-    press_char(&mut app, leader, ",");
+    // On macOS ⌘, opens Settings; leader+"," is previous workspace only elsewhere.
+    if !cfg!(target_os = "macos") {
+        press_char(&mut app, leader, ",");
+    }
     assert_eq!(app.popup_layout().len(), 1, "a workspace chord left it up");
     // Backspace alone, or with only part of the chord, leaves it too.
     press(
@@ -442,4 +439,37 @@ fn a_held_down_user_chord_runs_its_action_once_not_on_every_repeat() {
     app.modifiers = ModifiersState::empty();
     app.refresh_layout();
     assert_eq!(app.active_workspace_name(), "Once");
+}
+
+#[test]
+fn typing_in_the_workspace_dropdown_filters_and_offers_create() {
+    let mut app = App::with_runtime(None, Runtime::new());
+    app.last_layout = json!({"model":{"active_workspace":1,"workspaces":[
+        {"id":"w1","name":"alpha","tabs":[{"id":"t1"}]},
+        {"id":"w2","name":"beta","tabs":[{"id":"t2"}]},
+        {"id":"w3","name":"gamma","tabs":[]}
+    ]}});
+    app.toggle_workspaces();
+    assert_eq!(app.workspace_row_count(), 3);
+    // The press the window delivers for a plain letter: a key event carrying its text.
+    type_text(&mut app, "m");
+    assert_eq!(app.query, "m");
+    // "gamma" and "m" create row.
+    assert_eq!(app.workspace_row_count(), 2);
+    type_text(&mut app, "x");
+    assert_eq!(app.workspace_row_count(), 1, "only the Create row is left");
+    app.handle_key(&input(WinitKey::Named(NamedKey::Backspace), None));
+    assert_eq!(app.query, "m");
+}
+
+#[test]
+fn the_activity_chord_opens_the_activity_segment_of_the_right_panel() {
+    let (mut app, _) = app_with_real_tabs(1);
+    app.viewport_size = (1280, 760);
+    app.cell = (8.0, 16.0);
+    app.settings();
+    press_chord(&mut app, keys::Command::Activity);
+    assert!(app.overlay == Overlay::None);
+    assert_eq!(app.panels.mode, super::panels::RightMode::Activity);
+    assert!(app.panels.right_shown());
 }

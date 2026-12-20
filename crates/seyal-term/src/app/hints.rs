@@ -1,0 +1,785 @@
+//! Things that appear after a pause: the shortcut badges shown while the command key is held
+//! alone (`ui.shortcut_hints`), the tooltips on the title-bar buttons, and the card that lists a
+//! tab's panes (`hover_card.rs`). Each is a dwell: a target the person is on, the moment they
+//! got there, and a deadline. Nothing polls; the event loop wakes at the next deadline, and with
+//! no target pending an idle window draws no frames. Any other input, a click or leaving the
+//! window ends them. They appear without animation, so reduced motion changes nothing.
+
+use super::chrome::{Tool, Toolbar};
+use super::keys::Command;
+use super::scene::{TITLE_HEIGHT, contains};
+use super::*;
+use winit::keyboard::ModifiersState;
+
+/// How long the pointer rests on a title-bar button before its tooltip shows.
+pub(super) const TOOLTIP_DELAY: Duration = Duration::from_millis(450);
+pub(super) const DEFAULT_HINT_DELAY_MS: u64 = 450;
+pub(super) const DEFAULT_CARD_DELAY_MS: u64 = 600;
+
+/// A target being waited on.
+pub(super) struct Dwell<T> {
+    target: Option<T>,
+    since: Option<Instant>,
+    shown: bool,
+    /// When it began showing, for its entry motion.
+    shown_at: Option<Instant>,
+    /// Ended by input: it stays off until the target changes.
+    dismissed: bool,
+}
+
+impl<T> Default for Dwell<T> {
+    fn default() -> Self {
+        Self {
+            target: None,
+            since: None,
+            shown: false,
+            shown_at: None,
+            dismissed: false,
+        }
+    }
+}
+
+impl<T: PartialEq> Dwell<T> {
+    /// Moves to `target`. Returns true when something that was showing is gone.
+    pub(super) fn set(&mut self, target: Option<T>, now: Instant) -> bool {
+        if self.target == target {
+            return false;
+        }
+        let was = self.shown;
+        self.since = target.as_ref().map(|_| now);
+        self.target = target;
+        self.shown = false;
+        self.shown_at = None;
+        self.dismissed = false;
+        was
+    }
+
+    /// Ends what shows (or waits) until the target changes. Returns true if it was showing.
+    pub(super) fn dismiss(&mut self) -> bool {
+        let was = self.shown;
+        self.shown = false;
+        self.dismissed = true;
+        was
+    }
+
+    /// Starts showing once `delay` has passed. Returns true at that moment.
+    pub(super) fn tick(&mut self, delay: Duration, now: Instant) -> bool {
+        match self.deadline(delay) {
+            Some(due) if due <= now => {
+                self.shown = true;
+                self.shown_at = Some(now);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// When it is due to show, if it is waiting.
+    pub(super) fn deadline(&self, delay: Duration) -> Option<Instant> {
+        if self.shown || self.dismissed || self.target.is_none() {
+            return None;
+        }
+        self.since.map(|since| since + delay)
+    }
+
+    /// How long it has been showing, while that is under `span`: it is still arriving.
+    pub(super) fn arriving(&self, now: Instant, span: Duration) -> Option<Duration> {
+        self.shown_at
+            .filter(|_| self.shown)
+            .map(|at| now.saturating_duration_since(at))
+            .filter(|age| *age < span)
+    }
+
+    pub(super) fn shown(&self) -> Option<&T> {
+        self.target.as_ref().filter(|_| self.shown)
+    }
+}
+
+pub(super) struct Hints {
+    /// The command key is held alone.
+    pub hold: Dwell<()>,
+    pub tip: Dwell<Tool>,
+    /// The tab (by id) the pointer rests on.
+    pub card: Dwell<String>,
+    /// `ui.shortcut_hints`.
+    pub enabled: bool,
+    pub hold_delay: Duration,
+    pub card_delay: Duration,
+}
+
+impl Default for Hints {
+    fn default() -> Self {
+        Self {
+            hold: Dwell::default(),
+            tip: Dwell::default(),
+            card: Dwell::default(),
+            enabled: true,
+            hold_delay: Duration::from_millis(DEFAULT_HINT_DELAY_MS),
+            card_delay: Duration::from_millis(DEFAULT_CARD_DELAY_MS),
+        }
+    }
+}
+
+/// Whether exactly the platform's command modifier is down: Command on macOS, Ctrl+Shift (the
+/// leader of the default keys) elsewhere.
+pub(super) fn leader_alone(state: ModifiersState) -> bool {
+    if cfg!(target_os = "macos") {
+        state.super_key() && !state.control_key() && !state.alt_key() && !state.shift_key()
+    } else {
+        state.control_key() && state.shift_key() && !state.alt_key() && !state.super_key()
+    }
+}
+
+/// The tooltip a title-bar button shows: its name, and the chords from the key table.
+fn tool_tip(app: &App, tool: &Tool) -> Option<(&'static str, Option<String>)> {
+    let chord = |command| app.command_chord(command);
+    let with = |label: &str, command| chord(command).map(|c| format!("{c} {label}"));
+    let join = |parts: Vec<Option<String>>| {
+        let parts: Vec<String> = parts.into_iter().flatten().collect();
+        (!parts.is_empty()).then(|| parts.join(", "))
+    };
+    Some(match tool {
+        Tool::Sidebar => (
+            "Sidebar",
+            join(vec![
+                with("rail", Command::CompactSidebar),
+                with("hide", Command::ToggleSidebar),
+            ]),
+        ),
+        Tool::Attention => ("Notifications", chord(Command::ToggleInbox)),
+        Tool::Panel => (
+            "Right panel",
+            join(vec![
+                with("changes", Command::ToggleChanges),
+                with("files", Command::ToggleFiles),
+            ]),
+        ),
+        Tool::NewTab => ("New tab", chord(Command::NewTab)),
+        Tool::Sessions => ("All tabs", None),
+        Tool::RailEmpty => ("No agents or processes running", None),
+        Tool::RailHost => ("Host and connections", None),
+        _ => return None,
+    })
+}
+
+impl App {
+    /// Where a tooltip's control is: in the title bar, or one of the rail's two tiles.
+    fn tip_rect(
+        &self,
+        toolbar: &Toolbar,
+        geometry: &scene::Geometry,
+        tool: &Tool,
+    ) -> Option<[f32; 4]> {
+        match tool {
+            Tool::RailEmpty | Tool::RailHost => {
+                let layout = self.panels.sidebar_view(geometry.left_panel?);
+                if matches!(tool, Tool::RailHost) {
+                    Some(layout.host)
+                } else {
+                    layout.agents.empty
+                }
+            }
+            _ => toolbar_rect(toolbar, tool),
+        }
+    }
+
+    /// The shortcut for a default-key command as it is written for display: the chord the person
+    /// bound to the same action when there is one, else the default chord of the key table.
+    pub(super) fn command_chord(&self, command: Command) -> Option<String> {
+        let mac = kit::MAC;
+        if let Some((action, fixed)) = keys::command_equivalent(command)
+            && let Some(chord) = self
+                .user_bindings
+                .iter()
+                .filter(|binding| binding["source"] != "default" && binding["action"] == action)
+                .find(|binding| {
+                    fixed.is_none_or(|(key, value)| binding["params"][key] == value)
+                        && !binding["chord"].as_str().unwrap_or("").contains(' ')
+                })
+                .and_then(|binding| binding["chord"].as_str())
+        {
+            return Some(kit::format_chord(chord, mac));
+        }
+        let (mods, key) = keys::chord_of_command(mac, command)?;
+        Some(kit::format_chord(
+            &palette_rows::chord_string(mods, key),
+            mac,
+        ))
+    }
+
+    /// The command key went down or up (or another modifier changed).
+    pub(super) fn hints_modifiers_changed(&mut self) {
+        let hold = self.hints.enabled && self.window_focused && leader_alone(self.modifiers);
+        if self.hints.hold.set(hold.then_some(()), Instant::now()) {
+            self.force_dirty = true;
+        }
+    }
+
+    /// Any other input: a key, a click, a scroll or leaving the window ends every hint.
+    pub(super) fn dismiss_hints(&mut self) {
+        let mut shown = self.hints.hold.dismiss();
+        shown |= self.hints.tip.dismiss();
+        shown |= self.hints.card.dismiss();
+        if shown {
+            self.force_dirty = true;
+        }
+    }
+
+    /// What the pointer rests on, for the tooltip and the card.
+    fn dwell_targets(&self) -> (Option<Tool>, Option<String>) {
+        if self.overlay != Overlay::None
+            || self.pane_drag.is_some()
+            || self.resize_drag.is_some()
+            || self.float_drag.is_some()
+            || self.sidebar_drag.is_some()
+            || self.right_drag.is_some()
+            || self.tab_drag.is_some()
+        {
+            return (None, None);
+        }
+        let point = self.logical_pointer();
+        let geometry = self.geometry();
+        if point[1] < TITLE_HEIGHT {
+            return match Toolbar::new(self, geometry.viewport[2]).hit(point) {
+                Some(Tool::Tab(id)) => (None, Some(id.clone())),
+                Some(tool) if tool_tip(self, tool).is_some() => (Some(tool.clone()), None),
+                _ => (None, None),
+            };
+        }
+        if self.panels.rail_shown()
+            && let Some(rect) = geometry.left_panel.filter(|rect| contains(*rect, point))
+        {
+            let layout = self.panels.sidebar_view(rect);
+            if layout.host[2] > 0.0 && contains(layout.host, point) {
+                return (Some(Tool::RailHost), None);
+            }
+            if layout
+                .agents
+                .empty
+                .is_some_and(|tile| contains(tile, point))
+            {
+                return (Some(Tool::RailEmpty), None);
+            }
+        }
+        let tab = geometry
+            .left_panel
+            .filter(|rect| contains(*rect, point) && !self.panels.rail_shown())
+            .and_then(|rect| {
+                let layout = self.panels.sidebar_view(rect);
+                let (_, index) = layout.rows.iter().find(|(row, _)| contains(*row, point))?;
+                match self.panels.navigator.get(*index)? {
+                    panels::NavigatorRow::Tab(tab) => Some(tab.id.clone()),
+                    panels::NavigatorRow::Pane(_) | panels::NavigatorRow::Workspace(_) => None,
+                }
+            });
+        (None, tab)
+    }
+
+    /// The pointer moved: follow what it rests on.
+    pub(super) fn hints_pointer_moved(&mut self) {
+        let (tool, tab) = self.dwell_targets();
+        let now = Instant::now();
+        let mut gone = self.hints.tip.set(tool, now);
+        gone |= self.hints.card.set(tab, now);
+        if gone {
+            self.force_dirty = true;
+        }
+    }
+
+    /// Shows what is due and answers when the next one is.
+    pub(super) fn hints_tick(&mut self, now: Instant) -> Option<Instant> {
+        let (hold, card) = (self.hints.hold_delay, self.hints.card_delay);
+        let mut shown = self.hints.hold.tick(hold, now);
+        shown |= self.hints.tip.tick(TOOLTIP_DELAY, now);
+        shown |= self.hints.card.tick(card, now);
+        if shown {
+            self.force_dirty = true;
+        }
+        [
+            self.hints.hold.deadline(hold),
+            self.hints.tip.deadline(TOOLTIP_DELAY),
+            self.hints.card.deadline(card),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
+    }
+
+    /// Reads `ui.shortcut_hints`, `ui.shortcut_hints_delay_ms` and `ui.tab_hover_delay_ms`.
+    pub(super) fn read_hint_settings(&mut self) {
+        let get =
+            |app: &Self, key: &str| app.call("settings.get", json!({"key": key}))["value"].clone();
+        self.hints.enabled = get(self, "ui.shortcut_hints").as_bool().unwrap_or(true);
+        self.hints.hold_delay = Duration::from_millis(
+            get(self, "ui.shortcut_hints_delay_ms")
+                .as_u64()
+                .unwrap_or(DEFAULT_HINT_DELAY_MS),
+        );
+        self.hints.card_delay = Duration::from_millis(
+            get(self, "ui.tab_hover_delay_ms")
+                .as_u64()
+                .unwrap_or(DEFAULT_CARD_DELAY_MS),
+        );
+        if !self.hints.enabled {
+            self.hints.hold.set(None, Instant::now());
+        }
+    }
+
+    /// The badges, tooltip and card that are showing, drawn over the window.
+    pub(super) fn draw_hints(
+        &self,
+        scene: &mut UiScene,
+        toolbar: &Toolbar,
+        geometry: &scene::Geometry,
+        colors: ChromeColors,
+    ) {
+        if self.overlay != Overlay::None {
+            return;
+        }
+        if self.hints.hold.shown().is_some() {
+            for (center, chord) in self.hint_badges(toolbar, geometry) {
+                kit::hint_badge(scene, center, &chord, geometry.viewport);
+            }
+        }
+        if let Some(tool) = self.hints.tip.shown()
+            && let Some(rect) = self.tip_rect(toolbar, geometry, tool)
+            && let Some((text, chord)) = tool_tip(self, tool)
+        {
+            let start = scene.len();
+            // The rail's tiles sit at the window's edge: their tip opens beside them.
+            let at = if matches!(tool, Tool::RailEmpty | Tool::RailHost) {
+                [rect[0] + rect[2] + 8.0, rect[1] + (rect[3] - 25.5) * 0.5]
+            } else {
+                [rect[0], rect[1] + rect[3] + 6.0]
+            };
+            kit::tooltip(scene, at, text, chord.as_deref(), geometry.viewport);
+            // `tipin`: 140 ms ease, rising 3 pt while it fades in.
+            if let Some(age) = self
+                .hints
+                .tip
+                .arriving(Instant::now(), motion::TIP)
+                .filter(|_| self.motion_allowed())
+            {
+                let t = motion::Curve::EASE_OUT.at(age.as_secs_f32() / motion::TIP.as_secs_f32());
+                scene.fade_from(start, t);
+                scene.transform_from(start, at, 3.0 * (1.0 - t), 1.0);
+            }
+        }
+        if let Some(tab) = self.hints.card.shown() {
+            hover_card::draw(self, scene, toolbar, geometry, tab, colors);
+        }
+    }
+
+    /// The 1-based position of a tab among the active workspace's tabs.
+    fn tab_ordinal(&self, id: &str) -> Option<u8> {
+        let at = active_workspace_tabs(&self.last_layout)
+            .iter()
+            .position(|tab| tab["id"] == id)?;
+        u8::try_from(at + 1).ok().filter(|n| *n <= 9)
+    }
+
+    /// Where each badge is centred and what it says.
+    fn hint_badges(
+        &self,
+        toolbar: &Toolbar,
+        geometry: &scene::Geometry,
+    ) -> Vec<([f32; 2], String)> {
+        let mut out = Vec::new();
+        let tab_chord = |id: &str| self.command_chord(Command::TabAt(self.tab_ordinal(id)?));
+        // Sidebar tab rows put the badge over the row's tile, where it covers no text; the rail's
+        // items carry it at their top right corner like the title-bar controls.
+        if let Some(rect) = geometry.left_panel {
+            let layout = self.panels.sidebar_view(rect);
+            let rail = self.panels.rail_shown();
+            for &(row, index) in &layout.rows {
+                // A workspace group header carries its quick slot's chord on its orb.
+                if let Some(panels::NavigatorRow::Workspace(workspace)) =
+                    self.panels.navigator.get(index)
+                    && let Some(chord) = workspace
+                        .quick_slot
+                        .and_then(|slot| self.command_chord(Command::WorkspaceSlot(slot)))
+                {
+                    out.push(row_badge(row, chord));
+                    continue;
+                }
+                let Some(panels::NavigatorRow::Tab(tab)) = self.panels.navigator.get(index) else {
+                    continue;
+                };
+                let Some(chord) = tab_chord(&tab.id) else {
+                    continue;
+                };
+                if rail {
+                    out.push((
+                        corner_badge(row, 6.0, 6.0, &chord, geometry.viewport),
+                        chord,
+                    ));
+                } else {
+                    let (center, chord) = row_badge(row, chord);
+                    out.push((center, chord));
+                }
+            }
+        }
+        // Title-bar tabs and controls: one rule, the badge hangs off the top right corner and
+        // never covers the glyph.
+        for (rect, id) in toolbar.tab_slots() {
+            if let Some(chord) = tab_chord(&id) {
+                out.push((
+                    corner_badge(rect, 6.0, HINT_RISE, &chord, geometry.viewport),
+                    chord,
+                ));
+            }
+        }
+        // Where the bell's count pip is drawn (see `chrome.rs`), when there is a count.
+        let pip = toolbar_rect(toolbar, &Tool::Attention)
+            .filter(|_| self.attention_count() > 0)
+            .map(|bell| [bell[0] + bell[2] - 16.0, bell[1] - 3.0, 20.0, 20.0]);
+        for (tool, command) in [
+            (Tool::Sidebar, Command::CompactSidebar),
+            (Tool::Panel, Command::ToggleChanges),
+            (Tool::Attention, Command::ToggleInbox),
+            (Tool::NewTab, Command::NewTab),
+        ] {
+            if let (Some(rect), Some(chord)) =
+                (toolbar_rect(toolbar, &tool), self.command_chord(command))
+            {
+                // The bell's count badge hangs off its top right corner: its hint stops short
+                // of it instead of covering it.
+                let reach = if matches!(tool, Tool::Attention) && self.attention_count() > 0 {
+                    BELL_COUNT_CLEARANCE
+                } else {
+                    6.0
+                };
+                let mut center = corner_badge(rect, reach, HINT_RISE, &chord, geometry.viewport);
+                if let Some(pip) = pip.filter(|_| !matches!(tool, Tool::Attention)) {
+                    center = clear_of_pip(center, &chord, rect, pip);
+                }
+                out.push((center, chord));
+            }
+        }
+        // The workspace button: the workspace's quick slot. Its name runs to the button's right
+        // edge, so the badge starts just past that edge instead of hanging over the name.
+        if let (Some(rect), Some(slot)) = (toolbar.workspace_button(), self.active_quick_slot())
+            && let Some(chord) = self.command_chord(Command::WorkspaceSlot(slot))
+        {
+            out.push((
+                corner_badge(
+                    rect,
+                    badge_width(&chord) + 2.0,
+                    HINT_RISE,
+                    &chord,
+                    geometry.viewport,
+                ),
+                chord,
+            ));
+        }
+        spread_apart(out, geometry.viewport)
+    }
+
+    /// The quick slot (1 to 9) of the active workspace.
+    pub(super) fn active_quick_slot(&self) -> Option<u8> {
+        let model = &self.last_layout["model"];
+        let active = model["active_workspace"].as_u64()? as usize;
+        let slot = model["workspaces"].get(active)?["quick_slot"].as_u64()?;
+        u8::try_from(slot).ok().filter(|n| (1..=9).contains(n))
+    }
+}
+
+/// How far left of the bell's right edge its hint ends: the count badge starts 16 points in
+/// from that edge, and the hint keeps 4 points clear of it.
+const BELL_COUNT_CLEARANCE: f32 = -20.0;
+
+/// The widest a sidebar row's badge can be and stay left of the row's text (the tile's width
+/// and the margin around it).
+const ROW_BADGE_MAX: f32 = 36.0;
+
+/// A sidebar tab row's hint: centred over the row's tile, so it covers no title, subtitle or
+/// status chip. A chord too wide for that (spelt-out modifiers) shows its last key only.
+fn row_badge(row: [f32; 4], chord: String) -> ([f32; 2], String) {
+    let tile = super::panels::draw::tab_row_tile(row);
+    let chord = if badge_width(&chord) > ROW_BADGE_MAX {
+        chord
+            .rsplit(['+', '\u{2318}', '\u{2325}', '\u{21e7}', '\u{2303}'])
+            .next()
+            .unwrap_or(&chord)
+            .to_owned()
+    } else {
+        chord
+    };
+    ([tile[0] + tile[2] * 0.5, tile[1] + tile[3] * 0.5], chord)
+}
+
+/// A badge that would sit on the bell's count pip hangs below its own button instead, where it
+/// covers neither the pip nor the glyph.
+fn clear_of_pip(center: [f32; 2], chord: &str, button: [f32; 4], pip: [f32; 4]) -> [f32; 2] {
+    if overlaps(badge_rect(center, chord), pip) {
+        [
+            center[0],
+            button[1] + button[3] + 2.0 + kit::HINT_BADGE_HEIGHT * 0.5,
+        ]
+    } else {
+        center
+    }
+}
+
+/// The rect of a badge centred at `center`.
+fn badge_rect(center: [f32; 2], chord: &str) -> [f32; 4] {
+    let (w, h) = (badge_width(chord), kit::HINT_BADGE_HEIGHT);
+    [center[0] - w * 0.5, center[1] - h * 0.5, w, h]
+}
+
+fn overlaps(a: [f32; 4], b: [f32; 4]) -> bool {
+    a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3]
+}
+
+/// How far a badge rises above the top edge of a title-bar control.
+const HINT_RISE: f32 = 9.0;
+
+fn badge_width(chord: &str) -> f32 {
+    (kit::text_width_w(chord, 10.5, kit::Weight::Semibold) + 12.0).max(kit::HINT_BADGE_HEIGHT)
+}
+
+/// The centre of a badge whose top right corner hangs `out` points right of and `rise` above the
+/// top right corner of `rect`, kept inside the window.
+fn corner_badge(rect: [f32; 4], out: f32, rise: f32, chord: &str, bounds: [f32; 4]) -> [f32; 2] {
+    let w = badge_width(chord);
+    let h = kit::HINT_BADGE_HEIGHT;
+    let x = (rect[0] + rect[2] + out - w)
+        .min(bounds[0] + bounds[2] - w - 2.0)
+        .max(bounds[0] + 2.0);
+    let y = (rect[1] - rise).max(bounds[1] + 2.0);
+    [x + w * 0.5, y + h * 0.5]
+}
+
+/// Badges that would touch move left until they clear each other (the buttons at the right edge
+/// are closer together than their badges are wide).
+fn spread_apart(badges: Vec<([f32; 2], String)>, bounds: [f32; 4]) -> Vec<([f32; 2], String)> {
+    let mut placed: Vec<[f32; 4]> = Vec::new();
+    let mut out = Vec::new();
+    for (center, chord) in badges {
+        let w = (kit::text_width_w(&chord, 10.5, kit::Weight::Semibold) + 12.0)
+            .max(kit::HINT_BADGE_HEIGHT);
+        let h = kit::HINT_BADGE_HEIGHT;
+        let mut x = (center[0] - w * 0.5)
+            .min(bounds[0] + bounds[2] - w)
+            .max(bounds[0]);
+        let y = center[1] - h * 0.5;
+        for taken in &placed {
+            let apart = x + w + 6.0 <= taken[0]
+                || taken[0] + taken[2] + 6.0 <= x
+                || y + h <= taken[1]
+                || taken[1] + taken[3] <= y;
+            if !apart {
+                x = taken[0] - w - 6.0;
+            }
+        }
+        placed.push([x, y, w, h]);
+        out.push(([x + w * 0.5, center[1]], chord));
+    }
+    out
+}
+
+fn toolbar_rect(toolbar: &Toolbar, tool: &Tool) -> Option<[f32; 4]> {
+    toolbar.control_rect(tool)
+}
+
+/// Whether a key is only a modifier: holding the command key must not end its own hints.
+pub(super) fn is_modifier_key(key: &winit::keyboard::Key) -> bool {
+    use winit::keyboard::{Key, NamedKey};
+    matches!(
+        key,
+        Key::Named(
+            NamedKey::Super
+                | NamedKey::Meta
+                | NamedKey::Control
+                | NamedKey::Shift
+                | NamedKey::Alt
+                | NamedKey::AltGraph
+                | NamedKey::Hyper
+                | NamedKey::CapsLock
+                | NamedKey::Fn
+        )
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_dwell_shows_after_its_delay_and_stays_off_once_dismissed() {
+        let mut dwell: Dwell<u8> = Dwell::default();
+        let t0 = Instant::now();
+        let delay = Duration::from_millis(450);
+        assert_eq!(
+            dwell.deadline(delay),
+            None,
+            "nothing pending, nothing to wake for"
+        );
+        dwell.set(Some(1), t0);
+        assert_eq!(dwell.deadline(delay), Some(t0 + delay));
+        assert!(!dwell.tick(delay, t0 + Duration::from_millis(449)));
+        assert!(dwell.tick(delay, t0 + delay));
+        assert_eq!(dwell.shown(), Some(&1));
+        assert_eq!(dwell.deadline(delay), None, "shown: no more wakes");
+        assert!(dwell.dismiss());
+        assert!(
+            !dwell.tick(delay, t0 + delay * 3),
+            "stays off for the same target"
+        );
+        dwell.set(Some(2), t0 + delay * 3);
+        assert!(dwell.deadline(delay).is_some(), "a new target starts again");
+        assert!(!dwell.set(None, t0 + delay * 3), "nothing was showing");
+    }
+
+    #[test]
+    fn hints_come_from_the_key_table_and_a_bound_chord_replaces_the_default() {
+        let mut app = App::with_runtime(None, crate::app::Runtime::new());
+        assert_eq!(
+            app.command_chord(Command::TabAt(2)).as_deref(),
+            Some(if kit::MAC {
+                "\u{2318}2"
+            } else {
+                "Ctrl+Shift+2"
+            })
+        );
+        app.user_bindings = vec![
+            json!({"chord":"cmd+shift+y","action":"tab.create","params":null,"source":"user"}),
+        ];
+        assert_eq!(
+            app.command_chord(Command::NewTab).as_deref(),
+            Some(kit::format_chord("cmd+shift+y", kit::MAC).as_str())
+        );
+    }
+
+    #[test]
+    fn the_workspace_badge_starts_past_the_button_so_it_never_covers_the_name() {
+        let rect = [130.0, 8.0, 120.0, 34.0];
+        let chord = "\u{2325}\u{2318}1";
+        let bounds = [0.0, 0.0, 610.0, 600.0];
+        let w = badge_width(chord);
+        let [cx, _] = corner_badge(rect, w + 2.0, HINT_RISE, chord, bounds);
+        assert!(
+            cx - w * 0.5 >= rect[0] + rect[2],
+            "left edge clears the button"
+        );
+        // Still clamped inside a window the button sits against the edge of.
+        let [cx, _] = corner_badge(rect, w + 2.0, HINT_RISE, chord, [0.0, 0.0, 260.0, 600.0]);
+        assert!(cx + w * 0.5 <= 258.0);
+    }
+
+    fn rect_of(center: [f32; 2], chord: &str) -> [f32; 4] {
+        let w = badge_width(chord);
+        let h = kit::HINT_BADGE_HEIGHT;
+        [center[0] - w * 0.5, center[1] - h * 0.5, w, h]
+    }
+
+    fn overlap(a: [f32; 4], b: [f32; 4]) -> bool {
+        a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3]
+    }
+
+    #[test]
+    fn sidebar_row_badges_cover_no_text_chip_or_other_badge() {
+        // Rows as the sidebar lays them out: 46 pt tall, 8 pt apart, 256 pt wide.
+        let rows: Vec<[f32; 4]> = (0..5)
+            .map(|i| [0.0, 40.0 + i as f32 * 54.0, 256.0, 46.0])
+            .collect();
+        for chord in [
+            "\u{2318}1",
+            "\u{2318}9",
+            "Ctrl+Shift+3",
+            "\u{21e7}\u{2318}5",
+        ] {
+            let mut placed = Vec::new();
+            for &row in &rows {
+                let (center, shown) = row_badge(row, chord.to_owned());
+                let badge = rect_of(center, &shown);
+                let text_x = super::super::panels::draw::tab_row_text_x(row);
+                // The title, subtitle and chip all start at `text_x` or right of it.
+                assert!(
+                    badge[0] + badge[2] <= text_x - 2.0,
+                    "{chord}: badge ends at {} but the text starts at {text_x}",
+                    badge[0] + badge[2]
+                );
+                assert!(badge[0] >= row[0], "{chord}: inside the sidebar");
+                assert!(
+                    badge[1] >= row[1] && badge[1] + badge[3] <= row[1] + row[3],
+                    "{chord}: inside the row"
+                );
+                assert!(placed.iter().all(|other| !overlap(*other, badge)));
+                placed.push(badge);
+            }
+        }
+    }
+
+    #[test]
+    fn the_bell_hint_stops_short_of_its_count_badge() {
+        // The bell button and its count pill (see `Toolbar::draw`: 20 pt, 16 pt in from the
+        // button's right edge, 3 pt above it).
+        let button = [2000.0, 12.0, 30.0, 30.0];
+        let pill = [button[0] + button[2] - 16.0, button[1] - 3.0, 20.0, 20.0];
+        let bounds = [0.0, 0.0, 2360.0, 740.0];
+        let chord = "\u{21e7}\u{2318}B";
+        let center = corner_badge(button, BELL_COUNT_CLEARANCE, HINT_RISE, chord, bounds);
+        assert!(!overlap(rect_of(center, chord), pill));
+        // And the neighbouring panel button's badge, spread apart, clears both.
+        let panel = [2050.0, 12.0, 30.0, 30.0];
+        let g = "\u{21e7}\u{2318}G";
+        let spread = spread_apart(
+            vec![
+                (corner_badge(panel, 6.0, HINT_RISE, g, bounds), g.to_owned()),
+                (center, chord.to_owned()),
+            ],
+            bounds,
+        );
+        let (a, b) = (rect_of(spread[0].0, g), rect_of(spread[1].0, chord));
+        assert!(!overlap(a, b) && !overlap(b, pill));
+    }
+
+    #[test]
+    fn a_badge_that_would_cover_the_bell_count_pip_hangs_below_its_button() {
+        let bell = [2000.0, 12.0, 30.0, 30.0];
+        let pip = [bell[0] + bell[2] - 16.0, bell[1] - 3.0, 20.0, 20.0];
+        let panel = [2038.0, 12.0, 30.0, 30.0];
+        let bounds = [0.0, 0.0, 2070.0, 740.0];
+        let g = "\u{21e7}\u{2318}G";
+        let on_pip = corner_badge(panel, 6.0, HINT_RISE, g, bounds);
+        assert!(overlap(rect_of(on_pip, g), pip), "the fixture collides");
+        let moved = clear_of_pip(on_pip, g, panel, pip);
+        let badge = rect_of(moved, g);
+        assert!(!overlap(badge, pip));
+        assert!(
+            badge[1] >= panel[1] + panel[3],
+            "below the button, not on its glyph"
+        );
+        // One that does not touch the pip stays where it is.
+        let far = corner_badge([100.0, 12.0, 30.0, 30.0], 6.0, HINT_RISE, g, bounds);
+        assert_eq!(clear_of_pip(far, g, panel, pip), far);
+    }
+
+    #[test]
+    fn hold_hints_follow_the_command_key_and_the_setting() {
+        let mut app = App::with_runtime(None, crate::app::Runtime::new());
+        app.window_focused = true;
+        app.modifiers = if cfg!(target_os = "macos") {
+            ModifiersState::SUPER
+        } else {
+            ModifiersState::CONTROL | ModifiersState::SHIFT
+        };
+        app.hints_modifiers_changed();
+        let due = app.hints_tick(Instant::now());
+        assert!(
+            due.is_some(),
+            "a deadline wake is set while the key is held"
+        );
+        app.hints.hold_delay = Duration::ZERO;
+        app.hints_tick(Instant::now());
+        assert!(app.hints.hold.shown().is_some());
+        app.dismiss_hints();
+        assert!(app.hints.hold.shown().is_none());
+        assert_eq!(app.hints_tick(Instant::now()), None, "idle again: no wake");
+        // Another modifier is not "alone".
+        app.modifiers |= ModifiersState::ALT;
+        app.hints_modifiers_changed();
+        assert_eq!(app.hints_tick(Instant::now()), None);
+    }
+}

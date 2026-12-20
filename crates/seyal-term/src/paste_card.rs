@@ -78,7 +78,7 @@ pub(super) fn lay_out(s: &Summary, focus: Target, window: (f32, f32)) -> Laid {
         format!("Paste {} lines", s.lines)
     };
     lay_out_simple(&Simple {
-        kicker: "PASTE NEEDS A CHECK",
+        kicker: "Paste needs a check",
         title: &title(s),
         paragraphs: &paragraphs,
         preview: &s.preview,

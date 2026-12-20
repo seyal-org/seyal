@@ -26,6 +26,8 @@ pub(super) enum Tone {
     Primary,
     Muted,
     Accent,
+    /// Accent-coloured words: the accent moved until it reads on the surface.
+    AccentText,
     OnAccent,
     Danger,
     Inset,
@@ -50,6 +52,14 @@ pub(super) enum Item {
         bold: bool,
         tone: Tone,
         caret: bool,
+    },
+    /// A kit button (K5): the painter draws it with the accent focus ring when `focused`.
+    Button {
+        rect: Rect,
+        label: String,
+        primary: bool,
+        focused: bool,
+        enabled: bool,
     },
 }
 
@@ -216,34 +226,12 @@ impl Builder {
         focused: bool,
         enabled: bool,
     ) {
-        let (fill, border, ink) = match (primary, enabled) {
-            (_, false) => (Tone::Inset, Tone::Border, Tone::Muted),
-            (true, true) => (Tone::Accent, Tone::Accent, Tone::OnAccent),
-            (false, true) => (Tone::Inset, Tone::Border, Tone::Primary),
-        };
-        if focused && enabled {
-            self.items.push(Item::Box {
-                rect: [rect[0] - 3.0, rect[1] - 3.0, rect[2] + 6.0, rect[3] + 6.0],
-                fill: Tone::Inset,
-                border: Tone::Accent,
-                radius: 10.0,
-                shadow: 0.0,
-            });
-        }
-        self.items.push(Item::Box {
+        self.items.push(Item::Button {
             rect,
-            fill,
-            border,
-            radius: 7.0,
-            shadow: 0.0,
-        });
-        self.items.push(Item::Text {
-            rect: [rect[0] + 12.0, rect[1], rect[2] - 24.0, rect[3]],
-            text: label.to_owned(),
-            size: 13.0,
-            bold: true,
-            tone: ink,
-            caret: false,
+            label: label.to_owned(),
+            primary,
+            focused: focused && enabled,
+            enabled,
         });
         self.controls.push(Control {
             target,
@@ -694,7 +682,7 @@ fn build(view: &View, refusal: bool) -> Laid {
     let mut items: Vec<Item> = vec![];
     for item in b.items {
         let r = match &item {
-            Item::Box { rect, .. } | Item::Text { rect, .. } => *rect,
+            Item::Box { rect, .. } | Item::Text { rect, .. } | Item::Button { rect, .. } => *rect,
         };
         if scrolling && !visible(r) {
             continue;
@@ -787,6 +775,19 @@ fn place(item: Item, f: impl Fn(Rect) -> Rect) -> Item {
             tone,
             caret,
         },
+        Item::Button {
+            rect,
+            label,
+            primary,
+            focused,
+            enabled,
+        } => Item::Button {
+            rect: f(rect),
+            label,
+            primary,
+            focused,
+            enabled,
+        },
     }
 }
 
@@ -859,7 +860,11 @@ fn exact(b: &mut Builder, view: &View, f: &card::Facts) {
         &format!("{mark}Exact details (what Seyal will run)"),
         approval::SIZE,
         true,
-        if always { Tone::Primary } else { Tone::Accent },
+        if always {
+            Tone::Primary
+        } else {
+            Tone::AccentText
+        },
     );
     if !always {
         b.controls.push(Control {
@@ -1156,6 +1161,19 @@ pub(super) fn lay_out_simple(s: &Simple) -> Laid {
                 bold,
                 tone,
                 caret,
+            },
+            Item::Button {
+                rect,
+                label,
+                primary,
+                focused,
+                enabled,
+            } => Item::Button {
+                rect: shift(rect),
+                label,
+                primary,
+                focused,
+                enabled,
             },
         })
         .collect();

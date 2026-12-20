@@ -77,10 +77,10 @@ const AMBIENT: &[&str] = &[
 fn infer(name: &str) -> Ty {
     match name {
         "ratio" | "x" | "y" | "w" | "h" | "width" => Ty::Num,
-        "index" | "cols" | "rows" | "slot" | "percent" | "cells" | "available_cells"
-        | "min_cells" | "limit" | "offset" | "gap_cells" | "timeout_ms" | "window_ms"
-        | "now_ms" | "lines" | "count" | "min" | "max" | "version" | "versions" | "port"
-        | "pid" | "n" => Ty::Int,
+        "index" | "ttl_secs" | "listen_port" | "target_port" | "cols" | "rows" | "slot"
+        | "percent" | "cells" | "available_cells" | "min_cells" | "limit" | "offset"
+        | "gap_cells" | "timeout_ms" | "window_ms" | "now_ms" | "lines" | "count" | "min"
+        | "max" | "version" | "versions" | "port" | "pid" | "n" => Ty::Int,
         "on" | "selected" | "collapsed" | "replace" | "repeat" | "wrap" | "dry_run" | "last"
         | "unavailable" | "cancel" | "approve" | "write" | "all" | "takeover" | "deliver"
         | "case_sensitive" | "regex" => Ty::Bool,
@@ -91,7 +91,9 @@ fn infer(name: &str) -> Ty {
         "pane" | "session" | "workspace" | "id" | "name" | "text" | "key" | "path" | "agent"
         | "job" | "task" | "title" | "host" | "action" | "chord" | "direction" | "dir" | "edge"
         | "scheme" | "mode" | "format" | "query" | "sha256" | "url" | "kind" | "reason"
-        | "body" | "to" | "from" => Ty::Str,
+        | "body" | "to" | "from" | "label" | "message" | "repo" | "branch" | "nonce"
+        | "subject" | "method" | "remote_path" | "local_path" | "remote_socket" | "token_id"
+        | "user" | "identity_file" | "proxy_jump" => Ty::Str,
         // Not known: the handler's own parsing decides.
         _ => Ty::Any,
     }
@@ -302,9 +304,15 @@ pub fn title(name: &str) -> String {
     }
 }
 
+/// The words of the action id: what a search may match besides the shown title and keywords. The
+/// technical description's words are left out, since the person never sees that text.
+pub fn name_keywords(spec: &ActionSpec) -> Vec<String> {
+    spec.name.split(['.', '_']).map(str::to_lowercase).collect()
+}
+
 /// Words a person might type for an action: its name parts and the description's words.
 pub fn keywords(spec: &ActionSpec) -> Vec<String> {
-    let mut k: Vec<String> = spec.name.split(['.', '_']).map(str::to_lowercase).collect();
+    let mut k = name_keywords(spec);
     for w in spec.description.split(|c: char| !c.is_alphanumeric()) {
         let w = w.to_lowercase();
         if w.len() > 3 && !k.contains(&w) && k.len() < 24 {
@@ -402,11 +410,24 @@ pub fn rank_words(text: &str, query: &str) -> Option<usize> {
     .then_some(3)
 }
 
-/// Ranks `query` against `text`: prefix, word start, substring, then in-order letters.
+/// Lowercases a search text and drops what is only decoration: an ellipsis (`...` or `…`) and
+/// trailing punctuation, so "settings..." finds "Settings…" and the title match is exact.
+pub fn normalize_query(text: &str) -> String {
+    let t = text.to_lowercase().replace("...", "\u{2026}");
+    t.trim_end_matches(|c: char| {
+        c.is_whitespace() || matches!(c, '\u{2026}' | '.' | ',' | ':' | ';' | '!' | '?')
+    })
+    .to_owned()
+}
+
+/// Ranks `query` against `text`: exact, prefix, word start, substring, then in-order letters.
 /// Lower is better; None when it does not match.
 pub fn rank(text: &str, query: &str) -> Option<usize> {
-    let (t, q) = (text.to_lowercase(), query.to_lowercase());
+    let (t, q) = (normalize_query(text), normalize_query(query));
     if q.is_empty() {
+        return Some(0);
+    }
+    if t == q {
         return Some(0);
     }
     if t.starts_with(&q) {
@@ -583,5 +604,16 @@ mod tests {
         assert!(rank("Pane: split auto", "auto") < rank("Pane: split auto", "sa"));
         assert!(rank("zoom", "zx").is_none());
         assert_eq!(title("pane.split_auto"), "Pane: split auto");
+    }
+
+    #[test]
+    fn a_whole_title_match_ranks_first_and_dots_are_decoration() {
+        let exact = rank("Settings\u{2026}", "settings");
+        assert_eq!(exact, Some(0));
+        assert!(exact < rank("Reset Settings\u{2026}", "settings"));
+        assert_eq!(rank("Settings\u{2026}", "settings..."), Some(0));
+        assert_eq!(rank("Settings\u{2026}", "settings\u{2026}"), Some(0));
+        assert_eq!(rank("Settings\u{2026}", "settings. "), Some(0));
+        assert!(rank("Close Tab", "settings").is_none());
     }
 }

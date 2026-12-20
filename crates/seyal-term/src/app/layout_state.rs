@@ -1,0 +1,265 @@
+use super::*;
+use serde_json::json;
+
+impl App {
+    pub(super) fn call(&self, n: &str, p: Value) -> Value {
+        reply_value(n, self.rt.call(n, p))
+    }
+    pub(super) fn setup_layout(&mut self) {
+        self.warm_param_cache();
+        let result = self.take_bootstrap();
+        self.apply_bootstrap(result);
+        self.refresh_hosts();
+    }
+    pub(super) fn apply_bootstrap(&mut self, result: layout_boot::Bootstrap) {
+        match result {
+            layout_boot::Bootstrap::Unreadable(reason) => {
+                // Stays on the banner line (a toast would be gone in two seconds, before the
+                // first frame) and names what to do.
+                self.layout_notice = Some(format!(
+                    "Could not read the layout ({reason}) · restart Seyal; if it persists, move layout.json aside in the state directory"
+                ));
+                return;
+            }
+            layout_boot::Bootstrap::Slow => {
+                // The layout is unknown, not bad: no advice to discard it. The refresh below
+                // reads whatever the service has by now, and a good read clears this.
+                self.layout_notice =
+                    Some("The Seyal service is slow to start · waiting for it".into());
+            }
+            layout_boot::Bootstrap::Ready { created } => {
+                self.layout_notice = None;
+                if let Some(workspace) = created {
+                    self.workspace = workspace;
+                }
+            }
+        }
+        self.refresh_layout();
+    }
+    pub(super) fn clear_layout(&mut self, layout: Value) {
+        self.views.clear();
+        self.focused.clear();
+        self.tab.clear();
+        self.workspace = layout["model"]["active_workspace"]
+            .as_u64()
+            .and_then(|i| layout["model"]["workspaces"].get(i as usize))
+            .and_then(|workspace| workspace["id"].as_str())
+            .unwrap_or_default()
+            .to_owned();
+        self.last_layout = layout;
+        self.refresh_navigator();
+        self.refresh_panels();
+        self.transition = None;
+        self.pane_sizes.clear();
+        self.generation.clear();
+        self.force_dirty = true;
+    }
+    pub(super) fn refresh_layout(&mut self) {
+        let layout = self.call("layout.get", json!({}));
+        self.apply_layout(layout);
+    }
+
+    pub(super) fn request_layout(&mut self) {
+        if self.layout_pending || self.input_transition.pending {
+            self.layout_dirty = true;
+            return;
+        }
+        let Some(proxy) = self.proxy.clone() else {
+            self.refresh_layout();
+            return;
+        };
+        self.layout_pending = true;
+        self.layout_dirty = false;
+        let rt = self.rt.clone();
+        let serial = self.layout_serial;
+        std::thread::spawn(move || {
+            let layout = rt.call_background("layout.get", json!({})).ok();
+            let _ = proxy.send_event(UserEvent::LayoutReady(serial, layout));
+        });
+    }
+
+    pub(super) fn apply_layout(&mut self, l: Value) {
+        self.layout_serial = self.layout_serial.wrapping_add(1);
+        let old: HashMap<_, _> = self
+            .views
+            .iter()
+            .map(|v| (v.pane.clone(), v.rect))
+            .collect();
+        let Some(workspaces) = l["model"]["workspaces"].as_array() else {
+            return;
+        };
+        // A layout that reads clears the "could not read" and "slow service" notices.
+        self.layout_notice = None;
+        if workspaces.is_empty() {
+            self.clear_layout(l);
+            return;
+        }
+        let wi = l["model"]["active_workspace"].as_u64().unwrap_or(0) as usize;
+        let Some(w) = workspaces.get(wi.min(workspaces.len() - 1)) else {
+            return;
+        };
+        let Some(tabs) = w["tabs"].as_array() else {
+            return;
+        };
+        if tabs.is_empty() {
+            self.clear_layout(l);
+            return;
+        }
+        let ti = w["active_tab"].as_u64().unwrap_or(0) as usize;
+        let t = &tabs[ti.min(tabs.len() - 1)];
+        let previous_workspace = std::mem::replace(
+            &mut self.workspace,
+            w["id"].as_str().unwrap_or("").to_owned(),
+        );
+        if !previous_workspace.is_empty() && previous_workspace != self.workspace {
+            let old_index = workspaces
+                .iter()
+                .position(|ws| ws["id"] == previous_workspace.as_str());
+            // Tabs travel the way the workspaces are ordered; a closed workspace slides left.
+            let direction = old_index.map_or(1.0, |old| if old > wi { -1.0 } else { 1.0 });
+            self.ws_slide = self.motion_allowed().then(|| (Instant::now(), direction));
+        }
+        let previous_tab =
+            std::mem::replace(&mut self.tab, t["id"].as_str().unwrap_or("").to_owned());
+        self.focused = t["focus"].as_str().unwrap_or("").to_owned();
+        let mut vs = vec![];
+        let floating = t["floating"]["pane"].as_str().map(str::to_owned);
+        self.tab_pane_count = tree_pane_count(&t["root"]);
+        if let Some(rs) = l["rects"][&self.tab].as_array() {
+            for r in rs {
+                let id = r["pane"].as_str().unwrap_or("");
+                let a = &r["rect"];
+                if let Some(p) = l["model"]["panes"]
+                    .as_array()
+                    .and_then(|panes| panes.iter().find(|p| p["id"] == id))
+                {
+                    vs.push(PaneView {
+                        pane: id.to_owned(),
+                        session: p["session"].as_str().unwrap_or("").to_owned(),
+                        rect: [
+                            a[0].as_f64().unwrap_or(0.) as f32,
+                            a[1].as_f64().unwrap_or(0.) as f32,
+                            a[2].as_f64().unwrap_or(1.) as f32,
+                            a[3].as_f64().unwrap_or(1.) as f32,
+                        ],
+                        floating: floating.as_deref() == Some(id) && t["zoomed"].is_null(),
+                    });
+                }
+            }
+        }
+        self.views = vs;
+        self.last_layout = l;
+        self.refresh_navigator();
+        self.force_dirty = true;
+        self.refresh_panels();
+        // An entering tile has no previous bounds. Show the settled layout immediately
+        // so it never overlaps a neighboring tile that is still shrinking.
+        let same_panes = old.len() == self.views.len()
+            && self.views.iter().all(|view| old.contains_key(&view.pane));
+        if !same_panes {
+            self.transition = None;
+            // Switching to another tab: its cards rise into place (never under reduced motion).
+            self.tab_swap =
+                (!previous_tab.is_empty() && previous_tab != self.tab && self.motion_allowed())
+                    .then(Instant::now);
+            if self.tab_swap.is_some() {
+                self.transition = self.tab_swap.map(|started| (started, HashMap::new()));
+            } else if !previous_tab.is_empty()
+                && previous_tab == self.tab
+                && self.motion_allowed()
+                && old
+                    .keys()
+                    .all(|id| self.views.iter().any(|v| v.pane == *id))
+            {
+                // Panes appeared in the tab being looked at: they grow in (the design's `born`).
+                let now = Instant::now();
+                let born: Vec<String> = self
+                    .views
+                    .iter()
+                    .filter(|v| !old.contains_key(&v.pane))
+                    .map(|v| v.pane.clone())
+                    .collect();
+                self.born = Some((now, born));
+                self.transition = Some((now, HashMap::new()));
+            }
+        } else if self.motion_allowed()
+            && self.resize_drag.is_none()
+            && self.float_drag.is_none()
+            && self
+                .views
+                .iter()
+                .any(|v| old.get(&v.pane).is_some_and(|r| *r != v.rect))
+        {
+            self.transition = Some((Instant::now(), old));
+        }
+    }
+    pub(super) fn apply_events(&mut self, events: Value) {
+        let Some(items) = events.as_array() else {
+            return;
+        };
+        let mut layout_changed = false;
+        for e in items {
+            self.event_seq = self.event_seq.max(e["seq"].as_u64().unwrap_or(0));
+            if e["kind"] == backend::GAP_KIND {
+                // Events were missed (the window stalled, or the service dropped them): reload
+                // everything events would have told it.
+                self.settings();
+                self.user_bindings = self.call("keys.list", json!({}))["bindings"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default();
+                self.refresh_agent_status();
+                layout_changed = true;
+            }
+            if matches!(
+                e["kind"].as_str(),
+                Some("settings.changed" | "theme.preview" | "theme.reverted")
+            ) {
+                self.settings();
+            }
+            if e["kind"] == "config.reloaded" {
+                self.config_note();
+            }
+            #[cfg(target_os = "macos")]
+            self.apply_power_event(e);
+            if e["kind"] == "keys.changed" {
+                self.user_bindings = self.call("keys.list", json!({}))["bindings"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default();
+            }
+            if e["kind"]
+                .as_str()
+                .is_some_and(|kind| kind.starts_with("host."))
+            {
+                self.refresh_hosts();
+            }
+            if e["kind"] == "alert.new" {
+                self.on_alert(&e["data"]);
+            }
+            if e["kind"]
+                .as_str()
+                .is_some_and(|kind| kind.starts_with("agent."))
+            {
+                self.refresh_agent_status();
+            }
+            if e["kind"] == "session.bell" {
+                self.bell_until = Some(Instant::now() + Duration::from_millis(900));
+                if let Some(window) = &self.window {
+                    window.set_title("● Seyal Terminal");
+                }
+            }
+            if e["kind"].as_str().is_some_and(|k| {
+                k.starts_with("layout.")
+                    || k.starts_with("pane.")
+                    || k.starts_with("tab.")
+                    || k.starts_with("workspace.")
+            }) {
+                layout_changed = true;
+            }
+        }
+        if layout_changed {
+            self.request_layout();
+        }
+    }
+}

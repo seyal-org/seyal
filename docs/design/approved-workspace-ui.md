@@ -1,5 +1,19 @@
 # Approved workspace UI
 
+## Design system decisions (2026-12-18)
+
+The owner approved the [design system](design-system.md) as the target for desktop chrome. Until each part ships, the implemented rules below stay authoritative for current behaviour. When a part ships, these decisions replace the conflicting rules:
+
+1. **Navigation.** Workspaces move to a title-bar workspace dropdown, and the sidebar lists the active workspace's tabs (with the active tab's panes nested). This replaces the three navigator modes. Tabs can also sit in the title bar (`ui.tabs`), and the sidebar can be expanded, a rail, or hidden (`ui.sidebar`), and is resizable.
+2. **Panes are rounded cards** separated by a gap (defaults: 14 pt radius, 10 pt gap; half the gap also surrounds the grid). This replaces the 2026-12-16 square-pane decision. `ui.window_inset` remains for panes that touch the window edge. *Shipped.*
+3. **Workspace colour** is shown as the workspace orb and tint in the dropdown and title bar. It no longer appears as the tab stripe.
+4. **Focus** is the accent ring (line plus soft halo) instead of the brighter neutral outline and the inner neutral line. It is drawn around the card when a tab has more than one pane, glides to the newly focused card (spring, 300 ms) and snaps when motion is off. Status colours on pane edges are unchanged. *Shipped.*
+5. **Process icons** are on by default (`ui.show_process_icon = true`), drawn as tiles from a user-extendable manifest.
+6. **Right panel** is one card (radius 14, card elevation, 10 pt from the panes) with a full-width Changes / Files / Activity segment, a close button and a hairline. Activity lists agents and background work and replaces the older activity column and its overlay (⌘⌥0 opens it). The panel is closed until opened (`ui.right_panel = hidden`; `auto` stays a choice) and its width is `ui.right_panel_width`, set by dragging its left edge. *Shipped (PR 7).*
+7. **New settings:** `ui.tabs`, a `rail` value for `ui.sidebar`, and `ui.tab_hover_delay_ms`, alongside the existing motion and shortcut-hint settings.
+
+Porcelain and Graphite become the default light and dark finishes. The four palettes below remain selectable.
+
 ## Reference and scale
 
 Use the five approved attachments together. Image 3 defines the native window proportions. Images 1 and 5 define the expanded tree, with Image 5 supplying the process subtitle. Image 2 supplies the four appearance palettes. Image 4 supplies the exact pane-header controls. The mockup surrounds, captions, arrow below the composition, and example session content belong to the reference presentation.
@@ -24,7 +38,7 @@ Measurements below are from the attachment pixels. Convert the window compositio
 | Role | Light | Graphite | Sand | Aurora |
 | --- | --- | --- | --- | --- |
 | Chrome and sidebar | `#eff2f7` | `#242a33` | `#efeae1` | `#1e2b3a` |
-| Pane background | `#ffffff` | `#191c22` | `#fffcf6` | `#131c27` |
+| Pane background | `#ffffff` | `#1d1e22` | `#fffcf6` | `#131c27` |
 | Primary text | `#364153` | `#dee4ee` | `#4f463c` | `#d9e4ee` |
 | Border and split | `#e1e2e5` | `#373a41` | `#e5e1da` | `#313a45` |
 | Selection | `#dee7f8` | `#38455d` | `#e7dac5` | `#2c474c` |
@@ -33,7 +47,7 @@ Measurements below are from the attachment pixels. Convert the window compositio
 Image 3 also samples a light window bar of `#eaedf2`, workspace heading surface of `#f8fafc`, sidebar of `#f2f4f8`, focused pane header of `#e9f0fe`, unfocused pane header of `#f5f7fa`, and secondary text of `#677389`. Image 5 uses `#f2f4f8` for the tree, `#dee7f8` for the selected pane, `#0d0d0d` for tree labels and `#5d5d5d` for secondary lines. Image 1 uses separate workspace and pane selection fills, `#e2e9f6` and `#d8e3fa`.
 
 - Default workspace swatches in reference order are blue `#3662e3`, teal `#439288`, red `#ca3a31`, purple `#883ae1`. Use the same swatch in every mode and use its colour for the active tab stripe (inactive tabs show it dimmed) and the tint of the sidebar folder icon (open when the workspace is expanded, closed when collapsed). Owner decision (pane signals): pane borders no longer carry the workspace colour. Owner decision (2026-12-16, one light weight everywhere): every pane edge, focused or not, uses the one border width. The focused pane has a brighter neutral outline, and a pane that needs you or failed takes the status colour on its edge; when that pane is focused it also gets a neutral line of the same width just inside it. Owner decision (2026-12-16): panes stay square, and on macOS the grid keeps `ui.window_inset` (default 5 pt) from the window's side edges where no panel sits, so rounded window corners do not clip a pane; the tab bar background still spans the full width. Owner decision (2026-12-16): closing a pane closes its workspace when every tab of the workspace is empty and another workspace remains (`close_empty_workspace` on `pane.close`). A workspace context-menu override is portable by exact workspace name in the TOML config.
-- Verified status defaults are working blue `#3662e3`, awaiting input or approval amber `#cc7c2e`, running or successful green `#4ca154`, failure red `#ca3a31`, idle grey `#97a2b6`. Unknown has no activity dot. Keep the status column right-aligned and use the existing terminal and workspace glyph vocabulary.
+- Verified status defaults are working blue `#3662e3`, awaiting input or approval amber `#e08a1e`, running or successful green `#2fa14a`, failure red `#d9453b`, idle grey `#97a2b6`. Unknown has no activity dot. Keep the status column right-aligned and use the existing terminal and workspace glyph vocabulary.
 - Expose System, Light and Dark appearance, palette selection, accent, workspace and status colours, UI and terminal font sizes, sidebar width, padding, spacing, border width and radii. Terminal palette selection remains independent of chrome appearance and updates live. Match compatible terminal theme files against the pinned terminal library and verify indexed and default colours end to end.
 - Use one compact left navigator. Workspaces-only shows workspace rows, tabs mode adds tab rows, and panes mode adds pane rows nested under their tab. Default to panes mode with the active workspace and active tab expanded. Clicking a workspace row, or a tab row in panes mode, selects it and opens its branch; clicking the selected row folds it and again opens it, and the keyboard goes to the terminal pane the row selects (owner decision, 2026-12-16). The chevron toggles alone. Keep counts at the trailing edge and preserve scroll access to every visible row.
 - Use the workspaces-only title, swatch, trailing count, and active background in every navigator mode. Put the disclosure chevron at the leading edge of every expandable row, before its icon, at one offset per nesting level; counts and state dots stay trailing (owner decision, 2026-12-16, replacing the earlier trailing placement). Use a 34 pt default tree row with a 7 pt gap and a slim focus marker on the pane row. In workspaces-only mode, show the directory, branch and verified agent status when available. Reserve the blue background for the workspace row.
@@ -59,3 +73,7 @@ Use the runtime's existing shell integration, OSC and agent signals where availa
 - Capture Light and Graphite, a single pane and a multi-split layout, all three tree modes, and all three header densities. Exercise collapsed and expanded branches and a 10-tab, 40-pane workload with reachable navigation and controls.
 - Exercise simultaneous real agent, Node, Python, file-watcher, build, SSH and ordinary shell sessions. Verify process transitions, independent rename and restart persistence, live theme switches, and unchanged split, zoom, close, keyboard and scrolling behavior.
 - Run the regression and hardware rendering measurements with the exact tested revision. Report skips, missing evidence and material visual differences for maintainer approval.
+
+## Shipped: attention (bell inbox)
+
+The bell opens the inbox (Needs you, Working, Done); the sidebar Agents section is gone. Approvals are reviewed on the full request card, then allowed there; the inbox rejects inline. See `design-system.md` for the component rules.

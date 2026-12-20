@@ -399,15 +399,15 @@ impl Card {
     pub(super) fn kicker(&self) -> &'static str {
         match &self.kind {
             Kind::Approve(Some(f)) => match f.unattended.as_ref().map(|u| u.kind.as_str()) {
-                Some("subscription") => "UNATTENDED SUBSCRIPTION",
-                Some(_) => "UNATTENDED SCHEDULE",
-                None => "APPROVAL NEEDED",
+                Some("subscription") => "Unattended subscription",
+                Some(_) => "Unattended schedule",
+                None => "Approval needed",
             },
-            Kind::Approve(None) => "A REQUEST WITHOUT A SAFETY REVIEW",
-            Kind::Pick => "CHOOSE ONE",
-            Kind::Multi { .. } => "CHOOSE SEVERAL",
-            Kind::Prompt(_) => "TYPE AN ANSWER",
-            Kind::Unknown(_) => "A REQUEST SEYAL CANNOT SHOW",
+            Kind::Approve(None) => "A request without a safety review",
+            Kind::Pick => "Choose one",
+            Kind::Multi { .. } => "Choose several",
+            Kind::Prompt(_) => "Type an answer",
+            Kind::Unknown(_) => "A request Seyal cannot show",
         }
     }
 }
