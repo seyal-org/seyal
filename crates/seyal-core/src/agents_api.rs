@@ -334,7 +334,7 @@ impl Runtime {
         let (action_state, action_source) = lifecycle(
             submission_report.as_ref(),
             report.as_ref(),
-            observed,
+            (observed, snap.generation),
             snap.exited,
             generation != 0,
             awaiting_reported_idle,
@@ -654,7 +654,7 @@ impl Runtime {
             let (st, src) = lifecycle(
                 report.as_ref(),
                 hint.as_ref(),
-                settled,
+                (settled, snap.generation),
                 snap.exited,
                 true,
                 awaiting_reported_idle,

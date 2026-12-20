@@ -436,13 +436,19 @@ pub fn resolve_at(
 pub(crate) fn lifecycle(
     report: Option<&Report>,
     hint: Option<&Report>,
-    observed: State,
+    (observed, screen_gen): (State, u64),
     exited: bool,
     submitted: bool,
     awaiting_reported_idle: bool,
     limits: Limits,
 ) -> (State, Source) {
     let now = Instant::now();
+    // Expiry removes a report's authority over the display, but cannot turn a
+    // prompt that was already visible during reported work into a completion.
+    let waiting_for_screen = [report, hint]
+        .into_iter()
+        .flatten()
+        .any(|r| !r.set_aside && r.state == State::Working && screen_gen <= r.screen_gen);
     let hint = hint
         .filter(|r| r.is_fresh(now, limits))
         .filter(|r| match r.state {
@@ -452,7 +458,9 @@ pub(crate) fn lifecycle(
             State::Idle | State::Unknown => false,
         });
     let report = report.filter(|r| r.is_fresh(now, limits));
-    let observed = if awaiting_reported_idle && matches!(observed, State::Idle | State::Unknown) {
+    let observed = if (awaiting_reported_idle || waiting_for_screen)
+        && matches!(observed, State::Idle | State::Unknown)
+    {
         State::Working
     } else {
         observed
@@ -682,6 +690,49 @@ mod tests {
             ttl: Duration::from_secs(ttl_secs),
             wait_max: Duration::from_secs(900),
         }
+    }
+
+    #[test]
+    fn expired_work_needs_a_new_screen_or_terminal_report_to_settle() {
+        let now = Instant::now();
+        let working = Report {
+            screen_gen: 5,
+            ..report(State::Working, None, now - Duration::from_secs(60))
+        };
+        let idle = report(State::Idle, None, now);
+        let project = |correlated, hint, observed, generation, exited| {
+            lifecycle(
+                correlated,
+                hint,
+                (observed, generation),
+                exited,
+                true,
+                false,
+                limits(30),
+            )
+        };
+        for (correlated, hint) in [(Some(&working), None), (None, Some(&working))] {
+            assert_eq!(
+                project(correlated, hint, State::Idle, 5, false).0,
+                State::Working
+            );
+            assert_eq!(
+                project(correlated, hint, State::Idle, 6, false).0,
+                State::Idle
+            );
+            assert_eq!(
+                project(correlated, hint, State::Blocked, 5, false).0,
+                State::Blocked
+            );
+            assert_eq!(
+                project(correlated, hint, State::Idle, 5, true).0,
+                State::Done
+            );
+        }
+        assert_eq!(
+            project(Some(&idle), Some(&working), State::Idle, 5, false),
+            (State::Idle, Source::Reported)
+        );
     }
 
     /// A pending approval or question sticks, but only up to the ceiling, then the screen
