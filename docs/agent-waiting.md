@@ -53,6 +53,8 @@
 
 **Not in release 2026.12.16.** An unstamped working report received after a correlated terminal report starts a new generation and revokes readiness until an idle report carries the new stamp.
 
+**Not in release 2026.12.16.** A stamped `agent.report` with `idle`, `done`, or `failed` needs a positive `seq` greater than every sequence accepted through that action for the current submission. A foreign stamp is rejected as `stale submission` before updating state or metadata.
+
 **Not in release 2026.12.16.** Completion emits one `agent.state` event per submission with `turn_finished: true` and the `submission` stamp. A correlated terminal report can trigger it as soon as Seyal accepts the report, even when nobody reads the agent state or waits for the turn.
 
 **Not in release 2026.12.16.** Live fan workers hold their slots, and live children keep the group unsettled, until the lifecycle shows a correlated terminal result. Process exit also settles a worker or child.

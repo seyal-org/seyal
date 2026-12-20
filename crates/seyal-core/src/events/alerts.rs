@@ -559,7 +559,7 @@ mod tests {
         let report = |state: &str, submission: &Value| {
             rt.call(
                 "agent.report",
-                json!({"agent": "t", "state": state, "submission": submission}),
+                json!({"agent": "t", "state": state, "submission": submission, "seq": if state == "working" { 1 } else { 2 }}),
             )
             .unwrap();
             rt.call("agent.get", json!({"agent": "t"})).unwrap()

@@ -316,6 +316,7 @@ mod tests {
                 report: None,
                 submission_generation: 0,
                 submission_report: None,
+                submission_seq: 0,
                 awaiting_reported_idle: false,
                 completion_emitted: false,
                 provider_session: None,

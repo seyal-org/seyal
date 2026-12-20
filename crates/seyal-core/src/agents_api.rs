@@ -229,6 +229,7 @@ impl Runtime {
         self.x_per(name, session, |per| per.report_done = false);
         agent.submission_generation = generation;
         agent.submission_report = None;
+        agent.submission_seq = 0;
         agent.awaiting_reported_idle = false;
         agent.completion_emitted = false;
         if let Some(report) = agent.report.as_mut() {
@@ -767,10 +768,18 @@ impl Runtime {
         {
             return Ok(json!({"applied": false, "reason": "pane occupant changed"}));
         }
-        let correlated = a
-            .submission
-            .as_ref()
-            .is_some_and(|submission| x.matches_submission(submission));
+        let correlated = a.submission.is_some();
+        if let Some(submission) = &a.submission
+            && !x.matches_submission(submission)
+        {
+            return Ok(json!({"applied": false, "reason": "stale submission"}));
+        }
+        if correlated
+            && matches!(a.state, State::Idle | State::Done | State::Failed)
+            && a.seq <= x.submission_seq
+        {
+            return Ok(json!({"applied": false, "reason": "stale seq"}));
+        }
         let previous = if correlated {
             &x.submission_report
         } else {
@@ -914,6 +923,7 @@ impl Runtime {
                         report: None,
                         submission_generation: 0,
                         submission_report: None,
+                        submission_seq: 0,
                         awaiting_reported_idle: false,
                         completion_emitted: false,
                         provider_session: None,

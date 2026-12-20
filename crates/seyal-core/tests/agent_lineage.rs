@@ -107,7 +107,7 @@ fn a_child_cannot_read_its_parents_reply_and_a_parent_reads_down() {
     ok(
         &rt,
         "agent.report",
-        json!({"agent": "root", "state": "idle", "submission": sent["submission"], "reply": format!("final: {secret} {}", "y".repeat(20_000))}),
+        json!({"agent": "root", "state": "idle", "submission": sent["submission"], "seq": 1, "reply": format!("final: {secret} {}", "y".repeat(20_000))}),
     );
     ok(
         &rt,
