@@ -53,9 +53,11 @@ Set `SEYAL_MCP_PROFILE=full` in the client environment to list all tools availab
 
 ## Long waits and concurrent calls
 
-**Not in release 2026.12.16.** A long call such as `seyal_agent_wait` no longer holds up the calls behind it on the same stdio connection. The adapter works on up to 8 requests at once, each on its own connection to Seyal, and answers them in the order they finish. Match replies to requests by their JSON-RPC `id`. A request that arrives while another is running first waits up to a quarter of a second for it, so quick calls sent back to back (create a pane, then read the layout) still run in order; only a call that takes longer is overtaken. A client that waits for each reply still uses one connection. The grant applies to every one of these connections.
+**Not in release 2026.12.16.** The stdio adapter can run up to eight waits on dedicated connections. Routine calls such as reads and lists use a separate connection and run in input order, with room for eight queued calls. Wait replies can arrive out of order. Match replies by their JSON-RPC `id`. The same grant applies to every connection.
 
-**Not in release 2026.12.16.** While 8 requests are already running, a ninth is refused at once with JSON-RPC error `-32000` ("8 requests are already running; wait for one to finish") rather than queued. Retry it after one finishes. `initialize` and `ping` are always answered.
+**Not in release 2026.12.16.** A ninth outstanding wait receives JSON-RPC error `-32000` while routine calls can still run. A full routine queue also returns `-32000`. Retry after a call finishes. The reader handles `initialize`, `ping`, and cancellation directly.
+
+**Not in release 2026.12.16.** To cancel a wait, send a `notifications/cancelled` notification with the wait's original JSON-RPC ID in `params.requestId`. The matching wait ends with error `-32800` on its original ID. Other waits continue.
 
 ## Revoke access
 

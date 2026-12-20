@@ -232,7 +232,11 @@ pub fn ensure_running(
 /// One connection's worth of adapter state: the daemon client and whether it has been restricted.
 /// Connecting is serialized across connections, so two requests arriving together while nothing
 /// is listening start Seyal once.
-fn adapter_call(socket: std::path::PathBuf, app: Option<std::path::PathBuf>) -> crate::mcp::CallFn {
+fn adapter_call(
+    socket: std::path::PathBuf,
+    app: Option<std::path::PathBuf>,
+    cancellation: Option<std::sync::Arc<crate::mcp::WaitCancellation>>,
+) -> crate::mcp::CallFn {
     use crate::client::Client;
     use serde_json::Value;
     static CONNECT: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -240,6 +244,9 @@ fn adapter_call(socket: std::path::PathBuf, app: Option<std::path::PathBuf>) -> 
     let mut restricted = false;
     Box::new(
         move |action: &str, params: Value| -> Result<Value, String> {
+            if cancellation.as_ref().is_some_and(|c| c.is_cancelled()) {
+                return Err("wait cancelled".into());
+            }
             if client.is_none() {
                 let _one_at_a_time = CONNECT.lock().unwrap_or_else(|e| e.into_inner());
                 // Nothing listening: start Seyal (the app if installed) so "open a pane" just works.
@@ -248,10 +255,14 @@ fn adapter_call(socket: std::path::PathBuf, app: Option<std::path::PathBuf>) -> 
                 {
                     return Err(e);
                 }
-                client =
-                    Some(Client::connect(&socket).map_err(|e| {
-                        format!("cannot reach seyald at {}: {e}", socket.display())
-                    })?);
+                let conn = Client::connect(&socket)
+                    .map_err(|e| format!("cannot reach seyald at {}: {e}", socket.display()))?;
+                if let Some(cancellation) = &cancellation {
+                    cancellation
+                        .attach(conn.cancellation_socket().map_err(|e| e.to_string())?)
+                        .map_err(|e| e.to_string())?;
+                }
+                client = Some(conn);
             }
             // An agent adapter is not a person: by default it holds read, input, task and control, never
             // admin or approve (it cannot approve its own requests, change roots, issue tokens).
@@ -313,6 +324,6 @@ pub fn mcp_stdio(app: Option<std::path::PathBuf>) -> anyhow::Result<()> {
         &mut std::io::stdin().lock(),
         std::io::stdout(),
         mcp::MAX_IN_FLIGHT,
-        || adapter_call(socket.clone(), app.clone()),
+        |cancellation| adapter_call(socket.clone(), app.clone(), cancellation),
     )?)
 }

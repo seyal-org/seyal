@@ -1,6 +1,8 @@
 //! MCP (stdio JSON-RPC) adapter. Tools are generated from the action registry, so every
 //! capability agents can use here is the same one the CLI and terminal use (ADR-0002).
 
+use std::sync::Arc;
+
 use serde_json::{Value, json};
 
 use crate::schema;
@@ -121,26 +123,71 @@ pub fn serve_lines(
     Ok(())
 }
 
-/// Most requests the adapter works on at once. Each running request holds its own connection
-/// to the daemon, so this also bounds the connections one adapter can open.
+/// Maximum number of concurrent waits, each with a dedicated daemon connection.
 pub const MAX_IN_FLIGHT: usize = 8;
-
-/// How long a request waits for the ones already running before it runs beside them.
-const CONCURRENCY_GRACE: std::time::Duration = std::time::Duration::from_millis(250);
+/// Pending routine requests, in addition to the one being served.
+const ROUTINE_QUEUE: usize = 8;
 
 /// One daemon call: an action name and its parameters.
 pub type CallFn = Box<dyn FnMut(&str, Value) -> Result<Value, String> + Send>;
 
-/// Like [`serve_lines`], but a request that talks to the daemon does not hold up the ones behind
-/// it. `initialize`, `ping` and notifications are answered on the reading thread. Every other
-/// request goes to a worker that owns its own `make_call()` connection, so a long `agent.wait` on
-/// one cannot delay a quick `agent.read` on the next. Workers are started only as concurrent
-/// requests need them, so a client that waits for each reply uses one connection, as before.
-///
-/// Replies are written one whole line at a time, in the order they finish; JSON-RPC ids match
-/// them to requests. At most `workers` (capped at [`MAX_IN_FLIGHT`]) requests are in flight; one
-/// more is answered at once with an error instead of waiting behind them. At the end of input
-/// the requests already accepted finish and are answered before this returns.
+/// Cancellation state for one wait and its dedicated daemon connection.
+#[derive(Default)]
+pub struct WaitCancellation(std::sync::Mutex<(bool, Option<std::os::unix::net::UnixStream>)>);
+
+impl WaitCancellation {
+    pub fn is_cancelled(&self) -> bool {
+        self.0.lock().unwrap().0
+    }
+
+    pub(crate) fn attach(&self, conn: std::os::unix::net::UnixStream) -> std::io::Result<()> {
+        let mut state = self.0.lock().unwrap();
+        if state.0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Interrupted,
+                "wait cancelled",
+            ));
+        }
+        state.1 = Some(conn);
+        Ok(())
+    }
+
+    fn cancel(&self) {
+        let mut state = self.0.lock().unwrap();
+        state.0 = true;
+        if let Some(conn) = state.1.take() {
+            let _ = conn.shutdown(std::net::Shutdown::Both);
+        }
+    }
+}
+
+fn is_wait(msg: &Value) -> bool {
+    if msg["method"] != "tools/call" {
+        return false;
+    }
+    let params = &msg["params"];
+    let tool = params["name"].as_str().unwrap_or_default();
+    let args = &params["arguments"];
+    let (action, args) = match tool.strip_prefix("seyal_").unwrap_or(tool) {
+        "call" => (args["action"].as_str(), &args["params"]),
+        "run_command" => return args["wait"] != false,
+        _ => (action_name(tool), args),
+    };
+    match action {
+        Some("agent.start") => args["wait_ready"] == true,
+        Some("agent.prompt") => args["wait"] == true,
+        Some(action) => seyal_protocol::limits::is_waiting(action),
+        None => false,
+    }
+}
+
+fn request_error(id: &Value, code: i32, message: &str) -> Value {
+    json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}})
+}
+
+/// Serves routine requests in input order on a dedicated connection. Long waits have
+/// independent connections and can finish in any order. The reader handles cancellation,
+/// initialization and pings directly and never waits for a worker slot.
 pub fn serve_concurrent<W, F>(
     input: &mut impl std::io::BufRead,
     output: W,
@@ -149,20 +196,19 @@ pub fn serve_concurrent<W, F>(
 ) -> std::io::Result<()>
 where
     W: std::io::Write + Send,
-    F: Fn() -> CallFn + Sync,
+    F: Fn(Option<Arc<WaitCancellation>>) -> CallFn + Sync,
 {
     use std::sync::{
         Mutex,
-        atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst},
+        atomic::{AtomicBool, Ordering::SeqCst},
         mpsc,
     };
     let max = workers.clamp(1, MAX_IN_FLIGHT);
     let out = Mutex::new((output, None::<std::io::Error>));
     let failed = AtomicBool::new(false);
-    let in_flight = AtomicUsize::new(0);
+    let waits = Mutex::new(Vec::<(Value, Arc<WaitCancellation>)>::new());
     // Writes one reply line whole; the first write error is kept and stops the reader.
-    let send = |reply: Value| {
-        let mut g = out.lock().unwrap_or_else(|e| e.into_inner());
+    let write_reply = |g: &mut (W, Option<std::io::Error>), reply: Value| {
         if g.1.is_some() {
             return;
         }
@@ -172,10 +218,18 @@ where
             failed.store(true, SeqCst);
         }
     };
-    let (tx, rx) = mpsc::channel::<Value>();
-    let rx = Mutex::new(rx);
+    let send = |reply| write_reply(&mut out.lock().unwrap_or_else(|e| e.into_inner()), reply);
     std::thread::scope(|scope| -> std::io::Result<()> {
-        let mut started = 0usize;
+        let (tx, rx) = mpsc::sync_channel::<Value>(ROUTINE_QUEUE);
+        scope.spawn(|| {
+            let mut call = None;
+            for msg in rx {
+                let call = call.get_or_insert_with(|| make_call(None));
+                if let Some(reply) = handle(&msg, &mut **call) {
+                    send(bounded_reply(&msg, reply));
+                }
+            }
+        });
         let mut no_call = |_: &str, _: Value| -> Result<Value, String> {
             Err("this request does not use the daemon".into())
         };
@@ -193,56 +247,73 @@ where
                 continue;
             };
             let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
+            if method == "notifications/cancelled" && msg.get("id").is_none() {
+                if let Some(id) = msg["params"].get("requestId")
+                    && let Some((_, cancellation)) = waits
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .find(|(active, _)| active == id)
+                {
+                    cancellation.cancel();
+                }
+                continue;
+            }
             if msg.get("id").is_none() || matches!(method, "initialize" | "ping") {
                 if let Some(r) = handle(&msg, &mut no_call) {
                     send(bounded_reply(&msg, r));
                 }
                 continue;
             }
-            // A request that arrives while another is running gets the grace window to see it
-            // finish first, so a client that pipelines dependent calls (create, then look)
-            // keeps the order a serial server gave it. Only a call that outlasts the window is
-            // overtaken.
-            let grace_end = std::time::Instant::now() + CONCURRENCY_GRACE;
-            while in_flight.load(SeqCst) > 0
-                && std::time::Instant::now() < grace_end
-                && !failed.load(SeqCst)
-            {
-                std::thread::sleep(std::time::Duration::from_millis(1));
-            }
-            if in_flight.load(SeqCst) >= max {
-                send(
-                    json!({"jsonrpc":"2.0","id":msg["id"].clone(),"error":{"code":-32000,
-                    "message": format!("{max} requests are already running; wait for one to finish")}}),
-                );
+            if !is_wait(&msg) {
+                if let Err(mpsc::TrySendError::Full(msg)) = tx.try_send(msg) {
+                    send(request_error(
+                        &msg["id"],
+                        -32000,
+                        "routine request queue is full",
+                    ));
+                }
                 continue;
             }
-            let now = in_flight.fetch_add(1, SeqCst) + 1;
-            if now > started {
-                started += 1;
-                scope.spawn(|| {
-                    let mut call = make_call();
-                    loop {
-                        let msg = {
-                            let g = rx.lock().unwrap_or_else(|e| e.into_inner());
-                            match g.recv() {
-                                Ok(m) => m,
-                                Err(_) => return,
-                            }
-                        };
-                        let reply = handle(&msg, &mut *call).map(|r| bounded_reply(&msg, r));
-                        // Answer first, then free the slot: the next request, held back by the
-                        // grace window, must see this reply written before it starts.
-                        if let Some(r) = reply {
-                            send(r);
-                        }
-                        in_flight.fetch_sub(1, SeqCst);
-                    }
-                });
+            let mut active = waits.lock().unwrap();
+            let id = &msg["id"];
+            let error = if active.iter().any(|(other, _)| other == id) {
+                Some("a wait with this request id is already running")
+            } else if active.len() >= max {
+                Some("wait workers are busy; retry after a wait finishes")
+            } else {
+                None
+            };
+            if let Some(error) = error {
+                drop(active);
+                send(request_error(id, -32000, error));
+                continue;
             }
-            if tx.send(msg).is_err() {
-                in_flight.fetch_sub(1, SeqCst);
-            }
+            let cancellation = Arc::new(WaitCancellation::default());
+            active.push((id.clone(), cancellation.clone()));
+            drop(active);
+            let (waits, out, write_reply, make_call) = (&waits, &out, &write_reply, &make_call);
+            scope.spawn(move || {
+                let reply = if cancellation.is_cancelled() {
+                    None
+                } else {
+                    let mut call = make_call(Some(cancellation.clone()));
+                    handle(&msg, &mut *call).map(|r| bounded_reply(&msg, r))
+                };
+                let mut output = out.lock().unwrap_or_else(|e| e.into_inner());
+                let mut active = waits.lock().unwrap();
+                let cancelled = cancellation.is_cancelled();
+                active.retain(|(id, _)| *id != msg["id"]);
+                drop(active);
+                if cancelled {
+                    write_reply(
+                        &mut output,
+                        request_error(&msg["id"], -32800, "wait cancelled"),
+                    );
+                } else if let Some(reply) = reply {
+                    write_reply(&mut output, reply);
+                }
+            });
         }
         // End of input: let the workers drain what was accepted, then stop.
         drop(tx);

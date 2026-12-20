@@ -16,7 +16,7 @@ use std::{
 };
 
 use serde_json::{Value, json};
-use seyal_core::mcp::{CallFn, serve_concurrent};
+use seyal_core::mcp::{CallFn, WaitCancellation, serve_concurrent};
 
 const BOUND: Duration = Duration::from_secs(30);
 
@@ -110,7 +110,7 @@ fn a_quick_call_is_answered_while_a_long_wait_is_still_running() {
     let release = Latch::default();
     let factory = {
         let release = release.clone();
-        move || -> CallFn {
+        move |_| -> CallFn {
             let release = release.clone();
             Box::new(move |action: &str, _| match action {
                 // The wait ends only when the quick call has run: if requests were handled one
@@ -142,7 +142,7 @@ fn ping_and_initialize_are_answered_while_every_worker_is_busy() {
     let release = Latch::default();
     let factory = {
         let release = release.clone();
-        move || -> CallFn {
+        move |_| -> CallFn {
             let release = release.clone();
             Box::new(move |_, _| Ok(json!({"released": release.wait()})))
         }
@@ -164,30 +164,133 @@ fn ping_and_initialize_are_answered_while_every_worker_is_busy() {
 }
 
 #[test]
-fn past_the_in_flight_limit_a_request_is_refused_at_once_not_queued() {
+fn a_read_is_answered_with_eight_outstanding_waits() {
     let release = Latch::default();
-    let factory = {
-        let release = release.clone();
-        move || -> CallFn {
-            let release = release.clone();
-            Box::new(move |_, _| Ok(json!({"released": release.wait()})))
-        }
-    };
-    // The refusal is what releases the one running request.
     let (out, buf) = Out::new({
         let release = release.clone();
-        move |v| {
-            if v["error"]["code"] == -32000 {
+        move |reply| {
+            if reply["id"] == 9 {
                 release.release();
             }
         }
     });
-    let input = [tool(1, "seyal_agent_wait"), tool(2, "seyal_agent_list")].concat();
-    serve_concurrent(&mut Cursor::new(input.into_bytes()), out, 1, factory).unwrap();
+    let started = Arc::new(AtomicUsize::new(0));
+    let mut input = Lockstep {
+        pending: [tool(9, "seyal_agent_read").into_bytes()].into(),
+        cur: (1..=8)
+            .map(|id| tool(id, "seyal_agent_wait"))
+            .collect::<String>()
+            .into_bytes(),
+        pos: 0,
+        delivered: 8,
+        answered: started.clone(),
+    };
+    serve_concurrent(&mut input, out, 8, |_| {
+        let release = release.clone();
+        let started = started.clone();
+        Box::new(move |action, _| match action {
+            "agent.wait" => {
+                started.fetch_add(1, SeqCst);
+                Ok(json!({"released": release.wait()}))
+            }
+            "agent.read" => Ok(json!({"read": true})),
+            _ => panic!("unexpected action {action}"),
+        })
+    })
+    .unwrap();
     let r = replies(&buf);
-    assert_eq!(ids(&r), [2, 1], "{r:?}");
-    assert_eq!(r[0]["error"]["code"], -32000, "{r:?}");
-    assert!(text(&r[1]).contains("\"released\": true"), "{r:?}");
+    assert_eq!(r.len(), 9);
+    assert_eq!(r[0]["id"], 9);
+    assert!(text(&r[0]).contains("\"read\": true"));
+    assert!(
+        r[1..]
+            .iter()
+            .all(|r| text(r).contains("\"released\": true"))
+    );
+}
+
+#[test]
+fn a_ninth_wait_gets_busy_while_the_reader_keeps_dispatching() {
+    let release = Latch::default();
+    let (out, buf) = Out::new({
+        let release = release.clone();
+        move |reply| {
+            if reply["id"] == 10 {
+                release.release();
+            }
+        }
+    });
+    let input = (1..=9)
+        .map(|id| tool(id, "seyal_agent_wait"))
+        .chain([ping(10)])
+        .collect::<String>();
+    serve_concurrent(&mut Cursor::new(input), out, 8, |_| {
+        let release = release.clone();
+        Box::new(move |_, _| Ok(json!({"released": release.wait()})))
+    })
+    .unwrap();
+    let r = replies(&buf);
+    assert_eq!(r.len(), 10);
+    assert_eq!(ids(&r[..2]), [9, 10]);
+    assert_eq!(r[0]["error"]["code"], -32000);
+    assert!(r[0]["error"]["message"].as_str().unwrap().contains("busy"));
+    assert!(
+        r[2..]
+            .iter()
+            .all(|r| text(r).contains("\"released\": true"))
+    );
+}
+
+#[test]
+fn cancellation_ends_only_the_wait_with_the_matching_id() {
+    let release = Latch::default();
+    let (out, buf) = Out::new({
+        let release = release.clone();
+        move |reply| {
+            if reply["id"] == 2 {
+                release.release();
+            }
+        }
+    });
+    let cancel = json!({"jsonrpc":"2.0","method":"notifications/cancelled",
+        "params":{"requestId":2}});
+    let started = Arc::new(AtomicUsize::new(0));
+    // Release the cancellation line only once both calls have entered their waits.
+    let mut input = Lockstep {
+        pending: [format!("{cancel}\n").into_bytes()].into(),
+        cur: [tool(1, "seyal_agent_wait"), tool(2, "seyal_agent_wait")]
+            .concat()
+            .into_bytes(),
+        pos: 0,
+        delivered: 2,
+        answered: started.clone(),
+    };
+    serve_concurrent(
+        &mut input,
+        out,
+        8,
+        |cancellation: Option<Arc<WaitCancellation>>| {
+            let release = release.clone();
+            let cancellation = cancellation.unwrap();
+            let started = started.clone();
+            Box::new(move |_, _| {
+                started.fetch_add(1, SeqCst);
+                let end = Instant::now() + BOUND;
+                while !cancellation.is_cancelled() && Instant::now() < end {
+                    if *release.0.0.lock().unwrap() {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                Ok(json!({"cancelled": cancellation.is_cancelled()}))
+            })
+        },
+    )
+    .unwrap();
+    let r = replies(&buf);
+    assert_eq!(ids(&r), [2, 1]);
+    assert_eq!(r[0]["error"]["code"], -32800);
+    assert!(text(&r[1]).contains("\"cancelled\": false"));
 }
 
 /// Input that gives out the next request only once every earlier request has been answered, as
@@ -234,11 +337,30 @@ impl BufRead for Lockstep {
 }
 
 #[test]
+fn pipelined_routine_calls_run_in_input_order() {
+    let (out, buf) = Out::new(|_| {});
+    let input = [tool(1, "seyal_pane_new"), tool(2, "seyal_layout_get")].concat();
+    serve_concurrent(&mut Cursor::new(input), out, 8, |_| {
+        let mut created = false;
+        Box::new(move |action, _| {
+            if action == "pane.new" {
+                created = true;
+            }
+            Ok(json!({"created": created}))
+        })
+    })
+    .unwrap();
+    let r = replies(&buf);
+    assert_eq!(ids(&r), [1, 2]);
+    assert!(text(&r[1]).contains("\"created\": true"));
+}
+
+#[test]
 fn a_client_that_waits_for_each_reply_uses_one_connection() {
     let made = Arc::new(AtomicUsize::new(0));
     let factory = {
         let made = made.clone();
-        move || -> CallFn {
+        move |_| -> CallFn {
             made.fetch_add(1, SeqCst);
             Box::new(|_, _| Ok(json!({"ok": true})))
         }
@@ -274,7 +396,7 @@ fn each_concurrent_request_gets_its_own_connection_and_its_own_reply() {
     let release = Latch::default();
     let factory = {
         let (made, release) = (made.clone(), release.clone());
-        move || -> CallFn {
+        move |_| -> CallFn {
             made.fetch_add(1, SeqCst);
             let release = release.clone();
             Box::new(move |_, _| Ok(json!({"released": release.wait()})))
@@ -315,7 +437,7 @@ fn a_closed_output_ends_the_server_with_the_write_error() {
         &mut Cursor::new(input.into_bytes()),
         out,
         4,
-        || -> CallFn { Box::new(|_, _| Ok(json!({}))) },
+        |_| -> CallFn { Box::new(|_, _| Ok(json!({}))) },
     )
     .unwrap_err();
     assert_eq!(e.to_string(), "peer closed");
@@ -327,7 +449,7 @@ fn an_oversized_line_is_refused_and_reading_goes_on() {
     let mut input = vec![b'x'; seyal_core::mcp::MAX_LINE_BYTES + 1];
     input.push(b'\n');
     input.extend_from_slice(ping(7).as_bytes());
-    serve_concurrent(&mut Cursor::new(input), out, 4, || -> CallFn {
+    serve_concurrent(&mut Cursor::new(input), out, 4, |_| -> CallFn {
         Box::new(|_, _| Ok(json!({})))
     })
     .unwrap();
