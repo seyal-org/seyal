@@ -266,6 +266,11 @@ fn legacy_hooks(rt: &Arc<Runtime>, kind: &str) -> Option<LegacyHooks> {
     })
 }
 
+/// The state a TOML `notify` entry reports (its manifest data has one row).
+fn notify_state(l: &LegacyHooks) -> &str {
+    l.events.first().map_or("idle", |(_, s)| s.as_str())
+}
+
 fn snippet(kind: &str, l: &LegacyHooks) -> Value {
     let approval = "yes: you apply it (integration.hook_install with confirm) or paste it yourself";
     match l.mechanism {
@@ -285,7 +290,7 @@ fn snippet(kind: &str, l: &LegacyHooks) -> Value {
         }
         LegacyMechanism::TomlNotify => {
             json!({"kind": kind, "format": "toml", "target_hint": "config.toml: a top-level notify entry",
-            "content": format!("notify = [\"/bin/sh\", \"-c\", {:?}]", report_cmd("idle")), "events": l.events, "verified": false,
+            "content": format!("notify = [\"/bin/sh\", \"-c\", {:?}]", report_cmd(notify_state(l))), "events": l.events, "verified": false,
             "needs_approval": approval})
         }
     }
@@ -311,13 +316,6 @@ fn profile_snippet(rt: &Arc<Runtime>, kind: &str) -> Option<Value> {
 const TOML_BEGIN: &str = "# seyal-managed:begin";
 const TOML_END: &str = "# seyal-managed:end";
 
-/// Whether the user's own config (outside our managed block) already has a top-level `notify`,
-/// in any spelling TOML allows. `None` when that text is not valid TOML at all.
-fn root_notify(outside: &str) -> Option<bool> {
-    let doc: toml_edit::DocumentMut = outside.parse().ok()?;
-    Some(doc.contains_key("notify"))
-}
-
 /// The managed block for a TOML config: one top-level `notify` entry between marker lines.
 /// Only that block is ever added or removed; a `notify` the user wrote is never replaced.
 fn toml_install(pp: &Path, install: bool, confirm: bool, snippet: &str) -> CallResult {
@@ -334,34 +332,20 @@ fn toml_install(pp: &Path, install: bool, confirm: bool, snippet: &str) -> CallR
     } else {
         String::new()
     };
-    // Nothing is decided from raw lines until the whole file is known to be valid TOML.
-    let Ok(original) = text.parse::<toml_edit::DocumentMut>() else {
-        return Err(err(
-            "refused",
-            "the config is not valid TOML; it was not touched",
-        ));
-    };
-    // Locate the block by byte range in the original text; nothing is split or rejoined.
-    let (mut outside, mut inside, mut in_block) = (String::new(), Vec::new(), false);
+    let (mut outside, mut inside, mut in_block) = (Vec::new(), Vec::new(), false);
     let (mut begins, mut ends) = (0, 0);
-    let (mut start, mut stop, mut at) = (0, 0, 0);
-    for raw in text.split_inclusive('\n') {
-        let line = raw.trim();
-        let (from, to) = (at, at + raw.len());
-        at = to;
-        match line {
+    for line in text.lines() {
+        match line.trim() {
             TOML_BEGIN if !in_block => {
                 in_block = true;
                 begins += 1;
-                start = from;
             }
             TOML_END if in_block => {
                 in_block = false;
                 ends += 1;
-                stop = to;
             }
             _ if in_block => inside.push(line),
-            _ => outside.push_str(raw),
+            _ => outside.push(line),
         }
     }
     if in_block || begins != ends || begins > 1 {
@@ -370,65 +354,41 @@ fn toml_install(pp: &Path, install: bool, confirm: bool, snippet: &str) -> CallR
             "the managed block is damaged or duplicated; it was not touched",
         ));
     }
-    // A block is ours only when it holds exactly our one line and that line is a root `notify`
-    // of the parsed file (a marker pair inside a string, or a block after a table header, is not).
-    if begins == 1 && (inside != [snippet] || !original.contains_key("notify")) {
+    // A notify of the user's own (outside our block) is theirs: refuse rather than shadow it.
+    // TOML forbids a duplicate key, so adding ours next to it would break their config.
+    if install
+        && outside
+            .iter()
+            .any(|l| l.trim_start().starts_with("notify") && l.contains('='))
+    {
         return Err(err(
             "refused",
-            "the managed block was edited; it was not touched",
+            "the config already has its own notify entry; it was not touched (combine them by hand using integration.hook_snippet)",
         ));
     }
+    let mut rest = outside.join("\n");
+    while rest.starts_with('\n') {
+        rest.remove(0);
+    }
+    let new = if install {
+        format!(
+            "{TOML_BEGIN}\n{snippet}\n{TOML_END}\n{}{rest}{}",
+            if rest.is_empty() { "" } else { "\n" },
+            if rest.is_empty() { "" } else { "\n" }
+        )
+    } else if rest.is_empty() {
+        String::new()
+    } else {
+        format!("{rest}\n")
+    };
+    let unchanged = if install {
+        begins == 1 && inside == [snippet] && text == new
+    } else {
+        begins == 0
+    };
     let changes = vec![
         json!({"op": if install { "set" } else { "remove" }, "key": "notify", "event": "agent-turn-complete"}),
     ];
-    // No block to remove: nothing to do, whatever else the file holds.
-    if !install && begins == 0 {
-        return Ok(if confirm {
-            json!({"applied": false, "changes": changes, "idempotent": true})
-        } else {
-            json!({"applied": false, "would_change": false, "changes": changes, "needs": "repeat with confirm:true to write; the file is backed up first"})
-        });
-    }
-    // A notify of the user's own (outside our block) is theirs: refuse rather than shadow it.
-    // TOML forbids a duplicate key, so adding ours next to it would break their config.
-    if install {
-        match root_notify(&outside) {
-            Some(false) => {}
-            Some(true) => {
-                return Err(err(
-                    "refused",
-                    "the config already has its own notify entry; it was not touched (combine them by hand using integration.hook_snippet)",
-                ));
-            }
-            None => {
-                return Err(err(
-                    "refused",
-                    "the config is not valid TOML outside the managed block; it was not touched",
-                ));
-            }
-        }
-    }
-    // Only the block's own lines are added or removed; every other byte is the original's.
-    let new = if install && begins == 1 {
-        text.clone()
-    } else if install {
-        let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
-        format!("{TOML_BEGIN}{eol}{snippet}{eol}{TOML_END}{eol}{text}")
-    } else {
-        format!("{}{}", &text[..start], &text[stop..])
-    };
-    // Every proposed write is checked: it must parse, and carry our root `notify` exactly when
-    // installing and none when uninstalling.
-    let valid = new
-        .parse::<toml_edit::DocumentMut>()
-        .is_ok_and(|d| d.contains_key("notify") == install);
-    if !valid {
-        return Err(err(
-            "refused",
-            "the change would not be valid TOML; it was not touched",
-        ));
-    }
-    let unchanged = text == new;
     if !confirm {
         return Ok(
             json!({"applied": false, "would_change": !unchanged, "changes": changes, "needs": "repeat with confirm:true to write; the file is backed up first"}),
@@ -447,35 +407,11 @@ fn toml_install(pp: &Path, install: bool, confirm: bool, snippet: &str) -> CallR
     Ok(json!({"applied": !unchanged, "changes": changes, "idempotent": true}))
 }
 
-/// The states `report_cmd` is ever called with: the only commands Seyal writes.
-const OUR_STATES: [&str; 3] = ["working", "blocked", "idle"];
-
-/// Whether a command is exactly one Seyal generates (a mere mention of the marker is not).
-fn is_ours(command: &str) -> bool {
-    OUR_STATES.iter().any(|s| report_cmd(s) == command)
-}
-
-/// Removes every command Seyal generates exactly from one event's groups, whatever the event is called.
-/// A group keeps the user's own commands and goes only when this emptied it. Returns whether
-/// anything was removed.
-fn strip_ours(list: &mut Vec<Value>) -> bool {
-    let mut removed = false;
-    list.retain_mut(|g| {
-        let Some(cmds) = g.get_mut("hooks").and_then(Value::as_array_mut) else {
-            return true;
-        };
-        let n = cmds.len();
-        cmds.retain(|h| !h["command"].as_str().is_some_and(is_ours));
-        removed |= cmds.len() != n;
-        !(cmds.is_empty() && cmds.len() != n)
-    });
-    removed
-}
-
-/// Install or remove Seyal's entries. Cleanup visits every event in the file and touches only
-/// commands Seyal generates exactly, so an entry an earlier manifest placed under another name goes too.
 fn merge_hooks(doc: &mut Value, legacy: &LegacyHooks, install: bool) -> Vec<Value> {
     let mut changes = vec![];
+    if !doc.is_object() {
+        return changes;
+    }
     let Some(root) = doc.as_object_mut() else {
         return changes;
     };
@@ -483,31 +419,35 @@ fn merge_hooks(doc: &mut Value, legacy: &LegacyHooks, install: bool) -> Vec<Valu
     let Some(hooks) = hooks.as_object_mut() else {
         return changes;
     };
-    let mut had: Vec<String> = vec![];
-    for (event, list) in hooks.iter_mut() {
-        if list.as_array_mut().is_some_and(strip_ours) {
-            had.push(event.clone());
+    let is_ours = |e: &Value| {
+        e["hooks"].as_array().is_some_and(|a| {
+            a.iter()
+                .any(|h| h["command"].as_str().is_some_and(|c| c.contains(MARK)))
+        })
+    };
+    let rows = legacy
+        .events
+        .iter()
+        .map(|(e, s)| (e.as_str(), Some(s.as_str())))
+        .chain(legacy.remove.iter().map(|e| (e.as_str(), None)));
+    for (event, state) in rows {
+        if state.is_none() && !hooks.contains_key(event) {
+            continue;
         }
-    }
-    if install {
-        for (event, state) in &legacy.events {
-            let list = hooks.entry(event.clone()).or_insert_with(|| json!([]));
-            let Some(list) = list.as_array_mut() else {
-                continue;
-            };
+        let list = hooks.entry(event.to_string()).or_insert_with(|| json!([]));
+        let Some(list) = list.as_array_mut() else {
+            continue;
+        };
+        let before = list.len();
+        let had = list.iter().any(is_ours);
+        list.retain(|e| !is_ours(e));
+        if let (true, Some(state)) = (install, state) {
             list.push(json!({"hooks": [{"type": "command", "command": report_cmd(state)}]}));
-            let action = if had.contains(event) {
-                "updated"
-            } else {
-                "added"
-            };
-            changes.push(json!({"event": event, "action": action}));
-        }
-    }
-    for event in &had {
-        if !(install && legacy.events.iter().any(|(e, _)| e == event)) {
+            changes.push(json!({"event": event, "action": if had { "updated" } else { "added" }}));
+        } else if had {
             changes.push(json!({"event": event, "action": "removed"}));
         }
+        let _ = before;
     }
     hooks.retain(|_, v| v.as_array().is_none_or(|a| !a.is_empty()));
     if hooks.is_empty()
@@ -780,9 +720,6 @@ mod hook_tests {
         json!([{"hooks": [{"type": "command", "command": report_cmd(state)}]}])
     }
 
-    /// The built-in kind these tests exercise.
-    const KIND: &str = "claude";
-
     fn legacy_of(kind: &str) -> LegacyHooks {
         crate::agents::manifest::Manifest::builtin().kinds[kind]
             .legacy_hooks
@@ -799,7 +736,7 @@ mod hook_tests {
             "Notification": [theirs.clone(), ours("blocked")[0].clone()],
             "Stop": ours("idle"),
         }});
-        let legacy = legacy_of(KIND);
+        let legacy = legacy_of("claude");
         let changes = merge_hooks(&mut doc, &legacy, true);
         assert!(
             changes.contains(&json!({"event": "Notification", "action": "removed"})),
@@ -827,122 +764,6 @@ mod hook_tests {
         let mut old = json!({"hooks": {"Notification": ours("blocked")}});
         merge_hooks(&mut old, &legacy, true);
         assert!(old["hooks"].get("Notification").is_none(), "{old}");
-    }
-
-    fn cmd(c: &str) -> Value {
-        json!({"type": "command", "command": c})
-    }
-
-    /// A custom manifest that moves its event leaves nothing marked under the old name, and the
-    /// user's own hook under that name stays.
-    #[test]
-    fn cleanup_scans_every_event_so_a_renamed_custom_event_is_not_stranded() {
-        let theirs = json!({"hooks": [cmd("mine")]});
-        let alpha = LegacyHooks {
-            events: vec![("Alpha".into(), "working".into())],
-            ..legacy_of(KIND)
-        };
-        let beta = LegacyHooks {
-            events: vec![("Beta".into(), "working".into())],
-            ..alpha.clone()
-        };
-        let mut doc = json!({"hooks": {"Alpha": [theirs.clone()]}});
-        merge_hooks(&mut doc, &alpha, true);
-        merge_hooks(&mut doc, &beta, true);
-        assert_eq!(doc["hooks"]["Alpha"], json!([theirs]), "{doc}");
-        assert_eq!(doc["hooks"]["Beta"].as_array().unwrap().len(), 1);
-        merge_hooks(&mut doc, &beta, false);
-        assert_eq!(doc, json!({"hooks": {"Alpha": [theirs]}}), "{doc}");
-    }
-
-    /// A user command that only mentions the marker is never Seyal's.
-    #[test]
-    fn a_command_merely_mentioning_the_marker_survives() {
-        let mine = json!({"hooks": [{"type": "command", "command": format!("echo '{MARK}'")}]});
-        let before = json!({"hooks": {"PreToolUse": [mine]}});
-        let mut doc = before.clone();
-        merge_hooks(&mut doc, &legacy_of(KIND), true);
-        assert_eq!(doc["hooks"]["PreToolUse"], before["hooks"]["PreToolUse"]);
-        merge_hooks(&mut doc, &legacy_of(KIND), false);
-        assert_eq!(doc, before);
-    }
-
-    /// A group holding both a Seyal command and the user's own keeps the user's.
-    #[test]
-    fn a_group_shared_with_the_users_own_command_keeps_it() {
-        let mine = cmd("echo mine");
-        let legacy = legacy_of(KIND);
-        let mixed = json!({"hooks": [mine.clone(), report_cmd_entry("idle")]});
-        let mut doc = json!({"hooks": {"Stop": [mixed.clone()]}});
-        merge_hooks(&mut doc, &legacy, true);
-        let stop = doc["hooks"]["Stop"].as_array().unwrap();
-        let all: Vec<&Value> = stop
-            .iter()
-            .flat_map(|g| g["hooks"].as_array().unwrap())
-            .collect();
-        assert!(all.contains(&&mine), "{doc}");
-        assert_eq!(
-            all.iter()
-                .filter(|h| h["command"].as_str().unwrap().contains(MARK))
-                .count(),
-            1
-        );
-        let mut doc = json!({"hooks": {"Stop": [mixed]}});
-        merge_hooks(&mut doc, &legacy, false);
-        assert_eq!(
-            doc,
-            json!({"hooks": {"Stop": [{"hooks": [mine]}]}}),
-            "{doc}"
-        );
-    }
-
-    /// The user's own top-level `notify` is seen in every TOML spelling, and only at the root:
-    /// a `notify` inside another table does not clash with ours.
-    #[test]
-    fn a_users_root_notify_is_seen_in_every_toml_spelling() {
-        for text in [
-            "notify = [\"x\"]\n",
-            "  notify=[\"x\"]\n",
-            "\"notify\" = [\"x\"]\n",
-            "\"not\\u0069fy\" = [\"x\"]\n",
-            "'notify' = [\"x\"]\n",
-            "\"notify\" . enabled = true\n",
-            "notify.enabled = true\n",
-            "[notify]\nenabled = true\n",
-        ] {
-            assert_eq!(super::root_notify(text), Some(true), "{text}");
-        }
-        for text in [
-            "notifications = true\n",
-            "# notify = nope\n",
-            "text = \"\"\"\nnotify = 1\n\"\"\"\n",
-            "\"notify.enabled\" = true\n",
-            "[other]\n  notify = [\"x\"]\n",
-            "",
-        ] {
-            assert_eq!(super::root_notify(text), Some(false), "{text}");
-        }
-        assert_eq!(super::root_notify("this is = not [valid"), None);
-    }
-
-    /// Entries the cleanup does not own (scalars, groups without `hooks`) are left as they were,
-    /// and nothing is inserted into them.
-    #[test]
-    fn foreign_entries_under_any_event_are_left_untouched() {
-        let legacy = legacy_of(KIND);
-        let foreign = json!({"hooks": {
-            "Custom": [42, {"note": "x"}, {"hooks": "not a list"}],
-            "Stop": [{"hooks": [cmd("echo mine")]}],
-        }});
-        let mut doc = foreign.clone();
-        merge_hooks(&mut doc, &legacy, true);
-        merge_hooks(&mut doc, &legacy, false);
-        assert_eq!(doc["hooks"]["Custom"], foreign["hooks"]["Custom"], "{doc}");
-        assert_eq!(doc["hooks"]["Stop"], foreign["hooks"]["Stop"], "{doc}");
-    }
-
-    fn report_cmd_entry(state: &str) -> Value {
-        cmd(&report_cmd(state))
     }
 
     #[test]

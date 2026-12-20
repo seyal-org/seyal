@@ -27,15 +27,7 @@ Review the diff and repeat the relevant command with `--yes` to apply it. The he
 
 The first edit to an existing configuration keeps a `.before-seyal` backup. Installing again preserves existing Seyal entries. Apply hook changes using the agent's normal config-loading behavior. Codex's configured event names have yet to be verified against a live Codex session.
 
-**Not in release 2026.12.16:** the older `integration.hook_install` action also picks its method from the kind's manifest, in an optional `legacy_hooks` entry (`mechanism` `json` or `toml_notify`, `events` as `[event, state]` rows, and for `json` a `remove` list kept for compatibility: it is validated but cleanup does not use it, because cleanup scans every event for the commands Seyal generates). A kind without it gets the same "unsupported" answer as before.
-
-**Not in release 2026.12.16:** each `legacy_hooks` state is `working`, `blocked` or `idle`, and a `json` event may not also be listed in `remove`.
-
-**Not in release 2026.12.16:** a `toml_notify` entry is a single row, exactly `["agent-turn-complete", "idle"]`.
-
-**Not in release 2026.12.16:** for `json` settings, uninstalling and installing again remove only commands that are exactly ones Seyal generates (a command of yours that merely mentions the marker text stays), under any event in the file, and leave your own hooks, including ones in the same group. An event left with no hooks after that is removed. A `toml_notify` kind adds or removes only its managed block: only the block's bytes change, and your line endings and every other byte stay as they were. Uninstalling when there is no managed block changes nothing. It refuses invalid TOML, refuses to install beside a root `notify` key of your own, and refuses to touch a managed block that was edited.
-
-**Not in release 2026.12.16:** changing `legacy_hooks` on a kind that already exists needs approval, as changing its `hooks` profile does.
+**Not in release 2026.12.16:** the older `integration.hook_install` action also picks its method from the kind's manifest, in an optional `legacy_hooks` entry (`mechanism` `json` or `toml_notify`, `events` as `[event, state]` rows, and for `json` a `remove` list of old events to clear). A kind without it gets the same "unsupported" answer as before.
 
 ## Add hooks for another agent kind
 
