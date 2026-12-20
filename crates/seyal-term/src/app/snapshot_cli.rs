@@ -54,7 +54,7 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
         }
         index += 1;
     }
-    let output = output.ok_or("usage: seyal-term --snapshot <out.png> [--size 1280x800] [--scale 2] [--script steps.json]")?;
+    let output = output.ok_or("usage: seyal-term --snapshot <out.png> [--size 1280x800] [--scale 2] [--script steps.json] (reads no config file unless SEYAL_CONFIG names one)")?;
     let width = (logical_size.0 as f32 * scale).round() as u32;
     let height = (logical_size.1 as f32 * scale).round() as u32;
     if width == 0 || height == 0 || width > 4096 || height > 4096 {
@@ -67,8 +67,13 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
         Vec::new()
     };
     let mut app = App::with_runtime(None, Runtime::new());
+    // A window hears Core's events while a script waits; so does a capture.
+    let mut events = app.rt.events();
+    let mut events_after = 0u64;
+    let mut clock_at: Option<Duration> = None;
+    let mut created_workspace: Option<String> = None;
     // Screenshots must not depend on the machine's terminal config or appearance.
-    app.call("theme.apply", json!({"name":"dark"}));
+    app.call("theme.apply", json!({"name":"app"}));
     app.call(
         "settings.set",
         json!({"key":"ui.appearance","value":"dark"}),
@@ -88,6 +93,14 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
         )
         .map_err(|e| e.message)?;
     app.refresh_layout();
+    // A capture reads no config file, so it never depends on the machine it runs on. With
+    // SEYAL_CONFIG set it reads that file as a live window reads its own, over the defaults
+    // above, so a capture can show what a person with that file sees.
+    if std::env::var_os("SEYAL_CONFIG").is_some() {
+        app.rt
+            .call("config.reload", json!({}))
+            .map_err(|e| format!("SEYAL_CONFIG: {}", e.message))?;
+    }
     // Same font resolution as the live window (setting, else terminal config, else defaults), so
     // snapshots show what users see. `SEYAL_SNAPSHOT_FONT` pins a family for deterministic tests.
     app.settings();
@@ -105,6 +118,10 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
     app.force_dirty = true;
     let (mut painter, info, _) =
         pollster::block_on(create_headless()).map_err(|error| format!("no GPU: {error}"))?;
+    if let Ok(font) = std::env::var("SEYAL_SNAPSHOT_UI_FONT") {
+        app.ui_font = font;
+    }
+    painter.set_ui_font(&app.ui_font);
     painter.set_font_size(app.font_size);
     painter.set_font_options(
         app.font_family.clone(),
@@ -231,16 +248,21 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 "right" => app.open_workspace_row_menu(),
                 "down" if app.link_modifier_held() => app.press_with_modifier(),
                 "down" => {
-                    if !app.activate_toolbar_at_pointer() && !app.begin_divider_drag() {
+                    if !app.activate_toolbar_at_pointer()
+                        && !app.begin_float_drag()
+                        && !app.begin_divider_drag()
+                    {
                         app.begin_pane_drag_at_pointer();
                     }
                 }
                 "move" if app.tab_drag.is_some() => app.update_tab_drag(),
                 "move" if app.resize_drag.is_some() => app.update_divider_drag(),
+                "move" if app.float_drag.is_some() => app.update_float_drag(),
                 "move" if app.pane_drag.is_some() => app.update_pane_drag_at_pointer(),
                 "move" => app.update_hover_link(),
                 "up" if app.tab_drag.is_some() => app.finish_tab_drag(),
                 "up" if app.resize_drag.is_some() => app.end_divider_drag(),
+                "up" if app.float_drag.is_some() => app.end_float_drag(),
                 "up" => app.finish_pane_drag_at_pointer(),
                 _ => return Err(format!("unknown mouse event {kind}")),
             }
@@ -288,6 +310,10 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 }
                 std::thread::sleep(Duration::from_millis(50));
             }
+        } else if let Some(action) = step["open_form"].as_str() {
+            // The form an action opens from a menu or the palette (the same path for both).
+            app.open_palette_for(action);
+            app.settle_palette();
         } else if let Some(open) = step["open_confirm"].as_object() {
             // The question an action asks, as the palette would reach it.
             let action = open.get("action").and_then(Value::as_str).unwrap_or("");
@@ -320,8 +346,35 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             ));
             app.confirm_hover();
             app.confirm_click();
+        } else if step["hints_elapse"].as_bool() == Some(true) {
+            // The pause has passed: the badges for a held command key, the tooltip or the card
+            // for what the pointer rests on, as they show after their delays.
+            let focused = std::mem::replace(&mut app.window_focused, true);
+            app.hints_modifiers_changed();
+            app.window_focused = focused;
+            app.hints_tick(Instant::now() + Duration::from_secs(3600));
+            app.sync();
         } else if let Some(wait) = step["wait_ms"].as_u64() {
             std::thread::sleep(Duration::from_millis(wait.min(30_000)));
+            let batch = events.poll(&mut events_after);
+            if let Some(last) = batch
+                .as_array()
+                .and_then(|b| b.last())
+                .and_then(|e| e["seq"].as_u64())
+            {
+                events_after = events_after.max(last);
+                app.apply_events(batch);
+            }
+        } else if let Some(ms) = step["advance_ms"].as_u64() {
+            // The next capture shows every running animation `ms` after it started, however long
+            // the capture takes (a deterministic clock).
+            clock_at = Some(Duration::from_millis(ms.min(30_000)));
+        } else if step["motion"].as_bool() == Some(true) {
+            // Lets the sheet animate, so a capture after a wait shows a transition part way.
+            app.animations = true;
+            app.reduced_motion = false;
+            app.os_reduced_motion = false;
+            app.os_high_contrast = false;
         } else if step.get("settings_open").is_some() {
             // Opens the Settings sheet, optionally with a search already typed.
             app.open_settings(step["settings_open"].as_str());
@@ -362,6 +415,13 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                     find.query.push_str(step["text"].as_str().unwrap_or(""));
                 }
                 app.find_run(None);
+                app.force_dirty = true;
+                app.sync();
+                continue;
+            }
+            if app.overlay == Overlay::Connections {
+                app.query.push_str(step["text"].as_str().unwrap_or(""));
+                app.selected = 0;
                 app.force_dirty = true;
                 app.sync();
                 continue;
@@ -466,6 +526,12 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 }
             }
             if let Some(named) = named
+                && app.overlay == Overlay::Connections
+            {
+                app.connections_key(&WinitKey::Named(named), None);
+                continue;
+            }
+            if let Some(named) = named
                 && app.overlay == Overlay::Bell
             {
                 app.bell_key(&WinitKey::Named(named));
@@ -495,6 +561,16 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             }
             if key.eq_ignore_ascii_case("Bell") {
                 app.open_bell();
+            } else if key.eq_ignore_ascii_case("Workspaces") {
+                app.toggle_workspaces();
+            } else if key.eq_ignore_ascii_case("Connections") {
+                app.toggle_connections();
+            } else if key.eq_ignore_ascii_case("Keymap") {
+                app.open_keymap();
+            } else if key.eq_ignore_ascii_case("SearchPanes") {
+                app.open_pane_search();
+            } else if key.eq_ignore_ascii_case("Hints") {
+                app.open_hints();
             } else if key.eq_ignore_ascii_case("Cmd+Shift+P")
                 || key.eq_ignore_ascii_case("Ctrl+Shift+P")
             {
@@ -527,8 +603,7 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 app.refresh_layout();
                 app.force_dirty = true;
             } else if key.eq_ignore_ascii_case("Activity") {
-                app.refresh_work_page();
-                app.set_overlay(Overlay::Work);
+                app.set_panel("activity", true, false);
             } else if key == "CloseWindow" {
                 app.request_quit(quit::Verb::Close);
             } else if key.eq_ignore_ascii_case("Cmd+Q") {
@@ -615,6 +690,11 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             if params["workspace"] == "active" {
                 params["workspace"] = json!(app.workspace);
             }
+            // Likewise "created" names the workspace the last bare `workspace.create` made.
+            if params["workspace"] == "created" {
+                params["workspace"] =
+                    json!(created_workspace.clone().ok_or("no created workspace")?);
+            }
             if params["tab"] == "active" {
                 let workspace = active_workspace(&app.last_layout);
                 let index = workspace
@@ -638,6 +718,13 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             {
                 params["argv"] = json!(["/bin/sh", "-i"]);
             }
+            if action == "workspace.create" && step["bare"].as_bool() == Some(true) {
+                // As the CLI makes one: no first tab, so the workspace is empty.
+                let made = app.call(action, params.clone());
+                created_workspace = made["workspace"].as_str().map(str::to_owned);
+                app.refresh_layout();
+                continue;
+            }
             app.action(action, params.clone());
             if matches!(action, "agent.start" | "agent.report") {
                 app.refresh_agent_status();
@@ -654,11 +741,19 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             if action == "request.create" {
                 app.replace_pending(|a| a.refresh_pending());
             }
+        } else if let Some(destination) = step["open_host_pane"].as_str() {
+            // The Open Pane path of the Connections popover, for a fixture host.
+            app.open_host_pane(destination);
+            app.refresh_layout();
+            app.refresh_hosts();
         } else if let Some(path) = step["snapshot"].as_str() {
             app.refresh_agent_status();
             // A window looks again every few seconds; a capture looks right now.
             app.panels.changes_at = None;
             app.refresh_panels();
+            if let Some(elapsed) = clock_at.take() {
+                app.anchor_animations(elapsed);
+            }
             app.force_dirty = true;
             app.sync();
             let frame = app.render_snapshot(&mut painter)?;

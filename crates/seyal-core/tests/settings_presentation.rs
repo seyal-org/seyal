@@ -50,14 +50,25 @@ fn settings_rows_carry_presentation_for_any_client() {
     let signals = get("ui.pane_signals");
     assert_eq!(signals["presentation"]["control"], "segmented");
     assert_eq!(signals["presentation"]["options"][1]["label"], "Quiet");
-    assert_eq!(signals["presentation"]["section"], "agents");
+    assert_eq!(signals["presentation"]["section"], "interface");
+    assert_eq!(signals["presentation"]["card"], "Pane header");
+    // The stored name of the rail is `collapsed`; people read Rail.
+    let sidebar = get("ui.sidebar");
+    let options = sidebar["presentation"]["options"].as_array().unwrap();
+    let pair = |i: usize| (options[i]["value"].clone(), options[i]["label"].clone());
+    assert_eq!(pair(1), (json!("collapsed"), json!("Rail")));
     let snaps = get("timeline.snapshots");
     assert_eq!(snaps["presentation"]["label"], "Screen history");
     assert_eq!(snaps["presentation"]["consent"], true);
-    let raw = get("term.scrollback_bytes");
-    // A resource limit is still a setting (get, set, tools, docs); clients leave it out of
-    // their window because it is marked file only.
+    // A template or list with no good control is still a setting (get, set, tools, docs);
+    // clients list it under Advanced, Configuration file only, and offer to reveal its key.
+    let raw = get("term.title_template");
     assert_eq!(raw["presentation"]["file_only"], true);
+    assert_eq!(raw["presentation"]["card"], "Configuration file only");
+    // Memory sizes are presets in the window.
+    let mem = get("term.scrollback_bytes");
+    assert_eq!(mem["presentation"]["file_only"], false);
+    assert_eq!(mem["presentation"]["control"], "select");
     assert_eq!(get("ui.pane_signals")["presentation"]["file_only"], false);
     // Search matches labels and help, not only keys and descriptions.
     let by_label = ok(
@@ -147,4 +158,34 @@ fn the_section_filter_is_the_key_prefix_not_the_window_section() {
         .map(|x| x["presentation"]["section"].as_str().unwrap())
         .collect();
     assert!(windows.len() > 1, "{windows:?}");
+}
+
+/// An agent can understand every key without the code: each row names what it does, what it
+/// accepts and shows a line that sets it.
+#[test]
+fn every_setting_row_has_a_description_allowed_values_and_an_example() {
+    let r = Runtime::new();
+    let all = ok(&r, "settings.list", json!({}));
+    for row in all.as_array().unwrap() {
+        let key = row["key"].as_str().unwrap();
+        assert!(row.get("default").is_some(), "{key} has no default");
+        for field in ["description", "allowed", "example", "type"] {
+            assert!(
+                !row[field].is_null() && row[field] != json!(""),
+                "{key} has no {field}"
+            );
+        }
+        let (table, name) = key.split_once('.').unwrap();
+        let example = row["example"].as_str().unwrap();
+        assert!(
+            example.contains(&format!("[{table}]")) && example.contains(name),
+            "{key}: {example}"
+        );
+        assert!(
+            seyal_core::userconfig::parse(&format!("version = 1\n{example}\n"))
+                .problems
+                .is_empty(),
+            "{key}: its example is not valid in the config file: {example}"
+        );
+    }
 }

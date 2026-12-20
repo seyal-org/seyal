@@ -284,6 +284,10 @@
     "pane.close_others": "scope=control effect=destroy sens=normal idem=once cancel=none class=targeted targets=[pane:pane] approvable=true schedulable=true",
     "pane.cycle": "scope=control effect=mutate sens=normal idem=repeatable cancel=none class=targeted targets=[pane:pane] approvable=true schedulable=true",
     "pane.detach": "scope=control effect=mutate sens=normal idem=repeatable cancel=none class=targeted targets=[pane:pane] approvable=true schedulable=true",
+    "pane.dock": "scope=control effect=mutate sens=normal idem=once cancel=none class=targeted targets=[pane:pane] approvable=true schedulable=true",
+    "pane.float": "scope=control effect=mutate sens=normal idem=once cancel=none class=targeted targets=[pane:pane] approvable=true schedulable=true",
+    "pane.float_rect": "scope=control effect=mutate sens=normal idem=repeatable cancel=none class=targeted targets=[pane:pane] approvable=true schedulable=true",
+    "pane.float_toggle": "scope=control effect=mutate sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true",
     "pane.focus": "scope=control effect=mutate sens=normal idem=repeatable cancel=none class=targeted targets=[pane:pane] approvable=true schedulable=true",
     "pane.focus_directional": "scope=control effect=mutate sens=normal idem=repeatable cancel=none class=targeted targets=[pane:pane] approvable=true schedulable=true",
     "pane.focus_previous": "scope=control effect=mutate sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true",
@@ -542,5 +546,5 @@
     "worktree.list": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true",
     "worktree.remove": "scope=control effect=destroy sens=normal idem=repeatable cancel=none class=untargeted targets=[] approvable=true schedulable=true"
   },
-  "policy_revision": 9
+  "policy_revision": 10
 }

@@ -17,6 +17,15 @@ fn opened() -> App {
     app
 }
 
+/// The rows that are not a jump to a tab.
+fn actions_only(app: &App) -> Vec<Value> {
+    app.filtered
+        .iter()
+        .filter(|row| !row["tab"].is_object())
+        .cloned()
+        .collect()
+}
+
 fn titles(app: &App) -> Vec<String> {
     app.filtered
         .iter()
@@ -28,8 +37,11 @@ fn titles(app: &App) -> Vec<String> {
 fn the_empty_palette_offers_popular_commands_by_their_titles() {
     let app = opened();
     assert!(!app.filtered.is_empty());
-    assert_eq!(app.filtered[0]["section"], "Popular");
-    for row in &app.filtered {
+    // The open tabs come first, then the actions.
+    assert_eq!(app.filtered[0]["section"], "Tabs");
+    let actions = actions_only(&app);
+    assert_eq!(actions[0]["section"], "Popular");
+    for row in &actions {
         let title = row["title"].as_str().unwrap();
         assert!(
             !title.contains('.') && !title.is_empty(),
@@ -125,8 +137,9 @@ fn a_run_command_is_listed_under_recent_next_time() {
     app.palette_recent.clear();
     palette_rows::remember(&mut app.palette_recent, "tab.create");
     app.refilter_now();
-    assert_eq!(app.filtered[0]["section"], "Recent");
-    assert_eq!(app.filtered[0]["name"], "tab.create");
+    let actions = actions_only(&app);
+    assert_eq!(actions[0]["section"], "Recent");
+    assert_eq!(actions[0]["name"], "tab.create");
 }
 
 #[test]
@@ -153,6 +166,36 @@ fn start_agent_opens_a_form_built_from_what_core_detects() {
     assert_eq!(
         offered, count,
         "the picker lists what Core reports, no more"
+    );
+}
+
+#[test]
+fn open_ssh_pane_here_asks_for_a_host_and_opens_the_session_beside_the_focused_pane() {
+    let mut app = opened();
+    let before = app.views.len();
+    app.open_palette_for("remote.session");
+    app.settle_palette();
+    let form = app.form.as_ref().expect("the remote.session form");
+    assert_eq!(form.action, "remote.session");
+    assert!(
+        form.fields.iter().any(|f| f.key == "host"),
+        "it asks for the host"
+    );
+    for ch in "example.invalid".chars() {
+        app.form_key(&WinitKey::Character(ch.to_string().into()));
+    }
+    app.form_key(&WinitKey::Named(NamedKey::Enter));
+    assert!(app.form.is_none(), "the form was submitted");
+    app.refresh_layout();
+    assert_eq!(
+        app.views.len(),
+        before + 1,
+        "a pane now holds the ssh session"
+    );
+    let hosts = app.call("panel.state", json!({}));
+    assert!(
+        hosts.to_string().contains("example.invalid"),
+        "the new pane is marked as running on that host: {hosts}"
     );
 }
 
@@ -452,7 +495,7 @@ fn no_palette_form_field_is_a_text_box_for_something_that_is_not_text() {
                     .find(|a| a["name"] == field.key.as_str())
                     .unwrap();
                 assert!(
-                    arg["type"] == "string" && arg["kind"].is_null(),
+                    (arg["type"] == "string" || field.help.is_some()) && arg["kind"].is_null(),
                     "{} / {} is a text box for a {}",
                     action["name"],
                     field.key,
@@ -539,34 +582,32 @@ fn typing_in_the_palette_never_waits_for_a_slow_service_and_the_newest_search_wi
     use std::sync::{Condvar, Mutex};
     let mut app = opened();
     let asked = Arc::new(AtomicUsize::new(0));
-    let counter = asked.clone();
-    // The service answers only once the test opens the gate (or after 10 s): typing that waited
-    // for it would hang, however fast or slow the machine is.
+    let answered = Arc::new(AtomicUsize::new(0));
+    // The service answers only once the test opens this gate, so how long typing takes on a
+    // loaded machine cannot change the outcome. A bounded wait keeps a regression from hanging.
     let gate = Arc::new((Mutex::new(false), Condvar::new()));
-    let held = gate.clone();
+    let (counter, done, held) = (asked.clone(), answered.clone(), gate.clone());
     app.palette_hook = Some(Arc::new(move |request: &Value| {
         counter.fetch_add(1, Ordering::SeqCst);
-        let (open, opened) = &*held;
-        drop(
-            opened
-                .wait_timeout_while(open.lock().unwrap(), Duration::from_secs(10), |o| !*o)
-                .unwrap(),
-        );
+        let (open, signal) = &*held;
+        let _ = signal
+            .wait_timeout_while(open.lock().unwrap(), Duration::from_secs(20), |open| !*open)
+            .unwrap();
+        done.fetch_add(1, Ordering::SeqCst);
         let query = request["query"].as_str().unwrap_or("").to_owned();
         json!({"search":{"results":[{"id":"x.y","scope":"control","available":true,
             "presentation":{"title":format!("Answer to {query}"),"description":"d",
                 "group":"G","visibility":"primary"}}]},"agents":[]})
     }));
     let before = titles(&app);
-    let started = Instant::now();
     for c in ["a", "b", "c"] {
         press(&mut app, ch(c), ModifiersState::empty());
     }
-    // No search can answer while the gate is shut: waiting for one would take the full 10 s.
-    assert!(
-        started.elapsed() < Duration::from_secs(5),
-        "typing waited: {:?}",
-        started.elapsed()
+    // Every key was handled while the service had answered nothing: typing never waited for it.
+    assert_eq!(
+        answered.load(Ordering::SeqCst),
+        0,
+        "typing waited for the service"
     );
     assert!(app.palette_pending);
     assert_eq!(titles(&app), before, "the list stays as it was meanwhile");
@@ -776,4 +817,82 @@ fn a_rename_to_the_name_the_agent_already_has_cannot_run() {
     assert!(!form.can_run(), "the same name");
     form.fields[1].text = "robot".into();
     assert!(form.can_run());
+}
+
+#[test]
+fn every_action_offered_in_the_ui_has_a_form_that_can_be_completed() {
+    let app = opened();
+    let all = app.call("actions.list", json!({"presentation": true}));
+    let ctx = form_build::Context::default();
+    let mut dead_ends = Vec::new();
+    for action in all.as_array().unwrap() {
+        let shown = &action["presentation"];
+        if shown["visibility"] == "automation" {
+            continue;
+        }
+        let row = json!({"name": action["name"], "args": action["args"], "form": shown["form"],
+            "fields": shown["fields"], "require": shown["require"], "preset": shown["preset"]});
+        let form = form_build::generic(&row, &ctx);
+        if let Some(why) = &form.blocked {
+            dead_ends.push(format!("{}: {why}", action["name"]));
+        }
+    }
+    assert!(
+        dead_ends.is_empty(),
+        "forms nobody can complete: {dead_ends:#?}"
+    );
+}
+
+#[test]
+fn a_confirmation_in_the_ui_says_what_will_happen() {
+    let mut app = opened();
+    let all = app.call("actions.list", json!({"presentation": true}));
+    let mut vague = Vec::new();
+    for action in all.as_array().unwrap() {
+        if action["presentation"]["visibility"] == "automation" {
+            continue;
+        }
+        let name = action["name"].as_str().unwrap();
+        if !action["args"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a["name"] == "confirm")
+        {
+            continue;
+        }
+        // These have cards of their own.
+        if matches!(
+            name,
+            "pane.terminate" | "pane.close_others" | "tab.close" | "tab.close_others"
+        ) {
+            continue;
+        }
+        let entry = app.action_entry(name);
+        let card = confirm_generic::generic(name, &json!({}), entry.as_ref());
+        let lead = card
+            .rich
+            .as_ref()
+            .map(|r| r.lead.clone())
+            .unwrap_or_default();
+        if lead.contains("asks for confirmation before it runs") {
+            vague.push(name.to_owned());
+        }
+    }
+    assert!(
+        vague.is_empty(),
+        "confirmations that say nothing: {vague:?}"
+    );
+}
+
+#[test]
+fn reset_settings_confirmation_states_the_consequence() {
+    let mut app = opened();
+    let entry = app.action_entry("settings.reset");
+    let card = confirm_generic::generic("settings.reset", &json!({"all": true}), entry.as_ref());
+    let lead = card.rich.unwrap().lead;
+    assert!(
+        lead.contains("defaults") && lead.contains("config file"),
+        "{lead}"
+    );
 }

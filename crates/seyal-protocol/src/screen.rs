@@ -299,11 +299,11 @@ impl Theme {
         let c = |hex: u32| Rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8);
         Theme {
             foreground: c(0xdee4ee),
-            background: c(0x191c22),
+            background: c(0x1d1e22),
             cursor: c(0xc9c4ff),
             accent: c(0x8f86ff),
             ansi: [
-                c(0x7a82a6),
+                c(0x7d85a9),
                 c(0xff7b8e),
                 c(0x6fd49a),
                 c(0xffb454),
@@ -353,6 +353,33 @@ impl Theme {
                 c(0x707588),
             ],
             palette: ExtendedPalette::default(),
+        }
+    }
+}
+
+impl Theme {
+    /// Sand: the warm light finish's terminal colours. The pane card is the finish's surface, the
+    /// text its ink and the cursor its accent; the colour palette is the light one.
+    pub fn seyal_sand() -> Theme {
+        let c = |hex: u32| Rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8);
+        Theme {
+            foreground: c(0x4f463c),
+            background: c(0xfffcf6),
+            cursor: c(0xa85923),
+            accent: c(0xa85923),
+            ..Theme::seyal_light()
+        }
+    }
+
+    /// Aurora: the blue-green dark finish's terminal colours, on the same footing as Sand.
+    pub fn seyal_aurora() -> Theme {
+        let c = |hex: u32| Rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8);
+        Theme {
+            foreground: c(0xd9e4ee),
+            background: c(0x131c27),
+            cursor: c(0x68d1bf),
+            accent: c(0x68d1bf),
+            ..Theme::seyal_dark()
         }
     }
 }

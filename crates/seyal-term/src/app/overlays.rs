@@ -1,5 +1,8 @@
 use super::*;
 
+/// The width of the inline rename field in the sidebar (the design's 120 pt).
+const RENAME_FIELD_WIDTH: f32 = 120.0;
+
 impl App {
     pub(super) fn set_overlay(&mut self, next: Overlay) {
         if next == self.overlay {
@@ -31,8 +34,9 @@ impl App {
             if next == Overlay::Attention {
                 self.attention_shown_at = Some(Instant::now());
             }
-            self.popover_transition = (self.motion_allowed() && next != Overlay::WorkspaceMenu)
-                .then_some((Instant::now(), true));
+            self.popover_transition = (self.motion_allowed()
+                && !matches!(next, Overlay::WorkspaceMenu))
+            .then_some((Instant::now(), true));
         }
         self.force_dirty = true;
     }
@@ -47,8 +51,13 @@ impl App {
         }
         self.force_dirty = true;
     }
-    /// Creates and focuses a workspace with the first available default name.
+    /// Creates and focuses a workspace with a name Core generates.
     pub(super) fn new_workspace(&mut self) {
+        self.new_workspace_named(None);
+    }
+
+    /// Creates and focuses a workspace; without a name Core generates one (quiet-harbor).
+    pub(super) fn new_workspace_named(&mut self, name: Option<&str>) {
         self.set_overlay(Overlay::None);
         self.overlay = Overlay::None;
         self.popover_transition = None;
@@ -56,7 +65,10 @@ impl App {
         if self.snapshot_mode {
             tab["argv"] = json!(["/bin/sh", "-i"]);
         }
-        let workspace = json!({"name":DEFAULT_WORKSPACE_NAME,"focus":true,"unique_name":true});
+        let mut workspace = json!({"focus":true,"unique_name":true});
+        if let Some(name) = name {
+            workspace["name"] = json!(name);
+        }
         self.open_terminal(tab, Some(workspace));
         self.sync();
     }
@@ -78,6 +90,7 @@ impl App {
             return;
         };
         self.ask_sidebar_name("workspace.rename", "name", json!({"workspace":id}), name);
+        self.inline_rename = Some(accessibility::NavigationTarget::Workspace(id.to_owned()));
     }
 
     pub(super) fn change_workspace_color(&mut self, id: &str) {
@@ -124,6 +137,7 @@ impl App {
             })
             .unwrap_or_else(|| "Terminal".into());
         self.ask_sidebar_name("pane.title", "title", json!({"pane":id}), title);
+        self.inline_rename = Some(accessibility::NavigationTarget::Pane(id.to_owned()));
     }
 
     pub(super) fn rename_tab_at(&mut self, id: &str) {
@@ -142,8 +156,9 @@ impl App {
         else {
             return;
         };
-        let title = tabstrip::tab_title(tab, index);
+        let title = super::tab_jump::title_of(self, tab, index);
         self.ask_sidebar_name("tab.rename", "name", json!({"tab":id}), title);
+        self.inline_rename = Some(accessibility::NavigationTarget::Tab(id.to_owned()));
     }
 
     pub(super) fn rename_focused(&mut self, action: &str, params: &Value) -> bool {
@@ -179,7 +194,106 @@ impl App {
         self.workspace_name_selected = true;
         self.workspace_name_caret = self.query.len();
         self.popover_transition = None;
+        self.inline_rename = None;
         self.force_dirty = true;
+    }
+
+    /// Where the name being edited is shown, when it is on screen: the field goes there instead
+    /// of in a dialog. A name that is not visible (the compact rail, a tab of another workspace)
+    /// is edited in the dialog.
+    pub(super) fn inline_rename_rect(&self) -> Option<Rect> {
+        let target = self.inline_rename.as_ref()?;
+        let geometry = self.geometry();
+        let width = geometry.viewport[2];
+        match target {
+            accessibility::NavigationTarget::Workspace(_) => {
+                let button = Toolbar::new(self, width).workspace_button()?;
+                Some([
+                    button[0],
+                    button[1] + 4.0,
+                    button[2].max(190.0),
+                    button[3] - 8.0,
+                ])
+            }
+            accessibility::NavigationTarget::Tab(id) => {
+                let sidebar = geometry
+                    .left_panel
+                    .filter(|_| !self.panels.tabs_titlebar && !self.panels.rail_shown());
+                if let Some(rect) = sidebar {
+                    let index = self
+                        .panels
+                        .navigator
+                        .iter()
+                        .position(|row| row.target() == *target)?;
+                    let layout = self.panels.sidebar_view(rect);
+                    let (row, _) = layout.rows.iter().find(|(_, i)| *i == index)?;
+                    let text_x = row[0] + 10.0 + 22.0 + 10.0 - 6.0;
+                    // The design's 120 pt field over the title line only: the subtitle and the
+                    // status chip stay where they are.
+                    return Some([
+                        text_x,
+                        row[1] + 5.0,
+                        RENAME_FIELD_WIDTH.min((row[0] + row[2] - 8.0 - text_x).max(80.0)),
+                        22.0,
+                    ]);
+                }
+                let (rect, _) = Toolbar::new(self, width)
+                    .tab_slots()
+                    .into_iter()
+                    .find(|(_, tab)| tab == id)?;
+                Some([
+                    rect[0] + 4.0,
+                    rect[1] + 4.0,
+                    (rect[2] - 8.0).max(90.0),
+                    rect[3] - 8.0,
+                ])
+            }
+            accessibility::NavigationTarget::Pane(_) => {
+                let rect = geometry
+                    .left_panel
+                    .filter(|_| !self.panels.tabs_titlebar && !self.panels.rail_shown())?;
+                let index = self
+                    .panels
+                    .navigator
+                    .iter()
+                    .position(|row| row.target() == *target)?;
+                let layout = self.panels.sidebar_view(rect);
+                let (row, _) = layout.rows.iter().find(|(_, i)| *i == index)?;
+                let text_x = row[0] + 24.0 + 8.0 + 18.0 + 9.0 - 6.0;
+                Some([
+                    text_x,
+                    row[1] + 3.0,
+                    RENAME_FIELD_WIDTH.min((row[0] + row[2] - 8.0 - text_x).max(80.0)),
+                    row[3] - 6.0,
+                ])
+            }
+            _ => None,
+        }
+    }
+
+    /// True when a press on `target` follows another on it within a double click.
+    pub(super) fn double_clicked_name(&mut self, target: &accessibility::NavigationTarget) -> bool {
+        let now = Instant::now();
+        let repeat = self.last_name_click.as_ref().is_some_and(|(at, last)| {
+            last == target && now.duration_since(*at) < Duration::from_millis(400)
+        });
+        self.last_name_click = if repeat {
+            None
+        } else {
+            Some((now, target.clone()))
+        };
+        repeat
+    }
+
+    /// Starts editing the name of `target` where it is shown.
+    pub(super) fn start_inline_rename(&mut self, target: &accessibility::NavigationTarget) {
+        match target {
+            accessibility::NavigationTarget::Workspace(id) => self.rename_workspace_at(id),
+            accessibility::NavigationTarget::Tab(id) => self.rename_tab_at(id),
+            accessibility::NavigationTarget::Pane(id) => self.rename_pane_at(id),
+            _ => {}
+        }
+        self.sync();
     }
     pub(super) fn renaming_sidebar_item(&self) -> bool {
         self.overlay == Overlay::Palette
@@ -224,6 +338,20 @@ impl App {
     }
 
     pub(super) fn workspace_rename_click(&mut self) {
+        if let Some(field) = self.inline_rename_rect() {
+            // The field edits in place: a press inside moves the caret, a press anywhere else
+            // leaves it, which keeps the edit (or drops an empty one).
+            if contains(field, self.logical_pointer()) {
+                self.workspace_name_selected = false;
+                self.workspace_name_caret = self.query.len();
+                self.force_dirty = true;
+                self.sync();
+            } else {
+                let keep = self.sidebar_edit_can_apply();
+                self.finish_workspace_rename(keep);
+            }
+            return;
+        }
         let [_, _, w, h] = self.geometry().viewport;
         let layout = super::popover::WorkspaceRenameLayout::new(w, h);
         let point = self.logical_pointer();
@@ -255,6 +383,7 @@ impl App {
             self.set_overlay(Overlay::None);
         }
         self.workspace_name_selected = false;
+        self.inline_rename = None;
         self.overlay = Overlay::None;
         self.popover_transition = None;
         self.sync();
@@ -269,6 +398,11 @@ impl App {
             }
             WinitKey::Named(NamedKey::Space) if self.selected != 0 => {
                 return self.finish_workspace_rename(self.selected == 2);
+            }
+            // An inline field has no buttons to tab to: Tab keeps the name, like a click away.
+            WinitKey::Named(NamedKey::Tab) if self.inline_rename_rect().is_some() => {
+                let keep = self.sidebar_edit_can_apply();
+                return self.finish_workspace_rename(keep);
             }
             WinitKey::Named(NamedKey::Tab) => {
                 self.selected =
@@ -605,66 +739,13 @@ impl App {
         }
         self.force_dirty = true;
     }
-    pub(super) fn refresh_work_page(&mut self) {
-        self.work_rows.clear();
-        match self.work_page {
-            0 => {
-                self.work_title = "Background activity · inbox reports and managed jobs".into();
-                let inbox = self.call("inbox.list", json!({"include_hidden":false, "limit": 30}));
-                for item in inbox["items"].as_array().into_iter().flatten().take(30) {
-                    self.work_rows.push(work_inbox_line(item));
-                }
-                let jobs = self.call("job.list", json!({}));
-                for job in jobs.as_array().into_iter().flatten().take(30) {
-                    self.work_rows.push(work_job_line(job));
-                }
-                if self.work_rows.is_empty() {
-                    self.work_rows
-                        .push("No recent inbox items or managed jobs".into());
-                }
-            }
-            1 | 2 => {
-                let path = std::env::current_dir()
-                    .ok()
-                    .map(|p| p.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                let changes = self.call("changes.get", json!({"path":path}));
-                if changes["error"].is_string() || changes["error"].is_object() {
-                    self.work_title = "Changes unavailable".into();
-                    self.work_rows.push(
-                        changes["error"]["message"]
-                            .as_str()
-                            .or(changes["error"].as_str())
-                            .unwrap_or("No repository changes available")
-                            .to_owned(),
-                    );
-                } else if self.work_page == 1 {
-                    self.work_title = format!(
-                        "Changes · observed against {}",
-                        changes["baseline"].as_str().unwrap_or("HEAD")
-                    );
-                    for file in changes["files"].as_array().into_iter().flatten().take(50) {
-                        self.work_rows.push(work_change_line(file));
-                    }
-                    if self.work_rows.is_empty() {
-                        self.work_rows.push("No observed file changes".into());
-                    }
-                } else {
-                    self.work_title = "Review · observed diff (no decision recorded)".into();
-                    let diff = changes["diff"].as_str().unwrap_or("");
-                    self.work_rows = diff.lines().take(80).map(str::to_owned).collect();
-                    if self.work_rows.is_empty() {
-                        self.work_rows.push("No diff to review".into());
-                    }
-                }
-            }
-            _ => {}
-        }
-        self.selected = self.selected.min(self.work_rows.len().saturating_sub(1));
-    }
     pub(super) fn refresh_search_results(&mut self) {
+        // Nothing typed lists every pane, so the overlay is a way to jump before it is a search.
         if self.query.trim().is_empty() {
-            self.search_results.clear();
+            self.search_results = super::overlay_rows::all_pane_results(&self.last_layout);
+            self.selected = self
+                .selected
+                .min(self.search_results.len().saturating_sub(1));
             return;
         }
         let response = self.call("session.search", json!({"query":self.query,"limit":100}));
@@ -701,31 +782,6 @@ impl App {
 pub(super) fn hint_can_open(item: &Value) -> bool {
     item["kind"] == "url" && item["text"].as_str().is_some_and(super::links::is_web)
 }
-pub(super) fn work_inbox_line(item: &Value) -> String {
-    format!(
-        "Inbox {} · {} [{}]",
-        item["group"].as_str().unwrap_or("unknown"),
-        item["title"].as_str().unwrap_or(""),
-        item["kind"].as_str().unwrap_or("item")
-    )
-}
-pub(super) fn work_job_line(job: &Value) -> String {
-    format!(
-        "Managed job {} · {} · exit {}",
-        job["state"].as_str().unwrap_or("unknown"),
-        job["job"].as_str().unwrap_or(""),
-        job["exit"]
-            .as_i64()
-            .map_or("unknown".into(), |n| n.to_string())
-    )
-}
-pub(super) fn work_change_line(file: &Value) -> String {
-    format!(
-        "{} {}",
-        file[1].as_str().unwrap_or("?"),
-        file[0].as_str().unwrap_or("")
-    )
-}
 pub(super) fn multifocus_copy_sessions(
     layout: &Value,
     views: &[PaneView],
@@ -761,18 +817,6 @@ pub(super) fn pane_search_results(response: Value) -> Vec<Value> {
         .into_iter()
         .filter(|result| result["kind"] == "pane")
         .collect()
-}
-pub(super) fn search_preview(result: &Value, selected: bool) -> String {
-    format!(
-        "{} {} · {} · {}",
-        if selected { ">" } else { " " },
-        result["title"]
-            .as_str()
-            .or(result["name"].as_str())
-            .unwrap_or(""),
-        result["tab_name"].as_str().unwrap_or(""),
-        result["workspace_name"].as_str().unwrap_or("")
-    )
 }
 pub(super) fn parse_param_fields(spec: &str) -> Vec<ParamField> {
     let body = spec.trim().trim_start_matches('{').trim_end_matches('}');

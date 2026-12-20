@@ -477,3 +477,51 @@ fn stop_with_an_unreadable_state_keeps_the_dialog_and_stops_nothing() {
         "and says so"
     );
 }
+
+/// The amber and green literals the dialogs once carried. The kit's status colours replace
+/// them, so no drawn shape or text may be exactly one of them.
+#[test]
+fn rendered_dialogs_carry_no_retired_hardcoded_colours() {
+    let retired: [[u8; 3]; 6] = [
+        [150, 88, 8],
+        [255, 241, 214],
+        [236, 178, 84],
+        [56, 43, 24],
+        [27, 122, 70],
+        [96, 200, 140],
+    ];
+    let is_retired = |c: [u8; 4]| c[3] > 0 && retired.contains(&[c[0], c[1], c[2]]);
+    let (mut app, _) = app_with(2, 1, None);
+    app.request_quit(quit::Verb::Close);
+    assert!(app.overlay == Overlay::Quit);
+    let mut overlays = vec![Overlay::Quit];
+    overlays.extend([
+        Overlay::Palette,
+        Overlay::Keymap,
+        Overlay::Search,
+        Overlay::Hints,
+    ]);
+    for dark in [false, true] {
+        for overlay in &overlays {
+            if *overlay != Overlay::Quit {
+                app.overlay = *overlay;
+            }
+            app.os_dark = dark;
+            let mut scene = UiScene::default();
+            super::popover::draw_overlay(&app, &mut scene, 1180.0, 740.0);
+            assert!(scene.shapes().len() > 1, "{overlay:?} drew nothing");
+            for shape in scene.shapes() {
+                for color in [shape.fill, shape.border, shape.fill_end.unwrap_or_default()] {
+                    assert!(!is_retired(color), "{overlay:?} dark={dark}: {color:?}");
+                }
+            }
+            for text in scene.texts() {
+                assert!(
+                    !is_retired(text.color),
+                    "{overlay:?} dark={dark}: text {:?}",
+                    text.text
+                );
+            }
+        }
+    }
+}

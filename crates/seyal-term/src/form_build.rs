@@ -116,6 +116,19 @@ fn field_for(arg: &Value, ctx: &Context) -> Field {
         _ => Control::Text,
     };
     let mut field = Field::new(name, &humanize(name), control);
+    // A value with no single plain shape is typed as text and read back by what it looks like:
+    // JSON where it parses, a list of words for an array, otherwise the text itself.
+    match arg["type"].as_str().unwrap_or("") {
+        "array" => {
+            field.hint = Some("[".into());
+            field.help = Some("Items separated by spaces, or a JSON list.".into());
+        }
+        "object" => field.help = Some("A JSON object.".into()),
+        "any" | "" if arg["kind"].is_null() => {
+            field.help = Some("Text, a number, or JSON.".into());
+        }
+        _ => {}
+    }
     field.optional = arg["required"] != true;
     // `to` receives a hand-over where it names an agent, and is the new name where it is text.
     if name == "to" && arg["kind"] != "agent" {
@@ -137,16 +150,6 @@ fn field_for(arg: &Value, ctx: &Context) -> Field {
     field
 }
 
-/// Whether a parameter can be asked with a control that fits it. Free text is for a string that
-/// is not a reference; arrays, objects and untyped values have no honest control here.
-fn askable(arg: &Value) -> bool {
-    arg["kind"].as_str().is_some()
-        || matches!(
-            arg["type"].as_str().unwrap_or(""),
-            "string" | "integer" | "number" | "boolean"
-        )
-}
-
 fn listed(row: &Value, key: &str, name: &str) -> bool {
     row[key]
         .as_array()
@@ -160,14 +163,13 @@ fn listed(row: &Value, key: &str, name: &str) -> bool {
 /// - a reference to the current pane, tab, workspace or session is filled from the current one
 ///   (the palette acts on "this pane"), unless the catalogue says `ask`;
 /// - the other required parameters, and the optional ones the catalogue lists in `fields`;
-/// - never an optional parameter nobody curated, and never an array, object or untyped one as a
-///   text box (such a required parameter blocks the form, naming the command line instead).
+/// - never an optional parameter nobody curated. Every required parameter can be typed here: an
+///   array, object or untyped one is a text box read back as JSON, a word list or plain text.
 pub(super) fn generic(row: &Value, ctx: &Context) -> Form {
     let action = row["name"].as_str().unwrap_or("");
     let ask = row["form"] == "ask";
     let mut preset = row["preset"].as_object().cloned().unwrap_or_default();
     let mut fields = Vec::new();
-    let mut blocked = None;
     for arg in row["args"].as_array().into_iter().flatten() {
         let name = arg["name"].as_str().unwrap_or("");
         if name.is_empty() || HIDDEN.contains(&name) || preset.contains_key(name) {
@@ -184,15 +186,6 @@ pub(super) fn generic(row: &Value, ctx: &Context) -> Form {
             preset.insert(name.to_owned(), json!(current));
             continue;
         }
-        if !askable(arg) {
-            if required {
-                blocked = Some(format!(
-                    "{} needs a value this form cannot take. Run it from the command line.",
-                    humanize(name)
-                ));
-            }
-            continue;
-        }
         let mut field = field_for(arg, ctx);
         field.optional = !required;
         fields.push(field);
@@ -203,9 +196,27 @@ pub(super) fn generic(row: &Value, ctx: &Context) -> Form {
         .as_str()
         .unwrap_or(action)
         .trim_end_matches('\u{2026}');
-    let mut form = Form::new(action, title, "Run", fields);
+    // Labels and placeholders the catalogue chose, where the generated words read poorly.
+    for field in &mut fields {
+        if let Some(label) = row["labels"][field.key.as_str()].as_str() {
+            field.label = label.to_owned();
+        }
+        if let Some(hint) = row["hints"][field.key.as_str()].as_str()
+            && matches!(
+                field.control,
+                Control::Text | Control::Folder | Control::Number { .. }
+            )
+        {
+            field.placeholder = Some(hint.to_owned());
+        }
+    }
+    let submit = row["submit"].as_str().unwrap_or("Run");
+    let mut form = Form::new(action, title, submit, fields);
+    form.description = row["description"]
+        .as_str()
+        .filter(|d| !d.is_empty())
+        .map(str::to_owned);
     form.preset = preset;
-    form.blocked = blocked;
     form
 }
 
@@ -367,32 +378,36 @@ mod tests {
     }
 
     #[test]
-    fn no_field_is_ever_a_text_box_for_something_that_is_not_text() {
+    fn a_required_value_without_a_plain_shape_is_typed_and_read_back() {
         let args = json!([
             arg("note", "string", true, &[], Value::Null),
-            arg("argv", "array", false, &[], Value::Null),
-            arg("env", "object", false, &[], Value::Null),
-            arg("any", "any", false, &[], Value::Null),
-            arg("count", "integer", false, &[], Value::Null),
+            arg("argv", "array", true, &[], Value::Null),
+            arg("env", "object", true, &[], Value::Null),
+            arg("any", "any", true, &[], Value::Null),
         ]);
-        let mut r = row("x.y", args);
-        r["fields"] = json!(["argv", "env", "any", "count"]);
-        let form = generic(&r, &ctx());
-        for f in &form.fields {
-            if f.control == Control::Text {
-                assert_eq!(f.key, "note", "{} must not be free text", f.key);
-            }
-        }
-        assert!(form.blocked.is_none(), "optional ones are simply left out");
-        // A required one nobody can type honestly blocks the form instead of faking a box.
-        let blocked = generic(
-            &row(
-                "x.y",
-                json!([arg("body", "object", true, &[], Value::Null)]),
-            ),
-            &ctx(),
+        let form = generic(&row("x.y", args), &ctx());
+        assert!(
+            form.blocked.is_none(),
+            "nothing is left to the command line"
         );
-        assert!(blocked.blocked.is_some() && blocked.fields.is_empty());
+        assert_eq!(form.fields.len(), 4);
+        for f in &form.fields {
+            assert_eq!(f.control, Control::Text, "{}", f.key);
+            assert!(
+                f.key == "note" || f.help.is_some(),
+                "{} says how to type it",
+                f.key
+            );
+        }
+        let mut form = form;
+        for (f, text) in form.fields.iter_mut().zip(["hi", "a b", "{\"k\":1}", "7"]) {
+            f.text = text.into();
+        }
+        let v = form.values();
+        assert_eq!(v["note"], "hi");
+        assert_eq!(v["argv"], json!(["a", "b"]));
+        assert_eq!(v["env"], json!({"k": 1}));
+        assert_eq!(v["any"], json!(7));
     }
 
     #[test]

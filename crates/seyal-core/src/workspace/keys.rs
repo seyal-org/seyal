@@ -103,37 +103,6 @@ pub(crate) const MODES: &[&str] = &["focus", "tab", "pane"];
 /// Chord that starts prefixed sequences unless `keys.prefix` says otherwise.
 pub(crate) const DEFAULT_PREFIX: &str = "ctrl+b";
 
-/// Defaults reached after the prefix: (key, action, params JSON).
-const PREFIXED: &[(&str, &str, &str)] = &[
-    ("c", "tab.create", "null"),
-    ("x", "pane.close", "null"),
-    ("z", "pane.zoom", "null"),
-    ("d", "pane.split", r#"{"dir":"right"}"#),
-    ("s", "pane.split", r#"{"dir":"down"}"#),
-    ("n", "tab.navigate", r#"{"direction":"next"}"#),
-    ("p", "tab.navigate", r#"{"direction":"previous"}"#),
-    ("l", "tab.history", r#"{"direction":"back"}"#),
-    ("o", "pane.cycle", r#"{"direction":"next"}"#),
-    ("left", "pane.focus_directional", r#"{"direction":"left"}"#),
-    (
-        "right",
-        "pane.focus_directional",
-        r#"{"direction":"right"}"#,
-    ),
-    ("up", "pane.focus_directional", r#"{"direction":"up"}"#),
-    ("down", "pane.focus_directional", r#"{"direction":"down"}"#),
-    ("0", "tab.select", r#"{"last":true}"#),
-    ("1", "tab.select", r#"{"index":0}"#),
-    ("2", "tab.select", r#"{"index":1}"#),
-    ("3", "tab.select", r#"{"index":2}"#),
-    ("4", "tab.select", r#"{"index":3}"#),
-    ("5", "tab.select", r#"{"index":4}"#),
-    ("6", "tab.select", r#"{"index":5}"#),
-    ("7", "tab.select", r#"{"index":6}"#),
-    ("8", "tab.select", r#"{"index":7}"#),
-    ("9", "tab.select", r#"{"index":8}"#),
-];
-
 /// An entry as applied: key chord, binding and where it came from.
 pub(crate) type Effective = BTreeMap<(String, String), (Binding, Source)>;
 
@@ -387,17 +356,12 @@ impl Registry {
         if let Some((_, a)) = DEFAULTS.iter().find(|(c, _)| *c == chord) {
             return Some(binding(a, "null"));
         }
-        let (first, rest) = chord.split_once(' ')?;
-        if !prefixes.iter().any(|p| p == first) {
-            return None;
-        }
-        PREFIXED
-            .iter()
-            .find(|(k, _, _)| *k == rest)
-            .map(|(_, a, p)| binding(a, p))
+        // Sequences are not defaults: the `prefix` preset installs them.
+        let _ = prefixes;
+        None
     }
 
-    pub(super) fn effective(&self, prefixes: &[String]) -> Effective {
+    pub(super) fn effective(&self, _prefixes: &[String]) -> Effective {
         let mut m: Effective = DEFAULTS
             .iter()
             .map(|(c, a)| {
@@ -407,14 +371,6 @@ impl Registry {
                 )
             })
             .collect();
-        for prefix in prefixes {
-            for (k, a, p) in PREFIXED {
-                m.insert(
-                    ("global".to_string(), format!("{prefix} {k}")),
-                    (binding(a, p), Source::Default),
-                );
-            }
-        }
         for (k, b) in &self.config {
             match b {
                 Some(b) => {

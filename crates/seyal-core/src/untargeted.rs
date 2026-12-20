@@ -248,6 +248,7 @@ pub const UNTARGETED: &[&str] = &[
     "pane.multi_search",
     "pane.titles",
     "pane.zoom_toggle",
+    "pane.float_toggle",
     "pane.new",
     "pane.reopen",
     "pane.split_preselect",

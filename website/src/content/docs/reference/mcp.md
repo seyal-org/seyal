@@ -7,7 +7,7 @@ An MCP-compatible client can call Seyal actions through a stdio server. Start th
 
 ## Register the server
 
-The desktop app attempts registration with installed Claude Code and Codex clients at startup. For a manual setup, add an MCP server named `seyal` with **stdio** transport, the absolute path to the bundled executable, and one argument, `--mcp`. For a standard macOS install the executable is `/Applications/Seyal.app/Contents/MacOS/seyal-term`. Adjust it if the app lives elsewhere.
+The desktop app attempts registration with installed Claude Code and Codex clients at startup, but only while both `mcp.grant` (Settings > Agents > Integrate with installed agents) and `integrations.auto_register` are on; turning them on registers at the next start. (**Not in release 2026.12.16**) For a manual setup, add an MCP server named `seyal` with **stdio** transport, the absolute path to the bundled executable, and one argument, `--mcp`. For a standard macOS install the executable is `/Applications/Seyal.app/Contents/MacOS/seyal-term`. Adjust it if the app lives elsewhere.
 
 With [Seyal Core](/reference/headless/), configure the `seyal-mcp` executable with no arguments. Core can preview its built-in registration commands.
 
@@ -35,7 +35,7 @@ A client launched inside a Seyal pane can inherit `SEYAL_PANE_TOKEN`. Its pane g
 
 ### Shared profile
 
-On fresh installations, untokened local adapters receive the shared `mcp` profile by default. Existing installations keep their prior choice. A person can disable or re-enable the shared profile on the running service.
+On fresh installations, untokened local adapters receive the shared `mcp` profile by default (`mcp.grant`, shown in Settings > Agents as **Integrate with installed agents**). Existing installations keep their prior choice: if it was off, it stays off until you turn it on. A person can disable or re-enable the shared profile on the running service.
 
 ```sh
 seyal --ctl settings.set '{"key":"mcp.grant","value":true}'
@@ -51,7 +51,7 @@ Set `SEYAL_MCP_PROFILE=full` in the client environment to list all tools availab
 
 ## Revoke access
 
-Set `mcp.grant` to false to disable the shared profile.
+Switch off **Integrate with installed agents** in Settings > Agents, or set `mcp.grant` to false, to disable the shared profile.
 
 ```sh
 seyal --ctl settings.set '{"key":"mcp.grant","value":false}'

@@ -4,6 +4,11 @@
 resolver = "3"
 members = ["crates/seyal-protocol", "crates/seyal-client", "crates/seyal-browser", "crates/seyal-core", "crates/seyal-term"]
 
+# cosmic-text 0.19.0 plus per-face variable-font axes, so the interface font can be shaped and
+# rasterised at its optical size (third_party/cosmic-text/SEYAL-PATCH.md). MIT OR Apache-2.0.
+[patch.crates-io]
+cosmic-text = { path = "third_party/cosmic-text" }
+
 # Mirrors the per-product profile (cargo only reads profiles at the workspace root).
 [profile.dev.package."*"]
 opt-level = 2

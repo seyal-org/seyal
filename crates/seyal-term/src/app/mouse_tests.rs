@@ -44,7 +44,12 @@ fn click_at(app: &mut App, point: Point) {
 
 fn window() -> App {
     let sock = serve_for_window_tests(Runtime::new());
-    window_on(&sock)
+    let mut app = window_on(&sock);
+    // These tests click tabs in the bar, so they put the tabs there.
+    app.call("settings.set", json!({"key":"ui.tabs","value":"titlebar"}));
+    app.read_panel_settings();
+    assert!(app.panels.tabs_titlebar);
+    app
 }
 
 /// Splits the focused pane to the right and returns (left, right) pane ids.
@@ -67,7 +72,7 @@ fn view(app: &App, pane: &str) -> PaneView {
 }
 
 fn geometry_of(app: &App, pane: &str) -> PaneGeometry {
-    app.geometry().pane(view(app, pane).rect)
+    app.geometry().view(&view(app, pane))
 }
 
 fn content_point(app: &App, pane: &str) -> Point {
@@ -100,18 +105,11 @@ fn left_share(app: &App) -> f32 {
         .rect[2]
 }
 
-/// The bottom of the title bar and the tab strip under it, where the toolbar controls live.
-fn bar_bottom(app: &App) -> f32 {
-    let strip = app.geometry().tab_strip();
-    (strip[1] + strip[3]).max(TITLE_HEIGHT)
-}
-
-/// The centre of the first toolbar control matching `want`, found by probing the title bar and
-/// the tab strip below it.
+/// The centre of the first toolbar control matching `want`, found by probing the title bar.
 fn tool_point(app: &App, want: impl Fn(&Tool) -> bool) -> Point {
     let width = app.geometry().viewport[2];
     let toolbar = Toolbar::new(app, width);
-    let bottom = bar_bottom(app);
+    let bottom = TITLE_HEIGHT;
     let mut y = 2.0;
     while y < bottom {
         let mut x = 0.0;
@@ -126,12 +124,12 @@ fn tool_point(app: &App, want: impl Fn(&Tool) -> bool) -> Point {
     panic!("no matching toolbar control");
 }
 
-/// A point on the tab strip that no control covers (the empty part of the bar).
+/// A point on the title bar that no control covers (the empty part of the bar).
 fn empty_bar_point(app: &App) -> Point {
     let width = app.geometry().viewport[2];
     let toolbar = Toolbar::new(app, width);
-    let strip = app.geometry().tab_strip();
-    let y = strip[1] + strip[3] * 0.5;
+    let strip = [0.0, 0.0, width, TITLE_HEIGHT];
+    let y = TITLE_HEIGHT * 0.5;
     let mut x = width - 2.0;
     while x > 0.0 {
         if contains(strip, [x, y]) && toolbar.hit([x, y]).is_none() {
@@ -375,7 +373,7 @@ fn header_buttons_split_zoom_and_close_an_idle_pane_with_undo() {
     let pane = app.views[0].pane.clone();
     let header = geometry_of(&app, &pane).header;
     let button = |control: PaneControl| {
-        let (rect, _) = chrome::header_buttons(header)
+        let (rect, _) = chrome::header_buttons(header, false)
             .find(|(_, c)| *c == control)
             .expect("button");
         [rect[0] + rect[2] * 0.5, rect[1] + rect[3] * 0.5]
@@ -385,7 +383,7 @@ fn header_buttons_split_zoom_and_close_an_idle_pane_with_undo() {
     assert_eq!(app.views.len(), 2);
     let target = app.views[0].pane.clone();
     let header = geometry_of(&app, &target).header;
-    let (rect, _) = chrome::header_buttons(header)
+    let (rect, _) = chrome::header_buttons(header, false)
         .find(|(_, c)| *c == PaneControl::SplitDown)
         .expect("button");
     ck!(app, [rect[0] + 3.0, rect[1] + 3.0]);
@@ -394,7 +392,7 @@ fn header_buttons_split_zoom_and_close_an_idle_pane_with_undo() {
     // Close asks first and leaves every pane in place until it is accepted.
     let target = app.views[0].pane.clone();
     let header = geometry_of(&app, &target).header;
-    let (rect, _) = chrome::header_buttons(header)
+    let (rect, _) = chrome::header_buttons(header, false)
         .find(|(_, c)| *c == PaneControl::Close)
         .expect("button");
     ck!(app, [rect[0] + 3.0, rect[1] + 3.0]);
@@ -411,7 +409,9 @@ fn hovering_a_header_control_marks_the_window_dirty() {
     let mut app = window();
     let pane = app.views[0].pane.clone();
     let header = geometry_of(&app, &pane).header;
-    let (rect, control) = chrome::header_buttons(header).next().expect("button");
+    let (rect, control) = chrome::header_buttons(header, false)
+        .next()
+        .expect("button");
     mv!(app, [header[0] + 2.0, header[1] + 2.0]);
     app.force_dirty = false;
     mv!(app, [rect[0] + 2.0, rect[1] + 2.0]);
@@ -518,17 +518,64 @@ fn a_header_click_without_movement_only_focuses() {
 }
 
 #[test]
-fn toolbar_buttons_open_the_palette_and_toggle_the_sidebar() {
+fn the_sidebar_button_toggles_and_the_jump_field_opens_the_palette() {
     let mut app = window();
     let was = app.panels.sidebar_on;
     ck!(app, tool_point(&app, |t| *t == Tool::Sidebar));
     assert_ne!(app.panels.sidebar_on, was);
     ck!(app, tool_point(&app, |t| *t == Tool::Sidebar));
     assert_eq!(app.panels.sidebar_on, was);
-    ck!(app, tool_point(&app, |t| *t == Tool::Palette));
+    // The title bar has the "Jump to anything" field with the palette chord, left of the bell.
+    let width = app.geometry().viewport[2];
+    let toolbar = Toolbar::new(&app, width);
+    let field = toolbar.control_rect(&Tool::Jump).expect("the field shows");
+    let bell = toolbar.control_rect(&Tool::Attention).expect("the bell");
+    assert!(field[0] + field[2] <= bell[0], "before the bell");
+    assert_eq!((field[2], field[3]), (190.0, 32.0));
+    let mut scene = UiScene::default();
+    toolbar.draw(&mut scene, &app, width, app.chrome_colors());
+    let texts: Vec<_> = scene.texts().iter().map(|t| t.text.clone()).collect();
+    assert!(texts.iter().any(|t| t == "Jump to anything"), "{texts:?}");
+    let chord = if cfg!(target_os = "macos") {
+        "\u{21e7}\u{2318}P"
+    } else {
+        "Ctrl+Shift+P"
+    };
+    assert!(texts.iter().any(|t| t == chord), "{texts:?}");
+    // A click on it opens the same palette the shortcut and the menu open.
+    assert!(app.overlay != Overlay::Palette);
+    ck!(app, tool_point(&app, |t| *t == Tool::Jump));
     assert!(app.overlay == Overlay::Palette);
     app.settle_palette();
     assert!(!app.filtered.is_empty(), "the palette lists actions");
+}
+
+#[test]
+fn the_jump_field_hides_in_a_narrow_bar_and_before_the_title_bar_tabs_lose_room() {
+    let mut app = window();
+    let width = app.geometry().viewport[2];
+    assert!(Toolbar::new(&app, width).has_jump(), "room at {width} pt");
+    // Narrow: no room beside the workspace button, so no field (the bell and panel stay).
+    app.viewport_size = (400, 480);
+    app.refresh_layout();
+    let narrow = Toolbar::new(&app, app.geometry().viewport[2]);
+    assert!(!narrow.has_jump());
+    assert!(narrow.control_rect(&Tool::Attention).is_some());
+    // Many tabs: the field gives its room to them.
+    app.viewport_size = (800, 480);
+    let workspace = app.workspace.clone();
+    for _ in 0..12 {
+        app.call("tab.create", json!({"workspace": workspace}));
+    }
+    app.refresh_layout();
+    let width = app.geometry().viewport[2];
+    let crowded = Toolbar::new(&app, width);
+    assert!(!crowded.has_jump(), "tabs keep the room");
+    let with_field = Toolbar::build(&app, width, true);
+    assert!(
+        crowded.tab_window().unwrap().1 > with_field.tab_window().unwrap().1,
+        "more tabs show without the field"
+    );
 }
 
 #[test]
@@ -649,9 +696,9 @@ fn pointer_focus_follows_only_when_enabled_and_nothing_else_holds_the_pointer() 
 }
 
 #[test]
-fn a_press_elsewhere_keeps_and_still_reaches_what_it_hit() {
+fn a_press_on_the_scrim_keeps_and_is_used_up() {
     let mut app = window();
-    let (left, right) = two_panes(&mut app);
+    let (_left, right) = two_panes(&mut app);
     ck!(app, content_point(&app, &right));
     app.strip = Some(
         match pane_close::plan(
@@ -669,17 +716,18 @@ fn a_press_elsewhere_keeps_and_still_reaches_what_it_hit() {
             pane_close::Plan::Now { .. } => panic!("a running program asks"),
         },
     );
-    ck!(app, content_point(&app, &left));
-    assert!(app.strip.is_none(), "a press elsewhere counts as Keep");
+    // The scrim: a corner of the window, clear of the centred dialog.
+    ck!(app, [4.0, 4.0]);
+    assert!(app.strip.is_none(), "a press on the scrim counts as Cancel");
     assert_eq!(
-        app.focused, left,
-        "the strip is not modal: the press went on"
+        app.focused, right,
+        "the dialog is modal: the press went no further"
     );
     assert_eq!(app.views.len(), 2);
 }
 
 #[test]
-fn a_click_on_another_panes_close_button_keeps_the_open_strip_and_closes_that_pane() {
+fn a_click_on_another_panes_close_button_only_cancels_the_open_dialog() {
     let mut app = window();
     let (left, right) = two_panes(&mut app);
     app.strip = Some(
@@ -700,22 +748,22 @@ fn a_click_on_another_panes_close_button_keeps_the_open_strip_and_closes_that_pa
     );
     // The real click path: the left (idle) pane's own close button.
     let header = geometry_of(&app, &left).header;
-    let (rect, _) = chrome::header_buttons(header)
+    let (rect, _) = chrome::header_buttons(header, false)
         .find(|(_, c)| *c == PaneControl::Close)
         .expect("button");
     ck!(app, [rect[0] + 3.0, rect[1] + 3.0]);
-    assert!(app.strip.is_none(), "the open strip counted as Keep");
+    assert!(app.strip.is_none(), "the open dialog counted as Cancel");
     assert!(
-        app.undo_toast.is_some(),
-        "and the click closed the idle pane"
+        app.undo_toast.is_none(),
+        "and the click went no further: nothing closed"
     );
     app.refresh_layout();
-    assert!(app.views.iter().all(|v| v.pane != left));
+    assert!(app.views.iter().any(|v| v.pane == left));
     assert!(app.views.iter().any(|v| v.pane == right));
 }
 
 #[test]
-fn clicking_a_second_running_panes_close_button_replaces_the_open_strip_and_keeps_the_first() {
+fn asking_about_a_second_running_pane_replaces_the_open_dialog_and_keeps_the_first() {
     let mut app = window();
     let first = app.views.first().expect("one pane").pane.clone();
     let run = |app: &mut App, dir: &str| {
@@ -746,12 +794,8 @@ fn clicking_a_second_running_panes_close_button_replaces_the_open_strip_and_keep
         app.strip.as_ref().is_some_and(|s| s.pane == a),
         "asking about the first"
     );
-    // The real click path: the second running pane's own close button.
-    let header = geometry_of(&app, &b).header;
-    let (rect, _) = chrome::header_buttons(header)
-        .find(|(_, c)| *c == PaneControl::Close)
-        .expect("button");
-    ck!(app, [rect[0] + 3.0, rect[1] + 3.0]);
+    // A second close that asks (the shortcut, the palette) replaces the open dialog.
+    app.request_pane_close(&b);
     let strip = app.strip.as_ref().expect("a strip is open");
     assert_eq!(strip.pane, b, "the second question replaced the first");
     app.refresh_layout();
@@ -1027,4 +1071,366 @@ fn a_gesture_never_leaves_a_partial_row_for_the_next_one() {
     let line = MouseScrollDelta::LineDelta(0.0, -0.5);
     assert_eq!(wheel.accumulate(&terminal, none, line, MOVED, 20.0), 0);
     assert_eq!(wheel.accumulate(&terminal, none, line, MOVED, 20.0), 1);
+}
+
+#[test]
+fn the_wheel_scrolls_overflowing_title_bar_tabs_and_a_tab_switch_follows_the_active_one() {
+    let mut app = window();
+    let workspace = app.workspace.clone();
+    for _ in 0..16 {
+        app.call("tab.create", json!({"workspace": workspace}));
+    }
+    app.refresh_layout();
+    app.sync();
+    let width = app.geometry().viewport[2];
+    let strip = |app: &App| Toolbar::new(app, width).strip().cloned().expect("a strip");
+    let before = strip(&app);
+    assert!(before.max_offset() > 0.0, "the strip overflows");
+    let tray = Toolbar::new(&app, width).tray().expect("tray");
+    mv!(app, [tray[0] + tray[2] * 0.5, tray[1] + tray[3] * 0.5]);
+    // The active tab is the newest, so the strip follows it to the end.
+    assert!((app.tab_strip.target() - before.max_offset()).abs() < 0.5);
+    app.tab_strip
+        .jump_to(before.max_offset(), std::time::Instant::now());
+    // A trackpad moves it under the fingers, point for point.
+    app.wheel(MouseScrollDelta::PixelDelta(PhysicalPosition::new(
+        0.0,
+        f64::from(72.0 * app.scale),
+    )));
+    assert!((strip(&app).offset - (before.max_offset() - 72.0)).abs() < 0.5);
+    // Horizontal travel scrolls it too, forward.
+    app.wheel(MouseScrollDelta::PixelDelta(PhysicalPosition::new(
+        -f64::from(36.0 * app.scale),
+        0.0,
+    )));
+    assert!((strip(&app).offset - (before.max_offset() - 36.0)).abs() < 0.5);
+    // Scrolling back exposes the first tab, and never runs past either end.
+    for _ in 0..80 {
+        app.wheel(MouseScrollDelta::LineDelta(0.0, 1.0));
+    }
+    assert!(app.tab_strip.target() <= 0.01);
+    app.tab_strip.jump_to(0.0, std::time::Instant::now());
+    let first = Toolbar::new(&app, width).tab_window().unwrap();
+    assert_eq!(first.0, 0, "the first tab shows again");
+    for _ in 0..200 {
+        app.wheel(MouseScrollDelta::LineDelta(0.0, -1.0));
+    }
+    assert!((app.tab_strip.target() - before.max_offset()).abs() < 0.5);
+    // Choosing a tab that is out of sight brings it in, whichever way it was chosen.
+    app.tab_strip
+        .jump_to(before.max_offset(), std::time::Instant::now());
+    let ids = tab_ids(&app);
+    app.call("tab.activate", json!({"tab": ids[0]}));
+    app.refresh_layout();
+    app.sync();
+    let after = strip(&app);
+    let (start, each) = after.spans[after.active];
+    let target = app.tab_strip.target();
+    assert!(
+        start >= target - 0.5 && start + each <= target + after.view[2] + 0.5,
+        "tab 0 is within [{target}, {target} + {}]",
+        after.view[2]
+    );
+}
+
+#[test]
+fn the_sidebar_keeps_its_scroll_offset_when_tabs_move_to_the_title_bar_and_back() {
+    let mut app = window();
+    app.panels.sidebar_first = 3;
+    app.call("settings.set", json!({"key":"ui.tabs","value":"sidebar"}));
+    app.read_panel_settings();
+    app.call("settings.set", json!({"key":"ui.tabs","value":"titlebar"}));
+    app.read_panel_settings();
+    app.call("settings.set", json!({"key":"ui.tabs","value":"sidebar"}));
+    app.read_panel_settings();
+    assert_eq!(app.panels.sidebar_first, 3);
+}
+
+/// A window wide enough for two panes to show every header control.
+fn wide_window() -> App {
+    let mut app = window();
+    app.viewport_size = (1800, 900);
+    app
+}
+
+fn pop_out_point(app: &App, pane: &str) -> Option<Point> {
+    let header = geometry_of(app, pane).header;
+    chrome::header_buttons(header, app.pop_out_state(pane).is_some())
+        .find(|(_, c)| *c == PaneControl::PopOut)
+        .map(|(rect, _)| [rect[0] + rect[2] * 0.5, rect[1] + rect[3] * 0.5])
+}
+
+#[test]
+fn pop_out_is_offered_only_with_more_than_one_pane() {
+    let mut app = wide_window();
+    let only = app.views[0].pane.clone();
+    assert_eq!(app.pop_out_state(&only), None);
+    assert!(pop_out_point(&app, &only).is_none());
+    let (left, right) = two_panes(&mut app);
+    assert_eq!(app.pop_out_state(&left), Some(false));
+    assert!(pop_out_point(&app, &right).is_some());
+    // The action is refused with one pane, and the tab is left as it was.
+    let solo = window();
+    let pane = solo.views[0].pane.clone();
+    let error = solo
+        .rt
+        .call("pane.float", json!({"pane":pane}))
+        .expect_err("one pane");
+    assert!(error.message.contains("one pane"), "{}", error.message);
+}
+
+#[test]
+fn pop_out_floats_the_pane_and_the_same_control_pops_it_in_without_a_new_shell() {
+    let mut app = wide_window();
+    let (left, right) = two_panes(&mut app);
+    let session = view(&app, &right).session;
+    let tile = view(&app, &right).rect;
+    app.transition = None;
+    ck!(app, pop_out_point(&app, &right).expect("control"));
+    app.refresh_layout();
+    app.transition = None;
+    let floating = view(&app, &right);
+    assert!(floating.floating && !view(&app, &left).floating);
+    assert_eq!(floating.session, session, "the same shell");
+    assert_eq!(app.views.last().unwrap().pane, right, "drawn last, on top");
+    assert_eq!(view(&app, &left).rect, [0.0, 0.0, 1.0, 1.0]);
+    assert_eq!(app.pop_out_state(&right), Some(true));
+    // The control now says Pop in, from the same place.
+    ck!(app, pop_out_point(&app, &right).expect("control"));
+    app.refresh_layout();
+    let back = view(&app, &right);
+    assert!(!back.floating);
+    assert_eq!(back.session, session);
+    assert_eq!(back.rect, tile, "back at its previous spot");
+}
+
+#[test]
+fn float_hit_zones_pick_move_or_the_right_resize() {
+    let card = [100.0, 100.0, 300.0, 200.0];
+    let header = [100.0, 100.0, 300.0, 42.0];
+    let resize = |left, right, top, bottom| {
+        Some(FloatGrab::Resize {
+            left,
+            right,
+            top,
+            bottom,
+        })
+    };
+    assert_eq!(
+        float_grab(card, header, [250.0, 120.0]),
+        Some(FloatGrab::Move)
+    );
+    assert_eq!(
+        float_grab(card, header, [250.0, 200.0]),
+        None,
+        "the terminal"
+    );
+    assert_eq!(
+        float_grab(card, header, [102.0, 200.0]),
+        resize(true, false, false, false)
+    );
+    assert_eq!(
+        float_grab(card, header, [398.0, 200.0]),
+        resize(false, true, false, false)
+    );
+    assert_eq!(
+        float_grab(card, header, [250.0, 101.0]),
+        resize(false, false, true, false)
+    );
+    assert_eq!(
+        float_grab(card, header, [250.0, 299.0]),
+        resize(false, false, false, true)
+    );
+    assert_eq!(
+        float_grab(card, header, [104.0, 104.0]),
+        resize(true, false, true, false)
+    );
+    assert_eq!(
+        float_grab(card, header, [396.0, 296.0]),
+        resize(false, true, false, true)
+    );
+    assert_eq!(
+        float_grab(card, header, [97.5, 200.0]),
+        resize(true, false, false, false)
+    );
+    assert_eq!(float_grab(card, header, [50.0, 200.0]), None);
+    use winit::window::CursorIcon as C;
+    assert_eq!(
+        resize(true, false, false, false).unwrap().cursor(false),
+        C::EwResize
+    );
+    assert_eq!(
+        resize(false, false, false, true).unwrap().cursor(false),
+        C::NsResize
+    );
+    assert_eq!(
+        resize(true, false, true, false).unwrap().cursor(false),
+        C::NwseResize
+    );
+    assert_eq!(
+        resize(false, true, true, false).unwrap().cursor(false),
+        C::NeswResize
+    );
+}
+
+#[test]
+fn float_drag_math_keeps_the_card_inside_with_a_minimum_size() {
+    let start = [0.2, 0.2, 0.4, 0.4];
+    let grid = [1000.0, 500.0];
+    let min = [0.25, 0.3];
+    assert_eq!(
+        float_dragged(FloatGrab::Move, start, [100.0, 50.0], grid, min),
+        [0.3, 0.3, 0.4, 0.4]
+    );
+    assert_eq!(
+        float_dragged(FloatGrab::Move, start, [9000.0, 9000.0], grid, min),
+        [0.6, 0.6, 0.4, 0.4]
+    );
+    let east = FloatGrab::Resize {
+        left: false,
+        right: true,
+        top: false,
+        bottom: false,
+    };
+    assert_eq!(
+        float_dragged(east, start, [-900.0, 0.0], grid, min),
+        [0.2, 0.2, 0.25, 0.4]
+    );
+    assert_eq!(
+        float_dragged(east, start, [9000.0, 0.0], grid, min),
+        [0.2, 0.2, 0.8, 0.4]
+    );
+    let north_west = FloatGrab::Resize {
+        left: true,
+        right: false,
+        top: true,
+        bottom: false,
+    };
+    let r = float_dragged(north_west, start, [-9000.0, -9000.0], grid, min);
+    assert_eq!(r, [0.0, 0.0, 0.6, 0.6]);
+    let r = float_dragged(north_west, start, [9000.0, 9000.0], grid, min);
+    assert!(
+        (r[0] - 0.35).abs() < 1e-6 && (r[2] - 0.25).abs() < 1e-6,
+        "{r:?}"
+    );
+}
+
+#[test]
+fn a_drag_whose_card_was_docked_elsewhere_ends_at_the_first_refusal() {
+    let mut app = wide_window();
+    let (_, right) = two_panes(&mut app);
+    app.call("pane.float", json!({"pane":right}));
+    app.refresh_layout();
+    app.transition = None;
+    let at = app.geometry().view(&view(&app, &right)).header;
+    mv!(app, [at[0] + 30.0, at[1] + 20.0]);
+    press(&mut app);
+    assert!(app.float_drag.is_some());
+    // Another client docks the card while the button is still down.
+    app.rt.call("pane.dock", json!({"pane":right})).unwrap();
+    mv!(app, [at[0] - 90.0, at[1] + 35.0]);
+    assert!(app.float_drag.is_none(), "the drag ends at the refusal");
+    // Further moves before the button comes up do nothing more.
+    mv!(app, [at[0] - 120.0, at[1] + 45.0]);
+    release(&mut app);
+    assert!(!view(&app, &right).floating);
+}
+
+#[test]
+fn header_drag_moves_and_edge_drag_resizes_through_the_action_and_the_shell_survives() {
+    let mut app = wide_window();
+    let (_, right) = two_panes(&mut app);
+    let session = view(&app, &right).session;
+    app.call("pane.float", json!({"pane":right}));
+    app.refresh_layout();
+    app.transition = None;
+    let start = app.geometry().view_rect(&view(&app, &right));
+    let at = app.geometry().view(&view(&app, &right)).header;
+    // Move by the header.
+    mv!(app, [at[0] + 30.0, at[1] + 20.0]);
+    press(&mut app);
+    assert!(app.float_drag.is_some());
+    mv!(app, [at[0] + 30.0 - 120.0, at[1] + 20.0 + 15.0]);
+    release(&mut app);
+    assert!(app.float_drag.is_none());
+    let moved = view(&app, &right).rect;
+    assert!(
+        moved[0] < start[0] && moved[1] > start[1],
+        "{start:?} -> {moved:?}"
+    );
+    assert_eq!([moved[2], moved[3]], [start[2], start[3]]);
+    // Core holds the same rectangle (the action stored it).
+    let stored = app.call("layout.get", json!({}))["model"]["workspaces"][0]["tabs"][0]["floating"]
+        ["rect"]
+        .clone();
+    assert!((stored[0].as_f64().unwrap() as f32 - moved[0]).abs() < 1e-5);
+    // Resize from the bottom-right corner.
+    let card = app.geometry().view(&view(&app, &right)).card;
+    mv!(app, [card[0] + card[2] - 2.0, card[1] + card[3] - 2.0]);
+    press(&mut app);
+    assert!(matches!(
+        app.float_drag.as_ref().map(|d| d.grab),
+        Some(FloatGrab::Resize {
+            right: true,
+            bottom: true,
+            ..
+        })
+    ));
+    mv!(app, [card[0] + card[2] + 40.0, card[1] + card[3] + 30.0]);
+    release(&mut app);
+    let grown = view(&app, &right).rect;
+    assert!(
+        grown[2] >= moved[2]
+            && grown[3] >= moved[3]
+            && (grown[2] > moved[2] || grown[3] > moved[3])
+    );
+    assert_eq!(grown[0], moved[0]);
+    // Never a new shell.
+    assert_eq!(view(&app, &right).session, session);
+    assert!(app.views.iter().all(|v| v.session != String::new()));
+}
+
+#[test]
+fn a_small_window_clamps_the_card_to_a_usable_size_inside_the_grid() {
+    let app = window();
+    let geometry = app.geometry();
+    let [_, _, w, h] = geometry.workspace;
+    let r = geometry.float_rect([0.9, 0.95, 0.05, 0.05]);
+    assert!(r[2] * w >= scene::FLOAT_MIN_SIZE[0].min(w) - 0.01);
+    assert!(r[3] * h >= scene::FLOAT_MIN_SIZE[1].min(h) - 0.01);
+    assert!(r[0] + r[2] <= 1.0 + 1e-6 && r[1] + r[3] <= 1.0 + 1e-6 && r[0] >= 0.0 && r[1] >= 0.0);
+}
+
+#[test]
+fn pop_out_drops_out_of_a_narrow_header_before_any_other_control() {
+    let with = |w: f32| chrome::header_buttons([0.0, 0.0, w, 42.0], true).count();
+    let without = |w: f32| chrome::header_buttons([0.0, 0.0, w, 42.0], false).count();
+    assert_eq!(with(400.0), 5);
+    assert_eq!(without(400.0), 4);
+    for w in [260.0, 240.0, 200.0, 150.0, 100.0] {
+        assert_eq!(with(w), without(w), "{w}");
+    }
+    let first = chrome::header_buttons([0.0, 0.0, 400.0, 42.0], true)
+        .next()
+        .unwrap()
+        .1;
+    assert_eq!(first, PaneControl::PopOut);
+}
+
+#[test]
+fn the_pane_header_handle_is_its_leading_tile_and_nothing_else() {
+    let app = window();
+    let view = app.views.first().expect("a pane");
+    let header = app.geometry().pane(view.rect).header;
+    let handle = chrome::header_handle(header).expect("a handle");
+    let over = |p: Point| app.header_handle_at(p);
+    assert_eq!(
+        over([handle[0] + handle[2] * 0.5, handle[1] + handle[3] * 0.5]),
+        Some(view.pane.clone())
+    );
+    // The title beside it and the pane's text below it are not the handle.
+    assert_eq!(over([handle[0] + handle[2] + 30.0, handle[1] + 10.0]), None);
+    assert_eq!(over([handle[0] + 5.0, header[1] + header[3] + 30.0]), None);
+    // Too narrow for a tile: no handle.
+    assert!(chrome::header_handle([0.0, 0.0, 50.0, 42.0]).is_none());
 }

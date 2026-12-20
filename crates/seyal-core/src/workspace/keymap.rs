@@ -24,8 +24,98 @@ const VISIBILITIES: [&str; 3] = ["primary", "advanced", "automation"];
 
 type Entry = (&'static str, &'static str, &'static str, &'static str, bool);
 
-/// Extra prefix-style bindings: (context, chord, action, params, repeat).
+/// The prefix preset: sequences that start with the prefix chord (`ctrl+b` is replaced by
+/// `keys.prefix`). Sequences are not in the default key table; this installs them on request.
 const PRESET_PREFIX: &[Entry] = &[
+    ("global", "ctrl+b c", "tab.create", "null", false),
+    ("global", "ctrl+b x", "pane.close", "null", false),
+    ("global", "ctrl+b z", "pane.zoom", "null", false),
+    (
+        "global",
+        "ctrl+b d",
+        "pane.split",
+        r#"{"dir":"right"}"#,
+        false,
+    ),
+    (
+        "global",
+        "ctrl+b s",
+        "pane.split",
+        r#"{"dir":"down"}"#,
+        false,
+    ),
+    (
+        "global",
+        "ctrl+b n",
+        "tab.navigate",
+        r#"{"direction":"next"}"#,
+        false,
+    ),
+    (
+        "global",
+        "ctrl+b p",
+        "tab.navigate",
+        r#"{"direction":"previous"}"#,
+        false,
+    ),
+    (
+        "global",
+        "ctrl+b l",
+        "tab.history",
+        r#"{"direction":"back"}"#,
+        false,
+    ),
+    (
+        "global",
+        "ctrl+b o",
+        "pane.cycle",
+        r#"{"direction":"next"}"#,
+        false,
+    ),
+    (
+        "global",
+        "ctrl+b left",
+        "pane.focus_directional",
+        r#"{"direction":"left"}"#,
+        false,
+    ),
+    (
+        "global",
+        "ctrl+b right",
+        "pane.focus_directional",
+        r#"{"direction":"right"}"#,
+        false,
+    ),
+    (
+        "global",
+        "ctrl+b up",
+        "pane.focus_directional",
+        r#"{"direction":"up"}"#,
+        false,
+    ),
+    (
+        "global",
+        "ctrl+b down",
+        "pane.focus_directional",
+        r#"{"direction":"down"}"#,
+        false,
+    ),
+    (
+        "global",
+        "ctrl+b 0",
+        "tab.select",
+        r#"{"last":true}"#,
+        false,
+    ),
+    ("global", "ctrl+b 1", "tab.select", r#"{"index":0}"#, false),
+    ("global", "ctrl+b 2", "tab.select", r#"{"index":1}"#, false),
+    ("global", "ctrl+b 3", "tab.select", r#"{"index":2}"#, false),
+    ("global", "ctrl+b 4", "tab.select", r#"{"index":3}"#, false),
+    ("global", "ctrl+b 5", "tab.select", r#"{"index":4}"#, false),
+    ("global", "ctrl+b 6", "tab.select", r#"{"index":5}"#, false),
+    ("global", "ctrl+b 7", "tab.select", r#"{"index":6}"#, false),
+    ("global", "ctrl+b 8", "tab.select", r#"{"index":7}"#, false),
+    ("global", "ctrl+b 9", "tab.select", r#"{"index":8}"#, false),
     ("global", "ctrl+b b", "pane.balance", "null", false),
     ("global", "ctrl+b r", "pane.rotate_split", "null", false),
     ("global", "ctrl+b [", "copymode.enter", "null", false),
@@ -580,7 +670,7 @@ impl Runtime {
                 shown
                     .keywords
                     .iter()
-                    .chain(&crate::schema::keywords(spec))
+                    .chain(&crate::schema::name_keywords(spec))
                     .filter_map(|w| plain(w))
                     .min()
                     .map(|r| r + 5),

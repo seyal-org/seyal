@@ -61,6 +61,12 @@ fn app_in(dir: &std::path::Path) -> App {
 fn panels_shrink_the_grid_show_changes_and_browse_without_running_anything() {
     let dir = repo("grid");
     let mut app = app_in(&dir);
+    // The panel is closed by default; this walk-through is about `auto`.
+    app.call(
+        "settings.set",
+        json!({"key":"ui.right_panel","value":"auto"}),
+    );
+    app.read_panel_settings();
     let row = app
         .panels
         .focused_row()
@@ -203,9 +209,10 @@ fn workspace_color_menu_updates_the_selected_workspace_and_resets_it() {
     for (input, expected) in [("#954d9c", Some("#954d9c")), ("", None)] {
         app.sidebar_menu_for_target(NavigationTarget::Workspace(other.clone()));
         let menu = app.panels.workspace_menu.as_ref().unwrap();
-        let color = menu.actions.iter().position(|action| {
-            *action == super::super::panels::SidebarMenuAction::ChangeWorkspaceColor
-        });
+        let color = menu
+            .actions
+            .iter()
+            .position(|action| *action == super::super::panels::SidebarMenuAction::CustomColor);
         app.finish_workspace_menu(color);
         assert!(app.editing_workspace_color());
         app.query = "#+12345".to_owned();
@@ -238,17 +245,22 @@ fn appearance_commands_filter_and_apply_their_typed_settings() {
 
     let live_presets = appearance_palette_entries(true, true).collect::<Vec<_>>();
     for (label, key, value) in [
-        ("Sidebar: Workspaces Only", "ui.sidebar_mode", "workspaces"),
-        ("Sidebar: Workspaces and Tabs", "ui.sidebar_mode", "tabs"),
+        ("Sidebar: Tabs Only", "ui.sidebar_mode", "tabs"),
+        ("Sidebar: Tabs and Panes", "ui.sidebar_mode", "panes"),
         (
-            "Sidebar: Workspaces, Tabs and Panes",
+            "Sidebar: Workspaces and Tabs",
             "ui.sidebar_mode",
-            "panes",
+            "workspaces",
         ),
+        ("Tabs: In the Title Bar", "ui.tabs", "titlebar"),
         ("Appearance: Dark", "ui.appearance", "dark"),
         ("Palette: Aurora", "ui.dark_palette", "aurora"),
-        ("Terminal Theme: Light", "term.theme", "light"),
-        ("Pane Headers: Three Lines", "ui.pane_header", "detailed"),
+        ("Terminal Colours: Match the App Theme", "term.theme", "app"),
+        (
+            "Pane Headers: Folder and Program",
+            "ui.pane_header",
+            "detailed",
+        ),
     ] {
         let rows = app.preset_rows();
         let entry = rows.iter().find(|entry| entry["name"] == label).unwrap();
@@ -273,10 +285,10 @@ fn a_palette_preset_runs_when_its_visible_row_is_clicked() {
     app.setup_layout();
     app.set_overlay(Overlay::Palette);
     app.reset_palette_items();
-    app.query = "Sidebar: Workspaces Only".into();
+    app.query = "Sidebar: Tabs Only".into();
     app.refilter_now();
     app.filtered
-        .retain(|entry| entry["name"] == "Sidebar: Workspaces Only");
+        .retain(|entry| entry["name"] == "Sidebar: Tabs Only");
     app.popover_transition = None;
     // The first row is wherever the palette puts it: find it by looking.
     let y = (0..720)
@@ -290,7 +302,7 @@ fn a_palette_preset_runs_when_its_visible_row_is_clicked() {
     app.left_press();
     assert_eq!(
         app.call("settings.get", json!({"key":"ui.sidebar_mode"}))["value"],
-        "workspaces"
+        "tabs"
     );
     assert!(app.overlay == Overlay::None);
 }
@@ -304,7 +316,7 @@ fn sidebar_edge_drag_previews_width_and_saves_on_release() {
     let initial = app.panel_plan().left;
     let setting =
         |app: &App| app.call("settings.get", json!({"key":"ui.sidebar_width"}))["value"].clone();
-    assert_eq!(setting(&app), 32);
+    assert_eq!(setting(&app), 41);
     app.cursor_moved(winit::dpi::PhysicalPosition::new(
         f64::from(initial - 1.0),
         160.0,
@@ -317,19 +329,355 @@ fn sidebar_edge_drag_previews_width_and_saves_on_release() {
         160.0,
     ));
     assert_eq!(app.panel_plan().left, initial + 50.0);
-    assert_eq!(setting(&app), 32);
+    assert_eq!(setting(&app), 41);
 
     app.left_release();
-    assert_eq!(setting(&app), 40);
-    assert_eq!(app.panel_plan().left, sidebar_width(40.0));
+    assert_eq!(setting(&app), 49);
+    assert_eq!(app.panel_plan().left, sidebar_width(49.0));
 
     app.cursor_moved(winit::dpi::PhysicalPosition::new(
-        f64::from(sidebar_width(40.0)),
+        f64::from(sidebar_width(49.0)),
         160.0,
     ));
     app.left_press();
     app.cursor_moved(winit::dpi::PhysicalPosition::new(350.0, 160.0));
     app.end_sidebar_drag(false);
-    assert_eq!(setting(&app), 40);
-    assert_eq!(app.panel_plan().left, sidebar_width(40.0));
+    assert_eq!(setting(&app), 49);
+    assert_eq!(app.panel_plan().left, sidebar_width(49.0));
+}
+
+fn drag_sidebar_edge(app: &mut App, from: f32, to: f32) {
+    app.cursor_moved(winit::dpi::PhysicalPosition::new(
+        f64::from(from - 1.0),
+        160.0,
+    ));
+    app.left_press();
+    assert!(
+        app.sidebar_drag.is_some(),
+        "the edge at {from} -> {to} is draggable: {:?} {:?} rail {} pointer {:?}",
+        app.panel_plan(),
+        app.geometry().left_panel,
+        app.panels.rail,
+        app.logical_pointer()
+    );
+    app.cursor_moved(winit::dpi::PhysicalPosition::new(f64::from(to), 160.0));
+}
+
+#[test]
+fn dragging_the_sidebar_narrower_than_the_snap_width_makes_it_the_rail_and_back() {
+    let mut app = App::with_runtime(None, Runtime::new());
+    app.snapshot_mode = true;
+    app.viewport_size = (1200, 720);
+    app.setup_layout();
+    let sidebar =
+        |app: &App| app.call("settings.get", json!({"key":"ui.sidebar"}))["value"].clone();
+    let initial = app.panel_plan().left;
+    assert_eq!(sidebar(&app), "expanded");
+    assert!(!app.panels.rail);
+
+    // Past the snap width the preview is already the rail, and release keeps it.
+    drag_sidebar_edge(&mut app, initial, 120.0);
+    assert_eq!(app.panel_plan().left, RAIL_WIDTH);
+    app.left_release();
+    assert_eq!(sidebar(&app), "collapsed");
+    assert!(app.panels.rail);
+    assert_eq!(app.panel_plan().left, RAIL_WIDTH);
+    assert_eq!(
+        app.call("settings.get", json!({"key":"ui.sidebar_width"}))["value"],
+        41,
+        "the expanded width is remembered"
+    );
+
+    // Short of the snap width the rail stays.
+    drag_sidebar_edge(&mut app, RAIL_WIDTH, 140.0);
+    assert_eq!(app.panel_plan().left, RAIL_WIDTH);
+    app.left_release();
+    assert_eq!(sidebar(&app), "collapsed");
+
+    // Dragging the rail's edge out past the snap width expands it to that width.
+    drag_sidebar_edge(&mut app, RAIL_WIDTH, 300.0);
+    assert!(app.panel_plan().left > 200.0);
+    app.left_release();
+    assert_eq!(sidebar(&app), "expanded");
+    assert!(!app.panels.rail);
+    assert_eq!(
+        app.call("settings.get", json!({"key":"ui.sidebar_width"}))["value"],
+        48
+    );
+}
+
+#[test]
+fn a_double_click_on_the_sidebar_edge_resets_its_width() {
+    let mut app = App::with_runtime(None, Runtime::new());
+    app.snapshot_mode = true;
+    app.viewport_size = (1200, 720);
+    app.setup_layout();
+    app.call("settings.set", json!({"key":"ui.sidebar_width","value":60}));
+    app.read_panel_settings();
+    let wide = app.panel_plan().left;
+    assert_eq!(wide, sidebar_width(60.0));
+    let edge = winit::dpi::PhysicalPosition::new(f64::from(wide - 1.0), 160.0);
+    app.cursor_moved(edge);
+    app.left_press();
+    app.left_release();
+    assert_eq!(app.panel_plan().left, wide, "one click changes nothing");
+    app.left_press();
+    app.left_release();
+    assert_eq!(app.panel_plan().left, sidebar_width(41.0));
+    assert_eq!(
+        app.call("settings.get", json!({"key":"ui.sidebar_width"}))["value"],
+        41
+    );
+}
+
+fn sidebar_app() -> App {
+    let mut app = App::with_runtime(None, Runtime::new());
+    app.snapshot_mode = true;
+    app.viewport_size = (1200, 720);
+    app.setup_layout();
+    app.refresh_layout();
+    app
+}
+
+fn setting(app: &App, key: &str) -> Value {
+    app.call("settings.get", json!({"key": key}))["value"].clone()
+}
+
+#[test]
+fn the_sidebar_command_switches_full_and_compact_and_never_hides_it() {
+    let mut app = sidebar_app();
+    assert_eq!(setting(&app, "ui.sidebar"), "expanded");
+    app.run_command(crate::app::keys::Command::CompactSidebar);
+    assert_eq!(setting(&app, "ui.sidebar"), "collapsed");
+    assert!(app.panels.rail && app.panels.sidebar_on);
+    app.run_command(crate::app::keys::Command::CompactSidebar);
+    assert_eq!(setting(&app, "ui.sidebar"), "expanded");
+    assert!(!app.panels.rail && app.panels.sidebar_on);
+    // Hidden comes back in full.
+    app.run_command(crate::app::keys::Command::ToggleSidebar);
+    assert!(!app.panels.sidebar_on);
+    app.run_command(crate::app::keys::Command::CompactSidebar);
+    assert!(app.panels.sidebar_on && !app.panels.rail);
+}
+
+#[test]
+fn tabs_in_the_title_bar_keep_the_sidebar_for_agents_and_processes() {
+    let mut app = sidebar_app();
+    app.call("settings.set", json!({"key":"ui.tabs","value":"titlebar"}));
+    app.read_panel_settings();
+    assert!(app.panels.tabs_titlebar);
+    assert!(app.panels.sidebar_on, "the sidebar stays");
+    let rect = app.geometry().left_panel.expect("a sidebar");
+    let layout = app.panels.sidebar_view(rect);
+    assert_eq!(
+        layout.agents.section,
+        [rect[0], rect[1], rect[2], rect[3] - 44.0],
+        "the section is the whole sidebar above the host chip"
+    );
+    assert!(layout.host[2] > 0.0, "the chip shows in this mode too");
+    // Hidden still hides it.
+    app.call("settings.set", json!({"key":"ui.sidebar","value":"hidden"}));
+    app.read_panel_settings();
+    assert!(app.geometry().left_panel.is_none());
+    // And the compact rail keeps the section too.
+    app.call(
+        "settings.set",
+        json!({"key":"ui.sidebar","value":"collapsed"}),
+    );
+    app.call("settings.set", json!({"key":"ui.tabs","value":"sidebar"}));
+    app.read_panel_settings();
+    let rect = app.geometry().left_panel.expect("the rail");
+    assert!(app.panels.sidebar_view(rect).agents.rail);
+}
+
+fn menu_actions(app: &App) -> Vec<crate::app::panels::SidebarMenuAction> {
+    app.panels.workspace_menu.as_ref().unwrap().actions.clone()
+}
+
+#[test]
+fn right_click_targets_have_their_own_menus() {
+    use crate::app::panels::SidebarMenuAction::*;
+    let mut app = sidebar_app();
+    // Empty sidebar space.
+    let rect = app.geometry().left_panel.unwrap();
+    let layout = app.panels.sidebar_view(rect);
+    let y = layout
+        .rows
+        .last()
+        .map_or(rect[1] + 200.0, |(r, _)| r[1] + r[3] + 30.0);
+    app.pointer = (f64::from(rect[0] + 100.0), f64::from(y));
+    app.open_workspace_row_menu();
+    assert_eq!(
+        menu_actions(&app),
+        [NewTab, CollapseToRail, MoveTabsToTitleBar]
+    );
+    app.finish_workspace_menu(Some(1));
+    assert!(app.panels.rail, "Collapse to Rail");
+    app.pointer = (40.0, 300.0);
+    app.open_workspace_row_menu();
+    assert_eq!(
+        menu_actions(&app),
+        [NewTab, ExpandSidebar, MoveTabsToTitleBar]
+    );
+    app.finish_workspace_menu(Some(1));
+    assert!(!app.panels.rail, "Expand Sidebar");
+    // Move Tabs to Title Bar, then the tray's own menu moves them back.
+    app.pointer = (f64::from(rect[0] + 100.0), f64::from(y));
+    app.open_workspace_row_menu();
+    app.finish_workspace_menu(Some(2));
+    assert!(app.panels.tabs_titlebar);
+    app.sync();
+    let width = app.geometry().viewport[2];
+    let tray = crate::app::chrome::Toolbar::new(&app, width)
+        .tray()
+        .expect("a tray");
+    app.pointer = (f64::from(tray[0] + tray[2] - 2.0), f64::from(tray[1] + 2.0));
+    app.open_workspace_row_menu();
+    assert_eq!(menu_actions(&app), [MoveTabsToSidebar]);
+    app.finish_workspace_menu(Some(0));
+    assert!(!app.panels.tabs_titlebar);
+    // The workspace button.
+    let button = crate::app::chrome::Toolbar::new(&app, width)
+        .workspace_button()
+        .unwrap();
+    app.pointer = (f64::from(button[0] + 3.0), f64::from(button[1] + 3.0));
+    app.open_workspace_row_menu();
+    assert_eq!(app.overlay, Overlay::WorkspaceMenu);
+    assert!(menu_actions(&app).contains(&RenameWorkspace));
+    app.finish_workspace_menu(None);
+}
+
+#[test]
+fn a_tab_menu_offers_to_move_the_tabs_and_the_workspace_menu_has_a_swatch_row() {
+    use crate::app::panels::SidebarMenuAction::*;
+    let mut app = sidebar_app();
+    let tab = app.tab.clone();
+    app.sidebar_menu_for_target(NavigationTarget::Tab(tab));
+    assert_eq!(menu_actions(&app), [RenameTab, MoveTabsToTitleBar]);
+    app.finish_workspace_menu(None);
+    let workspace = app.workspace.clone();
+    app.sidebar_menu_for_target(NavigationTarget::Workspace(workspace.clone()));
+    let menu = app.panels.workspace_menu.as_ref().unwrap();
+    assert!(menu.caption.is_some(), "the caption names the workspace");
+    let orb = menu.actions.iter().position(|a| *a == Color(3)).unwrap();
+    app.finish_workspace_menu(Some(orb));
+    app.refresh_layout();
+    let color = app.last_layout["model"]["workspaces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|w| w["id"] == workspace)
+        .unwrap()["color"]
+        .clone();
+    let expected =
+        crate::app::panels::color_hex(crate::app::panels::swatch_color(3, app.chrome_colors()));
+    assert_eq!(color, expected);
+    // The workspace's own colour is the ringed orb the next time.
+    app.sidebar_menu_for_target(NavigationTarget::Workspace(workspace));
+    assert_eq!(
+        app.panels.workspace_menu.as_ref().unwrap().current_color,
+        Some(3)
+    );
+}
+
+#[test]
+fn a_double_click_renames_a_tab_in_place_from_the_mouse_and_the_keyboard() {
+    let mut app = sidebar_app();
+    let tab = app.tab.clone();
+    let rect = app.geometry().left_panel.unwrap();
+    let layout = app.panels.sidebar_view(rect);
+    let (row, _) = layout.rows[0];
+    app.pointer = (f64::from(row[0] + 90.0), f64::from(row[1] + 10.0));
+    app.last_name_click = None;
+    assert!(app.panel_click_at_pointer());
+    assert!(app.inline_rename.is_none());
+    assert!(app.panel_click_at_pointer());
+    assert_eq!(app.inline_rename, Some(NavigationTarget::Tab(tab.clone())));
+    assert!(app.renaming_sidebar_item());
+    let field = app
+        .inline_rename_rect()
+        .expect("the field is where the name is");
+    assert!(field[1] >= row[1] && field[1] + field[3] <= row[1] + row[3] + 1.0);
+    // Typing replaces the selected name; Enter keeps it.
+    app.workspace_rename_text("Deploy");
+    app.workspace_rename_key(&WinitKey::Named(NamedKey::Enter));
+    assert!(!app.renaming_sidebar_item() && app.inline_rename.is_none());
+    app.refresh_layout();
+    let name = app.last_layout["model"]["workspaces"][0]["tabs"][0]["name"].clone();
+    assert_eq!(name, "Deploy");
+    // Escape cancels.
+    app.rename_tab_at(&tab);
+    assert!(app.inline_rename_rect().is_some());
+    app.workspace_rename_text("Nope");
+    app.workspace_rename_key(&WinitKey::Named(NamedKey::Escape));
+    app.refresh_layout();
+    assert_eq!(
+        app.last_layout["model"]["workspaces"][0]["tabs"][0]["name"],
+        "Deploy"
+    );
+    // A click away keeps the edit; an empty one is dropped.
+    app.rename_tab_at(&tab);
+    app.workspace_rename_text("Logs");
+    app.pointer = (600.0, 400.0);
+    app.left_press();
+    assert!(!app.renaming_sidebar_item());
+    app.refresh_layout();
+    assert_eq!(
+        app.last_layout["model"]["workspaces"][0]["tabs"][0]["name"],
+        "Logs"
+    );
+}
+
+#[test]
+fn the_agents_section_keeps_its_fold_and_height_in_settings() {
+    let mut app = App::with_runtime(None, Runtime::new());
+    app.snapshot_mode = true;
+    app.viewport_size = (1200, 720);
+    app.setup_layout();
+    let get = |app: &App, key: &str| app.call("settings.get", json!({"key": key}))["value"].clone();
+    assert_eq!(get(&app, "ui.agents_collapsed"), false);
+    app.toggle_agents_section();
+    assert_eq!(get(&app, "ui.agents_collapsed"), true);
+    // A fresh read (a restart reads the same settings) finds it folded.
+    app.panels.agents_collapsed = false;
+    app.read_panel_settings();
+    assert!(app.panels.agents_collapsed);
+    // A height the person dragged to is saved when the drag ends and read back.
+    app.panels.agents_drag = Some((0.0, 0.0));
+    app.panels.agents_height = 300.4;
+    app.end_agents_drag();
+    assert_eq!(get(&app, "ui.agents_height"), 300);
+    app.panels.agents_height = 0.0;
+    app.read_panel_settings();
+    assert_eq!(app.panels.agents_height, 300.0);
+}
+
+#[test]
+fn a_panel_asked_for_in_a_narrow_window_opens_and_the_other_gives_way() {
+    let mut app = App::with_runtime(None, Runtime::new());
+    app.snapshot_mode = true;
+    app.viewport_size = (595, 700);
+    app.scale = 1.0;
+    app.setup_layout();
+    app.set_panel("sidebar", true, false);
+    assert!(app.panel_plan().left > 0.0, "the sidebar opens at 595 pt");
+    app.set_panel("files", true, false);
+    let plan = app.panel_plan();
+    assert!(
+        plan.right > 0.0 && plan.left == 0.0,
+        "the last asked wins: {plan:?}"
+    );
+    assert!(app.panels.sidebar_on, "the setting is kept");
+    // Asking for the sidebar again brings it back and the right panel yields.
+    app.toggle_panel("sidebar");
+    let plan = app.panel_plan();
+    assert!(plan.left > 0.0 && plan.right == 0.0, "{plan:?}");
+    assert!(app.panels.right_shown(), "the right panel setting is kept");
+    // Wider windows keep both.
+    app.viewport_size = (1200, 700);
+    let plan = app.panel_plan();
+    assert!(
+        plan.left > 0.0 && plan.right > 0.0 && !plan.rail,
+        "{plan:?}"
+    );
 }

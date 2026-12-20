@@ -4,7 +4,7 @@
 
 use crate::sync::LockExt;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     io::Write,
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
@@ -21,6 +21,7 @@ use crate::{
 };
 
 mod process;
+pub(crate) mod project;
 
 pub(crate) const SPECS: &[ActionSpec] = &[
     ActionSpec {
@@ -31,9 +32,9 @@ pub(crate) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "panel.toggle",
-        description: "Show or hide a panel of the window: the pane sidebar, the right panel, or its changes or files view (on omitted flips it)",
+        description: "Show or hide a panel of the window: the pane sidebar, the right panel, or its changes, files or activity view (on omitted flips it). `compact` switches the sidebar between its full form and the rail",
         scope: "control",
-        params: "{panel:sidebar|right|changes|files, on?}",
+        params: "{panel:sidebar|compact|right|changes|files|activity, on?}",
     },
     ActionSpec {
         name: "diff.view",
@@ -242,13 +243,13 @@ impl Runtime {
             .iter()
             .filter_map(|t| Some((t["pane"].as_str()?, t)))
             .collect();
-        let remote_sessions: HashSet<_> = self
+        // The destination of each session opened with `remote.session`.
+        let remote_sessions: HashMap<String, String> = self
             .st
             .meta
             .locked()
             .iter()
-            .filter(|(_, metadata)| metadata.host.is_some())
-            .map(|(session, _)| session.clone())
+            .filter_map(|(session, metadata)| Some((session.clone(), metadata.host.clone()?)))
             .collect();
         let agents = self
             .call("agent.list", json!({}))
@@ -270,6 +271,7 @@ impl Runtime {
         let table = snapshot.as_ref().map(|rows| rows.as_slice());
         let members = std::cell::OnceCell::new();
         let mut repositories = HashMap::new();
+        let markers = self.setting_str("ui.project_markers");
         let mut rows = Vec::with_capacity(pane_ids.len());
         for (pane, tab_id, tab_name, workspace) in pane_ids {
             let Some(t) = by_pane.get(pane.as_str()) else {
@@ -277,7 +279,8 @@ impl Runtime {
             };
             // What the shell reported, else (for a local program) where its process is.
             let sid = t["session"].as_str().unwrap_or("");
-            let remote = remote_sessions.contains(sid);
+            let remote_host = remote_sessions.get(sid);
+            let remote = remote_host.is_some();
             let session = self.session(sid);
             // Only the process-verified directory is trusted to find a repository (SEC-F19-01):
             // what the shell reports is output, so a program could point this at any clone.
@@ -288,9 +291,9 @@ impl Runtime {
             let cwd = verified
                 .clone()
                 .or_else(|| t["cwd"].as_str().map(String::from));
-            let repo = if let Some(path) =
-                verified.filter(|_| active_workspace.as_deref() == Some(workspace.as_str()))
-            {
+            let verified_dir = verified.clone();
+            let active_pane = active_workspace.as_deref() == Some(workspace.as_str());
+            let repo = if let Some(path) = verified.filter(|_| active_pane) {
                 repositories
                     .entry(path.clone())
                     .or_insert_with(|| repo_of(Path::new(&path)))
@@ -298,6 +301,13 @@ impl Runtime {
             } else {
                 None
             };
+            // The project the pane works in: the nearest marker folder above the verified
+            // directory, local panes of the active workspace only (a remote pane's files are not
+            // on this machine, and what a shell reports is not trusted to pick one).
+            let project = verified_dir
+                .as_deref()
+                .filter(|_| active_pane)
+                .and_then(|path| project::cached_project_root(Path::new(path), &markers));
             let folder = cwd
                 .as_deref()
                 .and_then(|c| Path::new(c).file_name())
@@ -311,8 +321,13 @@ impl Runtime {
                 "tab": tab_id, "tab_name": tab_name,
                 "title": t["title"], "cwd": cwd, "folder": folder,
                 "repo": repo.as_ref().map(|(r, _)| r.display().to_string()),
+                "project": project.as_ref().map(|p| p.display().to_string()),
                 "branch": repo.as_ref().map(|(_, b)| b), "focused": focus.as_deref() == Some(pane.as_str()),
                 "agent": agent});
+            if let Some(host) = remote_host {
+                // Where this pane runs: the ssh destination it was opened with.
+                row["host"] = json!(host);
+            }
             if let Some(session) = session {
                 let (child, foreground) = if remote { (None, None) } else { session.pids() };
                 if inspect
@@ -339,6 +354,21 @@ impl Runtime {
                         .filter(|name| !name.trim().is_empty())
                 {
                     row["process"] = json!(name);
+                    // Only a program that is not the shell can be a launcher.
+                    if foreground
+                        .zip(child)
+                        .is_some_and(|(g, c)| i64::from(g) != i64::from(c))
+                        && let (Some(group), Some(rows)) = (foreground, table)
+                    {
+                        let argv = process::foreground_argv(
+                            rows,
+                            group,
+                            members.get().and_then(|m| m.get(&group)).copied(),
+                        );
+                        if argv.len() > 1 {
+                            row["process_argv"] = json!(argv);
+                        }
+                    }
                 }
                 let approval = !approvals.is_empty() && approvals.contains(&(pane, sid.to_owned()));
                 if let Some((status, source)) =
@@ -358,13 +388,16 @@ impl Runtime {
     fn panel_toggle(self: &Arc<Self>, a: Toggle) -> CallResult {
         let (key, shown_when, on_value) = match a.panel.as_str() {
             "sidebar" => ("ui.sidebar", None, "expanded"),
+            // The compact rail is on, or the full sidebar is: it never hides the sidebar.
+            "compact" => ("ui.sidebar", Some("collapsed"), "collapsed"),
             "right" => ("ui.right_panel", None, "auto"),
             "changes" => ("ui.right_panel", Some("changes"), "changes"),
             "files" => ("ui.right_panel", Some("files"), "files"),
+            "activity" => ("ui.right_panel", Some("activity"), "activity"),
             _ => {
                 return Err(err(
                     "invalid_params",
-                    "panel must be sidebar, right, changes or files",
+                    "panel must be sidebar, compact, right, changes, files or activity",
                 ));
             }
         };
@@ -374,7 +407,12 @@ impl Runtime {
             None => current != "hidden",
         };
         let on = a.on.unwrap_or(!shown);
-        let value = if on { on_value } else { "hidden" };
+        let off_value = if a.panel == "compact" {
+            "expanded"
+        } else {
+            "hidden"
+        };
+        let value = if on { on_value } else { off_value };
         self.call("settings.set", json!({"key": key, "value": value}))?;
         Ok(json!({"panel": a.panel, "shown": on, "setting": key, "value": value}))
     }

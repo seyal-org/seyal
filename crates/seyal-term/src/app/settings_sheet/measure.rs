@@ -1,15 +1,15 @@
 //! Text measuring and wrapping for the sheet's layout (measured face when known, else an estimate).
 
-/// Width in points of one character: measured in the loaded face once the window has one,
-/// otherwise a generous estimate (a little wider than most sans-serif faces).
+/// Width in points of one character, shaped in the face the sheet draws with (a generous
+/// estimate where no face is installed, as in headless tests).
 pub(super) fn char_width(c: char, size: f32) -> f32 {
-    crate::app::approval::glyph_px(c, size).unwrap_or(size * ESTIMATE_EM)
+    tw(c.encode_utf8(&mut [0; 4]), size)
 }
 
-const ESTIMATE_EM: f32 = 0.6;
-
+/// Width in points of `s`. Measured in the widest weight the sheet draws, so a box sized from it
+/// never cuts text of a lighter weight.
 pub(super) fn tw(s: &str, size: f32) -> f32 {
-    s.chars().map(|c| char_width(c, size)).sum()
+    crate::app::kit::text_width_w(s, size, crate::app::kit::Weight::Semibold)
 }
 
 /// Words wrapped to `width` points, at most `max_lines` lines (the last ends in an ellipsis when

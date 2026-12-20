@@ -1071,3 +1071,35 @@ fn closing_a_tab_forgets_the_undo_entries_that_pointed_at_it() {
     let reopened = rt.call("pane.reopen", json!({})).unwrap();
     assert_eq!(reopened["pane"], split, "{reopened}");
 }
+
+#[test]
+fn a_new_workspace_takes_the_next_free_quick_slot_and_explicit_slots_win() {
+    let rt = Runtime::new();
+    let make = |name: &str| {
+        rt.call("workspace.create", json!({"name": name})).unwrap()["workspace"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let slot_of = |id: &str| {
+        let layout = rt.call("layout.get", json!({})).unwrap();
+        layout["model"]["workspaces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|w| w["id"] == id)
+            .unwrap()["quick_slot"]
+            .clone()
+    };
+    let (a, b) = (make("a"), make("b"));
+    assert_eq!((slot_of(&a), slot_of(&b)), (json!(1), json!(2)));
+    // The person moves `a` to slot 4: it keeps it, and slot 1 is free for the next one.
+    rt.call("workspace.slot", json!({"workspace": a, "slot": 4}))
+        .unwrap();
+    let c = make("c");
+    assert_eq!((slot_of(&a), slot_of(&c)), (json!(4), json!(1)));
+    // With all nine taken a new workspace has none.
+    let ids: Vec<String> = (0..6).map(|n| make(&format!("w{n}"))).collect();
+    assert_eq!(slot_of(&ids[5]), json!(9));
+    assert_eq!(slot_of(&make("extra")), json!(null));
+}

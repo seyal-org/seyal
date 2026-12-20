@@ -37,7 +37,7 @@ runtime/shutdown.rs execution
 terminal terminal
 engine terminal
 session.rs terminal
-session/try_input.rs terminal
+session terminal
 shell_integ.rs terminal
 termnav.rs terminal
 system_theme.rs terminal
@@ -46,6 +46,7 @@ screen_sync.rs terminal
 pty_input.rs terminal
 # workspace: layout, panes, sessions table, settings, themes, keys
 workspace workspace
+settings workspace
 layout workspace
 layout_api.rs workspace
 consent.rs workspace
@@ -59,6 +60,7 @@ keyactions.rs workspace
 running.rs workspace
 settings.rs workspace
 settings_meta.rs workspace
+workspace_names.rs workspace
 themes.rs workspace
 userconfig.rs workspace
 userconfig_edit.rs workspace

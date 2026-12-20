@@ -90,7 +90,7 @@ impl App {
                     .rt
                     .call("attention.list", json!({}))
                     .unwrap_or_default();
-                self.quit = Some(quit::describe(verb, &running, &self.last_layout, &requests));
+                self.quit = Some(self.describe_quit(verb, &running, &requests));
                 // A dialog still fading out from a cancel is replaced, not reused.
                 if self.overlay == Overlay::Quit {
                     self.overlay = Overlay::None;
@@ -99,6 +99,18 @@ impl App {
             }
         }
         self.force_dirty = true;
+    }
+
+    /// The dialog's content, with each pane's folder from the panel metadata where it has one.
+    pub(super) fn describe_quit(
+        &self,
+        verb: quit::Verb,
+        running: &Value,
+        requests: &Value,
+    ) -> quit::Dialog {
+        quit::describe_with(verb, running, &self.last_layout, requests, &|pane| {
+            self.panels.pane_metadata(pane)?.cwd.clone()
+        })
     }
 
     fn stop_everything(&mut self) {
@@ -190,8 +202,7 @@ impl App {
                         .rt
                         .call("attention.list", json!({}))
                         .unwrap_or_default();
-                    let mut fresh =
-                        quit::describe(shown.verb, &running, &self.last_layout, &requests);
+                    let mut fresh = self.describe_quit(shown.verb, &running, &requests);
                     // Only something not shown before reopens the dialog: a new request, or an
                     // agent that needs you and was not in the list (not one that finished).
                     let changed = fresh.pending > shown.pending

@@ -1,17 +1,25 @@
 //! The settings window's view of Core's registry. Everything here is read from `settings.list`
 //! rows (value, default, portable flag and the `presentation` object); the window holds no list of
-//! settings, sections, labels or ranges of its own.
+//! settings, sections, labels or ranges of its own. Pages are cards of rows in the order Core gives.
 
 use serde_json::Value;
+
+/// The widest a row of segments may be before it becomes a popup.
+const SEGMENTED_MAX_W: f32 = 250.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::app) enum Ctl {
     Toggle,
     Segmented,
+    Tiles,
     Select,
-    Stepper,
+    Slider,
     Swatch,
+    ColorWell,
     Font,
+    Chips,
+    Record,
+    File,
     Text,
     /// A record the program writes: shown as text, never edited or reset.
     ReadOnly,
@@ -22,10 +30,15 @@ impl Ctl {
         match name {
             "toggle" => Self::Toggle,
             "segmented" => Self::Segmented,
+            "tiles" => Self::Tiles,
             "select" => Self::Select,
-            "stepper" => Self::Stepper,
+            "slider" | "stepper" => Self::Slider,
             "swatch" => Self::Swatch,
+            "colorwell" => Self::ColorWell,
             "font" => Self::Font,
+            "chips" => Self::Chips,
+            "record" => Self::Record,
+            "file" => Self::File,
             "readonly" => Self::ReadOnly,
             _ => Self::Text,
         }
@@ -36,6 +49,8 @@ impl Ctl {
 pub(in crate::app) struct Setting {
     pub key: String,
     pub value: Value,
+    /// The value as stored; `value` differs for a placement setting (what its control shows).
+    pub raw: Value,
     pub default: Value,
     pub changed: bool,
     /// Saved to the TOML config file when changed from here.
@@ -51,13 +66,87 @@ pub(in crate::app) struct Setting {
     pub unit: String,
     pub section: String,
     pub section_label: String,
+    pub section_summary: String,
+    pub section_cluster: u8,
     pub section_order: usize,
+    /// The titled card of rows this setting sits in.
+    pub card: String,
     pub order: usize,
     pub group: Option<(String, String, String)>,
     pub range: Option<(i64, i64)>,
+    /// Set in the config file only: shown under Advanced with a button that reveals its key.
+    pub file_only: bool,
+    /// Shown only while the named setting has one of these values (`None`: always).
+    pub applies_when: Option<(String, Vec<Value>)>,
+    /// One control over several settings (see `Place`); empty for an ordinary setting.
+    pub placement: Vec<Place>,
+    /// Not listed on its own: edited through another row, or meant for other clients.
+    pub hidden: bool,
+    /// Points one step of a length takes on screen (0: shown as stored).
+    pub points_per_unit: f32,
+}
+
+/// One option of a control that edits several settings, as Core describes it.
+#[derive(Clone, Debug, PartialEq)]
+pub(in crate::app) struct Place {
+    pub id: String,
+    pub label: String,
+    /// What choosing it writes.
+    pub sets: Vec<(String, Value)>,
+    /// The states it stands for: any one list whose pairs all hold.
+    pub matches: Vec<Vec<(String, Value)>>,
 }
 
 impl Setting {
+    /// Picks the control the sheet draws: a two-way "on"/"off" choice is a switch like every
+    /// other boolean, and a choice of more than three options or of long labels is a compact
+    /// popup rather than a wide row of segments.
+    fn normalize(&mut self) {
+        if self.ctl != Ctl::Segmented {
+            return;
+        }
+        let word = |v: &Value| v.as_str().map(str::to_owned);
+        if self.options.len() == 2
+            && self
+                .options
+                .iter()
+                .any(|(v, _)| word(v).as_deref() == Some("on"))
+            && self
+                .options
+                .iter()
+                .any(|(v, _)| word(v).as_deref() == Some("off"))
+        {
+            self.ctl = Ctl::Toggle;
+            return;
+        }
+        let wide: f32 = self
+            .options
+            .iter()
+            .map(|(_, l)| super::measure::tw(l, 12.0) + 20.0)
+            .sum();
+        if self.options.len() > 3 || wide > SEGMENTED_MAX_W {
+            self.ctl = Ctl::Select;
+        }
+    }
+
+    /// A switch that is stored as the words "on" and "off".
+    pub(super) fn on_off_words(&self) -> bool {
+        self.ctl == Ctl::Toggle && !self.options.is_empty()
+    }
+
+    pub(super) fn is_on(&self) -> bool {
+        self.value == true || self.value == "on"
+    }
+
+    /// The value a switch writes when turned `on`.
+    pub(super) fn switch_value(&self, on: bool) -> Value {
+        if self.on_off_words() {
+            Value::String(if on { "on" } else { "off" }.to_owned())
+        } else {
+            Value::Bool(on)
+        }
+    }
+
     /// The key as written in the config file: `[section] name`.
     pub(super) fn file_name(&self) -> String {
         match self.key.split_once('.') {
@@ -66,16 +155,60 @@ impl Setting {
         }
     }
 
-    /// The key's prefix, which groups the Advanced section.
-    pub(super) fn prefix(&self) -> &str {
-        self.key.split('.').next().unwrap_or("")
+    /// The control a row draws for this setting, so focus can return to it.
+    pub(super) fn control_target(&self) -> super::Target {
+        use super::Target;
+        let key = self.key.clone();
+        if self.file_only {
+            // A config-file-only row has no editor, only the button that copies its line.
+            return Target::CopyToml(key);
+        }
+        match self.ctl {
+            Ctl::Toggle => Target::Toggle(key),
+            Ctl::Segmented | Ctl::Tiles => {
+                let at = self.options.iter().position(|(v, _)| *v == self.value);
+                Target::Option(key, at.unwrap_or(0))
+            }
+            Ctl::Select | Ctl::Font => Target::Select(key),
+            Ctl::Slider => Target::Slider(key),
+            Ctl::Swatch | Ctl::ColorWell => Target::Swatch(key, 0),
+            Ctl::Chips => Target::ChipAdd(key),
+            Ctl::Record => Target::Record(key),
+            Ctl::File => Target::ChooseFile(key),
+            Ctl::Text => Target::Text(key),
+            Ctl::ReadOnly => Target::Search,
+        }
+    }
+
+    /// The setting as a line of the config file, for copying: `[section]` then `name = value`.
+    pub(super) fn toml(&self) -> String {
+        self.toml_line(true)
+    }
+
+    /// The `name = value` line, with the `[section]` header above it when asked.
+    fn toml_line(&self, header: bool) -> String {
+        let (section, name) = self.key.split_once('.').unwrap_or(("", &self.key));
+        let value = match &self.value {
+            Value::String(s) => format!(
+                "\"{}\"",
+                s.replace('\\', "\\\\")
+                    .replace('"', "\\\"")
+                    .replace('\n', "\\n")
+            ),
+            other => other.to_string(),
+        };
+        if section.is_empty() || !header {
+            format!("{name} = {value}")
+        } else {
+            format!("[{section}]\n{name} = {value}")
+        }
     }
 
     /// The value for a closed select: a value no option matches (set in the config file, say) is
     /// shown as it is, marked Custom.
     pub(super) fn display_value(&self) -> String {
         let shown = self.display(&self.value);
-        if self.ctl == Ctl::Select
+        if matches!(self.ctl, Ctl::Select)
             && !self.options.is_empty()
             && !self.options.iter().any(|(v, _)| *v == self.value)
         {
@@ -93,48 +226,45 @@ impl Setting {
         match value {
             Value::Bool(true) => "On".into(),
             Value::Bool(false) => "Off".into(),
+            Value::Number(n) if self.points_per_unit > 0.0 => format!(
+                "{} points",
+                (n.as_f64().unwrap_or(0.0) * f64::from(self.points_per_unit)).round()
+            ),
             Value::Number(n) if self.unit.is_empty() => n.to_string(),
             Value::Number(n) if self.unit == "%" => format!("{n}%"),
+            Value::Number(n) if self.unit == "s" && n.as_u64().is_some() => {
+                human_seconds(n.as_u64().unwrap_or(0))
+            }
             Value::Number(n) => format!("{n} {}", self.unit),
             Value::String(s) if s.is_empty() => "Default".into(),
             Value::String(s) => s.clone(),
             other => other.to_string(),
         }
     }
+
+    /// The members of a comma separated list, trimmed, without empty entries.
+    pub(super) fn list(&self) -> Vec<String> {
+        self.value
+            .as_str()
+            .unwrap_or("")
+            .split(',')
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty())
+            .collect()
+    }
 }
 
-/// The heading over a group of Advanced settings, in words: the key's first part.
-pub(super) fn topic_title(prefix: &str) -> String {
-    match prefix {
-        "activity" => "Background activity",
-        "agent" | "agents" => "Agents",
-        "browser" => "Agent browser",
-        "confirm" => "Confirmations",
-        "core" => "Background service",
-        "integrations" => "Agent tools",
-        "jobs" => "Jobs",
-        "keys" => "Keyboard",
-        "layout" | "mux" => "Panes and layout",
-        "mcp" => "Tool server",
-        "notify" => "Alerts",
-        "palette" => "Command palette",
-        "quit" => "Quitting",
-        "remote" => "Remote hosts",
-        "shell" => "Shell",
-        "term" | "terminal" => "Terminal",
-        "timeline" => "History",
-        "ui" => "Interface",
-        "update" => "Updates",
-        "clipboard" => "Clipboard",
-        other => {
-            let mut c = other.chars();
-            return c
-                .next()
-                .map(|f| f.to_uppercase().chain(c).collect())
-                .unwrap_or_default();
-        }
+/// A length of time in whole seconds as a person says it: the largest unit that divides it evenly
+/// ("1 hour", "90 seconds").
+pub(super) fn human_seconds(secs: u64) -> String {
+    let plural = |n: u64, unit: &str| format!("{n} {unit}{}", if n == 1 { "" } else { "s" });
+    match secs {
+        0 => "0 seconds".to_owned(),
+        s if s % 86_400 == 0 => plural(s / 86_400, "day"),
+        s if s % 3_600 == 0 => plural(s / 3_600, "hour"),
+        s if s % 60 == 0 => plural(s / 60, "minute"),
+        s => plural(s, "second"),
     }
-    .to_owned()
 }
 
 /// Settings of one section, as the rows the window draws.
@@ -146,14 +276,88 @@ pub(super) struct Row {
     pub members: Vec<usize>,
 }
 
+/// An agent program Seyal found (or did not) on this machine, from `integration.inventory`.
+#[derive(Clone, Debug, PartialEq)]
+pub(in crate::app) struct Integration {
+    pub kind: String,
+    pub installed: bool,
+    pub path: String,
+    pub resume: bool,
+    pub hook_snippet: bool,
+}
+
+/// One key binding of the Shortcuts page, from `keys.list`.
+#[derive(Clone, Debug, PartialEq)]
+pub(in crate::app) struct Binding {
+    pub chord: String,
+    pub action: String,
+    pub title: String,
+    pub context: String,
+}
+
+/// What the page shows beyond the registry: data other actions provide.
+#[derive(Clone, Copy, Default)]
+pub(super) struct PageData<'a> {
+    pub integrations: &'a [Integration],
+    pub bindings: &'a [Binding],
+    pub filter: &'a str,
+    /// The worker has not answered yet.
+    pub loading: bool,
+    /// Why the terminal colours do not follow the theme (a deliberate override), if they do not.
+    pub theme_override: Option<&'a str>,
+}
+
+/// A button of the "Configuration file" card.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::app) enum ConfigAction {
+    CopyPath,
+    Reload,
+    Check,
+    ResetAll,
+    /// Ends a terminal-colours override: the panes follow the theme again.
+    UseThemeColours,
+    /// Ends an interface-font override (the window row for it is gone): the system font again.
+    UseSystemFont,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Item {
-    Heading(String),
+    /// The bold title over a soft card of rows.
+    Card(String),
     Row(Row),
-    /// A key chord and the action it runs (Keyboard section, read only).
-    Binding(String, String),
-    /// A line of plain text under the rows.
+    /// A row with a button that runs an action.
+    Action {
+        action: ConfigAction,
+        title: String,
+        help: String,
+        button: String,
+    },
+    /// A row that opens another page.
+    Link {
+        title: String,
+        help: String,
+        section: String,
+    },
+    /// Names of the agent programs found on this machine, and whether the list is still loading.
+    Detected(Vec<String>, bool),
+    /// The filter field above the bindings.
+    BindingFilter,
+    Binding(Binding),
+    /// A live drawing of the terminal text and cursor settings.
+    Preview(Preview),
+    /// A line of plain text under the cards.
     Note(String),
+}
+
+/// Live previews that sit in a page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Preview {
+    /// Font family, size, line height and style.
+    Font,
+    /// Cursor shape and blink.
+    Cursor,
+    /// Pane signals (existing sample panes).
+    Signals,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -161,8 +365,15 @@ pub(in crate::app) struct Model {
     pub settings: Vec<Setting>,
 }
 
-/// `(id, label)` of every section that has settings, in Core's order.
-pub(super) type Section = (String, String);
+/// A section of the navigator, in Core's order.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Section {
+    pub id: String,
+    pub label: String,
+    pub summary: String,
+    /// Sections of one cluster sit together; a gap separates clusters.
+    pub cluster: u8,
+}
 
 impl Model {
     pub(super) fn parse(rows: &Value) -> Self {
@@ -170,24 +381,123 @@ impl Model {
             .as_array()
             .into_iter()
             .flatten()
-            .filter(|row| row["presentation"]["file_only"] != true)
             .filter_map(parse_setting)
             .collect();
         settings.sort_by_key(|s| (s.section_order, s.order, s.key.clone()));
-        Self { settings }
+        let mut model = Self { settings };
+        model.derive_placements();
+        model
+    }
+
+    /// Gives a placement setting the options and current value its control shows: the option
+    /// whose state holds now, and "changed" when any setting it writes is changed. The stored
+    /// setting keeps its own value; this is only what the row displays.
+    fn derive_placements(&mut self) {
+        for i in 0..self.settings.len() {
+            if self.settings[i].placement.is_empty() {
+                continue;
+            }
+            let holds = |pairs: &[(String, Value)]| {
+                pairs.iter().all(|(k, v)| {
+                    self.settings
+                        .iter()
+                        .find(|s| &s.key == k)
+                        .is_some_and(|s| &s.raw == v)
+                })
+            };
+            let current = self.settings[i]
+                .placement
+                .iter()
+                .find(|p| p.matches.iter().any(|m| holds(m)))
+                .map(|p| Value::String(p.id.clone()));
+            let changed = self.settings[i]
+                .placement
+                .iter()
+                .flat_map(|p| p.sets.iter().map(|(k, _)| k))
+                .any(|k| self.settings.iter().any(|s| &s.key == k && s.changed));
+            let s = &mut self.settings[i];
+            s.options = s
+                .placement
+                .iter()
+                .map(|p| (Value::String(p.id.clone()), p.label.clone()))
+                .collect();
+            s.value = current.unwrap_or(Value::Null);
+            s.changed = changed;
+        }
+    }
+
+    /// Takes the current values from a list read without presentation. False when the list does
+    /// not match the settings this model has (the window was built from another registry).
+    pub(super) fn update_values(&mut self, rows: &Value) -> bool {
+        let Some(rows) = rows.as_array() else {
+            return false;
+        };
+        let mut seen = 0;
+        for row in rows {
+            let Some(s) = row["key"]
+                .as_str()
+                .and_then(|k| self.settings.iter_mut().find(|s| s.key == k))
+            else {
+                return false;
+            };
+            s.value = row["value"].clone();
+            s.raw = s.value.clone();
+            s.changed = row["changed"] == true;
+            s.portable = row["portable"] == true;
+            seen += 1;
+        }
+        self.derive_placements();
+        seen == self.settings.len()
     }
 
     pub(super) fn get(&self, key: &str) -> Option<&Setting> {
         self.settings.iter().find(|s| s.key == key)
     }
 
+    /// The config-file text of a row: the setting itself, or every member of its group (one
+    /// `[section]` header per run of keys from the same table).
+    pub(super) fn row_toml(&self, key: &str) -> Option<String> {
+        let s = self.get(key)?;
+        let Some((id, ..)) = &s.group else {
+            return Some(s.toml());
+        };
+        let mut members: Vec<&Setting> = self
+            .settings
+            .iter()
+            .filter(|m| m.group.as_ref().map(|g| &g.0) == Some(id))
+            .collect();
+        members.sort_by_key(|m| m.order);
+        let mut out = String::new();
+        let mut table = "";
+        for m in members {
+            let t = m.key.split_once('.').map_or("", |(t, _)| t);
+            if t != table || out.is_empty() {
+                if !out.is_empty() {
+                    out.push('\n');
+                }
+                if !t.is_empty() {
+                    out.push_str(&format!("[{t}]\n"));
+                }
+                table = t;
+            }
+            out.push_str(&m.toml_line(false));
+            out.push('\n');
+        }
+        Some(out.trim_end().to_owned())
+    }
+
     pub(super) fn sections(&self) -> Vec<Section> {
         let mut out: Vec<(usize, Section)> = Vec::new();
         for s in &self.settings {
-            if !out.iter().any(|(_, (id, _))| *id == s.section) {
+            if !out.iter().any(|(_, x)| x.id == s.section) {
                 out.push((
                     s.section_order,
-                    (s.section.clone(), s.section_label.clone()),
+                    Section {
+                        id: s.section.clone(),
+                        label: s.section_label.clone(),
+                        summary: s.section_summary.clone(),
+                        cluster: s.section_cluster,
+                    },
                 ));
             }
         }
@@ -195,31 +505,149 @@ impl Model {
         out.into_iter().map(|(_, s)| s).collect()
     }
 
-    /// Rows of a section. Advanced is grouped under a heading per key prefix.
-    pub(super) fn section_items(&self, section: &str) -> Vec<Item> {
+    /// The items of a page: cards in Core's order, then the data the page adds.
+    pub(super) fn section_items(&self, section: &str, data: &PageData) -> Vec<Item> {
         let members: Vec<usize> = (0..self.settings.len())
             .filter(|&i| self.settings[i].section == section)
             .collect();
-        if section == "advanced" {
-            let mut members = members;
-            members.sort_by_cached_key(|&i| {
-                let s = &self.settings[i];
-                (topic_title(s.prefix()), s.key.clone())
-            });
-            let mut items = Vec::new();
-            let mut last = String::new();
-            for i in members {
-                let s = &self.settings[i];
-                let topic = topic_title(s.prefix());
-                if topic != last {
-                    items.push(Item::Heading(topic.clone()));
-                    last = topic;
-                }
-                items.push(Item::Row(self.single(i)));
+        let mut cards: Vec<(String, Vec<Row>)> = Vec::new();
+        for row in self.rows_of(&members) {
+            let card = self.settings[row.members[0]].card.clone();
+            match cards.iter_mut().find(|(c, _)| *c == card) {
+                Some((_, rows)) => rows.push(row),
+                None => cards.push((card, vec![row])),
             }
-            return items;
         }
-        self.rows_of(&members).into_iter().map(Item::Row).collect()
+        let mut items: Vec<Item> = Vec::new();
+        for (title, rows) in cards {
+            // A card of one row named as the card needs no second heading over it.
+            let heading = if rows.len() == 1 && rows[0].title == title {
+                String::new()
+            } else {
+                title.clone()
+            };
+            items.push(Item::Card(heading));
+            for row in rows {
+                let key = self.settings[row.members[0]].key.clone();
+                items.push(Item::Row(row));
+                match key.as_str() {
+                    // The agents found on this machine, from the PATH and the detection
+                    // manifest, shown under the one integration switch. Per-agent details
+                    // (resume, hooks) are in the config file and `integration.inventory`.
+                    "mcp.grant" => items.push(Item::Detected(
+                        data.integrations
+                            .iter()
+                            .filter(|i| i.installed)
+                            .map(|i| super::draw::integration_name(&i.kind))
+                            .collect(),
+                        data.loading && data.integrations.is_empty(),
+                    )),
+                    // The interface font has no row of its own (the terminal font is the one
+                    // font a person chooses); a value an older window or the file set is shown
+                    // here with a way back, so it never hides.
+                    "term.font_family" => {
+                        if let Some(font) = self.get("ui.font").filter(|s| s.value != s.default) {
+                            items.push(Item::Action {
+                                action: ConfigAction::UseSystemFont,
+                                title: "Window font".to_owned(),
+                                help: format!(
+                                    "ui.font is {}, not the system font.",
+                                    font.value.as_str().unwrap_or_default()
+                                ),
+                                button: "Use system font".to_owned(),
+                            });
+                        }
+                    }
+                    "term.font_ligatures" => items.push(Item::Preview(Preview::Font)),
+                    "term.cursor_blink" => items.push(Item::Preview(Preview::Cursor)),
+                    "ui.pane_signals" => items.push(Item::Preview(Preview::Signals)),
+                    "mux.cwd_inherit" => items.push(Item::Link {
+                        title: "Where new agents split".to_owned(),
+                        help:
+                            "Panes per tab and the split scheme for new agents live under Agents."
+                                .to_owned(),
+                        section: "agents".to_owned(),
+                    }),
+                    _ => {}
+                }
+            }
+            if section == "themes" && title == "Theme" {
+                if let Some(why) = data.theme_override {
+                    items.push(Item::Action {
+                        action: ConfigAction::UseThemeColours,
+                        title: "The terminal colours do not follow the theme".to_owned(),
+                        help: why.to_owned(),
+                        button: "Use theme colours".to_owned(),
+                    });
+                }
+                items.push(Item::Note(
+                    "The theme for the system's appearance is marked In use now. Seyal switches to the other when the system does. The terminal follows the theme too."
+                        .to_owned(),
+                ));
+            }
+            if section == "general" && title == "Updates" {
+                items.push(Item::Card("Configuration file".to_owned()));
+                for (action, title, help, button) in [
+                    (
+                        ConfigAction::CopyPath,
+                        "Config file",
+                        "Edits made here save to your config file. Copy its location to open it in your editor.",
+                        "Copy path",
+                    ),
+                    (
+                        ConfigAction::Reload,
+                        "Reload configuration",
+                        "Read the file again now. Seyal also notices changes by itself.",
+                        "Reload",
+                    ),
+                    (
+                        ConfigAction::Check,
+                        "Check for problems",
+                        "Lists every entry that was ignored, with its line.",
+                        "Check",
+                    ),
+                    (
+                        ConfigAction::ResetAll,
+                        "Reset everything",
+                        "Shows what would change before it changes anything, and offers Undo.",
+                        "Reset all…",
+                    ),
+                ] {
+                    items.push(Item::Action {
+                        action,
+                        title: title.to_owned(),
+                        help: help.to_owned(),
+                        button: button.to_owned(),
+                    });
+                }
+            }
+        }
+        if section == "shortcuts" {
+            items.push(Item::Card("Bindings".to_owned()));
+            items.push(Item::BindingFilter);
+            let q = data.filter.trim().to_lowercase();
+            let mut shown = 0;
+            for b in data.bindings {
+                if q.is_empty()
+                    || b.title.to_lowercase().contains(&q)
+                    || b.chord.to_lowercase().contains(&q)
+                    || b.action.to_lowercase().contains(&q)
+                {
+                    items.push(Item::Binding(b.clone()));
+                    shown += 1;
+                }
+            }
+            if shown == 0 {
+                items.push(Item::Note(if data.bindings.is_empty() && data.loading {
+                    "Loading shortcuts\u{2026}".to_owned()
+                } else if data.bindings.is_empty() {
+                    "No key bindings were listed.".to_owned()
+                } else {
+                    format!("No binding matches \u{201c}{}\u{201d}.", data.filter.trim())
+                }));
+            }
+        }
+        items
     }
 
     /// Rows for search results given in rank order; a grouped row appears once, at its best match.
@@ -229,6 +657,21 @@ impl Model {
             .filter_map(|k| self.settings.iter().position(|s| &s.key == k))
             .collect();
         self.rows_of(&members)
+    }
+
+    /// Whether the setting matters now: the setting it depends on has one of the values it needs.
+    fn applies(&self, i: usize) -> bool {
+        if self.settings[i].hidden {
+            return false;
+        }
+        match &self.settings[i].applies_when {
+            Some((key, values)) => self
+                .settings
+                .iter()
+                .find(|s| &s.key == key)
+                .is_none_or(|s| values.contains(&s.value)),
+            None => true,
+        }
     }
 
     fn single(&self, i: usize) -> Row {
@@ -244,6 +687,9 @@ impl Model {
     fn rows_of(&self, members: &[usize]) -> Vec<Row> {
         let mut rows: Vec<Row> = Vec::new();
         for &i in members {
+            if !self.applies(i) {
+                continue;
+            }
             match &self.settings[i].group {
                 Some((id, title, help)) => {
                     if rows.iter().any(|r| {
@@ -270,6 +716,28 @@ impl Model {
     }
 }
 
+fn pairs(v: &Value) -> Vec<(String, Value)> {
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|p| Some((p["key"].as_str()?.to_owned(), p["value"].clone())))
+        .collect()
+}
+
+fn parse_place(p: &Value) -> Option<Place> {
+    Some(Place {
+        id: p["id"].as_str()?.to_owned(),
+        label: p["label"].as_str()?.to_owned(),
+        sets: pairs(&p["sets"]),
+        matches: p["matches"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(pairs)
+            .collect(),
+    })
+}
+
 fn parse_setting(row: &Value) -> Option<Setting> {
     let p = &row["presentation"];
     let int_range = row["type"]["int"]
@@ -288,9 +756,10 @@ fn parse_setting(row: &Value) -> Option<Setting> {
             g["help"].as_str().unwrap_or("").to_owned(),
         )
     });
-    Some(Setting {
+    let mut setting = Setting {
         key: row["key"].as_str()?.to_owned(),
         value: row["value"].clone(),
+        raw: row["value"].clone(),
         default: row["default"].clone(),
         changed: row["changed"] == true,
         portable: row["portable"] == true,
@@ -303,9 +772,32 @@ fn parse_setting(row: &Value) -> Option<Setting> {
         unit: p["unit"].as_str().unwrap_or("").to_owned(),
         section: p["section"].as_str()?.to_owned(),
         section_label: p["section_label"].as_str().unwrap_or("").to_owned(),
+        section_summary: p["section_summary"].as_str().unwrap_or("").to_owned(),
+        section_cluster: p["section_cluster"].as_u64().unwrap_or(0) as u8,
         section_order: p["section_order"].as_u64().unwrap_or(99) as usize,
+        card: p["card"].as_str().unwrap_or("More").to_owned(),
         order: p["order"].as_u64().unwrap_or(9999) as usize,
         group,
         range: int_range,
-    })
+        file_only: p["file_only"] == true,
+        placement: p["placement"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(parse_place)
+            .collect(),
+        hidden: p["hidden"] == true,
+        points_per_unit: p["points_per_unit"].as_f64().unwrap_or(0.0) as f32,
+        applies_when: p["applies_when"]["key"].as_str().map(|k| {
+            (
+                k.to_owned(),
+                p["applies_when"]["values"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default(),
+            )
+        }),
+    };
+    setting.normalize();
+    Some(setting)
 }

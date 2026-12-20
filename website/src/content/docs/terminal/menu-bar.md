@@ -14,7 +14,7 @@ Every menu item does something Seyal already does elsewhere, so the menus never 
 | Seyal | About, **Settings…**, **Keep Mac Awake**, Services, Hide, Hide Others, Show All, Quit |
 | File | New workspace and tab, split pane, command palette, go to workspace, close pane, tab, other tabs, workspace or window |
 | Edit | Copy, Paste, Find |
-| View | Sidebar, changed files, folder, background activity, next and previous tab and pane, text size (Enter Full Screen is macOS's own item) |
+| View | Sidebar, changed files, folder, activity (agents and background work), next and previous tab and pane, text size (Enter Full Screen is macOS's own item) |
 | Notifications | Show notifications, jump to the agent that needs you, mark all as read, clear all notices |
 | History | Reopen the last closed pane |
 | Window | Minimize, Zoom, Bring All to Front and the list of windows |

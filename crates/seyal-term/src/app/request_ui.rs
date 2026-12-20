@@ -153,7 +153,7 @@ impl App {
 
     /// Runs the typed call that answers the request, then drops it from the list. A refusal from
     /// Core stays as a notice and leaves the request where it was.
-    fn answer_with(&mut self, id: &str, method: &str, params: Value) {
+    pub(super) fn answer_with(&mut self, id: &str, method: &str, params: Value) {
         match self.rt.call(method, params) {
             Ok(_) => self.drop_request(id),
             // Core refused what was typed (a pattern it applies, a limit): say so by the field
@@ -169,7 +169,8 @@ impl App {
                 self.reload_pending(false);
             }
         }
-        if self.eligible_request().is_none() {
+        // The card closes with its last request; the inbox, which also answers, stays open.
+        if self.overlay == Overlay::Attention && self.eligible_request().is_none() {
             self.set_overlay(Overlay::None);
         }
         self.force_dirty = true;
@@ -428,21 +429,52 @@ impl App {
     /// The pop-ups to draw now, laid out in the workspace.
     pub(super) fn popup_layout(&self) -> Vec<notices::Popup> {
         let shown = self.notices.popups(self.toast_mode, Instant::now());
-        notices::layout_popups(self.geometry().workspace, &shown)
+        let workspace = self.geometry().workspace;
+        // The close dialog is centred over a scrim: a toast that would touch it waits, and
+        // nothing else moves.
+        let dialog = self.strip_layout().map(|l| l.rect);
+        notices::clear_of(notices::layout_popups(workspace, 0.0, &shown), dialog)
+    }
+
+    /// Goes to the agent a toast is about (not to whichever agent waits next).
+    pub(super) fn jump_from_toast(&mut self, id: u64) {
+        let agent = self.notices.agent_of(id).map(str::to_owned);
+        self.notices.dismiss_popup(id);
+        match agent {
+            Some(agent) => {
+                // Focusing marks it seen; revealing brings its tab and workspace to the front.
+                let pane = self.call("agent.get", json!({"agent": agent}))["pane"]
+                    .as_str()
+                    .map(str::to_owned);
+                self.action("agent.focus", json!({"agent": agent}));
+                if let Some(pane) = pane {
+                    self.reveal_pane(pane);
+                }
+                self.sync();
+            }
+            None => self.run_command(keys::Command::JumpToAttention),
+        }
     }
 
     /// An accessibility press on a pop-up's row: dismisses that pop-up. True when `node` is one of
     /// the rows (and so is handled), whichever overlay is open.
     pub(super) fn accessible_popup_click(&mut self, node: accesskit::NodeId) -> bool {
+        // Rows 0..8 dismiss their pop-up; rows 8..16 are the Jump button of an attention toast.
         let Some(index) = node
             .0
             .checked_sub(accessibility::A11Y_POPUPS + 1)
-            .filter(|i| *i < 8)
+            .filter(|i| *i < 16)
         else {
             return false;
         };
-        if let Some(popup) = self.popup_layout().get(index as usize) {
-            self.notices.dismiss_popup(popup.id);
+        let jump = index >= 8;
+        if let Some(popup) = self.popup_layout().get(index as usize % 8) {
+            let id = popup.id;
+            if jump && popup.jump.is_some() {
+                self.jump_from_toast(id);
+            } else {
+                self.notices.dismiss_popup(id);
+            }
             self.force_dirty = true;
             self.sync();
         }
@@ -457,8 +489,12 @@ impl App {
             return false;
         }
         match notices::popup_hit(&popups, point) {
-            Some((id, true)) => self.notices.dismiss_popup(id),
-            Some((id, false)) => self.notices.toggle_details(id),
+            Some(notices::PopupHit::Dismiss(id)) => self.notices.dismiss_popup(id),
+            Some(notices::PopupHit::Details(id)) => self.notices.toggle_details(id),
+            Some(notices::PopupHit::Jump(id)) => {
+                // Jump goes to the agent this toast is about.
+                self.jump_from_toast(id);
+            }
             None => {}
         }
         self.force_dirty = true;
@@ -479,6 +515,7 @@ impl App {
                     "request_id": card.id,
                     "kind": match card.kind { Kind::Approve(_) => "Approval", Kind::Unknown(_) => "Request", _ => "Question" },
                     "headline": card.headline(),
+                    "pane": card.pane(),
                     "aside": self.dismissed_approvals.contains(&card.id),
                     "age_secs": r["age_secs"],
                 })

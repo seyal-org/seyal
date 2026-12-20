@@ -449,8 +449,12 @@ fn signal_motion_is_driven_by_the_frame_clock_on_the_gpu() {
                 FrameAnimation {
                     cursor_transform: [0.0, 0.0, 1.0, 1.0, 1.0],
                     pane_progress: 1.0,
+                    swap_fade: false,
+                    popover_origin: [0.0; 2],
                     popover_progress: 1.0,
                     popover_opening: true,
+                    popover_raw: 1.0,
+                    popover_drop: false,
                     clock,
                 },
             )
@@ -482,4 +486,249 @@ fn signal_motion_is_driven_by_the_frame_clock_on_the_gpu() {
     );
     // Same clock, same pixels: nothing else changes the frame.
     assert_eq!(frame(0.3125), frame(0.3125));
+}
+
+/// Gradient fill, the inner top highlight and offset drop shadows (design system §2, §10).
+#[test]
+fn raised_shapes_draw_gradient_highlight_and_offset_shadow_on_gpu() {
+    let (mut painter, adapter, hardware) = match pollster::block_on(create_headless()) {
+        Ok(gpu) => gpu,
+        Err(error) => {
+            crate::test_support::skipped(&format!("raised shape GPU test: {error}"));
+            return;
+        }
+    };
+    eprintln!(
+        "raised shape adapter: {} (hardware={hardware})",
+        adapter.name
+    );
+    let size = (120, 80);
+    painter.resize(size.0, size.1, 1.0, 2, 1);
+    let backdrop = [200, 200, 200, 255];
+    let mut underlay = UiScene::default();
+    underlay.shape(UiShape {
+        rect: [0.0, 0.0, 120.0, 80.0],
+        fill: backdrop,
+        ..UiShape::default()
+    });
+    painter.set_underlay(&underlay, 1.0);
+    let mut ui = UiScene::default();
+    // A vertical gradient from white to black with a red top highlight and no border.
+    ui.shape(UiShape {
+        rect: [10.0, 10.0, 40.0, 40.0],
+        fill: [255, 255, 255, 255],
+        fill_end: Some([0, 0, 0, 255]),
+        highlight: [255, 0, 0, 255],
+        border: [0; 4],
+        radii: [8.0; 4],
+        ..UiShape::default()
+    });
+    // A flat card with one black shadow moved 10 px down and 6 px right, no blur.
+    ui.shape(UiShape {
+        rect: [70.0, 10.0, 30.0, 30.0],
+        fill: [255, 255, 255, 255],
+        border: [0; 4],
+        shadows: [
+            UiShadow {
+                color: [0, 0, 0, 255],
+                offset: [6.0, 10.0],
+                blur: 0.0,
+                spread: 0.0,
+            },
+            UiShadow::default(),
+        ],
+        ..UiShape::default()
+    });
+    painter.set_ui(&ui, 1.0);
+    let screen = Screen {
+        cols: 2,
+        rows: vec![vec![Cell::default(), Cell::default()]],
+        ..Screen::default()
+    };
+    let rgba = painter.render_rgba(size, &screen).unwrap();
+    let pixel = |x: u32, y: u32| {
+        let start = ((y * size.0 + x) * 4) as usize;
+        [
+            rgba[start],
+            rgba[start + 1],
+            rgba[start + 2],
+            rgba[start + 3],
+        ]
+    };
+    let luma = |p: [u8; 4]| u32::from(p[0]) + u32::from(p[1]) + u32::from(p[2]);
+    // Gradient: lighter near the top than near the bottom, through the middle column.
+    assert!(
+        luma(pixel(30, 16)) > luma(pixel(30, 30)) + 60,
+        "{:?}",
+        pixel(30, 16)
+    );
+    assert!(luma(pixel(30, 30)) > luma(pixel(30, 46)) + 60);
+    // Highlight: the top inside edge is red; the bottom inside edge has no red tint.
+    let top = pixel(30, 10);
+    assert!(top[0] > 200 && top[1] < 120, "top edge {top:?}");
+    let bottom = pixel(30, 49);
+    assert!(bottom[0] < 40, "bottom edge {bottom:?}");
+    // Shadow: dark below-right of the card where the card does not cover, untouched above-left.
+    assert!(luma(pixel(98, 45)) < 60, "shadow {:?}", pixel(98, 45));
+    assert_eq!(pixel(72, 8), backdrop, "no shadow above the card");
+    assert_eq!(
+        pixel(85, 25),
+        [255, 255, 255, 255],
+        "the card covers its own shadow"
+    );
+    // A flat shape with no new fields draws exactly as before: no gradient across it.
+    assert_eq!(pixel(75, 12), pixel(75, 38));
+}
+
+/// The workspace orb is a lit sphere: a specular spot up and to the left of centre, a dark rim.
+#[test]
+fn the_workspace_orb_is_a_radial_sphere_with_a_specular_spot_on_gpu() {
+    let (mut painter, _adapter, _hardware) = match pollster::block_on(create_headless()) {
+        Ok(gpu) => gpu,
+        Err(error) => {
+            crate::test_support::skipped(&format!("orb GPU test: {error}"));
+            return;
+        }
+    };
+    let size = (176, 176);
+    painter.resize(size.0, size.1, 1.0, 2, 1);
+    let mut underlay = UiScene::default();
+    underlay.shape(UiShape {
+        rect: [0.0, 0.0, 176.0, 176.0],
+        fill: [255, 255, 255, 255],
+        ..UiShape::default()
+    });
+    painter.set_underlay(&underlay, 1.0);
+    // One 88 px orb in a mid blue, drawn as the chrome draws it.
+    let d = 88.0_f32;
+    let mut ui = UiScene::default();
+    crate::app::workspaces::orb(&mut ui, [88.0, 88.0], d, [63, 106, 246, 255]);
+    painter.set_ui(&ui, 1.0);
+    let screen = Screen {
+        cols: 2,
+        rows: vec![vec![Cell::default(), Cell::default()]],
+        ..Screen::default()
+    };
+    let rgba = painter.render_rgba(size, &screen).unwrap();
+    let luma = |x: i32, y: i32| {
+        let i = ((y as u32 * size.0 + x as u32) * 4) as usize;
+        0.2126 * f32::from(rgba[i])
+            + 0.7152 * f32::from(rgba[i + 1])
+            + 0.0722 * f32::from(rgba[i + 2])
+    };
+    // Peak luminance within a few pixels of (-0.16 d, -0.22 d) from the centre, and the range
+    // across the disc.
+    let (cx, cy) = (88, 88);
+    let (sx, sy) = (cx + (-0.16 * d) as i32, cy + (-0.22 * d) as i32);
+    let mut peak = 0.0_f32;
+    for y in sy - 5..=sy + 5 {
+        for x in sx - 5..=sx + 5 {
+            peak = peak.max(luma(x, y));
+        }
+    }
+    let mut low = 255.0_f32;
+    let mut high = 0.0_f32;
+    for y in 0..176 {
+        for x in 0..176 {
+            let (dx, dy) = ((x - cx) as f32, (y - cy) as f32);
+            if (dx * dx + dy * dy).sqrt() < d * 0.5 - 2.0 {
+                low = low.min(luma(x, y));
+                high = high.max(luma(x, y));
+            }
+        }
+    }
+    assert!(peak >= 240.0, "specular peak {peak}");
+    assert!(high - low >= 130.0, "luminance range {}", high - low);
+}
+
+/// Renders one chrome icon in dark grey on white at `scale`, returning the grey levels of a
+/// 64 x 64 logical-point area (icon centred at the fractional point `centre`).
+fn icon_grays(
+    kind: crate::app::chrome::Icon,
+    scale: f32,
+    centre: [f32; 2],
+) -> Option<(usize, Vec<u8>)> {
+    let (mut painter, _adapter, _hardware) = match pollster::block_on(create_headless()) {
+        Ok(gpu) => gpu,
+        Err(error) => {
+            crate::test_support::skipped(&format!("icon GPU test: {error}"));
+            return None;
+        }
+    };
+    let side = (64.0 * scale) as u32;
+    painter.resize(side, side, 1.0, 2, 1);
+    let mut underlay = UiScene::default();
+    underlay.shape(UiShape {
+        rect: [0.0, 0.0, 64.0, 64.0],
+        fill: [255, 255, 255, 255],
+        ..UiShape::default()
+    });
+    painter.set_underlay(&underlay, scale);
+    let mut ui = UiScene::default();
+    crate::app::chrome::icon(&mut ui, centre, kind, [40, 40, 40, 255]);
+    painter.set_ui(&ui, scale);
+    let screen = Screen {
+        cols: 2,
+        rows: vec![vec![Cell::default(), Cell::default()]],
+        ..Screen::default()
+    };
+    let rgba = painter.render_rgba((side, side), &screen).unwrap();
+    let gray = rgba.chunks(4).map(|p| p[0]).collect();
+    Some((side as usize, gray))
+}
+
+fn ink(v: u8) -> f32 {
+    ((255.0 - f32::from(v)) / (255.0 - 40.0)).clamp(0.0, 1.0)
+}
+
+/// A diagonal stroke (the close cross) is one instance: its width is the same on every row, at both scales and
+/// at fractional centres.
+#[test]
+fn the_close_stroke_has_a_steady_width_on_every_row_on_gpu() {
+    // Whole-scale cases only: at 1x the measured stretch is a single row.
+    for scale in [2.0_f32, 3.0] {
+        for centre in [[32.0, 32.0], [32.3, 31.7]] {
+            let Some((side, gray)) = icon_grays(crate::app::chrome::Icon::Close, scale, centre)
+            else {
+                return;
+            };
+            // The upper-left arm of the close cross, left of the centre line, from 1.4 to 3.0
+            // points above the centre: clear of the crossing and of the round end cap.
+            let cx = (centre[0] * scale) as usize;
+            let left = ((centre[0] - 7.0) * scale) as usize;
+            let top = ((centre[1] - 3.0) * scale).ceil() as usize;
+            let bottom = ((centre[1] - 1.4) * scale) as usize;
+            let widths: Vec<f32> = (top..bottom)
+                .map(|y| (left..cx).map(|x| ink(gray[y * side + x])).sum())
+                .collect();
+            assert!(widths.len() >= 2, "arm rows: {}", widths.len());
+            let body = &widths[..];
+            let mean = body.iter().sum::<f32>() / body.len() as f32;
+            let sd =
+                (body.iter().map(|w| (w - mean).powi(2)).sum::<f32>() / body.len() as f32).sqrt();
+            assert!(
+                sd <= 0.5,
+                "scale {scale} centre {centre:?}: sd {sd:.2} of {body:?}"
+            );
+        }
+    }
+}
+
+/// The "+" bars sit on whole device pixels: at most one partially covered column per side.
+#[test]
+fn the_plus_bars_land_on_device_pixels_on_gpu() {
+    for scale in [1.0_f32, 2.0] {
+        let Some((side, gray)) = icon_grays(crate::app::chrome::Icon::Add, scale, [32.37, 31.62])
+        else {
+            return;
+        };
+        // A row through the vertical bar, clear of the horizontal bar.
+        let y = (31.62 * scale) as usize - (3.0 * scale) as usize;
+        let row: Vec<f32> = (0..side).map(|x| ink(gray[y * side + x])).collect();
+        let partial = row.iter().filter(|v| **v > 0.08 && **v < 0.92).count();
+        assert!(
+            partial <= 2,
+            "scale {scale}: {partial} partial columns in {row:?}"
+        );
+    }
 }

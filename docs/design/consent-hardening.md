@@ -37,7 +37,7 @@ Not protected (the OS user is the boundary):
 
 ## Other file-based paths found (not changed here)
 
-- Agent manifests define the launch commands, permission modes and prompt-answer keys that `agent.start_preset` and `agent.answer` use. They are loaded only by `agent.manifest_load` (none is read from the config directory) and held in memory. Since policy revision 9, loading one or rolling back needs the `approve` scope, which tokens and pane programs never hold.
+- Agent manifests define the launch commands, permission modes and prompt-answer keys that `agent.start_preset` and `agent.answer` use. They are loaded only by `agent.manifest_load` (none is read from the config directory) and held in memory. Since policy revision 10, loading one or rolling back needs the `approve` scope, which tokens and pane programs never hold.
 - Plugins need `plugin.activate` approval; unchanged.
 
 ## Cost

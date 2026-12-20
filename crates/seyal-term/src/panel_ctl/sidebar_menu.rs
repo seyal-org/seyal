@@ -1,0 +1,685 @@
+use super::*;
+
+impl App {
+    pub(in crate::app) fn open_workspace_row_menu(&mut self) {
+        let anchor = self.logical_pointer();
+        let geometry = self.geometry();
+        if self.overlay == Overlay::Workspaces {
+            // A workspace row of the title-bar dropdown has the workspace menu.
+            let dropdown =
+                super::workspaces::Dropdown::new(self, geometry.viewport[2], geometry.viewport[3]);
+            if let Some(super::workspaces::Target::Workspace(id)) = dropdown.hit(anchor) {
+                self.show_sidebar_menu(NavigationTarget::Workspace(id), anchor);
+                self.sync();
+            }
+            return;
+        }
+        if !matches!(self.overlay, Overlay::None | Overlay::WorkspaceMenu) {
+            return;
+        }
+        let width = geometry.viewport[2];
+        let toolbar = super::chrome::Toolbar::new(self, width);
+        let target = geometry
+            .left_panel
+            .filter(|rect| contains(*rect, anchor))
+            .map(|rect| {
+                let layout = self.panels.sidebar_view(rect);
+                match sidebar_hit(&layout, anchor) {
+                    Some(SidebarHit::Row(index)) => self
+                        .panels
+                        .navigator
+                        .get(index)
+                        .map_or(NavigationTarget::Sidebar, NavigatorRow::target),
+                    // Empty space, the section's rows and header: the sidebar's own menu.
+                    _ => NavigationTarget::Sidebar,
+                }
+            })
+            .or_else(|| {
+                toolbar
+                    .tab_slots()
+                    .into_iter()
+                    .find(|(rect, _)| contains(*rect, anchor))
+                    .map(|(_, tab)| NavigationTarget::Tab(tab))
+            })
+            // The workspace button opens the menu of the workspace it names.
+            .or_else(|| {
+                toolbar
+                    .workspace_button()
+                    .filter(|rect| contains(*rect, anchor))
+                    .map(|_| NavigationTarget::Workspace(self.workspace.clone()))
+            })
+            // The rest of the tab tray in the title bar.
+            .or_else(|| {
+                toolbar
+                    .tray()
+                    .filter(|rect| contains(*rect, anchor))
+                    .map(|_| NavigationTarget::TabTray)
+            })
+            .or_else(|| {
+                let (view, pane, point) = self.pane_at(anchor)?;
+                contains(pane.header, point).then(|| NavigationTarget::Pane(view.pane.clone()))
+            });
+        if let Some(target) = target {
+            self.show_sidebar_menu(target, anchor);
+        } else if self.overlay == Overlay::WorkspaceMenu {
+            self.panels.workspace_menu = None;
+            self.set_overlay(Overlay::None);
+        }
+        self.sync();
+    }
+
+    fn workspace_directory(&self, id: &str) -> Option<&std::path::Path> {
+        self.last_layout["model"]["workspaces"]
+            .as_array()?
+            .iter()
+            .find(|workspace| workspace["id"] == id)?
+            .get("cwd")?
+            .as_str()
+            .map(std::path::Path::new)
+            .filter(|path| path.is_absolute())
+    }
+
+    fn show_sidebar_menu(&mut self, target: NavigationTarget, anchor: super::super::Point) {
+        use super::panels::{SidebarMenu, SidebarMenuAction::*};
+        let colors = self.chrome_colors();
+        let mut caption = None;
+        let mut current_color = None;
+        let tabs_in_titlebar = self.panels.tabs_titlebar;
+        let actions = match &target {
+            NavigationTarget::Workspace(id) => {
+                let mut actions = vec![RenameWorkspace];
+                if cfg!(unix) && self.workspace_directory(id).is_some() {
+                    actions.push(RevealDirectory);
+                }
+                actions.push(CopyWorkspaceId);
+                actions.extend((0..super::panels::SWATCHES).map(Color));
+                actions.push(CustomColor);
+                actions.push(CloseWorkspace);
+                let slot = self.last_layout["model"]["workspaces"]
+                    .as_array()
+                    .and_then(|all| all.iter().position(|w| w["id"] == id.as_str()));
+                if let Some(workspace) =
+                    slot.and_then(|i| self.last_layout["model"]["workspaces"].get(i))
+                {
+                    let color = workspace["color"]
+                        .as_str()
+                        .and_then(super::appearance::hex_color)
+                        .unwrap_or_else(|| colors.workspace_color(slot.unwrap_or(0)));
+                    let name = workspace["name"].as_str().unwrap_or("Workspace").to_owned();
+                    current_color = (0..super::panels::SWATCHES)
+                        .find(|n| super::panels::swatch_color(*n, colors) == color);
+                    caption = Some((color, name));
+                }
+                actions
+            }
+            NavigationTarget::Tab(_) => vec![
+                RenameTab,
+                if tabs_in_titlebar {
+                    MoveTabsToSidebar
+                } else {
+                    MoveTabsToTitleBar
+                },
+            ],
+            NavigationTarget::Pane(_) => vec![RenamePane],
+            NavigationTarget::Sidebar => vec![
+                NewTab,
+                if self.panels.rail {
+                    ExpandSidebar
+                } else {
+                    CollapseToRail
+                },
+                if tabs_in_titlebar {
+                    MoveTabsToSidebar
+                } else {
+                    MoveTabsToTitleBar
+                },
+            ],
+            NavigationTarget::TabTray => vec![MoveTabsToSidebar],
+            NavigationTarget::Activity(_) => return,
+        };
+        self.panels.workspace_menu = Some(SidebarMenu {
+            target,
+            anchor,
+            actions,
+            caption,
+            current_color,
+        });
+        self.selected = 0;
+        self.menu_lens = false;
+        self.set_overlay(Overlay::WorkspaceMenu);
+    }
+
+    /// Stores one `ui.*` choice through `settings.set` and reads the panels again.
+    fn set_ui_choice(&mut self, key: &str, value: &str) {
+        let params = appearance_setting_params(
+            key,
+            json!(value),
+            self.saves_portable_preferences("settings.set"),
+        );
+        match self.rt.call("settings.set", params) {
+            Ok(_) => {
+                self.read_panel_settings();
+                self.refresh_navigator();
+                self.force_dirty = true;
+            }
+            Err(error) => self.toast(error.message),
+        }
+    }
+
+    /// Opens the menu of `target` from the keyboard or a screen reader. A workspace's menu hangs
+    /// below the title-bar workspace button; a tab's or pane's below its sidebar row.
+    pub(in crate::app) fn sidebar_menu_for_target(&mut self, target: NavigationTarget) {
+        if self.overlay != Overlay::None {
+            return;
+        }
+        if matches!(target, NavigationTarget::Workspace(_)) {
+            let width = self.geometry().viewport[2];
+            let Some(button) = super::chrome::Toolbar::new(self, width).workspace_button() else {
+                return;
+            };
+            self.show_sidebar_menu(target, [button[0] + 15.0, button[1] + button[3]]);
+            self.menu_lens = true;
+            self.sync();
+            return;
+        }
+        let Some(index) = self
+            .panels
+            .navigator
+            .iter()
+            .position(|row| row.target() == target)
+        else {
+            return;
+        };
+        let Some(rect) = self.geometry().left_panel else {
+            return;
+        };
+        let layout = self.panels.sidebar_view(rect);
+        let row = layout
+            .rows
+            .iter()
+            .find(|(_, i)| *i == index)
+            .map_or(layout.header, |(row, _)| *row);
+        self.show_sidebar_menu(target, [row[0] + 15.0, row[1] + row[3]]);
+        self.menu_lens = true;
+        self.sync();
+    }
+
+    fn workspace_menu_item_at_pointer(&self) -> Option<usize> {
+        let menu = self.panels.workspace_menu.as_ref()?;
+        let [_, _, w, h] = self.geometry().viewport;
+        super::panels::workspace_menu_layout(menu.anchor, w, h, menu)
+            .items
+            .iter()
+            .position(|rect| contains(*rect, self.logical_pointer()))
+    }
+
+    pub(in crate::app) fn workspace_menu_hover(&mut self) {
+        if let Some(choice) = self.workspace_menu_item_at_pointer() {
+            self.selected = choice;
+            self.menu_lens = true;
+        }
+    }
+
+    pub(in crate::app) fn workspace_menu_click(&mut self) {
+        self.finish_workspace_menu(self.workspace_menu_item_at_pointer());
+    }
+
+    pub(in crate::app) fn workspace_menu_key(&mut self, key: &WinitKey) {
+        let count = self
+            .panels
+            .workspace_menu
+            .as_ref()
+            .map_or(1, |menu| menu.actions.len());
+        // A key brings the lens up; Enter acts only on a row that was shown.
+        let lens_was_shown = std::mem::replace(&mut self.menu_lens, true);
+        match key {
+            WinitKey::Named(NamedKey::Escape) => self.finish_workspace_menu(None),
+            WinitKey::Named(NamedKey::Enter) if !lens_was_shown => {
+                self.force_dirty = true;
+                self.sync();
+            }
+            WinitKey::Named(NamedKey::Enter) => self.finish_workspace_menu(Some(self.selected)),
+            WinitKey::Named(NamedKey::ArrowDown | NamedKey::ArrowUp | NamedKey::Tab) => {
+                let previous = *key == WinitKey::Named(NamedKey::ArrowUp)
+                    || (*key == WinitKey::Named(NamedKey::Tab) && self.modifiers.shift_key());
+                self.selected = (self.selected + if previous { count - 1 } else { 1 }) % count;
+                self.force_dirty = true;
+                self.sync();
+            }
+            _ => {}
+        }
+    }
+
+    pub(in crate::app) fn finish_workspace_menu(&mut self, choice: Option<usize>) {
+        use super::panels::SidebarMenuAction::*;
+        let menu = self.panels.workspace_menu.take();
+        self.set_overlay(Overlay::None);
+        if let Some(menu) = menu
+            && let Some(action) = choice.and_then(|i| menu.actions.get(i))
+        {
+            match (action, menu.target) {
+                (RenameWorkspace, NavigationTarget::Workspace(id)) => self.rename_workspace_at(&id),
+                (CustomColor, NavigationTarget::Workspace(id)) => self.change_workspace_color(&id),
+                (Color(n), NavigationTarget::Workspace(id)) => {
+                    let color = super::panels::color_hex(super::panels::swatch_color(
+                        *n,
+                        self.chrome_colors(),
+                    ));
+                    let mut params = json!({"workspace":id,"color":color});
+                    if self.saves_portable_preferences("workspace.defaults") {
+                        params["config"] = json!(true);
+                    }
+                    self.action("workspace.defaults", params);
+                    self.refresh_layout();
+                }
+                (MoveTabsToTitleBar, _) => self.set_ui_choice("ui.tabs", "titlebar"),
+                (MoveTabsToSidebar, _) => self.set_ui_choice("ui.tabs", "sidebar"),
+                (NewTab, _) => self.new_tab(),
+                (CollapseToRail, _) => self.set_sidebar_state("collapsed"),
+                (ExpandSidebar, _) => self.set_sidebar_state("expanded"),
+                (CloseWorkspace, NavigationTarget::Workspace(id)) => {
+                    self.confirm_action("workspace.close", "workspace", &id)
+                }
+                (CopyWorkspaceId, NavigationTarget::Workspace(id)) => {
+                    let result = (|| {
+                        let clipboard = match &mut self.clipboard_owner {
+                            Some(clipboard) => clipboard,
+                            None => self.clipboard_owner.insert(arboard::Clipboard::new()?),
+                        };
+                        clipboard.set_text(id)
+                    })();
+                    match result {
+                        Ok(()) => self.confirm("Workspace ID copied"),
+                        Err(error) => self.toast(format!("Could not copy workspace ID: {error}")),
+                    }
+                }
+                (RevealDirectory, NavigationTarget::Workspace(id)) => {
+                    if let Some(path) = self.workspace_directory(&id) {
+                        let outcome = super::links::reveal_directory(path);
+                        if outcome.done {
+                            self.confirm(outcome.text);
+                        } else {
+                            self.toast(outcome.text);
+                        }
+                    }
+                }
+                (RenameTab, NavigationTarget::Tab(id)) => self.rename_tab_at(&id),
+                (RenamePane, NavigationTarget::Pane(id)) => self.rename_pane_at(&id),
+                _ => {}
+            }
+        }
+        self.sync();
+    }
+
+    /// A press inside a panel. True when the panel took it.
+    pub(in crate::app) fn panel_click_at_pointer(&mut self) -> bool {
+        if self.overlay != Overlay::None {
+            return false;
+        }
+        let point = self.logical_pointer();
+        let geometry = self.geometry();
+        if let Some(rect) = geometry.left_panel
+            && contains(rect, point)
+        {
+            let layout = self.panels.sidebar_view(rect);
+            match sidebar_hit(&layout, point) {
+                Some(SidebarHit::Row(i)) => {
+                    // A second press on a tab or pane name edits the name in place.
+                    let rename = self
+                        .panels
+                        .navigator
+                        .get(i)
+                        .filter(|row| {
+                            !self.panels.rail_shown() && !matches!(row, NavigatorRow::Workspace(_))
+                        })
+                        .map(NavigatorRow::target);
+                    if let Some(target) = rename
+                        && self.double_clicked_name(&target)
+                    {
+                        self.panels.focus = None;
+                        self.start_inline_rename(&target);
+                        self.force_dirty = true;
+                        return true;
+                    }
+                    let tree = self.panels.tree_depth;
+                    let row = layout.rows.iter().find(|(_, at)| *at == i).map(|r| r.0);
+                    match self.panels.navigator.get(i) {
+                        Some(NavigatorRow::Workspace(_)) => {
+                            let on_chevron = row.is_some_and(|row| {
+                                contains(super::panels::draw::workspace_header_chevron(row), point)
+                            });
+                            if on_chevron {
+                                self.toggle_workspace_disclosure(i);
+                            } else {
+                                self.click_workspace_row(i);
+                            }
+                        }
+                        Some(NavigatorRow::Tab(_))
+                            if tree == TreeDepth::Panes && !self.panels.rail_shown() =>
+                        {
+                            self.click_tab_row(i);
+                        }
+                        _ => self.activate_sidebar_row(i),
+                    }
+                }
+                Some(SidebarHit::NewTab) => self.new_tab(),
+                Some(SidebarHit::Agent(item)) => self.activate_agent_item(item),
+                Some(SidebarHit::AgentsHeader) => self.toggle_agents_section(),
+                Some(SidebarHit::AgentsDivider) => {}
+                Some(SidebarHit::Host) => self.toggle_connections(),
+                _ => {
+                    self.panels.focus = Some(PanelFocus::Sidebar);
+                    self.panels.keyboard_focus = false;
+                }
+            }
+            self.force_dirty = true;
+            self.sync();
+            return true;
+        }
+        if let Some(rect) = geometry.right_panel
+            && contains(rect, point)
+        {
+            let layout = right_layout(rect, self.panels.mode, self.panels.list_len());
+            self.panels.focus = Some(PanelFocus::Right);
+            self.panels.keyboard_focus = false;
+            match right_hit(&layout, point) {
+                Some(RightHit::Tab(RightMode::Changes)) => self.set_panel("changes", true, true),
+                Some(RightHit::Tab(RightMode::Files)) => self.set_panel("files", true, true),
+                Some(RightHit::Tab(RightMode::Activity)) => self.set_panel("activity", true, true),
+                Some(RightHit::Activity) => {
+                    let items = self.panels.act_items();
+                    let first = self.panels.act_first;
+                    if let Some(row) = act_hit(&items, first, layout.list, point) {
+                        self.panels.act_sel = row;
+                        self.open_selected_activity();
+                    }
+                }
+                Some(RightHit::Close) => self.set_panel("right", false, false),
+                Some(RightHit::Row(row)) => self.click_row(row),
+                _ => {}
+            }
+            self.force_dirty = true;
+            self.sync();
+            return true;
+        }
+        if self.panels.focus.is_some() {
+            self.panels.focus = None;
+            self.force_dirty = true;
+        }
+        false
+    }
+
+    /// Takes the person to the pane of the selected Activity row.
+    fn open_selected_activity(&mut self) {
+        let place = self
+            .panels
+            .act_rows()
+            .get(self.panels.act_sel)
+            .and_then(|row| row.place.clone());
+        if let Some(place) = place {
+            self.goto_place(&place);
+        }
+    }
+
+    /// A click on a list row selects it; a second click on the selected row opens it.
+    fn click_row(&mut self, row: usize) {
+        match self.panels.mode {
+            RightMode::Changes => {
+                let index = self.panels.first + row;
+                if index >= self.panels.changes.files.len() {
+                    return;
+                }
+                if self.panels.selected == index {
+                    self.open_selected_diff();
+                } else {
+                    self.panels.selected = index;
+                    self.panels.diff_first = 0;
+                }
+            }
+            RightMode::Activity => {}
+            RightMode::Files => {
+                let index = self.panels.files.first + row;
+                if index >= self.panels.files.row_count() {
+                    return;
+                }
+                if self.panels.files.selected == index || self.panels.files.denied {
+                    self.panels.files.selected = index;
+                    self.open_selected_entry();
+                } else {
+                    self.panels.files.selected = index;
+                }
+            }
+        }
+    }
+
+    /// The wheel over a panel scrolls it. True when the pointer was over one.
+    pub(in crate::app) fn panel_wheel(&mut self, lines: i32) -> bool {
+        let point = self.logical_pointer();
+        let geometry = self.geometry();
+        let step = |first: usize, len: usize, visible: usize| {
+            (first as i64 + i64::from(lines)).clamp(0, len.saturating_sub(visible) as i64) as usize
+        };
+        if let Some(rect) = geometry.left_panel
+            && contains(rect, point)
+        {
+            let layout = self.panels.sidebar_view(rect);
+            if contains(layout.agents.section, point) {
+                let entries = layout.agents.entries;
+                self.panels.agents_first =
+                    step(self.panels.agents_first, entries, layout.agents.visible);
+            } else {
+                self.panels.sidebar_first = step(
+                    self.panels.sidebar_first,
+                    self.panels.navigator_len(),
+                    layout.visible,
+                );
+            }
+        } else if let Some(rect) = geometry.right_panel
+            && contains(rect, point)
+        {
+            let layout = right_layout(rect, self.panels.mode, self.panels.list_len());
+            if contains(layout.body, point) {
+                let lines = self.panels.selected_file().map_or(0, |f| {
+                    super::panels::diff_lines(&self.panels.changes.diff, &f.path).len()
+                });
+                self.panels.diff_first = step(self.panels.diff_first, lines, layout.diff_rows());
+            } else if self.panels.mode == RightMode::Activity {
+                let items = self.panels.act_items();
+                self.panels.act_first = step(self.panels.act_first, items.len(), 1);
+            } else if self.panels.mode == RightMode::Changes {
+                self.panels.first = step(
+                    self.panels.first,
+                    self.panels.changes.files.len(),
+                    layout.list_rows(),
+                );
+            } else {
+                let files = &mut self.panels.files;
+                files.first = step(files.first, files.row_count(), layout.list_rows());
+            }
+        } else {
+            return false;
+        }
+        self.force_dirty = true;
+        self.sync();
+        true
+    }
+
+    // ---------------------------------------------------------- keyboard
+
+    /// A key while a panel has the keyboard. True when the panel used it; Escape hands the
+    /// keyboard back to the terminal.
+    pub(in crate::app) fn panel_key(&mut self, key: &WinitKey) -> bool {
+        let Some(focus) = self.panels.focus else {
+            return false;
+        };
+        let geometry = self.geometry();
+        let present = match focus {
+            PanelFocus::Sidebar => geometry.left_panel.is_some(),
+            PanelFocus::Right => geometry.right_panel.is_some(),
+        };
+        if !present {
+            // The panel went away (narrow window, auto-hide): the terminal has the keyboard.
+            self.panels.focus = None;
+            return false;
+        }
+        if self.overlay != Overlay::None {
+            return false;
+        }
+        let WinitKey::Named(named) = key else {
+            return false;
+        };
+        let (rows, page) = match focus {
+            PanelFocus::Sidebar => (self.panels.navigator_len(), 4),
+            PanelFocus::Right => match self.panels.mode {
+                RightMode::Changes => (self.panels.changes.files.len(), 4),
+                RightMode::Files => (self.panels.files.row_count(), 8),
+                RightMode::Activity => (self.panels.list_len(), 4),
+            },
+        };
+        let mut used = true;
+        let mut delta = 0i64;
+        match named {
+            NamedKey::ContextMenu | NamedKey::F10
+                if focus == PanelFocus::Sidebar
+                    && (*named == NamedKey::ContextMenu || self.modifiers.shift_key()) =>
+            {
+                let Some(row) = self.panels.navigator.get(self.panels.sidebar_sel) else {
+                    return false;
+                };
+                self.sidebar_menu_for_target(row.target());
+                return true;
+            }
+            NamedKey::Escape => self.panels.focus = None,
+            NamedKey::ArrowDown => delta = 1,
+            NamedKey::ArrowUp => delta = -1,
+            NamedKey::Home => delta = i64::MIN / 2,
+            NamedKey::End => delta = i64::MAX / 2,
+            NamedKey::Tab => {
+                self.panels.focus = match (focus, self.geometry().right_panel.is_some()) {
+                    (PanelFocus::Sidebar, true) => Some(PanelFocus::Right),
+                    (PanelFocus::Right, _) if self.geometry().left_panel.is_some() => {
+                        Some(PanelFocus::Sidebar)
+                    }
+                    _ => None,
+                };
+            }
+            NamedKey::PageDown | NamedKey::PageUp if focus == PanelFocus::Sidebar => {
+                let sign = if *named == NamedKey::PageDown { 1 } else { -1 };
+                if let Some(rect) = geometry.left_panel {
+                    let layout = self.panels.sidebar_view(rect);
+                    delta = sign * layout.visible.max(1) as i64;
+                }
+            }
+            NamedKey::PageDown | NamedKey::PageUp if focus == PanelFocus::Right => {
+                if self.panels.mode == RightMode::Changes {
+                    let sign = if *named == NamedKey::PageDown { 1 } else { -1 };
+                    let n = self.panels.diff_first as i64 + sign * 10;
+                    self.panels.diff_first = n.max(0) as usize;
+                } else {
+                    delta = if *named == NamedKey::PageDown {
+                        page
+                    } else {
+                        -page
+                    };
+                }
+            }
+            NamedKey::ArrowLeft | NamedKey::ArrowRight if focus == PanelFocus::Sidebar => {
+                let index = self.panels.sidebar_sel;
+                let expand = *named == NamedKey::ArrowRight;
+                match self.panels.navigator.get(index) {
+                    Some(NavigatorRow::Workspace(workspace)) if workspace.expanded != expand => {
+                        self.toggle_workspace_disclosure(index);
+                    }
+                    Some(NavigatorRow::Tab(tab))
+                        if tab.pane_count > 1
+                            && tab.expanded != expand
+                            && self.panels.tree_depth == TreeDepth::Panes =>
+                    {
+                        self.toggle_tab_disclosure(index);
+                    }
+                    Some(NavigatorRow::Pane(_) | NavigatorRow::Tab(_)) if !expand => {
+                        // Left from a pane goes to its tab, from a tab to its workspace header
+                        // when the list has them.
+                        if let Some(parent) = self.panels.owning_row(index) {
+                            self.panels.sidebar_sel = parent;
+                        }
+                    }
+                    Some(_) => {}
+                    None => return false,
+                }
+            }
+            NamedKey::Enter => match focus {
+                PanelFocus::Sidebar => {
+                    let at = self.panels.sidebar_sel;
+                    if at < self.panels.navigator_len() {
+                        self.activate_sidebar_row(at);
+                    }
+                }
+                PanelFocus::Right => match self.panels.mode {
+                    RightMode::Changes => self.open_selected_diff(),
+                    RightMode::Files => self.open_selected_entry(),
+                    RightMode::Activity => self.open_selected_activity(),
+                },
+            },
+            NamedKey::Backspace | NamedKey::ArrowLeft
+                if focus == PanelFocus::Right && self.panels.mode == RightMode::Files =>
+            {
+                if let Some(up) = parent_of(&self.panels.files.dir) {
+                    self.load_files(up);
+                }
+            }
+            NamedKey::ArrowRight
+                if focus == PanelFocus::Right && self.panels.mode == RightMode::Files =>
+            {
+                let files = &self.panels.files;
+                let parent = usize::from(files.has_parent());
+                if files.selected >= parent
+                    && files
+                        .entries
+                        .get(files.selected - parent)
+                        .is_some_and(|e| e.dir)
+                {
+                    self.open_selected_entry();
+                }
+            }
+            _ => used = false,
+        }
+        if delta != 0 && rows > 0 {
+            let move_to = |current: usize| {
+                (current as i64)
+                    .saturating_add(delta)
+                    .clamp(0, rows as i64 - 1) as usize
+            };
+            match (focus, self.panels.mode) {
+                (PanelFocus::Sidebar, _) => {
+                    self.panels.sidebar_sel = move_to(self.panels.sidebar_sel)
+                }
+                (_, RightMode::Changes) => {
+                    self.panels.selected = move_to(self.panels.selected);
+                    self.panels.diff_first = 0;
+                }
+                (_, RightMode::Files) => {
+                    self.panels.files.selected = move_to(self.panels.files.selected)
+                }
+                (_, RightMode::Activity) => self.panels.act_sel = move_to(self.panels.act_sel),
+            }
+        }
+        if focus == PanelFocus::Sidebar
+            && let Some(rect) = self.geometry().left_panel
+        {
+            let visible = self.panels.sidebar_view(rect).visible;
+            let nav_len = self.panels.navigator_len();
+            if self.panels.sidebar_sel < nav_len {
+                self.panels
+                    .keep_sidebar_visible(self.panels.sidebar_sel, visible);
+            }
+        }
+        self.clamp_panel_scroll();
+        self.panels.keyboard_focus = used && self.panels.focus.is_some();
+        self.force_dirty = true;
+        self.sync();
+        used
+    }
+
+    // ----------------------------------------------------------- palette
+}

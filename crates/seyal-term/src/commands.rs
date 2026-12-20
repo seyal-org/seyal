@@ -162,12 +162,16 @@ impl App {
         self.force_dirty = true;
     }
 
-    /// A short confirmation. Shown (and fading) only when `ui.toasts` is `all`; always kept in
-    /// the notification centre.
+    /// Feedback for something the person just did. Shown briefly under `important` and `all`;
+    /// never kept in the notification centre or counted as unseen.
     pub(super) fn confirm(&mut self, message: impl Into<String>) {
         let message = message.into();
-        self.notices
-            .push(super::notices::Level::Info, &message, None, Instant::now());
+        self.notices.push(
+            super::notices::Level::Transient,
+            &message,
+            None,
+            Instant::now(),
+        );
         self.force_dirty = true;
     }
 
@@ -277,14 +281,16 @@ impl App {
                 }
                 Err(e) => self.fail(&e.code, &e.message),
             },
+            Command::ToggleInbox => self.show_notifications(),
+            Command::ToggleConnections => self.toggle_connections(),
+            Command::CompactSidebar => self.compact_sidebar(),
             Command::ToggleSidebar => self.toggle_panel("sidebar"),
             Command::ToggleChanges => self.toggle_panel("changes"),
             Command::ToggleFiles => self.toggle_panel("files"),
-            Command::Activity => {
-                self.work_page = 0;
-                self.selected = 0;
-                self.refresh_work_page();
-                self.set_overlay(Overlay::Work);
+            Command::Activity => self.toggle_panel("activity"),
+            Command::OpenSettings => {
+                self.set_overlay(Overlay::None);
+                self.open_settings(None);
             }
             Command::ToggleFullscreen => {
                 if let Some(window) = &self.window {
@@ -312,6 +318,7 @@ impl App {
             }
             Command::Find => self.open_find(),
             Command::ReopenClosed => self.action("pane.reopen", json!({})),
+            Command::PopOutPane => self.action("pane.float_toggle", json!({"pane":self.focused})),
             Command::ToggleBroadcast => match self.rt.call("tab.broadcast", json!({})) {
                 Ok(v) => {
                     let on = v["broadcast"] == true;

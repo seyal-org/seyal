@@ -13,7 +13,7 @@ description: "Diagnose first launch, missing panes, CLI connectivity, and config
 | Agent is missing or status looks wrong | Open its pane directly and read the current output. See [Run coding agents](/agents/) for detection and hooks. |
 | MCP tools appear but calls fail | Check the selected runtime, token or shared grant, and allowed scope. See [Connect an agent with MCP](/reference/mcp/). |
 | Config changes are ignored | Run `seyal --ctl config path` and `seyal --ctl config check`. Check for runtime overrides with `settings.list`. |
-| Sidebar or right panel is missing | Widen the window and toggle the panel again. The sidebar needs at least 700 px and the right panel at least 980 px. |
+| Sidebar or right panel is missing | In a narrow window the panel you opened last keeps its room and the other steps aside; the terminal always keeps about 320 pt. Close the other panel or widen the window to see both. |
 
 If you suspect a state or storage problem, query `seyal --ctl core.health` while the service is available. The default state directory is `~/.local/state/seyal-next`. Service logs are named `service.log` or `service-NAME.log`. Preserve the state and logs while diagnosing the problem. See the [recovery reference](https://github.com/seyal-org/seyal/blob/v2026.12.16/docs/recovery.md) for frozen stores and quarantined files.
 

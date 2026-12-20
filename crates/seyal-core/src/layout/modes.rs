@@ -260,7 +260,7 @@ impl Model {
                 "ratio must be within 0.05..0.95".into(),
             ));
         }
-        fn go(n: &mut Node, pane: &str, ratio: f32) -> bool {
+        fn go(n: &mut Node, pane: &str, ratio: f32, float: Option<&str>) -> bool {
             match n {
                 Node::Split { ratio: r, a, b, .. } => {
                     let mut ids = Vec::new();
@@ -270,8 +270,14 @@ impl Model {
                     if !ids.iter().chain(right.iter()).any(|p| p == pane) {
                         return false;
                     }
-                    if go(a, pane, ratio) || go(b, pane, ratio) {
+                    if go(a, pane, ratio, float) || go(b, pane, ratio, float) {
                         return true;
+                    }
+                    // A split holding the floating pane is no border: the one above is.
+                    let is_float =
+                        |n: &Node| matches!(n, Node::Pane { pane } if Some(pane.as_str()) == float);
+                    if is_float(a) || is_float(b) {
+                        return false;
                     }
                     if ids.iter().any(|p| p == pane) {
                         *r = ratio;
@@ -284,7 +290,16 @@ impl Model {
             }
         }
         let t = self.tab_of_pane(pane)?;
-        if t.root.as_mut().is_some_and(|n| go(n, pane, ratio)) {
+        let float = t.live_float().map(|f| f.pane.clone());
+        if float.as_deref() == Some(pane) {
+            return Err(LayoutError::Invalid(
+                "a floating pane has no split to resize; use pane.float_rect".into(),
+            ));
+        }
+        if t.root
+            .as_mut()
+            .is_some_and(|n| go(n, pane, ratio, float.as_deref()))
+        {
             Ok(())
         } else {
             Err(LayoutError::Invalid("pane has no resizable split".into()))
@@ -299,19 +314,22 @@ impl Model {
                     out.push((z.clone(), [0.0, 0.0, 1.0, 1.0]));
                     return Ok(out);
                 }
+                let float = t.live_float();
                 if t.layout_mode == LayoutMode::Columns {
                     let mut ids = Vec::new();
                     if let Some(r) = &t.root {
                         r.panes(&mut ids);
                     }
+                    ids.retain(|id| float.is_none_or(|f| &f.pane != id));
                     for (i, pane) in ids.iter().enumerate() {
                         let x = (i as isize - t.scroll_offset as isize) as f32 * t.column_width;
                         out.push((pane.clone(), [x, 0.0, t.column_width, 1.0]));
                     }
-                    return Ok(out);
-                }
-                if let Some(r) = &t.root {
+                } else if let Some(r) = t.tiled_root() {
                     r.rects(0.0, 0.0, 1.0, 1.0, &mut out);
+                }
+                if let Some(f) = float {
+                    out.push((f.pane.clone(), f.rect));
                 }
                 return Ok(out);
             }
@@ -378,8 +396,12 @@ impl Model {
         if t.zoomed.is_some() {
             return self.tab_rects(tab);
         }
+        let float = t.live_float().map(|f| (f.pane.clone(), f.rect));
         if t.layout_mode == LayoutMode::Columns {
             let mut out = self.tab_rects(tab)?;
+            if float.is_some() {
+                out.pop();
+            }
             let gap = t.gap_cells as f32 / cols as f32;
             for (_, r) in &mut out {
                 let min_width = 1. / cols as f32;
@@ -392,12 +414,13 @@ impl Model {
                 r[0] += actual_gap / 2.;
                 r[2] -= actual_gap;
             }
+            out.extend(float);
             return Ok(out);
         }
         if t.gap_cells == 0 {
             return self.tab_rects(tab);
         }
-        let Some(root) = &t.root else {
+        let Some(root) = t.tiled_root() else {
             return Ok(Vec::new());
         };
         let mut out = Vec::new();
@@ -417,6 +440,7 @@ impl Model {
                 "layout cannot fit every pane within one cell".into(),
             ));
         }
+        out.extend(float);
         Ok(out)
     }
 
