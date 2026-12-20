@@ -28,7 +28,7 @@ Menus cannot be clicked by automation here (System Events is refused), so the mo
    reads in light and dark menu bars. Start an agent that needs you: a number appears beside the icon and the menu
    header says "1 needs you". Minimize the window, choose the agent in the icon's menu: the window returns on that
    pane. Open Seyal raises the window. Turn the setting off: the icon disappears at once.
-10. Keep Mac Awake: choose it in the Seyal menu or the icon (checkmark appears in both). In a terminal run
+10. Keep Mac Awake (**Not in release 2026.12.16**): choose it in the Seyal menu or the icon (checkmark appears in both). In a terminal run
     `pmset -g assertions | grep -i caffeinate`: a `caffeinate` assertion (PreventUserIdleSystemSleep) is listed. Choose
     it again: the line is gone. Toggle with `seyalctl power.keep_awake '{"on":true}'`: both checkmarks follow.
     Quit Seyal's service: no assertion remains.

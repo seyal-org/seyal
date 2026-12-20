@@ -33,9 +33,9 @@ redaction patterns (`privacy.config`), work records and history.
 
 Removing a previously applied consent key from the file requests its default. A shared `settings.reset` that includes `mcp.grant` directly approves its default and enables shared MCP access. Use a single-key reset for an unrelated preference. (**Not in release 2026.12.16**)
 
-`settings.get` and `settings.list` rows carry a `presentation` object when asked with `presentation:true` (section, label, help,
-control kind, option labels, unit, group, `consent`, `readonly` for records the program writes, `file_only`). The whole presented list is about 75 KB and fits one reply; `offset` and `limit` take a page if wanted (no total or cursor: a page shorter than `limit` is the last). The `section` filter matches the key's first part (`ui`, `term`), while `presentation.section` is the window's section; free-text `query` matches labels and help, and colour/color alike. These come from `settings_meta.rs`, so any client draws the same
-settings window. A setting with no entry there appears in Advanced with its registry description as help.
+Filter `settings.list` by `query` or by the key's first part with `section` (`ui`, `term`). Use `settings.get {key}` for one setting.
+On the development branch, `offset` and `limit` page the list. A page shorter than `limit` is the last.
+Pass `presentation:true` to either action to get the window section, label, help, control kind, option labels, unit, group, `consent`, `readonly` and `file_only` from `settings_meta.rs`. The full list with presentation data fits one reply. (**Not in release 2026.12.16** applies to pagination and `presentation`.)
 
 **Config file only.** These settings suit direct edits in both versions: `update.release_source`, `ui.sidebar_row`, `term.title_template`, `mux.column_presets`, `term.font_fallback`, `agents.wrappers`, `activity.ignore`, `mcp.tools_allow`, `mcp.tools_deny`, `browser.extra_args`, `browser.allowed_schemes`, `term.theme_mode`, `term.theme_light` and `term.theme_dark`. The development branch adds `ui.process_icons`, `ui.project_markers`, `workspace.name_adjectives` and `workspace.name_nouns`. Its Settings window shows these `file_only:true` entries under Advanced > **Configuration file only** with a **Copy TOML** button, except `ui.sidebar_row`. (**Not in release 2026.12.16** applies to the four added keys and the Settings window.)
 
@@ -68,7 +68,7 @@ Development = "#439288"
 ```
 
 The colour entry matches the exact workspace name on each machine. Right-click a workspace and choose
-a swatch or **Custom Color…** to save the entry. In the custom colour field, clear the value and apply to reset it. A colour set only in local
+**Change Color…** in release 2026.12.16. The development menu offers swatches and **Custom Color…**. (**Not in release 2026.12.16** applies to those menu options.) In the colour field, clear the value and apply to reset it. A colour set only in local
 layout state through the API takes priority until you change that workspace's colour in the window.
 
 **Keys**: `[keys] split_right = "cmd+d"`, or `"none"` to switch the name's core default off. A name is an action id or one
@@ -95,13 +95,13 @@ Parameter arguments carry a `kind` (`pane`, `tab`, `workspace`, `session`, `agen
 action decides what `from`, `to`, `parent` and `target` refer to. An `[actions."id"]` entry may also set the form hints a
 client uses: `form` (`run` runs at once, `ask` always asks), `fields` (optional parameters to ask), `require` (parameters
 to ask even when the current pane could fill them), `preset` (values filled in) and `variants` (extra rows such as
-"Split Pane Down", each with a `title`, `description` and `preset`). `actions.search` takes `brief: true` for rows
-without `args`, `params` and the long technical text (the full row comes from the same search by id), and `offset` to page.
+"Split Pane Down", each with a `title`, `description` and `preset`). On the development branch, `actions.search` takes
+`brief:true` for shorter rows and `offset` for pagination. (**Not in release 2026.12.16**)
 
 `actions.list` and `actions.search` return this as an additive `presentation` object (the row's `id` stays the
 automation name scripts use). `actions.search` also returns `shortcuts` from the live key table, `unavailable_code` with a reason
 (`needs_scope`, `needs_context`, `nothing_to_reopen`, `only_one_tab`, `only_one_pane`) and accepts
-`visibility: [..]` to filter.
+`visibility` to filter by an array of visibility levels. (**Not in release 2026.12.16**)
 
 **Theme**: one theme colours the whole app. `ui.light_palette` (`light`, shown as Porcelain, or `sand`) is the theme for light
 appearance and `ui.dark_palette` (`graphite` or `aurora`) the theme for dark appearance; the one for the appearance in force
@@ -124,7 +124,7 @@ outside the terminal colour import. [Ghostty colour option reference](https://gh
 **Appearance**: `ui.appearance` is `system` (default), `light` or `dark`; Settings does not ask for it (it shows one theme for
 each appearance and marks the one in use). Settings > Themes shows a swatch for each theme. Use `ui.accent`,
 `ui.workspace_colors` and the `ui.status_*` keys to override the supplied colours.
-Right-click a workspace to choose a swatch or **Custom Color…**. Its colour appears on the orb in the title bar, in its dropdown and on workspace rows in the sidebar.
+On the development branch, the workspace colour appears on the orb in the title bar, in its dropdown and on workspace rows in the sidebar. (**Not in release 2026.12.16**)
 See [workspace navigation](panels.md) for labels, status colours and rename shortcuts.
 `ui.pane_header` selects `minimal`, `compact` or `detailed`. The release palette calls them **Pane Headers: Single Line**,
 **Pane Headers: Two Lines** and **Pane Headers: Three Lines**. On the development branch, each has one row, with the
@@ -277,7 +277,7 @@ See [consent hardening](design/consent-hardening.md), [security](security.md) an
 | `ui.shortcut_hints` | `true` | config file | Hold Cmd on macOS or Ctrl+Shift elsewhere to show badges for visible tabs 1–9 of the active workspace, workspaces with quick slots, and selected toolbar controls. Another key, a click or leaving the window hides them. (**Not in release 2026.12.16**) |
 | `ui.shortcut_hints_delay_ms` | `450` | config file | Milliseconds to hold Cmd on macOS or Ctrl+Shift elsewhere before the badges appear (150 to 2000). (**Not in release 2026.12.16**) |
 | `ui.tab_hover_delay_ms` | `600` | config file | How long the pointer rests on a sidebar tab row or a title-bar tab before a card lists the tab's panes (name, folder and status), in milliseconds (150 to 2000). Leaving or clicking dismisses it. (**Not in release 2026.12.16**) |
-| `ui.right_panel` | `"hidden"` | config file | The panel on the right: `changes` (the focused pane's changed files and diff), `files` (its folder) or `activity` (agents and background work). It is closed (`hidden`) until you open it; `auto` shows Changes while the pane has an agent or its repository has changes |
+| `ui.right_panel` | `"hidden"` | config file | Changes shows the focused pane's changed files and diff. Files shows its folder. The development branch adds Activity for agents and background work and defaults to `hidden`. (**Not in release 2026.12.16** applies to Activity and the new default.) With `auto`, the panel appears while the pane has an agent or its repository has changes |
 | `ui.right_panel_width` | `310` | config file | Right panel width in logical points (240 to 640, and at most half the window). Drag the panel's left edge to change it; double-click the edge to return to this width. (**Not in release 2026.12.16**) |
 | `ui.show_pane_header` | `true` | config file | Show the pane header and its controls |
 | `ui.show_pane_cwd` | `true` | config file | Show the working directory in pane details |

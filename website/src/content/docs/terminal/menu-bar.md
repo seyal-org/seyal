@@ -40,4 +40,4 @@ The icon belongs to the window: when you close the window and choose to keep Sey
 
 ## Keep Mac Awake
 
-**Keep Mac Awake** stops your Mac from going to sleep on its own while Seyal's service runs, for example during a long agent run. It is off every time Seyal starts, is released when the service ends, and keeps the display's own sleep setting. It uses battery, so turn it off when the work is done. Turn it on or off from the Seyal menu, the menu-bar icon or the palette (**Keep Mac Awake**), or run `seyalctl power.keep_awake '{"on":true}'` and `seyalctl power.status`. An agent connected through MCP cannot turn it on.
+**Keep Mac Awake** stops your Mac from going to sleep on its own while Seyal's service runs, for example during a long agent run. It is off every time Seyal starts, is released when the service ends, and keeps the display's own sleep setting. It uses battery, so turn it off when the work is done. Turn it on or off from the Seyal menu, the menu-bar icon or the palette (**Keep Mac Awake**), or run `seyalctl power.keep_awake '{"on":true}'` and `seyalctl power.status`. An agent connected through MCP cannot turn it on. (**Not in release 2026.12.16**)

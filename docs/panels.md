@@ -10,9 +10,9 @@ window side; both have tests).
 | Sidebar: with sidebar tab placement, the default view lists the active workspace’s tabs. Expand any multi-pane tab to see its panes. Click **+** in the header to open a new tab. | `layout.get`, `panel.state`, `tab.create`, `tab.activate`, `workspace.collapse`, `pane.reveal` | ⌘\ / Ctrl+Shift+\ |
 | Host chip in the sidebar footer (a tile on the rail) and the Connections popover it opens: this Mac, then saved hosts, live first, each with a state (Connected, Connecting, Lost, Host key rejected, Failed, Saved) and its actions: Focus (a pane on that host), Open Pane, Connect, Reconnect, Retry; Add Host opens the palette form and Open SSH Pane Here opens the `remote.session` form, then attaches the new session beside the focused pane. A pane on another host shows a location chip (name and state) in its header. State is the saved host's managed connection (`error.code` `connection_dropped` is Lost, `host_key` is Host key rejected); a pane's host comes from the `host` of its `panel.state` row (set by `remote.session`). Retry sends `host.connect` with `force:true` and trusts no key | `host.list`, `host.status`, `host.connect`, `remote.session`, `pane.attach`, `pane.focus`, `host.add`, `panel.state` | ⌘⇧K / Ctrl+Shift+K |
 | Right panel, Changes: status letters (A M D R), the selected file's diff (bounded, printable text only, added/removed lines tinted); Enter or a second click opens the diff in a **new pane** that pages it (`q` closes it) | `changes.get`, `diff.view` | ⌘⇧G / Ctrl+Shift+G |
-| Right panel, Activity: the agents (blocked, working, done, failed) and the background jobs, each with a tile, status chip and subtitle (a background job's subtitle is where it runs, workspace, tab and pane, then how long); no row is filled in until the keyboard moves into the list; click or Enter jumps to its pane | `agent.list`, `panel.state`, `pane.reveal` | ⌘⌥0 / Ctrl+Alt+0 |
+| Right panel, Activity: agents and background work with state and location when known. Click a row or press Enter to jump when it has a pane location. (**Not in release 2026.12.16** applies to Activity in the right panel.) | `agent.list`, `panel.state`, `pane.reveal` | ⌘⌥0 / Ctrl+Alt+0 |
 | Right panel, Files: the pane's folder; Enter opens a folder or **types the file's quoted name** into the terminal (never runs it); Backspace/← goes up | `files.list`, `session.insert_path` | ⌘⇧O / Ctrl+Shift+O |
-| Show or hide any of them | `panel.toggle {panel: sidebar\|right\|changes\|files\|activity, on?}` (settings `ui.sidebar`, `ui.right_panel`, `ui.right_panel_width` (**Not in release 2026.12.16**)) | the keys above; the top-bar buttons; × in the panel |
+| Show or hide panels | `panel.toggle {panel: sidebar\|right\|changes\|files, on?}`. The development branch adds `activity` and `compact`, and the `ui.right_panel_width` setting. (**Not in release 2026.12.16** applies to those additions.) | the keys above; the top-bar buttons; × in the panel |
 | Bell: agents that need input or finished, across every workspace, with a count; click or Enter jumps there | `agent.list`, `agent.focus` | ⌘J jumps to the next blocked agent (`attention.jump`) |
 | Palette also lists your tabs and agents | `tab.activate`, `agent.focus` | ⌘⇧P / Ctrl+Shift+P |
 
@@ -44,9 +44,11 @@ window side; both have tests).
   A fresh session starts in **Workspace**. A new workspace made without a name, from the dropdown, ⇧⌘N or
   `workspace.create`, gets a generated name such as **quiet-harbor** (word lists in
   `workspace.name_adjectives` and `workspace.name_nouns`). (**Not in release 2026.12.16**) **Create** in the dropdown keeps the name you typed. Right-click a tab or pane in the sidebar (or a tab in the title bar) to
-  rename it. In the workspace dropdown, right-click a workspace for its menu. **Change Color…** takes a
-  hex colour such as `#0f887b` (**Apply**); clear the field and apply to restore the palette colour. Seyal
-  saves the override and uses it on the workspace orb (pane edges never carry it). The default shortcuts are
+  rename it. In the workspace dropdown, right-click a workspace and choose **Change Color…** in release
+  2026.12.16. The development menu offers swatches and **Custom Color…** and uses the chosen colour on
+  the workspace orb. (**Not in release 2026.12.16** applies to the swatches, new label and orb.) Enter a
+  hex colour such as `#0f887b` and click **Apply**. Clear the field and apply to restore the palette colour.
+  The default shortcuts are
   Ctrl+Shift+F2 for a pane, Ctrl+Shift+F3 for a tab and Ctrl+Shift+F4 for a workspace. Closing uses
   the existing confirmation with the affected workspace and shell count.
   Closing the last pane in a tab removes the tab when the workspace has another tab. On the development branch,
@@ -65,19 +67,16 @@ window side; both have tests).
   Title Bar** (`ui.tabs`). With the tabs in the title bar they are capsules in a tray after the
   workspace button; the active one is raised. The tabs are in the title bar too whenever the sidebar is
   hidden or has given way to the right panel in a narrow window. Either way the pane grid starts right under the title bar. (**Not in release 2026.12.16**)
-- **Agents and processes.** A section pinned to the bottom of the sidebar, always shown while the sidebar
-  is: every agent with its state chip (needs you, working, done, failed), its tab and folder, and a Show
-  action on hover; the running background processes are listed under the agents. Drag the divider above
-  it to resize, or click its header to fold it to the header; it never disappears. It reads the same
-  state as the bell's inbox. With `ui.tabs = titlebar` the sidebar stays and is only this section, at
-  full height. The section is as tall as its content, up to the room the tab list leaves free (never
-  under 224 pt while it has that much to show); a longer list scrolls and ends in an "N more" line. A
-  height you dragged is kept as set (`ui.agents_height`; the default, 224, follows the content). On the
-  rail the agents and then the processes are small tiles, below the tab tiles when tabs are placed in the sidebar, with a "+N" tile for what does
-  not fit. (**Not in release 2026.12.16**)
+- **Agents & processes.** The visible sidebar lists agents and running programs. Select a row
+  with a pane location to go there. With tabs in the full sidebar, click the section header to fold or
+  open it and drag the divider above the open section to resize it. Seyal remembers the height
+  (`ui.agents_height`) and folded state. With `ui.tabs = titlebar`, the section fills the sidebar.
+  On the rail, agents and processes are small tiles and **+N** counts items that do not fit.
+  (**Not in release 2026.12.16**)
 - **Modes.** The sidebar is full, the rail (`ui.sidebar = collapsed`) or hidden. Cmd+\ switches
   full and rail (`panel.toggle {panel: compact}`); Cmd+Option+\ shows or hides it. The sidebar's
   context menu has Collapse to Rail or Expand Sidebar. Settings and the menus call the stored value `collapsed` Rail.
+  (**Not in release 2026.12.16** applies to the rail and these shortcuts.)
 - **Rename in place.** Double-click a tab or pane row in the full sidebar, a title-bar tab capsule, or
   the workspace button in the title bar. Enter or a click elsewhere keeps the name, and Escape cancels.
   Use Rename in the workspace row’s menu. The context menus and palette also offer rename commands.
@@ -129,9 +128,10 @@ window side; both have tests).
   records shell prompt and command exit states. **Idle** means the shell reached its prompt,
   and **Succeeded** means the preceding command exited with zero. Those states stay out of
   ordinary shell and tool labels. Agents and Background remain global.
-- **Right panel.** One card with a Changes / Files / Activity segment, a close button and a hairline. It is
-  closed until you open it (`ui.right_panel = hidden`, the default); `changes` / `files` / `activity` pin a
-  segment. Drag its left edge to resize (`ui.right_panel_width`, double-click resets). (**Not in release 2026.12.16**) Changes and Files rows
+- **Right panel.** The release has Changes and Files. The development branch adds Activity and
+  keeps the panel closed until you open it (`ui.right_panel = hidden`, the default). Drag its left edge
+  to resize (`ui.right_panel_width`, double-click resets). (**Not in release 2026.12.16** applies to
+  Activity, the new default and resizing.) Changes and Files rows
   are 30 pt with a status or kind tile; the diff shows hunks and lines only. Empty states say what is
   missing: no repository, no changes, no folder, no agent activity.
 - **Auto-show.** `ui.right_panel = auto` shows the right panel while the focused pane has an

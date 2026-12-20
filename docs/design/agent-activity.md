@@ -13,7 +13,7 @@ without being the thing you look at: managed jobs and processes left running by 
 ## Sources (all observed or reported, none invented)
 - **Agents:** `agent.list`, grouped by `parent` (agents started by another agent).
 - **Subagents:** an agent's own subagents (e.g. Claude Code's Task tool) are not processes, so the
-  agent's hooks report them: `agent.subagent {event: start|stop, id, kind?}` (`seyalctl agent subagent
+  agent's hooks would report them through the proposed `agent.subagent {event: start|stop, id, kind?}` (**Not in release 2026.12.16**) (`seyalctl agent subagent
   start|stop` reads the hook's JSON on stdin; `hooks.install` adds the entries). A claim, shown as such,
   bounded per agent (64) and dropped when the agent's session ends.
 - **Background:** (a) managed jobs, `job.list` state `running`, labelled with `started_by`;

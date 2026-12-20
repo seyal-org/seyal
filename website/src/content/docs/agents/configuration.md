@@ -11,13 +11,13 @@ The examples use `seyal --ctl`. With the separate headless runtime use `seyalctl
 
 Ask the running Seyal, never a remembered list. Settings differ between versions.
 
-1. Find a setting by words: `settings.list` takes `query` and `limit`.
+1. Find a setting by words with `settings.list` and `query`.
 
    ```sh
-   seyal --ctl settings.list '{"query":"cursor","limit":3}'
+   seyal --ctl settings.list '{"query":"cursor"}'
    ```
 
-   Each row has `key`, `value`, `default`, `type`, `portable`, `source` and `description`. From the run, the first three rows were `terminal.click_to_move_cursor` (a bool, not portable), `term.cursor_style` (`{"choice":["block","bar","underline"]}`, portable) and `term.cursor_blink` (a bool, portable).
+   Each row has `key`, `value`, `default`, `type`, `portable`, `source` and `description`. On the development branch, pass `"limit":3` to get at most three rows, and use `offset` to page through the rest. (**Not in release 2026.12.16**)
 
 2. Ask for the presentation to learn the label, the control and whether a person must decide (**Not in release 2026.12.16**):
 

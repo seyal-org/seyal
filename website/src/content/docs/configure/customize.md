@@ -117,7 +117,7 @@ This command leaves your config file in place. In the development Settings windo
 
 In release 2026.12.16, `term.theme` defaults to `"auto"` and follows your terminal config or system appearance. On the development branch, the default is `"app"`, which uses the app theme for the current appearance. `"terminal_config"` keeps the release's automatic behaviour, and legacy settings of `"auto"`, `"dark"` and `"light"` all follow the app theme. (**Not in release 2026.12.16**)
 
-The default `term.font_family` of `"monospace"` can pick up the font from your terminal config. The command `seyal --ctl font.resolve` shows which font and size are in use and where each came from. Set `term.theme_file` to a color file, or run `seyal --ctl theme.import` to turn one into a named theme (saved themes live in Seyal's app data, not the file).
+The default `term.font_family` of `"monospace"` can pick up the font from your terminal config. The command `seyal --ctl font.resolve` shows which font and size are in use and where each came from. Set `term.theme_file` to a color file, or pass its contents as `text`, a `name`, and `save:true` to `theme.import` to save a named theme in Seyal's app data.
 
 ## What is never in the file
 

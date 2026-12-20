@@ -18,10 +18,10 @@ The listing shows plugin names, versions, descriptions, and manifest checksums. 
 
 ## Install and activate a plugin
 
-Choose an entry from the list. Supply a version if you need a specific one.
+Choose a name from the list. Seyal stages the first index entry with that name.
 
 ```sh
-seyal --ctl market.install '{"name":"example","version":"1.0.0"}'
+seyal --ctl market.install '{"name":"example"}'
 ```
 
 Seyal verifies the entry's manifest and stages the plugin. Open the pending approval, review the requested actions, and approve it if you want to proceed. Then activate the staged plugin with `seyal --ctl plugin.activate '{"name":"example"}'`.

@@ -4,7 +4,7 @@ Short rules for a program that reads or changes Seyal's settings. Details: [conf
 
 ## Read
 
-- Ask the running Seyal, not memory: `settings.list {query, limit}`; `settings.get {key, presentation:true}` adds the label, control, `consent` and `readonly`.
+- Find settings with `settings.list {query}` and read one with `settings.get {key}`. On the development branch, `settings.list` takes `offset` and `limit` for pagination, and `settings.get {key, presentation:true}` adds the label, control, `consent` and `readonly`. (**Not in release 2026.12.16** applies to pagination and `presentation`.)
 - A row's `type` is its valid range or choices. `api.schema {action}` gives an action's inputs, scope and whether it changes anything; it does not list setting values.
 - `portable: true` means the setting can be saved in the config file with `config:true` and the `approve` scope, or through the development Settings window. (**Not in release 2026.12.16** applies to the Settings window.) For `false`, Seyal saves it in app data. A person can write any setting in the file by hand.
 - `config.path` says where the file is. `config.print {changed:true}` and `config.origin {key}` say what differs from the defaults and which line set it.
