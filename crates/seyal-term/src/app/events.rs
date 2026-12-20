@@ -476,7 +476,7 @@ impl ApplicationHandler<UserEvent> for App {
                 self.sync();
             }
             UserEvent::ChooseFolder(at) => self.run_folder_chooser(at),
-            UserEvent::ActionComplete(name, asked, value) => {
+            UserEvent::ActionComplete(name, connecting_host, value) => {
                 if name == "app.quit_all" && value.get("error").is_none() {
                     el.exit();
                     return;
@@ -490,17 +490,15 @@ impl ApplicationHandler<UserEvent> for App {
                 if name == "pane.reopen" && value.get("error").is_none() {
                     self.undo_toast = None;
                 }
-                if name == "remote.session" {
-                    self.ssh_session_opened(&value);
-                }
                 if name.starts_with("host.") {
-                    self.hosts_answered(&name, &asked, &value);
+                    self.hosts_answered(connecting_host.as_deref());
                 }
                 self.note_action_result(&name, &value);
                 if name.starts_with("pane.")
                     || name.starts_with("tab.")
                     || name.starts_with("workspace.")
                     || name == "diff.view"
+                    || (name == "remote.session" && value["pane"].is_string())
                 {
                     self.request_layout();
                 }

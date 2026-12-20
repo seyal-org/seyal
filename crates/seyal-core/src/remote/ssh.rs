@@ -314,8 +314,14 @@ pub(crate) mod tests {
     fn a_session_carries_the_profile_and_stays_interactive() {
         let a = session_argv(&prof(), Some(Path::new("/tmp/c/h1.sock")));
         let j = a.join(" ");
-        assert!(a.contains(&"-tt".to_string()) && !j.contains("BatchMode"), "{j}");
-        assert!(j.contains("-p 2222") && j.contains("IdentitiesOnly=yes"), "{j}");
+        assert!(
+            a.contains(&"-tt".to_string()) && !j.contains("BatchMode"),
+            "{j}"
+        );
+        assert!(
+            j.contains("-p 2222") && j.contains("IdentitiesOnly=yes"),
+            "{j}"
+        );
         assert!(j.contains("ControlPath=/tmp/c/h1.sock") && j.contains("ClearAllForwardings=yes"));
         assert_eq!(&a[a.len() - 2..], ["--", "me@example.com"]);
     }

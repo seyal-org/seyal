@@ -276,11 +276,8 @@ pub fn static_scope(scope: &str) -> Option<&'static str> {
 const TARGET_NAMES: &[&str] = &["session", "pane", "host", "host_id"];
 
 /// Parameters that share a target's name but are plain data: `host.edit`'s `host` is the profile's
-/// hostname field (the target is `host_id`); `remote.session`'s `host_id` only selects the saved
-/// profile, whose destination must equal `host`, the target the gate authorizes (a restricted
-/// caller without that host is refused whatever id it names). Reviewed exceptions, each with its
-/// reason.
-const NOT_TARGETS: &[(&str, &str)] = &[("host.edit", "host"), ("remote.session", "host_id")];
+/// hostname field (the target is `host_id`). Reviewed exceptions, each with its reason.
+const NOT_TARGETS: &[(&str, &str)] = &[("host.edit", "host")];
 
 /// Everything wrong with the registry; empty when it is consistent. Run by CI (`tests/authz.rs`)
 /// and at the first `Runtime::new`, which refuses to start on a non-empty result.

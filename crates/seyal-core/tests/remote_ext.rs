@@ -1327,62 +1327,8 @@ fn a_lost_transport_is_a_typed_failure_and_reconnect_recovers_it() {
     assert_eq!(back["state"], "connected", "{back}");
 }
 
-/// Two saved hosts that differ only by port are two servers: a session opened for a saved host
-/// connects as its profile says, and `host` stays the destination the pane reports.
-#[test]
-fn a_saved_host_session_uses_its_profile_not_just_its_destination() {
-    let (r, _d) = rt_in("sessionprofile");
-    let host = "twin.example";
-    let first = add(&r, "first", host, json!({"port": 2201}));
-    let second = add(
-        &r,
-        "second",
-        host,
-        json!({"port": 2202, "identity_file": "/keys/second", "proxy_jump": "jump.example"}),
-    );
-    for id in [&first, &second] {
-        ok(
-            &r,
-            "remote.session",
-            json!({"host": format!("me@{host}"), "host_id": id}),
-        );
-    }
-    let end = std::time::Instant::now() + Duration::from_secs(10);
-    while log_lines(host).len() < 2 && std::time::Instant::now() < end {
-        thread::sleep(Duration::from_millis(20));
-    }
-    let lines = log_lines(host);
-    let line = |port: &str| {
-        lines
-            .iter()
-            .find(|l| l.contains(&format!("-p {port} ")))
-            .unwrap_or_else(|| panic!("no session on port {port}: {lines:?}"))
-            .clone()
-    };
-    let (a, b) = (line("2201"), line("2202"));
-    assert!(a.contains("-tt") && !a.contains("BatchMode"), "{a}");
-    assert!(!a.contains("-i ") && !a.contains("-J "), "{a}");
-    assert!(
-        b.contains("-i /keys/second") && b.contains("-J jump.example"),
-        "{b}"
-    );
-    // The destination is the one the gate authorized: another one is refused, and so is an unknown id.
-    let wrong = r
-        .call(
-            "remote.session",
-            json!({"host": "me@elsewhere.example", "host_id": first}),
-        )
-        .expect_err("a host that is not the saved host's destination");
-    assert_eq!(wrong.code, "invalid_params");
-    assert_eq!(
-        code(
-            &r,
-            "remote.session",
-            json!({"host": "me@twin.example", "host_id": "nope"})
-        ),
-        "not_found"
-    );
-}
+#[path = "remote_ext_sessions/mod.rs"]
+mod sessions;
 
 /// A pane opened with `remote.session` says where it runs, so a client can show the location.
 #[test]

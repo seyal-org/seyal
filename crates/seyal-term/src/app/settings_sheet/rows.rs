@@ -404,12 +404,12 @@ pub(super) fn draw_control(
         }
         Ctl::Tiles => draw_tiles(out, s, r, active),
         Ctl::Select | Ctl::Font => {
-            let shown = if s.ctl == Ctl::Font {
+            let value = if s.ctl == Ctl::Font {
                 sheet.font_label_for(&s.key)
             } else {
                 s.display_value()
             };
-            let shown = wrap(&shown, 12.0, r[2] - 34.0, 1)
+            let shown = wrap(&value, 12.0, r[2] - 34.0, 1)
                 .into_iter()
                 .next()
                 .unwrap_or_default();
@@ -433,7 +433,7 @@ pub(super) fn draw_control(
                 Target::Select(s.key.clone()),
                 &s.label,
                 HitKind::Combo,
-                &shown,
+                &value,
                 None,
                 active,
             );

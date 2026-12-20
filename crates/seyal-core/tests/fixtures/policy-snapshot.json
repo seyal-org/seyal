@@ -357,7 +357,7 @@
     "remote.fetch_open": "scope=control effect=execute sens=normal idem=once cancel=none class=targeted targets=[host_id:host] approvable=true schedulable=true",
     "remote.open_url": "scope=control effect=execute sens=normal idem=once cancel=none class=targeted targets=[host_id:host] approvable=true schedulable=true",
     "remote.read_file": "scope=control effect=observe sens=content idem=safe cancel=deadline class=targeted targets=[host:host] approvable=true schedulable=true",
-    "remote.session": "scope=control effect=execute sens=normal idem=once cancel=none class=targeted targets=[host:host] approvable=true schedulable=true",
+    "remote.session": "scope=control effect=execute sens=normal idem=once cancel=none class=targeted targets=[host:host,host_id:host,pane:pane] approvable=true schedulable=true",
     "remote.write_file": "scope=control effect=execute sens=normal idem=once cancel=deadline class=targeted targets=[host:host] approvable=true schedulable=true",
     "repo.identity": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true",
     "request.answer": "scope=approve effect=authority sens=normal idem=repeatable cancel=none class=untargeted targets=[] approvable=false schedulable=false",

@@ -345,6 +345,14 @@ fn imported_extended_colours_apply_to_a_live_pty_without_losing_cells() {
         .code,
         "invalid_params"
     );
+    let blink_only = r
+        .call(
+            "session.theme",
+            json!({"session": sid, "theme": null, "cursor_blink": false}),
+        )
+        .expect_err("blink without an explicit cursor shape");
+    assert_eq!(blink_only.code, "invalid_params");
+    assert_eq!(blink_only.message, "cursor_blink requires cursor_style");
     thread::sleep(Duration::from_millis(200));
     assert_eq!(rgb(&cell(&r, &sid, 0, 0)).0, 18, "theme kept");
 

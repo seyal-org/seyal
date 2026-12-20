@@ -56,8 +56,8 @@ enum Kind {
 
 use Kind::{Host, Pane, Session};
 
-/// Per action: the parameters that name a target, each required and checked against the
-/// caller's list of that kind. Anything not listed here is not a target for that action.
+/// Per action: the parameters that name a target, checked against the caller's list of that kind.
+/// Unless explicitly optional, each target must be supplied.
 fn schema(method: &str) -> Option<&'static [(&'static str, Kind)]> {
     const S: &[(&str, Kind)] = &[("session", Session)];
     const P: &[(&str, Kind)] = &[("pane", Pane)];
@@ -166,8 +166,8 @@ fn schema(method: &str) -> Option<&'static [(&'static str, Kind)]> {
         | "host.exec" | "host.api" | "forward.list" | "forward.open" | "host.edit"
         | "host.remove" | "host.copy_to" | "host.copy_from" | "forward.socket"
         | "remote.fetch_open" | "remote.open_url" => H,
-        "remote.exec" | "remote.read_file" | "remote.write_file" | "remote.session"
-        | "compose.attach" => HH,
+        "remote.exec" | "remote.read_file" | "remote.write_file" | "compose.attach" => HH,
+        "remote.session" => &[("host", Host), ("host_id", Host), ("pane", Pane)],
         _ => return None,
     })
 }
@@ -348,6 +348,12 @@ impl Caller {
             return Err(self.denied(method));
         }
         for (key, kind) in declared {
+            if method == "remote.session"
+                && matches!(*key, "host_id" | "pane")
+                && params[*key].is_null()
+            {
+                continue;
+            }
             let list = match kind {
                 Session => &self.sessions,
                 Pane => &self.panes,

@@ -243,6 +243,8 @@ pub struct SessMeta {
     pub resize_owner: Option<String>,
     /// The host a session runs on when it was opened with `remote.session` (absent: this machine).
     pub host: Option<String>,
+    /// The saved profile used for this SSH session, if any.
+    pub host_id: Option<String>,
 }
 
 pub struct State {
@@ -371,6 +373,7 @@ const LAYOUT_MUTATIONS: &[&str] = &[
     "tab.close",
     "tab.close_others",
     "pane.restore",
+    "pane.attach",
     "pane.split",
     "pane.close",
     "pane.terminate",
@@ -435,7 +438,7 @@ impl Runtime {
         if handles(m) {
             return Some(self.state_call(m, p.clone()));
         }
-        if LAYOUT_MUTATIONS.contains(&m) {
+        if LAYOUT_MUTATIONS.contains(&m) || (m == "remote.session" && p["pane"].is_string()) {
             return Some(self.serialized_layout(m, p.clone()));
         }
         match m {

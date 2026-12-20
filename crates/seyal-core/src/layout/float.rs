@@ -21,17 +21,19 @@ impl Tab {
         if let Some(r) = &self.root {
             r.panes(&mut ids);
         }
-        let float = self.live_float();
-        ids.retain(|id| float.is_none_or(|f| &f.pane != id));
+        if ids.len() > 1
+            && let Some(float) = &self.floating
+        {
+            ids.retain(|id| id != &float.pane);
+        }
         ids
     }
 
     /// The first visible column. The stored scroll position can name a column that floating a
     /// pane (or closing one) removed, which would leave only offscreen tiles, so it is read
     /// against the columns there are.
-    pub(super) fn column_offset(&self) -> usize {
-        self.scroll_offset
-            .min(self.column_panes().len().saturating_sub(1))
+    pub(super) fn column_offset(&self, columns: usize) -> usize {
+        self.scroll_offset.min(columns.saturating_sub(1))
     }
 
     fn tiled_count(&self) -> usize {
@@ -70,6 +72,9 @@ impl Model {
                 t.floating = None;
             } else if let Some(f) = &mut t.floating {
                 f.rect = clamp_float_rect(f.rect);
+            }
+            if t.layout_mode == LayoutMode::Columns {
+                t.scroll_offset = t.column_offset(t.column_panes().len());
             }
         }
     }
@@ -110,6 +115,9 @@ impl Model {
             pane: pane.into(),
             rect,
         });
+        if t.layout_mode == LayoutMode::Columns {
+            t.scroll_offset = t.column_offset(t.column_panes().len());
+        }
         t.zoomed = None;
         t.zoomed_by = None;
         t.set_focus(pane);
@@ -217,8 +225,17 @@ mod tests {
                 .collect();
             assert_eq!(tiles.len(), 1);
             assert_eq!(tiles[0].1, [0.0, 0.0, 1.0, 1.0], "float {floated}");
+            assert_eq!(m.tab_of_pane(&panes[floated]).unwrap().scroll_offset, 0);
             // Scrolling counts the tiles too: there is nowhere to go.
             assert_eq!(m.scroll_columns(&t, 1).unwrap(), 0);
+
+            // Older layouts can have saved the old offset while a pane was floating.
+            m.tab_of_pane(&panes[floated]).unwrap().scroll_offset = 1;
+            let saved = serde_json::to_value(&m).unwrap();
+            let mut restored: Model = serde_json::from_value(saved).unwrap();
+            restored.heal_floats();
+            restored.dock_pane(&panes[floated]).unwrap();
+            assert_eq!(restored.tab_rects(&t).unwrap()[0].1, [0.0, 0.0, 1.0, 1.0]);
         }
     }
 

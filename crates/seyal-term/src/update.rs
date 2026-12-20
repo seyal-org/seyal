@@ -327,11 +327,7 @@ impl App {
             .name("update-check".into())
             .spawn(move || {
                 let value = reply(check(&Http, &source, Version::running()), automatic);
-                let _ = proxy.send_event(UserEvent::ActionComplete(
-                    ACTION.to_owned(),
-                    Value::Null,
-                    value,
-                ));
+                let _ = proxy.send_event(UserEvent::ActionComplete(ACTION.to_owned(), None, value));
             });
         if spawned.is_err() && !automatic {
             self.toast("Could not start the update check");

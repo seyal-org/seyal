@@ -19,10 +19,6 @@ impl App {
 
     /// Runs an action on this thread (no event loop): a refusal is read, not dropped.
     pub(super) fn call_in_place(&mut self, name: &str, params: Value) {
-        let asked = params.clone();
-        if name == "remote.session" {
-            self.conn.ssh_targets.push_back(self.focused.clone());
-        }
         let reply = self
             .rt
             .call(name, params)
@@ -30,12 +26,14 @@ impl App {
         if name == "worktree.remove" {
             self.worktree_removed(&reply);
         }
-        // Without an event loop the answer arrives here, not as `ActionComplete`.
         if name == "remote.session" {
-            self.ssh_session_opened(&reply);
+            self.note_action_result(name, &reply);
+            if reply["pane"].is_string() {
+                self.request_layout();
+            }
         }
         if name.starts_with("host.") {
-            self.hosts_answered(name, &asked, &reply);
+            self.hosts_answered(None);
         }
     }
 

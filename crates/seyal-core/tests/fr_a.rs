@@ -883,11 +883,18 @@ fn every_targeted_action_requires_its_targets_and_every_other_mutating_action_is
             for (k, _) in &declared {
                 let mut missing = p.clone();
                 missing.as_object_mut().unwrap().remove(*k);
-                assert!(
-                    caller.authorize(a.name, a.scope, &missing).is_err(),
-                    "{}: missing {k} accepted",
-                    a.name
-                );
+                if a.name == "remote.session" && matches!(*k, "host_id" | "pane") {
+                    // These two targets extend the existing bare-host action when supplied.
+                    assert!(caller.authorize(a.name, a.scope, &missing).is_ok());
+                    missing[*k] = Value::Null;
+                    assert!(caller.authorize(a.name, a.scope, &missing).is_ok());
+                } else {
+                    assert!(
+                        caller.authorize(a.name, a.scope, &missing).is_err(),
+                        "{}: missing {k} accepted",
+                        a.name
+                    );
+                }
                 let mut other = p.clone();
                 other[*k] = json!("someone-else");
                 assert!(

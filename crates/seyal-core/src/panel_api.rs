@@ -243,13 +243,18 @@ impl Runtime {
             .iter()
             .filter_map(|t| Some((t["pane"].as_str()?, t)))
             .collect();
-        // The destination of each session opened with `remote.session`.
-        let remote_sessions: HashMap<String, String> = self
+        // The destination and profile of each session opened with `remote.session`.
+        let remote_sessions: HashMap<_, _> = self
             .st
             .meta
             .locked()
             .iter()
-            .filter_map(|(session, metadata)| Some((session.clone(), metadata.host.clone()?)))
+            .filter_map(|(session, metadata)| {
+                Some((
+                    session.clone(),
+                    (metadata.host.clone()?, metadata.host_id.clone()),
+                ))
+            })
             .collect();
         let agents = self
             .call("agent.list", json!({}))
@@ -324,9 +329,11 @@ impl Runtime {
                 "project": project.as_ref().map(|p| p.display().to_string()),
                 "branch": repo.as_ref().map(|(_, b)| b), "focused": focus.as_deref() == Some(pane.as_str()),
                 "agent": agent});
-            if let Some(host) = remote_host {
-                // Where this pane runs: the ssh destination it was opened with.
+            if let Some((host, host_id)) = remote_host {
                 row["host"] = json!(host);
+                if let Some(id) = host_id {
+                    row["host_id"] = json!(id);
+                }
             }
             if let Some(session) = session {
                 let (child, foreground) = if remote { (None, None) } else { session.pids() };

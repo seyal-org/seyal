@@ -1,5 +1,6 @@
 use super::*;
 use serde_json::json;
+use std::collections::HashSet;
 
 /// A synthetic `host.list`: one host in each state Core can report.
 fn fixture() -> Value {
@@ -122,13 +123,42 @@ fn rows_offer_focus_only_when_a_pane_runs_there() {
 #[test]
 fn a_connect_in_flight_shows_connecting_and_offers_nothing() {
     let mut app = app();
-    app.conn.connecting.insert("h4".into());
+    app.conn.connecting.insert("h4".into(), 1);
     let item = items(&app)
         .into_iter()
         .find(|i| i.label == "delta")
         .unwrap();
     assert_eq!(item.link, Link::Connecting);
     assert!(item.actions().is_empty());
+}
+
+#[test]
+fn panes_and_location_chips_follow_the_saved_profile_when_destinations_match() {
+    let mut app = app();
+    app.conn.hosts = parse_hosts(&json!([
+        {"host_id":"h1","label":"First","host":"twin.example","state":"connected"},
+        {"host_id":"h2","label":"Second","host":"twin.example","state":"failed",
+         "error":{"code":"connection_dropped"}}
+    ]));
+    app.panels.rows = crate::app::panels::pane_rows(&json!({"rows": [
+        {"pane":"p1","title":"first","host":"twin.example","host_id":"h1"},
+        {"pane":"p2","title":"second","host":"twin.example","host_id":"h2","focused":true},
+        {"pane":"p3","title":"legacy","host":"twin.example"}
+    ]}));
+    let entries = items(&app);
+    let panes = |id| {
+        &entries
+            .iter()
+            .find(|row| row.id.as_deref() == Some(id))
+            .unwrap()
+            .panes
+    };
+    assert_eq!(panes("h1"), &["p1"]);
+    assert_eq!(panes("h2"), &["p2"]);
+    assert_eq!(app.host_chip().label, "Second \u{b7} lost");
+    let unknown = app.pane_location(app.panels.rows.get(2)).unwrap();
+    assert_eq!(unknown.label, "twin.example");
+    assert!(unknown.link.is_none());
 }
 
 #[test]
@@ -309,7 +339,7 @@ fn open_pane_on_a_saved_host_asks_core_for_that_profile() {
     let before = (app.views.len(), sessions(&app));
     app.open_host_pane(Some("h1"), "me@alpha.example");
     assert_eq!((app.views.len(), sessions(&app)), before);
-    // A saved host opens a pane marked with its destination.
+    // A saved host opens a pane marked with its destination and its profile.
     let saved = app
         .rt
         .call(
@@ -323,56 +353,35 @@ fn open_pane_on_a_saved_host_asks_core_for_that_profile() {
     app.open_host_pane(Some(&saved), "me@twin.invalid");
     app.refresh_layout();
     assert_eq!(app.views.len(), before.0 + 1);
-    assert!(
-        app.call("panel.state", json!({}))
-            .to_string()
-            .contains("me@twin.invalid")
-    );
-}
-
-#[test]
-fn a_session_that_cannot_be_attached_is_closed() {
-    let mut app = app();
-    let made = app
-        .rt
-        .call("remote.session", json!({"host": "example.invalid"}))
+    let state = app.call("panel.state", json!({}));
+    let row = state["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["host"] == "me@twin.invalid")
         .unwrap();
-    let session = made["session"].as_str().unwrap().to_owned();
-    assert!(sessions(&app).contains(&session));
-    // The pane it was to sit beside is gone.
-    app.attach_ssh_session(&session, "no-such-pane");
-    assert!(
-        !sessions(&app).contains(&session),
-        "the session is not left running without a pane"
-    );
-}
-
-#[test]
-fn an_answer_clears_only_the_host_it_is_for() {
-    let mut app = app();
-    app.conn.connecting.insert("h1".into());
-    app.conn.connecting.insert("h4".into());
-    // A failure carries no host id of its own; the request says which host it was for.
-    app.hosts_answered(
-        "host.connect",
-        &json!({"host_id": "h1"}),
-        &json!({"error": {"code": "auth_failed", "message": "denied"}}),
-    );
-    assert!(!app.conn.connecting.contains("h1"));
-    assert!(app.conn.connecting.contains("h4"), "h4 is still connecting");
+    assert_eq!(row["host_id"], saved);
 }
 
 #[test]
 fn a_new_session_goes_beside_the_pane_that_was_focused_when_it_was_asked() {
-    let mut app = app();
-    app.conn.ssh_targets.push_back("no-such-pane".into());
-    let made = app
-        .rt
-        .call("remote.session", json!({"host": "example.invalid"}))
+    use crate::app::ui_tests::{app_with_real_tabs, pane_of_tab};
+
+    let (mut app, tabs) = app_with_real_tabs(2);
+    let original = pane_of_tab(&app, &tabs[0]).unwrap();
+    let other = pane_of_tab(&app, &tabs[1]).unwrap();
+    app.focus_tab(tabs[0].clone(), Some(original.clone()));
+    let params = app.window_action_params("remote.session", json!({"host": "example.invalid"}));
+    assert_eq!(params["pane"], original);
+    app.focus_tab(tabs[1].clone(), Some(other.clone()));
+    assert_eq!(app.focused, other);
+    let made = app.rt.call("remote.session", params).unwrap();
+    let state = app.call("panel.state", json!({"processes": false}));
+    let row = state["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["pane"] == made["pane"])
         .unwrap();
-    let session = made["session"].as_str().unwrap().to_owned();
-    // Focus is elsewhere by the time it answers; the asked pane is gone, so it is not attached.
-    app.ssh_session_opened(&made);
-    assert!(app.conn.ssh_targets.is_empty());
-    assert!(!sessions(&app).contains(&session));
+    assert_eq!(row["tab"], tabs[0]);
 }

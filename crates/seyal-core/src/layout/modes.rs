@@ -244,9 +244,10 @@ impl Model {
             .flat_map(|w| &mut w.tabs)
             .find(|t| t.id == tab)
             .ok_or_else(|| LayoutError::NotFound(format!("no tab {tab}")))?;
-        let max = t.column_panes().len().saturating_sub(1);
+        let columns = t.column_panes().len();
+        let max = columns.saturating_sub(1);
         t.scroll_offset =
-            ((t.column_offset() as i128) + (offset as i128)).clamp(0, max as i128) as usize;
+            ((t.column_offset(columns) as i128) + (offset as i128)).clamp(0, max as i128) as usize;
         Ok(t.scroll_offset)
     }
 
@@ -312,10 +313,11 @@ impl Model {
                 }
                 let float = t.live_float();
                 if t.layout_mode == LayoutMode::Columns {
-                    let offset = t.column_offset();
-                    for (i, pane) in t.column_panes().iter().enumerate() {
+                    let panes = t.column_panes();
+                    let offset = t.column_offset(panes.len());
+                    for (i, pane) in panes.into_iter().enumerate() {
                         let x = (i as isize - offset as isize) as f32 * t.column_width;
-                        out.push((pane.clone(), [x, 0.0, t.column_width, 1.0]));
+                        out.push((pane, [x, 0.0, t.column_width, 1.0]));
                     }
                 } else if let Some(r) = t.tiled_root() {
                     r.rects(0.0, 0.0, 1.0, 1.0, &mut out);

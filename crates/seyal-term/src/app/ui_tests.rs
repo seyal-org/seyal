@@ -1312,6 +1312,7 @@ fn tile_row(process: &str, cwd: &str, argv: &str) -> panels::PaneRow {
         status_source: None,
         wait: None,
         host: None,
+        host_id: None,
     }
 }
 

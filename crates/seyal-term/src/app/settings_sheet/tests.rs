@@ -504,6 +504,53 @@ fn controls_have_names_roles_and_states_for_assistive_technology() {
 }
 
 #[test]
+fn an_ellipsized_font_choice_has_its_full_accessible_value() {
+    let mut app = open();
+    goto(&mut app, "Terminal");
+    let family =
+        "Regression Font Family With An Exceptionally Long Common Prefix And A Distinct Ending";
+    let setting = app
+        .settings_sheet
+        .as_mut()
+        .unwrap()
+        .model
+        .settings
+        .iter_mut()
+        .find(|s| s.key == "term.font_family")
+        .unwrap();
+    setting.value = json!(family);
+    let label = setting.label.clone();
+    reveal(&mut app, &Target::Select("term.font_family".into()));
+    assert!(texts(&app).iter().any(|t| {
+        t.strip_suffix('…')
+            .is_some_and(|prefix| !prefix.is_empty() && family.starts_with(prefix))
+    }));
+    let hits = app.settings_hits();
+    let update = accessibility::accessibility_tree(
+        &mut accessibility::AccessibilityIds::default(),
+        &[],
+        "",
+        1.0,
+        accessibility::AccessibleOverlay::Settings {
+            controls: &hits,
+            focused: None,
+            notes: &[],
+        },
+        "",
+        accessibility::AccessibleLists {
+            panels: &[],
+            tabs: &[],
+        },
+    );
+    let (_, node) = update
+        .nodes
+        .iter()
+        .find(|(_, n)| n.role() == accesskit::Role::ComboBox && n.label() == Some(label.as_str()))
+        .expect("font choice in the accessibility tree");
+    assert_eq!(node.value(), Some(family));
+}
+
+#[test]
 fn a_text_setting_commits_on_enter_and_cancels_on_escape() {
     let mut app = open();
     goto(&mut app, "Terminal");

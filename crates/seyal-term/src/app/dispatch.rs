@@ -584,6 +584,67 @@ mod tests {
     }
 
     #[test]
+    fn connect_progress_tracks_only_accepted_requests_and_clears_each_reply() {
+        let rt = Backend::Local(Runtime::new());
+        let mut app = App::with_backend(None, rt.clone());
+        let actions = Dispatch::start(rt, "test-connect-actions").unwrap();
+        let (started, pending) = mpsc::channel();
+        let (release, done) = mpsc::channel();
+        let deadline = Duration::from_secs(10);
+        assert!(actions.submit(move |_| {
+            started.send(()).unwrap();
+            done.recv_timeout(deadline).unwrap();
+        }));
+        pending.recv_timeout(deadline).unwrap();
+        app.action_dispatch = Some(actions);
+
+        let (completed, replies) = mpsc::channel();
+        for id in ["missing-a", "missing-a", "missing-b"] {
+            let completed = completed.clone();
+            app.submit_action(
+                "host.connect".to_owned(),
+                json!({"host_id": id}),
+                move |_, host, reply| {
+                    completed.send((host, reply)).unwrap();
+                },
+            );
+        }
+        let actions = app.action_dispatch.as_ref().unwrap();
+        for _ in 3..QUEUE_CAPACITY {
+            assert!(actions.submit(|_| {}));
+        }
+        for id in ["missing-a", "rejected-c"] {
+            app.submit_action(
+                "host.connect".to_owned(),
+                json!({"host_id": id}),
+                |_, _, _| {
+                    panic!("a rejected submission must not run");
+                },
+            );
+        }
+        assert_eq!(app.conn.connecting.get("missing-a"), Some(&2));
+        assert_eq!(app.conn.connecting.get("missing-b"), Some(&1));
+        assert!(!app.conn.connecting.contains_key("rejected-c"));
+        release.send(()).unwrap();
+
+        for (id, remaining) in [
+            ("missing-a", Some(1)),
+            ("missing-a", None),
+            ("missing-b", None),
+        ] {
+            let (host, reply) = replies.recv_timeout(deadline).unwrap();
+            assert_eq!(host.as_deref(), Some(id));
+            assert_eq!(reply["error"]["code"], "not_found");
+            app.hosts_answered(host.as_deref());
+            assert_eq!(app.conn.connecting.get(id).copied(), remaining);
+            if id == "missing-a" {
+                assert_eq!(app.conn.connecting.get("missing-b"), Some(&1));
+            }
+        }
+        assert!(app.conn.connecting.is_empty());
+    }
+
+    #[test]
     fn a_stalled_action_cannot_hold_up_ordered_terminal_work() {
         let rt = Backend::Local(Runtime::new());
         let actions = Dispatch::start(rt.clone(), "test-actions").unwrap();

@@ -5,11 +5,11 @@
 //! its own beyond "a connect I asked for is still running". The saved hosts and their states come
 //! from `host.list` (no network access), a pane's host from `panel.state`. The actions are the
 //! typed ones: `host.connect` (with `force` only when the person chose Retry), `host.status`,
-//! `remote.session` with `pane.attach` for Open Pane (and Open SSH Pane Here, which asks for the host), `pane.focus` for Focus and `host.add`
+//! `remote.session` with the destination pane for Open Pane and Open SSH Pane Here, `pane.focus` for Focus and `host.add`
 //! (through the palette form) for Add Host. Nothing here trusts a host key: a rejected key is
 //! shown with its reason, and Retry asks Core to try again, nothing more.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 
 use serde_json::{Value, json};
 
@@ -152,17 +152,14 @@ pub(super) fn parse_hosts(list: &Value) -> Vec<HostEntry> {
 #[derive(Default)]
 pub(super) struct State {
     pub hosts: Vec<HostEntry>,
-    /// Hosts with a `host.connect` the person asked for that has not answered.
-    pub connecting: HashSet<String>,
-    /// The pane each `remote.session` in flight was asked beside, oldest first: a session goes
-    /// where the person was when they asked, not where focus is when it answers.
-    pub ssh_targets: std::collections::VecDeque<String>,
+    /// The number of accepted `host.connect` requests awaiting a reply, by saved host ID.
+    pub connecting: HashMap<String, usize>,
     /// Which action of the selected row Enter runs.
     pub action: usize,
     /// The first row the list shows, and wheel travel not yet worth a whole row.
     pub first: usize,
     pub wheel: f32,
-    /// The destination whose connection was last asked about because its pane took the focus.
+    /// The saved host last asked about because its pane took the focus.
     pub probed: Option<String>,
 }
 
@@ -225,15 +222,6 @@ impl Item {
     }
 }
 
-fn panes_on(app: &App, destination: Option<&str>) -> Vec<String> {
-    app.panels
-        .rows
-        .iter()
-        .filter(|row| row.host.as_deref() == destination)
-        .map(|row| row.pane.clone())
-        .collect()
-}
-
 fn count_word(count: usize, one: &str, many: &str) -> String {
     match count {
         0 => String::new(),
@@ -247,7 +235,18 @@ pub(super) fn items(app: &App) -> Vec<Item> {
     let workspaces = app.last_layout["model"]["workspaces"]
         .as_array()
         .map_or(0, Vec::len);
-    let local_panes = panes_on(app, None);
+    let mut local_panes = Vec::new();
+    let mut remote_panes: HashMap<&str, Vec<String>> = HashMap::new();
+    for row in &app.panels.rows {
+        if row.host.is_none() {
+            local_panes.push(row.pane.clone());
+        } else if let Some(host) = app.saved_host(row) {
+            remote_panes
+                .entry(&host.id)
+                .or_default()
+                .push(row.pane.clone());
+        }
+    }
     let local = Item {
         id: None,
         label: LOCAL_HOST.to_owned(),
@@ -261,12 +260,12 @@ pub(super) fn items(app: &App) -> Vec<Item> {
     };
     let mut all = vec![local];
     for host in &app.conn.hosts {
-        let link = if app.conn.connecting.contains(&host.id) {
+        let link = if app.conn.connecting.contains_key(&host.id) {
             Link::Connecting
         } else {
             host.link
         };
-        let panes = panes_on(app, Some(&host.destination));
+        let panes = remote_panes.remove(host.id.as_str()).unwrap_or_default();
         let mut subtitle = format!(
             "{} \u{b7} {} \u{b7} {}",
             host.destination,
@@ -338,62 +337,44 @@ impl Default for Chip {
 impl App {
     /// The focused pane's host, else this machine.
     pub(super) fn host_chip(&self) -> Chip {
-        let host = self
-            .panels
-            .focused_row()
-            .and_then(|row| row.host.as_deref());
-        match host {
-            None => Chip::default(),
-            Some(destination) => {
-                let (label, link) = self.host_of(destination);
-                Chip {
-                    label: match link {
-                        Some(link) => format!("{label} \u{b7} {}", link.word().to_lowercase()),
-                        None => label,
-                    },
-                    link,
-                }
-            }
+        let Some(mut chip) = self.pane_location(self.panels.focused_row()) else {
+            return Chip::default();
+        };
+        if let Some(link) = chip.link {
+            chip.label = format!("{} \u{b7} {}", chip.label, link.word().to_lowercase());
         }
+        chip
     }
 
-    /// The name and state of the host a pane's destination names. A destination that is not
-    /// a saved host has a name and no state: Seyal knows nothing about that connection.
-    pub(super) fn host_of(&self, destination: &str) -> (String, Option<Link>) {
-        match self
+    fn saved_host(&self, row: &super::panels::PaneRow) -> Option<&HostEntry> {
+        if let Some(id) = &row.host_id {
+            return self.conn.hosts.iter().find(|host| &host.id == id);
+        }
+        // Older services only send the destination. It cannot identify one of several profiles.
+        let destination = row.host.as_deref()?;
+        let mut matches = self
             .conn
             .hosts
             .iter()
-            .find(|host| host.destination == destination)
-        {
-            Some(host) => {
-                let link = if self.conn.connecting.contains(&host.id) {
-                    Link::Connecting
-                } else {
-                    host.link
-                };
-                (host.label.clone(), Some(link))
-            }
-            None => (super::panels::plain(destination, 120), None),
-        }
+            .filter(|host| host.destination == destination);
+        let host = matches.next()?;
+        matches.next().is_none().then_some(host)
     }
 
     /// When a pane on a saved, connected host takes the focus, asks Core whether that
     /// connection is still up (`host.status`, off the UI thread), so the chip does not keep
     /// saying Connected over a transport that is gone. Once per change of host.
     pub(super) fn probe_focused_host(&mut self) {
-        let destination = self.panels.focused_row().and_then(|row| row.host.clone());
-        if destination == self.conn.probed {
+        let id = self
+            .panels
+            .focused_row()
+            .and_then(|row| self.saved_host(row))
+            .filter(|host| host.link == Link::Connected)
+            .map(|host| host.id.clone());
+        if id == self.conn.probed {
             return;
         }
-        self.conn.probed = destination.clone();
-        let id = destination.and_then(|destination| {
-            self.conn
-                .hosts
-                .iter()
-                .find(|host| host.destination == destination && host.link == Link::Connected)
-                .map(|host| host.id.clone())
-        });
+        self.conn.probed = id.clone();
         if let Some(id) = id {
             self.launch_action("host.status".to_owned(), json!({"host_id": id}));
         }
@@ -407,9 +388,22 @@ impl App {
 
     /// A pane header's location: only for a pane Core says runs on another host.
     pub(super) fn pane_location(&self, row: Option<&super::panels::PaneRow>) -> Option<Chip> {
-        let destination = row?.host.as_deref()?;
-        let (label, link) = self.host_of(destination);
-        Some(Chip { label, link })
+        let row = row?;
+        let destination = row.host.as_deref()?;
+        Some(match self.saved_host(row) {
+            Some(host) => Chip {
+                label: host.label.clone(),
+                link: Some(if self.conn.connecting.contains_key(&host.id) {
+                    Link::Connecting
+                } else {
+                    host.link
+                }),
+            },
+            None => Chip {
+                label: super::panels::plain(destination, 120),
+                link: None,
+            },
+        })
     }
 }
 
@@ -1052,15 +1046,14 @@ impl App {
         for id in ids {
             self.launch_action("host.status".to_owned(), json!({"host_id": id}));
         }
-        let focused = self.panels.focused_row().and_then(|row| row.host.clone());
+        let focused = self
+            .panels
+            .focused_row()
+            .and_then(|row| self.saved_host(row));
         let all = items(self);
         self.selected = all
             .iter()
-            .position(|item| match (&item.id, &focused) {
-                (None, None) => true,
-                (Some(_), Some(destination)) => &item.destination == destination,
-                _ => false,
-            })
+            .position(|item| item.id.as_deref() == focused.map(|host| host.id.as_str()))
             .unwrap_or(0);
         self.set_overlay(Overlay::Connections);
     }
@@ -1080,9 +1073,8 @@ impl App {
                 self.open_palette_for("host.add");
             }
             Target::SshPane => {
-                // `remote.session` is the typed Core action; its form asks for the host. The
-                // session it returns is attached to a new pane when it answers
-                // (`ssh_session_opened`).
+                // The typed action's form asks for the host. Core opens the pane beside the
+                // pane that was focused when the person submitted it.
                 self.set_overlay(Overlay::None);
                 self.query.clear();
                 self.open_palette_for("remote.session");
@@ -1106,43 +1098,14 @@ impl App {
                         self.open_host_pane(item.id.as_deref(), &item.destination);
                     }
                     Action::Connect | Action::Reconnect | Action::Retry => {
-                        if let (Some((name, params)), Some(id)) =
-                            (host_call(&item, action), item.id.as_ref())
-                        {
-                            self.conn.connecting.insert(id.clone());
-                            if !self.launch_action(name.to_owned(), params) {
-                                // Refused before it ran: no answer will clear the row.
-                                self.conn.connecting.remove(id);
-                            }
+                        if let Some((name, params)) = host_call(&item, action) {
+                            self.launch_action(name.to_owned(), params);
                         }
                     }
                 }
             }
         }
         self.force_dirty = true;
-    }
-
-    /// `remote.session` answered from the palette form: put the session in a new pane beside the
-    /// pane that was focused when it was asked, as Open Pane does for a saved host.
-    pub(super) fn ssh_session_opened(&mut self, answer: &Value) {
-        let pane = self.conn.ssh_targets.pop_front();
-        if let (Some(session), Some(pane), None) =
-            (answer["session"].as_str(), pane, answer.get("error"))
-        {
-            self.attach_ssh_session(session, &pane);
-        }
-    }
-
-    /// Puts a new ssh session in a pane beside `pane`. A session that cannot be attached (the pane
-    /// went away, or Core refused) would run with no pane to show it or close it, so it is closed.
-    fn attach_ssh_session(&mut self, session: &str, pane: &str) {
-        let attached = self.action_ok(
-            "pane.attach",
-            json!({"session": session, "pane": pane, "dir": "right"}),
-        );
-        if !attached {
-            let _ = self.rt.call("session.close", json!({"session": session}));
-        }
     }
 
     /// A new pane that runs an ssh session on `destination` beside the focused pane. A saved host
@@ -1152,18 +1115,11 @@ impl App {
         if destination.is_empty() {
             return;
         }
-        let pane = self.focused.clone();
         let mut params = json!({"host": destination});
         if let Some(id) = host_id {
             params["host_id"] = json!(id);
         }
-        match self.rt.call("remote.session", params) {
-            Ok(made) => {
-                let session = made["session"].as_str().unwrap_or("").to_owned();
-                self.attach_ssh_session(&session, &pane);
-            }
-            Err(error) => self.fail(&error.code, &error.message),
-        }
+        self.launch_action("remote.session".to_owned(), params);
     }
 
     /// The row Enter runs.
@@ -1185,12 +1141,14 @@ impl App {
     }
 
     /// An answer from a `host.*` action: the connect is over, and the hosts changed.
-    pub(super) fn hosts_answered(&mut self, name: &str, asked: &Value, _value: &Value) {
-        if name == "host.connect"
-            && let Some(id) = asked["host_id"].as_str()
+    pub(super) fn hosts_answered(&mut self, connecting_host: Option<&str>) {
+        if let Some(id) = connecting_host
+            && let Some(pending) = self.conn.connecting.get_mut(id)
         {
-            // Only the host this answer is for stops connecting; another may still be.
-            self.conn.connecting.remove(id);
+            *pending -= 1;
+            if *pending == 0 {
+                self.conn.connecting.remove(id);
+            }
         }
         self.refresh_hosts();
     }

@@ -101,6 +101,7 @@ impl Runtime {
         struct Rm {
             host: String,
             host_id: Option<String>,
+            pane: Option<String>,
             command: Option<String>,
             path: Option<String>,
             text: Option<String>,
@@ -174,9 +175,15 @@ impl Runtime {
                 Ok(Value::Null)
             }
             "remote.session" => {
-                // A saved host connects the way its profile says (port, identity, jump host,
-                // managed connection); `host` stays the destination the gate authorized and what
-                // the pane reports, so it must name that profile.
+                if let Some(pane) = &a.pane {
+                    // Check attach authority before starting SSH. A target-restricted caller
+                    // cannot already have the new session in its allowed targets.
+                    self.gate(
+                        &crate::access::current(),
+                        "pane.attach",
+                        &json!({"pane": pane}),
+                    )?;
+                }
                 let argv = match a.host_id.as_deref() {
                     Some(id) => {
                         let profile = self.host(id)?;
@@ -186,19 +193,38 @@ impl Runtime {
                                 "host is not the destination of that saved host",
                             ));
                         }
+                        self.guard_blocked(id, false)?;
                         let ctl = self.rx.ctl_path(&profile).map_err(fail)?;
                         crate::remote::ssh::session_argv(&profile, ctl.as_deref())
                     }
                     None => crate::remote::session_argv(&a.host).map_err(fail)?,
                 };
                 let session = self.new_session(&argv, a.cols, a.rows)?;
-                self.st
-                    .meta
-                    .locked()
-                    .entry(session.clone())
-                    .or_default()
-                    .host = Some(a.host.clone());
-                Ok(json!({"session": session}))
+                {
+                    let mut meta = self.st.meta.locked();
+                    let entry = meta.entry(session.clone()).or_default();
+                    entry.host = Some(a.host);
+                    entry.host_id = a.host_id;
+                }
+                let Some(pane) = a.pane else {
+                    return Ok(json!({"session": session}));
+                };
+                // The layout gate already serializes this action with pane.attach and pane.close.
+                // Reuse the attach handler after the authority check above without taking it twice.
+                match self.layout_call(
+                    "pane.attach",
+                    json!({"session": session, "pane": pane, "dir": "right"}),
+                ) {
+                    Ok(mut attached) => {
+                        attached["session"] = json!(session);
+                        Ok(attached)
+                    }
+                    Err(error) => {
+                        self.st.meta.locked().remove(&session);
+                        self.end_session(&session);
+                        Err(error)
+                    }
+                }
             }
             other => Err(err("unknown_method", format!("no action {other}"))),
         }

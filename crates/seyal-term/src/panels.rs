@@ -295,6 +295,7 @@ pub(super) struct PaneRow {
     pub wait: Option<Wait>,
     /// The ssh destination the pane's session runs on, when Core says it is not this machine.
     pub host: Option<String>,
+    pub host_id: Option<String>,
 }
 
 impl PaneRow {
@@ -422,6 +423,7 @@ pub(super) fn pane_rows(state: &Value) -> Vec<PaneRow> {
                 status_source: opt(&row["process_status_source"], 32),
                 wait,
                 host: opt(&row["host"], 255),
+                host_id: opt(&row["host_id"], 64),
             })
         })
         .collect()
