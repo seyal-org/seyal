@@ -77,17 +77,52 @@ fn queued_scroll_revokes_input_before_the_viewport_publishes() {
     .unwrap();
     assert!(wait_for(&session, "ready"));
     block.store(true, Ordering::Release);
-    session.inject_output(vec![7]);
+    session.set_theme(None);
     if engine_paused.recv_timeout(Duration::from_secs(10)).is_err() {
         drop(resume);
         panic!("engine did not pause after publishing");
     }
     let before = session.snapshot();
+    let was_current = session.matches_screen(before.generation, false);
     session.scroll(Scroll::Top);
     let pending = session.try_submit_raw(b"automatic\r".to_vec(), before.generation);
     resume.send(()).unwrap();
+    assert!(
+        was_current,
+        "no earlier output can account for rejecting the enqueue"
+    );
     assert_eq!(before.screen.scroll.offset, 0);
     assert_eq!(pending.unwrap_err().code, "not_ready");
+}
+
+#[test]
+fn resize_revokes_input_before_the_pty_can_accept_new_dimensions() {
+    let argv = ["/bin/sh".into(), "-c".into(), "echo ready; sleep 60".into()];
+    let session = Session::spawn(&argv, 40, 5, || {}).unwrap();
+    assert!(wait_for(&session, "ready"));
+    let generation = session.generation();
+    thread::scope(|scope| {
+        let pty = session.pty.locked();
+        let resizing = scope.spawn(|| session.resize(60, 5));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let reserved = loop {
+            if session.shared.0.locked().pending_screen_updates != 0 {
+                break true;
+            }
+            if Instant::now() >= deadline {
+                break false;
+            }
+            thread::yield_now();
+        };
+        let input = session.try_submit_raw(b"automatic\r".to_vec(), generation);
+        drop(pty);
+        resizing.join().unwrap().unwrap();
+        assert!(
+            reserved,
+            "resize must reserve the screen before acquiring the PTY"
+        );
+        assert_eq!(input.unwrap_err().code, "not_ready");
+    });
 }
 
 #[test]
@@ -127,6 +162,20 @@ fn output_after_a_resize_is_newer_than_the_published_viewport_baseline() {
         screen_fingerprint(&crate::runtime::screen_text(&updated.screen)),
         baseline
     );
+}
+
+#[test]
+fn a_no_op_before_the_first_output_does_not_make_a_viewport_baseline() {
+    let argv = [
+        "/bin/sh".into(),
+        "-c".into(),
+        "stty -echo; read trigger; echo first-prompt; sleep 60".into(),
+    ];
+    let session = Session::spawn(&argv, 40, 5, || {}).unwrap();
+    assert!(!session.jump_prompt(-1).unwrap());
+    session.write_raw(b"trigger\n".to_vec());
+    assert!(wait_for(&session, "first-prompt"));
+    assert!(session.snapshot().viewport_baseline.is_none());
 }
 
 #[cfg(unix)]

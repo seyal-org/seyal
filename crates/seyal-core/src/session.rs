@@ -342,7 +342,15 @@ impl Session {
             move || match VtEngine::new(cols, rows) {
                 Ok(mut engine) => {
                     let _ = ready_tx.send(Ok(()));
-                    run(&mut engine, &rx, &mut writer, &state, &wake, &engine_stop);
+                    run(
+                        &mut engine,
+                        &rx,
+                        &mut writer,
+                        &state,
+                        &wake,
+                        &engine_stop,
+                        (cols.max(1), rows.max(1)),
+                    );
                 }
                 Err(e) => {
                     let _ = ready_tx.send(Err(e.to_string()));
@@ -628,8 +636,14 @@ impl Session {
         rows: u16,
         cell: Option<(u32, u32)>,
     ) -> Result<()> {
-        self.pty.locked().resize_with_cell_size(cols, rows, cell)?;
-        self.send(Msg::Resize(cols, rows, cell));
+        // A PTY resize can notify the child before the emulator receives its
+        // message. Revoke the old screen before either operation starts.
+        self.shared.0.locked().pending_screen_updates += 1;
+        let result = self.pty.locked().resize_with_cell_size(cols, rows, cell);
+        if result.is_err() || self.tx.send(Msg::Resize(cols, rows, cell)).is_err() {
+            self.shared.0.locked().pending_screen_updates -= 1;
+        }
+        result?;
         Ok(())
     }
 
@@ -891,6 +905,7 @@ fn run(
     shared: &(Mutex<Shared>, Condvar),
     wake: &dyn Fn(),
     stop: &std::sync::atomic::AtomicBool,
+    (cols, rows): (u16, u16),
 ) {
     let mut done = false;
     let mut carried = false;
@@ -899,7 +914,7 @@ fn run(
     let mut awaiting_input_echo = false;
     let mut output_at = None;
     let mut viewport_changed = false;
-    let mut published_view = None;
+    let mut published_view = (cols, usize::from(rows), 0);
     let mut processed_screen_updates = 0;
     // Since when the program has been mid synchronized update.
     let mut repaint_since: Option<std::time::Instant> = None;
@@ -1142,14 +1157,14 @@ fn run(
             let view = (screen.cols, screen.rows.len(), screen.scroll.offset);
             // Take the baseline after the viewport change and any output in the
             // same publication. Only subsequent output can corroborate readiness.
-            let baseline = (std::mem::take(&mut viewport_changed) && published_view != Some(view))
-                .then(|| {
+            let baseline =
+                (std::mem::take(&mut viewport_changed) && published_view != view).then(|| {
                     (
                         last_publish,
                         screen_fingerprint(&crate::runtime::screen_text(&screen)),
                     )
                 });
-            published_view = Some(view);
+            published_view = view;
             let mut s = shared.0.locked();
             s.screen = Arc::new(screen);
             s.shell_phase = engine.shell_phase();
