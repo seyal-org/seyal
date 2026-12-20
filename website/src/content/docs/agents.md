@@ -20,7 +20,7 @@ When one agent is ready for a second opinion, [hand off a review](/agents/coordi
 | How you use Seyal | Agents |
 | --- | --- |
 | Built-in detection rules | Claude Code and Codex |
-| Known launch commands | Claude Code, Codex, Gemini CLI, OpenCode, Amp, Pi, Droid, and GitHub Copilot CLI |
+| Known launch commands | Claude Code, Codex, Gemini CLI, OpenCode, Amp, Pi, Droid, GitHub Copilot CLI, and Bob Shell (`bob`; launch only). **Not in release 2026.12.16** |
 | Optional hooks and automatic MCP registration | Claude Code and Codex |
 
 Other agents can run as ordinary terminal programs. To launch one as a tracked agent, supply its command and arguments through [agent automation](/agents/automation/). The detection rules, launch commands, and hooks each serve a different purpose. Check the rules available on your running version with `seyal --ctl agent.manifest`.
@@ -42,6 +42,8 @@ If you expect a prompt but see no blocked state, inspect the pane directly. A ne
 ## Detection manifests and labels
 
 Detection manifests describe process names and terminal patterns for particular agent kinds. Inspect the active manifest with `agent.manifest`. If you maintain custom rules, use `agent.manifest_load` to merge a local manifest, and `agent.manifest_rollback` to restore the previous one. Invalid manifests leave the active rules in place. A load that changes what an existing agent kind launches (its command, resume form, or model, effort and permission arguments) or which hooks it installs (its `hooks` profile, see [agent integrations](/agents/integrations/)) needs the `approve` scope, so a token or MCP grant can tune detection rules but cannot swap the program a kind runs. **Not in release 2026.12.16**
+
+A manifest kind that names a `command` is listed by `integration.inventory` with `"source": "manifest"` (a built-in kind reports `"builtin"` until you override its command), and `agent.start` launches it from that command when you give no `argv`. The same command is used by presets and fan-out. **Not in release 2026.12.16**
 
 Use a descriptive name when [starting a tracked agent](/agents/automation/). To add a display alias or labels to an existing agent, run `agent.label` with its registered name. For example, after finding an agent named `review` with `agent.list`:
 

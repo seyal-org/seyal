@@ -542,7 +542,7 @@ impl Manifest {
         let mut kinds = HashMap::new();
         // Launch-only kinds: a command and nothing more is claimed for them. No preset options,
         // no resume form, until each is exercised.
-        for (i, k) in ["gemini", "opencode", "amp", "pi", "droid", "copilot"]
+        for (i, k) in ["gemini", "opencode", "amp", "pi", "droid", "copilot", "bob"]
             .into_iter()
             .enumerate()
         {
