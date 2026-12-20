@@ -402,35 +402,27 @@ fn toml_install(pp: &Path, install: bool, confirm: bool, snippet: &str) -> CallR
     Ok(json!({"applied": !unchanged, "changes": changes, "idempotent": true}))
 }
 
-/// Event names this installer may own for a kind: the manifest's current rows and removals plus
-/// those of the built-in data for the same kind, so entries an earlier manifest installed under
-/// another name are still cleared. Only entries carrying `MARK` are ever touched.
-fn owned_events(kind: &str, legacy: &LegacyHooks) -> Vec<String> {
-    let builtin = crate::agents::manifest::Manifest::builtin()
-        .kinds
-        .remove(kind)
-        .and_then(|k| k.legacy_hooks);
-    let mut names: Vec<String> = vec![];
-    for l in builtin.iter().chain(std::iter::once(legacy)) {
-        for e in l.events.iter().map(|(e, _)| e).chain(l.remove.iter()) {
-            if !names.contains(e) {
-                names.push(e.clone());
-            }
-        }
-    }
-    names
+/// Removes every command carrying `MARK` from one event's groups, whatever the event is called.
+/// A group keeps the user's own commands and goes only when this emptied it. Returns whether
+/// anything was removed.
+fn strip_ours(list: &mut Vec<Value>) -> bool {
+    let mut removed = false;
+    list.retain_mut(|g| {
+        let Some(cmds) = g["hooks"].as_array_mut() else {
+            return true;
+        };
+        let n = cmds.len();
+        cmds.retain(|h| !h["command"].as_str().is_some_and(|c| c.contains(MARK)));
+        removed |= cmds.len() != n;
+        !(cmds.is_empty() && cmds.len() != n)
+    });
+    removed
 }
 
-fn merge_hooks(
-    doc: &mut Value,
-    legacy: &LegacyHooks,
-    owned: &[String],
-    install: bool,
-) -> Vec<Value> {
+/// Install or remove Seyal's entries. Cleanup visits every event in the file and touches only
+/// commands carrying `MARK`, so an entry an earlier manifest placed under another name goes too.
+fn merge_hooks(doc: &mut Value, legacy: &LegacyHooks, install: bool) -> Vec<Value> {
     let mut changes = vec![];
-    if !doc.is_object() {
-        return changes;
-    }
     let Some(root) = doc.as_object_mut() else {
         return changes;
     };
@@ -438,40 +430,31 @@ fn merge_hooks(
     let Some(hooks) = hooks.as_object_mut() else {
         return changes;
     };
-    let is_ours = |e: &Value| {
-        e["hooks"].as_array().is_some_and(|a| {
-            a.iter()
-                .any(|h| h["command"].as_str().is_some_and(|c| c.contains(MARK)))
-        })
-    };
-    let rows = legacy
-        .events
-        .iter()
-        .map(|(e, s)| (e.as_str(), Some(s.as_str())))
-        .chain(
-            owned
-                .iter()
-                .filter(|e| !legacy.events.iter().any(|(n, _)| n == *e))
-                .map(|e| (e.as_str(), None)),
-        );
-    for (event, state) in rows {
-        if state.is_none() && !hooks.contains_key(event) {
-            continue;
+    let mut had: Vec<String> = vec![];
+    for (event, list) in hooks.iter_mut() {
+        if list.as_array_mut().is_some_and(strip_ours) {
+            had.push(event.clone());
         }
-        let list = hooks.entry(event.to_string()).or_insert_with(|| json!([]));
-        let Some(list) = list.as_array_mut() else {
-            continue;
-        };
-        let before = list.len();
-        let had = list.iter().any(is_ours);
-        list.retain(|e| !is_ours(e));
-        if let (true, Some(state)) = (install, state) {
+    }
+    if install {
+        for (event, state) in &legacy.events {
+            let list = hooks.entry(event.clone()).or_insert_with(|| json!([]));
+            let Some(list) = list.as_array_mut() else {
+                continue;
+            };
             list.push(json!({"hooks": [{"type": "command", "command": report_cmd(state)}]}));
-            changes.push(json!({"event": event, "action": if had { "updated" } else { "added" }}));
-        } else if had {
+            let action = if had.contains(event) {
+                "updated"
+            } else {
+                "added"
+            };
+            changes.push(json!({"event": event, "action": action}));
+        }
+    }
+    for event in &had {
+        if !(install && legacy.events.iter().any(|(e, _)| e == event)) {
             changes.push(json!({"event": event, "action": "removed"}));
         }
-        let _ = before;
     }
     hooks.retain(|_, v| v.as_array().is_none_or(|a| !a.is_empty()));
     if hooks.is_empty()
@@ -572,8 +555,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 ));
             }
             let before = doc.clone();
-            let owned = owned_events(kind, &legacy);
-            let changes = merge_hooks(&mut doc, &legacy, &owned, install);
+            let changes = merge_hooks(&mut doc, &legacy, install);
             let unchanged = doc == before;
             if p["confirm"] != true {
                 return Ok(
@@ -765,8 +747,7 @@ mod hook_tests {
             "Stop": ours("idle"),
         }});
         let legacy = legacy_of(KIND);
-        let owned = owned_events(KIND, &legacy);
-        let changes = merge_hooks(&mut doc, &legacy, &owned, true);
+        let changes = merge_hooks(&mut doc, &legacy, true);
         assert!(
             changes.contains(&json!({"event": "Notification", "action": "removed"})),
             "{changes:?}"
@@ -781,37 +762,77 @@ mod hook_tests {
         assert_eq!(doc["model"], "x");
         // Again: the same document.
         let once = doc.clone();
-        merge_hooks(&mut doc, &legacy, &owned, true);
+        merge_hooks(&mut doc, &legacy, true);
         assert_eq!(doc, once);
         // Uninstall leaves the user's entries and nothing of ours.
-        merge_hooks(&mut doc, &legacy, &owned, false);
+        merge_hooks(&mut doc, &legacy, false);
         assert_eq!(
             doc,
             json!({"model": "x", "hooks": {"Notification": [theirs]}})
         );
         // A legacy-only entry (nothing else of theirs) goes without leaving an empty list.
         let mut old = json!({"hooks": {"Notification": ours("blocked")}});
-        merge_hooks(&mut old, &legacy, &owned, true);
+        merge_hooks(&mut old, &legacy, true);
         assert!(old["hooks"].get("Notification").is_none(), "{old}");
     }
 
-    /// A manifest update that renames an event must not strand the hook installed under the old name.
+    fn cmd(c: &str) -> Value {
+        json!({"type": "command", "command": c})
+    }
+
+    /// A custom manifest that moves its event leaves nothing marked under the old name, and the
+    /// user's own hook under that name stays.
     #[test]
-    fn uninstall_clears_entries_under_event_names_an_earlier_manifest_used() {
-        let theirs = json!({"hooks": [{"type": "command", "command": "mine"}]});
-        let built_in = legacy_of(KIND);
-        let mut doc = json!({"hooks": {"Stop": [theirs.clone()]}});
-        merge_hooks(&mut doc, &built_in, &owned_events(KIND, &built_in), true);
-        let mut renamed = built_in.clone();
-        renamed.events[2].0 = "SessionEnd".into();
-        let owned = owned_events(KIND, &renamed);
-        merge_hooks(&mut doc, &renamed, &owned, false);
-        assert_eq!(doc, json!({"hooks": {"Stop": [theirs]}}), "{doc}");
-        // Reinstalling under the new name also clears the old name's entry.
-        let mut doc = json!({"hooks": {"Stop": ours("idle")}});
-        merge_hooks(&mut doc, &renamed, &owned, true);
-        assert!(doc["hooks"].get("Stop").is_none(), "{doc}");
-        assert!(doc["hooks"]["SessionEnd"].is_array());
+    fn cleanup_scans_every_event_so_a_renamed_custom_event_is_not_stranded() {
+        let theirs = json!({"hooks": [cmd("mine")]});
+        let alpha = LegacyHooks {
+            events: vec![("Alpha".into(), "working".into())],
+            ..legacy_of(KIND)
+        };
+        let beta = LegacyHooks {
+            events: vec![("Beta".into(), "working".into())],
+            ..alpha.clone()
+        };
+        let mut doc = json!({"hooks": {"Alpha": [theirs.clone()]}});
+        merge_hooks(&mut doc, &alpha, true);
+        merge_hooks(&mut doc, &beta, true);
+        assert_eq!(doc["hooks"]["Alpha"], json!([theirs]), "{doc}");
+        assert_eq!(doc["hooks"]["Beta"].as_array().unwrap().len(), 1);
+        merge_hooks(&mut doc, &beta, false);
+        assert_eq!(doc, json!({"hooks": {"Alpha": [theirs]}}), "{doc}");
+    }
+
+    /// A group holding both a Seyal command and the user's own keeps the user's.
+    #[test]
+    fn a_group_shared_with_the_users_own_command_keeps_it() {
+        let mine = cmd("echo mine");
+        let legacy = legacy_of(KIND);
+        let mixed = json!({"hooks": [mine.clone(), report_cmd_entry("idle")]});
+        let mut doc = json!({"hooks": {"Stop": [mixed.clone()]}});
+        merge_hooks(&mut doc, &legacy, true);
+        let stop = doc["hooks"]["Stop"].as_array().unwrap();
+        let all: Vec<&Value> = stop
+            .iter()
+            .flat_map(|g| g["hooks"].as_array().unwrap())
+            .collect();
+        assert!(all.contains(&&mine), "{doc}");
+        assert_eq!(
+            all.iter()
+                .filter(|h| h["command"].as_str().unwrap().contains(MARK))
+                .count(),
+            1
+        );
+        let mut doc = json!({"hooks": {"Stop": [mixed]}});
+        merge_hooks(&mut doc, &legacy, false);
+        assert_eq!(
+            doc,
+            json!({"hooks": {"Stop": [{"hooks": [mine]}]}}),
+            "{doc}"
+        );
+    }
+
+    fn report_cmd_entry(state: &str) -> Value {
+        cmd(&report_cmd(state))
     }
 
     #[test]

@@ -33,7 +33,7 @@ The first edit to an existing configuration keeps a `.before-seyal` backup. Inst
 
 **Not in release 2026.12.16:** a `toml_notify` entry is a single row, exactly `["agent-turn-complete", "idle"]`.
 
-**Not in release 2026.12.16:** uninstalling also clears Seyal's own entries under event names the built-in data for that kind used, so a renamed event leaves nothing behind. Entries you wrote are never touched.
+**Not in release 2026.12.16:** uninstalling and installing again remove only the commands Seyal added (the ones it marked), under any event in the file, and leave your own hooks, including ones in the same group.
 
 **Not in release 2026.12.16:** changing `legacy_hooks` on a kind that already exists needs approval, as changing its `hooks` profile does.
 

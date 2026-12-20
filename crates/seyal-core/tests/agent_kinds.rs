@@ -237,7 +237,20 @@ fn the_built_in_legacy_installers_output_is_pinned() {
     let text = std::fs::read_to_string(&f).unwrap();
     let doc: serde_json::Value = serde_json::from_str(&text).unwrap();
     assert_eq!(doc, json!({"hooks": expected}));
-    assert_eq!(text, serde_json::to_string_pretty(&doc).unwrap());
+    let pretty = |state: &str| {
+        format!(
+            "      {{\n        \"hooks\": [\n          {{\n            \"command\": {},\n            \"type\": \"command\"\n          }}\n        ]\n      }}\n",
+            serde_json::to_string(&report_line(state)).unwrap()
+        )
+    };
+    let block = |event: &str, state: &str| format!("    \"{event}\": [\n{}    ]", pretty(state));
+    let want = format!(
+        "{{\n  \"hooks\": {{\n{},\n{},\n{}\n  }}\n}}",
+        block("PermissionRequest", "blocked"),
+        block("Stop", "idle"),
+        block("UserPromptSubmit", "working")
+    );
+    assert_eq!(text.trim_end(), want);
 
     let codex = r
         .call("integration.hook_snippet", json!({"kind": "codex"}))
