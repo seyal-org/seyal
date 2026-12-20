@@ -126,6 +126,27 @@ pub struct HookProfile {
     pub transcript_field: Option<String>,
 }
 
+/// How the older installer (`integration.hook_install`) writes a kind's hooks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LegacyMechanism {
+    /// Entries under the `hooks` key of a JSON settings file, one per event.
+    Json,
+    /// One top-level `notify` entry in a TOML config; `events` holds exactly one row.
+    TomlNotify,
+}
+
+/// The older installer's data for a kind: the mechanism, the `[event, state]` rows it installs
+/// and, for JSON, event names an earlier version installed that are removed and never added.
+/// A kind without it has no older installer.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LegacyHooks {
+    pub mechanism: LegacyMechanism,
+    pub events: Vec<(String, String)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub remove: Vec<String>,
+}
+
 /// Which lines of a provider transcript are assistant messages: the value at `path` (object
 /// keys, outermost first) equals `equals`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -201,6 +222,9 @@ pub struct KindManifest {
     /// How this kind's hooks are installed and read; `None` means no hook installer for it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hooks: Option<HookProfile>,
+    /// How the older `integration.hook_install` installs this kind's hooks; `None` means it does not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub legacy_hooks: Option<LegacyHooks>,
     /// Where this kind's transcript may be read from and which lines are assistant text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transcript: Option<TranscriptProfile>,
@@ -514,6 +538,17 @@ impl Manifest {
             ],
             default_permission: Some("default".into()),
             hooks: Some(hooks_claude()),
+            legacy_hooks: Some(LegacyHooks {
+                mechanism: LegacyMechanism::Json,
+                events: [
+                    ("UserPromptSubmit", "working"),
+                    ("PermissionRequest", "blocked"),
+                    ("Stop", "idle"),
+                ]
+                .map(|(e, st)| (e.to_string(), st.to_string()))
+                .to_vec(),
+                remove: vec!["Notification".into()],
+            }),
             transcript: Some(transcript_claude()),
             ..Default::default()
         };
@@ -536,6 +571,11 @@ impl Manifest {
             ],
             default_permission: Some("workspace-write".into()),
             hooks: Some(hooks_codex()),
+            legacy_hooks: Some(LegacyHooks {
+                mechanism: LegacyMechanism::TomlNotify,
+                events: vec![("agent-turn-complete".into(), "idle".into())],
+                remove: vec![],
+            }),
             transcript: Some(transcript_codex()),
             ..Default::default()
         };
@@ -673,6 +713,13 @@ impl Manifest {
                 return Err(e);
             }
             if let Some(e) = m
+                .legacy_hooks
+                .as_ref()
+                .and_then(|l| validate_legacy_hooks(k, l))
+            {
+                return Err(e);
+            }
+            if let Some(e) = m
                 .transcript
                 .as_ref()
                 .and_then(|t| validate_transcript(k, t))
@@ -691,6 +738,41 @@ fn plain(x: &str, dashes: bool) -> bool {
         && x.len() <= 64
         && x.chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '_' || (dashes && c == '-'))
+}
+
+/// The first problem with a kind's older-installer data, if any.
+fn validate_legacy_hooks(k: &str, l: &LegacyHooks) -> Option<String> {
+    let max = match l.mechanism {
+        LegacyMechanism::Json => MAX_HOOK_EVENTS,
+        LegacyMechanism::TomlNotify => 1,
+    };
+    if l.events.is_empty() || l.events.len() > max {
+        return Some(format!(
+            "{k}: legacy_hooks.events takes 1 to {max} entries for this mechanism"
+        ));
+    }
+    if l.remove.len() > MAX_HOOK_EVENTS
+        || (l.mechanism == LegacyMechanism::TomlNotify && !l.remove.is_empty())
+    {
+        return Some(format!(
+            "{k}: legacy_hooks.remove is for json only, at most {MAX_HOOK_EVENTS} entries"
+        ));
+    }
+    let mut seen = std::collections::HashSet::new();
+    for (e, st) in &l.events {
+        if !plain(e, true)
+            || !seen.insert(e.as_str())
+            || !matches!(st.as_str(), "working" | "blocked" | "idle")
+        {
+            return Some(format!(
+                "{k}: legacy_hooks events are unique plain names with a state of working, blocked or idle"
+            ));
+        }
+    }
+    if !l.remove.iter().all(|e| plain(e, true)) {
+        return Some(format!("{k}: legacy_hooks.remove takes plain event names"));
+    }
+    None
 }
 
 /// The first problem with a kind's hook profile, if any.
@@ -868,6 +950,7 @@ fn exec_differs(a: &KindManifest, b: &KindManifest) -> bool {
         || a.mcp_add != b.mcp_add
         || perms(a) != perms(b)
         || a.hooks != b.hooks
+        || a.legacy_hooks != b.legacy_hooks
         || a.transcript != b.transcript
 }
 

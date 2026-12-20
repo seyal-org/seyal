@@ -24,7 +24,7 @@ const CEILING: &[(&str, usize)] = &[
     ("hooks.rs", 40),
     ("agents/launch.rs", 12),
     ("agents/manifest.rs", 10),
-    ("agents/integ.rs", 9),
+    ("agents/integ.rs", 1),
     ("runtime/idle_tests.rs", 3),
     ("agent_cli.rs", 2),
 ];
@@ -122,4 +122,71 @@ fn a_fictional_kind_registers_its_mcp_server_from_its_manifest_entry() {
         register_in(&m, "gemini", true, None).0,
         Outcome::Failed(_)
     ));
+}
+
+#[test]
+fn a_fictional_kind_with_legacy_json_data_gets_the_older_installer() {
+    let r = seyal_core::runtime::Runtime::new();
+    let load = |legacy: serde_json::Value| {
+        let m = json!({"version": 1, "kinds": {"zeta": {"command": ["zeta-not-installed"], "legacy_hooks": legacy}}});
+        r.call("agent.manifest_load", json!({"json": m.to_string()}))
+    };
+    // Bounds: a TOML notify entry is one row; an unknown state is refused.
+    let toml_two = json!({"mechanism": "toml_notify", "events": [["a", "idle"], ["b", "idle"]]});
+    assert!(load(toml_two).is_err());
+    assert!(load(json!({"mechanism": "json", "events": [["Go", "sleeping"]]})).is_err());
+    load(json!({"mechanism": "json", "events": [["Go", "working"], ["Halt", "idle"]], "remove": ["Old"]}))
+        .unwrap();
+
+    let snip = r
+        .call("integration.hook_snippet", json!({"kind": "zeta"}))
+        .unwrap();
+    assert_eq!(snip["format"], "json");
+    assert!(snip["content"]["hooks"]["Halt"].is_array());
+    assert_eq!(snip["events"], json!([["Go", "working"], ["Halt", "idle"]]));
+    let code = |kind: &str| {
+        r.call(
+            "integration.hook_install",
+            json!({"kind": kind, "path": "/nonexistent/x.json"}),
+        )
+        .unwrap_err()
+        .code
+    };
+    assert_eq!(code("nope"), "unsupported");
+
+    let dir = common::root().join("zeta-legacy");
+    std::fs::create_dir_all(&dir).unwrap();
+    let f = dir.join("settings.json");
+    let theirs = json!({"theme": "dark", "hooks": {"Halt": [{"hooks": [{"type": "command", "command": "echo mine"}]}],
+        "Old": [{"hooks": [{"type": "command", "command": "echo old"}]}]}});
+    std::fs::write(&f, theirs.to_string()).unwrap();
+    let args = json!({"kind": "zeta", "path": f.to_str().unwrap()});
+    let dry = r.call("integration.hook_install", args.clone()).unwrap();
+    assert_eq!(
+        (dry["applied"].as_bool(), dry["would_change"].as_bool()),
+        (Some(false), Some(true))
+    );
+    assert!(
+        !std::fs::read_to_string(&f)
+            .unwrap()
+            .contains("seyal-report")
+    );
+    let mut go = args.clone();
+    go["confirm"] = json!(true);
+    r.call("integration.hook_install", go.clone()).unwrap();
+    let once = std::fs::read_to_string(&f).unwrap();
+    let doc: serde_json::Value = serde_json::from_str(&once).unwrap();
+    assert_eq!(doc["theme"], "dark");
+    assert_eq!(doc["hooks"]["Halt"].as_array().unwrap().len(), 2);
+    assert_eq!(doc["hooks"]["Go"].as_array().unwrap().len(), 1);
+    assert!(once.contains("echo mine") && once.contains("echo old"));
+    assert!(dir.join("settings.json.seyal.bak").exists());
+    let again = r.call("integration.hook_install", go.clone()).unwrap();
+    assert_eq!(again["applied"], false);
+    assert_eq!(once, std::fs::read_to_string(&f).unwrap());
+    go["op"] = json!("uninstall");
+    r.call("integration.hook_install", go).unwrap();
+    let after: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&f).unwrap()).unwrap();
+    assert_eq!(after, theirs);
 }

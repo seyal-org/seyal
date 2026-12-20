@@ -12,6 +12,7 @@ use std::{collections::BTreeMap, path::Path, sync::Arc, time::Duration};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::agents::manifest::{LegacyHooks, LegacyMechanism};
 use crate::childenv::run_bounded;
 use crate::platform::clip;
 use crate::private::write_durable;
@@ -255,40 +256,43 @@ fn report_cmd(state: &str) -> String {
     )
 }
 
-/// `Notification` is not here: it fires for idle prompts and sign-in notices too, so reporting
-/// every one as blocked was wrong. A permission request is the event that means an approval.
-const CLAUDE_EVENTS: &[(&str, &str)] = &[
-    ("UserPromptSubmit", "working"),
-    ("PermissionRequest", "blocked"),
-    ("Stop", "idle"),
-];
+/// The kind's older-installer data from the active manifest; `None` when it has none.
+fn legacy_hooks(rt: &Arc<Runtime>, kind: &str) -> Option<LegacyHooks> {
+    rt.x_inner(|i| {
+        i.manifest
+            .active
+            .kind(kind)
+            .and_then(|k| k.legacy_hooks.clone())
+    })
+}
 
-/// Events an older version installed. They are removed on install and uninstall, never added.
-const LEGACY_EVENTS: &[&str] = &["Notification"];
+/// The state a TOML `notify` entry reports (its manifest data has one row).
+fn notify_state(l: &LegacyHooks) -> &str {
+    l.events.first().map_or("idle", |(_, s)| s.as_str())
+}
 
-fn snippet(kind: &str) -> Option<Value> {
-    match kind {
-        "claude" => {
-            let hooks: serde_json::Map<String, Value> = CLAUDE_EVENTS
+fn snippet(kind: &str, l: &LegacyHooks) -> Value {
+    let approval = "yes: you apply it (integration.hook_install with confirm) or paste it yourself";
+    match l.mechanism {
+        LegacyMechanism::Json => {
+            let hooks: serde_json::Map<String, Value> = l
+                .events
                 .iter()
                 .map(|(e, s)| {
                     (
-                        e.to_string(),
+                        e.clone(),
                         json!([{"hooks": [{"type": "command", "command": report_cmd(s)}]}]),
                     )
                 })
                 .collect();
-            Some(
-                json!({"kind": kind, "format": "json", "target_hint": "the 'hooks' key of the agent's settings.json", "content": {"hooks": hooks},
-                "events": CLAUDE_EVENTS, "verified": false, "needs_approval": "yes: you apply it (integration.hook_install with confirm) or paste it yourself"}),
-            )
+            json!({"kind": kind, "format": "json", "target_hint": "the 'hooks' key of the agent's settings.json", "content": {"hooks": hooks},
+                "events": l.events, "verified": false, "needs_approval": approval})
         }
-        "codex" => Some(
+        LegacyMechanism::TomlNotify => {
             json!({"kind": kind, "format": "toml", "target_hint": "config.toml: a top-level notify entry",
-            "content": format!("notify = [\"/bin/sh\", \"-c\", {:?}]", report_cmd("idle")), "events": [["agent-turn-complete", "idle"]], "verified": false,
-            "needs_approval": "yes: you apply it (integration.hook_install with confirm) or paste it yourself"}),
-        ),
-        _ => None,
+            "content": format!("notify = [\"/bin/sh\", \"-c\", {:?}]", report_cmd(notify_state(l))), "events": l.events, "verified": false,
+            "needs_approval": approval})
+        }
     }
 }
 
@@ -314,7 +318,7 @@ const TOML_END: &str = "# seyal-managed:end";
 
 /// The managed block for a TOML config: one top-level `notify` entry between marker lines.
 /// Only that block is ever added or removed; a `notify` the user wrote is never replaced.
-fn toml_install(pp: &Path, install: bool, confirm: bool) -> CallResult {
+fn toml_install(pp: &Path, install: bool, confirm: bool, snippet: &str) -> CallResult {
     if !pp.is_absolute() || pp.extension().and_then(|e| e.to_str()) != Some("toml") {
         return Err(err(
             "invalid_params",
@@ -362,9 +366,6 @@ fn toml_install(pp: &Path, install: bool, confirm: bool) -> CallResult {
             "the config already has its own notify entry; it was not touched (combine them by hand using integration.hook_snippet)",
         ));
     }
-    let snippet = snippet("codex")
-        .and_then(|v| v["content"].as_str().map(String::from))
-        .unwrap_or_default();
     let mut rest = outside.join("\n");
     while rest.starts_with('\n') {
         rest.remove(0);
@@ -381,7 +382,7 @@ fn toml_install(pp: &Path, install: bool, confirm: bool) -> CallResult {
         format!("{rest}\n")
     };
     let unchanged = if install {
-        begins == 1 && inside == [snippet.as_str()] && text == new
+        begins == 1 && inside == [snippet] && text == new
     } else {
         begins == 0
     };
@@ -406,9 +407,8 @@ fn toml_install(pp: &Path, install: bool, confirm: bool) -> CallResult {
     Ok(json!({"applied": !unchanged, "changes": changes, "idempotent": true}))
 }
 
-fn merge_hooks(doc: &mut Value, kind: &str, install: bool) -> Vec<Value> {
+fn merge_hooks(doc: &mut Value, legacy: &LegacyHooks, install: bool) -> Vec<Value> {
     let mut changes = vec![];
-    let _ = kind;
     if !doc.is_object() {
         return changes;
     }
@@ -425,10 +425,11 @@ fn merge_hooks(doc: &mut Value, kind: &str, install: bool) -> Vec<Value> {
                 .any(|h| h["command"].as_str().is_some_and(|c| c.contains(MARK)))
         })
     };
-    let rows = CLAUDE_EVENTS
+    let rows = legacy
+        .events
         .iter()
-        .map(|(e, s)| (*e, Some(*s)))
-        .chain(LEGACY_EVENTS.iter().map(|e| (*e, None)));
+        .map(|(e, s)| (e.as_str(), Some(s.as_str())))
+        .chain(legacy.remove.iter().map(|e| (e.as_str(), None)));
     for (event, state) in rows {
         if state.is_none() && !hooks.contains_key(event) {
             continue;
@@ -483,7 +484,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                     let exe = find_on_path(&km.command[0]);
                     let version = exe.as_ref().filter(|_| versions).and_then(|e| run_bounded(&[e, "--version"], None, Duration::from_secs(3), 4096)).map(|r| clip(r.out.lines().next().unwrap_or("").trim(), 100));
                     json!({"kind": k, "installed": exe.is_some(), "path": exe, "version": version, "version_source": version.as_ref().map(|_| "observed: --version output"),
-                        "resume": !km.resume.is_empty(), "hook_snippet": snippet(k).is_some() || km.hooks.is_some(),
+                        "resume": !km.resume.is_empty(), "hook_snippet": km.legacy_hooks.is_some() || km.hooks.is_some(),
                         "qualified": false, "structured_state": "only through the report channel if the harness is configured to send it (claimed)"})
                 })
                 .collect();
@@ -493,25 +494,28 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
         }
         "integration.hook_snippet" => {
             let kind = str_arg(&p, "kind")?;
-            snippet(kind)
+            legacy_hooks(rt, kind)
+                .map(|l| snippet(kind, &l))
                 .or_else(|| profile_snippet(rt, kind))
                 .ok_or_else(|| err("unsupported", "no snippet for that kind"))
         }
         "integration.hook_install" => {
             let kind = str_arg(&p, "kind")?;
-            if !matches!(kind, "claude" | "codex") {
+            let Some(legacy) = legacy_hooks(rt, kind) else {
                 return Err(err(
                     "unsupported",
                     "automatic install here exists for claude (JSON settings) and codex (TOML notify); a kind whose manifest entry has a `hooks` profile installs with hooks.install, and integration.hook_snippet shows what any kind would get",
                 ));
-            }
+            };
             let path = str_arg(&p, "path")?;
             let pp = Path::new(path);
-            if kind == "codex" {
+            if legacy.mechanism == LegacyMechanism::TomlNotify {
+                let line = snippet(kind, &legacy);
                 return toml_install(
                     pp,
                     p["op"].as_str() != Some("uninstall"),
                     p["confirm"] == true,
+                    line["content"].as_str().unwrap_or_default(),
                 );
             }
             if !pp.is_absolute() || pp.extension().and_then(|e| e.to_str()) != Some("json") {
@@ -544,7 +548,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 ));
             }
             let before = doc.clone();
-            let changes = merge_hooks(&mut doc, kind, install);
+            let changes = merge_hooks(&mut doc, &legacy, install);
             let unchanged = doc == before;
             if p["confirm"] != true {
                 return Ok(
@@ -716,6 +720,13 @@ mod hook_tests {
         json!([{"hooks": [{"type": "command", "command": report_cmd(state)}]}])
     }
 
+    fn legacy_of(kind: &str) -> LegacyHooks {
+        crate::agents::manifest::Manifest::builtin().kinds[kind]
+            .legacy_hooks
+            .clone()
+            .unwrap()
+    }
+
     /// An install made before approvals had their own event: `Notification` reported blocked.
     #[test]
     fn reinstalling_replaces_the_old_notification_entry_and_uninstall_is_clean() {
@@ -725,7 +736,8 @@ mod hook_tests {
             "Notification": [theirs.clone(), ours("blocked")[0].clone()],
             "Stop": ours("idle"),
         }});
-        let changes = merge_hooks(&mut doc, "claude", true);
+        let legacy = legacy_of("claude");
+        let changes = merge_hooks(&mut doc, &legacy, true);
         assert!(
             changes.contains(&json!({"event": "Notification", "action": "removed"})),
             "{changes:?}"
@@ -740,17 +752,17 @@ mod hook_tests {
         assert_eq!(doc["model"], "x");
         // Again: the same document.
         let once = doc.clone();
-        merge_hooks(&mut doc, "claude", true);
+        merge_hooks(&mut doc, &legacy, true);
         assert_eq!(doc, once);
         // Uninstall leaves the user's entries and nothing of ours.
-        merge_hooks(&mut doc, "claude", false);
+        merge_hooks(&mut doc, &legacy, false);
         assert_eq!(
             doc,
             json!({"model": "x", "hooks": {"Notification": [theirs]}})
         );
         // A legacy-only entry (nothing else of theirs) goes without leaving an empty list.
         let mut old = json!({"hooks": {"Notification": ours("blocked")}});
-        merge_hooks(&mut old, "claude", true);
+        merge_hooks(&mut old, &legacy, true);
         assert!(old["hooks"].get("Notification").is_none(), "{old}");
     }
 
