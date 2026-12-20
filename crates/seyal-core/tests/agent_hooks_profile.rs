@@ -88,8 +88,18 @@ fn a_kind_with_a_hooks_profile_installs_idempotently_and_uninstalls_only_its_own
     load_zeta(&r, profile(&dir)).unwrap();
     let file = home().join(&dir).join("hooks.json");
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-    let theirs = json!({"theme": "x", "hooks": {"Done": [{"hooks": [{"type": "command", "command": "echo mine"}]}]}});
+    let theirs = json!({"theme": "x", "hooks": {"Done": [{"matcher": "example", "hooks": [{"type": "command", "command": "echo mine"}]}]}});
     let original = serde_json::to_string(&theirs).unwrap();
+    for group in [json!({"matcher": "example"}), json!({"hooks": {}})] {
+        let malformed = json!({"hooks": {"Done": [group]}}).to_string();
+        std::fs::write(&file, &malformed).unwrap();
+        let error = r
+            .call("hooks.install", json!({"agent": "zeta", "confirm": true}))
+            .unwrap_err();
+        assert_eq!(error.code, "refused");
+        assert!(error.message.contains("hooks.Done[0].hooks"), "{error:?}");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), malformed);
+    }
     std::fs::write(&file, &original).unwrap();
     let backup = file.with_extension("json.before-seyal");
 

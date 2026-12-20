@@ -21,7 +21,7 @@ Review the diff and repeat the relevant command with `--yes` to apply it. The he
 | Claude Code | `~/.claude/settings.json` | Prompt submission, notifications, turn stop, and sub-agent start or stop |
 | Codex | `~/.codex/hooks.json` | Prompt submission, permission requests, and turn stop |
 
-**Not in release 2026.12.16:** Claude Code's `Stop` hook also passes the agent's last message to Seyal as the turn's reply (see [coordinate agents](/agents/coordination/)).
+**Not in release 2026.12.16.** Claude Code's built-in `Stop` hook can include the agent's last message in an unstamped report. After a managed prompt, the report is a status hint and its reply text is discarded. A report must carry the stamp issued for that submission to deliver its reply. If no reply arrives, use the wait outcome to determine what happened and read the assistant text with `thread.transcript` when available. See [coordinate agents](/agents/coordination/).
 
 **Not in release 2026.12.16:** the hooks of Claude Code and Codex also name the file where the agent keeps its conversation (the `transcript_path` field of the hook's JSON). Seyal keeps that name privately, never shows it, and uses it only to answer `thread.transcript` ([read an agent's transcript](/agents/coordination/#read-an-agents-transcript)).
 
@@ -29,7 +29,7 @@ The first edit to an existing configuration keeps a `.before-seyal` backup. Inst
 
 **Not in release 2026.12.16:** the older `integration.hook_install` action also picks its method from the kind's manifest, in an optional `legacy_hooks` entry (`mechanism` `json` or `toml_notify`, `events` as `[event, state]` rows, and for `json` a `remove` list of old events to clear). A kind without it gets the same "unsupported" answer as before.
 
-**Not in release 2026.12.16.** Both JSON installers refuse invalid JSON, duplicate keys anywhere in the document, and malformed hook event lists, groups, or command objects. They accept regular files up to 4 MiB, refuse symlinks, and validate the proposed JSON against the same size limit before making a backup or writing. They preserve unrelated bytes, including formatting, other commands, and group metadata such as a matcher.
+**Not in release 2026.12.16.** Both JSON installers refuse invalid JSON, duplicate keys anywhere in the document, and malformed hook event lists, groups, or command objects. Every group needs a `hooks` array, and each command object needs string `type` and `command` fields. They accept regular files up to 4 MiB, refuse symlinks, and validate the proposed JSON against the same structure and size limit before making a backup or writing. They preserve unrelated bytes, including formatting, other commands, and group metadata such as a matcher.
 
 **Not in release 2026.12.16.** The legacy TOML installer accepts regular files up to 1 MiB, refuses symlinks, and validates the original and proposed TOML against the same size limit before making a backup or writing. It changes only the exact managed root `notify` block and preserves surrounding bytes. It refuses a user-owned root `notify` or an edited managed `notify`.
 
