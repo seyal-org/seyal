@@ -295,6 +295,9 @@ pub(super) struct PaneRow {
     pub wait: Option<Wait>,
     /// The ssh destination the pane's session runs on, when Core says it is not this machine.
     pub host: Option<String>,
+    /// Saved profile identity retained as historical display metadata after a cold restore.
+    /// This does not imply that the restored process is remote or connected.
+    pub saved_host: Option<super::connections::SavedLocation>,
 }
 
 impl PaneRow {
@@ -422,6 +425,12 @@ pub(super) fn pane_rows(state: &Value) -> Vec<PaneRow> {
                 status_source: opt(&row["process_status_source"], 32),
                 wait,
                 host: opt(&row["host"], 255),
+                saved_host: row["saved_host"].as_object().and_then(|_| {
+                    Some(super::connections::SavedLocation {
+                        id: opt(&row["saved_host"]["id"], 32)?,
+                        label: opt(&row["saved_host"]["label"], 64)?,
+                    })
+                }),
             })
         })
         .collect()

@@ -76,7 +76,7 @@ fn a_lost_transport_offers_reconnect_without_force() {
         .into_iter()
         .find(|i| i.link == Link::Lost)
         .unwrap();
-    assert_eq!(lost.actions(), [Action::Reconnect]);
+    assert_eq!(lost.actions(), [Action::OpenPane, Action::Reconnect]);
     let (name, params) = host_call(&lost, Action::Reconnect).unwrap();
     assert_eq!(name, "host.connect");
     assert_eq!(
@@ -99,8 +99,8 @@ fn a_rejected_host_key_shows_its_reason_and_only_an_explicit_retry_forces() {
         "{}",
         item.subtitle
     );
-    // The only way forward is Retry; there is no "trust" action anywhere.
-    assert_eq!(item.actions(), [Action::Retry]);
+    // Open Pane remains available; Retry is the only managed recovery action and trusts nothing.
+    assert_eq!(item.actions(), [Action::OpenPane, Action::Retry]);
     let (_, params) = host_call(&item, Action::Retry).unwrap();
     assert_eq!(params["force"], true);
     assert!(host_call(&item, Action::Connect).is_some_and(|(_, p)| p.get("force").is_none()));
@@ -120,7 +120,7 @@ fn rows_offer_focus_only_when_a_pane_runs_there() {
 }
 
 #[test]
-fn a_connect_in_flight_shows_connecting_and_offers_nothing() {
+fn a_connect_in_flight_shows_connecting_and_keeps_open_pane_available() {
     let mut app = app();
     app.conn.connecting.insert("h4".into());
     let item = items(&app)
@@ -128,7 +128,91 @@ fn a_connect_in_flight_shows_connecting_and_offers_nothing() {
         .find(|i| i.label == "delta")
         .unwrap();
     assert_eq!(item.link, Link::Connecting);
-    assert!(item.actions().is_empty());
+    assert_eq!(item.actions(), [Action::OpenPane]);
+}
+
+#[test]
+fn open_pane_is_available_independently_of_every_saved_host_transport_state() {
+    let app = app();
+    for link in [
+        Link::Saved,
+        Link::Connecting,
+        Link::Connected,
+        Link::Lost,
+        Link::KeyRejected,
+        Link::Failed,
+    ] {
+        let item = Item {
+            id: Some("stable-profile-id".into()),
+            label: "alpha".into(),
+            destination: "me@alpha.example".into(),
+            link,
+            subtitle: String::new(),
+            panes: vec![],
+        };
+        assert!(item.actions().contains(&Action::OpenPane), "{link:?}");
+    }
+    let item = items(&app)
+        .into_iter()
+        .find(|i| i.label == "delta")
+        .unwrap();
+    assert!(item.actions().contains(&Action::Connect));
+    let failed = items(&app).into_iter().find(|i| i.label == "eps").unwrap();
+    assert!(failed.actions().contains(&Action::Retry));
+}
+
+#[test]
+fn saved_open_uses_the_profile_id_and_explicit_split_anchor_and_direction() {
+    let item = Item {
+        id: Some("stable-profile-id".into()),
+        label: "alpha".into(),
+        destination: "me@alpha.example".into(),
+        link: Link::Saved,
+        subtitle: String::new(),
+        panes: vec![],
+    };
+    assert_eq!(
+        open_saved_host_call(&item, "p42"),
+        Some((
+            "remote.open_session",
+            json!({"host_id":"stable-profile-id","pane":"p42","placement":"split","dir":"right"})
+        ))
+    );
+}
+
+#[test]
+fn the_real_open_pane_dispatcher_surfaces_a_core_error() {
+    let mut app = App::with_runtime(None, super::super::Runtime::new());
+    let workspace = app.call("workspace.create", json!({"name":"Connections test"}))["workspace"]
+        .as_str()
+        .expect("workspace")
+        .to_owned();
+    let tab = app.call(
+        "tab.create",
+        json!({"workspace":workspace,"name":"anchor","argv":["/bin/cat"]}),
+    );
+    app.focused = tab["pane"].as_str().expect("focused pane").to_owned();
+    app.conn.hosts = parse_hosts(&json!([
+        {"host_id":"missing-profile","label":"gone","host":"gone.example","state":"disconnected"}
+    ]));
+    app.reduced_motion = true;
+    app.overlay = Overlay::Connections;
+    let open_pane = app
+        .accessible_connections()
+        .rows
+        .into_iter()
+        .find(|(_, label, _)| label == "Open Pane: gone")
+        .map(|(node, _, _)| accesskit::NodeId(node))
+        .expect("accessible Open Pane action");
+    assert!(app.accessible_connections_click(open_pane));
+    assert_eq!(app.overlay, Overlay::None);
+    assert_eq!(app.notices.recent().count(), 1);
+    assert_eq!(
+        app.notices
+            .latest()
+            .and_then(|notice| notice.detail.as_deref()),
+        Some("Error code: not_found")
+    );
 }
 
 #[test]
@@ -137,14 +221,60 @@ fn the_chip_names_this_mac_or_the_focused_panes_host() {
     assert_eq!(app.host_chip().link, Some(Link::Local));
     assert!(app.host_chip().label.ends_with("local"));
     let mut rows = crate::app::panels::pane_rows(&json!({"rows":[
-        {"pane":"p1","title":"t","focused":true,"host":"gamma.example"}]}));
+        {"pane":"p1","title":"t","focused":true,"host":"gamma.example",
+         "saved_host":{"id":"h3","label":"gamma","endpoint":"gamma.example"}}]}));
     app.panels.rows.append(&mut rows);
     let chip = app.host_chip();
-    assert_eq!(chip.link, Some(Link::KeyRejected));
-    assert_eq!(chip.label, "gamma \u{b7} host key rejected");
+    assert_eq!(
+        chip.link, None,
+        "saved-profile pane state is distinct from managed transport"
+    );
+    assert_eq!(chip.label, "gamma");
+    app.panels.rows[0].saved_host = None;
+    let ad_hoc = app.host_chip();
+    assert_eq!(ad_hoc.link, Some(Link::KeyRejected));
+    assert_eq!(ad_hoc.label, "gamma \u{b7} host key rejected");
     // A destination that is not a saved host has a name and no state.
     app.panels.rows[0].host = Some("other.example".into());
+    app.panels.rows[0].saved_host = None;
     assert_eq!(app.host_chip().link, None);
+    assert_eq!(app.host_chip().label, "other.example");
+}
+
+#[test]
+fn saved_pane_chip_does_not_relabel_managed_connected_or_connecting_as_pane_state() {
+    let mut app = app();
+    let rows = crate::app::panels::pane_rows(&json!({"rows":[{
+        "pane":"p1","title":"t","host":"me@alpha.example",
+        "saved_host":{"id":"h1","label":"alpha","endpoint":"me@alpha.example"}
+    }]}));
+    let row = &rows[0];
+    assert_eq!(app.pane_location(Some(row)).unwrap().label, "alpha");
+    assert_eq!(app.pane_location(Some(row)).unwrap().link, None);
+    app.conn.connecting.insert("h1".into());
+    let chip = app.pane_location(Some(row)).unwrap();
+    assert_eq!(chip.label, "alpha");
+    assert_eq!(chip.link, None);
+}
+
+#[test]
+fn cold_restored_saved_location_is_historical_and_does_not_become_a_route() {
+    let mut app = app();
+    let mut rows = crate::app::panels::pane_rows(&json!({"rows":[{
+        "pane":"p1","title":"t","saved_host":{
+            "id":"profile-1","label":"Build host","endpoint":"alice@build.example"
+        }
+    }]}));
+    app.panels.rows.append(&mut rows);
+    let row = &app.panels.rows[0];
+    assert_eq!(
+        row.host, None,
+        "restored local execution is not routed remotely"
+    );
+    let chip = app.pane_location(Some(row)).unwrap();
+    assert_eq!(chip.label, "Build host");
+    assert!(chip.historical);
+    assert_eq!(chip.link, None, "history makes no managed-state claim");
 }
 
 #[test]
@@ -156,8 +286,16 @@ fn the_popover_opens_selects_and_runs_with_the_keyboard() {
     assert_eq!(app.overlay, Overlay::Connections);
     let count = app.connection_row_count();
     assert_eq!(count, 8, "this Mac, five hosts, Add Host and Open SSH Pane");
-    // Down to the lost host, Enter asks for a reconnect and keeps the popover open.
+    // Open Pane remains first while the managed transport is lost.
     app.selected = 2;
+    assert_eq!(
+        app.selected_connection_target(),
+        Some(Target::Run {
+            id: Some("h2".into()),
+            action: Action::OpenPane
+        })
+    );
+    app.conn.action = 1;
     assert_eq!(
         app.selected_connection_target(),
         Some(Target::Run {
@@ -186,7 +324,10 @@ fn geometry_hits_rows_actions_and_add_host() {
     else {
         panic!("the lost host's row is shown");
     };
-    let (button, action) = actions[0];
+    let (button, action) = *actions
+        .iter()
+        .find(|(_, a)| *a == Action::Reconnect)
+        .unwrap();
     assert_eq!(action, Action::Reconnect);
     let point = [button[0] + 2.0, button[1] + 2.0];
     assert!(super::super::scene::contains(*rect, point));

@@ -33,6 +33,13 @@ seyal --ctl session.read '{"session":"SESSION_ID"}'
 
 Replace `SESSION_ID` with the returned ID. Choose targets from the current runtime. IDs taken from another service can refer to different sessions.
 
+Open a saved SSH profile beside a pane or in a new tab in that pane's workspace with `remote.open_session`. Pass its stable host ID from `host.list` and a live pane anchor. (**Not in release 2026.12.16**)
+
+| Placement | Example | Availability |
+|---|---|---|
+| Split right | `seyal --ctl remote.open_session '{"host_id":"HOST_ID","pane":"PANE_ID","placement":"split","dir":"right"}'` | **Not in release 2026.12.16** |
+| New tab | `seyal --ctl remote.open_session '{"host_id":"HOST_ID","pane":"PANE_ID","placement":"new_tab"}'` | **Not in release 2026.12.16** |
+
 ## Select a named service
 
 Open or attach to a named desktop service with `seyal --session work`. List running and saved services with `seyal session list`. Target that service with the same name in CLI mode.

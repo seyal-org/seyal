@@ -529,9 +529,15 @@ impl App {
                     });
                     match self.pane_location(metadata) {
                         Some(place) => {
-                            let at = match place.link {
-                                Some(link) => format!("Runs on {}, {}", place.label, link.word()),
-                                None => format!("Runs on {}", place.label),
+                            let at = if place.historical {
+                                format!("Last saved location: {}", place.label)
+                            } else {
+                                match place.link {
+                                    Some(link) => {
+                                        format!("Runs on {}, {}", place.label, link.word())
+                                    }
+                                    None => format!("Runs on {}", place.label),
+                                }
                             };
                             Some(match process {
                                 Some(process) => format!("{process}. {at}"),

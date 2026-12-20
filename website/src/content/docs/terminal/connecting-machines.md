@@ -11,24 +11,35 @@ Use your usual SSH command in a pane. Closing the Seyal window leaves the local 
 
 In release 2026.12.16, click **Connections** in the title bar when there is room for it. It opens the action palette filtered to `host.*`. If the button is hidden, open the palette with **Cmd+Shift+P** and type `host.`.
 
-On the development branch, click the host chip at the foot of the visible sidebar or press **Cmd+Shift+K** (**Ctrl+Shift+K** on Linux) to open the dedicated **Connections** popover. The chip names this Mac or the focused pane’s host. The popover lists this Mac and your saved hosts, with active connections first. (**Not in release 2026.12.16**)
+On the development branch, click the host chip at the foot of the visible sidebar or press **Cmd+Shift+K** (**Ctrl+Shift+K** on Linux) to open the dedicated **Connections** popover. The chip names this Mac or the focused pane’s location. The popover lists this Mac and your saved hosts, with active connections first. (**Not in release 2026.12.16**)
 
 The development popover offers these actions. (**Not in release 2026.12.16**)
 
 | State | Meaning | What the row offers |
 |---|---|---|
-| Connected | The managed connection is up | **Focus** (switch to a pane on that host, when one is open) and **Open Pane** |
-| Connecting | You asked for a connection and it has not answered | nothing until it does |
-| Lost | The connection was up and its transport is gone | **Reconnect** |
-| Host key rejected | The host key is unknown or changed. Nothing was trusted | **Retry** |
-| Failed | Sign-in, network or timeout failure, with the reason | **Retry** |
-| Saved | Saved, not connected | **Open Pane** and **Connect** |
+| Connected | The managed connection is up | **Focus** (switch to a pane on that host, when one is open) and **Open Pane** (**Not in release 2026.12.16**) |
+| Connecting | You asked for a managed connection and it has not answered | **Open Pane** (**Not in release 2026.12.16**) |
+| Lost | The managed connection was up and its transport is gone | **Open Pane**, **Reconnect** (**Not in release 2026.12.16**) |
+| Host key rejected | The managed connection rejected a host key. Nothing was trusted | **Open Pane**, **Retry** (**Not in release 2026.12.16**) |
+| Failed | Managed sign-in, network or timeout failure, with the reason | **Open Pane**, **Retry** (**Not in release 2026.12.16**) |
+| Saved | Saved, not connected | **Open Pane**, **Connect** (**Not in release 2026.12.16**) |
 
-Left and Right choose among a row's actions, Enter runs the chosen one, and typing filters the list. A saved-host row shows its state dot, name and `user@host · ssh · state`. When an action is available, its label appears at the right. The **This Mac** row shows a workspace count. **Add Host…** opens the same form as the palette’s **Add Remote Host**. **Open SSH Pane Here…** asks for a host and opens an SSH session beside the focused pane (`remote.session`). (**Not in release 2026.12.16**)
+Left and Right choose among a row's actions, Enter runs the chosen one, and typing filters the list. A saved-host row shows its managed connection state and the label `user@host · ssh · state`. **Open Pane** is available regardless of that state and starts a new saved-profile SSH pane; it does not connect, reconnect, or change the managed status. **Add Host…** opens the same form as the palette’s **Add Remote Host**. **Open SSH Pane Here…** asks for a destination and opens an SSH session beside the focused pane using `remote.session`, as before. (**Not in release 2026.12.16**)
 
 For **Host key rejected**, verify the host key and update `known_hosts` as described below before choosing **Retry**. For **Failed**, check the sign-in, network or timeout error before retrying. (**Not in release 2026.12.16**)
 
-A pane attached to a saved host can show a badge with the host name and managed connection state. A plain `ssh` command in a local pane does not add a badge. (**Not in release 2026.12.16**)
+A pane opened from a saved profile shows the saved name as its location; the separate managed connection state remains in the popover. A plain `ssh` command in a local pane does not add a remote location. After a cold restart, a saved-profile pane restores as a local shell and shows **Last saved** location history; it does not reconnect automatically. (**Not in release 2026.12.16**)
+
+### Open a saved profile from the CLI
+
+`remote.open_session` needs the stable `host_id` from `host.list`, a live pane anchor, and an explicit placement. `split` accepts `dir: right` or `down`; `new_tab` creates a tab in the anchor's workspace and does not take `dir`. (**Not in release 2026.12.16**)
+
+| Placement | Example | Availability |
+|---|---|---|
+| Split right | `seyal --ctl remote.open_session '{"host_id":"HOST_ID","pane":"PANE_ID","placement":"split","dir":"right"}'` | **Not in release 2026.12.16** |
+| New tab | `seyal --ctl remote.open_session '{"host_id":"HOST_ID","pane":"PANE_ID","placement":"new_tab"}'` | **Not in release 2026.12.16** |
+
+This starts an SSH child using the saved profile and normal system SSH configuration. An unknown or changed host key follows the ordinary SSH check inside the pane. Verify its fingerprint out of band and update `known_hosts`; Seyal adds no trust override. The saved-profile pane handoff is limited to the same-version live service: while such a pane is active, live daemon handoff returns `busy`. Cold restart restores the layout and historical location without reconnecting. (**Not in release 2026.12.16**)
 
 ## Work with a saved host
 
