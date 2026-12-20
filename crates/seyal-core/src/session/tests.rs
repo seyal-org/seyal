@@ -58,6 +58,39 @@ fn automatic_enqueue_rejects_unpublished_output_and_new_human_input() {
 }
 
 #[test]
+fn queued_scroll_revokes_input_before_the_viewport_publishes() {
+    let block = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let at_wake = block.clone();
+    let (paused, engine_paused) = mpsc::channel();
+    let (resume, engine_resume) = mpsc::channel();
+    let argv = [
+        "/bin/sh".into(),
+        "-c".into(),
+        "i=0; while [ $i -lt 20 ]; do echo history; i=$((i+1)); done; echo ready; sleep 60".into(),
+    ];
+    let session = Session::spawn(&argv, 40, 5, move || {
+        if at_wake.swap(false, Ordering::AcqRel) {
+            let _ = paused.send(());
+            let _ = engine_resume.recv();
+        }
+    })
+    .unwrap();
+    assert!(wait_for(&session, "ready"));
+    block.store(true, Ordering::Release);
+    session.inject_output(vec![7]);
+    if engine_paused.recv_timeout(Duration::from_secs(10)).is_err() {
+        drop(resume);
+        panic!("engine did not pause after publishing");
+    }
+    let before = session.snapshot();
+    session.scroll(Scroll::Top);
+    let pending = session.try_submit_raw(b"automatic\r".to_vec(), before.generation);
+    resume.send(()).unwrap();
+    assert_eq!(before.screen.scroll.offset, 0);
+    assert_eq!(pending.unwrap_err().code, "not_ready");
+}
+
+#[test]
 fn output_after_a_resize_is_newer_than_the_published_viewport_baseline() {
     let argv = [
         "/bin/sh".into(),
@@ -81,9 +114,14 @@ fn output_after_a_resize_is_newer_than_the_published_viewport_baseline() {
             deadline.saturating_duration_since(Instant::now()),
         );
     };
+    assert!(
+        !session.jump_prompt(-1).unwrap(),
+        "the fixture has no prompt marks"
+    );
     session.write_raw(b"trigger\n".to_vec());
     assert!(wait_for(&session, "finished"));
     let updated = session.snapshot();
+    assert_eq!(updated.viewport_baseline, Some((at, baseline)));
     assert!(updated.output_at.is_some_and(|time| time > at));
     assert_ne!(
         screen_fingerprint(&crate::runtime::screen_text(&updated.screen)),
