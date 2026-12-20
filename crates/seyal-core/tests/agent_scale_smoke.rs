@@ -17,8 +17,42 @@ use serde_json::{Value, json};
 use seyal_core::runtime::Runtime;
 
 const AGENTS: usize = 20;
-/// The screen shows work the whole time, so only a report can end a wait.
-const WORKING: &str = "echo 'esc to interrupt'; while :; do sleep 1; done";
+/// How long a recognised prompt must hold still before it reads as idle; short so a screen that
+/// settles right after its report stays inside the latency bounds.
+const SETTLE_MS: u64 = 200;
+
+/// Where each agent's "finished" flag lives; one directory per test process.
+fn flags() -> &'static std::path::Path {
+    static DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| {
+        let d = std::env::temp_dir().join(format!("syscale-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    })
+}
+
+/// The screen shows work until the agent's flag appears, then a prompt: a report alone cannot end
+/// a wait while the screen still shows work.
+fn working(name: &str) -> String {
+    let flag = flags().join(name);
+    format!(
+        "echo 'esc to interrupt'; while [ ! -e '{}' ]; do sleep 0.05; done; clear; printf '> '; sleep 600",
+        flag.display()
+    )
+}
+
+/// The agent's turn is over: let its screen show the prompt.
+fn finish_screen(name: &str) {
+    std::fs::write(flags().join(name), b"").unwrap();
+}
+
+fn settle_fast(r: &Arc<Runtime>) {
+    ok(
+        r,
+        "settings.set",
+        json!({"key": "agent.settle_ms", "value": SETTLE_MS}),
+    );
+}
 
 fn ok(r: &Arc<Runtime>, m: &str, p: Value) -> Value {
     r.call(m, p)
@@ -28,11 +62,12 @@ fn ok(r: &Arc<Runtime>, m: &str, p: Value) -> Value {
 #[test]
 fn twenty_waiters_each_return_on_their_own_completion_and_the_runtime_stays_responsive() {
     let r = Runtime::new();
+    settle_fast(&r);
     for i in 0..AGENTS {
         ok(
             &r,
             "agent.start",
-            json!({"name": format!("a{i}"), "kind": "generic", "argv": ["/bin/sh", "-c", WORKING]}),
+            json!({"name": format!("a{i}"), "kind": "generic", "argv": ["/bin/sh", "-c", working(&format!("a{i}"))]}),
         );
     }
     let begun = Instant::now();
@@ -71,6 +106,7 @@ fn twenty_waiters_each_return_on_their_own_completion_and_the_runtime_stays_resp
             "agent.report",
             json!({"agent": format!("a{i}"), "state": "idle", "reply": format!("done {i}")}),
         );
+        finish_screen(&format!("a{i}"));
     }
     let mut worst = Duration::ZERO;
     for (i, w) in waiters.into_iter().enumerate() {
@@ -141,7 +177,7 @@ fn start_working(r: &Arc<Runtime>, name: &str) {
     ok(
         r,
         "agent.start",
-        json!({"name": name, "kind": "generic", "placement": "tab", "argv": ["/bin/sh", "-c", WORKING]}),
+        json!({"name": name, "kind": "generic", "placement": "tab", "argv": ["/bin/sh", "-c", working(name)]}),
     );
 }
 
@@ -208,6 +244,7 @@ fn list_len(r: &Arc<Runtime>) -> usize {
 fn scale_gate_n_agents_with_outstanding_waits_stay_live_and_responsive() {
     let n = gate_agents();
     let r = Runtime::new();
+    settle_fast(&r);
     let names: Vec<String> = (0..n).map(|i| format!("s{i}")).collect();
 
     // 1. Every start succeeds and the list shows them all.
@@ -287,6 +324,7 @@ fn scale_gate_n_agents_with_outstanding_waits_stay_live_and_responsive() {
             "agent.report",
             json!({"agent": names[i], "state": "idle", "reply": format!("done {i}")}),
         );
+        finish_screen(&names[i]);
         reported_done[i] = Instant::now();
         thread::sleep(Duration::from_millis(10));
     }
