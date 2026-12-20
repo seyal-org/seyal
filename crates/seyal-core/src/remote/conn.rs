@@ -272,14 +272,12 @@ impl Runtime {
             return Err((Fail::Other, e.to_string()));
         }
         let mut c = crate::childenv::command(ssh::program());
-        c.args(ssh::base_args(p, Some(&ctl), to.as_secs()))
+        c.args(ssh::master_args(p, &ctl, to.as_secs()))
             .args([
                 "-o",
                 "ControlMaster=yes",
                 "-o",
                 "ControlPersist=no",
-                "-o",
-                "ForkAfterAuthentication=no",
                 "-o",
                 "LogLevel=ERROR",
                 "-N",
@@ -447,7 +445,18 @@ impl Runtime {
             5,
             &["-O", "cancel", forward.flag(), &forward.spec],
         ));
-        matches!(crate::remote::run(cmd, None, Duration::from_secs(8)), Ok(o) if o.status == Some(0))
+        matches!(crate::remote::run(cmd, None, Duration::from_secs(8)), Ok(o)
+            if o.status == Some(0) || Self::cancel_reports_absent(&o.stderr))
+    }
+
+    fn cancel_reports_absent(stderr: &str) -> bool {
+        // The caller issued this cancellation to the same profile control socket with the exact
+        // forward spec. OpenSSH reports these mux errors only when that requested forward is gone.
+        stderr.lines().any(|line| {
+            let line = line.strip_prefix("mux_client_forward: ").unwrap_or(line);
+            line == "forwarding request failed: port not forwarded"
+                || line == "forwarding request failed: port not found"
+        })
     }
 
     pub(crate) fn forward_closed(&self, forward: Fwd, reason: &str) {
@@ -477,5 +486,21 @@ impl Runtime {
             json!({"host_id": p.id, "state": "disconnected"}),
         );
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_absent_forward_is_confirmed_from_the_mux_negative_reply() {
+        assert!(Runtime::cancel_reports_absent(
+            "mux_client_forward: forwarding request failed: port not forwarded\n"
+        ));
+        assert!(!Runtime::cancel_reports_absent(
+            "mux_client_forward: forwarding request failed: port not in permitted opens\n"
+        ));
+        assert!(!Runtime::cancel_reports_absent("Permission denied\n"));
     }
 }

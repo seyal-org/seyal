@@ -157,6 +157,44 @@ fn parallel_socket_forwards_keep_their_own_paths_and_failed_cancel_keeps_its_rec
 }
 
 #[test]
+fn retrying_a_cancel_after_its_reply_was_lost_retires_the_forward_record() {
+    let (r, _dir) = rt_in("lost-cancel-reply");
+    let name = "lost-cancel.example";
+    let host = add(&r, "cancel fixture", name, json!({}));
+    ok(&r, "host.connect", json!({"host_id": host}));
+    let forward = ok(
+        &r,
+        "forward.open",
+        json!({"host_id":host,"direction":"local","listen_port":48091,"target_port":22}),
+    );
+    let lost = fake_dir().join(format!("{name}.lost-cancel-reply"));
+    std::fs::write(&lost, "").unwrap();
+    assert_eq!(
+        code(
+            &r,
+            "forward.close",
+            json!({"forward_id":forward["forward_id"]})
+        ),
+        "forward_failed"
+    );
+    assert_eq!(
+        ok(&r, "forward.list", json!({})).as_array().unwrap().len(),
+        1
+    );
+    ok(
+        &r,
+        "forward.close",
+        json!({"forward_id":forward["forward_id"]}),
+    );
+    assert!(
+        ok(&r, "forward.list", json!({}))
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
 fn a_forward_with_a_lost_reply_is_still_owned_and_can_be_revoked() {
     let (r, _dir) = rt_in("lost-forward-reply");
     let name = "lost-forward.example";

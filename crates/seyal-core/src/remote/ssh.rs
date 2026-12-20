@@ -1,7 +1,9 @@
 //! ssh argument building, failure classification and the transport used by copy and bridge.
 //! Nothing here interpolates into a shell except `remote::quote`d values.
 
-use std::{path::Path, time::Duration};
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+use std::{path::Path, path::PathBuf, time::Duration};
 
 use crate::remote::{Output, run};
 
@@ -12,6 +14,55 @@ pub type R<T> = Result<T, String>;
 /// The ssh program; `SEYAL_SSH` overrides it (tests and unusual installs).
 pub fn program() -> String {
     crate::remote::ssh_program()
+}
+
+fn resolved_program_path(program: &str) -> PathBuf {
+    let path = Path::new(program);
+    let candidates: Vec<_> = if path.components().count() > 1 || path.is_absolute() {
+        vec![path.to_path_buf()]
+    } else {
+        std::env::var_os("PATH")
+            .map(|search_path| {
+                std::env::split_paths(&search_path)
+                    .map(|dir| dir.join(path))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    candidates
+        .into_iter()
+        .find(|candidate| candidate.is_file())
+        .map(|candidate| candidate.canonicalize().unwrap_or(candidate))
+        .unwrap_or_else(|| path.to_path_buf())
+}
+
+fn fork_after_authentication_supported(program: &Path) -> bool {
+    let mut command = crate::childenv::command(program);
+    command.args(["-G", "-o", "ForkAfterAuthentication=no", "--", "localhost"]);
+    crate::childenv::run_output(command, Duration::from_secs(2), 64 * 1024)
+        .is_ok_and(|output| output.success() && output.complete)
+}
+
+fn supports_fork_after_authentication() -> bool {
+    supports_fork_after_authentication_for(&program())
+}
+
+fn supports_fork_after_authentication_for(program: &str) -> bool {
+    static SUPPORTED: OnceLock<Mutex<HashMap<PathBuf, bool>>> = OnceLock::new();
+    let program = resolved_program_path(program);
+    let cache = SUPPORTED.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut cache = cache
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    *cache
+        .entry(program.clone())
+        .or_insert_with(|| fork_after_authentication_supported(&program))
+}
+
+fn add_fork_after_authentication_safeguard(args: &mut Vec<String>, supported: bool) {
+    if supported {
+        args.extend(["-o".into(), "ForkAfterAuthentication=no".into()]);
+    }
 }
 
 /// The `[user@]host` destination.
@@ -93,6 +144,24 @@ fn profile_args(p: &Profile, forwarding: bool) -> Vec<String> {
     a
 }
 
+/// Options for Seyal's managed master. Only this command needs the foreground safeguard; ordinary
+/// SSH commands and pane sessions reuse a master and must not probe the executable while building
+/// their argv.
+pub(crate) fn master_args(p: &Profile, ctl: &Path, timeout_secs: u64) -> Vec<String> {
+    master_args_for(p, ctl, timeout_secs, supports_fork_after_authentication())
+}
+
+fn master_args_for(
+    p: &Profile,
+    ctl: &Path,
+    timeout_secs: u64,
+    fork_after_authentication: bool,
+) -> Vec<String> {
+    let mut args = base_args(p, Some(ctl), timeout_secs);
+    add_fork_after_authentication_safeguard(&mut args, fork_after_authentication);
+    args
+}
+
 /// `<base> <extra> -- dest`, ready to take a remote command or an `-O` request.
 pub fn argv(p: &Profile, ctl: Option<&Path>, timeout_secs: u64, extra: &[&str]) -> Vec<String> {
     argv_for(p, ctl, timeout_secs, extra, false)
@@ -148,8 +217,6 @@ fn reuse_options(ctl: Option<&Path>) -> Vec<String> {
         "ControlMaster=no".into(),
         "-o".into(),
         "ControlPersist=no".into(),
-        "-o".into(),
-        "ForkAfterAuthentication=no".into(),
         "-o".into(),
         format!("ControlPath={control}"),
     ]
@@ -342,6 +409,104 @@ pub(crate) mod tests {
         );
         assert!(j.contains("ControlPath=/tmp/c/h1.sock") && j.contains("ClearAllForwardings=yes"));
         assert_eq!(&a[a.len() - 2..], ["--", "me@example.com"]);
+    }
+
+    #[test]
+    fn the_optional_fork_safeguard_is_used_only_when_the_client_accepts_it() {
+        let dir = std::env::temp_dir().join(format!("seyal-ssh-cap-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let supported_path = dir.join("supported");
+        let unsupported_path = dir.join("unsupported");
+        std::fs::write(
+            &supported_path,
+            "#!/bin/sh\ncase \"$*\" in *ForkAfterAuthentication*) exit 0;; esac\nexit 1\n",
+        )
+        .unwrap();
+        std::fs::write(
+            &unsupported_path,
+            "#!/bin/sh\ncase \"$*\" in *ForkAfterAuthentication*) exit 1;; esac\nexit 0\n",
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        for path in [&supported_path, &unsupported_path] {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let supported = supports_fork_after_authentication_for(supported_path.to_str().unwrap());
+        let unsupported =
+            supports_fork_after_authentication_for(unsupported_path.to_str().unwrap());
+        assert!(supported);
+        assert!(!unsupported);
+        let mut args = Vec::new();
+        add_fork_after_authentication_safeguard(&mut args, supported);
+        assert_eq!(args, ["-o", "ForkAfterAuthentication=no"]);
+        args.clear();
+        add_fork_after_authentication_safeguard(&mut args, unsupported);
+        assert!(args.is_empty());
+        let _ = std::fs::remove_file(supported_path);
+        let _ = std::fs::remove_file(unsupported_path);
+        let _ = std::fs::remove_dir(dir);
+    }
+
+    #[test]
+    fn ssh_argument_vectors_have_well_formed_options_and_one_capability_override() {
+        let profile = prof();
+        let mut master = master_args_for(&profile, Path::new("/tmp/ssh.sock"), 5, true);
+        master.extend([
+            "-o".into(),
+            "ControlMaster=yes".into(),
+            "-o".into(),
+            "ControlPersist=no".into(),
+            "-o".into(),
+            "LogLevel=ERROR".into(),
+            "-N".into(),
+            "--".into(),
+            destination(&profile),
+        ]);
+        let vectors = [
+            argv(&profile, Some(Path::new("/tmp/ssh.sock")), 5, &["whoami"]),
+            argv_forward(
+                &profile,
+                Some(Path::new("/tmp/ssh.sock")),
+                5,
+                &["-O", "forward", "-L", "127.0.0.1:1:127.0.0.1:22"],
+            ),
+            session_argv(&profile, Some(Path::new("/tmp/ssh.sock"))),
+            master,
+        ];
+        for args in vectors {
+            for (index, arg) in args.iter().enumerate() {
+                if arg == "-o" {
+                    let value = args.get(index + 1).expect("-o must have a value");
+                    assert!(
+                        value.contains('='),
+                        "-o must be followed by key=value: {args:?}"
+                    );
+                    assert_ne!(value, "-o", "consecutive -o arguments: {args:?}");
+                }
+            }
+            assert!(
+                args.iter()
+                    .filter(|arg| arg.as_str() == "ForkAfterAuthentication=no")
+                    .count()
+                    <= 1,
+                "the capability option must appear at most once: {args:?}"
+            );
+        }
+
+        let supported_reuse = master_args_for(&profile, Path::new("/tmp/ssh.sock"), 5, true);
+        assert_eq!(
+            supported_reuse
+                .iter()
+                .filter(|arg| arg.as_str() == "ForkAfterAuthentication=no")
+                .count(),
+            1
+        );
+        let unsupported = master_args_for(&profile, Path::new("/tmp/ssh.sock"), 5, false);
+        assert!(
+            unsupported
+                .iter()
+                .all(|arg| arg != "ForkAfterAuthentication=no")
+        );
     }
 
     #[test]

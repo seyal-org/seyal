@@ -290,13 +290,16 @@ impl Tokens {
         if ttl_secs == 0 || ttl_secs > MAX_TTL_SECS {
             return bad("ttl_secs must be 1..=2592000");
         }
-        for (what, l) in [
-            ("sessions", &sessions),
-            ("panes", &panes),
-            ("hosts", &hosts),
+        for (what, l, max_id_len) in [
+            ("sessions", &sessions, 128),
+            ("panes", &panes, 128),
+            // Saved destinations may contain a 64-byte username plus a 255-byte host.
+            ("hosts", &hosts, 320),
         ] {
             if l.as_ref().is_some_and(|s| {
-                s.is_empty() || s.len() > 64 || s.iter().any(|x| x.is_empty() || x.len() > 128)
+                s.is_empty()
+                    || s.len() > 64
+                    || s.iter().any(|x| x.is_empty() || x.len() > max_id_len)
             }) {
                 return bad(&format!("{what} must list 1..64 ids when given"));
             }
@@ -483,6 +486,38 @@ mod tests {
             .unwrap();
         t.items.last_mut().unwrap().expires = now();
         assert_eq!(t.verify(&s2).unwrap_err().1, "token expired");
+    }
+
+    #[test]
+    fn host_grants_accept_the_longest_saved_destination() {
+        let mut tokens = Tokens::default();
+        let destination = format!("{}@{}", "u".repeat(64), "h".repeat(255));
+        assert_eq!(destination.len(), 320);
+        assert!(
+            tokens
+                .issue_targets(
+                    "fixture",
+                    "agent",
+                    "fixture",
+                    vec!["control".into()],
+                    (None, None, Some(vec![destination.clone()])),
+                    60,
+                )
+                .is_ok()
+        );
+        let too_long = format!("{destination}x");
+        assert!(
+            tokens
+                .issue_targets(
+                    "fixture",
+                    "agent",
+                    "fixture",
+                    vec!["control".into()],
+                    (None, None, Some(vec![too_long])),
+                    60,
+                )
+                .is_err()
+        );
     }
 
     #[test]

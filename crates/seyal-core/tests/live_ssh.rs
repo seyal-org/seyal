@@ -599,6 +599,10 @@ fn killing_the_daemon_closes_a_real_ssh_master_and_its_forward() {
                     .args(["-o", "ConnectTimeout=1", "-O", "exit", "--", "lifelinebox"])
                     .output();
             }
+            let _ = std::fs::remove_file(self.socket);
+            if let Some(parent) = self.socket.parent() {
+                let _ = std::fs::remove_dir(parent);
+            }
         }
     }
 

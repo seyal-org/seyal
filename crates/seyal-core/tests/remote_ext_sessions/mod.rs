@@ -65,6 +65,43 @@ fn a_bare_destination_grant_cannot_open_a_saved_profile_with_a_legacy_id() {
 }
 
 #[test]
+fn event_poll_hides_targets_missing_from_a_restricted_callers_grant() {
+    let mut caller = Caller::full();
+    caller.sessions = Some(vec!["own-session".into()]);
+    caller.panes = None;
+    caller.hosts = None;
+    assert!(!seyal_core::events::poll::visible_to(
+        &caller,
+        &json!({"session":"own-session", "host_id":"private-profile"})
+    ));
+    assert!(seyal_core::events::poll::visible_to(
+        &caller,
+        &json!({"session":"own-session"})
+    ));
+}
+
+#[test]
+fn a_long_saved_destination_can_be_opened_with_a_scoped_grant() {
+    let (r, _) = rt_in("long-saved-destination-grant");
+    let hostname = format!("{}.example", "h".repeat(125));
+    let profile = add(&r, "long destination", &hostname, json!({}));
+    let destination = format!("me@{hostname}");
+    let mut caller = Caller::full();
+    caller.scopes = ["control".into()].into_iter().collect();
+    caller.hosts = Some(vec![destination.clone(), format!("profile/{profile}")]);
+    assert!(destination.len() > 128 && destination.len() <= 320);
+    let session = access::with_caller(Some(caller), || {
+        let opened = ok(
+            &r,
+            "remote.open_session",
+            json!({"host":destination,"host_id":profile}),
+        );
+        opened["session"].as_str().unwrap().to_owned()
+    });
+    ok(&r, "session.close", json!({"session":session}));
+}
+
+#[test]
 fn handoff_preserves_the_broadcast_boundary_between_ports_on_one_host() {
     use std::process::{Command, Stdio};
 

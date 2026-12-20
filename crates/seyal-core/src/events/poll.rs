@@ -31,7 +31,7 @@ pub fn visible_to(caller: &Caller, data: &Value) -> bool {
             continue;
         };
         named = true;
-        if list.as_ref().is_some_and(|l| {
+        if list.as_ref().is_none_or(|l| {
             kind.grant_key(v)
                 .is_none_or(|key| !l.iter().any(|a| a == key.as_ref()))
         }) {

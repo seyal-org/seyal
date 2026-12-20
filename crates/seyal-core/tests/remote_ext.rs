@@ -54,6 +54,7 @@ if [ -n "$op" ]; then
         touch "$D/$host.started"
         read -r resume <&3
       fi
+      touch "$D/$host.forward-listener"
       case "$fwd" in /*:/*) ln -sf "${fwd#*:}" "${fwd%%:*}";; esac
       if [ -e "$D/$host.lost-forward-reply" ]; then kill -KILL "$$"; fi
       if [ -e "$D/$host.lost-forward-255" ]; then
@@ -62,7 +63,16 @@ if [ -n "$op" ]; then
         exit 255
       fi
       exit 0;;
-    cancel) [ -e "$ctl" ] || exit 255; rm -f "$D/$host.forward-listener"; exit 0;;
+    cancel) [ -e "$ctl" ] || exit 255
+      if [ ! -e "$D/$host.forward-listener" ]; then
+        echo "mux_client_forward: forwarding request failed: port not forwarded" >&2; exit 255
+      fi
+      rm -f "$D/$host.forward-listener"
+      if [ -e "$D/$host.lost-cancel-reply" ]; then
+        rm -f "$D/$host.lost-cancel-reply"
+        echo "fixture: cancellation reply was lost" >&2; exit 255
+      fi
+      exit 0;;
   esac
 fi
 if [ "$host" = slow-check.example ] && [ "$port" = 2222 ]; then
