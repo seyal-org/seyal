@@ -9,9 +9,9 @@ Run your coding agent in a Seyal pane to keep its conversation beside your edito
 
 1. Open your project directory in a pane and start the installed agent as you normally would.
 2. Press **Cmd+D** to split right. Use the new pane for tests or logs while the agent works.
-3. Look in the pane header or the tab list for an agent status. Open the bell's inbox and choose Show on an entry to jump to that pane, or press **Cmd+J** to go to the next agent that is blocked. A finished turn is announced when the agent reports it through its hooks (`seyalctl` ships with the app and runs them) or after a few seconds of observed work.
+3. Look in the pane header or the tab list for agent status. In the release, select an agent from the bell’s list to jump to its pane, or press **Cmd+J** to go to the next blocked agent. On the development branch, click an agent’s inbox row or select it and press **Enter** to jump when it has a pane. Blocked agent rows also offer **Show**. **Cmd+J** also visits panes with pending requests. (**Not in release 2026.12.16** applies to those two changes.)
 
-For agents you launch regularly, search the command palette for agent actions. The installed agent's own sign-in and permissions still apply.
+For agents you launch regularly, search the command palette for agent actions. On the development branch, press **Tab** to include advanced commands such as **Start Agent…**. (**Not in release 2026.12.16**) The agent’s own sign-in and permissions still apply.
 
 When one agent is ready for a second opinion, [hand off a review](/agents/coordination/) with the relevant notes and track its reply. For changes in parallel, put each writer in its own [Git worktree](/terminal/git-review/).
 
@@ -51,4 +51,4 @@ seyal --ctl agent.label '{"agent":"review","alias":"Review test failures","label
 
 ## Reopen or resume
 
-Closing the window keeps the local service and its agents running. Open the same named runtime to reattach to it. After a service restart, expect fresh shells in restored panes. If your provider supports resuming a saved conversation, use its resume command with the corresponding provider session ID. See [integrations](/agents/integrations/) for how reporters and known provider resume forms fit together.
+If you leave the service running when you close the window, open the same named runtime to reattach to your agents. After a service restart, expect fresh shells in restored panes. If your provider supports resuming a saved conversation, use its resume command with the corresponding provider session ID. See [integrations](/agents/integrations/) for reporting and supported resume forms.

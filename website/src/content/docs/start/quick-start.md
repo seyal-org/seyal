@@ -7,7 +7,7 @@ This takes about five minutes once Seyal opens after [installing it](/start/inst
 
 ## 1. Open Seyal and run a command
 
-Open Seyal. It starts a shell in your home folder. Run:
+Open Seyal and run this in a pane:
 
 ```sh
 printf 'Seyal is ready\n'
@@ -17,11 +17,13 @@ You should see `Seyal is ready` in the pane.
 
 ## 2. Split the pane
 
-Press **Cmd+D** to split right, or **Cmd+Shift+D** to split down. Click the new pane and run `pwd`. Each pane is its own shell. Press **Cmd+T**, or the **+** in the tab strip, for a new tab.
+Press **Cmd+D** to split right, or **Cmd+Shift+D** to split down. Click the new pane and run `pwd`. Each pane is its own shell. Press **Cmd+T**, or the **+** next to the tabs, for a new tab.
 
 ## 3. Find an action by name
 
-Press **Cmd+Shift+P** (or choose **Command Palette…** from the **File** menu), type `split`, and press **Enter** to run a match, or **Esc** to leave. Every Seyal action is listed here, including ones without a shortcut. See [keyboard shortcuts](/start/keyboard/).
+In release 2026.12.16, press **Cmd+Shift+P**, type `pane.split`, and press **Enter** on that row. Type the pane ID, then the direction (`right` or `down`, for example), pressing **Enter** after each. Press **Enter** at each remaining optional prompt to use its default. Find the pane ID with `seyal --ctl layout.get`. Use the shortcuts in step 2 for an immediate split, or press **Esc** to leave the palette.
+
+On the development branch, **Split Pane** and **Split Pane Down** run at once. Press **Tab** in the palette to include advanced commands. (**Not in release 2026.12.16**) See [keyboard shortcuts](/start/keyboard/).
 
 ## 4. Close the window and come back
 
@@ -31,15 +33,17 @@ In either pane, run:
 export SEYAL_QUICKSTART=ready
 ```
 
+On the development branch, set `quit.behavior = "keep"` to keep shells running when you close or quit the window, or choose **Keep running in background and close** if prompted on close. (**Not in release 2026.12.16**)
+
 Close the window with the red close button, then open Seyal again. In the same pane, run:
 
 ```sh
 printf '%s\n' "$SEYAL_QUICKSTART"
 ```
 
-Seeing `ready` means you returned to the same live shell. **Cmd+W** closes a *pane* after asking, and that ends its shell. Use the window close button to leave shells running.
+Seeing `ready` means you returned to the same live shell. In release 2026.12.16, closing the window leaves the shells running in the background service. **Cmd+W** closes a pane. You can usually undo that briefly if the tab stays open and its layout is unchanged.
 
-If the service stops, for example after a restart, the layout returns with fresh shells and the variable is gone. [Session state](/terminal/session-state/) explains each case.
+If the service stops, reopening with layout restore enabled brings back the layout with fresh shells. The variable is gone. See [session state](/terminal/session-state/).
 
 ## 5. Check the command-line tool
 
@@ -48,13 +52,17 @@ seyal --ctl session.list
 seyal --ctl config path
 ```
 
-The first lists your live terminal sessions. The second prints the config file location; the file doesn’t exist until you run `seyal --ctl config init`. On a manual install, use the full path from [Install Seyal](/start/install/#option-2-download-the-archive).
+The first lists your live terminal sessions. The second prints the config file location, even if the file does not exist yet. On a manual install, use the full path from [Install Seyal](/start/install/#option-2-download-the-archive).
 
 ## 6. Optional: run a coding agent
 
-In a pane, start a coding agent you have already installed, the way you normally would. Seyal doesn’t install or sign in to agents for you. When it recognizes an agent waiting for input, the tab list, the pane header and the bell's inbox show it, and **Cmd+J** jumps to it, switching to its tab. When it finishes a turn it shows in the inbox, and with `ui.toasts = "all"` as a toast. Status can be wrong or missing for an agent Seyal doesn’t recognize, so read the pane itself when it matters. Live sessions with Claude Code and Codex have not been verified in this release. See [agents](/agents/).
+In a pane, start a coding agent you’ve already installed and signed in to. In release 2026.12.16, the bell opens an eligible pending request first. Otherwise it lists recognized agents that are blocked or finished. Press **Cmd+J** to jump to the next blocked agent.
 
-In a Git checkout, press **Cmd+Shift+G**, or use the right-panel button in the top bar, to see changed files and their diff beside your terminal. The window must be wide enough to show the panel.
+On the development branch, a finished turn appears in the inbox’s **Done** group only while its alert is unread. Core raises the alert on a Working-to-Idle transition when the idle state was reported or the preceding work lasted at least three seconds. The inbox lists an eligible unread turn alert only while its agent remains idle; seeing or clearing the alert removes it. Set `ui.toasts = "all"` to see pop-ups for finished turns when alerts are routed to the app. (**Not in release 2026.12.16**)
+
+Read the pane itself when the agent’s status matters. Live sessions with Claude Code and Codex have not been verified in this release. See [agents](/agents/).
+
+In a Git checkout, press **Cmd+Shift+G** to see changed files and their diff beside your terminal. If the panel is closed and the right-panel button fits in the top bar, you can use that button to open Changes. The window must be wide enough to show the panel.
 
 ## If something didn’t work
 

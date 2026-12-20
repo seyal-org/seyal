@@ -63,6 +63,8 @@ pub(in crate::app) enum HitKind {
     Slider,
     /// An entry of an open list.
     Option,
+    /// A font family in an open list, with a name as long as a text setting.
+    FontOption,
 }
 
 #[derive(Clone, Debug)]

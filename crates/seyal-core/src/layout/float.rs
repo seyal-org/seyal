@@ -15,6 +15,27 @@ pub(crate) fn clamp_float_rect(r: [f32; 4]) -> [f32; 4] {
 }
 
 impl Tab {
+    /// The panes Columns mode lays out in a row: every pane but a live floating one.
+    pub(super) fn column_panes(&self) -> Vec<String> {
+        let mut ids = Vec::new();
+        if let Some(r) = &self.root {
+            r.panes(&mut ids);
+        }
+        if ids.len() > 1
+            && let Some(float) = &self.floating
+        {
+            ids.retain(|id| id != &float.pane);
+        }
+        ids
+    }
+
+    /// The first visible column. The stored scroll position can name a column that floating a
+    /// pane (or closing one) removed, which would leave only offscreen tiles, so it is read
+    /// against the columns there are.
+    pub(super) fn column_offset(&self, columns: usize) -> usize {
+        self.scroll_offset.min(columns.saturating_sub(1))
+    }
+
     fn tiled_count(&self) -> usize {
         let mut ids = Vec::new();
         if let Some(r) = &self.root {
@@ -51,6 +72,9 @@ impl Model {
                 t.floating = None;
             } else if let Some(f) = &mut t.floating {
                 f.rect = clamp_float_rect(f.rect);
+            }
+            if t.layout_mode == LayoutMode::Columns {
+                t.scroll_offset = t.column_offset(t.column_panes().len());
             }
         }
     }
@@ -91,6 +115,9 @@ impl Model {
             pane: pane.into(),
             rect,
         });
+        if t.layout_mode == LayoutMode::Columns {
+            t.scroll_offset = t.column_offset(t.column_panes().len());
+        }
         t.zoomed = None;
         t.zoomed_by = None;
         t.set_focus(pane);
@@ -104,6 +131,13 @@ impl Model {
             return Err(LayoutError::Invalid("pane is not floating".into()));
         }
         t.floating = None;
+        if t.layout_mode == LayoutMode::Columns
+            && let Some(column) = t.column_panes().iter().position(|id| id == pane)
+        {
+            let visible_columns = (1.0 / t.column_width) as usize;
+            let first = column.saturating_sub(visible_columns.saturating_sub(1));
+            t.scroll_offset = t.scroll_offset.clamp(first, column);
+        }
         t.set_focus(pane);
         Ok(())
     }
@@ -175,6 +209,63 @@ mod tests {
         let back = m.tab_rects(&t).unwrap();
         assert_eq!(back[1].1, [0.5, 0.0, 0.5, 0.5]);
         assert_eq!(back[2], (c, [0.5, 0.5, 0.5, 0.5]));
+    }
+
+    /// Columns mode scrolls over the tiles only: with two full-width columns scrolled to the
+    /// second, floating either pane must leave the remaining tile on screen.
+    #[test]
+    fn floating_a_pane_never_scrolls_the_last_column_offscreen() {
+        for floated in [0, 1] {
+            let mut m = Model::default();
+            let w = m.create_workspace("main");
+            let (t, a) = m.create_tab(&w, "one", "s1").unwrap();
+            let b = m.split(&a, Dir::Right, 0.5, "s2").unwrap();
+            let panes = [a, b];
+            m.set_columns(&t, 1.0).unwrap();
+            assert_eq!(m.scroll_columns(&t, 1).unwrap(), 1);
+            m.float_pane(&panes[floated], None).unwrap();
+            let tiles: Vec<_> = m
+                .tab_rects(&t)
+                .unwrap()
+                .into_iter()
+                .filter(|(id, _)| id != &panes[floated])
+                .collect();
+            assert_eq!(tiles.len(), 1);
+            assert_eq!(tiles[0].1, [0.0, 0.0, 1.0, 1.0], "float {floated}");
+            assert_eq!(m.tab_of_pane(&panes[floated]).unwrap().scroll_offset, 0);
+            // Scrolling counts the tiles too: there is nowhere to go.
+            assert_eq!(m.scroll_columns(&t, 1).unwrap(), 0);
+
+            // Older layouts can have saved the old offset while a pane was floating.
+            m.tab_of_pane(&panes[floated]).unwrap().scroll_offset = 1;
+            let saved = serde_json::to_value(&m).unwrap();
+            let mut restored: Model = serde_json::from_value(saved).unwrap();
+            restored.heal_floats();
+            assert_eq!(restored.tab_ref(&t).unwrap().scroll_offset, 0);
+            assert_eq!(restored.tab_rects(&t).unwrap()[0].1, [0.0, 0.0, 1.0, 1.0]);
+            restored.dock_pane(&panes[floated]).unwrap();
+            assert_eq!(
+                restored.tab_rects(&t).unwrap()[floated],
+                (panes[floated].clone(), [0.0, 0.0, 1.0, 1.0])
+            );
+        }
+    }
+
+    #[test]
+    fn docking_reveals_the_focused_column() {
+        let mut m = Model::default();
+        let w = m.create_workspace("main");
+        let (t, a) = m.create_tab(&w, "one", "s1").unwrap();
+        let b = m.split(&a, Dir::Right, 0.5, "s2").unwrap();
+        m.set_columns(&t, 1.0).unwrap();
+        assert_eq!(m.scroll_columns(&t, 1).unwrap(), 1);
+        m.float_pane(&b, None).unwrap();
+        m.dock_pane(&b).unwrap();
+
+        let tab = m.tab_ref(&t).unwrap();
+        assert!(tab.live_float().is_none());
+        assert_eq!(tab.focus.as_deref(), Some(b.as_str()));
+        assert_eq!(m.tab_rects(&t).unwrap()[1], (b, [0.0, 0.0, 1.0, 1.0]));
     }
 
     #[test]

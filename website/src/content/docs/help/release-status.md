@@ -45,8 +45,10 @@ Present in the release, but with limited or no verification. Don’t depend on t
 | Developer signing, notarization, and build provenance | The app is ad-hoc signed and not notarized, and the release has no SBOM, signature, or build attestation. This blocks public distribution ([#26](https://github.com/seyal-org/seyal/issues/26)). A checksum shows that a download matches the published file, not who built it. |
 | Kubernetes context or cluster awareness | None. No actions, settings or labels. Run `kubectl` in a pane; Seyal does not read or warn about the context. |
 | In-app installer | None. Seyal can check for a newer release when you ask, but you install it with Homebrew or a new archive. |
-| Pane signals (`ui.pane_signals`), the waiting-reason display (approval, input, background work), the pane timeline, the image-paste fix, and later interface polish | On the development branch, **not in 2026.12.16**. |
+| Choose what to keep running when closing or quitting | Implemented on the development branch. See [Session state](/terminal/session-state/). (**Not in release 2026.12.16**) |
+| Pane signals (`ui.pane_signals`), the waiting-reason display (approval, input, background work), the pane timeline, and later interface polish | On the development branch. (**Not in release 2026.12.16**) |
+| Image and text on the clipboard | Release 2026.12.16 defaults to inserting the image path. Development `auto` pastes nonempty text first. See the [settings reference](/configure/config-reference/). (**Not in release 2026.12.16** applies to the text preference.) |
 
 ## Planned
 
-Designed but not built: an agent platform with orchestration and monitored runs, and an explicit quit-and-background choice. Planned work is tracked in the repository’s [status page](https://github.com/seyal-org/seyal/blob/v2026.12.16/docs/status.md) and is not a promise of dates or behavior.
+Designed but not built: an agent platform with orchestration and monitored runs. The repository’s [status page](https://github.com/seyal-org/seyal/blob/v2026.12.16/docs/status.md) tracks planned work.

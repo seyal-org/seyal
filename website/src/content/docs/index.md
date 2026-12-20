@@ -1,9 +1,9 @@
 ---
 title: Seyal documentation
-description: A native terminal workspace for running coding agents next to your own shells, with a service that keeps them running when you close the window.
+description: A native terminal workspace for running coding agents next to your own shells, with a service that can run in the background.
 ---
 
-Seyal is a native terminal for macOS that keeps your shells, tests, and coding agents in one workspace. A background service owns the shells, so closing the window doesn’t end what is running.
+Seyal is a native terminal for macOS that keeps your shells, tests, and coding agents in one workspace. Keep the background service running to return to the same shells after closing the window. See [session state](/terminal/session-state/).
 
 :::caution[Early release: Apple Silicon Mac only]
 The current release is **2026.12.16**. It runs on Apple Silicon Macs (the app declares macOS 12 as its minimum; it was tested on macOS 27), is ad-hoc signed, and is **not notarized**, so macOS is expected to block it when it is downloaded through a browser or Homebrew. Intel Macs, Linux desktop, and Windows have no supported desktop build. Seyal has no remote network transport yet. [See exactly what this release does and doesn’t include](/help/release-status/).

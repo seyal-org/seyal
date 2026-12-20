@@ -1,5 +1,7 @@
 # Why an agent is waiting
 
+**Not in release 2026.12.16.** This page describes the development wait-reason fields, including `agent.wait_max_secs` and `agent.hook_post_tool`.
+
 `State` (`idle`, `working`, `blocked`, `done`, `failed`, `unknown`) says whether an agent needs you. A
 `wait` object says why, and how much to trust it. It is on `agent.get`, `agent.list`, the
 `agent` of each `panel.state` row, and in the data of `agent.state` events.

@@ -65,9 +65,11 @@ Every Seyal verb is a registry action (CLI `seyalctl`, MCP tool, in-window palet
 
 ## Use
 
+The receiving agent runs the final command to record its result.
+
 ```
 $SEYAL_CLI agent start --kind codex --tab --prompt "review the diff"
 $SEYAL_CLI agent handover --new claude --auto --task "write the tests" --notes "see src/x.rs" --git
 $SEYAL_CLI agent wait codex --timeout 600000
-$SEYAL_CLI agent result --task t3 "done, 12 tests added"      # the receiver
+$SEYAL_CLI agent result --task t3 "done, 12 tests added"
 ```

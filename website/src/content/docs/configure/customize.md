@@ -3,33 +3,41 @@ title: Customize Seyal
 description: What you can change in the Settings window, what only the config file can do, and how to check, reload and reset it.
 ---
 
-Seyal has two ways to change how it looks and behaves. The **Settings window** has the options most people want, with search, plain labels and an undo. The **config file** is a single text file that can change everything, including a few things the window cannot. Both change the same settings, so you can mix them.
+Use the **config file** to set preferences and advanced options. In release 2026.12.16, the title-bar **Settings** button opens the palette with settings actions when there is room for the button. You can also open the palette with **Cmd+Shift+P** and search for `settings.` The development **Settings window** offers search and controls for common settings. (**Not in release 2026.12.16**)
 
 Rows and steps marked **Not in release 2026.12.16** are on the development branch only.
 
 ## The Settings window (Not in release 2026.12.16)
 
-Choose **Seyal > Settings…** in the app menu (macOS), or open the palette (**Cmd+Shift+P** on macOS, **Ctrl+Shift+P** on Linux) and choose **Settings…**. The window is a sheet that floats over the dimmed workspace, with the pages on the left and the settings beside them. **Esc**, the close button or a click outside the sheet closes it; it fades in and out unless you turned animations off. On the Interface page the Tabs settings come first, then Motion. Changes apply at once. A line at the bottom of each page says where settings are saved: visual settings (looks, fonts, themes, the cursor) are written into your config file, so they follow the file if you back it up; the rest are kept in Seyal's app data and are not in your file, though you can still put them in the file yourself. If the window cannot write the file, the line says changes apply to this session only. A description wraps to two lines; the note at the bottom wraps too, and neither is cut short. Tab placement is one control with three choices: Sidebar, Rail or Title bar. A setting that does not apply now, such as Sidebar depth while tabs are in the title bar, is hidden.
+Press **Cmd+,** on macOS or **Ctrl+,** on Linux to open **Settings…** (**Not in release 2026.12.16**). You can also choose it in the macOS **Seyal** menu or the command palette (**Not in release 2026.12.16**).
 
-The window has ten pages: General, Interface, Themes, Terminal, Workspaces, Shortcuts, Agents, Notifications, Privacy and Advanced. Search sits at the top of the sidebar. Turn on **Setting names** (bottom right of the page) to see each setting's config-file key. A setting changed from its default shows a small dot; point at the row, or tab to it, to reveal **Reset** and a copy button. Settings that only make sense as text (such as `term.title_template`) are in Advanced under **Configuration file only**, with a **Copy TOML** button. The [settings reference](/configure/config-reference/) lists every setting, its default and what it does.
+Settings opens over the workspace. Use the close button or click outside the sheet to close it. **Esc** first closes an open picker or clears a search. Changes apply at once. When there is room, the footer tells you where changes are saved. Portable settings such as fonts and colours are saved in your config file when the window can write to it.
+
+Under **Interface > Tabs**, **Tab placement** offers **Sidebar**, **Rail** and **Title bar**. **Sidebar depth** is hidden when `ui.tabs` is set to `titlebar`. (**Not in release 2026.12.16**)
+
+**Not in release 2026.12.16.** Its eleven pages are General, Interface, Themes, Terminal, Workspaces, Shortcuts, Agents, Browser, Notifications, Privacy and Advanced. Search sits at the top of the settings navigator, or above the page when the navigator narrows to a rail. Turn on **Setting names** (bottom right of the page) to see each setting's config-file key. A setting changed from its default shows a small dot. Hover over a row or tab to its controls to copy its TOML. Changed settings that you can edit also offer **Reset**. Settings that only make sense as text (such as `term.title_template`) are in Advanced under **Configuration file only**, with a **Copy TOML** button. The [settings reference](/configure/config-reference/) lists every setting, its default and what it does.
+
+Under **Settings > Terminal**, **Window font** offers **Use system font** when `ui.font` overrides the interface font. Changes to cursor shape or blink reapply the default in open panes. Programs can set their own cursor again. (**Not in release 2026.12.16**)
+
+To rebind an existing shortcut, open **Settings > Shortcuts**, select the keys beside the binding and press the new combination. If the combination is in use, press it again to confirm. (**Not in release 2026.12.16**)
 
 ## What only the config file can do
 
-The window cannot do these. Each is a table in the file.
+Use the config file for custom key sequences, file-based overrides and advanced settings.
 
 | In the file | What it does |
 | --- | --- |
-| `[keys]` | Bind a shortcut to any action, switch a default off with `"none"`, or set key sequences such as `"ctrl+b d"`. Use **Cmd+?** to check the result. |
+| `[keys]` | Add file-based bindings and custom sequences. Release 2026.12.16 includes default sequences for every configured prefix. On the development branch, the [prefix preset](/start/keyboard/#inspect-and-customize) replaces the previous preset and installs sequences for the first prefix. Add explicit bindings for any additional prefixes you use. (**Not in release 2026.12.16** applies to the preset.) Use `"none"` to disable a registry default and **Cmd+?** to check your bindings. |
 | `[actions."pane.split"]` (**Not in release 2026.12.16**) | Rename a command in the palette, hide or show it, add search words, and set how its form asks for details. |
-| `[workspace_colors]` | Give a workspace a color by its exact name. Right-click a workspace and choose **Change Color…** to write it for you. |
+| `[workspace_colors]` | Give a workspace a color by its exact name. In the release, right-click a workspace and choose **Change Color…**. On the development branch, use a swatch or **Custom Color…** in the workspace menu (**Not in release 2026.12.16**). |
 | Test runners (**Not in release 2026.12.16**) | Programs such as `cargo test`, `go test`, `npm test`, `pytest`, `jest` and `vitest` get a flask tile, and the sidebar names `cargo test` rather than `cargo`. Add your own in `ui.process_icons`, for example `test #2fa36b make+check` (a `+` joins a program and its subcommand). |
-| Settings that suit text (**Not in release 2026.12.16**) | `update.release_source`, `ui.sidebar_row`, `term.title_template`, `ui.process_icons`, `workspace.name_adjectives`, `workspace.name_nouns`, `mux.column_presets`, `term.font_fallback`, `ui.project_markers`, `agents.wrappers`, `activity.ignore`, `mcp.tools_allow`, `mcp.tools_deny`, `browser.extra_args`, `browser.allowed_schemes`, `term.theme_mode`, `term.theme_light` and `term.theme_dark`. The window shows each value under Advanced > **Configuration file only** and copies the TOML line for you, except `ui.sidebar_row`, which only other clients use and the window does not list. |
+| Settings that suit text | `update.release_source`, `ui.sidebar_row`, `term.title_template`, `mux.column_presets`, `term.font_fallback`, `agents.wrappers`, `activity.ignore`, `mcp.tools_allow`, `mcp.tools_deny`, `browser.extra_args`, `browser.allowed_schemes`, `term.theme_mode`, `term.theme_light` and `term.theme_dark`. The development branch adds `ui.process_icons`, `ui.project_markers`, `workspace.name_adjectives` and `workspace.name_nouns`. Its Settings window shows the list under Advanced > **Configuration file only** with a **Copy TOML** button, except `ui.sidebar_row`, which only other clients use. (**Not in release 2026.12.16** applies to the four added keys and the Settings window.) |
 
-Every other setting is in the window and can also be written in the file. A setting's table name is the first part of its name in the [settings reference](/configure/config-reference/): `confirm.pane` is `pane` in the `[confirm]` table.
+The config file also holds finer settings such as sidebar spacing and the sequence timeout. The first part of a key in the [settings reference](/configure/config-reference/) is its table name. For example, `confirm.pane` is `pane` in the `[confirm]` table.
 
-## Limits (Not in release 2026.12.16)
+## Limits
 
-The Settings window shows these limits as sliders or dropdowns of preset sizes. You can also set them in the config file. Each has a safe default; change one only when you have a reason. Sizes are in bytes, times in seconds or milliseconds as the name says.
+Set these limits in the config file. Settings also shows some limits, such as timeline history size, as sliders or dropdowns (**Not in release 2026.12.16**). Sizes are in bytes. Times are in seconds or milliseconds, as indicated by the key.
 
 | Setting | What it limits | At the limit | Default |
 | --- | --- | --- | --- |
@@ -38,7 +46,7 @@ The Settings window shows these limits as sliders or dropdowns of preset sizes. 
 | `timeline.total_bytes` (**Not in release 2026.12.16**) | Memory for saved history across all panes | The oldest screens go first, then older state changes; each pane keeps its latest | 33,554,432 bytes (32 MiB) |
 | `timeline.snapshot_interval_secs` (**Not in release 2026.12.16**) | Shortest time between two saved screens of one pane | A changing screen is saved at most this often | 10 seconds |
 | `mux.minimum_pane_cells` | Smallest width and height a resize may give a pane | A resize does not go below it | 8 cells |
-| `activity.min_age_secs` | Seconds a program runs before it is listed as running | A shorter command never appears in Agents & processes | 2 seconds |
+| `activity.min_age_secs` (**Not in release 2026.12.16**) | Minimum runtime for listing a foreground program | Background programs skip this age check | 2 seconds |
 | `activity.max_items` | Agents and background programs listed at once | Seyal reports no more than this | 100 |
 | `browser.max_instances` | Agent browsers open together | A new one is refused until one closes | 4 |
 | `agents.detect_interval_ms` | How often Seyal looks for newly started agents | 0 turns automatic detection off | 1000 ms |
@@ -49,7 +57,7 @@ The Settings window shows these limits as sliders or dropdowns of preset sizes. 
 | `remote.stale_secs` | How long a remote host may stay silent | It is shown as stale | 60 seconds |
 | `term.bell_min_interval_ms` | Time between bell announcements in one session | Extra bells are not announced | 1000 ms |
 
-The limits on what a tool inside a pane may start, `agents.spawn_max_children` (4) and `agents.spawn_max_depth` (2), are in the window. The `timeline.` settings also record what is on your screens: see [Agents and configuration](/agents/configuration/).
+Set the limits on what a tool inside a pane may start with `agents.spawn_max_children` (4) and `agents.spawn_max_depth` (2) in the config file. The `timeline.` settings cover state recording and screen history (**Not in release 2026.12.16**). See [Agents and configuration](/agents/configuration/).
 
 ## Why the file is TOML
 
@@ -63,23 +71,25 @@ The file is `~/.config/seyal/config.toml`. If `XDG_CONFIG_HOME` is set, it is un
 seyal --ctl config path
 ```
 
-There is no command that opens the file in an editor. Open the path it prints in your own editor. To create a starter file that lists every setting commented out at its default, run `seyal --ctl config init`. It never overwrites an existing file. If the file is a symlink into your dotfiles, Seyal edits the real file and keeps the link.
+Open the printed path in your editor. To create a starter file with commented-out defaults for editable settings, run `seyal --ctl config init`. It preserves any existing file. If the path is a dangling symlink, initialization fails and leaves it alone.
 
 Keep the file under 64 KiB. Start it with `version = 1`.
 
 ## How changes apply
 
-Seyal checks the file every couple of seconds and applies it when it changes. To apply it at once, run the **Reload Configuration File** command in the palette (**Not in release 2026.12.16**; the action `config.reload` is in the release), or:
+Seyal checks the file every couple of seconds and applies it when it changes. To apply it at once in release 2026.12.16, choose `config.reload` in the palette, leave the optional path blank, and press **Enter** to reload the active file. The development label is **Reload Configuration File** (**Not in release 2026.12.16**). You can also run:
 
 ```sh
 seyal --ctl config reload
 ```
 
-Most settings take effect at once. A few apply later: `terminal.shell_integration` affects shells started afterwards, `integrations.auto_register` runs when Seyal starts, `core.restore` applies when the background service starts, and a change to `agent.hook_post_tool` needs the agent hooks installed again with `seyal --ctl hook install claude --yes` (or `codex`). (**Not in release 2026.12.16**)
+Most settings take effect at once. `terminal.shell_integration` affects new shells. `integrations.auto_register` runs at desktop startup, and `core.restore` applies when the background service starts.
 
-A mistake never stops Seyal. A wrong value or unknown name is reported with its line, and that one setting keeps the value it has now (the default, unless you set something else while Seyal was running) while the rest apply. A syntax error applies nothing and the last good settings stay active.
+After changing `agent.hook_post_tool`, reinstall the relevant hooks with `seyal --ctl hook install claude --yes` (or `codex`). (**Not in release 2026.12.16**)
 
-Order of precedence, lowest first: built-in default, the file, then a change made while Seyal runs (the Settings window or `settings.set`). A change made while running lasts until the service restarts or the file changes. After either, every setting the file lists is applied again, so remove a setting from the file if you want to keep changing it in the window.
+Seyal reports invalid values and unknown names with their line numbers and applies the valid entries. If a setting previously applied from the file now has an invalid value, a successful reload treats it as removed and resets it to its default. On the development branch, consent settings keep their approved value until you approve a change. (**Not in release 2026.12.16**) A TOML syntax error leaves the last good settings active without applying the file.
+
+Shared changes made with `settings.set` persist in app data. Overrides sent with a `client` ID last only for the running service. On startup or reload, the file reapplies ordinary settings it lists. The Settings window writes portable changes to the config file when it can save there, following a symlink to its existing target. (**Not in release 2026.12.16** applies to the Settings window.)
 
 ## Check your file
 
@@ -87,31 +97,50 @@ Order of precedence, lowest first: built-in default, the file, then a change mad
 seyal --ctl config check
 ```
 
-It prints the file path and `ok`, or one line per problem as `path:line: setting: message`, and exits 1 when there are problems. With no file it says that every default applies. `seyal --ctl config print --changed` shows only the settings that differ from the defaults and where each came from.
+It prints the file path and `ok`, or one line per problem as `path:line: setting: message`, and exits 1 when there are problems. `seyal --ctl config print --changed` omits settings whose source is the built-in default.
 
 ## Reset
 
-- One setting: delete its line from the file, or comment it out. Seyal returns to the default when the file is next applied.
-- One setting at runtime: `seyal --ctl settings.reset '{"key":"term.font_size"}'`.
-- Everything: delete the file or restore a backup. Resetting every runtime value needs `confirm`: `seyal --ctl settings.reset '{"all":true,"confirm":true}'`.
+- To remove a config override, delete or comment out its line. Reloading the same file resets an ordinary setting that was previously applied from it.
+- To reset one preference, run `seyal --ctl settings.reset '{"key":"term.font_size"}'`, replacing `term.font_size` with the key you want. Remove its config-file entry too if you want the default to survive a reload.
+
+**Before resetting all settings.** In release 2026.12.16, a shared CLI reset that includes `mcp.grant` turns off shared MCP access and can immediately stop work started under that grant. On the development branch, the same reset enables shared MCP access, including on upgraded installations that kept it off. (**Not in release 2026.12.16** applies to enabling access.) Use the single-key command above for an unrelated preference.
+
+This command resets all shared settings to their registry defaults.
+
+```sh
+seyal --ctl settings.reset '{"all":true,"confirm":true}'
+```
+
+This command leaves your config file in place. To immediately reapply ordinary preferences from it, run:
+
+```sh
+seyal --ctl config reload
+```
+
+In the development Settings window, **Reset all…** under **General > Configuration file** becomes available when an editable setting other than a consent setting differs from its default. It previews the reset and skips consent settings such as `mcp.grant`. (**Not in release 2026.12.16**)
 
 ## Fonts, themes and your terminal config
 
-The terminal uses the app theme (`term.theme = "app"`, the default). `term.theme = "terminal_config"` follows the theme in your existing Ghostty config instead when you have one, and otherwise the system light or dark appearance. Older versions wrote `auto`, `dark` or `light` here; those now follow the app theme too. `term.font_family` set to `"monospace"` does the same for fonts. The command `seyal --ctl font.resolve` shows which font and size are in use and where each came from. Set `term.theme_file` to a color file, or run `seyal --ctl theme.import` to turn one into a named theme (saved themes live in Seyal's app data, not the file).
+In release 2026.12.16, `term.theme` defaults to `"auto"` and follows your terminal config or system appearance. On the development branch, the default is `"app"`, which uses the app theme for the current appearance. `"terminal_config"` keeps the release's automatic behaviour, and legacy settings of `"auto"`, `"dark"` and `"light"` all follow the app theme. (**Not in release 2026.12.16**)
+
+The default `term.font_family` of `"monospace"` can pick up the font from your terminal config. The command `seyal --ctl font.resolve` shows which font and size are in use and where each came from. Set `term.theme_file` to a color file, or pass its contents as `text`, a `name`, and `save:true` to `theme.import` to save a named theme in Seyal's app data.
 
 ## What is never in the file
 
 The file holds preferences only. Your layout, sessions, saved themes, access tokens, redaction patterns, history and the settings Seyal keeps in its app data are stored separately in the state folder, and no action lets a program read or write those files directly.
 
-Keep Mac Awake is not a setting. It is off every time Seyal starts and is not saved; turn it on from the Seyal menu or with the action `power.keep_awake` (**Not in release 2026.12.16**). The menu-bar icon is the setting `ui.status_item` (**Not in release 2026.12.16**).
+Keep Mac Awake starts off whenever the service starts. A window reopened against the same service picks up the current hold. Turn it on from the Seyal menu on macOS or with `power.keep_awake` (**Not in release 2026.12.16**). The menu-bar icon is the setting `ui.status_item` (**Not in release 2026.12.16**).
 
 ## Who can change what
 
-A few settings are your choice alone: `mcp.grant`, `update.auto_check`, `update.release_source` and the `timeline.` settings. (**Not in release 2026.12.16**: before it, a change in the file applied by itself.) Editing the file does not change them by itself. When the file asks for a different value, Seyal keeps the value you approved, asks you to apply the change, and lists it as held for approval in `seyal --ctl config.issues`. Only you can answer: in the window, or with `seyal --ctl request.list` and `request.answer` from a terminal outside Seyal. Agents and tokens can never answer. If you say no, Seyal does not ask again for the same file content, and asks again at most every 10 minutes if the file keeps changing.
+In release 2026.12.16, `settings.set` requires the `approve` scope for `mcp.grant`, `update.auto_check` and `update.release_source`. Reload applies valid values from the configuration file for those keys. The development branch also checks that scope for resets of consent settings, adds `timeline.*` to the protected keys, and holds file changes to those settings for approval. (**Not in release 2026.12.16**)
 
-After an upgrade, Seyal adopts the values it had already stored, and a value that only the config file had set is asked about once. (Not in release 2026.12.16)
+When the file asks for a different value, Seyal keeps the approved value and lists the change in `seyal --ctl config.issues`. Respond in the window or use `seyal --ctl request.list` and `request.answer` from a terminal outside Seyal. If you decline, Seyal remembers the rejected value and asks at most once every 10 minutes if it changes again. (**Not in release 2026.12.16**)
 
-Programs started inside a Seyal pane, or by a job, can read and type in their own pane but cannot change settings or key bindings. To change settings yourself, use the Settings window, or run `seyal --ctl` in a terminal outside Seyal. Start Seyal from Finder, the Dock or a terminal outside Seyal: a window started from a pane is limited too. Tools an agent starts in a pane, such as an MCP server, must inherit the pane's environment. (Not in release 2026.12.16)
+After an upgrade, Seyal adopts the consent values it had already stored. A value found only in the file can prompt when it differs from the effective approved value. For example, a file that sets `mcp.grant = false` matches an existing installation that kept the previous default and needs no prompt. (**Not in release 2026.12.16**)
+
+Without a valid token, a program identified as running inside a pane gets read and input scope restricted to its own session and pane. A program identified inside a managed job gets read scope only. While panes or jobs are open, a program Seyal cannot identify is also limited to read scope. A valid token uses its own granted scopes and targets; an origin-restricted connection cannot use `approve`. To change settings yourself, use the Settings window, or run `seyal --ctl` in a terminal outside Seyal. Start Seyal from Finder, the Dock or a terminal outside Seyal: a window started from a pane is limited too. Tools an agent starts in a pane, such as an MCP server, must inherit the pane's environment. (Not in release 2026.12.16)
 
 Key bindings in the file are checked too: a `[keys]` entry for an action that approves, administers, or changes settings or access is ignored and listed by `config check` and `config.issues` as not allowed in the config file. (Not in release 2026.12.16)
 

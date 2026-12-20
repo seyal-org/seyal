@@ -12,6 +12,8 @@ pub const CONTROL_FRAME_BYTES: usize = 64 * 1024;
 /// Largest body of one user-input message (`text` of `session.send_text`, `session.type_text`,
 /// `session.paste`). Longer input goes through `bulk.*` chunks.
 pub const INPUT_MESSAGE_BYTES: usize = 16 * 1024;
+/// Largest UTF-8 value of a text setting.
+pub const SETTING_TEXT_BYTES: usize = 1024;
 /// Largest metadata reply (layout, listings, the registry's own documentation, event batches).
 /// 512 KiB, not the provisional 256: `capability.list` measures 350 KiB, `api.schema` 297 KiB and
 /// `actions.list` 289 KiB today and grow with the registry (`docs/limits.md`).

@@ -21,4 +21,4 @@ Status: **partially implemented, not qualified.** No screen-reader, zoom or cont
 | Zoom / font scaling at large sizes | **unverified** (font size is a setting) | none |
 | Contrast / high-contrast mode | **unverified** (client reads the macOS increase-contrast preference) | none |
 | Reduced motion | setting honoured by the renderer; not visually verified | |
-| Live-region announcements (errors, approvals and questions, a risky paste; none with `ui.toasts = off`) | implemented, **unverified** with a real reader | |
+| Live-region announcements for errors, approvals, questions and risky pastes. On the development branch, `ui.toasts = off` hides pop-ups and prevents automatic request cards. Risky-paste prompts and manually opened request cards still announce. (**Not in release 2026.12.16** applies to the setting.) | implemented, **unverified** with a real reader | |

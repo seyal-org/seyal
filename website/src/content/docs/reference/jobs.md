@@ -29,4 +29,4 @@ A wait timeout leaves the job running. Use `job.get` to check its state and exit
 
 ## Run without a window
 
-Closing a desktop window leaves the service running. To run jobs on a machine without a desktop window, use [Seyal Core](/reference/headless/) and replace `seyal --ctl` with `seyalctl`. A caller needs the appropriate [MCP grant](/reference/mcp/) or CLI scope to start or cancel jobs.
+Jobs keep running after you close the desktop window if the service stays up. See [session state](/terminal/session-state/). To run jobs on a machine without a desktop window, use [Seyal Core](/reference/headless/) and replace `seyal --ctl` with `seyalctl`. A caller needs the appropriate [MCP grant](/reference/mcp/) or CLI scope to start or cancel jobs.

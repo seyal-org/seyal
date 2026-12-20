@@ -706,7 +706,7 @@ struct A {
 /// What `hooks.install` says when no command-line client can be resolved: the hooks it writes run
 /// `$SEYAL_CLI`, so without one they do nothing and the agent's state is only what its screen
 /// shows.
-pub(crate) const NO_CLI_WARNING: &str = "no seyalctl was found next to this program and SEYAL_CLI is not set, so the installed hooks cannot report anything yet; install seyalctl (it ships with the app) or set SEYAL_CLI to its path";
+pub(crate) const NO_CLI_WARNING: &str = "no seyalctl was found next to this program or at the path in SEYAL_CLI, so the installed hooks cannot report anything yet; install seyalctl (it ships with the app) or set SEYAL_CLI to its path";
 
 /// The warning an install carries: hooks that cannot find a CLI report nothing.
 fn install_warning(install: bool, cli: Option<&str>) -> Option<&'static str> {

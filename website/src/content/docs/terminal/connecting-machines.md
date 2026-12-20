@@ -9,7 +9,11 @@ Use your usual SSH command in a pane. Closing the Seyal window leaves the local 
 
 ## See your connections
 
-The footer of the sidebar has a host chip: **This Mac · local**, or the host the focused pane runs on, with a state dot. Click it, or press ⌘⇧K (Ctrl+Shift+K), to open **Connections**. It lists this Mac and your saved hosts, live ones first, each with its `user@host · ssh` line and a state:
+In release 2026.12.16, click **Connections** in the title bar when there is room for it. It opens the action palette filtered to `host.*`. If the button is hidden, open the palette with **Cmd+Shift+P** and type `host.`.
+
+On the development branch, click the host chip at the foot of the visible sidebar or press **Cmd+Shift+K** (**Ctrl+Shift+K** on Linux) to open the dedicated **Connections** popover. The chip names this Mac or the focused pane’s host. The popover lists this Mac and your saved hosts, with active connections first. (**Not in release 2026.12.16**)
+
+The development popover offers these actions. (**Not in release 2026.12.16**)
 
 | State | Meaning | What the row offers |
 |---|---|---|
@@ -20,9 +24,11 @@ The footer of the sidebar has a host chip: **This Mac · local**, or the host th
 | Failed | Sign-in, network or timeout failure, with the reason | **Retry** |
 | Saved | Saved, not connected | **Open Pane** and **Connect** |
 
-Left and Right choose among a row's actions, Enter runs the chosen one, and typing filters the list. Each row shows a state dot, its name and `user@host · ssh · state`, and one action word at the right. **Add Host…** opens the same form as the palette's Add Remote Host, and **Open SSH Pane Here…** asks for a host and opens an ssh session in a pane beside the focused one (the `remote.session` action). A pane that runs on another host shows its host's name and state beside the title. That state is the saved host's managed connection, not this pane's own ssh process; a pane running a plain `ssh` command is not marked, because Seyal cannot tell where it goes.
+Left and Right choose among a row's actions, Enter runs the chosen one, and typing filters the list. A saved-host row shows its state dot, name and `user@host · ssh · state`. When an action is available, its label appears at the right. The **This Mac** row shows a workspace count. **Add Host…** opens the same form as the palette’s **Add Remote Host**. **Open SSH Pane Here…** asks for a host and opens an SSH session beside the focused pane (`remote.session`). (**Not in release 2026.12.16**)
 
-**Retry** never trusts a key. It asks again, and the same failure comes back until you have verified the key and added it to `known_hosts` yourself (below).
+For **Host key rejected**, verify the host key and update `known_hosts` as described below before choosing **Retry**. For **Failed**, check the sign-in, network or timeout error before retrying. (**Not in release 2026.12.16**)
+
+A pane attached to a saved host can show a badge with the host name and managed connection state. A plain `ssh` command in a local pane does not add a badge. (**Not in release 2026.12.16**)
 
 ## Work with a saved host
 
@@ -54,7 +60,9 @@ seyal --ctl host.status '{"host_id":"HOST_ID"}'
 
 `host.check` reports each step separately: `link`, `host_trust`, `authentication` and `platform`. On a machine without the remote Seyal runtime the last item, `seyald_installed`, is false and the overall `ok` is false. The earlier steps can all be true, and a plain SSH shell works. Seyal does not install anything on the remote machine.
 
-`host.status` shows `connected`, `disconnected` or `failed` (with an `error` that says why) and whether the information is stale. A connection that was up and whose managed transport has ended reports `failed` with the error code `connection_dropped`; `host.connect` brings it back without `force`. When you finish, `seyal --ctl host.disconnect '{"host_id":"HOST_ID"}'` closes the managed connection and its forwards.
+`host.status` reports the connection state and whether it is stale. A lost managed connection reports `disconnected` in release 2026.12.16. On the development branch it reports `failed` with `error.code` set to `connection_dropped`. (**Not in release 2026.12.16**)
+
+Use `host.connect` to reconnect after a drop. When you finish, `seyal --ctl host.disconnect '{"host_id":"HOST_ID"}'` closes the managed connection and its forwards.
 
 ### Known limit
 
