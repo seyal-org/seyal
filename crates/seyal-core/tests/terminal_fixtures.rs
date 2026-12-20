@@ -299,11 +299,25 @@ fn colours_and_attributes_resolve_for_16_256_and_truecolor_and_follow_theme_chan
 #[test]
 fn imported_extended_colours_apply_to_a_live_pty_without_losing_cells() {
     let r = rt();
+    ok(
+        &r,
+        "settings.set",
+        json!({"key": "term.cursor_style", "value": "bar"}),
+    );
     let sid = draw(
         &r,
         40,
         4,
-        r"\033[38;5;196mA\033[48;5;255mB\033[0mC\033[38;2;5;10;15mD",
+        r"\033[3 q\033[38;5;196mA\033[48;5;255mB\033[0mC\033[38;2;5;10;15mD",
+    );
+    let before = screen(&r, &sid);
+    assert_eq!(before["cursor_style"], "underline");
+    assert_eq!(before["cursor_blink"], true);
+    // The live session keeps its own default, even if the setting for new sessions changes.
+    ok(
+        &r,
+        "settings.set",
+        json!({"key": "term.cursor_style", "value": "block"}),
     );
     let config = "foreground = navy\nbackground = #e8e8e8\ncursor-color = #abcdef\n\
                   palette = 196=#123456\npalette = 0xff=rgb:ab/cd/ef\npalette = 256=#ffffff";
@@ -322,10 +336,16 @@ fn imported_extended_colours_apply_to_a_live_pty_without_losing_cells() {
     );
     let resolved = ok(&r, "theme.resolve", json!({}));
     assert_eq!(resolved["theme"], *theme);
-    ok(&r, "session.theme", json!({"session": sid, "theme": theme}));
-    until("extended palette applied", || {
-        rgb(&cell(&r, &sid, 0, 0)).0 == 18
+    ok(
+        &r,
+        "session.theme",
+        json!({"session": sid, "theme": theme, "cursor_blink": false}),
+    );
+    until("extended palette and steady cursor applied", || {
+        let updated = screen(&r, &sid);
+        rgb(&updated["rows"][0][0]).0 == 18 && updated["cursor_blink"] == false
     });
+    assert_eq!(screen(&r, &sid)["cursor_style"], "bar");
     assert_eq!(rows_text(&r, &sid)[0], "ABCD");
     let (red, green, blue, ..) = rgb(&cell(&r, &sid, 0, 0));
     assert_eq!((red, green, blue), (18, 52, 86));
@@ -345,14 +365,6 @@ fn imported_extended_colours_apply_to_a_live_pty_without_losing_cells() {
         .code,
         "invalid_params"
     );
-    let blink_only = r
-        .call(
-            "session.theme",
-            json!({"session": sid, "theme": null, "cursor_blink": false}),
-        )
-        .expect_err("blink without an explicit cursor shape");
-    assert_eq!(blink_only.code, "invalid_params");
-    assert_eq!(blink_only.message, "cursor_blink requires cursor_style");
     thread::sleep(Duration::from_millis(200));
     assert_eq!(rgb(&cell(&r, &sid, 0, 0)).0, 18, "theme kept");
 

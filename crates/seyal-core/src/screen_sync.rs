@@ -46,7 +46,7 @@ pub const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "session.theme",
-        description: "Set a terminal's default colours (what programs see when they ask); a missing or null theme restores the engine default. Also sets its default cursor shape and blink, which a program may override with DECSCUSR. Supply cursor_style when setting cursor_blink",
+        description: "Set a terminal's default colours (what programs see when they ask). A missing or null theme restores the engine default. Also sets its default cursor shape and blink, which a program may override with DECSCUSR. Omitting cursor_style keeps the session's default cursor shape",
         scope: "input",
         params: "{session, theme?:{foreground,background,cursor,accent,ansi:[16 x [r,g,b]],palette?}, cursor_style?:block|bar|underline, cursor_blink?:bool}",
     },
@@ -275,13 +275,7 @@ impl Runtime {
                     .as_deref()
                     .map(cursor_style_named)
                     .transpose()?;
-                if a.cursor_blink.is_some() && cursor.is_none() {
-                    return Err(err("invalid_params", "cursor_blink requires cursor_style"));
-                }
-                session.set_theme(a.theme);
-                if let Some(style) = cursor {
-                    session.set_default_cursor(style, a.cursor_blink.unwrap_or(true));
-                }
+                session.set_theme_with_cursor(a.theme, cursor, a.cursor_blink);
                 Ok(json!({"session": a.session}))
             }
             other => Err(err("unknown_method", format!("no action {other}"))),

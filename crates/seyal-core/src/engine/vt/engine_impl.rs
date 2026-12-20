@@ -2,6 +2,29 @@
 
 use super::{keys::physical, *};
 
+impl VtEngine {
+    /// Updates the default blink, keeping the terminal's configured shape if none is supplied.
+    pub(crate) fn update_default_cursor(
+        &mut self,
+        style: Option<ApiCursorStyle>,
+        blink: bool,
+    ) -> Result<()> {
+        if let Some(style) = style {
+            let style = match style {
+                ApiCursorStyle::Block => CursorStyle::Block,
+                ApiCursorStyle::Bar => CursorStyle::Bar,
+                ApiCursorStyle::Underline => CursorStyle::Underline,
+                ApiCursorStyle::Hollow => CursorStyle::BlockHollow,
+            };
+            self.terminal.set_default_cursor_style(Some(style))?;
+        }
+        self.terminal.set_default_cursor_blink(Some(blink))?;
+        // DECSCUSR 0 selects the configured default immediately.
+        self.terminal.vt_write(b"\x1b[0 q");
+        Ok(())
+    }
+}
+
 impl Engine for VtEngine {
     fn feed(&mut self, bytes: &[u8]) {
         self.other_keys.feed(bytes);
@@ -362,18 +385,7 @@ impl Engine for VtEngine {
     }
 
     fn set_default_cursor(&mut self, style: ApiCursorStyle, blink: bool) -> Result<()> {
-        let style = match style {
-            ApiCursorStyle::Block => CursorStyle::Block,
-            ApiCursorStyle::Bar => CursorStyle::Bar,
-            ApiCursorStyle::Underline => CursorStyle::Underline,
-            ApiCursorStyle::Hollow => CursorStyle::BlockHollow,
-        };
-        self.terminal
-            .set_default_cursor_style(Some(style))?
-            .set_default_cursor_blink(Some(blink))?;
-        // DECSCUSR 0 selects the default now, rather than at the next reset.
-        self.terminal.vt_write(b"\x1b[0 q");
-        Ok(())
+        self.update_default_cursor(Some(style), blink)
     }
 
     fn set_option_as_alt(&mut self, on: bool) {

@@ -1,6 +1,7 @@
 use super::request_layout::{Control, ControlKind, Target};
 use super::*;
 use accesskit::Toggled;
+use seyal_protocol::limits::SETTING_TEXT_BYTES;
 
 pub(super) struct AccessiblePane {
     pub(super) id: String,
@@ -688,7 +689,7 @@ pub(super) fn accessibility_tree(
                 });
                 node.set_label(safe_text(&hit.label, 200));
                 if !hit.value.is_empty() {
-                    node.set_value(safe_text(&hit.value, 200));
+                    node.set_value(safe_text(&hit.value, SETTING_TEXT_BYTES));
                 }
                 if !hit.description.is_empty() {
                     node.set_description(safe_text(&hit.description, 600));
