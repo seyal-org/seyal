@@ -729,7 +729,10 @@ impl Session {
     /// (a second call, or one after exit, does nothing) and the engine is told to stop. The
     /// threads are joined when the last reference is dropped.
     pub fn terminate(&self) {
-        if !self.child_termination_owned.swap(true, std::sync::atomic::Ordering::AcqRel) {
+        if !self
+            .child_termination_owned
+            .swap(true, std::sync::atomic::Ordering::AcqRel)
+        {
             let mut child = self.child.locked();
             // `ChildKiller::kill` may signal a cached PID after it was reaped. Check and take
             // the one signal attempt under the same child mutex.
@@ -783,7 +786,10 @@ impl Drop for Session {
     fn drop(&mut self) {
         self.closing
             .store(true, std::sync::atomic::Ordering::Relaxed);
-        if !self.rejected_drop_disarmed.load(std::sync::atomic::Ordering::Acquire) {
+        if !self
+            .rejected_drop_disarmed
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
             self.terminate();
         } else {
             self.stop_engine();
@@ -828,17 +834,29 @@ impl RejectedPermit {
                 .spawn(move || rejected_cleanup_loop(rx, owner))
                 .is_err()
             {
-                cleaner.reserved.store(REJECTED_CAPACITY, std::sync::atomic::Ordering::Release);
+                cleaner
+                    .reserved
+                    .store(REJECTED_CAPACITY, std::sync::atomic::Ordering::Release);
             }
             cleaner
         });
         let mut count = cleaner.reserved.load(std::sync::atomic::Ordering::Acquire);
         loop {
-            if count >= REJECTED_CAPACITY { return None; }
+            if count >= REJECTED_CAPACITY {
+                return None;
+            }
             match cleaner.reserved.compare_exchange_weak(
-                count, count + 1, std::sync::atomic::Ordering::AcqRel, std::sync::atomic::Ordering::Acquire,
+                count,
+                count + 1,
+                std::sync::atomic::Ordering::AcqRel,
+                std::sync::atomic::Ordering::Acquire,
             ) {
-                Ok(_) => return Some(Self { cleaner: std::sync::Arc::clone(cleaner), handed_off: false }),
+                Ok(_) => {
+                    return Some(Self {
+                        cleaner: std::sync::Arc::clone(cleaner),
+                        handed_off: false,
+                    });
+                }
                 Err(current) => count = current,
             }
         }
@@ -862,7 +880,9 @@ impl RejectedPermit {
 impl Drop for RejectedPermit {
     fn drop(&mut self) {
         if !self.handed_off {
-            self.cleaner.reserved.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+            self.cleaner
+                .reserved
+                .fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
         }
     }
 }
@@ -880,13 +900,17 @@ fn rejected_cleanup_loop(
         };
         if let Some(session) = incoming {
             sessions.push(session);
-            while let Ok(session) = rx.try_recv() { sessions.push(session); }
+            while let Ok(session) = rx.try_recv() {
+                sessions.push(session);
+            }
         }
         let mut i = 0;
         while i < sessions.len() {
             if sessions[i].rejected_child_reaped() && sessions[i].join_finished_threads() {
                 sessions.swap_remove(i);
-                owner.reserved.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+                owner
+                    .reserved
+                    .fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
             } else {
                 i += 1;
             }

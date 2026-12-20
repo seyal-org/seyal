@@ -402,15 +402,36 @@ mod tests {
     fn shutdown_signals_all_panes_then_retires_their_credentials_together() {
         let rt = Runtime::new();
         for _ in 0..3 {
-            rt.call("pane.new", json!({"argv":["/bin/sh", "-c", "sleep 30"]})).unwrap();
+            rt.call("pane.new", json!({"argv":["/bin/sh", "-c", "sleep 30"]}))
+                .unwrap();
         }
-        assert_eq!(rt.tokens().items.iter().filter(|g| matches!(&g.origin, Some(crate::security::token::Origin::Pane(_)))).count(), 3);
+        assert_eq!(
+            rt.tokens()
+                .items
+                .iter()
+                .filter(|g| matches!(&g.origin, Some(crate::security::token::Origin::Pane(_))))
+                .count(),
+            3
+        );
         let report = rt.shutdown(Duration::from_secs(2));
         assert_eq!(report.sessions_closed, 3);
-        assert!(!rt.tokens().items.iter().any(|g| matches!(&g.origin, Some(crate::security::token::Origin::Pane(_)))));
+        assert!(
+            !rt.tokens()
+                .items
+                .iter()
+                .any(|g| matches!(&g.origin, Some(crate::security::token::Origin::Pane(_))))
+        );
         assert!(rt.sessions.locked().is_empty());
-        assert_eq!(rt.model.locked().panes.len(), 3, "shutdown retains saved pane references");
-        assert_eq!(rt.st.meta.locked().len(), 3, "pane-referenced launch metadata remains available");
+        assert_eq!(
+            rt.model.locked().panes.len(),
+            3,
+            "shutdown retains saved pane references"
+        );
+        assert_eq!(
+            rt.st.meta.locked().len(),
+            3,
+            "pane-referenced launch metadata remains available"
+        );
     }
 
     /// A helper started while shutdown is already joining (a reader that starts its own helper) is

@@ -112,10 +112,19 @@ fn resume_needs_an_explicit_argv_and_never_reads_terminal_output() {
     let (session, pane);
     {
         let rt = Runtime::with_state(Some(state.clone()));
-        let (_, p, s) = one_tab(&rt, &["/bin/sh", "-c", "echo 'rm -rf /precious'; sleep 30"]);
+        let (_, p, s) = one_tab(
+            &rt,
+            &[
+                "/bin/sh",
+                "-c",
+                "printf 'synthetic-resume-marker'; sleep 30",
+            ],
+        );
         pane = p;
         session = s;
-        wait_for("banner", 5, || text(&rt, &session).contains("precious"));
+        wait_for("banner", 5, || {
+            text(&rt, &session).contains("synthetic-resume-marker")
+        });
     }
     let rt = Runtime::with_state(Some(state));
     rt.cold_restore();
@@ -131,7 +140,7 @@ fn resume_needs_an_explicit_argv_and_never_reads_terminal_output() {
     );
     assert!(e(json!({"session": "s999", "argv": ["x"]})).starts_with("not_resumable"));
     // Nothing was started by any of the refusals.
-    assert!(!text(&rt, &session).contains("precious"));
+    assert!(!text(&rt, &session).contains("synthetic-resume-marker"));
     // Retain the restored session for undo, then resume it without an attached pane. A
     // session-targeted caller gets only control and cannot pass a new pane credential through.
     rt.call("pane.close", json!({"pane":pane,"confirm":true}))

@@ -3,6 +3,7 @@
 use super::*;
 use crate::sync::LockExt;
 
+#[derive(Debug)]
 pub(crate) enum SavedHostPlacement {
     Split {
         anchor: String,
@@ -11,6 +12,34 @@ pub(crate) enum SavedHostPlacement {
     NewTab {
         anchor: String,
     },
+}
+
+impl SavedHostPlacement {
+    /// Parses saved-host pane placement in the runtime layer that owns layout directions.
+    pub(crate) fn parse(
+        anchor: String,
+        placement: &str,
+        direction: Option<&str>,
+    ) -> Result<Self, ErrorBody> {
+        let direction = match direction {
+            Some("right") => Some(crate::layout::Dir::Right),
+            Some("down") => Some(crate::layout::Dir::Down),
+            Some(_) => return Err(err("invalid_params", "dir must be right or down")),
+            None => None,
+        };
+        match placement {
+            "split" => Ok(Self::Split {
+                anchor,
+                dir: direction.unwrap_or(crate::layout::Dir::Right),
+            }),
+            "new_tab" if direction.is_none() => Ok(Self::NewTab { anchor }),
+            "new_tab" => Err(err(
+                "invalid_params",
+                "dir is only valid for split placement",
+            )),
+            _ => Err(err("invalid_params", "placement must be split or new_tab")),
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -696,6 +725,40 @@ fn commit_saved_host_placement(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saved_host_placement_parser_owns_layout_direction_and_validation() {
+        assert!(matches!(
+            SavedHostPlacement::parse("p1".into(), "split", None),
+            Ok(SavedHostPlacement::Split {
+                dir: crate::layout::Dir::Right,
+                ..
+            })
+        ));
+        assert!(matches!(
+            SavedHostPlacement::parse("p1".into(), "split", Some("down")),
+            Ok(SavedHostPlacement::Split {
+                dir: crate::layout::Dir::Down,
+                ..
+            })
+        ));
+        assert!(matches!(
+            SavedHostPlacement::parse("p1".into(), "new_tab", None),
+            Ok(SavedHostPlacement::NewTab { .. })
+        ));
+        assert_eq!(
+            SavedHostPlacement::parse("p1".into(), "new_tab", Some("right"))
+                .unwrap_err()
+                .code,
+            "invalid_params"
+        );
+        assert_eq!(
+            SavedHostPlacement::parse("p1".into(), "split", Some("left"))
+                .unwrap_err()
+                .code,
+            "invalid_params"
+        );
+    }
 
     #[test]
     fn failed_saved_host_placement_rolls_back_quota_and_emits_no_partial_commit() {

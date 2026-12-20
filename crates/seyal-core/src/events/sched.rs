@@ -307,9 +307,7 @@ pub fn creator_live(rt: &Runtime, creator: &Option<Caller>) -> bool {
 
 /// Why a stored creator's token no longer counts, including an ambiguous legacy pane row.
 pub fn creator_dead_reason(rt: &Runtime, creator: &Option<Caller>) -> &'static str {
-    let token_id = creator
-        .as_ref()
-        .and_then(|c| c.token.as_deref());
+    let token_id = creator.as_ref().and_then(|c| c.token.as_deref());
     let reason: Option<&'static str> = token_id.and_then(|id| {
         let tokens = rt.tokens();
         tokens

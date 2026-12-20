@@ -422,7 +422,10 @@ impl Runtime {
             }
             "state.rollback" if p["store"].as_str().is_some_and(|s| s != "layout") => {
                 if p["store"].as_str() == Some("tokens") {
-                    return Err(err("unsupported", "token grants cannot be rolled back in place: schema 2 is fenced from older writers. For a cold downgrade, keep this tokens.json unchanged, start the older build with a separate state copy, and reissue grants there; do not restore the schema 0 backup over this file."));
+                    return Err(err(
+                        "unsupported",
+                        "token grants cannot be rolled back in place: schema 2 is fenced from older writers. For a cold downgrade, keep this tokens.json unchanged, start the older build with a separate state copy, and reissue grants there; do not restore the schema 0 backup over this file.",
+                    ));
                 }
                 let dir = self
                     .st

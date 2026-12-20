@@ -123,7 +123,11 @@ impl Pty {
 
     /// The kernel's idea of the terminal size.
     pub fn size(&self) -> Option<(u16, u16)> {
-        self.master.as_ref()?.get_size().ok().map(|s| (s.cols, s.rows))
+        self.master
+            .as_ref()?
+            .get_size()
+            .ok()
+            .map(|s| (s.cols, s.rows))
     }
 
     /// The terminal device name the programs in this pane have as their controlling terminal
@@ -157,7 +161,10 @@ impl Pty {
             dimensions.pixel_width = pixels(dimensions.cols, width);
             dimensions.pixel_height = pixels(dimensions.rows, height);
         }
-        self.master.as_mut().ok_or_else(|| anyhow::anyhow!("PTY master is closed"))?.resize(dimensions)?;
+        self.master
+            .as_mut()
+            .ok_or_else(|| anyhow::anyhow!("PTY master is closed"))?
+            .resize(dimensions)?;
         self.cell_size = cell_size;
         Ok(())
     }

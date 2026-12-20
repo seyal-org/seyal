@@ -378,14 +378,26 @@ mod tests {
     fn overlapping_restored_resumes_keep_one_incumbent_and_its_pane_tree_record() {
         let rt = Runtime::new();
         let root = rt
-            .call("pane.new", serde_json::json!({"argv":["/bin/sh", "-c", "sleep 30"]}))
+            .call(
+                "pane.new",
+                serde_json::json!({"argv":["/bin/sh", "-c", "sleep 30"]}),
+            )
             .unwrap();
         let parent_session = root["session"].as_str().unwrap().to_string();
         let parent_pane = root["pane"].as_str().unwrap().to_string();
         let child = with_origin(
             &rt.pane_tree,
-            Origin { pane: parent_pane, session: parent_session.clone(), reserved: true },
-            || rt.call("pane.new", serde_json::json!({"argv":["/bin/sh", "-c", "sleep 30"]})),
+            Origin {
+                pane: parent_pane,
+                session: parent_session.clone(),
+                reserved: true,
+            },
+            || {
+                rt.call(
+                    "pane.new",
+                    serde_json::json!({"argv":["/bin/sh", "-c", "sleep 30"]}),
+                )
+            },
         )
         .unwrap();
         let session = child["session"].as_str().unwrap().to_string();
@@ -417,7 +429,13 @@ mod tests {
         assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
         assert!(rt.pane_tree.locked().owns(&parent_session, &session));
         assert!(rt.pane_tree.locked().children[&session].pane.as_deref() == Some(pane.as_str()));
-        assert!(rt.model.locked().panes.iter().any(|p| p.id == pane && p.session == session));
+        assert!(
+            rt.model
+                .locked()
+                .panes
+                .iter()
+                .any(|p| p.id == pane && p.session == session)
+        );
         let _ = rt.shutdown(std::time::Duration::from_secs(1));
     }
 

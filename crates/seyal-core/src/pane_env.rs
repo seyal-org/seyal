@@ -137,7 +137,16 @@ impl Runtime {
             self.pane_tree.locked().record(session, pane_id.clone());
         }
         if uncredentialed {
-            env.retain(|(key, _)| !matches!(key.as_str(), "SEYAL_TOKEN" | "SEYAL_PANE_TOKEN" | "SEYAL_PANE" | "SEYAL_SESSION" | "SEYAL_CLI"));
+            env.retain(|(key, _)| {
+                !matches!(
+                    key.as_str(),
+                    "SEYAL_TOKEN"
+                        | "SEYAL_PANE_TOKEN"
+                        | "SEYAL_PANE"
+                        | "SEYAL_SESSION"
+                        | "SEYAL_CLI"
+                )
+            });
         } else {
             env.push(("SEYAL_SESSION".into(), session.into()));
             if let Some(cli) = crate::platform::process::cli_path() {

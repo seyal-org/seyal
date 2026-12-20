@@ -581,28 +581,17 @@ impl Runtime {
             host_id: String,
             pane: String,
             placement: String,
-            dir: Option<crate::layout::Dir>,
+            dir: Option<String>,
         }
         let a: Open = crate::runtime::params(p)?;
         if a.host_id.is_empty() || a.pane.is_empty() {
             return Err(err("invalid_params", "host_id and pane are required"));
         }
-        let placement = match a.placement.as_str() {
-            "split" => crate::runtime::SavedHostPlacement::Split {
-                anchor: a.pane.clone(),
-                dir: a.dir.unwrap_or(crate::layout::Dir::Right),
-            },
-            "new_tab" if a.dir.is_none() => crate::runtime::SavedHostPlacement::NewTab {
-                anchor: a.pane.clone(),
-            },
-            "new_tab" => {
-                return Err(err(
-                    "invalid_params",
-                    "dir is only valid for split placement",
-                ));
-            }
-            _ => return Err(err("invalid_params", "placement must be split or new_tab")),
-        };
+        let placement = crate::runtime::SavedHostPlacement::parse(
+            a.pane.clone(),
+            &a.placement,
+            a.dir.as_deref(),
+        )?;
         let prof = self.host(&a.host_id)?;
         prof.validate().map_err(|e| err("invalid_params", e))?;
         if self.model.locked().workspace_of_pane(&a.pane).is_none() {
