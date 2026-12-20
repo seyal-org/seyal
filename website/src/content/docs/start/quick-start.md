@@ -58,7 +58,7 @@ The first lists your live terminal sessions. The second prints the config file l
 
 In a pane, start a coding agent you’ve already installed and signed in to. In release 2026.12.16, the bell opens an eligible pending request first. Otherwise it lists recognized agents that are blocked or finished. Press **Cmd+J** to jump to the next blocked agent.
 
-On the development branch, a finished turn appears in the inbox’s **Done** group only while its alert is unread. Core raises the alert when an agent goes from working to idle after reporting work, or after at least three seconds of observed work; seeing or clearing the alert removes it. Set `ui.toasts = "all"` to see pop-ups for finished turns when alerts are routed to the app. (**Not in release 2026.12.16**)
+On the development branch, a finished turn appears in the inbox’s **Done** group only while its alert is unread. Core raises the alert on a Working-to-Idle transition when the idle state was reported or the preceding work lasted at least three seconds. The inbox lists an eligible unread turn alert only while its agent remains idle; seeing or clearing the alert removes it. Set `ui.toasts = "all"` to see pop-ups for finished turns when alerts are routed to the app. (**Not in release 2026.12.16**)
 
 Read the pane itself when the agent’s status matters. Live sessions with Claude Code and Codex have not been verified in this release. See [agents](/agents/).
 
