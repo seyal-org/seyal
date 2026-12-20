@@ -106,7 +106,9 @@ automation name scripts use). `actions.search` also returns `shortcuts` from the
 **Theme**: one theme colours the whole app. `ui.light_palette` (`light`, shown as Porcelain, or `sand`) is the theme for light
 appearance and `ui.dark_palette` (`graphite` or `aurora`) the theme for dark appearance; the one for the appearance in force
 colours the chrome, the pane cards and the terminal's text, cursor, selection and ANSI colours together. That is
-`term.theme = "app"` (the default). The file can override the terminal palette on purpose: `terminal_config` follows
+`term.theme = "app"` (the development default; **Not in release 2026.12.16**). In release 2026.12.16,
+`term.theme` defaults to `"auto"`, which follows your terminal config or system appearance and accepts `auto`, `dark`,
+`light` and `shell`. The file can override the terminal palette on purpose: `terminal_config` follows
 Ghostty's config (`theme = light:X,dark:Y`, theme files, colour lines), else the system appearance (macOS `defaults`, GNOME
 `gsettings`); `porcelain`, `sand`, `graphite` and `aurora` pin that theme's terminal colours; `shell` uses the terminal
 engine's defaults. `auto`, `dark` and `light` are what older Settings windows wrote as a separate terminal-colours choice:
@@ -248,7 +250,7 @@ See [consent hardening](design/consent-hardening.md), [security](security.md) an
 
 | Key | Default | Saved by the Settings window to | What it does |
 | --- | --- | --- | --- |
-| `term.theme` | `"app"` | config file | Terminal colours: app (the default) uses the theme chosen for the current appearance (ui.light_palette or ui.dark_palette), so the whole app matches. To override on purpose: terminal_config follows your terminal config file's theme, else the system light or dark appearance; porcelain, sand, graphite or aurora pins that theme's terminal colours; shell applies no palette of ours. auto, dark and light are values older versions of Seyal wrote and now mean app |
+| `term.theme` | `"app"` (**Not in release 2026.12.16**) | config file | Terminal colours: app (the development default) uses the theme chosen for the current appearance (ui.light_palette or ui.dark_palette), so the whole app matches. In release 2026.12.16 the default is `"auto"`, which follows your terminal config or system appearance; its choices are `auto`, `dark`, `light` and `shell`. To override on the development branch: terminal_config follows your terminal config file's theme, else the system light or dark appearance; porcelain, sand, graphite or aurora pins that theme's terminal colours; shell applies no palette of ours. auto, dark and light are values older versions of Seyal wrote and now mean app |
 | `term.font_style` | `"normal"` | config file | Terminal font style |
 | `term.font_ligatures` | `false` | config file | Enable standard and contextual font ligatures |
 | `term.line_height` | `100` | config file | Line height as a percentage of the font default |

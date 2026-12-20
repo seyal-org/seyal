@@ -17,9 +17,9 @@ can do the same: `font.adjust`, `tab.broadcast`, `session.scroll`, `session.find
 | Close pane (see confirmation rules below) | ⌘W | Ctrl+Shift+W |
 | Jump to the next item needing attention (see targets below) | ⌘J | Ctrl+Shift+J |
 | Action palette | ⌘⇧P | Ctrl+Shift+P |
-| Settings | ⌘, | Ctrl+, |
-| Sidebar: full or rail | ⌘\ | Ctrl+Shift+\ |
-| Show or hide the sidebar | ⌘⌥\ | Ctrl+Alt+\ |
+| Settings | ⌘, (**Not in release 2026.12.16**; release: no default chord) | Ctrl+, (**Not in release 2026.12.16**; release: no default chord) |
+| Sidebar: full or rail | ⌘\ (**Not in release 2026.12.16**) | Ctrl+Shift+\ (**Not in release 2026.12.16**) |
+| Show or hide the sidebar | ⌘⌥\ (**Not in release 2026.12.16**; release: ⌘\ toggles visibility) | Ctrl+Alt+\ (**Not in release 2026.12.16**; release: Ctrl+Shift+\ toggles visibility) |
 | Right panel: changed files and diff / folder | ⌘⇧G / ⌘⇧O | Ctrl+Shift+G / Ctrl+Shift+O |
 | Full screen | ⌃⌘F | F11 (F11 also on macOS) |
 | Font larger / smaller / reset | ⌘= / ⌘- / ⌘0 | Ctrl+Shift+= / - / 0 |
@@ -29,7 +29,7 @@ can do the same: `font.adjust`, `tab.broadcast`, `session.scroll`, `session.find
 | Scroll page / top / bottom | ⇧PageUp / ⇧PageDown / ⇧Home / ⇧End | same |
 | Find in scrollback | ⌘F | Ctrl+Shift+F |
 | Reopen a retained pane | ⌘⇧T or ⌘P | Ctrl+Shift+Z |
-| Broadcast typing to every pane of the tab | ⌘⌥I | In the release palette, choose `tab.broadcast` and press Enter at both blank prompts to toggle the active tab. In development, choose **Type in All Panes** (**Not in release 2026.12.16**). |
+| Broadcast typing to every pane of the tab | ⌘⌥I (**Not in release 2026.12.16**) | In the release palette, choose `tab.broadcast` and press Enter at both blank prompts to toggle the active tab. In development, choose **Type in All Panes** (**Not in release 2026.12.16**). |
 | Workspace quick slot 1–9 | ⌘⌥1–⌘⌥9 | Ctrl+Alt+1–9 |
 | Right panel, Activity segment (agents and background work) | ⌘⌥0 | Ctrl+Alt+0 |
 | Line start / end (to the program) | ⌘← / ⌘→ | Home / End |
@@ -37,7 +37,7 @@ can do the same: `font.adjust`, `tab.broadcast`, `session.scroll`, `session.find
 | Word left / right | ⌥← / ⌥→ | Ctrl+← / Ctrl+→ |
 | Delete previous word | ⌥⌫ | Ctrl+W / Alt+Backspace (program's own) |
 | Focus pane left / right | ⌘⌥← / ⌘⌥→ | Ctrl+Shift+← / → |
-| Pop the focused pane out to float, or pop it back in | ⌘⌥O | Ctrl+Alt+O |
+| Pop the focused pane out to float, or pop it back in | ⌘⌥O (**Not in release 2026.12.16**; floating panes are unavailable) | Ctrl+Alt+O (**Not in release 2026.12.16**; floating panes are unavailable) |
 
 - Line editing keys go to the program, by what it is: at a shell prompt ⌘←/⌘→/⌘⌫ send ^A/^E/^U and ⌥←/⌥→/⌥⌫ (Linux Ctrl+←/→) send ESC b / ESC f / ESC DEL; in a full-screen program (alternate screen) ⌘←/⌘→ send Home/End in its cursor-key mode, ⌘⌫ sends ^U and the word keys keep the usual `CSI 1;3D` form; a program that enabled the kitty keyboard protocol gets that protocol's encoding. ⌘↑/⌘↓ stay window scroll, not program keys. This replaces the older ⌘←/⌘→ pane focus (now ⌘⌥←/⌘⌥→ on macOS; Linux keeps Ctrl+Shift+arrows).
 - On the development branch, the red close button and Cmd+Q on macOS use `quit.behavior`. With the default `ask` and running programs, agents or jobs, one dialog, "Close Seyal?" ("Quit Seyal?" for Cmd+Q), lists them (agents with their state, such as Working, Needs you or Idle; the first six, then "and N more"; idle shells are counted, not listed) and offers **Keep running in background and close/quit** (default, so Enter never ends work) and **Stop everything and quit** (Core's `app.quit_all` with `confirm: true`; every waiting agent request is withdrawn, so its agent hears a denial). Tab and Shift+Tab move Keep, Stop, "Change this in Settings", Cancel; Esc or Cmd+. cancels; a second Cmd+Q while it is open does nothing. There is no checkbox: the choice is the `quit.behavior` setting (`ask`, `keep`, `stop`; `stop` still asks if a request is pending or an agent is working, blocked or has unknown state). With `ask` and an empty `session.running` list, closing leaves shells running and can show the one-time system notification "Seyal is still running in the background" (skipped when `notify.channel` is off). Cmd+Q stops the service without a dialog. The list includes foreground programs, agents, managed jobs and background commands such as `cmd &`. It applies `activity.ignore` only to background commands, so a foreground program hidden in Activity can still prompt. Those commands can still be running when Cmd+Q stops the service. Set `quit.behavior = "keep"` to leave shells running when you quit. The list sees ssh, tmux or a container as the running program without seeing work inside it. (**Not in release 2026.12.16**)
@@ -49,8 +49,8 @@ can do the same: `font.adjust`, `tab.broadcast`, `session.scroll`, `session.find
 - Find: type to search (the view jumps to the first match and marks it), Enter / Shift+Enter next / previous, Alt+C toggles case, Esc closes. The bar shows the match position (`3/12`) and `Aa` highlights when case matters.
 - Broadcast marks every pane of the shown tab with a BROADCAST badge; typed text and IME input go to all of them. Paste still goes to the focused pane (use `pane.broadcast_text`).
 - ⌘J / Ctrl+Shift+J cycles through blocked agents in release 2026.12.16. On the development branch it also visits panes with pending requests. (**Not in release 2026.12.16** applies to those extra targets.) A toast says when no target is waiting.
-- ⌘⇧K / Ctrl+Shift+K opens or closes the Connections popover (the sidebar footer's host chip does the same). Up/Down walk this Mac and the saved hosts, then Add Host and Open SSH Pane Here; Left/Right choose among a row's actions (Focus, Open Pane, Connect, Reconnect or Retry); Enter runs the chosen one; typing filters; Esc closes. A rejected host key offers only Retry, which asks Core to try again and trusts nothing.
-- ⌘⇧B / Ctrl+Shift+B opens or closes the bell's inbox (Needs you, Working, Done). Up/Down walk the entries, Left/Right/Tab the buttons of the selected one, Enter presses the focused button (Review, Reject, Answer, Show or Clear), Esc closes. Review opens the request card; Allow is only ever answered on the card that shows the whole request.
+- ⌘⇧K / Ctrl+Shift+K opens or closes the Connections popover (**Not in release 2026.12.16**; the release title-bar Connections button opens the palette filtered to host actions). The sidebar footer's host chip does the same in development. Up/Down walk this Mac and the saved hosts, then Add Host and Open SSH Pane Here; Left/Right choose among a row's actions (Focus, Open Pane, Connect, Reconnect or Retry); Enter runs the chosen one; typing filters; Esc closes. A rejected host key offers only Retry, which asks Core to try again and trusts nothing.
+- ⌘⇧B / Ctrl+Shift+B opens or closes the bell's inbox (**Not in release 2026.12.16**; in the release, click the bell to review a pending request or list waiting and finished agents). Up/Down walk the entries, Left/Right/Tab the buttons of the selected one, Enter presses the focused button (Review, Reject, Answer, Show or Clear), Esc closes. Review opens the request card; Allow is only ever answered on the card that shows the whole request.
 - To zoom on Linux, double-click the pane header. In the release palette, choose `pane.zoom_toggle` and press Enter at the blank pane prompt to zoom the focused pane or restore its split. To end a pane’s process, choose `pane.terminate`, type the pane ID, press Enter, and confirm. On the development branch, press **Tab** to find **End Pane's Process** (**Not in release 2026.12.16**). The resize and workspace slot shortcuts above replace their older leader keys. Use the down arrow with the leader for directional focus.
 
 ## Mouse
@@ -64,7 +64,7 @@ can do the same: `font.adjust`, `tab.broadcast`, `session.scroll`, `session.find
 - To move a pane, drag from its program tile or a clear part of its header, or hold ⌘ (Linux Ctrl+Shift) and drag from the terminal content. Drop it on another pane’s edge to split there, on its middle to swap, or on a tab to move it there. Drop it on empty title-bar space to create a new tab. A preview shows the target. Panes keep their sessions. A pane alone in its tab cannot move to a new tab.
 - Dropping files on the window types their shell-quoted paths into the pane under the pointer (the focused pane when none is); nothing is ever submitted. The pane under the dragged files is outlined while they hover; macOS sends no pointer events during a drag, so the window reads the pointer position itself.
 - Drag a divider to resize, or double-click a clear part of a pane header to zoom.
-- A popped-out pane floats above the tiles as a card (`pane.float`, `pane.dock`, `pane.float_rect`, `pane.float_toggle`; one per tab). Drag a clear part of its header to move it, or drag an edge or corner to resize it (the pointer shows the resize direction). It keeps a minimum size (280 x 170 pt) and stays inside the pane grid. The shell keeps running throughout; the terminal only changes its cell grid.
+- A popped-out pane floats above the tiles as a card (`pane.float`, `pane.dock`, `pane.float_rect`, `pane.float_toggle`; one per tab). Drag a clear part of its header to move it, or drag an edge or corner to resize it (the pointer shows the resize direction). It keeps a minimum size (280 x 170 pt) and stays inside the pane grid. The shell keeps running throughout; the terminal only changes its cell grid. (**Not in release 2026.12.16**)
 
 ## Menu bar (macOS)
 
@@ -84,7 +84,7 @@ not run; use another chord. Whether Start Dictation and Emoji & Symbols work wit
 
 In release 2026.12.16, the title-bar **Settings** button opens the palette when there is room for it. The Settings sheet below is **Not in release 2026.12.16**.
 
-On macOS, **Seyal > Settings…** in the app menu, ⌘, and the **Settings…** palette entry open the Settings sheet (elsewhere Ctrl+, and the palette entry do; there is no icon in the top bar). It lists every Core setting
+On macOS, **Seyal > Settings…** in the app menu, ⌘, and the **Settings…** palette entry open the Settings sheet (elsewhere Ctrl+, and the palette entry do; there is no icon in the top bar). It shows common settings; the [configuration reference](config.md) lists every Core setting
 on one of eleven pages: General, Interface, Themes, Terminal, Workspaces, Shortcuts, Agents, Browser, Notifications, Privacy and Advanced (sections, cards, labels, help and controls come from the registry). The settings that only suit a text file sit in Advanced under "Configuration file only", each with a Copy TOML button (`file_only` in `docs/config.md`). Changes apply at once. When there is room, the footer says where settings are saved. Tab and Shift+Tab move between controls, Space or Enter presses, arrows move between a section's options, Esc
 closes a popup, then clears the search, then closes the sheet. ⌘, (Ctrl+, elsewhere) opens it, as on the rest of the
 platform; on macOS it used to be leader+`,` "previous workspace", which is now reached from the palette or the
