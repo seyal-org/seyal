@@ -54,7 +54,7 @@ The first lists your live terminal sessions. The second prints the config file l
 
 ## 6. Optional: run a coding agent
 
-In a pane, start a coding agent you’ve already installed and signed in to. In release 2026.12.16, the bell lists recognized agents that are blocked or finished. Press **Cmd+J** to jump to the next blocked agent.
+In a pane, start a coding agent you’ve already installed and signed in to. In release 2026.12.16, the bell opens an eligible pending request first. Otherwise it lists recognized agents that are blocked or finished. Press **Cmd+J** to jump to the next blocked agent.
 
 On the development branch, the inbox also lists finished turns. Set `ui.toasts = "all"` to see pop-ups for finished turns when alerts are routed to the app. (**Not in release 2026.12.16**)
 

@@ -37,7 +37,7 @@ Ask the running Seyal, never a remembered list. Settings differ between versions
 
 4. To find an action by what it does, use `actions.search` with a `query`. `brief:true` returns short rows without the long technical text (**Not in release 2026.12.16**).
 
-A row's `portable` tells you where the Settings window and `"config":true` save a change: `true` means into the config file, `false` means into Seyal's app data. Any setting can be written in the config file by hand.
+A row with `portable:true` can be saved to the config file with `"config":true`. On the development branch, the Settings window also saves portable settings there when it can write the file. Other settings save in app data. (**Not in release 2026.12.16** applies to the Settings window.) Any setting can be written in the config file by hand.
 
 ## Change a setting at run time
 
@@ -45,7 +45,9 @@ A row's `portable` tells you where the Settings window and `"config":true` save 
 seyal --ctl settings.set '{"key":"term.cursor_style","value":"bar"}'
 ```
 
-The value is checked against the setting's type. A wrong value is refused with `invalid_params` and exit 2, for example `term.font_size must be an integer in 6..=72`. An unknown key is `not_found` with exit 5. A setting changed this way is not written to the file. To also save a portable setting in the config file, add `"config":true`; the call refuses non-portable settings. Writing the file keeps comments and order, replaces it atomically and keeps a symlink in place. `settings.reset` with a `key` undoes a change (add `"config":true` to remove it from the file); resetting a whole section or everything needs `"confirm":true`.
+An invalid value is refused with `invalid_params` and exit 2. An unknown key returns `not_found` and exit 5. To save a portable setting in the config file as well as changing it at runtime, add `"config":true`. The write keeps comments and order, replaces the file atomically, and keeps a symlink in place.
+
+Use a [single-key reset](/configure/customize/#reset) for one preference. Add `"config":true` only when resetting a single portable setting and removing its file entry. A reset of multiple settings requires `"confirm":true`. On the development branch, a shared CLI reset that includes `mcp.grant` enables shared MCP access, including on upgraded installations that kept it off. (**Not in release 2026.12.16**)
 
 ## Edit the config file safely
 
@@ -67,15 +69,15 @@ When you edit the file yourself, follow this order:
    seyal --ctl config.validate '{"text":"version = 1\n\n[term]\ncursor_style = \"bar\"\nfont_size = 16\n"}'
    ```
 
-   The run answered `{"errors":[],"held":[],"keys":[],"ok":true,"source":"<text>","values":{"term.cursor_style":{"line":4,"value":"bar"},"term.font_size":{"line":5,"value":16}},"workspace_colors":{}}`. A bad value answers `"ok":false` with the field, line and message, for example `term.cursor_style must be one of ["block", "bar", "underline"]` on line 3. Validating a file by `{"path":...}` only works for folders listed in the `files.roots` setting, which is empty by default, so use `text` unless you have set it.
-5. Write the text to a new file in the same folder whose name ends in `.toml` (for example `config-new.toml`), then rename it over the real one (`mv`), which replaces it in one step. Seyal applies it within a couple of seconds, or at once with `seyal --ctl config reload`. A consent setting (see below) is not applied this way.
-6. Confirm: `seyal --ctl config.origin '{"key":"term.cursor_style"}'` answered `"from":"config"` with the file and line, and `seyal --ctl config print --changed` lists what differs from the defaults.
+   The run returned `"ok":true` and the parsed values with their line numbers. A bad value returns `"ok":false` with the field, line and message. Validating with `path` requires a folder allowed in `files.roots`. Use `text` when no roots are configured.
+5. Write the text to a new `.toml` file in the same folder, then rename it over the real one (`mv`). Seyal applies it within a couple of seconds, or at once with `seyal --ctl config reload`.
+6. Confirm with `seyal --ctl config.origin '{"key":"term.cursor_style"}'`. The run returned `"from":"config"` with the file and line. `seyal --ctl config print --changed` omits settings whose source is the built-in default.
 
-Keep the file valid TOML starting with `version = 1` and under 64 KiB. A syntax error applies nothing. `config.issues` also lists consent changes held for approval (and the `held` field of `config.validate` and `config.check`); `config check` on the command line and `config.issues` list key entries that are not allowed in the file. An entry with a bad value is skipped and reported by `config.issues`; that setting keeps the value it has now. If you change a file a person edits, do not remove their comments or settings you did not mean to change.
+Keep the file valid TOML starting with `version = 1` and at most 64 KiB. A syntax error keeps the last good settings active. An invalid value is reported and skipped. If the file had previously applied that ordinary setting, reload resets it to its default. On the development branch, `config.issues` lists consent changes held for approval. The `config.validate` and `config.check` actions preview them under `held`. The `config check` CLI command reports protected bindings that the file cannot set. (**Not in release 2026.12.16**)
 
 ## What an agent must not decide alone
 
-These settings are a person's choice: `mcp.grant`, `update.auto_check`, `update.release_source` and every `timeline.` setting. Changing one through an action needs the `approve` scope, which no agent profile or token has, and so does saving anything with `"config":true`. Ask the person, and show the exact line you want to change.
+In release 2026.12.16, `settings.set` requires the `approve` scope for `mcp.grant`, `update.auto_check`, and `update.release_source`. The development branch also checks that scope for resets of consent settings and adds the `timeline.*` settings. (**Not in release 2026.12.16**) Agent profiles and issued tokens lack that scope. Ask the person and show the exact change.
 
 **Not in release 2026.12.16:** a consent setting is not applied from the config file alone. When the file asks for a different value, Seyal keeps the approved one, raises an approval request, and lists the change in `config.issues` as held for approval. A real run reported `"held":"approval"` with the message `held for approval: the config file sets “Screen history” to on; the current value stays until it is approved (request r1)`; after a "no" the same entry read `"held":"declined"`, and after an approval of another key (`timeline.states`) the value changed. Only a caller holding `approve` can answer it; agents and tokens never hold it. A remembered "no" is not asked again for the same file content, and a changed value asks again after a 10-minute pause per key (kept in memory, so after a service restart one change asks at once). Do not write these settings into the file hoping they apply: they will wait for the person.
 

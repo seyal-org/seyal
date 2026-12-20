@@ -3,7 +3,7 @@ title: Customize Seyal
 description: What you can change in the Settings window, what only the config file can do, and how to check, reload and reset it.
 ---
 
-Use the **config file** to set preferences and advanced options. The **Settings window** also offers search and controls for common settings (**Not in release 2026.12.16**).
+Use the **config file** to set preferences and advanced options. In release 2026.12.16, the title-bar **Settings** button opens the command palette with settings actions. The development **Settings window** offers search and controls for common settings. (**Not in release 2026.12.16**)
 
 Rows and steps marked **Not in release 2026.12.16** are on the development branch only.
 
@@ -103,7 +103,7 @@ It prints the file path and `ok`, or one line per problem as `path:line: setting
 - To remove a config override, delete or comment out its line. Reloading the same file resets an ordinary setting that was previously applied from it.
 - To reset one preference, run `seyal --ctl settings.reset '{"key":"term.font_size"}'`, replacing `term.font_size` with the key you want. Remove its config-file entry too if you want the default to survive a reload.
 
-**Before resetting all settings.** On the development branch, a CLI reset of all shared settings or of `mcp.grant` itself enables shared MCP access. This also applies to upgraded installations that kept it off. Use the single-key command above for an unrelated preference. (**Not in release 2026.12.16**)
+**Before resetting all settings.** On the development branch, any shared CLI reset that includes `mcp.grant` enables shared MCP access. This includes resetting all settings or the `mcp` section on an upgraded installation that kept it off. Use the single-key command above for an unrelated preference. (**Not in release 2026.12.16**)
 
 This command resets all shared settings to their registry defaults.
 

@@ -7,9 +7,13 @@ description: Use SSH from a pane or work with a configured SSH host.
 
 Use your usual SSH command in a pane. Closing the Seyal window leaves the local shell running as long as its service stays up. If the SSH connection itself ends, reconnect and use whatever persistence your remote shell provides.
 
-## See your connections (Not in release 2026.12.16)
+## See your connections
 
-Click the host chip at the foot of the visible sidebar or press **Cmd+Shift+K** (**Ctrl+Shift+K** on Linux) to open **Connections**. The chip names this Mac or the focused pane’s host. The popover lists this Mac and your saved hosts, with active connections first. (**Not in release 2026.12.16**)
+In release 2026.12.16, click **Connections** in the title bar when there is room for it. It opens the action palette filtered to `host.*`. If the button is hidden, open the palette with **Cmd+Shift+P** and type `host.`.
+
+On the development branch, click the host chip at the foot of the visible sidebar or press **Cmd+Shift+K** (**Ctrl+Shift+K** on Linux) to open the dedicated **Connections** popover. The chip names this Mac or the focused pane’s host. The popover lists this Mac and your saved hosts, with active connections first. (**Not in release 2026.12.16**)
+
+The development popover offers these actions. (**Not in release 2026.12.16**)
 
 | State | Meaning | What the row offers |
 |---|---|---|

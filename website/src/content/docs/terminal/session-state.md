@@ -7,9 +7,9 @@ description: "Understand when shells stay live and when Seyal opens fresh ones."
 
 | Action | Result |
 | --- | --- |
-| Close the window | With the background service still running, reopen Seyal to return to the same shells. On the development branch, set `quit.behavior = "keep"` or choose **Keep running in background and close** if prompted. (**Not in release 2026.12.16**) |
+| Close a window connected to the background service | Release 2026.12.16 leaves the service and its shells running. On the development branch, set `quit.behavior = "keep"` or choose **Keep running in background and close** if prompted. (**Not in release 2026.12.16**) |
 | Close a pane | Press **Cmd+Shift+T** to reopen a retained pane with its shell if its tab is still open and unchanged. Closing a tab’s last pane also removes that tab if another tab remains in the workspace, so undo is unavailable. On the development branch, closing the last pane of a workspace’s only tab closes the workspace if another workspace remains. That also prevents undo. (**Not in release 2026.12.16** applies to closing the workspace.) |
-| Choose **Quit Seyal and end all shells** in the palette | The service ends its shells and keeps the saved layout. On the development branch, press **Tab** to show advanced commands before choosing **Quit Seyal and End All Shells**. (**Not in release 2026.12.16** applies to the advanced palette step.) |
+| Choose **Quit Seyal and end all shells** in the palette | Confirm to end the service’s shells and keep the saved layout. On the development branch, press **Tab** to show advanced commands before choosing **Quit Seyal and End All Shells**, then type `discard` in the confirmation. (**Not in release 2026.12.16** applies to the advanced command and typed confirmation.) |
 | Restart the service or Mac | Seyal can restore the layout and working directories with fresh shells. Restart any programs you still need. |
 
 
@@ -18,6 +18,8 @@ In release 2026.12.16, `confirm.pane` controls whether idle panes ask before clo
 On the development branch, idle panes usually close immediately. With pop-ups enabled, the close notice can offer **Undo**. By default, a pane running a program asks first with **Cancel** selected. A pane with an agent waiting on a request, or a pane whose close would also close the workspace, asks even if `confirm.pane` is off. (**Not in release 2026.12.16**)
 
 Seyal retains up to 16 closed panes for `mux.undo_close_secs` seconds (10 by default). Set it to `0` to end a pane’s shell immediately on close.
+
+A window that hosts its own runtime with `--local` ends its shells when it closes, in both versions.
 
 ## Separate projects into named runtimes
 

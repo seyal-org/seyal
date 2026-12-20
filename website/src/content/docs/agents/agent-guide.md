@@ -18,7 +18,7 @@ Paste this into the agent you already use:
 - With the desktop cask installed, use `seyal --ctl`. With a manually installed macOS app, use `/Applications/Seyal.app/Contents/MacOS/seyal-term --ctl`, adjusting the path for its location. With the separate headless package, use `seyalctl`.
 - The desktop command `seyal session list` lists service sessions. To list terminal sessions in one named runtime, use `seyal --ctl --session NAME session.list`.
 - For first-run help, have the person open Seyal, run `printf 'Seyal is ready\n'` at the prompt, and press **Cmd+D** to create a split.
-- Closing the desktop window keeps its local shells running. Confirm the intended impact before ending a pane or stopping the service.
+- In release 2026.12.16, closing a window connected to the background service leaves its shells running. On the development branch, check `quit.behavior` because closing the window can stop the service. (**Not in release 2026.12.16**) See [session state](/terminal/session-state/) before closing a pane or stopping the service.
 
 ## Discover actions and verify outcomes
 

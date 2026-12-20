@@ -121,7 +121,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `notify.sound_done` | `"chime"` | Sound name in Core’s completion alerts. The development branch also includes it in failure and finished-turn alerts and passes it to the system notifier when set. (**Not in release 2026.12.16**) |
 | `notify.sound_request` | `"ping"` | Sound name in Core’s alerts about blocked agents or pending approvals. The development desktop requests it for system notifications when set. (**Not in release 2026.12.16**) |
 | `notify.subagents` | `"suppress"` | Whether Core creates separate alerts for sub-agents. |
-| `ui.toasts` | `"important"` | Important shows errors, agents that need you or fail, and brief feedback. All adds finished-agent pop-ups. Off hides these pop-ups and prevents the background service from scheduling further agent notifications. Requests remain in the inbox. (**Not in release 2026.12.16**) |
+| `ui.toasts` | `"important"` | Important shows errors, agents that need you or fail, and brief feedback. All adds finished-agent pop-ups. Off hides these pop-ups and prevents the background service from scheduling further agent notifications. Already scheduled notifications can still arrive. Requests remain in the inbox. (**Not in release 2026.12.16**) |
 | `term.bell` | `"visual"` | How a bell from a program is announced. |
 
 ### Privacy & recording
@@ -199,6 +199,8 @@ Set these limits in the config file. Settings exposes some, including timeline l
 
 ## Change keyboard actions
 
-Use the `[keys]` TOML section for keyboard mappings. Enter `"none"` to disable a configurable default. Some fixed window shortcuts have their own handling. Check the effective mapping with **Cmd+?**. Actions that change settings, approvals or access cannot be bound to a key; such a line is reported by `seyal --ctl config check` as not allowed and ignored.
+Use the `[keys]` TOML section for keyboard mappings. Enter `"none"` to disable a configurable default. Some fixed window shortcuts have their own handling. Check the effective mapping with **Cmd+?**.
+
+On the development branch, `[keys]` refuses bindings for actions that approve, administer, or change settings or access. `seyal --ctl config check` reports these entries as not allowed. (**Not in release 2026.12.16**)
 
 See [configuration](/configure/configuration/) for editing, validation, reload, and precedence.

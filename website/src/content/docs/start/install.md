@@ -68,10 +68,10 @@ See [Update Seyal](/help/updates/).
 
 ## Roll back
 
-Rolling back means reinstalling an earlier archive from the [releases page](https://github.com/seyal-org/seyal/releases); the Homebrew tap carries only the current version. First stop the background service, because closing the window leaves it running: run `seyal --stop-all`, which **ends all your shells**. Read the [upgrade notes](https://github.com/seyal-org/seyal/blob/v2026.12.16/docs/upgrade.md) first: tokens issued before an upgrade can stop working, and a state file written by a newer version is set aside, which can lose later settings changes at restart.
+Rolling back means reinstalling an earlier archive from the [releases page](https://github.com/seyal-org/seyal/releases). The Homebrew tap carries only the current version. First run `seyal --stop-all` to stop the background service and **end all your shells**. Read the [upgrade notes](https://github.com/seyal-org/seyal/blob/v2026.12.16/docs/upgrade.md) first. Tokens issued before an upgrade can stop working, and a state file written by a newer version is set aside, which can lose later settings changes at restart.
 
 ## Uninstall
 
-Save your work first, then run `seyal --stop-all` to stop the background service. This **ends all your shells**, and closing the window alone does not. With Homebrew, run `brew uninstall --cask seyal-org/tap/seyal`. For a manual install, delete `Seyal.app` from Applications. Your settings and state stay on disk until you remove them. See [local data](/help/support/#local-data-and-privacy) for their locations.
+Save your work first, then run `seyal --stop-all` to stop the background service. This **ends all your shells**. With Homebrew, run `brew uninstall --cask seyal-org/tap/seyal`. For a manual install, delete `Seyal.app` from Applications. Your settings and state stay on disk until you remove them. See [local data](/help/support/#local-data-and-privacy) for their locations.
 
 Next: [Quick start](/start/quick-start/) or [platform support](/help/platforms/).

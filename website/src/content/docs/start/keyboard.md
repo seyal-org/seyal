@@ -15,7 +15,7 @@ description: "Find the default shortcuts and inspect your effective bindings."
 | Switch the sidebar between full and rail (**Not in release 2026.12.16**). In the release this shows or hides the sidebar. | Cmd+Backslash |
 | Show or hide the sidebar (not in release 2026.12.16) | Cmd+Option+Backslash |
 | Open or close the notifications inbox (not in release 2026.12.16) | Cmd+Shift+B |
-| Open or close Connections (not in release 2026.12.16) | Cmd+Shift+K |
+| Open or close the [Connections popover](/terminal/connecting-machines/#see-your-connections) (**Not in release 2026.12.16**) | Cmd+Shift+K |
 | View activity. The development branch opens the right panel’s Activity view (**Not in release 2026.12.16**). | Cmd+Option+0 |
 | [Undo a pane close](/terminal/session-state/) | Cmd+Shift+T |
 | Rename the pane / tab / workspace | Ctrl+Shift+F2 / Ctrl+Shift+F3 / Ctrl+Shift+F4 |
@@ -34,7 +34,7 @@ Click a pane to focus it. Drag to select text, then press **Cmd+C**. When a term
 
 ## Use the command palette
 
-Press **Cmd+Shift+P** and type what you want to do, such as “split”, “new tab” or “find”. Look under **Actions** for commands. On the development branch, commands can show a shortcut or explain why they are unavailable. With nothing typed, the palette can also show **Recent** or **Popular** commands. (**Not in release 2026.12.16**)
+Press **Cmd+Shift+P** or click **Jump to anything** in the title bar. Type what you want to do, such as “split”, “new tab” or “find”. Look under **Actions** for commands. On the development branch, commands can show a shortcut or explain why they are unavailable. With nothing typed, the palette can also show **Recent** or **Popular** commands. (**Not in release 2026.12.16**)
 
 - Move with the arrow keys and press **Enter** to run. Press **Esc** to close.
 - With nothing typed, the palette shows tabs from every workspace under **Tabs**, above the command suggestions. Typing a workspace, folder or program name finds tabs too. Press **Enter** to switch to the selected tab. (**Not in release 2026.12.16**)
