@@ -15,6 +15,7 @@ use std::{collections::BTreeMap, sync::Arc};
 use serde_json::{Value, json};
 
 use crate::{
+    profiles::{OPT_IN_TOKEN, is_opt_in},
     requests::Status,
     runtime::Runtime,
     settings::{CONSENT_KEYS, DEFS, is_consent_key},
@@ -55,6 +56,10 @@ pub(crate) struct Consent {
     no_at: BTreeMap<String, std::time::Instant>,
     /// The record was made at start and is not on disk yet.
     pub(crate) unsaved: bool,
+    /// Which `mcp.grant` opt-in this is, while it is on: work made under it carries this id, so
+    /// turning it off ends that work for good and a later opt-in does not bring it back. Stored,
+    /// because schedules outlive a restart.
+    pub(crate) opt_in: Option<String>,
 }
 
 impl Consent {
@@ -76,9 +81,15 @@ impl Consent {
         if had_store && !approved.get("mcp.grant").is_some_and(Value::is_boolean) {
             approved.insert("mcp.grant".into(), json!(false));
         }
+        // A record from before opt-ins had ids: stored work names its opt-in by the bare marker.
+        let opt_in = match v.get("opt_in") {
+            None => Some(OPT_IN_TOKEN.to_owned()),
+            Some(id) => id.as_str().filter(|id| is_opt_in(id)).map(str::to_owned),
+        };
         Consent {
             initialised: true,
             approved,
+            opt_in,
             denied: pick("denied"),
             ..Default::default()
         }
@@ -111,7 +122,7 @@ impl Consent {
     }
 
     pub(crate) fn to_store(&self) -> Value {
-        json!({"approved": self.approved, "denied": self.denied})
+        json!({"approved": self.approved, "denied": self.denied, "opt_in": self.opt_in})
     }
 
     /// A person set `key` to `value` (or reset it): that is the approved value now. A held file
@@ -126,6 +137,27 @@ impl Consent {
             self.denied.insert(key.to_owned(), p.value);
             self.superseded.push(p.request);
         }
+    }
+}
+
+impl crate::settings::Settings {
+    /// Called under the lock by everything that may change `mcp.grant`: an opt-in that is off has
+    /// no id, and one that was just turned on gets an id nothing stored can hold.
+    pub(crate) fn renew_opt_in(&mut self) {
+        let on = self.get("mcp.grant").and_then(|v| v.as_bool()) == Some(true);
+        if !on {
+            self.consent.opt_in = None;
+        } else if self.consent.opt_in.is_none() {
+            // Without randomness there is no id, so nothing is granted.
+            self.consent.opt_in = crate::private::random_hex(8)
+                .ok()
+                .map(|r| format!("{OPT_IN_TOKEN}:{r}"));
+        }
+    }
+
+    /// The id of the opt-in in force, `None` while `mcp.grant` is off.
+    pub(crate) fn opt_in(&self) -> Option<&str> {
+        self.consent.opt_in.as_deref()
     }
 }
 
@@ -346,6 +378,7 @@ impl Runtime {
             s.consent.approved.insert(key.to_owned(), now);
             s.consent.denied.remove(key);
             s.consent.pending.remove(key);
+            s.renew_opt_in();
             s.save()
         };
         let _ = self.acknowledge_settings(seq);

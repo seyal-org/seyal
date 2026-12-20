@@ -451,3 +451,41 @@ fn marking_unread_twice_records_and_announces_it_twice() {
         );
     }
 }
+
+/// It hands back a job that is still running, so `job.cancel` must be what its entry names.
+#[test]
+fn a_job_started_with_secrets_is_declared_and_is_stopped_by_job_cancel() {
+    use std::os::unix::fs::PermissionsExt;
+    let spec = ACTIONS.iter().find(|a| a.name == "secret.job").unwrap();
+    assert_eq!(
+        policy::of(spec).unwrap().cancellation,
+        policy::Cancellation::Cancellable
+    );
+    let rt = Runtime::new();
+    let file = common::unique_dir("secret-job").join("s.txt");
+    std::fs::write(&file, "value\n").unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let sleep = std::fs::canonicalize("/bin/sleep").unwrap();
+    ok(
+        &rt,
+        "secret.set",
+        json!({"name": "k", "source": {"kind": "file", "path": file}, "allow": [sleep]}),
+    );
+    let job = ok(
+        &rt,
+        "secret.job",
+        json!({"argv": [sleep, "60"], "secrets": [{"name": "k", "env": "K_ENV"}]}),
+    )["job"]
+        .clone();
+    let state = || ok(&rt, "job.get", json!({"job": job}))["state"].clone();
+    assert_eq!(state(), "running");
+    ok(&rt, "job.cancel", json!({"job": job}));
+    let end = std::time::Instant::now() + Duration::from_secs(20);
+    while state() == "running" {
+        assert!(
+            std::time::Instant::now() < end,
+            "job.cancel did not stop it"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}

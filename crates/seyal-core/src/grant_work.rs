@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 
 use crate::{
     access,
+    profiles::is_opt_in,
     proto::ErrorBody,
     runtime::{Runtime, err},
     sync::LockExt,
@@ -36,10 +37,11 @@ impl Runtime {
         access::ambient().and_then(|c| c.token)
     }
 
-    /// Whether the grant `id` still stands: a live token of this policy revision, or the opt-in.
+    /// Whether the grant `id` still stands: a live token of this policy revision, or the very
+    /// opt-in it names (turned off and on again is another one).
     pub(crate) fn grant_alive(&self, id: &str) -> bool {
-        if id == crate::profiles::OPT_IN_TOKEN {
-            self.mcp_grant_enabled()
+        if is_opt_in(id) {
+            self.settings.locked().opt_in() == Some(id)
         } else {
             self.token_active(id)
         }
@@ -51,10 +53,9 @@ impl Runtime {
     pub(crate) fn while_granted<T>(&self, grant: Option<&str>, f: impl FnOnce() -> T) -> Option<T> {
         match grant {
             None => Some(f()),
-            Some(crate::profiles::OPT_IN_TOKEN) => {
+            Some(id) if is_opt_in(id) => {
                 let settings = self.settings.locked();
-                let on = settings.get("mcp.grant").and_then(|v| v.as_bool());
-                (on == Some(true)).then(f)
+                (settings.opt_in() == Some(id)).then(f)
             }
             Some(id) => {
                 let tokens = self.tokens();
@@ -106,12 +107,12 @@ impl Runtime {
         }
     }
 
-    /// The opt-in may have been turned off (set, reset or a config reload): if it is off, what
-    /// opted-in adapters started stops now rather than at the next sweep.
+    /// The opt-in may have been turned off (set, reset or a config reload): what adapters started
+    /// under one that ended stops now rather than at the next sweep.
     pub(crate) fn opt_in_changed(self: &Arc<Self>) {
-        if !self.mcp_grant_enabled() {
-            self.stop_work_of(&[crate::profiles::OPT_IN_TOKEN.to_string()]);
-        }
+        let mut ended: Vec<String> = self.rx.tokens.locked().owned.keys().cloned().collect();
+        ended.retain(|id| is_opt_in(id) && !self.grant_alive(id));
+        self.stop_work_of(&ended);
     }
 
     /// Called first by `job.start` and `agent.start`: refuses the start when the calling grant
@@ -496,12 +497,40 @@ mod tests {
             Some(()),
             "no grant, no limit"
         );
-        let opt_in = Some(crate::profiles::OPT_IN_TOKEN);
-        for on in [true, false] {
+    }
+
+    /// Off and on again is a new consent: nothing queued or started under the old one counts.
+    #[test]
+    fn an_opt_in_that_was_turned_off_stays_ended_when_a_new_one_begins() {
+        let rt = Runtime::new();
+        let set = |on: bool| {
             rt.call("settings.set", json!({"key": "mcp.grant", "value": on}))
                 .unwrap();
-            assert_eq!(rt.while_granted(opt_in, || ()).is_some(), on);
-        }
+            rt.settings.locked().opt_in().map(str::to_owned)
+        };
+        let stands = |id: &str| {
+            let alive = rt.grant_alive(id);
+            assert_eq!(rt.while_granted(Some(id), || ()).is_some(), alive);
+            alive
+        };
+        let first = set(true).expect("on");
+        assert_eq!(set(true).as_ref(), Some(&first), "still the same opt-in");
+        assert!(stands(&first));
+        assert_eq!(set(false), None);
+        assert!(!stands(&first));
+        let second = set(true).expect("on again");
+        assert!(stands(&second));
+        assert!(!stands(&first), "the first opt-in came back");
+        // The bare marker (stored by an older version) is not a name for whichever is in force.
+        assert!(!stands(crate::profiles::OPT_IN_TOKEN));
+        // A reset to the default (on) keeps the opt-in, and after an off begins another.
+        rt.call("settings.reset", json!({"key": "mcp.grant"}))
+            .unwrap();
+        assert!(stands(&second));
+        set(false);
+        rt.call("settings.reset", json!({"key": "mcp.grant"}))
+            .unwrap();
+        assert!(!stands(&second));
     }
 
     /// The pump looks at the grants, then picks a reply; one can be queued, or its grant can end,
@@ -558,5 +587,42 @@ mod tests {
         }
         assert!(text().contains("from-live"), "{}", text());
         assert!(!text().contains("ended"), "{}", text());
+    }
+
+    /// The sweep looks at an agent, then at the grants, then writes. An agent of the same name may
+    /// have started in between; its record is not the one the sweep looked at.
+    #[test]
+    fn a_sweep_that_looked_at_an_earlier_agent_leaves_its_replacement_alone() {
+        let rt = Runtime::new();
+        let mut sids = (0..2).map(|_| {
+            let s = rt.call("session.create", json!({"argv": ["/bin/cat"]}));
+            s.unwrap()["session"].as_str().unwrap().to_string()
+        });
+        let (old, new) = (sids.next().unwrap(), sids.next().unwrap());
+        fake_agent(&rt, "a", &old);
+        rt.x_per("a", &old, |_| ());
+        fake_agent(&rt, "a", &new);
+        rt.x_per("a", &new, |p| {
+            p.alias = Some("kept".into());
+            p.queue.push_back(crate::agents::Queued {
+                id: 1,
+                grant: None,
+                text: "for-the-new-one".into(),
+                queued_ms: 0,
+                delivered_ms: None,
+                status: "queued",
+            });
+        });
+        rt.drop_queued("a", &old, |_| true);
+        rt.deliver_next("a", &old);
+        let now = rt.x_inner(|i| {
+            let p = &i.per["a"];
+            let q: Vec<_> = p.queue.iter().map(|q| q.status).collect();
+            (p.session.clone(), p.alias.clone(), q)
+        });
+        assert_eq!(now, (new.clone(), Some("kept".into()), vec!["queued"]));
+        // The same calls for the agent that is there do act.
+        rt.drop_queued("a", &new, |_| true);
+        assert_eq!(rt.x_per("a", &new, |p| p.queue[0].status), "dropped");
     }
 }

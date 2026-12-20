@@ -588,7 +588,12 @@ fn handle_inner(
         let stale = acc.token.as_deref().is_some_and(|t| !rt.token_active(t));
         // One request at a time per connection; this is the slot all connections share.
         let slot = g.slot(limits::waits(&req.method));
-        let opted_out = acc.mcp_opt_in && !rt.mcp_grant_enabled();
+        // Turned off and on again is a new opt-in, which this connection has not asked for.
+        let ended_opt_in = acc
+            .caller
+            .token
+            .clone()
+            .filter(|t| acc.mcp_opt_in && !rt.grant_alive(t));
         // An observing wait (`limits::CANCELLED_WITH_CALLER`) is cancelled when its caller leaves
         // (closes the socket) or its token is revoked or expires: it ends within
         // `lifecycle::WAIT_SLICE`, releasing the slot, the thread and the byte budget. Anything
@@ -597,12 +602,17 @@ fn handle_inner(
         let probe = waited
             .then(|| gone_probe(rt, conn, acc.token.clone()))
             .flatten();
-        let resp = if opted_out {
-            rt.stop_work_of(&[crate::profiles::OPT_IN_TOKEN.to_string()]);
+        let resp = if let Some(ended) = ended_opt_in {
+            rt.stop_work_of(&[ended]);
             failure(
                 req.id,
                 "auth_failed",
-                "the mcp profile is off (mcp.grant is now false), so this connection no longer holds it; a person can turn it on in Settings > Agents or with seyalctl, and the adapter re-checks on its next call".into(),
+                if rt.mcp_grant_enabled() {
+                    "mcp.grant was turned off and on again since this connection got the mcp profile, so it no longer holds it; the adapter asks again on its next call"
+                } else {
+                    "the mcp profile is off (mcp.grant is now false), so this connection no longer holds it; a person can turn it on in Settings > Agents or with seyalctl, and the adapter re-checks on its next call"
+                }
+                .into(),
             )
         } else if stale {
             if let Some(t) = acc.token.clone() {
@@ -640,10 +650,11 @@ fn handle_inner(
             // adapter holds it only while `mcp.grant` is on, else it holds nothing.
             let profile = req.params["profile"].as_str();
             let mut refused = None;
+            let opt_in = rt.mcp_opt_in();
             if let Some(name) = profile {
                 match crate::profiles::find(name) {
                     None => refused = Some(("invalid_params", format!("no profile {name}"))),
-                    Some(_) if name == "mcp" && acc.token.is_none() && !rt.mcp_grant_enabled() => {
+                    Some(_) if name == "mcp" && acc.token.is_none() && opt_in.is_none() => {
                         refused = Some((
                             "denied",
                             "the mcp profile is off (mcp.grant false): nothing is granted until a person turns it on (Settings > Agents, or seyalctl) or issues a token with profile mcp; the adapter re-checks on its next call, no restart needed".to_string(),
@@ -655,7 +666,7 @@ fn handle_inner(
                         // cut-off. The marker also travels into anything this caller stores.
                         if name == "mcp" && acc.token.is_none() {
                             acc.mcp_opt_in = true;
-                            acc.caller.token = Some(crate::profiles::OPT_IN_TOKEN.into());
+                            acc.caller.token = opt_in;
                         }
                     }
                 }

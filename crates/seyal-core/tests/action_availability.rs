@@ -326,3 +326,66 @@ fn searching_or_asking_the_gate_registers_no_agent() {
     assert_eq!(got["agent"], me, "{got}");
     assert_eq!(agents(), 1);
 }
+
+/// A task, a list of agents or a receiver the search names is judged like the call would be.
+#[test]
+fn a_pane_token_is_not_offered_a_task_or_agent_that_is_not_its_own() {
+    let rt = Runtime::new();
+    let w = ok(&rt, "workspace.create", json!({"name": "w"}))["workspace"].clone();
+    let t = ok(
+        &rt,
+        "tab.create",
+        json!({"workspace": w, "argv": ["/bin/sleep", "60"]}),
+    );
+    let mut c = scoped(&["read", "input", "task", "spawn"]);
+    c.sessions = ids(t["session"].as_str().unwrap());
+    c.panes = ids(t["pane"].as_str().unwrap());
+    // The call registers the pane's own agent; a person then hands it a task, and gives another
+    // agent one.
+    let me = json!(format!("pane-{}", t["pane"].as_str().unwrap()));
+    seyal_core::access::with_caller(Some(c.clone()), || {
+        rt.call("agent.get", json!({"agent": me}))
+    })
+    .unwrap();
+    for name in ["boss", "stranger"] {
+        ok(
+            &rt,
+            "agent.start",
+            json!({"name": name, "kind": "fake", "argv": ["sleep", "60"]}),
+        );
+    }
+    let hand = |to: &Value| {
+        ok(
+            &rt,
+            "agent.handover",
+            json!({"from": "boss", "to": to, "task": "x"}),
+        )["task"]
+            .clone()
+    };
+    let (mine, other) = (hand(&me), hand(&json!("stranger")));
+    for (action, key, target, offered) in [
+        ("agent.result", "task", &mine, true),
+        ("agent.result", "task", &other, false),
+        ("agent.result", "task", &json!("no-such-task"), false),
+        ("agent.delegation", "task", &mine, true),
+        ("agent.delegation", "task", &other, false),
+        ("agent.handovers", "task", &mine, true),
+        ("agent.handovers", "task", &other, false),
+        ("agent.wait", "agents", &json!([me]), true),
+        ("agent.wait", "agents", &json!([me, "stranger"]), false),
+        ("agent.handover", "to", &json!("stranger"), false),
+    ] {
+        let context = json!({key: target});
+        let gate = rt.gate(&c, action, &context);
+        assert_eq!(gate.is_ok(), offered, "{action} {context}: {gate:?}");
+        let r = rows(&rt, &c, &context)
+            .into_iter()
+            .find(|r| r["name"] == action)
+            .unwrap();
+        assert_eq!(!refused_by_grant(&r), offered, "{r}");
+        if !offered {
+            assert_eq!(r["available"], false, "{r}");
+            assert_eq!(r["unavailable_code"], "outside_targets", "{r}");
+        }
+    }
+}

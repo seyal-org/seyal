@@ -356,6 +356,48 @@ fn inbox_never_hides_blocked_and_unhides_on_state_change() {
     assert_eq!(s.audit.len(), 3);
 }
 
+/// A resent dismissal (its reply was lost) must not make room for itself by unhiding another item.
+#[test]
+fn dismissing_again_changes_nothing_even_when_the_table_is_full() {
+    let mut s = store();
+    let r = s
+        .receipt_start("a", "x", &json!({}), None, false, 3)
+        .unwrap();
+    s.receipt_finish(&r.id, Outcome::Unknown, None, None, None, 4)
+        .unwrap();
+    let items: Vec<Item> = s
+        .inbox(vec![], 5, None, false)
+        .into_iter()
+        .map(|x| x.0)
+        .collect();
+    let key = items[0].key.clone();
+    for i in 0..MAX_DISMISSALS - 1 {
+        s.hidden.insert(
+            format!("other:{i}"),
+            Hidden {
+                at_ms: i as u64,
+                until_ms: None,
+            },
+        );
+    }
+    let state = |s: &Store| {
+        let mut keys: Vec<_> = s.hidden.iter().map(|(k, h)| (k.clone(), h.at_ms)).collect();
+        keys.sort();
+        (keys, s.audit.len())
+    };
+    s.inbox_hide(&items, &key, None, 9000).unwrap();
+    let once = state(&s);
+    assert_eq!(once.0.len(), MAX_DISMISSALS);
+    s.inbox_hide(&items, &key, None, 9001).unwrap();
+    assert_eq!(state(&s), once);
+    // Snoozing an item already in the table needs no room either.
+    s.inbox_hide(&items, &key, Some(9900), 9002).unwrap();
+    assert_eq!(s.hidden.len(), MAX_DISMISSALS);
+    // Dismissing a snoozed item is a change: it no longer comes back.
+    s.inbox_hide(&items, &key, None, 9003).unwrap();
+    assert_eq!(s.hidden[&key].until_ms, None);
+}
+
 #[test]
 fn search_finds_across_kinds() {
     let mut s = store();

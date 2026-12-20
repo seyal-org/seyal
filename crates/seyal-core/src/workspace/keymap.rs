@@ -517,7 +517,7 @@ impl Runtime {
                 "tab.create" => Some("workspace"),
                 "pane.close" => Some("pane"),
                 "session.close" => Some("session"),
-                _ => crate::agents::spawn::descendant_param(method),
+                _ => crate::agents::spawn::target_param(method),
             };
             match key.and_then(|k| Some((k, named(k)?))) {
                 Some((k, v)) => {

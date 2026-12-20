@@ -360,8 +360,14 @@ impl Runtime {
                 delivered_ms: None,
                 status: "queued",
             });
-            while per.queue.len() > QUEUE_CAP * 2 {
-                per.queue.pop_front();
+            // Only history makes room: a reply still waiting goes when it is typed or dropped.
+            while per.queue.len() > QUEUE_CAP * 2
+                && let Some(i) = per
+                    .queue
+                    .iter()
+                    .position(|q| !matches!(q.status, "queued" | DELIVERING))
+            {
+                per.queue.remove(i);
             }
             Ok(id)
         })?;
@@ -383,56 +389,41 @@ impl Runtime {
 
     /// Delivers at most one queued reply per agent per pass. Returns whether any remain queued.
     pub(crate) fn pump_queues(self: &Arc<Self>) -> bool {
-        let names: Vec<String> = self.x_inner(|i| {
+        let waiting: Vec<(String, String)> = self.x_inner(|i| {
             i.per
                 .iter()
                 .filter(|(_, p)| p.queue.iter().any(|q| q.status == "queued"))
-                .map(|(n, _)| n.clone())
+                .map(|(n, p)| (n.clone(), p.session.clone()))
                 .collect()
         });
         let mut remaining = false;
-        for n in names {
+        for (n, seen) in waiting {
             let Ok((v, sid)) = self.x_state(&n) else {
-                self.x_inner(|i| {
-                    if let Some(p) = i.per.get_mut(&n) {
-                        p.queue
-                            .iter_mut()
-                            .filter(|q| q.status == "queued")
-                            .for_each(|q| q.status = "dropped");
-                    }
-                });
+                self.drop_queued(&n, &seen, |_| true);
                 continue;
             };
             if crate::agents::ended(&v) {
-                self.x_per(&n, &sid, |p| {
-                    p.queue
-                        .iter_mut()
-                        .filter(|q| q.status == "queued")
-                        .for_each(|q| q.status = "dropped");
-                });
+                self.drop_queued(&n, &sid, |_| true);
                 continue;
             }
             remaining = true;
             // Replies whose grant has ended are dropped as soon as that is seen, ready or not.
             // `deliver_next` decides again for the one it types.
-            let grants: Vec<String> = self.x_per(&n, &sid, |p| {
+            let grants = self.x_per_of(&n, &sid, |p| {
                 p.queue
                     .iter()
                     .filter(|q| q.status == "queued")
                     .filter_map(|q| q.grant.clone())
-                    .collect()
+                    .collect::<Vec<_>>()
             });
             let ended: Vec<String> = grants
                 .into_iter()
+                .flatten()
                 .filter(|g| !self.grant_alive(g))
                 .collect();
             if !ended.is_empty() {
-                self.x_per(&n, &sid, |p| {
-                    p.queue
-                        .iter_mut()
-                        .filter(|q| q.status == "queued")
-                        .filter(|q| q.grant.as_ref().is_some_and(|g| ended.contains(g)))
-                        .for_each(|q| q.status = "dropped");
+                self.drop_queued(&n, &sid, |q| {
+                    q.grant.as_ref().is_some_and(|g| ended.contains(g))
                 });
             }
             let ready = crate::agents::ready(&v);
@@ -445,12 +436,22 @@ impl Runtime {
         remaining
     }
 
+    /// Drops the waiting replies `which` picks, if `n` is still the agent in `sid`.
+    pub(crate) fn drop_queued(&self, n: &str, sid: &str, which: impl Fn(&Queued) -> bool) {
+        self.x_per_of(n, sid, |p| {
+            p.queue
+                .iter_mut()
+                .filter(|q| q.status == "queued" && which(q))
+                .for_each(|q| q.status = "dropped");
+        });
+    }
+
     /// Types the oldest waiting reply of agent `n`, if the grant of that very reply still stands
     /// when it is handed to the terminal. A revocation that returned before then stops it. The
     /// reply is claimed first, so two pumps never type it twice.
     pub(crate) fn deliver_next(self: &Arc<Self>, n: &str, sid: &str) {
         let Ok(s) = self.get(sid) else { return };
-        let next = self.x_per(n, sid, |p| {
+        let next = self.x_per_of(n, sid, |p| {
             if p.holder.is_some() {
                 return None;
             }
@@ -458,7 +459,7 @@ impl Runtime {
             q.status = DELIVERING;
             Some((q.id, q.text.clone(), q.grant.clone()))
         });
-        let Some((id, text, grant)) = next else {
+        let Some((id, text, grant)) = next.flatten() else {
             return;
         };
         let sent = self.while_granted(grant.as_deref(), || s.try_write_raw(format!("{text}\r")));

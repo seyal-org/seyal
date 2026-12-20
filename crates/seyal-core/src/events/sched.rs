@@ -296,13 +296,7 @@ pub fn creator_live(rt: &Runtime, creator: &Option<Caller>) -> bool {
     creator
         .as_ref()
         .and_then(|c| c.token.as_deref())
-        .is_none_or(|t| {
-            if t == crate::profiles::OPT_IN_TOKEN {
-                rt.mcp_grant_enabled()
-            } else {
-                rt.token_active(t)
-            }
-        })
+        .is_none_or(|t| rt.grant_alive(t))
 }
 
 /// Why a stored creator's token no longer counts: gone, or from another policy revision.
@@ -320,7 +314,8 @@ pub fn creator_dead_reason(rt: &Runtime, creator: &Option<Caller>) -> &'static s
         });
     if creator
         .as_ref()
-        .is_some_and(|c| c.token.as_deref() == Some(crate::profiles::OPT_IN_TOKEN))
+        .and_then(|c| c.token.as_deref())
+        .is_some_and(crate::profiles::is_opt_in)
     {
         "mcp.grant was turned off"
     } else if stale_rev {

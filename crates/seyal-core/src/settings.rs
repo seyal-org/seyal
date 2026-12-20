@@ -223,6 +223,10 @@ impl Settings {
         if let Some(v) = s.consent.approved.get("mcp.grant") {
             s.values.insert("mcp.grant".into(), v.clone());
         }
+        let stored = s.consent.opt_in.clone();
+        s.renew_opt_in();
+        // An id made here has to reach the store, or the next start would make another.
+        s.consent.unsaved |= s.consent.opt_in.is_some() && s.consent.opt_in != stored;
         s
     }
 
@@ -614,6 +618,7 @@ impl Runtime {
                             s.values.insert(a.key.clone(), a.value.clone());
                             // A person's own change is the new approved value.
                             s.consent.approve(d.key, &a.value);
+                            s.renew_opt_in();
                             s.save()
                         }
                     }
@@ -706,6 +711,7 @@ impl Runtime {
                             }
                         }
                     }
+                    s.renew_opt_in();
                     if a.client.is_none() { s.save() } else { 0 }
                 };
                 self.acknowledge_settings(seq)?;

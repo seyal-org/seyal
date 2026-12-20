@@ -453,6 +453,18 @@ impl Runtime {
         f(p)
     }
 
+    /// Like [`Self::x_per`] for a caller that looked the session up earlier: does nothing when
+    /// `name` has another occupant by now, whose record `x_per` would replace.
+    pub(crate) fn x_per_of<T>(
+        &self,
+        name: &str,
+        session: &str,
+        f: impl FnOnce(&mut Per) -> T,
+    ) -> Option<T> {
+        let mut g = self.ext.inner.locked();
+        g.per.get_mut(name).filter(|p| p.session == session).map(f)
+    }
+
     /// Per agent with unread mail: (agent, unread count, newest unread id, newest unread time).
     /// Counts only; bodies are untrusted and never leave the mailbox through this.
     pub(crate) fn mail_unread(&self) -> Vec<(String, usize, u64, u64)> {

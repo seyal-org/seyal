@@ -12,7 +12,7 @@ The MCP adapter holds the `mcp` profile (`crates/seyal-core/src/profiles.rs`, li
 
 **Shared profile default.** Fresh installations enable `mcp.grant`; existing installations preserve their previously approved choice, including the historical implicit off ([design note](design/agent-integration-default.md)). Turning it on/off uses Settings > Agents > Integrate with installed agents, or `seyalctl settings.set '{"key":"mcp.grant","value":true}'` or `false`. Without this shared profile, a scoped token, or an inherited pane token, every tool call returns the reason it is denied. Issued tokens remain explicit: `token.issue {profile:"mcp", ttl_secs, ...}` previews actions, scopes, targets and expiry and saves nothing; repeat with `confirm:true` and the returned `digest` to save exactly what was reviewed. Agent-hook and plugin grants must name sessions or panes. A connection binds one token; a grant names a subject, and a presenter that names a different `subject` is refused (a presenter that names none is not checked).
 
-**Opting out.** Turning `mcp.grant` off cuts off adapters already connected without a token at their next call (they get `auth_failed` and re-check on the call after).
+**Opting out.** Turning `mcp.grant` off cuts off adapters already connected without a token at their next call (they get `auth_failed` and re-check on the call after). What they scheduled or queued stays stopped if you turn it on again: that is a new opt-in.
 
 **Revoke.** `token.revoke {token_id}` or `token.revoke_subject {subject:"*"}`: the adapter's connection is closed at its next request, and anything it scheduled stops.
 

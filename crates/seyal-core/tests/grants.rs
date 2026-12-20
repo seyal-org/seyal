@@ -1123,3 +1123,73 @@ fn only_a_person_can_switch_on_the_update_check_or_point_it_elsewhere() {
         "ok"
     );
 }
+
+/// Off and on again is a new consent. Work an adapter stored under the old one stays stopped, also
+/// after a restart, and a connection that held the old one has to ask again.
+#[test]
+fn turning_the_opt_in_on_again_revives_nothing_from_the_earlier_one() {
+    let state = common::unique_dir("opt-in").join("layout.json");
+    let grant = |rt: &Arc<Runtime>, on: bool| {
+        rt.call("settings.set", json!({"key": "mcp.grant", "value": on}))
+            .unwrap();
+    };
+    let rt = Runtime::with_state(Some(state.clone()));
+    let sock = serve(rt.clone());
+    grant(&rt, true);
+    let mut d = Client::connect(&sock).unwrap();
+    let restrict = |d: &mut Client| code(d, "core.restrict", json!({"profile": "mcp"}));
+    let schedule = |d: &mut Client, name: &str| {
+        let p = json!({"name": name, "action": "session.list", "every_ms": 1000});
+        d.call("schedule.add", p).unwrap()["next_ms"]
+            .as_u64()
+            .unwrap()
+    };
+    assert_eq!(restrict(&mut d), "ok");
+    schedule(&mut d, "old");
+    // The adapter sends nothing in between, so only the consent itself can tell it apart.
+    grant(&rt, false);
+    grant(&rt, true);
+    let e = d.call("session.list", json!({})).unwrap_err().to_string();
+    assert!(
+        e.starts_with("auth_failed") && e.contains("off and on again"),
+        "{e}"
+    );
+    let mut d = Client::connect(&sock).unwrap();
+    assert_eq!(restrict(&mut d), "ok");
+    let next = schedule(&mut d, "new");
+    let outcomes = |rt: &Arc<Runtime>, at: u64| {
+        let names = rt.call("schedule.list", json!({})).unwrap();
+        let ran = seyal_core::events::sched::tick(rt, at, true);
+        let mut v: Vec<(String, String)> = ran["ran"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| {
+                let row = names
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|s| s["schedule"] == r["schedule"]);
+                (
+                    row.unwrap()["name"].as_str().unwrap().to_string(),
+                    r["outcome"].to_string(),
+                )
+            })
+            .collect();
+        v.sort();
+        v
+    };
+    let check = |got: Vec<(String, String)>| {
+        let new = got.iter().find(|g| g.0 == "new").expect("the new one ran");
+        assert!(new.1.contains(r#""ok":true"#), "{got:?}");
+        for old in got.iter().filter(|g| g.0 == "old") {
+            assert!(old.1.contains("mcp.grant was turned off"), "{got:?}");
+        }
+    };
+    let ran = outcomes(&rt, next);
+    assert!(ran.iter().any(|r| r.0 == "old"), "{ran:?}");
+    check(ran);
+    // The next start reads the same consent back: the new schedule still runs, the old does not.
+    let again = Runtime::with_state(Some(state));
+    check(outcomes(&again, next + 1000));
+}

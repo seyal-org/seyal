@@ -51,7 +51,7 @@ Set `SEYAL_MCP_PROFILE=full` in the client environment to list all tools availab
 
 ## Revoke access
 
-Switch off **Integrate with installed agents** in Settings > Agents, or set `mcp.grant` to false, to disable the shared profile.
+Switch off **Integrate with installed agents** in Settings > Agents, or set `mcp.grant` to false, to disable the shared profile. Turning it on again later does not restart what agents scheduled or queued before. (**Not in release 2026.12.16**: there, that work continues when you turn the profile back on.)
 
 ```sh
 seyal --ctl settings.set '{"key":"mcp.grant","value":false}'

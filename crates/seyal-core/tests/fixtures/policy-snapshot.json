@@ -399,7 +399,7 @@
     "script.list": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=false",
     "script.subscribe": "scope=task effect=execute sens=normal idem=once cancel=cancellable class=untargeted targets=[] approvable=true schedulable=false",
     "script.unsubscribe": "scope=task effect=mutate sens=normal idem=repeatable cancel=none class=untargeted targets=[] approvable=true schedulable=false",
-    "secret.job": "scope=control effect=authority sens=secret idem=once cancel=none class=untargeted targets=[] approvable=false schedulable=true",
+    "secret.job": "scope=control effect=authority sens=secret idem=once cancel=cancellable class=untargeted targets=[] approvable=false schedulable=true",
     "secret.list": "scope=read effect=observe sens=secret idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true",
     "secret.remove": "scope=approve effect=destroy sens=secret idem=repeatable cancel=none class=untargeted targets=[] approvable=false schedulable=false",
     "secret.set": "scope=approve effect=authority sens=secret idem=repeatable cancel=none class=untargeted targets=[] approvable=false schedulable=false",

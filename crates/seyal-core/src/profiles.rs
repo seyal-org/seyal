@@ -63,9 +63,16 @@ pub const PROFILES: &[Profile] = &[
     },
 ];
 
-/// Stands in for a token id on a caller that holds the `mcp` profile by the user's opt-in alone:
-/// stored work made under it lives only while `mcp.grant` stays on.
+/// Stands in for a token id on a caller that holds the `mcp` profile by the user's opt-in alone.
+/// `@mcp-opt-in:<id>` names one opt-in (`Settings::opt_in`): stored work made under it lives only
+/// until `mcp.grant` is turned off, whatever happens to the switch later.
 pub const OPT_IN_TOKEN: &str = "@mcp-opt-in";
+
+/// Whether the token id `id` stands for an opt-in, this one or an earlier one.
+pub(crate) fn is_opt_in(id: &str) -> bool {
+    id.strip_prefix(OPT_IN_TOKEN)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(':'))
+}
 
 pub fn find(name: &str) -> Option<&'static Profile> {
     PROFILES.iter().find(|p| p.name == name)
@@ -172,6 +179,11 @@ impl Runtime {
             .get("mcp.grant")
             .and_then(|v| v.as_bool())
             .unwrap_or(false)
+    }
+
+    /// The id of the opt-in in force, which an untokened adapter's caller carries as its token.
+    pub(crate) fn mcp_opt_in(&self) -> Option<String> {
+        self.settings.locked().opt_in().map(str::to_owned)
     }
 
     /// What a connection is, for `core.info`: who it is, what it holds and the profiles on offer.

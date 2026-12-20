@@ -322,3 +322,48 @@ fn a_pending_handover_is_not_delivered_after_its_grant_ends() {
     let text = ok(&rt, "agent.read", json!({"agent": "to"}))["text"].to_string();
     assert!(!text.contains("revoked-task"), "{text}");
 }
+
+/// Replies dropped with their grant are history, and history makes room before anything waiting.
+#[test]
+fn a_waiting_reply_is_never_discarded_to_make_room_for_later_ones() {
+    let rt = Runtime::new();
+    let go = common::unique_dir("evict").join("go");
+    busy_until(&rt, "q", &go);
+    let rows = || {
+        ok(&rt, "agent.queue_list", json!({"agent": "q"}))["items"]
+            .as_array()
+            .unwrap()
+            .clone()
+    };
+    let first = ok(
+        &rt,
+        "agent.queue_reply",
+        json!({"agent": "q", "text": "from-person"}),
+    )["id"]
+        .clone();
+    // Three rounds of twelve are more than the list holds, with few waiting at any time.
+    for _ in 0..3 {
+        let (c, id) = granted(&rt);
+        for _ in 0..12 {
+            let p = json!({"agent": "q", "text": "from-revoked"});
+            as_caller(&rt, &c, "agent.queue_reply", p).unwrap();
+        }
+        ok(&rt, "token.revoke", json!({"token_id": id}));
+        until("the sweep", || {
+            rows().iter().filter(|r| r["status"] == "queued").count() <= 1
+        });
+    }
+    let kept = rows();
+    assert!(kept.len() < 37, "nothing was evicted: {}", kept.len());
+    assert!(
+        kept.iter()
+            .any(|r| r["id"] == first && r["status"] == "queued"),
+        "{kept:?}"
+    );
+    std::fs::write(&go, "").unwrap();
+    until("the first reply", || {
+        ok(&rt, "agent.read", json!({"agent": "q"}))["text"]
+            .to_string()
+            .contains("GOT:from-person")
+    });
+}
