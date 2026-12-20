@@ -311,6 +311,20 @@ fn profile_snippet(rt: &Arc<Runtime>, kind: &str) -> Option<Value> {
 const TOML_BEGIN: &str = "# seyal-managed:begin";
 const TOML_END: &str = "# seyal-managed:end";
 
+/// Whether a TOML line sets the top-level `notify` key, bare or quoted, or a dotted `notify.x`.
+fn is_notify_key(line: &str) -> bool {
+    let Some((key, _)) = line.trim_start().split_once('=') else {
+        return false;
+    };
+    let key = key.trim();
+    let key = key
+        .strip_prefix('"')
+        .and_then(|k| k.strip_suffix('"'))
+        .or_else(|| key.strip_prefix('\'').and_then(|k| k.strip_suffix('\'')))
+        .unwrap_or(key);
+    key == "notify" || key.starts_with("notify.")
+}
+
 /// The managed block for a TOML config: one top-level `notify` entry between marker lines.
 /// Only that block is ever added or removed; a `notify` the user wrote is never replaced.
 fn toml_install(pp: &Path, install: bool, confirm: bool, snippet: &str) -> CallResult {
@@ -351,11 +365,7 @@ fn toml_install(pp: &Path, install: bool, confirm: bool, snippet: &str) -> CallR
     }
     // A notify of the user's own (outside our block) is theirs: refuse rather than shadow it.
     // TOML forbids a duplicate key, so adding ours next to it would break their config.
-    if install
-        && outside
-            .iter()
-            .any(|l| l.trim_start().starts_with("notify") && l.contains('='))
-    {
+    if install && outside.iter().any(|l| is_notify_key(l)) {
         return Err(err(
             "refused",
             "the config already has its own notify entry; it was not touched (combine them by hand using integration.hook_snippet)",
@@ -829,6 +839,24 @@ mod hook_tests {
             json!({"hooks": {"Stop": [{"hooks": [mine]}]}}),
             "{doc}"
         );
+    }
+
+    /// The user's own top-level `notify`, however it is written, must be seen so we never add a
+    /// second one; unrelated keys that merely start with the same letters must not be.
+    #[test]
+    fn a_users_notify_key_is_recognised_in_every_spelling() {
+        for line in [
+            "notify = [\"x\"]",
+            "  notify=[\"x\"]",
+            "\"notify\" = [\"x\"]",
+            "'notify' = [\"x\"]",
+            "notify.enabled = true",
+        ] {
+            assert!(super::is_notify_key(line), "{line}");
+        }
+        for line in ["notifications = true", "# notify = nope", "[table]", ""] {
+            assert!(!super::is_notify_key(line), "{line}");
+        }
     }
 
     /// Entries the cleanup does not own (scalars, groups without `hooks`) are left as they were,
