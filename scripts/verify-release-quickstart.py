@@ -31,6 +31,7 @@ import io
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -42,10 +43,16 @@ from pathlib import Path
 RESULTS: list[dict] = []
 # A documentation name on a line carrying one of these markers (case-insensitive) is deliberately not in the release.
 UNRELEASED_MARKERS = ("⏭", "not in release", "not in 20")
-# Documented commands that are safe to replay in the isolated profile. Everything else is skipped.
+# Commands without JSON arguments that are safe to replay in the isolated profile.
 SAFE_CTL = re.compile(
     r"^seyal --ctl (actions\.list|session\.list|config path|config check|core\.health|settings\.list|keys\.list|help)\s*$"
 )
+
+
+PARAMETERIZED_GUIDES = {
+    "settings.list": "agents/configuration.md",
+    "market.install": "configure/marketplace.md",
+}
 
 
 def record(name: str, status: str, detail: str = "") -> None:
@@ -148,15 +155,33 @@ def names_in_docs(docs: Path) -> dict[str, list[str]]:
 
 def doc_commands(docs: Path) -> list[tuple[str, str]]:
     commands = []
-    for page in ("start/install.md", "start/quick-start.md", "help/troubleshooting.md", "configure/configuration.md"):
+    for page in ("start/install.md", "start/quick-start.md", "help/troubleshooting.md",
+                 "configure/configuration.md", *PARAMETERIZED_GUIDES.values()):
         in_block = False
         for line in (docs / page).read_text().splitlines():
+            line = line.strip()
             if line.startswith("```"):
                 in_block = not in_block
                 continue
             if in_block and line.startswith("seyal "):
-                commands.append((page, line.strip()))
+                commands.append((page, line))
     return commands
+
+
+def guide_params(commands: list[tuple[str, str]], action: str) -> dict:
+    page = PARAMETERIZED_GUIDES[action]
+    prefix = ["seyal", "--ctl", action]
+    matches = [command for source, command in commands
+               if source == page and command.split(maxsplit=3)[:3] == prefix]
+    if len(matches) != 1:
+        raise ValueError(f"{page}: expected one {action} example, found {len(matches)}")
+    argv = shlex.split(matches[0])
+    if len(argv) != 4:
+        raise ValueError(f"{page}: {action} must take one JSON object")
+    params = json.loads(argv[3])
+    if not isinstance(params, dict):
+        raise ValueError(f"{page}: {action} must take one JSON object")
+    return params
 
 
 # ---------------------------------------------------------------- isolated runtime
@@ -347,15 +372,16 @@ def runtime_checks(box: Sandbox, release: str, docs: Path | None, window: bool) 
           cfg.returncode == 0 and "no config file" in cfg.stdout)
 
     if docs:
-        actions = {a["name"] for a in box.call("actions.list")}
+        actions = {a["name"]: a for a in box.call("actions.list")}
         settings = {s["key"] for s in box.call("settings.list")}
-        known = actions | settings
+        known = actions.keys() | settings
         missing = {n: p for n, p in names_in_docs(docs).items() if n not in known}
         check("docs: every action and setting named in the docs exists in the release",
               not missing, "; ".join(f"{n} ({p[0]})" for n, p in sorted(missing.items())[:8]))
         failed = []
         ran = 0
-        for page, command in doc_commands(docs):
+        commands = doc_commands(docs)
+        for page, command in commands:
             if not SAFE_CTL.match(command):
                 continue
             argv = command.split()[2:]
@@ -364,11 +390,37 @@ def runtime_checks(box: Sandbox, release: str, docs: Path | None, window: bool) 
             if done.returncode != 0:
                 failed.append(f"{page}: {command} -> rc {done.returncode}")
         check("docs: every replayable documented command succeeds", not failed and ran > 0, f"{ran} run; " + "; ".join(failed))
+        parameterized_guide_checks(box, commands, actions, settings)
         worktree_guide_checks(box)
         ssh_guide_checks(box)
         agent_guide_checks(box)
         update_guide_checks(box)
         settings_reset_guide_checks(box)
+
+
+def parameterized_guide_checks(box: Sandbox, commands: list[tuple[str, str]],
+                               actions: dict[str, dict], settings: set[str]) -> None:
+    name = "guide: settings.list runs the documented query"
+    try:
+        params = guide_params(commands, "settings.list")
+        rows = box.call("settings.list", params)
+        check(name, isinstance(params.get("query"), str) and bool(params["query"].strip())
+              and isinstance(rows, list) and 0 < len(rows) < len(settings))
+    except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as exc:
+        check(name, False, str(exc))
+
+    name = "guide: market.install arguments match the release schema"
+    try:
+        params = guide_params(commands, "market.install")
+        # actions.list exposes the argument types enforced before action dispatch.
+        args = {arg["name"]: arg for arg in actions["market.install"]["args"]}
+        required = {key for key, arg in args.items() if arg["required"]}
+        types = {"string": str, "integer": int}
+        check(name, required <= params.keys() <= args.keys()
+              and all(type(value) is types.get(args[key]["type"]) for key, value in params.items()),
+              f"documented keys: {', '.join(sorted(params))}")
+    except (ValueError, KeyError, TypeError) as exc:
+        check(name, False, str(exc))
 
 
 def update_guide_checks(box: Sandbox) -> None:

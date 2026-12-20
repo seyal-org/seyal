@@ -32,7 +32,7 @@ One exception comes from macOS, not Seyal. macOS adds Enter Full Screen (⌃⌘F
 
 ## The menu-bar icon
 
-With **Show Seyal in the menu bar** on (Settings > General, on by default), an icon in the menu bar lists your agents and notices so you can reach the terminal while the window is minimised, on another desktop or behind other apps. The badge shows the **Needs you** count for blocked agents, pending requests and uncleared problems. (**Not in release 2026.12.16**)
+With **Show Seyal in the menu bar** on (Settings > General > Menu bar, on by default), an icon in the menu bar lists your agents and notices so you can reach the terminal while the window is minimised, on another desktop or behind other apps. The badge shows the **Needs you** count for blocked agents, pending requests and uncleared problems. (**Not in release 2026.12.16**)
 
 The menu shows the same count, agents with their workspace and state, and the latest notices. It includes Show Notifications, Jump to the Agent That Needs You, Mark All as Read, Clear All Notices, Keep Mac Awake, New Workspace, Open Seyal, Settings… and Quit. Choosing an agent brings the window forward and shows its pane.
 

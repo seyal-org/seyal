@@ -166,9 +166,9 @@ once the agent no longer waits. Error pop-ups have no timer. Toasts are announce
 above the pane-close dialog and below other overlays. With toasts off, approvals and
 questions show as the needs-you mark and in the inbox, and open only when asked for.
 Core raises alerts based on channel, sub-agent policy, mute, focus and repeated state. The development window shows
-`in_app` pop-ups at the bottom right without waiting for `notify.delay_ms`. The background service waits before sending
-`system` notifications and skips alerts that are no longer unread. A window with its own runtime sends system alerts
-without that delay. The system notification requests the sound name from alert data when one is set. Waiting agents
+`in_app` pop-ups at the bottom right without waiting for `notify.delay_ms`. The background service sends eligible
+`system` notifications immediately when the delay is zero. After a positive delay, it sends only if the alert is still unread.
+A window with its own runtime sends system alerts immediately. The system notification requests the sound name from alert data when one is set. Waiting agents
 appear under Needs you. An agent that fails, exits or finishes a turn appears under Done. A turn
 counts as finished when an agent that was working reports idle (for example from its Stop hook), or when observed
 work lasted at least three seconds. The jump key (Cmd+J, Ctrl+Shift+J elsewhere) goes to the next agent that
@@ -324,7 +324,7 @@ See [consent hardening](design/consent-hardening.md), [security](security.md) an
 | --- | --- | --- | --- |
 | `notify.channel` | `"in_app"` | app data | Core labels alerts `in_app`, `system` or `outer`, or suppresses them with `off`. Development Term uses `in_app` and `system` for desktop delivery. (**Not in release 2026.12.16** applies to Term’s routing.) |
 | `notify.position` | `"top_right"` | app data | Preferred corner in Core’s alert data. Development Term places in-app pop-ups at the bottom right. (**Not in release 2026.12.16** applies to these pop-ups.) |
-| `notify.delay_ms` | `0` | app data | Milliseconds in Core’s alert data. The development background service delays system notifications by this amount and skips alerts read in the meantime. In-app pop-ups and embedded system notifications have no such delay. (**Not in release 2026.12.16** applies to desktop delivery.) |
+| `notify.delay_ms` | `0` | app data | Milliseconds in Core’s alert data. The development background service sends eligible system alerts immediately at zero. After a positive delay, it sends only if the alert is still unread. In-app pop-ups and embedded system notifications have no such delay. (**Not in release 2026.12.16** applies to desktop delivery.) |
 | `notify.sound_done` | `"chime"` | app data | Sound name in Core’s completion alerts. Development Core also includes it in failure and finished-turn alerts and development Term passes it to the system notifier when set. (**Not in release 2026.12.16**) |
 | `notify.sound_request` | `"ping"` | app data | Sound name in Core’s blocked-agent or approval alerts. Development Term passes it to the system notifier when set. (**Not in release 2026.12.16**) |
 | `notify.subagents` | `"suppress"` | app data | Whether Core creates separate alerts for sub-agents |

@@ -21,7 +21,9 @@ Press **Cmd+D** to split right, or **Cmd+Shift+D** to split down. Click the new 
 
 ## 3. Find an action by name
 
-Press **Cmd+Shift+P**, type `split`, and press **Enter** to run a match or **Esc** to leave. On the development branch, press **Tab** in the palette to include advanced commands. (**Not in release 2026.12.16**) See [keyboard shortcuts](/start/keyboard/).
+Press **Cmd+Shift+P**, type `split`, and use the arrow keys to select a match. In release 2026.12.16, **Enter** on `pane.split` opens prompts for the pane ID, direction, and optional settings. Use the shortcuts in step 2 for an immediate split, or press **Esc** to leave the palette.
+
+On the development branch, **Split Pane** and **Split Pane Down** run at once. Press **Tab** in the palette to include advanced commands. (**Not in release 2026.12.16**) See [keyboard shortcuts](/start/keyboard/).
 
 ## 4. Close the window and come back
 

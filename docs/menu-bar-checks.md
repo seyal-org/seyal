@@ -24,7 +24,7 @@ Menus cannot be clicked by automation here (System Events is refused), so the mo
    Clear All Notices follow the counts.
 7. History > Reopen Closed Pane after closing an idle pane.
 8. Window: Minimize, Zoom, Bring All to Front, window list. Help: three links open in the default browser.
-9. Menu-bar icon (Settings > Agents > Show Seyal in the menu bar, on by default): the icon appears with a glyph that
+9. Menu-bar icon (Settings > General > Menu bar > Show Seyal in the menu bar, on by default): the icon appears with a glyph that
    reads in light and dark menu bars. Start an agent that needs you: a number appears beside the icon and the menu
    header says "1 needs you". Minimize the window, choose the agent in the icon's menu: the window returns on that
    pane. Open Seyal raises the window. Turn the setting off: the icon disappears at once.
