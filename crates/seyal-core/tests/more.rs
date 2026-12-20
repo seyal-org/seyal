@@ -641,6 +641,7 @@ fn hook_install_is_idempotent_confirmed_and_non_destructive() {
     );
     let f = d.join("settings.json");
     std::fs::write(&f, r#"{"theme":"dark","hooks":{"Stop":[{"hooks":[{"type":"command","command":"echo mine"}]}]}}"#).unwrap();
+    let original = std::fs::read_to_string(&f).unwrap();
     let dry = rt
         .call(
             "integration.hook_install",
@@ -669,10 +670,16 @@ fn hook_install_is_idempotent_confirmed_and_non_destructive() {
     assert!(d.join("settings.json.seyal.bak").exists());
     let mut un = args.clone();
     un["op"] = json!("uninstall");
+    assert!(once.starts_with(
+        r#"{"theme":"dark","hooks":{"Stop":[{"hooks":[{"type":"command","command":"echo mine"}]},"#
+    ));
+    rt.call("integration.hook_install", un.clone()).unwrap();
+    assert_eq!(std::fs::read_to_string(&f).unwrap(), original);
+    rt.call("integration.hook_install", args.clone()).unwrap();
     let mut mixed = doc;
     let owned = snip["content"]["hooks"]["Stop"][0]["hooks"][0].clone();
     mixed["hooks"]["Stop"] = json!([{"matcher": "mine", "hooks": [
-        owned, {"type":"command", "command":"echo mine # seyal-report"}
+        owned.clone(), {"type":"command", "command":"echo mine # seyal-report"}
     ]}]);
     let mixed = mixed.to_string();
     std::fs::write(&f, &mixed).unwrap();
@@ -681,13 +688,26 @@ fn hook_install_is_idempotent_confirmed_and_non_destructive() {
         false
     );
     assert_eq!(std::fs::read_to_string(&f).unwrap(), mixed);
-    rt.call("integration.hook_install", un).unwrap();
+    rt.call("integration.hook_install", un.clone()).unwrap();
     let after: Value = serde_json::from_str(&std::fs::read_to_string(&f).unwrap()).unwrap();
     assert_eq!(
         after,
         json!({"theme":"dark","hooks":{"Stop":[{"matcher":"mine","hooks":[{"type":"command","command":"echo mine # seyal-report"}]}]}})
     );
+    let metadata = format!(r#"{{"hooks":{{"Stop":[{{"matcher" : "mine","hooks":[{owned}]}}]}}}}"#);
+    std::fs::write(&f, &metadata).unwrap();
+    rt.call("integration.hook_install", un).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&f).unwrap(),
+        r#"{"hooks":{"Stop":[{"matcher" : "mine","hooks":[]}]}}"#
+    );
     for malformed in [
+        r#"{"theme":"dark","theme":"light"}"#,
+        r#"{"other":[{"key":0,"\u006bey":1}]}"#,
+        &format!(
+            r#"{{"hooks":{{"Stop":[{{"hooks":[{{"command":{}}}]}}]}}}}"#,
+            owned["command"]
+        ),
         r#"{"hooks":{"Foreign":{}}}"#,
         r#"{"hooks":{"Foreign":[null]}}"#,
     ] {
@@ -701,6 +721,59 @@ fn hook_install_is_idempotent_confirmed_and_non_destructive() {
     std::fs::write(&f, "not json").unwrap();
     assert_eq!(code(rt.call("integration.hook_install", args)), "refused");
     assert_eq!(std::fs::read_to_string(&f).unwrap(), "not json");
+}
+
+#[test]
+fn legacy_hook_install_checks_the_proposed_json_and_toml_byte_limits() {
+    let (rt, dir) = rt();
+    for (kind, name, limit) in [
+        ("claude", "limit.json", 4 * 1024 * 1024_usize),
+        ("codex", "limit.toml", 1024 * 1024),
+    ] {
+        let file = dir.join(name);
+        let args = json!({"kind": kind, "path": file, "confirm": true});
+        let settings = |room| {
+            if kind == "claude" {
+                format!(r#"{{"padding":"{}"}}"#, "x".repeat(limit - room - 14))
+            } else {
+                format!("#{}\n", "x".repeat(limit - room - 2))
+            }
+        };
+        let too_large = settings(1);
+        std::fs::write(&file, &too_large).unwrap();
+        assert_eq!(
+            code(rt.call("integration.hook_install", args.clone())),
+            "refused"
+        );
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), too_large);
+        assert!(!dir.join(format!("{name}.seyal.bak")).exists());
+
+        if kind == "claude" {
+            let empty = format!("{{{}}}", " ".repeat(limit - 3));
+            std::fs::write(&file, &empty).unwrap();
+            assert_eq!(
+                code(rt.call("integration.hook_install", args.clone())),
+                "refused"
+            );
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), empty);
+            assert!(!dir.join(format!("{name}.seyal.bak")).exists());
+        }
+
+        let fits = settings(8192);
+        std::fs::write(&file, &fits).unwrap();
+        assert_eq!(
+            rt.call("integration.hook_install", args.clone()).unwrap()["applied"],
+            true
+        );
+        assert!(std::fs::metadata(&file).unwrap().len() <= limit as u64);
+        let mut uninstall = args;
+        uninstall["op"] = json!("uninstall");
+        assert_eq!(
+            rt.call("integration.hook_install", uninstall).unwrap()["applied"],
+            true
+        );
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), fits);
+    }
 }
 
 // AGT-020, AGT-036, AGT-037, AGT-038

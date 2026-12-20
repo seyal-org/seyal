@@ -147,12 +147,37 @@ fn a_kind_with_a_hooks_profile_installs_idempotently_and_uninstalls_only_its_own
     assert_eq!(u["applied"], true, "{u}");
     let back: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
     assert_eq!(back, theirs);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), original);
     let gone = ok(
         &r,
         "hooks.uninstall",
         json!({"agent": "zeta", "confirm": true}),
     );
     assert_eq!(gone["would_change"], false);
+}
+
+#[test]
+fn profile_hook_install_checks_the_proposed_json_byte_limit() {
+    let r = Runtime::new();
+    let dir = settings_dir("output-limit");
+    load_zeta(&r, profile(&dir)).unwrap();
+    let file = home().join(dir).join("hooks.json");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let args = json!({"agent": "zeta", "confirm": true});
+    let limit = 4 * 1024 * 1024_usize;
+    let settings = |room| format!(r#"{{"padding":"{}"}}"#, "x".repeat(limit - room - 14));
+    let too_large = settings(1);
+    std::fs::write(&file, &too_large).unwrap();
+    assert_eq!(code(&r, "hooks.install", args.clone()), "refused");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), too_large);
+    assert!(!file.with_extension("json.before-seyal").exists());
+
+    let fits = settings(8192);
+    std::fs::write(&file, &fits).unwrap();
+    assert_eq!(ok(&r, "hooks.install", args.clone())["applied"], true);
+    assert!(std::fs::metadata(&file).unwrap().len() <= limit as u64);
+    assert_eq!(ok(&r, "hooks.uninstall", args)["applied"], true);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), fits);
 }
 
 #[test]
