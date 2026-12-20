@@ -1770,7 +1770,7 @@ fn fake_ssh() {
         use std::os::unix::fs::PermissionsExt;
         let d = std::env::temp_dir().join(format!("smore-ssh-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
-        let body = "#!/bin/sh\nctl=\"\"; master=0\nwhile [ $# -gt 0 ]; do case \"$1\" in --) shift; break;; -o) case \"$2\" in ControlPath=*) ctl=\"${2#ControlPath=}\";; ControlMaster=yes) master=1;; esac; shift 2;; -O) shift 2;; -p|-i|-J) shift 2;; *) shift;; esac; done\nshift\nif [ \"$master\" = 1 ]; then touch \"$ctl\"; exit 0; fi\nexec sh -c \"$1\"\n";
+        let body = "#!/bin/sh\ncase \" $* \" in *' -G '*) printf 'forkafterauthentication no\\n'; exit 0;; esac\nctl=\"\"; master=0\nwhile [ $# -gt 0 ]; do case \"$1\" in --) shift; break;; -o) case \"$2\" in ControlPath=*) ctl=\"${2#ControlPath=}\";; ControlMaster=yes) master=1;; esac; shift 2;; -O) shift 2;; -p|-i|-J) shift 2;; *) shift;; esac; done\nshift\nif [ \"$master\" = 1 ]; then touch \"$ctl\"; exit 0; fi\nexec sh -c \"$1\"\n";
         std::fs::write(d.join("ssh"), body).unwrap();
         std::fs::set_permissions(d.join("ssh"), std::fs::Permissions::from_mode(0o755)).unwrap();
         // SAFETY: set once before any test in this binary reads it (callers run fake_ssh first).

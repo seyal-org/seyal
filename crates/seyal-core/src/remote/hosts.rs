@@ -406,7 +406,7 @@ pub(crate) fn try_connection(lock: &Mutex<()>) -> Result<MutexGuard<'_, ()>, Err
 fn run_master_command(p: &Profile, ctl: &Path, op: &str, timeout: Duration) -> R<Output> {
     let mut c = crate::childenv::command(ssh::program());
     c.env("LC_ALL", "C");
-    c.args(ssh::argv(p, Some(ctl), 5, &["-O", op]));
+    c.args(ssh::argv_control(p, ctl, 5, &["-O", op]));
     crate::remote::run(c, None, timeout)
 }
 

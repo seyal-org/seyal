@@ -71,7 +71,7 @@ pub fn stub_ssh() -> PathBuf {
         std::fs::write(
             &sh,
             format!(
-                "#!/bin/sh\nfor a in \"$@\"; do case \"$a\" in stubhost-*) touch '{}'/started-\"$a\";; esac; done\nexec sleep 60\n",
+                "#!/bin/sh\ncase \" $* \" in *' -G '*) printf 'forkafterauthentication no\\n'; exit 0;; esac\nfor a in \"$@\"; do case \"$a\" in stubhost-*) touch '{}'/started-\"$a\";; esac; done\nexec sleep 60\n",
                 dir.display()
             ),
         )

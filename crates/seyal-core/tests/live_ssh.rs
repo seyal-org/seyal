@@ -191,6 +191,8 @@ fn setup() -> Option<Live> {
             + &conf("lifelinebox", "known_hosts")
             + &conf("paneeditbox", "known_hosts")
             + "  ControlMaster auto\n  ControlPersist 60\n  ConnectTimeout 3\n"
+            + &conf("forkbox", "known_hosts")
+            + "  ForkAfterAuthentication yes\n  ControlMaster auto\n  ControlPersist 60\n"
             + &conf("freepanebox", "known_hosts")
             + "  ControlMaster auto\n  ControlPersist 60\n  ControlPath freepane.sock\n"
             + &conf("forgedbox", "known_hosts_forged")
@@ -261,6 +263,9 @@ macro_rules! need_live {
         }
     };
 }
+
+#[path = "live_ssh/fork_after_authentication.rs"]
+mod fork_after_authentication;
 
 fn rt(name: &str) -> (Arc<Runtime>, PathBuf) {
     let d = std::env::temp_dir().join(format!("sylr-{}-{name}", std::process::id()));

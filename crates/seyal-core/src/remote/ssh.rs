@@ -13,7 +13,9 @@ pub type R<T> = Result<T, String>;
 
 /// The ssh program; `SEYAL_SSH` overrides it (tests and unusual installs).
 pub fn program() -> String {
-    crate::remote::ssh_program()
+    resolved_program_path(&crate::remote::ssh_program())
+        .to_string_lossy()
+        .into_owned()
 }
 
 fn resolved_program_path(program: &str) -> PathBuf {
@@ -36,33 +38,96 @@ fn resolved_program_path(program: &str) -> PathBuf {
         .unwrap_or_else(|| path.to_path_buf())
 }
 
-fn fork_after_authentication_supported(program: &Path) -> bool {
+fn probe_fork_after_authentication(program: &Path) -> Result<bool, crate::proto::ErrorBody> {
     let mut command = crate::childenv::command(program);
-    command.args(["-G", "-o", "ForkAfterAuthentication=no", "--", "localhost"]);
-    crate::childenv::run_output(command, Duration::from_secs(2), 64 * 1024)
-        .is_ok_and(|output| output.success() && output.complete)
+    command.args([
+        "-F",
+        "/dev/null",
+        "-G",
+        "-o",
+        "ForkAfterAuthentication=no",
+        "--",
+        "localhost",
+    ]);
+    let output =
+        crate::childenv::run_output(command, Duration::from_secs(2), 64 * 1024).map_err(|_| {
+            crate::runtime::err("remote_failed", "could not start the SSH capability probe")
+        })?;
+    if output.timed_out {
+        return Err(crate::runtime::err("timeout", "timed out"));
+    }
+    if !output.complete {
+        return Err(crate::runtime::err(
+            "remote_failed",
+            "SSH capability probe was inconclusive; retry the action",
+        ));
+    }
+    if output.success() {
+        return Ok(true);
+    }
+    let diagnostic = String::from_utf8_lossy(&output.stderr).to_ascii_lowercase();
+    if diagnostic.contains("forkafterauthentication")
+        && (diagnostic.contains("bad configuration option")
+            || diagnostic.contains("unknown configuration option"))
+    {
+        return Ok(false);
+    }
+    Err(crate::runtime::err(
+        "remote_failed",
+        format!(
+            "SSH capability probe exited with status {:?} without a definitive result; retry the action",
+            output.code
+        ),
+    ))
 }
 
-fn supports_fork_after_authentication() -> bool {
-    supports_fork_after_authentication_for(&program())
+/// Run once per authorized SSH action before taking any ranked runtime lock. Only a successful
+/// probe or an explicit unsupported-option diagnostic is cached; transient failures remain retryable.
+pub(crate) fn preflight_fork_after_authentication() -> Result<(), crate::proto::ErrorBody> {
+    let program = PathBuf::from(program());
+    preflight_fork_after_authentication_for(&program).map(|_| ())
 }
 
-fn supports_fork_after_authentication_for(program: &str) -> bool {
-    static SUPPORTED: OnceLock<Mutex<HashMap<PathBuf, bool>>> = OnceLock::new();
-    let program = resolved_program_path(program);
-    let cache = SUPPORTED.get_or_init(|| Mutex::new(HashMap::new()));
+fn preflight_fork_after_authentication_for(
+    program: &Path,
+) -> Result<bool, crate::proto::ErrorBody> {
+    let cache = fork_after_authentication_cache();
     let mut cache = cache
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    *cache
-        .entry(program.clone())
-        .or_insert_with(|| fork_after_authentication_supported(&program))
+    if let Some(supported) = cache.get(program) {
+        return Ok(*supported);
+    }
+    let supported = probe_fork_after_authentication(program)?;
+    cache.insert(program.to_path_buf(), supported);
+    Ok(supported)
+}
+
+fn fork_after_authentication_cache() -> &'static Mutex<HashMap<PathBuf, bool>> {
+    static SUPPORTED: OnceLock<Mutex<HashMap<PathBuf, bool>>> = OnceLock::new();
+    SUPPORTED.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn cached_fork_after_authentication() -> bool {
+    let program = PathBuf::from(program());
+    fork_after_authentication_cache()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(&program)
+        .copied()
+        .unwrap_or(false)
 }
 
 fn add_fork_after_authentication_safeguard(args: &mut Vec<String>, supported: bool) {
     if supported {
         args.extend(["-o".into(), "ForkAfterAuthentication=no".into()]);
     }
+}
+
+pub(crate) fn fork_after_authentication_args() -> Vec<String> {
+    let mut args = Vec::new();
+    add_fork_after_authentication_safeguard(&mut args, cached_fork_after_authentication());
+    args
 }
 
 /// The `[user@]host` destination.
@@ -89,6 +154,22 @@ pub fn base_args_for(
     timeout_secs: u64,
     forwarding: bool,
 ) -> Vec<String> {
+    base_args_with_capability(
+        p,
+        ctl,
+        timeout_secs,
+        forwarding,
+        cached_fork_after_authentication(),
+    )
+}
+
+fn base_args_with_capability(
+    p: &Profile,
+    ctl: Option<&Path>,
+    timeout_secs: u64,
+    forwarding: bool,
+    fork_after_authentication: bool,
+) -> Vec<String> {
     let mut a: Vec<String> = Vec::new();
     // The forward request goes to the already-running master by its control path: nothing in the
     // user's ssh config is needed, and `ssh -O forward` would ALSO request every `LocalForward`,
@@ -104,7 +185,11 @@ pub fn base_args_for(
         "-o".into(),
         format!("ConnectTimeout={}", timeout_secs.clamp(1, 120)),
     ]);
-    a.extend(profile_args(p, forwarding));
+    a.extend(profile_args_with_capability(
+        p,
+        forwarding,
+        fork_after_authentication,
+    ));
     if let Some(c) = ctl {
         a.extend(["-o".into(), format!("ControlPath={}", c.display())]);
     }
@@ -115,6 +200,14 @@ pub fn base_args_for(
 /// hardening every run carries. Shared by the non-interactive runs and the interactive session,
 /// so a saved host connects the same way in both.
 fn profile_args(p: &Profile, forwarding: bool) -> Vec<String> {
+    profile_args_with_capability(p, forwarding, cached_fork_after_authentication())
+}
+
+fn profile_args_with_capability(
+    p: &Profile,
+    forwarding: bool,
+    fork_after_authentication: bool,
+) -> Vec<String> {
     let mut a: Vec<String> = Vec::new();
     if let Some(k) = p.keepalive_secs.filter(|k| *k > 0) {
         a.extend(["-o".into(), format!("ServerAliveInterval={k}")]);
@@ -141,6 +234,7 @@ fn profile_args(p: &Profile, forwarding: bool) -> Vec<String> {
     if !forwarding {
         a.extend(["-o".into(), "ClearAllForwardings=yes".into()]);
     }
+    add_fork_after_authentication_safeguard(&mut a, fork_after_authentication);
     a
 }
 
@@ -148,18 +242,7 @@ fn profile_args(p: &Profile, forwarding: bool) -> Vec<String> {
 /// SSH commands and pane sessions reuse a master and must not probe the executable while building
 /// their argv.
 pub(crate) fn master_args(p: &Profile, ctl: &Path, timeout_secs: u64) -> Vec<String> {
-    master_args_for(p, ctl, timeout_secs, supports_fork_after_authentication())
-}
-
-fn master_args_for(
-    p: &Profile,
-    ctl: &Path,
-    timeout_secs: u64,
-    fork_after_authentication: bool,
-) -> Vec<String> {
-    let mut args = base_args(p, Some(ctl), timeout_secs);
-    add_fork_after_authentication_safeguard(&mut args, fork_after_authentication);
-    args
+    base_args(p, Some(ctl), timeout_secs)
 }
 
 /// `<base> <extra> -- dest`, ready to take a remote command or an `-O` request.
@@ -190,6 +273,18 @@ fn argv_for(
     a.push("--".into());
     a.push(destination(p));
     a
+}
+
+/// Mux control commands must not inherit a user's `ForkAfterAuthentication` setting before they
+/// connect to the owned control socket.
+pub fn argv_control(p: &Profile, ctl: &Path, timeout_secs: u64, extra: &[&str]) -> Vec<String> {
+    let mut args = reuse_options(Some(ctl));
+    args.extend(["-F".into(), "/dev/null".into()]);
+    args.extend(base_args_for(p, None, timeout_secs, false));
+    args.extend(extra.iter().map(|s| s.to_string()));
+    args.push("--".into());
+    args.push(destination(p));
+    args
 }
 
 /// Argv for an interactive shell on a saved host, run in a PTY. It carries the profile's port,
@@ -419,21 +514,20 @@ pub(crate) mod tests {
         let unsupported_path = dir.join("unsupported");
         std::fs::write(
             &supported_path,
-            "#!/bin/sh\ncase \"$*\" in *ForkAfterAuthentication*) exit 0;; esac\nexit 1\n",
+            "#!/bin/sh\ncase \"$*\" in *'-F /dev/null -G -o ForkAfterAuthentication=no -- localhost'*) printf 'forkafterauthentication no\\n'; exit 0;; esac\nexit 1\n",
         )
         .unwrap();
         std::fs::write(
             &unsupported_path,
-            "#!/bin/sh\ncase \"$*\" in *ForkAfterAuthentication*) exit 1;; esac\nexit 0\n",
+            "#!/bin/sh\ncase \"$*\" in *'-F /dev/null -G -o ForkAfterAuthentication=no -- localhost'*) echo 'Bad configuration option: ForkAfterAuthentication' >&2; exit 255;; esac\nexit 0\n",
         )
         .unwrap();
         use std::os::unix::fs::PermissionsExt;
         for path in [&supported_path, &unsupported_path] {
             std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
         }
-        let supported = supports_fork_after_authentication_for(supported_path.to_str().unwrap());
-        let unsupported =
-            supports_fork_after_authentication_for(unsupported_path.to_str().unwrap());
+        let supported = preflight_fork_after_authentication_for(&supported_path).unwrap();
+        let unsupported = preflight_fork_after_authentication_for(&unsupported_path).unwrap();
         assert!(supported);
         assert!(!unsupported);
         let mut args = Vec::new();
@@ -448,9 +542,33 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn an_inconclusive_probe_is_not_cached_as_unsupported() {
+        let dir = std::env::temp_dir().join(format!("seyal-ssh-retry-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let program = dir.join("ssh");
+        std::fs::write(
+            &program,
+            "#!/bin/sh\ncase \"$*\" in *' -G '*) echo transient >&2; exit 1;; esac\nexit 1\n",
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(preflight_fork_after_authentication_for(&program).is_err());
+        std::fs::write(
+            &program,
+            "#!/bin/sh\ncase \"$*\" in *' -G '*) printf 'forkafterauthentication no\\n'; exit 0;; esac\nexit 1\n",
+        )
+        .unwrap();
+        assert_eq!(preflight_fork_after_authentication_for(&program), Ok(true));
+        let _ = std::fs::remove_file(program);
+        let _ = std::fs::remove_dir(dir);
+    }
+
+    #[test]
     fn ssh_argument_vectors_have_well_formed_options_and_one_capability_override() {
         let profile = prof();
-        let mut master = master_args_for(&profile, Path::new("/tmp/ssh.sock"), 5, true);
+        let mut master = base_args(&profile, Some(Path::new("/tmp/ssh.sock")), 5);
+        add_fork_after_authentication_safeguard(&mut master, true);
         master.extend([
             "-o".into(),
             "ControlMaster=yes".into(),
@@ -470,6 +588,7 @@ pub(crate) mod tests {
                 5,
                 &["-O", "forward", "-L", "127.0.0.1:1:127.0.0.1:22"],
             ),
+            argv_control(&profile, Path::new("/tmp/ssh.sock"), 5, &["-O", "check"]),
             session_argv(&profile, Some(Path::new("/tmp/ssh.sock"))),
             master,
         ];
@@ -493,7 +612,8 @@ pub(crate) mod tests {
             );
         }
 
-        let supported_reuse = master_args_for(&profile, Path::new("/tmp/ssh.sock"), 5, true);
+        let mut supported_reuse = base_args(&profile, Some(Path::new("/tmp/ssh.sock")), 5);
+        add_fork_after_authentication_safeguard(&mut supported_reuse, true);
         assert_eq!(
             supported_reuse
                 .iter()
@@ -501,11 +621,18 @@ pub(crate) mod tests {
                 .count(),
             1
         );
-        let unsupported = master_args_for(&profile, Path::new("/tmp/ssh.sock"), 5, false);
+        let mut unsupported = base_args(&profile, Some(Path::new("/tmp/ssh.sock")), 5);
+        add_fork_after_authentication_safeguard(&mut unsupported, false);
         assert!(
             unsupported
                 .iter()
                 .all(|arg| arg != "ForkAfterAuthentication=no")
+        );
+        let control = argv_control(&profile, Path::new("/tmp/ssh.sock"), 5, &["-O", "exit"]);
+        assert!(
+            control
+                .windows(2)
+                .any(|pair| pair[0] == "-F" && pair[1] == "/dev/null")
         );
     }
 

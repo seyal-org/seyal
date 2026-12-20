@@ -340,7 +340,7 @@ fn a_client_that_half_closes_after_sending_still_gets_the_answer_to_its_wait() {
     rt.shutdown(Duration::from_secs(20));
 }
 
-const FAKE_SSH: &str = "#!/bin/sh\nfor last; do :; done\nexec sh -c \"$last\"\n";
+const FAKE_SSH: &str = "#!/bin/sh\ncase \" $* \" in *' -G '*) printf 'forkafterauthentication no\\n'; exit 0;; esac\nfor last; do :; done\nexec sh -c \"$last\"\n";
 
 #[test]
 fn a_remote_mutation_runs_to_completion_when_its_caller_leaves() {

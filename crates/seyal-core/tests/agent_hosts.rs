@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use seyal_core::{runtime::Runtime, server};
 
 const FAKE_SSH: &str = r#"#!/bin/sh
+case " $* " in *' -G '*) printf 'forkafterauthentication no\n'; exit 0;; esac
 D="$(dirname "$0")"
 echo "$*" >> "$D/log"
 PATH="$D:$PATH"

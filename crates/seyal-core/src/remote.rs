@@ -69,8 +69,9 @@ fn base(host: &str, timeout: Duration) -> R<Command> {
     if !valid_host(host) {
         return Err("invalid host".into());
     }
-    let mut c = crate::childenv::command(ssh_program());
+    let mut c = crate::childenv::command(ssh::program());
     c.args(HARDEN);
+    c.args(ssh::fork_after_authentication_args());
     c.args([
         "-o",
         "BatchMode=yes",
@@ -192,11 +193,15 @@ pub fn write_file_run(host: &str, path: &str, data: &[u8], timeout: Duration) ->
 
 /// Argv that opens an interactive remote session in a PTY.
 pub fn session_argv(host: &str) -> R<Vec<String>> {
-    interactive_argv(host, vec![ssh_program(), "-tt".into()]).map_err(|e| e.message)
+    let mut prefix = ssh::pane_prefix(None);
+    prefix.extend(ssh::fork_after_authentication_args());
+    interactive_argv(host, prefix).map_err(|e| e.message)
 }
 
 pub(crate) fn pane_session_argv(host: &str) -> Result<Vec<String>, crate::proto::ErrorBody> {
-    interactive_argv(host, ssh::pane_prefix(None))
+    let mut prefix = ssh::pane_prefix(None);
+    prefix.extend(ssh::fork_after_authentication_args());
+    interactive_argv(host, prefix)
 }
 
 fn interactive_argv(

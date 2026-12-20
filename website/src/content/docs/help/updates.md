@@ -20,3 +20,5 @@ Download the matching Apple Silicon archive from [Seyal releases](https://github
 ## Before restarting the service
 
 Save your work and review [session restore behavior](/terminal/session-state/). Replacing the window app and restarting the service have different consequences for running shells. Token compatibility can also change between releases. Check the [upgrade notes](https://github.com/seyal-org/seyal/blob/v2026.12.16/docs/upgrade.md) for changes that affect your version.
+
+**Not in release 2026.12.16:** Policy revision 11 uses `profile/<host_id>` in a token's `hosts` allowlist for a saved SSH profile. A scoped `remote.open_session` for that profile also needs its unprefixed SSH destination, such as `me@example.com`. Reissue the grant with both entries, for example `"hosts": ["profile/h1", "me@example.com"]`.

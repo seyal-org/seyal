@@ -296,6 +296,26 @@ impl Runtime {
 
     fn call_admitted(self: &Arc<Self>, method: &str, p: Value) -> CallResult {
         crate::schema::validate_call(method, &p).map_err(|m| err("invalid_params", m))?;
+        if matches!(
+            method,
+            "host.connect"
+                | "host.exec"
+                | "host.check"
+                | "host.api"
+                | "host.ports"
+                | "host.copy_to"
+                | "host.copy_from"
+                | "forward.open"
+                | "forward.close"
+                | "forward.socket"
+                | "remote.exec"
+                | "remote.read_file"
+                | "remote.write_file"
+                | "remote.session"
+                | "remote.open_session"
+        ) {
+            crate::remote::ssh::preflight_fork_after_authentication()?;
+        }
         if crate::access::spawn_creates(method, &p)
             && let Some(caller) = crate::access::ambient()
             && crate::access::spawn_source(&caller).is_some()

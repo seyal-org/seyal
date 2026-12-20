@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 use seyal_core::{client::Client, runtime::Runtime, server};
 
 const FAKE_SSH: &str = r#"#!/bin/sh
+case " $* " in *' -G '*) printf 'forkafterauthentication no\n'; exit 0;; esac
 D="$(dirname "$0")"
 echo "$*" >> "$D/log"
 PATH="$D:$PATH"
@@ -875,14 +876,19 @@ fn no_agent_x11_or_port_forwarding_unless_the_profile_asks_and_forwards_are_expl
     assert!(fl[0].contains("-L 127.0.0.1:48411:127.0.0.1:3000"));
     assert!(!fl[0].contains("ClearAllForwardings") && fl[0].contains("-x"));
     // ...and it never reads the user's ssh config, whose LocalForward/RemoteForward/DynamicForward
-    // entries `ssh -O forward` would otherwise request too. Every other run still reads it.
+    // entries `ssh -O forward` would otherwise request too. `-O check` and `-O exit` also ignore
+    // config because user ForkAfterAuthentication can make OpenSSH reject mux control requests.
     assert!(fl[0].contains("-F /dev/null"), "{}", fl[0]);
     assert!(
         log_lines("plain.ok")
             .iter()
             .filter(|l| !l.contains("-O forward"))
-            .all(|l| !l.contains("-F /dev/null")),
-        "only the forward request ignores the config"
+            .filter(|l| !l.contains("-O forward"))
+            .all(|l| {
+                let is_mux_control = l.contains("-O check") || l.contains("-O exit");
+                l.contains("-F /dev/null") == is_mux_control
+            }),
+        "only forward, check, and exit requests ignore user config"
     );
     // Agent forwarding is the profile's explicit opt-in, and only that.
     let a = add(&r, "agent", "agentfwd.ok", json!({"forward_agent": true}));
