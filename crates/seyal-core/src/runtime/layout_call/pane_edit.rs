@@ -22,7 +22,11 @@ fn broadcast_confirmation_hosts(
                 if let (Some(port), Some(jump)) = (fields.next(), fields.next()) {
                     return format!(
                         "{label} (port {port}, jump {})",
-                        if jump.is_empty() { "none" } else { jump }
+                        if jump.is_empty() {
+                            "from SSH config"
+                        } else {
+                            jump
+                        }
                     );
                 }
             }
@@ -611,9 +615,23 @@ mod tests {
                 "saved|h3|me@build.example|2222|jump-b".into(),
                 (label, Some("h3|me@build.example|2222|jump-b".into())),
             ),
+            (
+                "saved|h4|me@build.example|2222|".into(),
+                (
+                    "builder [me@build.example]".into(),
+                    Some("h4|me@build.example|2222|".into()),
+                ),
+            ),
+            (
+                "saved|h5|me@build.example|2222|none".into(),
+                (
+                    "builder [me@build.example]".into(),
+                    Some("h5|me@build.example|2222|none".into()),
+                ),
+            ),
         ]);
         let shown = broadcast_confirmation_hosts(&hosts);
-        assert_eq!(shown.len(), 3);
+        assert_eq!(shown.len(), 5);
         assert!(
             shown
                 .iter()
@@ -628,6 +646,16 @@ mod tests {
             shown
                 .iter()
                 .any(|label| label.ends_with("port 2222, jump jump-b)"))
+        );
+        assert!(
+            shown
+                .iter()
+                .any(|label| { label.ends_with("port 2222, jump from SSH config)") })
+        );
+        assert!(
+            shown
+                .iter()
+                .any(|label| label.ends_with("port 2222, jump none)"))
         );
     }
 }
