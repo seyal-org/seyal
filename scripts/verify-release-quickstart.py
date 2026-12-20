@@ -219,6 +219,8 @@ def guide_params(commands: list[tuple[str, str]], action: str) -> dict:
         url = urlsplit(source)
         if not source.startswith("https://") or not url.hostname or any(c.isspace() for c in source):
             raise ValueError(f"{page}: update.latest must use an HTTPS source")
+        if "\\" in url.netloc:
+            raise ValueError(f"{page}: update.latest has an invalid HTTPS authority")
         # urlsplit validates the port lazily. Check it before rewriting the scheme.
         try:
             _ = url.port
@@ -674,6 +676,7 @@ EXPECTED = {
     "pagination in the release settings query": "fenced settings.list",
     "a misspelled update source": "fenced update.latest",
     "an invalid update source port": "fenced update.latest",
+    "an invalid update source authority": "fenced update.latest",
     "a bulk reset without confirmation": "fenced settings.reset",
     "a numeric marketplace version": "fenced market.install",
 }
@@ -694,6 +697,10 @@ def invalid_update_port(params: dict) -> dict:
     url = urlsplit(params["source"])
     authority = re.sub(r":[0-9]*$", "", url.netloc)
     return {**params, "source": url._replace(netloc=f"{authority}:abc").geturl()}
+
+
+def invalid_update_authority(params: dict) -> dict:
+    return {**params, "source": params["source"].replace("example.com", "example.com\\releases", 1)}
 
 
 def static_failures(docs: Path, release: str, sha256: str) -> list[str]:
@@ -724,6 +731,7 @@ def self_test(docs: Path, release: str, sha256: str) -> int:
             "pagination in the release settings query": ("settings.list", lambda p: {**p, "limit": 3}),
             "a misspelled update source": ("update.latest", lambda p: {"sources": p["source"]}),
             "an invalid update source port": ("update.latest", invalid_update_port),
+            "an invalid update source authority": ("update.latest", invalid_update_authority),
             "a bulk reset without confirmation": ("settings.reset", lambda p: {k: v for k, v in p.items() if k != "confirm"}),
             "a numeric marketplace version": ("market.install", lambda p: {**p, "version": 1}),
         }

@@ -111,7 +111,13 @@ This command resets all shared settings to their registry defaults.
 seyal --ctl settings.reset '{"all":true,"confirm":true}'
 ```
 
-This command leaves your config file in place. In the development Settings window, **Reset all…** under **General > Configuration file** becomes available when an editable setting other than a consent setting differs from its default. It previews the reset and skips consent settings such as `mcp.grant`. (**Not in release 2026.12.16**)
+This command leaves your config file in place. To immediately reapply ordinary preferences from it, run:
+
+```sh
+seyal --ctl config reload
+```
+
+In the development Settings window, **Reset all…** under **General > Configuration file** becomes available when an editable setting other than a consent setting differs from its default. It previews the reset and skips consent settings such as `mcp.grant`. (**Not in release 2026.12.16**)
 
 ## Fonts, themes and your terminal config
 
