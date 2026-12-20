@@ -597,17 +597,15 @@ impl Runtime {
                 set_aside: false,
                 reply,
             };
-            let completion = agent
-                .record_report(report, correlated, submission.is_none())
-                .then(|| Self::agent_completion(agent, state));
+            agent.record_report(report, correlated, submission.is_none());
             let checkpoint = (correlated
                 || matches!(state, State::Working | State::Blocked)
                 || (terminal_claim && matches!(state, State::Done | State::Failed)))
             .then(|| self.note_reported(name, sid, state, correlated))
             .flatten();
             drop(agents);
-            if let Some(event) = completion {
-                self.emit("agent.state", event);
+            if correlated {
+                let _ = self.agent_state(name, Some(sid));
             }
             if let Some((dir, turn)) = checkpoint {
                 self.queue_checkpoint(name, state.to_string_lower(), dir, turn);

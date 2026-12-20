@@ -53,7 +53,7 @@ The receiving agent reports with `agent.result` from its own pane identity. Use 
  "source": "transcript", "note": "a claim from the provider's file"}
 ```
 
-Only assistant text comes back, never tool input or output or thinking. Secrets Seyal knows are masked, a message is cut to 8 KiB and a reply to 64 KiB (`truncated` says so), and only the last 1 MiB of the file is looked at. When there is nothing to read, the answer is `{"available": false, "reason": "..."}`: no hook has named a file, the agent kind has none, or the file is not one Seyal will open (outside the directories its kind allows, not a regular `.jsonl` file you own, a link, or gone). The reason never says where the file is. The text is what the provider's file claims the agent said, not proof the work is correct: check tests and diffs.
+**Not in release 2026.12.16.** Only assistant text comes back, never tool input or output or thinking. Secrets Seyal knows are masked, a message is cut to 8 KiB and a reply to 64 KiB (`truncated` says so), and only the last 1 MiB of the file is looked at. When there is nothing to read, the answer is `{"available": false, "reason": "..."}`: no hook has named a file, the agent kind has none, or the file is not one Seyal will open (outside the directories its kind allows, not a regular `.jsonl` file you own, a link, or gone). The reason never says where the file is. The text is what the provider's file claims the agent said, not proof the work is correct: check tests and diffs.
 
 ## Take over a pane
 

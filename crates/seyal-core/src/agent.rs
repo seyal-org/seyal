@@ -565,14 +565,8 @@ pub(crate) fn next_submission_generation() -> Option<u64> {
 }
 
 impl Agent {
-    /// Store an accepted report and identify the first completion for this submission.
-    pub(crate) fn record_report(
-        &mut self,
-        report: Report,
-        correlated: bool,
-        unstamped: bool,
-    ) -> bool {
-        let terminal = matches!(report.state, State::Idle | State::Done | State::Failed);
+    /// Store an accepted report for lifecycle projection.
+    pub(crate) fn record_report(&mut self, report: Report, correlated: bool, unstamped: bool) {
         if correlated {
             self.awaiting_reported_idle &= report.state != State::Idle;
             self.submission_seq = self.submission_seq.max(report.seq);
@@ -587,9 +581,6 @@ impl Agent {
             self.submission_report = None;
         }
         self.report = Some(report);
-        let completed = correlated && terminal && !self.completion_emitted;
-        self.completion_emitted |= completed;
-        completed
     }
 
     pub(crate) fn starts_reported_turn(&self, state: State) -> bool {

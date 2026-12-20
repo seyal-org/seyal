@@ -135,7 +135,7 @@ pub(crate) fn turn_ended(
         && (source == Source::Reported || worked >= REAL_TURN)
 }
 
-struct AgentStateView {
+pub(crate) struct AgentStateView {
     state: State,
     source: Source,
     text: String,
@@ -286,7 +286,7 @@ impl Runtime {
     /// caller never pairs this state with a later look at the process. `report_ended`:
     /// the agent's report no longer holds because of what the pane shows (see `report_in_force`). `agent.state` is emitted when
     /// the pair (state, wait kind) changes, so a client sees approval turn into a question.
-    fn agent_state(
+    pub(crate) fn agent_state(
         &self,
         name: &str,
         expected: Option<&str>,
@@ -386,14 +386,22 @@ impl Runtime {
         if ag.submission_generation != generation {
             return Err(err("turn_replaced", "another prompt was submitted"));
         }
+        let correlated_terminal = ag
+            .submission_report
+            .as_ref()
+            .is_some_and(|r| matches!(r.state, State::Idle | State::Done | State::Failed));
         let turn_finished = (generation == 0 || !ag.completion_emitted)
-            && (generation == 0 || action_source == Source::Observed)
-            && turn_ended(
-                ag.last_state,
-                action_state,
-                action_source,
-                now.saturating_duration_since(ag.state_since),
-            );
+            && if correlated_terminal {
+                matches!(action_state, State::Idle | State::Done | State::Failed)
+            } else {
+                (generation == 0 || action_source == Source::Observed)
+                    && turn_ended(
+                        ag.last_state,
+                        action_state,
+                        action_source,
+                        now.saturating_duration_since(ag.state_since),
+                    )
+            };
         ag.completion_emitted |= turn_finished && generation != 0;
         let submission = (turn_finished && generation != 0).then(|| crate::agent::Submission {
             session: sid.clone(),
@@ -416,6 +424,8 @@ impl Runtime {
             let mut event =
                 json!({"agent": name, "state": st, "wait": wait, "turn_finished": turn_finished});
             if let Some(submission) = submission {
+                event["session"] = json!(sid);
+                event["state"] = json!(action_state);
                 event["submission"] = json!(submission);
             }
             self.emit("agent.state", event);
@@ -726,13 +736,6 @@ impl Runtime {
         Ok(())
     }
 
-    pub(crate) fn agent_completion(agent: &Agent, state: State) -> Value {
-        json!({"agent": agent.name, "session": agent.session, "state": state,
-            "wait": agent.report.as_ref().and_then(|r| r.wait.as_ref()).map(|w| w.to_json(0)),
-            "turn_finished": true, "submission": {"session": agent.session,
-            "generation": agent.submission_generation}})
-    }
-
     pub(crate) fn apply_agent_report(
         self: &Arc<Self>,
         p: Value,
@@ -829,9 +832,7 @@ impl Runtime {
             reply: reply.clone(),
         };
         let starts_turn = a.submission.is_none() && x.starts_reported_turn(a.state);
-        let completion = x
-            .record_report(report, correlated, a.submission.is_none())
-            .then(|| Self::agent_completion(x, a.state));
+        x.record_report(report, correlated, a.submission.is_none());
         if let Some((_, _, _, Some(named))) = occupant
             && x.kind == named.kind
             && x.provider_session
@@ -854,8 +855,8 @@ impl Runtime {
         .then(|| self.note_reported(&a.agent, &sid, a.state, correlated))
         .flatten();
         drop(ag);
-        if let Some(event) = completion {
-            self.emit("agent.state", event);
+        if correlated {
+            let _ = self.agent_state(&a.agent, Some(&sid));
         }
         if let Some((dir, turn)) = checkpoint {
             self.queue_checkpoint(&a.agent, a.state.to_string_lower(), dir, turn);

@@ -383,3 +383,44 @@ fn children_stay_unsettled_until_all_live_children_report_correlated_terminal_st
     assert_eq!(children()["all_children_settled"], true);
     assert_eq!(events(), 1);
 }
+
+#[test]
+fn a_correlated_idle_completes_only_after_the_screen_approval_resolves() {
+    let r = Runtime::new();
+    ok(
+        &r,
+        "agent.start",
+        json!({"name":"late","kind":"generic","argv":["/bin/sh","-c",
+            "read task; echo 'do you want to allow this'; read answer; printf '\\033[2J\\033[H> '; sleep 60"]}),
+    );
+    let stamp = ok(&r, "agent.prompt", json!({"agent":"late","text":"go"}))["submission"].clone();
+    let get = || ok(&r, "agent.get", json!({"agent":"late"}));
+    until("the approval prompt", || {
+        get()["lifecycle_state"] == "blocked"
+    });
+    let after = r.last_seq();
+    let finished = || {
+        ok(&r, "events.poll", json!({"after":after}))
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| e["kind"] == "agent.state" && e["data"]["turn_finished"] == true)
+            .count()
+    };
+    report(&r, "idle", &stamp, None);
+    assert_eq!(finished(), 0);
+    ok(
+        &r,
+        "session.type_text",
+        json!({"session":stamp["session"], "text":"yes\n"}),
+    );
+    let wait = ok(
+        &r,
+        "agent.wait",
+        json!({"agents":["late"], "until":["idle"], "timeout_ms":5000}),
+    );
+    assert_eq!(wait["satisfied"], true, "{wait}");
+    assert_eq!(finished(), 1);
+    get();
+    assert_eq!(finished(), 1);
+}

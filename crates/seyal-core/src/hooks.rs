@@ -311,7 +311,7 @@ pub(crate) fn rewrite_json_settings(
 
 pub(crate) fn parse_json_settings(text: Option<&str>) -> Result<Value, ErrorBody> {
     Ok(match text {
-        Some(text) if !text.is_empty() => serde_json::from_str(text).map_err(|e| {
+        Some(text) => serde_json::from_str(text).map_err(|e| {
             err(
                 "refused",
                 format!("invalid JSON: {e}; the file was not touched"),
@@ -347,6 +347,10 @@ struct OwnedGroup {
     event: String,
     command: String,
     fingerprint: String,
+    #[serde(default)]
+    created_event: bool,
+    #[serde(default)]
+    created_hooks: bool,
 }
 
 #[derive(Default)]
@@ -522,12 +526,17 @@ pub(crate) fn edit_json_hooks(
         .as_object_mut()
         .ok_or_else(|| err("refused", "hooks must be an object"))?;
     let mut changes = Vec::new();
-    let mut removed_event = false;
+    let owned_hooks = created || ownership.groups.iter().any(|record| record.created_hooks);
     for (event, wanted) in rows {
         if wanted.is_none() && !hooks.contains_key(&event) {
             ownership.retain(|record| record.event != event || !known(&event, &record.command));
             continue;
         }
+        let owned_event = !hooks.contains_key(&event)
+            || ownership
+                .groups
+                .iter()
+                .any(|record| record.event == event && record.created_event);
         let list = hooks
             .entry(event.clone())
             .or_insert_with(|| json!([]))
@@ -582,6 +591,7 @@ pub(crate) fn edit_json_hooks(
                     .or_default()
                     .push(index);
                 removed = true;
+                changes.push(json!({"event": event, "command": group["hooks"][0]["command"], "action": "removed"}));
             }
             !remove
         });
@@ -597,21 +607,19 @@ pub(crate) fn edit_json_hooks(
                 ownership.changed = true;
                 ownership.groups.push(OwnedGroup {
                     event: event.clone(),
-                    command: wanted,
+                    command: wanted.clone(),
+                    created_event: owned_event,
+                    created_hooks: owned_hooks,
                     fingerprint: group_fingerprint(&group),
                 });
                 list.push(group);
+                changes.push(json!({"event": event, "command": wanted, "action": "added"}));
             }
-            changes.push(json!({"event": event, "action": if removed { "updated" } else if kept { "kept" } else { "added" }}));
-        } else if removed {
-            changes.push(json!({"event": event, "action": "removed"}));
-            if list.is_empty() {
-                hooks.remove(&event);
-                removed_event = true;
-            }
+        } else if owned_event && removed && list.is_empty() {
+            hooks.remove(&event);
         }
     }
-    if hooks.is_empty() && (created || removed_event) {
+    if hooks.is_empty() && owned_hooks {
         root.remove("hooks");
     }
     Ok(changes)
@@ -634,6 +642,7 @@ pub fn merge(
         &mut Removals::new(),
         &mut HookOwnership::default(),
     )
+    .map(|(doc, _)| doc)
 }
 
 fn merge_with_spans(
@@ -644,7 +653,7 @@ fn merge_with_spans(
     post_tool: bool,
     removals: &mut Removals,
     ownership: &mut HookOwnership,
-) -> Result<Value, ErrorBody> {
+) -> Result<(Value, Vec<Value>), ErrorBody> {
     let mut out = doc.clone();
     let rows = profile.events.iter().map(|e| {
         let wanted = install && (post_tool || e.event != OPT_IN);
@@ -653,7 +662,7 @@ fn merge_with_spans(
             wanted.then(|| command(agent, &e.event, &e.report)),
         )
     });
-    edit_json_hooks(
+    let changes = edit_json_hooks(
         &mut out,
         removals,
         rows,
@@ -661,58 +670,7 @@ fn merge_with_spans(
         |event, cmd| profile_commands(agent, event).any(|generated| generated == cmd),
         |_, cmd| install && crate::agents::integ::is_legacy_command(cmd),
     )?;
-    Ok(out)
-}
-
-/// Line diff of two texts (`-`, `+`, ` ` prefixed, unchanged context trimmed to 2 lines).
-pub fn diff(a: &str, b: &str) -> String {
-    let (x, y): (Vec<&str>, Vec<&str>) = (a.lines().collect(), b.lines().collect());
-    if x.len().saturating_mul(y.len()) > 4_000_000 {
-        return format!(
-            "(diff too large to show: {} -> {} lines)\n",
-            x.len(),
-            y.len()
-        );
-    }
-    let mut t = vec![vec![0u32; y.len() + 1]; x.len() + 1];
-    for i in (0..x.len()).rev() {
-        for j in (0..y.len()).rev() {
-            t[i][j] = if x[i] == y[j] {
-                t[i + 1][j + 1] + 1
-            } else {
-                t[i + 1][j].max(t[i][j + 1])
-            };
-        }
-    }
-    let mut lines: Vec<(char, &str)> = vec![];
-    let (mut i, mut j) = (0, 0);
-    while i < x.len() || j < y.len() {
-        if i < x.len() && j < y.len() && x[i] == y[j] {
-            lines.push((' ', x[i]));
-            i += 1;
-            j += 1;
-        } else if j < y.len() && (i == x.len() || t[i][j + 1] >= t[i + 1][j]) {
-            lines.push(('+', y[j]));
-            j += 1;
-        } else {
-            lines.push(('-', x[i]));
-            i += 1;
-        }
-    }
-    let near =
-        |k: usize| (k.saturating_sub(2)..(k + 3).min(lines.len())).any(|n| lines[n].0 != ' ');
-    let mut out = String::new();
-    let mut skipped = false;
-    for (k, (c, l)) in lines.iter().enumerate() {
-        if *c != ' ' || near(k) {
-            out.push_str(&format!("{c} {l}\n"));
-            skipped = false;
-        } else if !skipped {
-            out.push_str("  ...\n");
-            skipped = true;
-        }
-    }
-    out
+    Ok((out, changes))
 }
 
 #[derive(Deserialize)]
@@ -790,7 +748,7 @@ fn run(
     let doc = parse_json_settings(original)?;
     let mut removals = Removals::new();
     let mut ownership = HookOwnership::load(state, &file, parent.as_ref())?;
-    let merged = merge_with_spans(
+    let (merged, changes) = merge_with_spans(
         &doc,
         &a.agent,
         profile,
@@ -801,14 +759,8 @@ fn run(
     )?;
     let would_change = merged != doc;
     let after_text = rewrite_json_settings(original, &doc, &merged, &removals, true)?;
-    let shown_before = original.unwrap_or_default();
-    let diff = if would_change {
-        diff(shown_before, &after_text)
-    } else {
-        String::new()
-    };
     let mut r = json!({"agent": a.agent, "file": file.display().to_string(), "would_change": would_change,
-        "applied": false, "diff": diff});
+        "applied": false, "changes": changes});
     if !ownership.kept_user_entries.is_empty() {
         r["kept_user_entries"] = json!(ownership.kept_user_entries);
         r["ownership_note"] = json!(UNRECORDED_HOOKS_NOTE);
@@ -842,15 +794,13 @@ fn run(
         &after_text,
         MAX_FILE,
         ".before-seyal",
+        prepared,
     )? {
         r["backup"] = json!(
             file.with_file_name(format!("{name}.before-seyal"))
                 .display()
                 .to_string()
         );
-    }
-    if let Err(e) = HookOwnership::save(prepared) {
-        r["ownership_error"] = json!(e.message);
     }
     r["applied"] = json!(true);
     Ok(r)
@@ -937,8 +887,21 @@ pub(crate) fn lock_settings(dir: &std::fs::File) -> Result<std::os::fd::OwnedFd,
     if rustix::fs::FileType::from_raw_mode(stat.st_mode) != rustix::fs::FileType::RegularFile {
         return Err(err("refused", "settings lock is not a regular file"));
     }
-    flock(&fd, FlockOperation::LockExclusive).map_err(io)?;
-    Ok(fd)
+    use std::time::{Duration, Instant};
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        match flock(&fd, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => return Ok(fd),
+            Err(rustix::io::Errno::WOULDBLOCK | rustix::io::Errno::INTR) => {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    return Err(err("busy", "hook settings are locked by another action"));
+                }
+                std::thread::sleep(remaining.min(Duration::from_millis(50)));
+            }
+            Err(e) => return Err(io(e)),
+        }
+    }
 }
 
 pub(crate) fn commit_locked_settings(
@@ -948,6 +911,7 @@ pub(crate) fn commit_locked_settings(
     proposed: &str,
     limit: u64,
     suffix: &str,
+    ownership: Option<(PathBuf, Vec<u8>)>,
 ) -> Result<bool, ErrorBody> {
     use std::os::unix::fs::MetadataExt;
     let name = path
@@ -978,22 +942,78 @@ pub(crate) fn commit_locked_settings(
         }
         Ok(())
     };
-    if !write_settings_at(
-        dir,
-        name,
-        proposed.as_bytes(),
-        snapshot.map_or(0o600, |(_, mode)| *mode),
-        snapshot.is_some(),
-        check,
-    )? {
-        return Err(conflict());
-    }
-    let Some((original, _)) = snapshot else {
-        return Ok(false);
-    };
+    check()?;
+    let previous = ownership
+        .as_ref()
+        .map(
+            |(path, _)| match crate::private::read_bounded(path, MAX_FILE) {
+                Ok(bytes) => Ok(Some(bytes)),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                Err(e) => Err(err("io", format!("could not read hook ownership: {e}"))),
+            },
+        )
+        .transpose()?;
     let mut backup = name.to_owned();
     backup.push(suffix);
-    write_settings_at(dir, &backup, original.as_bytes(), 0o600, false, || Ok(()))
+    let backed_up = if let Some((original, _)) = snapshot {
+        let created =
+            write_settings_at(dir, &backup, original.as_bytes(), 0o600, false, || Ok(()))?;
+        if created {
+            if let Err(e) = dir.sync_all() {
+                let _ = rustix::fs::unlinkat(dir, &backup, rustix::fs::AtFlags::empty());
+                return Err(err("io", e.to_string()));
+            }
+        } else {
+            read_settings_at(dir, Path::new(&backup), limit)?.ok_or_else(conflict)?;
+        }
+        created
+    } else {
+        false
+    };
+    let result = (|| {
+        HookOwnership::save(ownership.clone())?;
+        if !write_settings_at(
+            dir,
+            name,
+            proposed.as_bytes(),
+            snapshot.map_or(0o600, |(_, mode)| *mode),
+            snapshot.is_some(),
+            check,
+        )? {
+            return Err(conflict());
+        }
+        Ok(())
+    })();
+    if let Err(error) = result {
+        let backup_rollback = if backed_up {
+            rustix::fs::unlinkat(dir, &backup, rustix::fs::AtFlags::empty())
+        } else {
+            Ok(())
+        };
+        if let (Some((path, bytes)), Some(previous)) = (ownership, previous)
+            && crate::private::read_bounded(&path, MAX_FILE).is_ok_and(|current| current == bytes)
+        {
+            let rollback = match previous {
+                Some(old) => crate::private::write_durable(&path, &old),
+                None => std::fs::remove_file(&path),
+            };
+            rollback.map_err(|e| {
+                err(
+                    "io",
+                    format!("{}; ownership rollback failed: {e}", error.message),
+                )
+            })?;
+        }
+        backup_rollback.map_err(|e| {
+            err(
+                "io",
+                format!("{}; backup rollback failed: {e}", error.message),
+            )
+        })?;
+        return Err(error);
+    }
+    dir.sync_all().map_err(|e| err("io", e.to_string()))?;
+    Ok(backed_up)
 }
 
 fn write_settings_at(
@@ -1034,7 +1054,6 @@ fn write_settings_at(
                 Err(e) => return Err(io_error(e.into())),
             }
         }
-        dir.sync_all().map_err(io_error)?;
         Ok(true)
     })();
     let _ = unlinkat(dir, temp.as_str(), AtFlags::empty());
@@ -1364,14 +1383,113 @@ mod tests {
         assert_eq!(std::fs::read_dir(&home).unwrap().count(), 1);
     }
 
+    const JSON_HOOK_KIND: &str = "claude";
+
     #[test]
-    fn dry_run_shows_a_diff_and_writes_nothing() {
+    fn backup_failure_does_not_install_or_record_hooks() {
+        let home = tmp("failed-backup");
+        let file = target(&prof(JSON_HOOK_KIND).unwrap(), &home);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let original = r#"{"theme":"blue"}"#;
+        std::fs::write(&file, original).unwrap();
+        std::fs::create_dir(file.with_extension("json.before-seyal")).unwrap();
+        assert!(call(&home, JSON_HOOK_KIND, true, true, false).is_err());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), original);
+        assert!(!home.join("state/hook-ownership").exists());
+    }
+
+    #[test]
+    fn ledger_write_failure_does_not_install_hooks() {
+        let home = tmp("failed-ledger");
+        let file = target(&prof(JSON_HOOK_KIND).unwrap(), &home);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let original = r#"{"theme":"blue"}"#;
+        std::fs::write(&file, original).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        let ledger_dir = home.join("state/hook-ownership");
+        std::fs::create_dir_all(&ledger_dir).unwrap();
+        std::fs::set_permissions(&ledger_dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let error = call(&home, JSON_HOOK_KIND, true, true, false).unwrap_err();
+        std::fs::set_permissions(&ledger_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(
+            error.message.contains("could not save hook ownership"),
+            "{error:?}"
+        );
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), original);
+        assert!(!file.with_extension("json.before-seyal").exists());
+    }
+
+    #[test]
+    fn a_held_settings_lock_returns_busy_without_writing() {
+        let home = tmp("busy");
+        let file = target(&prof(JSON_HOOK_KIND).unwrap(), &home);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "{}").unwrap();
+        let dir = open_settings_parent(&file, false).unwrap().unwrap();
+        let _held = lock_settings(&dir).unwrap();
+        let start = std::time::Instant::now();
+        assert_eq!(
+            call(&home, JSON_HOOK_KIND, true, true, false)
+                .unwrap_err()
+                .code,
+            "busy"
+        );
+        assert!(start.elapsed() < std::time::Duration::from_secs(5));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "{}");
+        assert!(!file.with_extension("json.before-seyal").exists());
+        assert!(!home.join("state").exists());
+    }
+
+    #[test]
+    fn uninstall_preserves_preexisting_empty_hook_containers() {
+        let home = tmp("empty-container");
+        let file = target(&prof(JSON_HOOK_KIND).unwrap(), &home);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let original = r#"{"hooks":{"Stop":[]}}"#;
+        std::fs::write(&file, original).unwrap();
+        go(&home, JSON_HOOK_KIND, true, true);
+        go(&home, JSON_HOOK_KIND, false, true);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), original);
+
+        std::fs::write(&file, "{}").unwrap();
+        go(&home, JSON_HOOK_KIND, true, true);
+        go(&home, JSON_HOOK_KIND, false, true);
+        let actual: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        assert_eq!(actual, json!({}));
+    }
+
+    #[test]
+    fn an_empty_settings_file_is_invalid_but_a_missing_file_can_be_created() {
+        let home = tmp("zero-byte");
+        let file = target(&prof(JSON_HOOK_KIND).unwrap(), &home);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "").unwrap();
+        assert_eq!(
+            call(&home, JSON_HOOK_KIND, true, true, false)
+                .unwrap_err()
+                .code,
+            "refused"
+        );
+        assert!(std::fs::read(&file).unwrap().is_empty());
+        assert!(!home.join("state").exists());
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(go(&home, JSON_HOOK_KIND, true, true)["applied"], true);
+    }
+
+    #[test]
+    fn dry_run_shows_only_hook_changes_and_writes_nothing() {
         let h = tmp("dry");
-        let r = go(&h, "claude", true, false);
+        let file = target(&prof(JSON_HOOK_KIND).unwrap(), &h);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let original = r#"{"token":"synthetic-secret-value"}"#;
+        std::fs::write(&file, original).unwrap();
+        let r = go(&h, JSON_HOOK_KIND, true, false);
         assert_eq!(r["would_change"], true);
         assert_eq!(r["applied"], false);
-        assert!(r["diff"].as_str().unwrap().contains("+ "));
-        assert!(!h.join(".claude").exists());
+        assert_eq!(r["changes"][0]["action"], "added");
+        assert!(!r.to_string().contains("synthetic-secret-value"));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), original);
+        assert!(!file.with_extension("json.before-seyal").exists());
     }
 
     #[test]
@@ -1646,6 +1764,7 @@ mod settings_transaction_tests {
                 "changed",
                 MAX_FILE,
                 ".seyal.bak",
+                None,
             )
             .unwrap_err();
             assert_eq!(error.code, "refused");
@@ -1678,6 +1797,7 @@ mod settings_transaction_tests {
             r#"{"hooks":{}}"#,
             MAX_FILE,
             ".before-seyal",
+            None,
         )
         .unwrap_err();
         assert_eq!(
