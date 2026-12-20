@@ -113,6 +113,31 @@ impl Runtime {
         extra_env: &[(String, String)],
         pane: PaneRef<'_>,
     ) -> Result<String, ErrorBody> {
+        self.new_session_for_with_meta(
+            argv,
+            cols,
+            rows,
+            cwd,
+            extra_env,
+            pane,
+            crate::runtime::state::SessMeta::default(),
+        )
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "one argument per child launch field plus metadata published with the session"
+    )]
+    pub(crate) fn new_session_for_with_meta(
+        &self,
+        argv: &[String],
+        cols: Option<u16>,
+        rows: Option<u16>,
+        cwd: Option<&Path>,
+        extra_env: &[(String, String)],
+        pane: PaneRef<'_>,
+        metadata: crate::runtime::state::SessMeta,
+    ) -> Result<String, ErrorBody> {
         self.refuse_layout_if_handed_off()?;
         if self.sessions.locked().len() >= MAX_SESSIONS {
             return Err(err("busy", "too many sessions"));
@@ -162,52 +187,16 @@ impl Runtime {
             ids.next = n;
             format!("s{n}")
         };
-        self.spawn_session_for(&id, argv, cols, rows, cwd, extra_env, pane)?;
-        // The grant that asked for it owns the program: revoking the grant closes the session.
-        self.note_owned_quiet("session", &id);
+        self.spawn_session_for_with_meta(&id, argv, cols, rows, cwd, extra_env, pane, metadata)?;
         self.emit("session.created", json!({"session": id}));
         Ok(id)
     }
 
-    /// Starts `argv` as session `id` (replacing a session that already has that id).
-    pub(crate) fn spawn_session(
-        &self,
-        id: &str,
-        argv: &[String],
-        cols: Option<u16>,
-        rows: Option<u16>,
-    ) -> Result<(), ErrorBody> {
-        self.spawn_session_in(id, argv, cols, rows, None)
-    }
-
-    pub(crate) fn spawn_session_in(
-        &self,
-        id: &str,
-        argv: &[String],
-        cols: Option<u16>,
-        rows: Option<u16>,
-        cwd: Option<&Path>,
-    ) -> Result<(), ErrorBody> {
-        self.spawn_session_env(id, argv, cols, rows, cwd, &[])
-    }
-
-    pub(crate) fn spawn_session_env(
-        &self,
-        id: &str,
-        argv: &[String],
-        cols: Option<u16>,
-        rows: Option<u16>,
-        cwd: Option<&Path>,
-        extra_env: &[(String, String)],
-    ) -> Result<(), ErrorBody> {
-        self.spawn_session_for(id, argv, cols, rows, cwd, extra_env, PaneRef::None)
-    }
-
     #[allow(
         clippy::too_many_arguments,
-        reason = "one argument per stored field; a parameter struct would only restate them"
+        reason = "one argument per stored session field plus its launch metadata"
     )]
-    pub(crate) fn spawn_session_for(
+    pub(crate) fn spawn_session_for_with_meta(
         &self,
         id: &str,
         argv: &[String],
@@ -216,6 +205,7 @@ impl Runtime {
         cwd: Option<&Path>,
         extra_env: &[(String, String)],
         pane: PaneRef<'_>,
+        metadata: crate::runtime::state::SessMeta,
     ) -> Result<(), ErrorBody> {
         // Output is coalesced by generation; clients follow it with session.wait.
         let mut env = crate::agents::spawn_env();
@@ -235,11 +225,18 @@ impl Runtime {
         env.extend(extra_env.iter().cloned());
         // Before the shell integration rewrites an empty argv (bash gets a command line).
         let login_shell = argv.is_empty();
-        let argv = self
-            .child_setup(id, argv, &mut env, pane)
-            .inspect_err(|_| {
-                self.drop_session_env(id);
-            })?;
+        let argv = match self.child_setup(id, argv, &mut env, pane) {
+            Ok(argv) => argv,
+            Err(error) => {
+                self.cleanup_unpublished_session(id, None);
+                return Err(error);
+            }
+        };
+        let pane_token = env
+            .iter()
+            .rev()
+            .find(|(key, _)| key == "SEYAL_PANE_TOKEN")
+            .map(|(_, secret)| secret.clone());
         let argv = argv.as_slice();
         let env: Vec<(&str, &std::ffi::OsStr)> = env
             .iter()
@@ -267,10 +264,15 @@ impl Runtime {
             },
         )
         .map_err(|e| {
-            self.drop_session_env(id);
+            self.cleanup_unpublished_session(id, pane_token.as_deref());
             err("spawn_failed", e.to_string())
         })?;
         s.set_login_shell(login_shell);
+        #[cfg(test)]
+        self.checkpoint_session_start(
+            crate::runtime::SessionStartCheckpoint::ProcessStarted,
+            s.pids().0.and_then(|pid| i32::try_from(pid).ok()),
+        );
         // The cursor shape and blink the settings choose, until a program asks for another.
         s.set_start_cursor(
             crate::screen_sync::cursor_style_named(&self.setting_str("term.cursor_style"))
@@ -283,12 +285,34 @@ impl Runtime {
         );
         // Re-check the cap where we insert, so concurrent creates cannot exceed it.
         let mut m = self.sessions.locked();
+        if metadata.origin == Some("resumed") && !m.contains_key(id) {
+            drop(m);
+            self.cleanup_unpublished_session(id, pane_token.as_deref());
+            return Err(err(
+                "not_found",
+                format!("restored session {id} was closed before it could be resumed"),
+            ));
+        }
         if m.len() >= MAX_SESSIONS && !m.contains_key(id) {
             drop(m);
-            self.drop_session_env(id);
+            self.cleanup_unpublished_session(id, pane_token.as_deref());
             return Err(err("busy", "too many sessions"));
         }
+        let live: std::collections::HashSet<String> = m.keys().cloned().collect();
+        if let Err(error) = self.admit_session_publication(&live, id) {
+            drop(m);
+            self.cleanup_unpublished_session(id, pane_token.as_deref());
+            return Err(error);
+        }
         m.insert(id.to_string(), Arc::new(s));
+        // The metadata table is unranked and never takes the session lock. Publish metadata in
+        // the same transaction so readers cannot observe a live session without its launch data.
+        let mut table = self.st.meta.locked();
+        table.insert(id.to_string(), metadata);
+        drop(table);
+        self.tokens()
+            .replace_pane_credentials(id, pane_token.as_deref());
+        drop(m);
         Ok(())
     }
 
@@ -330,6 +354,23 @@ impl Runtime {
             self.model.locked().session_names.remove(id);
             self.emit("session.closed", json!({"session": id}));
         }
+        self.prune_session_meta(id);
+    }
+
+    /// Retains launch metadata only while a session, pane or undo entry can still present it.
+    pub(super) fn prune_session_meta(&self, id: &str) {
+        let sessions = self.sessions.locked();
+        let live = sessions.contains_key(id);
+        let pane = self.model.locked().panes.iter().any(|p| p.session == id);
+        let undo = self
+            .undo_closed
+            .locked()
+            .iter()
+            .any(|closed| closed.pane.session == id);
+        if !live && !pane && !undo {
+            self.st.meta.locked().remove(id);
+        }
+        drop(sessions);
     }
 
     /// Drops the undo entries of panes that were closed out of `tabs`, which no longer exist, and
@@ -386,5 +427,66 @@ impl Runtime {
             .get(id)
             .cloned()
             .ok_or_else(|| err("not_found", format!("no session {id}")))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn metadata_tracks_real_detach_close_and_undo_lifecycle_actions() {
+        let rt = Runtime::new();
+        assert!(rt.st.meta.locked().is_empty());
+        let first = rt
+            .call("pane.new", json!({"argv": ["/bin/sh", "-c", "sleep 30"]}))
+            .unwrap();
+        let first_session = first["session"].as_str().unwrap().to_string();
+        let first_pane = first["pane"].as_str().unwrap().to_string();
+        assert!(rt.st.meta.locked().contains_key(&first_session));
+
+        rt.call("pane.detach", json!({"pane": first_pane})).unwrap();
+        assert!(rt.st.meta.locked().contains_key(&first_session));
+        assert!(rt.session(&first_session).is_some());
+        rt.call("session.close", json!({"session": first_session}))
+            .unwrap();
+        assert!(rt.st.meta.locked().is_empty());
+
+        let second = rt
+            .call("pane.new", json!({"argv": ["/bin/sh", "-c", "sleep 30"]}))
+            .unwrap();
+        let session = second["session"].as_str().unwrap().to_string();
+        let pane = second["pane"].as_str().unwrap().to_string();
+        rt.call("pane.close", json!({"pane": pane, "confirm": true}))
+            .unwrap();
+        assert!(rt.st.meta.locked().contains_key(&session));
+        assert!(!rt.model.locked().panes.iter().any(|p| p.session == session));
+        assert!(
+            rt.undo_closed
+                .locked()
+                .iter()
+                .any(|closed| closed.pane.session == session)
+        );
+        let listing = rt.call("session.list", json!({})).unwrap();
+        assert_eq!(
+            listing
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|entry| entry["session"] == session)
+                .unwrap()["origin"],
+            "created"
+        );
+
+        let reopened = rt.call("pane.reopen", json!({})).unwrap();
+        assert_eq!(reopened["session"], session);
+        assert!(rt.st.meta.locked().contains_key(&session));
+        let pane = reopened["pane"].as_str().unwrap();
+        rt.call("pane.detach", json!({"pane": pane})).unwrap();
+        assert!(rt.st.meta.locked().contains_key(&session));
+        rt.call("session.close", json!({"session": session}))
+            .unwrap();
+        assert!(rt.st.meta.locked().is_empty());
+        let _ = rt.shutdown(Duration::from_secs(1));
     }
 }

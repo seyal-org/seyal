@@ -108,6 +108,12 @@ pub struct Runtime {
     pub(crate) requests: Mutex<crate::requests::Requests>,
     pub(crate) pane_tree: crate::lockrank::Ranked<crate::pane_spawn::Tree>,
     pub(crate) pane_spawn_serial: Mutex<()>,
+    /// Serializes replacements of an existing session id while its next process is prepared.
+    pub(crate) session_replace_serial: Mutex<()>,
+    #[cfg(test)]
+    pub(crate) session_start_checkpoint: Mutex<Option<SessionStartHook>>,
+    #[cfg(test)]
+    pub(crate) test_session_quota: std::sync::atomic::AtomicUsize,
     /// Programs being started that are not yet recorded (`pane_peer::Starting`).
     pub(crate) starting: crate::pane_peer::Starting,
     pub(crate) approvals: Mutex<crate::approvals::Approvals>,
@@ -159,6 +165,17 @@ pub struct Runtime {
     detect_names: Mutex<HashMap<String, (i32, String, String)>>,
     observed_agents: Mutex<std::collections::HashMap<String, String>>,
     pub(crate) timeline: Mutex<crate::timeline::Recorder>,
+}
+
+#[cfg(test)]
+pub(crate) type SessionStartHook =
+    Arc<dyn Fn(&Runtime, SessionStartCheckpoint, Option<i32>) + Send + Sync>;
+
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SessionStartCheckpoint {
+    ProcessStarted,
+    ConsentChecked,
 }
 
 #[derive(Clone)]
@@ -409,6 +426,11 @@ impl Runtime {
                 "pane_tree",
             ),
             pane_spawn_serial: Mutex::default(),
+            session_replace_serial: Mutex::default(),
+            #[cfg(test)]
+            session_start_checkpoint: Mutex::new(None),
+            #[cfg(test)]
+            test_session_quota: std::sync::atomic::AtomicUsize::new(0),
             starting: Default::default(),
             approvals: Mutex::new(Default::default()),
             request_cv: std::sync::Condvar::new(),
@@ -591,14 +613,22 @@ impl Runtime {
         DispatchDeferral { rt: self, outer }
     }
 
+    #[cfg(test)]
+    pub(crate) fn checkpoint_session_start(&self, point: SessionStartCheckpoint, pid: Option<i32>) {
+        let hook = self
+            .session_start_checkpoint
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        if let Some(hook) = hook {
+            hook(self, point, pid);
+        }
+    }
+
     /// The token table, validated first if a panic poisoned its lock (see `Tokens::revalidate`).
     /// Every use that decides access goes through here, so a poisoned table is never served as is.
-    pub(crate) fn tokens(&self) -> std::sync::MutexGuard<'_, crate::security::token::Tokens> {
-        let mut g = self
-            .rx
-            .tokens
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+    pub(crate) fn tokens(&self) -> crate::lockrank::RankGuard<'_, crate::security::token::Tokens> {
+        let mut g = self.rx.tokens.locked();
         if self.rx.tokens.is_poisoned() {
             g.revalidate();
             self.rx.tokens.clear_poison();

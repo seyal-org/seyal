@@ -174,13 +174,18 @@ impl Runtime {
             }
             "remote.session" => {
                 let argv = crate::remote::session_argv(&a.host).map_err(fail)?;
-                let session = self.new_session(&argv, a.cols, a.rows)?;
-                self.st
-                    .meta
-                    .locked()
-                    .entry(session.clone())
-                    .or_default()
-                    .host = Some(a.host.clone());
+                let session = self.new_session_for_with_meta(
+                    &argv,
+                    a.cols,
+                    a.rows,
+                    None,
+                    &[],
+                    crate::pane_env::PaneRef::None,
+                    crate::runtime::state::SessMeta {
+                        host: Some(a.host.clone()),
+                        ..Default::default()
+                    },
+                )?;
                 Ok(json!({"session": session}))
             }
             other => Err(err("unknown_method", format!("no action {other}"))),
@@ -315,12 +320,14 @@ impl Runtime {
                 Ok(Value::Null)
             }
             "session.close" => {
+                let _replace = self.session_replace_serial.locked();
                 let a: Id = params(p)?;
                 self.get(&a.session)?;
                 self.end_session(&a.session);
                 self.undo_closed
                     .locked()
                     .retain(|c| c.pane.session != a.session);
+                self.prune_session_meta(&a.session);
                 self.save_layout();
                 Ok(Value::Null)
             }

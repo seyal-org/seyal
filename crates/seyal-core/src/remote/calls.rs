@@ -520,12 +520,10 @@ impl Runtime {
     /// Whether a token is still valid (not revoked, not expired).
     pub(crate) fn token_active(&self, id: &str) -> bool {
         let at = token::now();
-        self.tokens().items.iter().any(|g| {
-            g.id == id
-                && g.active(at)
-                && g.policy_revision
-                    .is_none_or(|r| r == crate::policy::POLICY_REVISION)
-        })
+        self.tokens()
+            .items
+            .iter()
+            .any(|g| g.id == id && g.authenticatable(at))
     }
 
     pub(crate) fn ports_result(o: &Output) -> CallResult {

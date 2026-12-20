@@ -49,7 +49,10 @@ impl Runtime {
                     .and_then(|c| c["client"].as_str().map(String::from))
             });
         let id = p["session"].as_str().unwrap_or("").to_string();
-        self.get(&id)?;
+        let sessions = self.sessions.locked();
+        if !sessions.contains_key(&id) {
+            return Err(err("not_found", format!("no session {id}")));
+        }
         {
             let mut meta = self.st.meta.locked();
             let md = meta.entry(id.clone()).or_default();
@@ -67,6 +70,7 @@ impl Runtime {
                 (None, None) => {}
             }
         }
+        drop(sessions);
         self.call_core("session.resize", p)
     }
 
@@ -82,37 +86,42 @@ impl Runtime {
                     expected_owner: Option<String>,
                 }
                 let mut a: A = params(p)?;
-                self.get(&a.session)?;
+                let sessions = self.sessions.locked();
+                if !sessions.contains_key(&a.session) {
+                    return Err(err("not_found", format!("no session {}", a.session)));
+                }
                 if a.client.is_none() {
                     a.client = crate::runtime::state::current_ctx()
                         .and_then(|c| c["client"].as_str().map(String::from));
                 }
-                let mut meta = self.st.meta.locked();
-                let md = meta.entry(a.session.clone()).or_default();
-                let previous = md.resize_owner.clone();
-                if a.expected_owner
-                    .as_ref()
-                    .is_some_and(|owner| previous.as_ref() != Some(owner))
-                {
-                    return Err(err("resize_denied", "the resize owner changed"));
-                }
-                if let Some(c) = &a.client {
-                    if c.is_empty() || c.len() > 64 {
-                        return Err(err("invalid_params", "client must be 1..64 characters"));
+                let (previous, owner) = {
+                    let mut meta = self.st.meta.locked();
+                    let md = meta.entry(a.session.clone()).or_default();
+                    let previous = md.resize_owner.clone();
+                    if a.expected_owner
+                        .as_ref()
+                        .is_some_and(|owner| previous.as_ref() != Some(owner))
+                    {
+                        return Err(err("resize_denied", "the resize owner changed"));
                     }
-                    if previous.as_ref().is_some_and(|o| o != c) && !a.takeover {
-                        return Err(err(
-                            "resize_denied",
-                            format!(
-                                "owned by {}; pass takeover:true",
-                                previous.unwrap_or_default()
-                            ),
-                        ));
+                    if let Some(c) = &a.client {
+                        if c.is_empty() || c.len() > 64 {
+                            return Err(err("invalid_params", "client must be 1..64 characters"));
+                        }
+                        if previous.as_ref().is_some_and(|o| o != c) && !a.takeover {
+                            return Err(err(
+                                "resize_denied",
+                                format!(
+                                    "owned by {}; pass takeover:true",
+                                    previous.unwrap_or_default()
+                                ),
+                            ));
+                        }
+                        md.resize_owner = Some(c.clone());
                     }
-                    md.resize_owner = Some(c.clone());
-                }
-                let owner = md.resize_owner.clone();
-                drop(meta);
+                    (previous, md.resize_owner.clone())
+                };
+                drop(sessions);
                 if owner != previous {
                     self.emit(
                         "session.resize_owner",

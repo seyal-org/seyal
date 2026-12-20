@@ -831,10 +831,12 @@ fn spawn_tokens(body: &str) -> bool {
         || [
             "new_session(",
             "new_session_for(",
+            "new_session_for_with_meta(",
             "new_session_with(",
             "new_session_in(",
             "spawn_session(",
             "spawn_session_for(",
+            "spawn_session_for_with_meta(",
             "spawn_session_in(",
             "spawn_session_env(",
         ]
