@@ -190,3 +190,113 @@ fn a_fictional_kind_with_legacy_json_data_gets_the_older_installer() {
         serde_json::from_str(&std::fs::read_to_string(&f).unwrap()).unwrap();
     assert_eq!(after, theirs);
 }
+
+/// The exact line an installed hook runs for `state`, as the older installer has always written it.
+fn report_line(state: &str) -> String {
+    let wait = if state == "blocked" {
+        r#","wait":{"kind":"approval","confidence":"high"}"#
+    } else {
+        ""
+    };
+    format!(
+        r#"[ -n "$SEYAL_AGENT_REPORT" ] && printf '{{"token":"%s","seq":%s,"state":"{state}"{wait}}}\n' "$SEYAL_AGENT_TOKEN" "$(date +%s)" >> "$SEYAL_AGENT_REPORT" # seyal-report"#
+    )
+}
+
+#[test]
+fn the_built_in_legacy_installers_output_is_pinned() {
+    let r = seyal_core::runtime::Runtime::new();
+    let entry =
+        |state: &str| json!([{"hooks": [{"type": "command", "command": report_line(state)}]}]);
+    let snip = r
+        .call("integration.hook_snippet", json!({"kind": "claude"}))
+        .unwrap();
+    let expected = json!({
+        "UserPromptSubmit": entry("working"),
+        "PermissionRequest": entry("blocked"),
+        "Stop": entry("idle"),
+    });
+    assert_eq!(snip["content"], json!({"hooks": expected}));
+    assert_eq!(
+        snip["events"],
+        json!([
+            ["UserPromptSubmit", "working"],
+            ["PermissionRequest", "blocked"],
+            ["Stop", "idle"]
+        ])
+    );
+
+    let dir = common::root().join("pinned-legacy");
+    std::fs::create_dir_all(&dir).unwrap();
+    let f = dir.join("settings.json");
+    r.call(
+        "integration.hook_install",
+        json!({"kind": "claude", "path": f.to_str().unwrap(), "confirm": true}),
+    )
+    .unwrap();
+    let text = std::fs::read_to_string(&f).unwrap();
+    let doc: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(doc, json!({"hooks": expected}));
+    assert_eq!(text, serde_json::to_string_pretty(&doc).unwrap());
+
+    let codex = r
+        .call("integration.hook_snippet", json!({"kind": "codex"}))
+        .unwrap();
+    assert_eq!(
+        codex["content"],
+        format!("notify = [\"/bin/sh\", \"-c\", {:?}]", report_line("idle"))
+    );
+    assert_eq!(codex["events"], json!([["agent-turn-complete", "idle"]]));
+}
+
+#[test]
+fn a_custom_toml_kind_gets_the_notify_shape_and_only_the_one_event() {
+    let r = seyal_core::runtime::Runtime::new();
+    let load = |events: serde_json::Value| {
+        let m = json!({"version": 1, "kinds": {"eta": {"command": ["eta-not-installed"],
+            "legacy_hooks": {"mechanism": "toml_notify", "events": events}}}});
+        r.call("agent.manifest_load", json!({"json": m.to_string()}))
+    };
+    // Only the event the preview reports, with the state it reports, is accepted.
+    assert!(load(json!([["other-event", "idle"]])).is_err());
+    assert!(load(json!([["agent-turn-complete", "working"]])).is_err());
+    load(json!([["agent-turn-complete", "idle"]])).unwrap();
+    let snip = r
+        .call("integration.hook_snippet", json!({"kind": "eta"}))
+        .unwrap();
+    assert_eq!(snip["format"], "toml");
+    assert_eq!(
+        snip["content"],
+        format!("notify = [\"/bin/sh\", \"-c\", {:?}]", report_line("idle"))
+    );
+}
+
+#[test]
+fn legacy_hook_events_and_removals_may_not_overlap() {
+    let r = seyal_core::runtime::Runtime::new();
+    let m = json!({"version": 1, "kinds": {"kappa": {"command": ["kappa-not-installed"],
+        "legacy_hooks": {"mechanism": "json", "events": [["Go", "working"]], "remove": ["Go"]}}}});
+    let e = r
+        .call("agent.manifest_load", json!({"json": m.to_string()}))
+        .unwrap_err();
+    assert_eq!(e.code, "invalid_manifest", "{}", e.message);
+}
+
+#[test]
+fn changing_only_legacy_hooks_of_an_existing_kind_needs_approval() {
+    use seyal_core::access::{Caller, with_caller};
+    let r = seyal_core::runtime::Runtime::new();
+    let mut tuner = Caller::full();
+    tuner.scopes.retain(|s| s != "approve");
+    let load = |event: &str, who: Option<Caller>| {
+        let m = json!({"version": 1, "kinds": {"zeta": {"command": ["zeta-not-installed"],
+            "legacy_hooks": {"mechanism": "json", "events": [[event, "idle"]]}}}});
+        with_caller(who, || {
+            r.call("agent.manifest_load", json!({"json": m.to_string()}))
+        })
+    };
+    // A new kind is a control action; changing its installer afterwards is not.
+    load("Halt", Some(tuner.clone())).unwrap();
+    assert_eq!(load("Stop", Some(tuner)).unwrap_err().code, "denied");
+    load("Stop", None).unwrap();
+}

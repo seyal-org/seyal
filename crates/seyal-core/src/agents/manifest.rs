@@ -772,6 +772,18 @@ fn validate_legacy_hooks(k: &str, l: &LegacyHooks) -> Option<String> {
     if !l.remove.iter().all(|e| plain(e, true)) {
         return Some(format!("{k}: legacy_hooks.remove takes plain event names"));
     }
+    if l.remove.iter().any(|e| seen.contains(e.as_str())) {
+        return Some(format!(
+            "{k}: legacy_hooks.remove may not name an event that events installs"
+        ));
+    }
+    if l.mechanism == LegacyMechanism::TomlNotify
+        && l.events[..] != [("agent-turn-complete".to_string(), "idle".to_string())]
+    {
+        return Some(format!(
+            "{k}: a toml_notify legacy_hooks entry is exactly [\"agent-turn-complete\", \"idle\"]"
+        ));
+    }
     None
 }
 

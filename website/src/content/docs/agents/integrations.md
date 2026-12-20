@@ -29,6 +29,14 @@ The first edit to an existing configuration keeps a `.before-seyal` backup. Inst
 
 **Not in release 2026.12.16:** the older `integration.hook_install` action also picks its method from the kind's manifest, in an optional `legacy_hooks` entry (`mechanism` `json` or `toml_notify`, `events` as `[event, state]` rows, and for `json` a `remove` list of old events to clear). A kind without it gets the same "unsupported" answer as before.
 
+**Not in release 2026.12.16:** each `legacy_hooks` state is `working`, `blocked` or `idle`, and a `json` event may not also be listed in `remove`.
+
+**Not in release 2026.12.16:** a `toml_notify` entry is a single row, exactly `["agent-turn-complete", "idle"]`.
+
+**Not in release 2026.12.16:** uninstalling also clears Seyal's own entries under event names the built-in data for that kind used, so a renamed event leaves nothing behind. Entries you wrote are never touched.
+
+**Not in release 2026.12.16:** changing `legacy_hooks` on a kind that already exists needs approval, as changing its `hooks` profile does.
+
 ## Add hooks for another agent kind
 
 **Not in release 2026.12.16.** An agent kind with a manifest entry can carry a `hooks` profile, and then `hook install <kind>` works for it with no change to Seyal. Load the manifest with `agent.manifest_load` ([detection manifests](/agents/#detection-manifests-and-labels)). The profile has three parts:

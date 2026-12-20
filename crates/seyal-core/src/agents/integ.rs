@@ -266,11 +266,6 @@ fn legacy_hooks(rt: &Arc<Runtime>, kind: &str) -> Option<LegacyHooks> {
     })
 }
 
-/// The state a TOML `notify` entry reports (its manifest data has one row).
-fn notify_state(l: &LegacyHooks) -> &str {
-    l.events.first().map_or("idle", |(_, s)| s.as_str())
-}
-
 fn snippet(kind: &str, l: &LegacyHooks) -> Value {
     let approval = "yes: you apply it (integration.hook_install with confirm) or paste it yourself";
     match l.mechanism {
@@ -290,7 +285,7 @@ fn snippet(kind: &str, l: &LegacyHooks) -> Value {
         }
         LegacyMechanism::TomlNotify => {
             json!({"kind": kind, "format": "toml", "target_hint": "config.toml: a top-level notify entry",
-            "content": format!("notify = [\"/bin/sh\", \"-c\", {:?}]", report_cmd(notify_state(l))), "events": l.events, "verified": false,
+            "content": format!("notify = [\"/bin/sh\", \"-c\", {:?}]", report_cmd("idle")), "events": l.events, "verified": false,
             "needs_approval": approval})
         }
     }
@@ -407,7 +402,31 @@ fn toml_install(pp: &Path, install: bool, confirm: bool, snippet: &str) -> CallR
     Ok(json!({"applied": !unchanged, "changes": changes, "idempotent": true}))
 }
 
-fn merge_hooks(doc: &mut Value, legacy: &LegacyHooks, install: bool) -> Vec<Value> {
+/// Event names this installer may own for a kind: the manifest's current rows and removals plus
+/// those of the built-in data for the same kind, so entries an earlier manifest installed under
+/// another name are still cleared. Only entries carrying `MARK` are ever touched.
+fn owned_events(kind: &str, legacy: &LegacyHooks) -> Vec<String> {
+    let builtin = crate::agents::manifest::Manifest::builtin()
+        .kinds
+        .remove(kind)
+        .and_then(|k| k.legacy_hooks);
+    let mut names: Vec<String> = vec![];
+    for l in builtin.iter().chain(std::iter::once(legacy)) {
+        for e in l.events.iter().map(|(e, _)| e).chain(l.remove.iter()) {
+            if !names.contains(e) {
+                names.push(e.clone());
+            }
+        }
+    }
+    names
+}
+
+fn merge_hooks(
+    doc: &mut Value,
+    legacy: &LegacyHooks,
+    owned: &[String],
+    install: bool,
+) -> Vec<Value> {
     let mut changes = vec![];
     if !doc.is_object() {
         return changes;
@@ -429,7 +448,12 @@ fn merge_hooks(doc: &mut Value, legacy: &LegacyHooks, install: bool) -> Vec<Valu
         .events
         .iter()
         .map(|(e, s)| (e.as_str(), Some(s.as_str())))
-        .chain(legacy.remove.iter().map(|e| (e.as_str(), None)));
+        .chain(
+            owned
+                .iter()
+                .filter(|e| !legacy.events.iter().any(|(n, _)| n == *e))
+                .map(|e| (e.as_str(), None)),
+        );
     for (event, state) in rows {
         if state.is_none() && !hooks.contains_key(event) {
             continue;
@@ -548,7 +572,8 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 ));
             }
             let before = doc.clone();
-            let changes = merge_hooks(&mut doc, &legacy, install);
+            let owned = owned_events(kind, &legacy);
+            let changes = merge_hooks(&mut doc, &legacy, &owned, install);
             let unchanged = doc == before;
             if p["confirm"] != true {
                 return Ok(
@@ -720,6 +745,9 @@ mod hook_tests {
         json!([{"hooks": [{"type": "command", "command": report_cmd(state)}]}])
     }
 
+    /// The built-in kind these tests exercise.
+    const KIND: &str = "claude";
+
     fn legacy_of(kind: &str) -> LegacyHooks {
         crate::agents::manifest::Manifest::builtin().kinds[kind]
             .legacy_hooks
@@ -736,8 +764,9 @@ mod hook_tests {
             "Notification": [theirs.clone(), ours("blocked")[0].clone()],
             "Stop": ours("idle"),
         }});
-        let legacy = legacy_of("claude");
-        let changes = merge_hooks(&mut doc, &legacy, true);
+        let legacy = legacy_of(KIND);
+        let owned = owned_events(KIND, &legacy);
+        let changes = merge_hooks(&mut doc, &legacy, &owned, true);
         assert!(
             changes.contains(&json!({"event": "Notification", "action": "removed"})),
             "{changes:?}"
@@ -752,18 +781,37 @@ mod hook_tests {
         assert_eq!(doc["model"], "x");
         // Again: the same document.
         let once = doc.clone();
-        merge_hooks(&mut doc, &legacy, true);
+        merge_hooks(&mut doc, &legacy, &owned, true);
         assert_eq!(doc, once);
         // Uninstall leaves the user's entries and nothing of ours.
-        merge_hooks(&mut doc, &legacy, false);
+        merge_hooks(&mut doc, &legacy, &owned, false);
         assert_eq!(
             doc,
             json!({"model": "x", "hooks": {"Notification": [theirs]}})
         );
         // A legacy-only entry (nothing else of theirs) goes without leaving an empty list.
         let mut old = json!({"hooks": {"Notification": ours("blocked")}});
-        merge_hooks(&mut old, &legacy, true);
+        merge_hooks(&mut old, &legacy, &owned, true);
         assert!(old["hooks"].get("Notification").is_none(), "{old}");
+    }
+
+    /// A manifest update that renames an event must not strand the hook installed under the old name.
+    #[test]
+    fn uninstall_clears_entries_under_event_names_an_earlier_manifest_used() {
+        let theirs = json!({"hooks": [{"type": "command", "command": "mine"}]});
+        let built_in = legacy_of(KIND);
+        let mut doc = json!({"hooks": {"Stop": [theirs.clone()]}});
+        merge_hooks(&mut doc, &built_in, &owned_events(KIND, &built_in), true);
+        let mut renamed = built_in.clone();
+        renamed.events[2].0 = "SessionEnd".into();
+        let owned = owned_events(KIND, &renamed);
+        merge_hooks(&mut doc, &renamed, &owned, false);
+        assert_eq!(doc, json!({"hooks": {"Stop": [theirs]}}), "{doc}");
+        // Reinstalling under the new name also clears the old name's entry.
+        let mut doc = json!({"hooks": {"Stop": ours("idle")}});
+        merge_hooks(&mut doc, &renamed, &owned, true);
+        assert!(doc["hooks"].get("Stop").is_none(), "{doc}");
+        assert!(doc["hooks"]["SessionEnd"].is_array());
     }
 
     #[test]
