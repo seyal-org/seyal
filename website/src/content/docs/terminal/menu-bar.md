@@ -16,7 +16,7 @@ The menu bar includes Seyal’s workspace, pane and notification commands alongs
 | Edit | Copy, Paste, Find |
 | View | Sidebar, changed files, folder, activity (agents and background work), next and previous tab and pane, text size (Enter Full Screen is macOS's own item) |
 | Notifications | Show notifications, jump to the agent that needs you, mark all as read, clear all notices |
-| History | Reopen the last closed pane |
+| History | [Undo a pane close](/terminal/session-state/) |
 | Window | Minimize, Zoom, Bring All to Front and the list of windows |
 | Help | Getting started, configuration and keyboard shortcuts on this site |
 

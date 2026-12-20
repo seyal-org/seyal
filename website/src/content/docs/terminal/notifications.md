@@ -25,7 +25,7 @@ Use Up and Down to move between entries, Left and Right to move between buttons,
 
 In release 2026.12.16, the background service sends a system notification when an agent becomes blocked or finishes, unless a focused window is already showing its pane. This happens regardless of `notify.channel`.
 
-On the development branch, the default `notify.channel = "in_app"` routes agent alerts to the window. With `notify.channel = "system"`, the service can send system alerts for agents that need you, fail or finish. It skips panes already visible in a focused window and drops a delayed alert if you look at the pane during the `notify.delay_ms` wait. (**Not in release 2026.12.16**)
+On the development branch, the default `notify.channel = "in_app"` shows agent pop-ups at the bottom right without waiting for `notify.delay_ms`. With `notify.channel = "system"`, the background service can notify when an agent needs you, fails or finishes. It skips agents already visible in a focused window and waits for `notify.delay_ms`, then sends only if the alert is still unread. A window with its own embedded runtime sends system alerts immediately. (**Not in release 2026.12.16**)
 
 ## Answer a request or approval
 
@@ -44,11 +44,13 @@ An action approval covers the specific action and parameters presented to you.
 
 **Not in release 2026.12.16.**
 
-Errors stay on screen until you dismiss them. Press **Cmd+Shift+Backspace** (**Ctrl+Shift+Backspace** on Linux and Windows) to dismiss the newest one, or click **Dismiss**. Choose **Details** for the technical reason. Problems stay listed in the inbox afterwards.
+Error pop-ups have no timer. The window shows up to three pop-ups at once. Press **Cmd+Shift+Backspace** (**Ctrl+Shift+Backspace** on Linux and Windows) to dismiss the newest one, or click **Dismiss**. Choose **Details** for the technical reason. Problems stay listed in the inbox afterwards.
 
-Set `ui.toasts` to choose which pop-ups appear. `important` (default) includes errors, agents that need you or fail, and brief feedback. `all` adds finished-agent pop-ups. `off` hides these pop-ups and suppresses agent notifications sent by the background service. Requests are still available in the inbox. (**Not in release 2026.12.16**)
+Set `ui.toasts` to choose which pop-ups appear. `important` (default) includes errors, agents that need you or fail, and brief feedback. `all` adds finished-agent pop-ups. `off` hides these pop-ups and prevents the background service from scheduling further agent notifications. An already scheduled service notification can still arrive. Requests remain available in the inbox. (**Not in release 2026.12.16**)
 
-A paste that could run commands (several lines or control characters) asks first. **Cancel** is selected; press **Y** or choose **Paste** to send it. Opening anything else cancels the paste.
+## Confirm a paste
+
+Seyal can ask before pasting multiple lines or control characters. It skips the prompt when the receiving program has bracketed paste on or `term.paste_warning` is `"never"`. In release 2026.12.16, press **Y** to paste or **Esc** to cancel. On the development branch, the prompt has **Cancel** selected. Press **Y** or choose **Paste** to send it. (**Not in release 2026.12.16** applies to the card.)
 
 For scripts and headless clients, `attention.list` shows blocked agents and pending requests. Use `request.list` for request details. An agent can ask a question or offer a choice through `request.create`. It uses `approval.request` when it needs authorization for an exact runtime action. A message in an agent’s terminal is separate from either tool.
 

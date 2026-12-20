@@ -6,10 +6,11 @@ New here? [Customize Seyal](https://seyal-org.github.io/seyal/configure/customiz
 **File**: `$SEYAL_CONFIG` (an absolute path), else `$XDG_CONFIG_HOME/seyal/config.toml`, else `~/.config/seyal/config.toml`
 (TOML, `version = 1`, at most 64 KiB). Every setting is one entry of
 `settings::DEFS` (`[term] font_size = 14`); documented defaults: [config.example.toml](config.example.toml)
-(`seyal-term --ctl config init` writes it, never overwriting). Precedence: default < file < runtime `settings.set`.
-A bad entry is reported (line, field, message) and the setting keeps the value it has now (its default, unless something changed it while Seyal ran); a syntax error applies nothing and keeps the
-last good settings. The runtime polls the file every 2 s and applies it when it changed (mtime, size or inode).
-Use **Reload Configuration File** in the palette (`config.reload`) to apply it immediately. Shared changes made with
+(`seyal-term --ctl config init` writes it without overwriting an existing file).
+A bad entry is reported with its line and omitted from the parsed values. Reload resets a previously applied ordinary
+setting if its new value is invalid or its entry is removed. Consent settings retain their approved values pending approval.
+A TOML syntax error leaves the last good settings active. The runtime polls the file every 2 s and applies it when it changes.
+Use `config.reload` to apply the file immediately, or choose **Reload Configuration File** in the palette (**Not in release 2026.12.16**). Shared changes made with
 `settings.set` persist in app data. Overrides sent with a `client` ID last only for the running service. On startup
 or reload, the file reapplies ordinary settings it lists, and consent settings follow the approval flow below.
 No action opens the file in an editor: `config.path` prints where it is.
@@ -26,6 +27,8 @@ are file tables, not registry settings. Stored elsewhere and never in this file:
 redaction patterns (`privacy.config`), work records and history.
 
 **Consent settings are not applied from the file alone.** The ten consent keys (`mcp.grant`, `update.auto_check`, `update.release_source`, `timeline.*`) keep the value a person last approved. When the file asks for another, Core holds the change, raises an approval request ("The config file changes ... Apply this change?") and lists it in `config.issues` as held for approval (the `config.check` action returns it under `held`; the `config check` command line prints only parse problems and disallowed `[keys]` entries); answer it in the window or with `request.answer`. A no is remembered until the file value changes again (a different value then asks at most once per 10 minutes). The approved values come from the settings store (never the file); see [upgrade](upgrade.md) for a value only the file had set. Every other setting applies as before. [design](design/consent-hardening.md)
+
+Removing a previously applied consent key from the file requests its default. A shared `settings.reset` of all keys or of `mcp.grant` directly approves its default and enables shared MCP access. Use a single-key reset for an unrelated preference. (**Not in release 2026.12.16**)
 
 `settings.get` and `settings.list` rows carry a `presentation` object when asked with `presentation:true` (section, label, help,
 control kind, option labels, unit, group, `consent`, `readonly` for records the program writes, `file_only`). The whole presented list is about 75 KB and fits one reply; `offset` and `limit` take a page if wanted (no total or cursor: a page shorter than `limit` is the last). The `section` filter matches the key's first part (`ui`, `term`), while `presentation.section` is the window's section; free-text `query` matches labels and help, and colour/color alike. These come from `settings_meta.rs`, so any client draws the same
@@ -154,17 +157,17 @@ request is shown and Allow is answered. Reject answers no at once. The visible s
 that begin to wait and agents that fail; short feedback for something you just did (the key that finds nothing
 waiting, a copy, a font size) shows briefly, repeats merge into one with a count, and none of it is kept in the inbox
 or counted on the bell. `all` also shows a toast when an agent finishes a turn or exits (it fades after about ten
-seconds). `off` hides these pop-ups and suppresses agent notifications sent by the background service. The inbox remains available.
+seconds). `off` hides these pop-ups and prevents the background service from scheduling further agent notifications. The inbox remains available.
 An agent toast reads `workspace > tab` then the message, and has **Jump**, which goes to that toast's own agent
 (its tab and workspace come to the front), and **Later**, which closes it; a waiting toast also closes by itself
-once the agent no longer waits. Errors, questions and waiting agents stay until dismissed and are announced to
-assistive technology. Toasts stack above the pane-close strip and below dialogs. With toasts off, approvals and
+once the agent no longer waits. Error pop-ups have no timer. Toasts are announced to assistive technology and stack
+above the pane-close strip and below dialogs. With toasts off, approvals and
 questions show as the needs-you mark and in the inbox, and open only when asked for.
-Agent news takes one path. Core decides who is told (`notify.channel`, `notify.subagents`, muted agents, the tab a
-window reports it is showing, repeats) and raises an alert; with `notify.channel = "in_app"` the window shows a
-toast for it, and with `"system"` the service sends the system notification after `notify.delay_ms` (dropped if you
-looked at the agent meanwhile) with the done or request sound. News is: an agent needs you (inbox group Needs you),
-fails or exits (Done), or finishes a turn (Done; the agent is only idle, its state does not change). A turn
+Core raises alerts based on channel, sub-agent policy, mute, focus and repeated state. The development window shows
+`in_app` pop-ups at the bottom right without waiting for `notify.delay_ms`. The background service waits before sending
+`system` notifications and skips alerts that are no longer unread. A window with its own runtime sends system alerts
+without that delay. The system notification requests the sound name from alert data when one is set. Waiting agents
+appear under Needs you. An agent that fails, exits or finishes a turn appears under Done. A turn
 counts as finished when an agent that was working reports idle (for example from its Stop hook), or when observed
 work lasted at least three seconds. The jump key (Cmd+J, Ctrl+Shift+J elsewhere) goes to the next agent that
 waits or the next pane with a pending request; its Info feedback when nothing waits is transient.
@@ -249,7 +252,7 @@ table or from the website's settings reference, or when a default differs.
 | `term.cursor_style` | `"block"` | config file | Default cursor shape |
 | `term.cursor_blink` | `true` | config file | Blink the cursor |
 | `term.copy_on_release` | `false` | config file | Copy the selection to the clipboard when the pointer is released |
-| `term.paste_warning` | `"unsafe"` | app data | Ask before pasting multiline or control-character text |
+| `term.paste_warning` | `"unsafe"` | Ask before pasting multiline or control-character text when bracketed paste is off. `never` skips the prompt |
 | `terminal.click_to_move_cursor` | `true` | app data | A plain click on the shell's command line moves its text cursor there (needs the shell integration's prompt marks; never when a program asked for the mouse) |
 | `terminal.shell_integration` | `true` | app data | Make the login shell (zsh, bash, fish) report prompts, command status and its directory; applies to shells started afterwards, never to an explicit program |
 | `terminal.image_paste` | `"auto"` | app data | How to paste images: auto -> file path when the clipboard has an image and no text, path -> file path whenever there is an image, ctrl_v -> never paste an image |
@@ -287,14 +290,14 @@ table or from the website's settings reference, or when a default differs.
 | `ui.pane_radius` | `14` | config file | Pane corner radius in logical points |
 | `ui.window_inset` | `5` | config file | Margin between the pane grid and the window's side edges in logical points, so rounded window corners do not clip a pane on macOS (0 turns it off; full screen has none) |
 | `mux.last_tab_behavior` | `"keep_empty"` | app data | Behavior when the last tab closes |
-| `mux.undo_close_secs` | `10` | app data | Seconds to retain closed pane sessions for undo |
+| `mux.undo_close_secs` | `10` | app data | Seconds to retain closed pane sessions for undo when their tab still exists and its layout can be restored. `0` ends the session immediately |
 | `mux.zoom_focus` | `"unzoom"` | app data | Focusing another pane while one is zoomed: unzoom, move the zoom to it, or keep the zoom and only record the focus |
 | `mux.cwd_inherit` | `"source"` | app data | Where a new split or tab starts: the shell's default, or the directory the source pane reports |
 | `layout.autobalance` | `true` | app data | After a split, close, move or rotate, share each row and column equally; off keeps the ratios as dragged |
-| `confirm.pane` | `true` | app data | Ask before closing a pane that is running a program (an idle pane closes at once and can be reopened; turned off by "Don't ask again") |
+| `confirm.pane` | `true` | app data | Ask before closing a pane running a program. A pending request from an agent in the pane or a close that would also close the workspace still asks when this is off |
 | `confirm.tab` | `true` | app data | Ask before closing a tab that has nothing running (turned off by "Don't ask again") |
 | `confirm.workspace` | `true` | app data | Ask before closing a workspace that has nothing running (turned off by "Don't ask again") |
-| `quit.behavior` | `"ask"` | app data | Closing the window or quitting Seyal: ask what to do with running programs and agents, keep them running in the background, or stop everything (stop still asks while an agent is working or needs you) |
+| `quit.behavior` | `"ask"` | app data | When closing the window or quitting, ask what to do, keep work running or stop it. Stop still asks if a request is pending or an agent is working, blocked or has unknown state |
 | `term.focus_follows_pointer` | `false` | config file | Focus the pane under the pointer when it moves |
 
 ### Agents & attention
@@ -316,13 +319,13 @@ table or from the website's settings reference, or when a default differs.
 
 | Key | Default | Saved by the Settings window to | What it does |
 | --- | --- | --- | --- |
-| `notify.channel` | `"in_app"` | app data | Where alerts for finished or waiting agents show: in the app (a toast), as a system notice sent by the service, in the outer terminal, or not at all |
-| `notify.position` | `"top_right"` | app data | Corner where in-app alerts appear |
-| `notify.delay_ms` | `0` | app data | How long a client waits before showing an alert (it drops it if seen meanwhile) |
-| `notify.sound_done` | `"chime"` | app data | Sound name for a finished agent (empty: silent) |
-| `notify.sound_request` | `"ping"` | app data | Sound name for an agent waiting for a decision (empty: silent) |
-| `notify.subagents` | `"suppress"` | app data | Whether sub-agents raise their own alerts |
-| `ui.toasts` | `"important"` | config file | Important shows errors, agents that need you or fail, and brief feedback. All adds finished-agent pop-ups. Off hides these pop-ups and suppresses agent notifications sent by the background service |
+| `notify.channel` | `"in_app"` | app data | Core labels alerts `in_app`, `system` or `outer`, or suppresses them with `off`. Term uses `in_app` and `system` for desktop delivery |
+| `notify.position` | `"top_right"` | app data | Preferred corner in alert data. Term places in-app pop-ups at the bottom right of the workspace |
+| `notify.delay_ms` | `0` | app data | Milliseconds in alert data. The background service delays system notifications by this amount and skips alerts read in the meantime |
+| `notify.sound_done` | `"chime"` | app data | Sound name to request for a system notification about a finish or failure. Empty supplies no sound name |
+| `notify.sound_request` | `"ping"` | app data | Sound name to request for a system notification when an agent needs input or approval. Empty supplies no sound name |
+| `notify.subagents` | `"suppress"` | app data | Whether Core creates separate alerts for sub-agents |
+| `ui.toasts` | `"important"` | config file | Important shows errors, agents that need you or fail, and brief feedback. All adds finished-agent pop-ups. Off hides these pop-ups and prevents the background service from scheduling further agent notifications |
 | `term.bell` | `"visual"` | config file | How a bell is announced; none suppresses session.bell events |
 
 ### Privacy & recording

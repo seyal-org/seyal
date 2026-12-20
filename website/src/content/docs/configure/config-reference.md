@@ -48,7 +48,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `term.cursor_style` | `"block"` | Default text cursor shape. On the development branch, changes reapply the default in existing panes. Programs can set their own shape again. (**Not in release 2026.12.16**) |
 | `term.cursor_blink` | `true` | Default text cursor blink. On the development branch, changes reapply the default in existing panes. Programs can set their own blink behavior again. (**Not in release 2026.12.16**) |
 | `term.copy_on_release` | `false` | Copy the selection to the clipboard as soon as you release the pointer. |
-| `term.paste_warning` | `"unsafe"` | Ask before pasting several lines or control characters. |
+| `term.paste_warning` | `"unsafe"` | Ask before pasting several lines or control characters when bracketed paste is off. `never` skips the prompt. |
 | `terminal.click_to_move_cursor` | `true` | A plain click on the shell's command line moves the text cursor there. |
 | `terminal.shell_integration` | `true` | Let zsh, bash and fish report prompts and command results. Needed for command status. |
 | `terminal.image_paste` | `"auto"` | How an image on the clipboard is pasted into a pane. |
@@ -86,14 +86,14 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `ui.pane_radius` | `14` | Roundness of pane corners. (**Not in release 2026.12.16**) The release default is `0`. |
 | `ui.window_inset` | `5` | Margin around the panes so rounded window corners do not clip them. 0 turns it off. (Not in release 2026.12.16) |
 | `mux.last_tab_behavior` | `"keep_empty"` | Keep an empty workspace, or end its session. |
-| `mux.undo_close_secs` | `10` | How long a closed pane's session is kept so you can reopen it. |
+| `mux.undo_close_secs` | `10` | Seconds to keep a closed pane’s session for [undo](/terminal/session-state/) when its tab is still open and unchanged. `0` ends it immediately. |
 | `mux.zoom_focus` | `"unzoom"` | What focusing another pane does while one is zoomed. |
 | `mux.cwd_inherit` | `"source"` | Where a new split or tab starts: your shell's default, or the folder of the pane it came from. |
 | `layout.autobalance` | `true` | Share space equally after a split, close or move. |
 | `confirm.pane` | `true` | In release 2026.12.16, this controls confirmation for idle panes. Running work still prompts. On the development branch, this controls confirmation for panes running a program, and idle panes generally close immediately. Seyal still asks if an agent in the pane has a pending request or the close would also close the workspace. (**Not in release 2026.12.16**) |
 | `confirm.tab` | `true` | Ask before closing an idle tab. |
 | `confirm.workspace` | `true` | Ask before closing an idle workspace. |
-| `quit.behavior` | `"ask"` | What closing the window or quitting does while programs or agents are running. Ask lists them first. Stop everything still asks while an agent is working or needs you. (Not in release 2026.12.16) |
+| `quit.behavior` | `"ask"` | What closing the window or quitting does while programs or agents are running. Ask lists them first. Stop still asks if a request is pending or an agent is working, blocked or has unknown state. (Not in release 2026.12.16) |
 | `term.focus_follows_pointer` | `false` | Focus the pane under the pointer when it moves. |
 
 ### Agents & attention
@@ -115,13 +115,13 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 
 | Key | Default | Use |
 | --- | --- | --- |
-| `notify.channel` | `"in_app"` | Route agent alerts to the app, the system, the outer terminal, or off. On the development branch, this setting also controls system notifications from the service. (**Not in release 2026.12.16**) |
-| `notify.position` | `"top_right"` | Corner where in-app alerts appear. |
-| `notify.delay_ms` | `0` | Alert delay in milliseconds. On the development branch, this also delays system alerts from the service. Viewing the pane during the delay drops the alert. (**Not in release 2026.12.16**) |
-| `notify.sound_done` | `"chime"` | Sound name. Empty is silent. |
-| `notify.sound_request` | `"ping"` | Sound name. Empty is silent. |
-| `notify.subagents` | `"suppress"` | Whether sub-agents raise their own alerts. |
-| `ui.toasts` | `"important"` | Important shows errors, agents that need you or fail, and brief feedback. All adds finished-agent pop-ups. Off hides these pop-ups and suppresses agent notifications sent by the background service. Requests remain in the inbox. (**Not in release 2026.12.16**) |
+| `notify.channel` | `"in_app"` | Core labels alerts `in_app`, `system` or `outer`, or suppresses them with `off`. On the development branch, Term shows `in_app` alerts in the window and uses `system` for desktop notifications. `outer` is available in alert data for clients. (**Not in release 2026.12.16** applies to Term’s routing.) |
+| `notify.position` | `"top_right"` | Preferred corner carried in Core’s alert data. The development desktop places in-app pop-ups at the bottom right of the workspace. (**Not in release 2026.12.16** applies to these pop-ups.) |
+| `notify.delay_ms` | `0` | Delay in milliseconds carried in Core’s alert data. The development background service waits this long before presenting a system alert and skips it if it was read meanwhile. In-app pop-ups and system alerts from an embedded runtime have no such wait. (**Not in release 2026.12.16** applies to desktop delivery.) |
+| `notify.sound_done` | `"chime"` | Sound name in Core’s completion alerts. The development branch also includes it in failure and finished-turn alerts and passes it to the system notifier when set. (**Not in release 2026.12.16**) |
+| `notify.sound_request` | `"ping"` | Sound name in Core’s alerts about blocked agents or pending approvals. The development desktop requests it for system notifications when set. (**Not in release 2026.12.16**) |
+| `notify.subagents` | `"suppress"` | Whether Core creates separate alerts for sub-agents. |
+| `ui.toasts` | `"important"` | Important shows errors, agents that need you or fail, and brief feedback. All adds finished-agent pop-ups. Off hides these pop-ups and prevents the background service from scheduling further agent notifications. Requests remain in the inbox. (**Not in release 2026.12.16**) |
 | `term.bell` | `"visual"` | How a bell from a program is announced. |
 
 ### Privacy & recording

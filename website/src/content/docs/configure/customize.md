@@ -86,7 +86,7 @@ Most settings take effect at once. `terminal.shell_integration` affects new shel
 
 After changing `agent.hook_post_tool`, reinstall the relevant hooks with `seyal --ctl hook install claude --yes` (or `codex`). (**Not in release 2026.12.16**)
 
-A mistake never stops Seyal. A wrong value or unknown name is reported with its line, and that one setting keeps the value it has now (the default, unless you set something else while Seyal was running) while the rest apply. A syntax error applies nothing and the last good settings stay active.
+Seyal reports invalid values and unknown names with their line numbers and applies the valid entries. If a setting previously applied from the file now has an invalid value, a successful reload treats it as removed and resets it to its default. On the development branch, consent settings keep their approved value until you approve a change. (**Not in release 2026.12.16**) A TOML syntax error leaves the last good settings active without applying the file.
 
 Shared changes made with `settings.set` persist in app data. Overrides sent with a `client` ID last only for the running service. On startup or reload, the file reapplies ordinary settings it lists. The Settings window writes portable changes to the config file when it can save there. (**Not in release 2026.12.16** applies to the Settings window.)
 
@@ -101,8 +101,17 @@ It prints the file path and `ok`, or one line per problem as `path:line: setting
 ## Reset
 
 - To remove a config override, delete or comment out its line. Reloading the same file resets an ordinary setting that was previously applied from it.
-- To reset a saved value, run `seyal --ctl settings.reset '{"key":"term.font_size"}'`. Remove any matching file entry to keep it from coming back on reload.
-- To reset all saved values, run `seyal --ctl settings.reset '{"all":true,"confirm":true}'`. Review your config file separately.
+- To reset one preference, run `seyal --ctl settings.reset '{"key":"term.font_size"}'`, replacing `term.font_size` with the key you want. Remove its config-file entry too if you want the default to survive a reload.
+
+**Before resetting all settings.** On the development branch, a CLI reset of all shared settings or of `mcp.grant` itself enables shared MCP access. This also applies to upgraded installations that kept it off. Use the single-key command above for an unrelated preference. (**Not in release 2026.12.16**)
+
+This command resets all shared settings to their registry defaults.
+
+```sh
+seyal --ctl settings.reset '{"all":true,"confirm":true}'
+```
+
+This command leaves your config file in place. In the development Settings window, **Reset all…** previews changes and skips consent settings such as `mcp.grant`. (**Not in release 2026.12.16**)
 
 ## Fonts, themes and your terminal config
 
@@ -118,7 +127,7 @@ Keep Mac Awake is not a setting. It is off every time Seyal starts and is not sa
 
 ## Who can change what
 
-In release 2026.12.16, direct changes to `mcp.grant`, `update.auto_check` and `update.release_source` require the `approve` scope. The development branch extends that protection to `timeline.*` and holds changes from the config file. (**Not in release 2026.12.16**)
+In release 2026.12.16, `settings.set` requires the `approve` scope for `mcp.grant`, `update.auto_check` and `update.release_source`. The development branch also checks that scope for resets of consent settings, adds `timeline.*` to the protected keys, and holds changes from the config file. (**Not in release 2026.12.16**)
 
 When the file asks for a different value, Seyal keeps the approved value and lists the change in `seyal --ctl config.issues`. Respond in the window or use `seyal --ctl request.list` and `request.answer` from a terminal outside Seyal. If you decline, Seyal remembers the rejected value and asks at most once every 10 minutes if it changes again. (**Not in release 2026.12.16**)
 

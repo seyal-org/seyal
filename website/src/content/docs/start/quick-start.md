@@ -39,7 +39,7 @@ Close the window with the red close button, then open Seyal again. In the same p
 printf '%s\n' "$SEYAL_QUICKSTART"
 ```
 
-Seeing `ready` means you returned to the same live shell. In release 2026.12.16, closing the window leaves the shells running in the background service. **Cmd+W** closes a pane, which may be reopened briefly by default.
+Seeing `ready` means you returned to the same live shell. In release 2026.12.16, closing the window leaves the shells running in the background service. **Cmd+W** closes a pane. You can usually undo that briefly if the tab stays open and its layout is unchanged.
 
 If the service stops, reopening with layout restore enabled brings back the layout with fresh shells. The variable is gone. See [session state](/terminal/session-state/).
 

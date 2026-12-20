@@ -7,7 +7,7 @@ Seyal is for people who run several long-lived terminal tasks at once, such as a
 
 ## The problem it solves
 
-Terminal tabs end with their window, and it is hard to tell which of several panes is waiting on you. Seyal splits the two jobs apart. A **background service** owns the shells. The **window** is a native client of that service. You can close the window, reopen it, and find the same shells running.
+Terminal tabs end with their window, and it is hard to tell which of several panes is waiting on you. Seyal splits the two jobs apart. A **background service** owns the shells. The **window** is a native client of that service. Keep the service running to return to the same shells when you reopen the window.
 
 ![Seyal 2026.12.16 with a workspace tree, two split terminal panes, and a Changes panel](/images/release-2026-12-16/workspace-and-changes.png)
 

@@ -17,7 +17,7 @@ description: "Find the default shortcuts and inspect your effective bindings."
 | Open or close the notifications inbox (not in release 2026.12.16) | Cmd+Shift+B |
 | Open or close Connections (not in release 2026.12.16) | Cmd+Shift+K |
 | View activity. The development branch opens the right panel’s Activity view (**Not in release 2026.12.16**). | Cmd+Option+0 |
-| Reopen the last closed pane | Cmd+Shift+T |
+| [Undo a pane close](/terminal/session-state/) | Cmd+Shift+T |
 | Rename the pane / tab / workspace | Ctrl+Shift+F2 / Ctrl+Shift+F3 / Ctrl+Shift+F4 |
 | Show changes / files | Cmd+Shift+G / Cmd+Shift+O |
 | Jump to a blocked agent. Panes with pending requests also count on the development branch (**Not in release 2026.12.16**). | Cmd+J |
@@ -34,10 +34,10 @@ Click a pane to focus it. Drag to select text, then press **Cmd+C**. When a term
 
 ## Use the command palette
 
-Press **Cmd+Shift+P** and type what you want to do, such as "split", "new tab" or "find". Commands are grouped (Panes, Tabs, Agents, Settings and so on) and show their shortcut when they have one. With nothing typed you see the commands you ran recently, or a short list of popular ones. A command that cannot run right now is greyed out and says why.
+Press **Cmd+Shift+P** and type what you want to do, such as “split”, “new tab” or “find”. Look under **Actions** for commands. On the development branch, commands can show a shortcut or explain why they are unavailable. With nothing typed, the palette can also show **Recent** or **Popular** commands. (**Not in release 2026.12.16**)
 
 - Move with the arrow keys and press **Enter** to run. Press **Esc** to close.
-- With nothing typed, the palette also works as a tab switcher: it lists the tabs of every workspace first, under **Tabs** (the program's tile, `workspace · folder`, the agent state, and the number key for tabs in this workspace), then **Actions**. The footer names **↑↓ move** and **↩ open**, with a caption on the right. Typing a workspace, folder or program name finds a tab too, and **Enter** switches to it. (Not in release 2026.12.16)
+- With nothing typed, the palette shows tabs from every workspace under **Tabs**, above the command suggestions. Typing a workspace, folder or program name finds tabs too. Press **Enter** to switch to the selected tab. (**Not in release 2026.12.16**)
 - Press **Tab** to include advanced commands; with nothing found, a button offers them too. It turns off again each time the palette closes, unless you set `palette.keep_advanced` to `true`. A last row such as "12 more commands" loads the next page. (Not in release 2026.12.16)
 - On the development branch, press **Tab** to find **Start Agent…** and **Hand Over to Another Agent…** under advanced commands. (**Not in release 2026.12.16**) You can also start an installed agent directly in a pane. Scripts can use the `agent.start` and `agent.handover` actions.
 - Common commands such as **New Tab**, **Split Pane** and **Split Pane Down** run at once. **Close Pane** follows the pane’s confirmation rules.
