@@ -21,7 +21,8 @@ fn kind_lines(text: &str) -> usize {
 /// kind data (the built-in manifest, the installer, tests that name a built-in). Lower a number when you
 /// remove a name; do not raise one: put the new kind's data in a manifest instead.
 const CEILING: &[(&str, usize)] = &[
-    ("hooks.rs", 40),
+    // The hook fixtures moved out of hooks.rs into its test-only module.
+    ("hooks/tests.rs", 40),
     ("agents/launch.rs", 12),
     ("agents/manifest.rs", 10),
     ("agents/integ.rs", 1),
