@@ -47,7 +47,7 @@ seyal --ctl settings.set '{"key":"term.cursor_style","value":"bar"}'
 
 An invalid value is refused with `invalid_params` and exit 2. An unknown key returns `not_found` and exit 5. To save a portable setting in the config file as well as changing it at runtime, add `"config":true`. The file write requires the `approve` scope. It keeps comments and order, replaces the file atomically, and keeps a symlink in place.
 
-Use a [single-key reset](/configure/customize/#reset) for one preference. Add `"config":true` to remove a single portable setting’s file entry. This requires the `approve` scope. A reset of multiple settings requires `"confirm":true`. On the development branch, a shared CLI reset that includes `mcp.grant` enables shared MCP access, including on upgraded installations that kept it off. (**Not in release 2026.12.16**)
+Use a [single-key reset](/configure/customize/#reset) for one preference. Add `"config":true` to remove a single portable setting’s file entry. This requires the `approve` scope. A reset of multiple settings requires `"confirm":true`. In release 2026.12.16, a shared reset that includes `mcp.grant` turns off access and can immediately stop its tracked work. On the development branch, a shared CLI reset that includes `mcp.grant` enables shared MCP access, including on upgraded installations that kept it off. (**Not in release 2026.12.16**)
 
 ## Edit the config file safely
 

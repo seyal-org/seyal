@@ -3,7 +3,7 @@ title: Customize Seyal
 description: What you can change in the Settings window, what only the config file can do, and how to check, reload and reset it.
 ---
 
-Use the **config file** to set preferences and advanced options. In release 2026.12.16, the title-bar **Settings** button opens the command palette with settings actions. The development **Settings window** offers search and controls for common settings. (**Not in release 2026.12.16**)
+Use the **config file** to set preferences and advanced options. In release 2026.12.16, the title-bar **Settings** button opens the palette with settings actions when there is room for the button. You can also open the palette with **Cmd+Shift+P** and search for `settings.` The development **Settings window** offers search and controls for common settings. (**Not in release 2026.12.16**)
 
 Rows and steps marked **Not in release 2026.12.16** are on the development branch only.
 
@@ -11,11 +11,11 @@ Rows and steps marked **Not in release 2026.12.16** are on the development branc
 
 Press **Cmd+,** on macOS or **Ctrl+,** on Linux to open **Settings…** (**Not in release 2026.12.16**). You can also choose it in the macOS **Seyal** menu or the command palette (**Not in release 2026.12.16**).
 
-Settings opens over the workspace. Use the close button or click outside the sheet to close it. **Esc** first closes an open picker or clears a search. Changes apply at once. The footer tells you where changes are saved. Portable settings such as fonts and colours are saved in your config file when the window can write to it.
+Settings opens over the workspace. Use the close button or click outside the sheet to close it. **Esc** first closes an open picker or clears a search. Changes apply at once. When there is room, the footer tells you where changes are saved. Portable settings such as fonts and colours are saved in your config file when the window can write to it.
 
 Under **Interface > Tabs**, **Tab placement** offers **Sidebar**, **Rail** and **Title bar**. **Sidebar depth** is hidden when `ui.tabs` is set to `titlebar`. (**Not in release 2026.12.16**)
 
-**Not in release 2026.12.16.** Its eleven pages are General, Interface, Themes, Terminal, Workspaces, Shortcuts, Agents, Browser, Notifications, Privacy and Advanced. Search sits at the top of the settings navigator, or above the page when the navigator narrows to a rail. Turn on **Setting names** (bottom right of the page) to see each setting's config-file key. A setting changed from its default shows a small dot. Hover over the row or tab to its controls to reveal **Reset** or copy its TOML. Settings that only make sense as text (such as `term.title_template`) are in Advanced under **Configuration file only**, with a **Copy TOML** button. The [settings reference](/configure/config-reference/) lists every setting, its default and what it does.
+**Not in release 2026.12.16.** Its eleven pages are General, Interface, Themes, Terminal, Workspaces, Shortcuts, Agents, Browser, Notifications, Privacy and Advanced. Search sits at the top of the settings navigator, or above the page when the navigator narrows to a rail. Turn on **Setting names** (bottom right of the page) to see each setting's config-file key. A setting changed from its default shows a small dot. Hover over a row or tab to its controls to copy its TOML. Changed settings that you can edit also offer **Reset**. Settings that only make sense as text (such as `term.title_template`) are in Advanced under **Configuration file only**, with a **Copy TOML** button. The [settings reference](/configure/config-reference/) lists every setting, its default and what it does.
 
 Under **Settings > Terminal**, **Window font** offers **Use system font** when `ui.font` overrides the interface font. Changes to cursor shape or blink reapply the default in open panes. Programs can set their own cursor again. (**Not in release 2026.12.16**)
 
@@ -103,7 +103,7 @@ It prints the file path and `ok`, or one line per problem as `path:line: setting
 - To remove a config override, delete or comment out its line. Reloading the same file resets an ordinary setting that was previously applied from it.
 - To reset one preference, run `seyal --ctl settings.reset '{"key":"term.font_size"}'`, replacing `term.font_size` with the key you want. Remove its config-file entry too if you want the default to survive a reload.
 
-**Before resetting all settings.** On the development branch, any shared CLI reset that includes `mcp.grant` enables shared MCP access. This includes resetting all settings or the `mcp` section on an upgraded installation that kept it off. Use the single-key command above for an unrelated preference. (**Not in release 2026.12.16**)
+**Before resetting all settings.** In release 2026.12.16, a shared CLI reset that includes `mcp.grant` turns off shared MCP access and can immediately stop work started under that grant. On the development branch, the same reset enables shared MCP access, including on upgraded installations that kept it off. (**Not in release 2026.12.16** applies to enabling access.) Use the single-key command above for an unrelated preference.
 
 This command resets all shared settings to their registry defaults.
 
@@ -111,7 +111,7 @@ This command resets all shared settings to their registry defaults.
 seyal --ctl settings.reset '{"all":true,"confirm":true}'
 ```
 
-This command leaves your config file in place. In the development Settings window, **Reset all…** previews changes and skips consent settings such as `mcp.grant`. (**Not in release 2026.12.16**)
+This command leaves your config file in place. In the development Settings window, **Reset all…** under **General > Configuration file** becomes available when an editable setting other than a consent setting differs from its default. It previews the reset and skips consent settings such as `mcp.grant`. (**Not in release 2026.12.16**)
 
 ## Fonts, themes and your terminal config
 
@@ -123,7 +123,7 @@ The default `term.font_family` of `"monospace"` can pick up the font from your t
 
 The file holds preferences only. Your layout, sessions, saved themes, access tokens, redaction patterns, history and the settings Seyal keeps in its app data are stored separately in the state folder, and no action lets a program read or write those files directly.
 
-Keep Mac Awake is not a setting. It is off every time Seyal starts and is not saved; turn it on from the Seyal menu or with the action `power.keep_awake` (**Not in release 2026.12.16**). The menu-bar icon is the setting `ui.status_item` (**Not in release 2026.12.16**).
+Keep Mac Awake starts off whenever the service starts. A window reopened against the same service picks up the current hold. Turn it on from the Seyal menu on macOS or with `power.keep_awake` (**Not in release 2026.12.16**). The menu-bar icon is the setting `ui.status_item` (**Not in release 2026.12.16**).
 
 ## Who can change what
 

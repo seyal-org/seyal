@@ -24,7 +24,7 @@ The development popover offers these actions. (**Not in release 2026.12.16**)
 | Failed | Sign-in, network or timeout failure, with the reason | **Retry** |
 | Saved | Saved, not connected | **Open Pane** and **Connect** |
 
-Left and Right choose among a row's actions, Enter runs the chosen one, and typing filters the list. Each row shows a state dot, its name and `user@host · ssh · state`, and one action word at the right. **Add Host…** opens the same form as the palette’s **Add Remote Host**. **Open SSH Pane Here…** asks for a host and opens an SSH session beside the focused pane (`remote.session`). (**Not in release 2026.12.16**)
+Left and Right choose among a row's actions, Enter runs the chosen one, and typing filters the list. A saved-host row shows its state dot, name and `user@host · ssh · state`. When an action is available, its label appears at the right. The **This Mac** row shows a workspace count. **Add Host…** opens the same form as the palette’s **Add Remote Host**. **Open SSH Pane Here…** asks for a host and opens an SSH session beside the focused pane (`remote.session`). (**Not in release 2026.12.16**)
 
 For **Host key rejected**, verify the host key and update `known_hosts` as described below before choosing **Retry**. For **Failed**, check the sign-in, network or timeout error before retrying. (**Not in release 2026.12.16**)
 

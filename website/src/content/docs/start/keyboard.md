@@ -24,7 +24,7 @@ description: "Find the default shortcuts and inspect your effective bindings."
 | Jump to a blocked agent. Panes with pending requests also count on the development branch (**Not in release 2026.12.16**). | Cmd+J |
 | Inspect effective shortcuts | Cmd+? |
 
-Use the palette for actions such as resizing, moving panes, or choosing a layout. See the [complete keyboard reference](https://github.com/seyal-org/seyal/blob/v2026.12.16/docs/term-keys.md).
+Use the palette for actions such as resizing or choosing a layout. See [moving a running terminal](/terminal/layout/#move-a-running-terminal) to move a pane to another tab. See the [complete keyboard reference](https://github.com/seyal-org/seyal/blob/v2026.12.16/docs/term-keys.md).
 
 **Not in release 2026.12.16.** Hold **Cmd** on macOS or **Ctrl+Shift** elsewhere for about half a second. Badges appear on visible tabs 1–9 of the active workspace, workspaces with quick slots, and the Sidebar, Changes, Notifications and New Tab controls when shown. Press another key, click, or switch away to hide them. Turn them off with `ui.shortcut_hints`.
 
@@ -35,7 +35,7 @@ Click a pane to focus it. Drag to select text, then press **Cmd+C**. When a term
 
 ## Use the command palette
 
-Press **Cmd+Shift+P** or click **Jump to anything** in the title bar. Type what you want to do, such as “split”, “new tab” or “find”. In release 2026.12.16, **Actions** is the title of the palette’s flat list. On the development branch, **Actions** groups the main commands in the results. Commands can show shortcuts or explain why they are unavailable, and the empty search can show **Recent** or **Popular** commands. (**Not in release 2026.12.16**)
+Press **Cmd+Shift+P** or click **Jump to anything** when shown in the title bar. Type what you want to do, such as “split”, “new tab” or “find”. In release 2026.12.16, **Actions** is the title of the palette’s flat list. On the development branch, **Actions** groups the main commands in the results. Commands can show shortcuts or explain why they are unavailable, and the empty search can show **Recent** or **Popular** commands. (**Not in release 2026.12.16**)
 
 - Move with the arrow keys and press **Enter** to select a command. Press **Esc** to close.
 - With nothing typed, the palette shows tabs from every workspace under **Tabs**, above the command suggestions. Typing a workspace, folder or program name finds tabs too. Press **Enter** to switch to the selected tab. (**Not in release 2026.12.16**)

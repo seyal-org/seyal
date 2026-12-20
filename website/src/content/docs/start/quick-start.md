@@ -62,7 +62,7 @@ On the development branch, the inbox also lists finished turns. Set `ui.toasts =
 
 Read the pane itself when the agent’s status matters. Live sessions with Claude Code and Codex have not been verified in this release. See [agents](/agents/).
 
-In a Git checkout, press **Cmd+Shift+G**, or use the right-panel button in the top bar, to see changed files and their diff beside your terminal. The window must be wide enough to show the panel.
+In a Git checkout, press **Cmd+Shift+G** to see changed files and their diff beside your terminal. If the panel is closed and the right-panel button fits in the top bar, you can use that button to open Changes. The window must be wide enough to show the panel.
 
 ## If something didn’t work
 

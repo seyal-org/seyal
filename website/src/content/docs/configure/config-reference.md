@@ -69,8 +69,8 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `ui.agents_collapsed` | `false` | Fold **Agents & processes** to its header when tabs are in the full sidebar. (**Not in release 2026.12.16**) |
 | `ui.shortcut_hints` | `true` | Hold **Cmd** on macOS or **Ctrl+Shift** elsewhere to show badges for visible tabs 1–9 of the active workspace, workspaces with quick slots, and selected toolbar controls. (**Not in release 2026.12.16**) |
 | `ui.shortcut_hints_delay_ms` | `450` | Milliseconds to hold **Cmd** on macOS or **Ctrl+Shift** elsewhere before the badges appear. (**Not in release 2026.12.16**) |
-| `ui.tab_hover_delay_ms` | `600` | How long to rest on a tab before a card lists its panes, in milliseconds. (**Not in release 2026.12.16**) |
-| `ui.right_panel` | `"hidden"` | Changed files and diff, the folder, or agent and background activity, for the focused pane. Closed until you open it; Auto shows it while the pane has an agent or its repository has changes. **Not in release 2026.12.16**: the default there is `auto` and there is no Activity view. |
+| `ui.tab_hover_delay_ms` | `600` | How long to rest on a sidebar tab row or title-bar tab in the active workspace before a card shows its tiled panes, in milliseconds. The card uses each pane’s custom name, then its folder basename, then **Terminal**. (**Not in release 2026.12.16**) |
+| `ui.right_panel` | `"hidden"` | Changes shows the focused pane’s changed files and diff. Files shows its folder. The release defaults to `auto`, which shows the panel when the focused pane has an agent or repository changes. The development branch defaults to `hidden` and adds Activity for agents and background work across the runtime, including jobs without a pane. (**Not in release 2026.12.16** applies to Activity and the new default.) |
 | `ui.right_panel_width` | `310` | Width of the right panel in points. Drag its left edge to change it. **Not in release 2026.12.16.** |
 | `ui.show_pane_header` | `true` | Show each pane's header and its controls. |
 | `ui.show_pane_cwd` | `true` | Show the working directory in pane details. |

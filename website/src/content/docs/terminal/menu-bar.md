@@ -15,12 +15,12 @@ The menu bar includes Seyal’s workspace, pane and notification commands alongs
 | File | New workspace and tab, split pane, command palette, go to workspace, close pane, tab, other tabs, workspace or window |
 | Edit | Copy, Paste, Find |
 | View | Sidebar, changed files, folder, activity (agents and background work), next and previous tab and pane, text size (Enter Full Screen is macOS's own item) |
-| Notifications | Show notifications, jump to the agent that needs you, mark all as read, clear all notices |
+| Notifications | Show Notifications, Jump to Agent That Needs You, Mark All as Read, Clear All Notices |
 | History | [Undo a pane close](/terminal/session-state/) |
 | Window | Minimize, Zoom, Bring All to Front and the list of windows |
 | Help | Getting started, configuration and keyboard shortcuts on this site |
 
-Items that cannot apply right now are greyed out: there is nothing to copy without a pane, no other tab to close with one tab, nothing to mark as read when you have seen everything.
+Some items are greyed out when unavailable: there is nothing to copy without a pane, no other tab to close with one tab, nothing to mark as read when you have seen everything.
 
 Seyal adds no shortcuts to its menus: none of its items shows or registers one, Hide, Hide Others, Minimize and Quit included. macOS may add a few items of its own, such as Enter Full Screen in View or Start Dictation and Emoji & Symbols in Edit, which carry the system's shortcuts. Seyal's own items can never take a key away from your terminal or run a command twice.
 
@@ -32,12 +32,12 @@ One exception comes from macOS, not Seyal. macOS adds Enter Full Screen (⌃⌘F
 
 ## The menu-bar icon
 
-With **Show Seyal in the menu bar** on (Settings > General > Menu bar, on by default), an icon in the menu bar lists your agents and notices so you can reach the terminal while the window is minimised, on another desktop or behind other apps. The badge shows the **Needs you** count for blocked agents, pending requests and uncleared problems. (**Not in release 2026.12.16**)
+With **Show Seyal in the menu bar** on (Settings > General > Menu bar, on by default), an icon in the menu bar lists your agents and notices so you can reach the terminal while the window is minimised, on another desktop or behind other apps. The badge appears when the **Needs you** count is above zero, for blocked agents, pending requests or uncleared problems. (**Not in release 2026.12.16**)
 
-The menu shows the same count, agents with their workspace and state, and the latest notices. It includes Show Notifications, Jump to the Agent That Needs You, Mark All as Read, Clear All Notices, Keep Mac Awake, New Workspace, Open Seyal, Settings… and Quit. Choosing an agent brings the window forward and shows its pane.
+The menu lists agents, their state and workspace when known, and recent notices. **Jump to Agent That Needs You** is enabled when a blocked agent has a pane. **Mark All as Read** needs unread notices, and **Clear All Notices** needs at least one notice. Choosing an agent brings the window forward and shows its pane when it has one. The menu also includes Show Notifications, Keep Mac Awake, New Workspace, Open Seyal, Settings… and Quit.
 
 The icon belongs to the window: when you close the window and choose to keep Seyal running in the background, only the service stays, and the icon goes with the window.
 
 ## Keep Mac Awake
 
-**Keep Mac Awake** stops your Mac from going to sleep on its own while Seyal's service runs, for example during a long agent run. It is off every time Seyal starts, is released when the service ends, and keeps the display's own sleep setting. It uses battery, so turn it off when the work is done. Turn it on or off from the Seyal menu, the menu-bar icon or the palette (**Keep Mac Awake**), or run `seyalctl power.keep_awake '{"on":true}'` and `seyalctl power.status`. An agent connected through MCP cannot turn it on. (**Not in release 2026.12.16**)
+**Keep Mac Awake** stops your Mac from going to sleep on its own while Seyal's service runs, for example during a long agent run. It starts off whenever the service starts and is released when the service ends. Reopening the window against the same service keeps the current hold. The display keeps its own sleep setting. It uses battery, so turn it off when the work is done. Toggle it from the Seyal menu or menu-bar icon when the service reports its state. In the palette, choose **Keep Mac Awake**, set **On**, and submit. You can also run `seyalctl power.keep_awake '{"on":true}'` and check it with `seyalctl power.status`. An agent connected through MCP cannot turn it on. (**Not in release 2026.12.16**)

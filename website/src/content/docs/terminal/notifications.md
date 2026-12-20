@@ -9,13 +9,13 @@ In release 2026.12.16, clicking the bell opens a pending request when one is ava
 
 On the development branch, click the bell or press **Cmd+Shift+B** (**Ctrl+Shift+B** on Linux and Windows) to open the inbox. The number on the bell counts the entries under **Needs you**. The inbox has three groups (**Not in release 2026.12.16**).
 
-- **Needs you** lists requests, agents waiting for input and problems. An approval has **Review** to open the full request and **Reject** to answer no at once. A question has **Answer**, and a waiting agent has **Show**. (**Not in release 2026.12.16**)
+- **Needs you** lists requests, agents waiting for input and problems. An approval has **Review** to open the full request and **Reject** to answer no at once. A question has **Answer**, and a blocked agent row has **Show**. (**Not in release 2026.12.16**)
 - **Working** lists agents at work and the background work they started. Use the sidebar’s **Agents & processes** or the right panel’s **Activity** to see other running programs. (**Not in release 2026.12.16**)
 - **Done** lists agents that finished a turn, finished or failed. A finished-turn entry follows a report that the agent went idle after working, or the end of at least three seconds of observed work. (**Not in release 2026.12.16**)
 
 A long list scrolls by whole entries. An empty inbox says “You're all caught up”. (**Not in release 2026.12.16**)
 
-Use Up and Down to move between entries, Left and Right to move between buttons, **Enter** to press a button, and **Esc** to close. **Cmd+J** visits both blocked agents and panes with pending requests. If nothing is waiting, Seyal shows brief feedback. An alert about an agent can offer **Jump** to that agent or **Later** to dismiss the pop-up. (**Not in release 2026.12.16**)
+Use Up and Down to move between entries, Left and Right to move between buttons, **Enter** to activate the focused button or a row without buttons, and **Esc** to close. **Cmd+J** visits both blocked agents and panes with pending requests. If nothing is waiting, Seyal shows brief feedback. An alert about an agent can offer **Jump** to that agent or **Later** to dismiss the pop-up. (**Not in release 2026.12.16**)
 
 ![Seyal 2026.12.16 activity view with one agent blocked, one working, and one finished](/images/release-2026-12-16/agent-activity.png)
 
@@ -34,8 +34,8 @@ On the development branch, the default `notify.channel = "in_app"` shows agent p
 Press **Cmd+Shift+A** to open pending requests. A card hangs below the toolbar and says who asked, what will change, which pane or item it touches, how risky it is, and how long is left. What the agent wrote is shown separately and is not checked by Seyal. If the card is taller than the window, scroll it with the arrow keys, **Page Up** and **Page Down**, or the wheel.
 
 - **Allow once** (or **Allow schedule**) and **Don't allow** answer it. **Don't allow** is selected first. With keyboard focus on the card, press **Y** to allow (only while **Allow** is available) or **N** to deny.
-- Seyal withholds **Allow** when it has no safety review for the request, rates it as unrated, could only show part of the details, or you have not yet scrolled to the end of a long card. You can still choose **Open pane** or **Don't allow**.
-- **Esc** or **Not now** sets a request aside without answering. It stays in the inbox, so you can come back to it.
+- Seyal withholds **Allow** when it has no safety review for the request, rates it as unrated, could only show part of the details, or you have not yet scrolled to the end of a long card. You can still choose **Don't allow**. **Open pane** is available if the card can display the request and knows the requesting pane.
+- Press **Esc** to set a focused request aside without answering. Question cards also offer **Not now**. It stays in the inbox, so you can come back to it.
 - A question can ask you to pick one option, tick several, or type text. Seyal tells you when a choice or a text does not fit what was asked.
 
 An action approval covers the specific action and parameters presented to you.
@@ -44,7 +44,7 @@ An action approval covers the specific action and parameters presented to you.
 
 **Not in release 2026.12.16.**
 
-Error pop-ups have no timer. The window shows up to three pop-ups at once. Press **Cmd+Shift+Backspace** (**Ctrl+Shift+Backspace** on Linux and Windows) to dismiss the newest one, or click **Dismiss**. Choose **Details** for the technical reason. Problems stay listed in the inbox afterwards.
+Error pop-ups have no timer. The window shows up to three pop-ups at once. Press **Cmd+Shift+Backspace** (**Ctrl+Shift+Backspace** on Linux and Windows) to dismiss the newest one, or click **Dismiss** on an error pop-up. **Details** appears when the notice has technical details. Problems stay listed in the inbox afterwards.
 
 Set `ui.toasts` to choose which pop-ups appear. `important` (default) includes errors, agents that need you or fail, and brief feedback. `all` adds finished-agent pop-ups. `off` hides these pop-ups and prevents the background service from scheduling further agent notifications. An already scheduled service notification can still arrive. Requests remain available in the inbox. (**Not in release 2026.12.16**)
 
