@@ -63,6 +63,7 @@ fn schema(method: &str) -> Option<&'static [(&'static str, Kind)]> {
     const P: &[(&str, Kind)] = &[("pane", Pane)];
     const PP: &[(&str, Kind)] = &[("a", Pane), ("b", Pane)];
     const SP: &[(&str, Kind)] = &[("session", Session), ("pane", Pane)];
+    const HP: &[(&str, Kind)] = &[("host_id", Host), ("pane", Pane)];
     const PT: &[(&str, Kind)] = &[("pane", Pane), ("target", Pane)];
     const H: &[(&str, Kind)] = &[("host_id", Host)];
     const HH: &[(&str, Kind)] = &[("host", Host)];
@@ -161,6 +162,7 @@ fn schema(method: &str) -> Option<&'static [(&'static str, Kind)]> {
         | "plugin.pane" => P,
         "pane.swap" => PP,
         "pane.attach" => SP,
+        "remote.open_session" => HP,
         "pane.retile" => PT,
         "host.status" | "host.check" | "host.ports" | "host.connect" | "host.disconnect"
         | "host.exec" | "host.api" | "forward.list" | "forward.open" | "host.edit"

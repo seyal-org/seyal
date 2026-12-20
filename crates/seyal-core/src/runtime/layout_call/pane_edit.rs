@@ -247,7 +247,20 @@ impl Runtime {
                         .iter()
                         .map(|(_, sid)| {
                             meta.get(sid)
-                                .and_then(|m| m.host.clone())
+                                .and_then(|m| {
+                                    m.saved_host_route
+                                        .as_ref()
+                                        .map(|route| {
+                                            format!(
+                                                "{} [{}]",
+                                                m.saved_host_label
+                                                    .as_deref()
+                                                    .unwrap_or("saved host"),
+                                                route
+                                            )
+                                        })
+                                        .or_else(|| m.host.clone())
+                                })
                                 .unwrap_or_else(|| "local".into())
                         })
                         .collect()

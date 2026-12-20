@@ -38,6 +38,7 @@ pub(crate) mod lifecycle;
 pub mod scripting;
 mod scripting_specs;
 mod sessions;
+pub(crate) use sessions::SavedHostPlacement;
 mod shutdown;
 mod specs;
 pub mod state;
@@ -82,7 +83,7 @@ pub(crate) const POISONED: &str =
     "poisoned lock: a failed operation may have half-changed this store";
 
 /// Live sessions allowed at once.
-const MAX_SESSIONS: usize = 256;
+pub(crate) const MAX_SESSIONS: usize = 256;
 /// Bounded event history for resume.
 /// Freeze reason of the stores of a runtime that gave the state directory to a successor.
 pub(crate) const HANDED_OFF: &str = "handed off to a successor";
@@ -108,6 +109,8 @@ pub struct Runtime {
     pub(crate) requests: Mutex<crate::requests::Requests>,
     pub(crate) pane_tree: crate::lockrank::Ranked<crate::pane_spawn::Tree>,
     pub(crate) pane_spawn_serial: Mutex<()>,
+    /// Serializes saved-host PTY publication against the live-handoff snapshot and transfer.
+    pub(crate) saved_host_handoff: Mutex<()>,
     /// Serializes replacements of an existing session id while its next process is prepared.
     #[cfg(test)]
     pub(crate) session_start_checkpoint: Mutex<Option<SessionStartHook>>,
@@ -427,6 +430,7 @@ impl Runtime {
                 "pane_tree",
             ),
             pane_spawn_serial: Mutex::default(),
+            saved_host_handoff: Mutex::default(),
             #[cfg(test)]
             session_start_checkpoint: Mutex::new(None),
             #[cfg(test)]

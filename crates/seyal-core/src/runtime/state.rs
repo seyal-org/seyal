@@ -243,6 +243,11 @@ pub struct SessMeta {
     pub resize_owner: Option<String>,
     /// The host a session runs on when it was opened with `remote.session` (absent: this machine).
     pub host: Option<String>,
+    /// Saved profile identity, present only while a saved-host ssh child is live.
+    pub saved_host_id: Option<String>,
+    pub saved_host_label: Option<String>,
+    /// Broadcast grouping identity: profile ID plus the saved launch route, including port.
+    pub saved_host_route: Option<String>,
 }
 
 pub struct State {
@@ -455,7 +460,9 @@ impl Runtime {
                     .map(|(id, session)| {
                         let md = meta.get(id).cloned().unwrap_or_default();
                         json!({"session":id,"name":model.session_names.get(id),"generation":session.generation(),
-                            "origin":md.origin.unwrap_or("created"),"note":md.note,"host":md.host,"resize_owner":md.resize_owner,"guarded_resize_owner":true})
+                            "origin":md.origin.unwrap_or("created"),"note":md.note,"host":md.host,
+                            "saved_host_id":md.saved_host_id,"saved_host_label":md.saved_host_label,
+                            "saved_host_route":md.saved_host_route,"resize_owner":md.resize_owner,"guarded_resize_owner":true})
                     }).collect::<Vec<_>>();
                 rows.sort_by_key(|x| x["session"].as_str().map(|s| s[1..].parse::<u64>().unwrap_or(0)));
                 Ok(json!(rows))

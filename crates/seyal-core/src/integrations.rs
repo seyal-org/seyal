@@ -229,18 +229,41 @@ pub fn mcp_stdio(app: Option<std::path::PathBuf>) -> anyhow::Result<()> {
             && !restricted
         {
             // Inside a pane, its own token (the one the CLI uses) binds this adapter too.
+            let mut authenticated = None;
             if let Some(t) = std::env::var("SEYAL_TOKEN")
                 .ok()
                 .or_else(|| std::env::var("SEYAL_PANE_TOKEN").ok())
             {
-                c.call("core.auth", serde_json::json!({"token": t}))
-                    .map_err(|e| e.to_string())?;
+                authenticated = Some(
+                    c.call("core.auth", serde_json::json!({"token": t}))
+                        .map_err(|e| e.to_string())?,
+                );
             }
-            // The adapter holds the `mcp` profile (profiles.rs): its scopes and the actions they
-            // resolve to, never remote hosts, tokens, plugins, secrets or approvals. Without a
-            // token the daemon grants it only once the user opted in (`mcp.grant`).
-            // SEYAL_SCOPES can only narrow it further, never widen it.
-            let mut restrict = serde_json::json!({"profile": "mcp"});
+            // By default the adapter holds the `mcp` profile (profiles.rs). One explicitly
+            // issued, single-action saved-host grant keeps only that action and its own targets.
+            // Without a token the daemon grants the shared profile only while `mcp.grant` is on.
+            // SEYAL_SCOPES can only narrow either grant, never widen it.
+            let saved_host_grant = authenticated.as_ref().is_some_and(|grant| {
+                grant["profile"].is_null()
+                    && grant["actions"].as_array().is_some_and(|actions| {
+                        actions.len() == 1 && actions[0] == "remote.open_session"
+                    })
+                    && grant["scopes"].as_array().is_some_and(|scopes| {
+                        scopes.iter().any(|scope| scope == "read")
+                            && scopes.iter().any(|scope| scope == "control")
+                    })
+                    && grant["panes"]
+                        .as_array()
+                        .is_some_and(|panes| !panes.is_empty())
+                    && grant["hosts"]
+                        .as_array()
+                        .is_some_and(|hosts| !hosts.is_empty())
+            });
+            let mut restrict = if saved_host_grant {
+                serde_json::json!({"scopes": ["read", "control"], "actions": ["remote.open_session"]})
+            } else {
+                serde_json::json!({"profile": "mcp"})
+            };
             if let Ok(sc) = std::env::var("SEYAL_SCOPES") {
                 let list: Vec<&str> = sc.split(',').map(str::trim).collect();
                 restrict["scopes"] = serde_json::json!(list);

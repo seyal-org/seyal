@@ -646,7 +646,8 @@ impl Runtime {
             let cwd_base = cwd.rsplit('/').next().unwrap_or("").to_string();
             let host = meta
                 .get(&p.session)
-                .and_then(|m| m.host.clone())
+                .and_then(|m| m.saved_host_label.clone().or_else(|| m.host.clone()))
+                .or_else(|| p.saved_host.as_ref().map(|saved| saved.label.clone()))
                 .unwrap_or_else(|| "local".into());
             let (text, source) = match (&p.title_override, template.as_str()) {
                 (Some(t), _) => (t.clone(), "manual"),
@@ -674,7 +675,8 @@ impl Runtime {
             };
             out.push(
                 json!({"pane": p.id, "session": p.session, "title": text, "source": source,
-                "icon": p.icon, "terminal_title": title, "cwd": (!cwd.is_empty()).then_some(cwd)}),
+                "icon": p.icon, "terminal_title": title, "cwd": (!cwd.is_empty()).then_some(cwd),
+                "saved_host": p.saved_host}),
             );
         }
         Ok(out)

@@ -199,6 +199,34 @@ fn check_exe(p: &Path) -> Result<(), ErrorBody> {
 
 /// Old daemon: hand every live session to a freshly started successor.
 pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
+    // Keep this decision serialized with saved-host PTY startup through publication. The
+    // handoff wire format cannot safely transfer a saved-host process's execution identity or
+    // grant ownership to an older successor.
+    let _saved_host_guard = rt.saved_host_handoff.try_lock().map_err(|_| {
+        err(
+            "busy",
+            "saved-host pane startup overlaps live handoff; retry when handoff finishes",
+        )
+    })?;
+    if rt.state_lock_status() != "held" {
+        return Err(err(
+            "busy",
+            "this daemon no longer owns its state directory; live handoff is already in progress",
+        ));
+    }
+    let has_saved_host = {
+        let sessions = rt.sessions.locked();
+        let meta = rt.st.meta.locked();
+        sessions.iter().any(|(id, session)| {
+            !session.snapshot().exited && meta.get(id).is_some_and(|m| m.saved_host_id.is_some())
+        })
+    };
+    if has_saved_host {
+        return Err(err(
+            "busy",
+            "live handoff is unavailable while a saved-host SSH pane is live; use a cold restart",
+        ));
+    }
     if rt.sx.shutdown.locked().is_none() {
         return Err(err(
             "unsupported",

@@ -37,6 +37,7 @@ pub(crate) fn holds_every_scope() -> bool {
 impl Runtime {
     pub(crate) fn remote_ext_call(self: &Arc<Self>, m: &str, p: Value) -> CallResult {
         match m {
+            "remote.open_session" => self.remote_open_session(p),
             "host.add" => {
                 let mut prof = Profile {
                     id: String::new(),
@@ -468,6 +469,62 @@ impl Runtime {
                     }
                     extras.profile = Some(name.to_string());
                     extras.actions = Some(actions);
+                } else if let Some(actions) = strs("actions") {
+                    let hosts = strs("hosts").unwrap_or_default();
+                    let panes = strs("panes").unwrap_or_default();
+                    if actions.len() != 1 || actions[0] != "remote.open_session" {
+                        return Err(err(
+                            "invalid_params",
+                            "custom grants may name only remote.open_session",
+                        ));
+                    }
+                    if !scopes.iter().any(|scope| scope == "read")
+                        || !scopes.iter().any(|scope| scope == "control")
+                        || hosts.iter().all(String::is_empty)
+                        || panes.iter().all(String::is_empty)
+                    {
+                        return Err(err(
+                            "invalid_params",
+                            "remote.open_session custom grants need read and control plus host and pane targets",
+                        ));
+                    }
+                    if ttl > token::MAX_TTL_SECS {
+                        return Err(err(
+                            "invalid_params",
+                            format!("ttl_secs over the {} s token limit", token::MAX_TTL_SECS),
+                        ));
+                    }
+                    let digest = token::hash(
+                        &json!([
+                            null,
+                            &scopes,
+                            &actions,
+                            ttl,
+                            p["sessions"],
+                            p["panes"],
+                            p["hosts"],
+                            p["subject"],
+                            p["single_use"],
+                            p["kind"],
+                            p["label"],
+                            []
+                        ])
+                        .to_string(),
+                    );
+                    if p["confirm"] != true {
+                        return Ok(json!({"saved": false, "profile": null, "scopes": scopes,
+                            "actions": actions, "ttl_secs": ttl, "digest": digest,
+                            "single_use": p["single_use"], "kind": p["kind"], "label": p["label"], "subject": p["subject"],
+                            "sessions": p["sessions"], "panes": p["panes"], "hosts": p["hosts"],
+                            "note": "nothing was issued; repeat with confirm:true and this digest to grant exactly this"}));
+                    }
+                    if p["digest"].as_str() != Some(digest.as_str()) {
+                        return Err(err(
+                            "invalid_params",
+                            "confirm needs the digest of the preview you reviewed (the grant changed or none was given)",
+                        ));
+                    }
+                    extras.actions = Some(actions);
                 }
                 let (id, secret) = self
                     .tokens()
@@ -515,6 +572,81 @@ impl Runtime {
             }
             other => Err(err("unknown_method", format!("no action {other}"))),
         }
+    }
+
+    fn remote_open_session(self: &Arc<Self>, p: Value) -> CallResult {
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Open {
+            host_id: String,
+            pane: String,
+            placement: String,
+            dir: Option<crate::layout::Dir>,
+        }
+        let a: Open = crate::runtime::params(p)?;
+        if a.host_id.is_empty() || a.pane.is_empty() {
+            return Err(err("invalid_params", "host_id and pane are required"));
+        }
+        let placement = match a.placement.as_str() {
+            "split" => crate::runtime::SavedHostPlacement::Split {
+                anchor: a.pane.clone(),
+                dir: a.dir.unwrap_or(crate::layout::Dir::Right),
+            },
+            "new_tab" if a.dir.is_none() => crate::runtime::SavedHostPlacement::NewTab {
+                anchor: a.pane.clone(),
+            },
+            "new_tab" => {
+                return Err(err(
+                    "invalid_params",
+                    "dir is only valid for split placement",
+                ));
+            }
+            _ => return Err(err("invalid_params", "placement must be split or new_tab")),
+        };
+        let prof = self.host(&a.host_id)?;
+        prof.validate().map_err(|e| err("invalid_params", e))?;
+        if self.model.locked().workspace_of_pane(&a.pane).is_none() {
+            return Err(err("not_found", format!("no pane {}", a.pane)));
+        }
+        let _handoff = self.saved_host_handoff.try_lock().map_err(|_| {
+            err(
+                "busy",
+                "saved-host pane startup overlaps live handoff; retry when handoff finishes",
+            )
+        })?;
+        self.refuse_layout_if_handed_off()?;
+        if self.sessions.locked().len() >= crate::runtime::MAX_SESSIONS {
+            return Err(err("busy", "too many sessions"));
+        }
+        self.grant_kind_admit("session")?;
+        let session = self.reserve_session_id()?;
+        let endpoint = ssh::destination(&prof);
+        let port_route = prof
+            .port
+            .map_or_else(|| "ssh-config".to_string(), |port| port.to_string());
+        let result = self.spawn_saved_host_session(
+            &session,
+            &ssh::pane_argv(&prof),
+            placement,
+            crate::runtime::state::SessMeta {
+                host: Some(endpoint.clone()),
+                saved_host_id: Some(prof.id.clone()),
+                saved_host_label: Some(prof.label.clone()),
+                saved_host_route: Some(format!("{}|{}|{port_route}", prof.id, endpoint)),
+                ..Default::default()
+            },
+        )?;
+        self.emit(
+            "remote.session_opened",
+            json!({"session": session, "pane": result.pane, "tab": result.tab,
+                "host_id": prof.id, "label": prof.label, "endpoint": endpoint,
+                "placement": a.placement}),
+        );
+        Ok(
+            json!({"session": session, "pane": result.pane, "tab": result.tab,
+            "host_id": prof.id, "label": prof.label, "endpoint": endpoint,
+            "placement": a.placement}),
+        )
     }
 
     /// Whether a token is still valid (not revoked, not expired).

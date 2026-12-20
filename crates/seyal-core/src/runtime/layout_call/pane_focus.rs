@@ -61,7 +61,11 @@ impl Runtime {
                 {
                     return Err(err("invalid_state", "that session already has a pane"));
                 }
-                let id = self.model.locked().split(&a.pane, a.dir, 0.5, &a.session).map_err(le)?;
+                let id = self
+                    .model
+                    .locked()
+                    .split(&a.pane, a.dir, 0.5, &a.session)
+                    .map_err(le)?;
                 drop(sessions);
                 json!({"pane":id})
             }

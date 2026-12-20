@@ -22,6 +22,28 @@ pub fn destination(p: &Profile) -> String {
     }
 }
 
+/// Interactive PTY argv for a saved profile. These stay as argv items and deliberately omit
+/// BatchMode, host-key overrides and managed ControlMaster settings so native ssh prompting and
+/// the user's config remain in effect.
+pub fn pane_argv(p: &Profile) -> Vec<String> {
+    let mut argv = vec![program(), "-tt".into()];
+    if let Some(port) = p.port {
+        argv.extend(["-p".into(), port.to_string()]);
+    }
+    if let Some(identity) = &p.identity_file {
+        argv.extend(["-i".into(), identity.clone()]);
+    }
+    if let Some(jump) = &p.proxy_jump {
+        argv.extend(["-J".into(), jump.clone()]);
+    }
+    argv.push(if p.forward_agent { "-A" } else { "-a" }.into());
+    if let Some(keepalive) = p.keepalive_secs {
+        argv.extend(["-o".into(), format!("ServerAliveInterval={keepalive}")]);
+    }
+    argv.extend(["--".into(), destination(p)]);
+    argv
+}
+
 /// Options shared by every ssh invocation for this profile. Always non-interactive: a missing
 /// key or unknown host key fails fast instead of prompting, so there are no prompt loops.
 pub fn base_args(p: &Profile, ctl: Option<&Path>, timeout_secs: u64) -> Vec<String> {
@@ -283,6 +305,25 @@ pub(crate) mod tests {
         assert!(
             !a.join(" ").contains("ServerAlive"),
             "user keepalive config is respected"
+        );
+    }
+
+    #[test]
+    fn saved_host_pane_argv_keeps_options_separate_and_allows_native_config() {
+        let mut p = prof();
+        p.proxy_jump = Some("jump@example.net".into());
+        p.forward_agent = true;
+        p.identity_file = Some("/tmp/key with spaces".into());
+        let a = pane_argv(&p);
+        assert!(a.windows(2).any(|x| x == ["-p", "2222"]));
+        assert!(a.windows(2).any(|x| x == ["-i", "/tmp/key with spaces"]));
+        assert!(a.windows(2).any(|x| x == ["-J", "jump@example.net"]));
+        assert!(a.contains(&"-A".into()));
+        assert!(a.iter().any(|x| x == "ServerAliveInterval=20"));
+        assert_eq!(&a[a.len() - 2..], ["--", "me@example.com"]);
+        assert!(
+            !a.iter()
+                .any(|x| x == "BatchMode=yes" || x.contains("StrictHostKeyChecking"))
         );
     }
 

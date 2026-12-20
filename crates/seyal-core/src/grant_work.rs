@@ -118,7 +118,10 @@ impl Runtime {
                 ));
             }
             #[cfg(test)]
-            self.checkpoint_session_start(crate::runtime::SessionStartCheckpoint::ConsentChecked, None);
+            self.checkpoint_session_start(
+                crate::runtime::SessionStartCheckpoint::ConsentChecked,
+                None,
+            );
             if !self.mcp_grant_enabled() {
                 return Err(err(
                     "denied",
@@ -127,6 +130,29 @@ impl Runtime {
             }
         }
         Ok(())
+    }
+
+    /// Rolls back the reservation from a publication transaction that failed its final layout
+    /// commit. The caller still holds the token guard, so no concurrent reservation is removed.
+    pub(crate) fn rollback_session_publication(
+        &self,
+        tokens: &mut crate::security::token::Tokens,
+        session: &str,
+    ) {
+        let Some(id) = Self::grant_token() else {
+            return;
+        };
+        let key = if id == crate::profiles::OPT_IN_TOKEN {
+            crate::profiles::OPT_IN_TOKEN
+        } else {
+            id.as_str()
+        };
+        if let Some(owned) = tokens.owned.get_mut(key) {
+            owned.retain(|entry| !(entry.0 == "session" && entry.1 == session));
+            if owned.is_empty() {
+                tokens.owned.remove(key);
+            }
+        }
     }
 
     pub(crate) fn grant_token() -> Option<String> {
@@ -426,6 +452,28 @@ mod tests {
     }
 
     #[test]
+    fn failed_saved_host_layout_commit_releases_only_its_quota_reservation() {
+        let rt = Runtime::new();
+        let mut tokens = crate::security::token::Tokens::default();
+        tokens.owned.insert(
+            "grant".into(),
+            vec![
+                ("session", "kept-session".into(), None),
+                ("session", "rejected-session".into(), None),
+            ],
+        );
+        let mut caller = Caller::full();
+        caller.token = Some("grant".into());
+        access::with_caller(Some(caller), || {
+            rt.rollback_session_publication(&mut tokens, "rejected-session")
+        });
+        assert_eq!(
+            tokens.owned["grant"],
+            vec![("session", "kept-session".into(), None)]
+        );
+    }
+
+    #[test]
     fn concurrent_real_session_starts_reserve_the_last_grant_slot_atomically() {
         let rt = Runtime::new();
         let (caller, token) = token_caller(&rt);
@@ -567,7 +615,9 @@ mod tests {
                 }
             }
         }));
-        let error = rt.call("pane.new", json!({"argv": child_argv()})).unwrap_err();
+        let error = rt
+            .call("pane.new", json!({"argv": child_argv()}))
+            .unwrap_err();
         assert_eq!(error.code, "busy");
         assert!(error.message.contains("cleanup is at capacity"));
         assert_eq!(starts.load(std::sync::atomic::Ordering::Relaxed), 0);
