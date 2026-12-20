@@ -4,7 +4,7 @@
 //! `~/.codex/hooks.json` for the built-in ones). Nothing is written without
 //! `confirm`; without it the change is shown as a diff. The first edit keeps a `.before-seyal`
 //! copy, installing twice changes nothing (and an older install of ours is upgraded in place),
-//! and uninstall removes only entries carrying our marker.
+//! and uninstall removes only command objects with an exact generated command.
 //!
 //! Events that need the hook's JSON (`$SEYAL_CLI agent hook <kind> <event>`) are mapped by the
 //! kind's `hooks` profile in the agent manifest (`agents::manifest`): which payload value means an
@@ -24,8 +24,8 @@ use crate::{
     runtime::{CallResult, Runtime, err, params},
 };
 
-/// Ends every command we write; how an entry is recognised as ours.
-pub(crate) const MARK: &str = "# seyal-hook";
+/// Ends every profile command we write.
+const MARK: &str = "# seyal-hook";
 const MAX_FILE: u64 = 4 * 1024 * 1024;
 
 /// What an installed event runs: `report <state>`, `subagent start|stop`, or `hook`, which maps
@@ -235,73 +235,228 @@ fn command(agent: &str, event: &str, what: &str) -> String {
     format!("[ -z \"$SEYAL_CLI\" ] || \"$SEYAL_CLI\" agent {verb} >/dev/null 2>&1 || true {MARK}")
 }
 
-fn is_ours(entry: &Value) -> bool {
-    entry["hooks"].as_array().is_some_and(|a| {
-        a.iter()
-            .any(|h| h["command"].as_str().is_some_and(|c| c.ends_with(MARK)))
-    })
+/// Open without following a final symlink or blocking on a special file. Bound the read
+/// itself in case the file grows after opening.
+pub(crate) fn read_settings(path: &Path, limit: u64) -> Result<Option<String>, ErrorBody> {
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let file = match std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+    {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) if e.raw_os_error() == Some(libc::ELOOP) => {
+            return Err(err(
+                "refused",
+                "the settings file is a symlink; it was not touched",
+            ));
+        }
+        Err(e) => return Err(err("io", e.to_string())),
+    };
+    let metadata = file.metadata().map_err(|e| err("io", e.to_string()))?;
+    if !metadata.is_file() {
+        return Err(err("refused", "the settings file is not a regular file"));
+    }
+    if metadata.len() > limit {
+        return Err(err("refused", "the settings file is too large"));
+    }
+    let mut bytes = Vec::new();
+    file.take(limit + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| err("io", e.to_string()))?;
+    if bytes.len() as u64 > limit {
+        return Err(err("refused", "the settings file is too large"));
+    }
+    String::from_utf8(bytes)
+        .map(Some)
+        .map_err(|_| err("refused", "the settings file is not UTF-8"))
 }
 
-/// The document after installing or removing our entries. Entries of other tools are untouched
-/// and stay where they are.
-///
-/// `post_tool` says whether the opt-in `PostToolUse` entry is wanted: installing without it
-/// removes one that an earlier install with it left.
-pub fn merge(
-    doc: &Value,
-    agent: &str,
-    profile: &HookProfile,
-    install: bool,
-    post_tool: bool,
-) -> Result<Value, String> {
-    let mut out = doc.clone();
-    let Some(root) = out.as_object_mut() else {
-        return Err("the file is not a JSON object".into());
+/// Back up the same bounded snapshot that was validated before editing.
+pub(crate) fn backup_settings(
+    path: &Path,
+    suffix: &str,
+    original: &str,
+) -> Result<Option<PathBuf>, ErrorBody> {
+    let mut name = path.as_os_str().to_owned();
+    name.push(suffix);
+    let backup = PathBuf::from(name);
+    match std::fs::symlink_metadata(&backup) {
+        Ok(_) => return Ok(None),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(err("io", e.to_string())),
+    }
+    crate::private::write_durable(&backup, original.as_bytes())
+        .map_err(|e| err("io", e.to_string()))?;
+    Ok(Some(backup))
+}
+
+pub(crate) fn read_json_settings(path: &Path) -> Result<(Option<String>, Value), ErrorBody> {
+    let text = read_settings(path, MAX_FILE)?;
+    let doc = match &text {
+        Some(text) => serde_json::from_str(text).map_err(|e| {
+            err(
+                "refused",
+                format!("invalid JSON: {e}; the file was not touched"),
+            )
+        })?,
+        None => json!({}),
     };
-    if root.get("hooks").is_some_and(|h| !h.is_object()) {
-        return Err("\"hooks\" is not an object".into());
+    Ok((text, doc))
+}
+
+pub(crate) fn profile_commands(agent: &str, event: &str) -> impl Iterator<Item = String> {
+    [
+        "working",
+        "idle",
+        "blocked",
+        "done",
+        "failed",
+        "subagent start",
+        "subagent stop",
+        HOOK,
+    ]
+    .into_iter()
+    .map(move |report| command(agent, event, report))
+}
+
+fn hook_command(value: &Value) -> Option<&str> {
+    (value.get("type")?.as_str()? == "command")
+        .then(|| value.get("command")?.as_str())
+        .flatten()
+}
+
+/// Validate the entire hook layout before editing. Only remove a container when removing
+/// an owned command emptied it. Retain the first current command in place on reinstall.
+pub(crate) fn edit_json_hooks(
+    doc: &mut Value,
+    rows: impl IntoIterator<Item = (String, Option<String>)>,
+    owned: impl Fn(&str, &str) -> bool,
+    conflict: impl Fn(&str, &str) -> bool,
+) -> Result<Vec<Value>, ErrorBody> {
+    let root = doc
+        .as_object_mut()
+        .ok_or_else(|| err("refused", "settings must be a JSON object"))?;
+    if let Some(hooks) = root.get("hooks") {
+        let hooks = hooks
+            .as_object()
+            .ok_or_else(|| err("refused", "hooks must be an object"))?;
+        for (event, list) in hooks {
+            let list = list
+                .as_array()
+                .ok_or_else(|| err("refused", format!("hooks.{event} must be an array")))?;
+            for group in list {
+                if !group.is_object() {
+                    return Err(err(
+                        "refused",
+                        format!("hooks.{event} groups must be objects"),
+                    ));
+                }
+                if let Some(commands) = group.get("hooks") {
+                    let commands = commands.as_array().ok_or_else(|| {
+                        err(
+                            "refused",
+                            format!("hooks.{event} group hooks must be an array"),
+                        )
+                    })?;
+                    if commands
+                        .iter()
+                        .filter_map(hook_command)
+                        .any(|cmd| conflict(event, cmd))
+                    {
+                        return Err(err(
+                            "refused",
+                            "the other installer already configured report hooks; uninstall those first",
+                        ));
+                    }
+                }
+            }
+        }
     }
     let created = !root.contains_key("hooks");
     let hooks = root
         .entry("hooks")
         .or_insert_with(|| json!({}))
         .as_object_mut()
-        .ok_or_else(|| "\"hooks\" is not an object".to_string())?;
-    for e in &profile.events {
-        let (event, what) = (e.event.as_str(), e.report.as_str());
-        if hooks.get(event).is_some_and(|l| !l.is_array()) {
-            return Err(format!("hooks.{event} is not a list"));
+        .ok_or_else(|| err("refused", "hooks must be an object"))?;
+    let mut changes = Vec::new();
+    let mut removed_event = false;
+    for (event, wanted) in rows {
+        if wanted.is_none() && !hooks.contains_key(&event) {
+            continue;
         }
         let list = hooks
-            .entry(event.to_string())
+            .entry(event.clone())
             .or_insert_with(|| json!([]))
             .as_array_mut()
-            .ok_or_else(|| format!("hooks.{event} is not a list"))?;
-        let ours = json!({"hooks": [{"type": "command", "command": command(agent, event, what)}]});
-        let at = list.iter().position(is_ours);
-        let wanted = install && (post_tool || event != OPT_IN);
-        match (wanted, at) {
-            (true, Some(i)) => list[i] = ours,
-            (true, None) => list.push(ours),
-            (false, Some(i)) => {
-                list.remove(i);
+            .ok_or_else(|| err("refused", format!("hooks.{event} must be an array")))?;
+        let mut kept = false;
+        let mut had = false;
+        let mut removed = false;
+        list.retain_mut(|group| {
+            let Some(commands) = group.get_mut("hooks").and_then(Value::as_array_mut) else {
+                return true;
+            };
+            let before = commands.len();
+            commands.retain(|entry| {
+                let Some(cmd) = hook_command(entry).filter(|cmd| owned(&event, cmd)) else {
+                    return true;
+                };
+                had = true;
+                if !kept && wanted.as_deref() == Some(cmd) {
+                    kept = true;
+                    true
+                } else {
+                    removed = true;
+                    false
+                }
+            });
+            before == commands.len() || !commands.is_empty()
+        });
+        if let Some(wanted) = wanted {
+            if !kept {
+                list.push(json!({"hooks": [{"type": "command", "command": wanted}]}));
             }
-            (false, None) => {}
-        }
-        // A second copy of ours (hand-edited) goes with the first when it is not wanted.
-        if !wanted {
-            list.retain(|e| !is_ours(e));
-        }
-        if list.is_empty() && !wanted {
-            hooks.remove(event);
+            changes.push(json!({"event": event, "action": if had { "updated" } else { "added" }}));
+        } else if removed {
+            changes.push(json!({"event": event, "action": "removed"}));
+            if list.is_empty() {
+                hooks.remove(&event);
+                removed_event = true;
+            }
         }
     }
-    if hooks.is_empty()
-        && (created || !install)
-        && !doc["hooks"].as_object().is_some_and(|h| h.is_empty())
-    {
+    if hooks.is_empty() && (created || removed_event) {
         root.remove("hooks");
     }
+    Ok(changes)
+}
+
+/// Installing without the opt-in event removes any previously installed copy of it.
+pub fn merge(
+    doc: &Value,
+    agent: &str,
+    profile: &HookProfile,
+    install: bool,
+    post_tool: bool,
+) -> Result<Value, ErrorBody> {
+    let mut out = doc.clone();
+    let rows = profile.events.iter().map(|e| {
+        let wanted = install && (post_tool || e.event != OPT_IN);
+        (
+            e.event.clone(),
+            wanted.then(|| command(agent, &e.event, &e.report)),
+        )
+    });
+    edit_json_hooks(
+        &mut out,
+        rows,
+        |event, cmd| profile_commands(agent, event).any(|generated| generated == cmd),
+        |_, cmd| install && crate::agents::integ::is_legacy_command(cmd),
+    )?;
     Ok(out)
 }
 
@@ -394,42 +549,9 @@ fn run(
         )
     })?;
     let file = target(profile, home);
-    let existed = file.exists();
-    let before_text = if existed {
-        if std::fs::metadata(&file)
-            .map_err(|e| err("io", e.to_string()))?
-            .len()
-            > MAX_FILE
-        {
-            return Err(err("refused", "the file is too large; it was not touched"));
-        }
-        std::fs::read_to_string(&file).map_err(|_| {
-            err(
-                "refused",
-                "the file is not readable UTF-8; it was not touched",
-            )
-        })?
-    } else {
-        String::new()
-    };
-    if install && before_text.contains(crate::agents::integ::MARK) {
-        return Err(err(
-            "refused",
-            "this file already has report hooks from integration.hook_install, and a second set would report every event twice; uninstall those first (integration.hook_install with op:uninstall), then install here. The file was not touched",
-        ));
-    }
-    let doc: Value = if before_text.trim().is_empty() {
-        json!({})
-    } else {
-        serde_json::from_str(&before_text).map_err(|e| {
-            err(
-                "refused",
-                format!("the file is not valid JSON ({e}); it was not touched"),
-            )
-        })?
-    };
-    let merged = merge(&doc, &a.agent, profile, install, post_tool)
-        .map_err(|m| err("refused", format!("{m}; the file was not touched")))?;
+    let (before_text, doc) = read_json_settings(&file)?;
+    let existed = before_text.is_some();
+    let merged = merge(&doc, &a.agent, profile, install, post_tool)?;
     let would_change = merged != doc;
     let after_text = serde_json::to_string_pretty(&merged).unwrap_or_default() + "\n";
     let shown_before = if existed {
@@ -452,14 +574,10 @@ fn run(
         }
         return Ok(r);
     }
-    if existed {
-        let mut b = file.as_os_str().to_owned();
-        b.push(".before-seyal");
-        let b = PathBuf::from(b);
-        if !b.exists() {
-            std::fs::copy(&file, &b).map_err(|e| err("io", e.to_string()))?;
-            r["backup"] = json!(b.display().to_string());
-        }
+    if let Some(original) = before_text
+        && let Some(backup) = backup_settings(&file, ".before-seyal", &original)?
+    {
+        r["backup"] = json!(backup.display().to_string());
     }
     write_keeping_mode(&file, after_text.as_bytes()).map_err(|e| err("io", e.to_string()))?;
     r["applied"] = json!(true);
@@ -757,10 +875,9 @@ mod tests {
         let h = tmp("twice");
         let f = target(&prof(claude).unwrap(), &h);
         std::fs::create_dir_all(f.parent().unwrap()).unwrap();
-        let theirs = format!(
-            "{{\"hooks\":{{\"Stop\":[{{\"hooks\":[{{\"type\":\"command\",\"command\":\"true {}\"}}]}}]}}}}",
-            crate::agents::integ::MARK
-        );
+        let theirs = json!({"hooks":{"Stop":[{"hooks":[{"type":"command",
+            "command":crate::agents::integ::report_cmd("idle")}]}]}})
+        .to_string();
         std::fs::write(&f, &theirs).unwrap();
         let e = call(&h, claude, true, true, false).unwrap_err();
         assert_eq!(e.code, "refused");

@@ -29,6 +29,10 @@ The first edit to an existing configuration keeps a `.before-seyal` backup. Inst
 
 **Not in release 2026.12.16:** the older `integration.hook_install` action also picks its method from the kind's manifest, in an optional `legacy_hooks` entry (`mechanism` `json` or `toml_notify`, `events` as `[event, state]` rows, and for `json` a `remove` list of old events to clear). A kind without it gets the same "unsupported" answer as before.
 
+**Not in release 2026.12.16.** Both JSON installers refuse invalid JSON and malformed hook event lists or groups. They read regular settings files up to 4 MiB and refuse symlink settings files. When they make an edit, they may reformat the JSON while preserving unrelated values, including other commands in the same group.
+
+**Not in release 2026.12.16.** The legacy TOML installer reads regular files up to 1 MiB, refuses symlink settings files, and validates both the original and proposed TOML. It changes only the exact managed root `notify` block and preserves surrounding bytes. It refuses a user-owned root `notify` or an edited managed `notify`.
+
 ## Add hooks for another agent kind
 
 **Not in release 2026.12.16.** An agent kind with a manifest entry can carry a `hooks` profile, and then `hook install <kind>` works for it with no change to Seyal. Load the manifest with `agent.manifest_load` ([detection manifests](/agents/#detection-manifests-and-labels)). The profile has three parts:
@@ -48,7 +52,7 @@ The first edit to an existing configuration keeps a `.before-seyal` backup. Inst
 }}}}
 ```
 
-Seyal reads only the fields a rule names: string fields up to 8 KiB, and for a `background` field a list of at most 32 task objects with their short `type`, `status`, `description` and `summary`. At most 32 top-level fields of an event are forwarded and everything else, such as tool input, is dropped before it leaves the hook process. The install keeps the same safeguards as for Claude Code and Codex: a diff first, a `.before-seyal` backup, no change when repeated, and uninstall removes only entries with Seyal's marker. Changing the `hooks` profile of a kind that already exists needs the `approve` scope, and `hook install` is an authority action that shows its diff and waits for `--yes`. A hook still reports through `$SEYAL_CLI`, so the note below about `SEYAL_CLI` applies.
+**Not in release 2026.12.16.** Seyal reads only the fields a rule names: string fields up to 8 KiB, and for a `background` field a list of at most 32 task objects with their short `type`, `status`, `description` and `summary`. At most 32 top-level fields of an event are forwarded and everything else, such as tool input, is dropped before it leaves the hook process. The install keeps the same safeguards as for Claude Code and Codex: a diff first, a `.before-seyal` backup, no change when repeated. Changing the `hooks` profile of a kind that already exists needs the `approve` scope, and `hook install` is an authority action that shows its diff and waits for `--yes`. A hook still reports through `$SEYAL_CLI`, so the note below about `SEYAL_CLI` applies.
 
 **Not in release 2026.12.16.** Two more manifest entries let a kind take part in `thread.transcript`. `hooks.transcript_field` names the payload field that holds the path of the agent's transcript file (built in: `transcript_path` for Claude Code and Codex). `transcript` says where that file may be and which lines are assistant text: `roots` (one to four absolute or `~/` directories; the file must lie under one of them after links are resolved, and a `~/` root is under your home directory), `select` (`{"path":["message","role"],"equals":"assistant"}`: a line counts when the value at the key path equals the string) and `text` (`{"path":["message","content"],"item_types":["text"],"field":"text"}`: the items of that type contribute their `field`; a plain string at the path is taken whole). Built in for Claude Code: root `~/.claude/projects`, role at `message.role`, text items of type `text`; for Codex: root `~/.codex/sessions`, role at `payload.role`, items of type `output_text`. Only a hook from the agent's own pane can name the file, only `.jsonl` regular files you own are read, and tool calls, tool results and thinking are never returned. Changing `transcript` or `hooks.transcript_field` of a kind that already exists needs the `approve` scope, like the rest of the profile. Codex's transcript layout has yet to be verified against a live Codex session.
 
@@ -56,7 +60,9 @@ Seyal reads only the fields a rule names: string fields up to 8 KiB, and for a `
 
 Open an agent in a Seyal pane. From a second shell, run `seyal --ctl agent.list` and look for the agent's state and source while using it. To diagnose a missing report, run `seyal --ctl agent.list` and read the `source`. In release 2026.12.16 a pane does not have `SEYAL_CLI` set by default, because the app bundle contains only `seyal-term`, so a hook that calls `$SEYAL_CLI` cannot report. Agents that Seyal starts with `agent.start` report through `SEYAL_AGENT_REPORT` instead ([how](/build/agent-reporting/)). Hook-based reporting by real Claude Code or Codex sessions was not tested for this release.
 
-To remove Seyal entries, preview `seyal --ctl hook uninstall claude` or `seyal --ctl hook uninstall codex`, then repeat with `--yes` after reviewing the changes. Uninstall preserves entries without Seyal's marker.
+To remove Seyal entries, preview `seyal --ctl hook uninstall claude` or `seyal --ctl hook uninstall codex`, then repeat with `--yes` after reviewing the changes.
+
+**Not in release 2026.12.16.** JSON uninstall removes command objects whose command exactly matches a supported Seyal command. Other commands in the same hook group are preserved.
 
 ## Connect MCP
 
