@@ -447,7 +447,9 @@ fn report_channel_validates_token_sequence_and_lifecycle() {
         &r,
         "rp",
         "fake",
-        r#"printf '{"token":"%s","seq":1,"state":"working","message":"on it\\u0007"}\n' "$SEYAL_AGENT_TOKEN" >> "$SEYAL_AGENT_REPORT"
+        r#"printf '{"token":"%s","seq":1,"state":"working","submission":{}}\n' "$SEYAL_AGENT_TOKEN" >> "$SEYAL_AGENT_REPORT"
+printf '{"token":"%s","seq":1,"state":"working","wait":{"kind":"approval"}}\n' "$SEYAL_AGENT_TOKEN" >> "$SEYAL_AGENT_REPORT"
+printf '{"token":"%s","seq":1,"state":"working","message":"on it\\u0007"}\n' "$SEYAL_AGENT_TOKEN" >> "$SEYAL_AGENT_REPORT"
 printf '{"token":"nope","seq":2,"state":"done"}\n' >> "$SEYAL_AGENT_REPORT"
 printf '{"token":"%s","seq":1,"state":"idle"}\n' "$SEYAL_AGENT_TOKEN" >> "$SEYAL_AGENT_REPORT"
 printf 'not json\n' >> "$SEYAL_AGENT_REPORT"
@@ -470,16 +472,14 @@ sleep 60"#,
         v["reported_message"], "on it",
         "control characters stripped"
     );
-    // The script appends its five lines one after another and the channel applies them as they
-    // arrive: the first one being applied says nothing about the other four, so wait for the
-    // rejections too (a failure deadline, not a sleep).
-    let d = until("the four bad reports to be rejected", 10, || {
+    // Reports are applied as they arrive. Wait for the rejections as well as the accepted line.
+    let d = until("the six bad reports to be rejected", 10, || {
         let d = ok(&r, "agent.describe", json!({"agent": "rp"}));
-        (d["reports_rejected"] == 4).then_some(d)
+        (d["reports_rejected"] == 6).then_some(d)
     });
     assert_eq!(
-        d["reports_rejected"], 4,
-        "bad token, replayed seq, junk, unknown state"
+        d["reports_rejected"], 6,
+        "malformed stamp, invalid wait, bad token, replayed seq, junk, unknown state"
     );
     assert_eq!(d["state"]["source"], "reported");
 }

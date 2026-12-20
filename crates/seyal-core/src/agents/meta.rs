@@ -12,11 +12,12 @@ use std::{
     time::{Duration, Instant},
 };
 
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{Meta, manifest::redact, req_str, sanitize};
 use crate::{
-    agent::{Report, State, valid_name},
+    agent::{Report, ReportDetails, State, valid_name},
     proto::ErrorBody,
     runtime::{CallResult, Runtime, err, screen_text},
 };
@@ -504,20 +505,18 @@ impl Runtime {
         line: &str,
         position: Option<(u64, u64)>,
     ) {
-        // The optional wait is validated and masked before any lock is taken.
-        let wait = serde_json::from_str::<Value>(line).ok().and_then(|v| {
+        // Reject bad fields and mask the wait before changing the agent or its report sequence.
+        let parsed = (|| {
+            let v = serde_json::from_str::<Value>(line).ok()?;
             let state = report_state(&v);
-            serde_json::from_value::<crate::agent::WaitIn>(v["wait"].clone())
-                .ok()?
-                .into_wait(state, |s| self.scrub_text(s))
-                .ok()
-        });
-        let screen_gen = self.get(sid).map(|s| s.generation()).unwrap_or(0);
-        let mut agents = self.agents.locked();
-        let Some(agent) = agents.get_mut(name).filter(|a| a.session == sid) else {
-            return;
-        };
-        let Ok(v) = serde_json::from_str::<Value>(line) else {
+            let ReportDetails { submission, wait } = ReportDetails::deserialize(&v).ok()?;
+            let wait = wait
+                .map(|w| w.into_wait(state, |s| self.scrub_text(s)))
+                .transpose()
+                .ok()?;
+            Some((v, state, submission, wait))
+        })();
+        let Some((v, state, submission, wait)) = parsed else {
             self.x_inner(|i| {
                 if let Some(p) = i.per.get_mut(name).filter(|p| p.session == sid) {
                     p.reports_rejected += 1;
@@ -525,14 +524,16 @@ impl Runtime {
             });
             return;
         };
+        let screen_gen = self.get(sid).map(|s| s.generation()).unwrap_or(0);
+        let mut agents = self.agents.locked();
+        let Some(agent) = agents.get_mut(name).filter(|a| a.session == sid) else {
+            return;
+        };
         let ok_token = v["token"].as_str() == Some(token);
-        let state = report_state(&v);
         let seq = v["seq"].as_u64().unwrap_or(0);
         // Legacy hooks append to the occupant’s file. Its byte positions order their
         // reports independently of explicit adapter sequences and wall-clock time.
         let append_seq = position.filter(|_| v["ordering"] == "append");
-        let submission =
-            serde_json::from_value::<crate::agent::Submission>(v["submission"].clone()).ok();
         let correlated = submission
             .as_ref()
             .is_some_and(|s| agent.matches_submission(s));

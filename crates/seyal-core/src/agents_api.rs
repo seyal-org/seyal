@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 
 use crate::{
     agent::{
-        Agent, Lifetime, Limits, Report, Source, State, WaitIn, exit_failure, lifecycle, observe,
-        resolve_at, settle_idle, valid_name, wait_for,
+        Agent, Lifetime, Limits, Report, ReportDetails, Source, State, exit_failure, lifecycle,
+        observe, resolve_at, settle_idle, valid_name, wait_for,
     },
     engine::api::{Key, KeyPress, Mods},
     runtime::{CallResult, Runtime, err, params, screen_text},
@@ -89,7 +89,8 @@ pub(crate) const REPLY_MAX: usize = 8192;
 
 #[derive(Deserialize)]
 struct Rep {
-    submission: Option<crate::agent::Submission>,
+    #[serde(flatten)]
+    details: ReportDetails,
     agent: String,
     state: State,
     message: Option<String>,
@@ -98,8 +99,6 @@ struct Rep {
     provider_session: Option<String>,
     /// What the agent said ended its turn; only with idle, done or failed.
     reply: Option<String>,
-    /// Why the agent waits: an approval or a question with `blocked`, background work with `idle`.
-    wait: Option<WaitIn>,
 }
 
 /// The report as far as the pane still bears it out, and whether it was set aside. A login shell
@@ -758,8 +757,8 @@ impl Runtime {
             .map(|r| crate::platform::clip(&self.scrub_text(&r), REPLY_MAX))
             .filter(|r| !r.trim().is_empty());
         // Masked and bounded before it is kept or shown.
-        let wait = a
-            .wait
+        let ReportDetails { submission, wait } = a.details;
+        let wait = wait
             .map(|w| w.into_wait(a.state, |s| self.scrub_text(s)))
             .transpose()?;
         let mut ag = self.agents.locked();
@@ -771,8 +770,8 @@ impl Runtime {
         {
             return Ok(json!({"applied": false, "reason": "pane occupant changed"}));
         }
-        let correlated = a.submission.is_some();
-        if let Some(submission) = &a.submission
+        let correlated = submission.is_some();
+        if let Some(submission) = &submission
             && !x.matches_submission(submission)
         {
             return Ok(json!({"applied": false, "reason": "stale submission"}));
@@ -819,7 +818,7 @@ impl Runtime {
         // A pane's current occupant can report an initial reply before any managed
         // submission exists. Once a turn is submitted, only its stamp can publish a reply.
         let initial_pane_reply =
-            occupant.is_some() && x.submission_generation == 0 && a.submission.is_none();
+            occupant.is_some() && x.submission_generation == 0 && submission.is_none();
         let reply = reply.filter(|_| correlated || initial_pane_reply);
         let report = Report {
             state: a.state,
@@ -831,8 +830,8 @@ impl Runtime {
             set_aside: false,
             reply: reply.clone(),
         };
-        let starts_turn = a.submission.is_none() && x.starts_reported_turn(a.state);
-        x.record_report(report, correlated, a.submission.is_none());
+        let starts_turn = submission.is_none() && x.starts_reported_turn(a.state);
+        x.record_report(report, correlated, submission.is_none());
         if let Some((_, _, _, Some(named))) = occupant
             && x.kind == named.kind
             && x.provider_session

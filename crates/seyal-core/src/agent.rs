@@ -126,7 +126,7 @@ const MAX_COUNT: u32 = 10_000;
 
 /// A wait as a report carries it (`agent.report`, `pane.report`). Always a claim, so its source
 /// is `reported`; the daemon masks and bounds the free text before keeping it.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct WaitIn {
     pub kind: WaitKind,
@@ -136,13 +136,7 @@ pub struct WaitIn {
 }
 
 impl WaitIn {
-    /// Validates this wait against the state it is reported with. `mask` hides secrets in free
-    /// text; it runs before the text is cut to its bound so a secret is never split in two.
-    pub fn into_wait(
-        self,
-        state: State,
-        mask: impl Fn(&str) -> String,
-    ) -> Result<Wait, crate::proto::ErrorBody> {
+    pub(crate) fn validate(&self, state: State) -> Result<(), crate::proto::ErrorBody> {
         if !Wait::fits(self.kind, state) {
             return Err(crate::runtime::err(
                 "invalid_params",
@@ -167,6 +161,17 @@ impl WaitIn {
                 "a background wait needs a count of at least 1",
             ));
         }
+        Ok(())
+    }
+
+    /// Validates this wait against the state it is reported with. `mask` hides secrets in free
+    /// text; it runs before the text is cut to its bound so a secret is never split in two.
+    pub fn into_wait(
+        self,
+        state: State,
+        mask: impl Fn(&str) -> String,
+    ) -> Result<Wait, crate::proto::ErrorBody> {
+        self.validate(state)?;
         let clean = |s: &str, max: usize| {
             let wide = crate::agents::sanitize(s, 1024, false);
             crate::agents::sanitize(&mask(&wide), max, false)
@@ -521,6 +526,24 @@ pub struct TranscriptRef {
 pub(crate) struct Submission {
     pub session: String,
     pub generation: u64,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct ReportDetails {
+    #[serde(default, deserialize_with = "deserialize_present")]
+    pub(crate) submission: Option<Submission>,
+    #[serde(default, deserialize_with = "deserialize_present")]
+    pub(crate) wait: Option<WaitIn>,
+}
+
+// An absent field is optional. An explicitly supplied value must have the
+// expected shape, including when it is JSON null.
+fn deserialize_present<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(deserializer).map(Some)
 }
 
 pub struct Agent {

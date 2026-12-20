@@ -428,7 +428,11 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
                     // names the payload field; the daemon decides whether to keep it.
                     let transcript = crate::hooks::transcript_field_value(profile, &payload)
                         .map(|path| serde_json::json!({"kind": kind, "path": path}));
-                    serde_json::json!({"pane": pane, "state": m.state, "wait": m.wait, "reply": m.reply, "transcript": transcript})
+                    let mut report = serde_json::json!({"pane": pane, "state": m.state, "reply": m.reply, "transcript": transcript});
+                    if let Some(wait) = m.wait {
+                        report["wait"] = wait;
+                    }
+                    report
                 }
                 None => serde_json::json!({"pane": pane, "hook": {"kind": kind, "event": event,
                     "fields": crate::hooks::bound_fields(&payload)}}),

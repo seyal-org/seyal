@@ -29,14 +29,11 @@ fn report(r: &Arc<Runtime>, state: &str, stamp: &Value, reply: Option<&str>) {
         (false, "working") => 12,
         (false, _) => 13,
     };
-    ok(
-        r,
-        "agent.report",
-        json!({
-            "agent": "late", "state": state, "submission": stamp, "reply": reply,
-            "seq": seq,
-        }),
-    );
+    let mut args = json!({"agent": "late", "state": state, "reply": reply, "seq": seq});
+    if !stamp.is_null() {
+        args["submission"] = stamp.clone();
+    }
+    ok(r, "agent.report", args);
 }
 
 fn until(what: &str, mut f: impl FnMut() -> bool) {
@@ -52,6 +49,75 @@ fn until(what: &str, mut f: impl FnMut() -> bool) {
 
 /// The screen shows work the whole time, as an agent in the middle of a turn does.
 const WORKING: &str = "echo 'esc to interrupt'; while :; do sleep 1; done";
+
+#[test]
+fn a_malformed_report_cannot_start_a_new_generation_or_consume_its_sequence() {
+    let r = Runtime::new();
+    ok(
+        &r,
+        "agent.start",
+        json!({
+            "name": "late", "kind": "generic", "argv": ["/bin/sh", "-c", WORKING],
+        }),
+    );
+    let stamp =
+        ok(&r, "agent.prompt", json!({"agent":"late", "text":"work"}))["submission"].clone();
+    report(&r, "idle", &stamp, None);
+    for (field, value) in [
+        ("submission", Value::Null),
+        ("submission", json!({"generation": stamp["generation"]})),
+        ("wait", Value::Null),
+        ("wait", json!({"kind":"approval"})),
+    ] {
+        let mut params = json!({"agent":"late", "state":"working", "seq":14});
+        params[field] = value;
+        let error = r.call("agent.report", params).unwrap_err();
+        assert_eq!(error.code, "invalid_params");
+        assert_eq!(
+            ok(&r, "agent.get", json!({"agent":"late"}))["submission"],
+            stamp
+        );
+    }
+    assert_eq!(
+        ok(
+            &r,
+            "agent.report",
+            json!({
+                "agent":"late", "state":"idle", "seq":14, "submission":stamp,
+            })
+        )["applied"],
+        true
+    );
+}
+
+#[test]
+fn pane_report_rejects_malformed_fields_before_registering_an_agent() {
+    let r = Runtime::new();
+    let workspace = ok(&r, "workspace.create", json!({"name":"report-test"}));
+    let tab = ok(
+        &r,
+        "tab.create",
+        json!({
+            "workspace":workspace["workspace"], "argv":["/bin/sh", "-c", WORKING],
+        }),
+    );
+    let args = json!({"pane":tab["pane"], "state":"working"});
+    let agents = || ok(&r, "agent.list", json!({}))["agents"].clone();
+    let before = agents();
+    for (field, value) in [
+        ("submission", Value::Null),
+        ("wait", json!({"kind":"approval"})),
+    ] {
+        let mut invalid = args.clone();
+        invalid[field] = value;
+        assert_eq!(
+            r.call("pane.report", invalid).unwrap_err().code,
+            "invalid_params"
+        );
+        assert_eq!(agents(), before);
+    }
+    assert_eq!(ok(&r, "pane.report", args)["applied"], true);
+}
 
 #[test]
 fn a_late_stop_from_the_previous_turn_does_not_complete_the_new_one() {
@@ -423,4 +489,45 @@ fn a_correlated_idle_completes_only_after_the_screen_approval_resolves() {
     assert_eq!(finished(), 1);
     get();
     assert_eq!(finished(), 1);
+}
+
+// ---------------------------------------------------------------- AGT-014
+
+#[test]
+fn in_band_osc_status_needs_the_token_and_sequence() {
+    let r = Runtime::new();
+    let script = "printf '\\033]7501;{\"token\":\"wrong\",\"seq\":1,\"state\":\"blocked\"}\\007'; \
+         echo FORGED; sleep 1; \
+         printf '\\033]7501;{\"token\":\"%s\",\"seq\":5,\"state\":\"working\",\"submission\":null}\\007' \"$SEYAL_AGENT_TOKEN\"; \
+         printf '\\033]7501;{\"token\":\"%s\",\"seq\":5,\"state\":\"working\",\"wait\":\"input\"}\\007' \"$SEYAL_AGENT_TOKEN\"; \
+         printf '\\033]7501;{\"token\":\"%s\",\"seq\":5,\"state\":\"working\",\"message\":\"x\"}\\007' \"$SEYAL_AGENT_TOKEN\"; \
+         echo SENT; sleep 1; \
+         printf '\\033]7501;{\"token\":\"%s\",\"seq\":4,\"state\":\"idle\"}\\007' \"$SEYAL_AGENT_TOKEN\"; echo OLD; sleep 60";
+    ok(
+        &r,
+        "agent.start",
+        json!({
+            "name":"osc", "kind":"shell", "argv":["/bin/sh", "-c", script],
+        }),
+    );
+    let get = || ok(&r, "agent.get", json!({"agent":"osc"}));
+    let wait_text = |needle: &str| {
+        until(needle, || {
+            ok(&r, "agent.read", json!({"agent":"osc"}))["text"]
+                .as_str()
+                .is_some_and(|text| text.contains(needle))
+        })
+    };
+    wait_text("FORGED");
+    assert_ne!(get()["state"], "blocked");
+    wait_text("SENT");
+    until("osc report applied", || {
+        let v = get();
+        v["source"] == "reported" && v["state"] == "working" && v["reported_message"] == "x"
+    });
+    wait_text("OLD");
+    // the stale seq is dropped: still working
+    let d = ok(&r, "agent.describe", json!({"agent": "osc"}));
+    assert_eq!(d["reports_rejected"], 4, "{d}");
+    assert_eq!(get()["state"], "working");
 }

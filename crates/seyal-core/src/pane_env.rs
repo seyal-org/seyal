@@ -250,9 +250,9 @@ impl Runtime {
             message: Option<String>,
             #[serde(default)]
             seq: u64,
-            wait: Option<Value>,
             reply: Option<String>,
-            submission: Option<crate::agent::Submission>,
+            #[serde(flatten)]
+            details: crate::agent::ReportDetails,
             hook: Option<Hook>,
             /// A built-in kind's hook, mapped by `seyalctl agent hook`, names its transcript here.
             transcript: Option<HookTranscript>,
@@ -263,6 +263,8 @@ impl Runtime {
             path: String,
         }
         let mut a: Rep = params(p)?;
+        let supplied_wait = a.details.wait.take();
+        let mut mapped_wait = None;
         // The transcript path this report names, if its hook carries one; kept only through
         // this pane-authenticated call (never `agent.report`), and only for a kind whose
         // `hooks.transcript_field` is set in the active manifest.
@@ -303,8 +305,12 @@ impl Runtime {
                 return Ok(json!({"applied": false, "mapped": false}));
             };
             a.state = json!(m.state);
-            a.wait = m.wait;
+            mapped_wait = Some(m.wait.map(params).transpose()?);
             a.reply = m.reply;
+        }
+        let state: crate::agent::State = params(a.state)?;
+        if let Some(wait) = &supplied_wait {
+            wait.validate(state)?;
         }
         let session = self
             .model
@@ -329,13 +335,17 @@ impl Runtime {
             .map(|agent| agent.created)
             .ok_or_else(|| err("not_found", "pane occupant changed"))?;
         let transcript = transcript.map(|(kind, path)| crate::agent::TranscriptRef { kind, path });
-        self.apply_agent_report(
-            json!({"agent": name, "state": a.state, "message": a.message, "seq": a.seq, "wait": a.wait, "reply": a.reply, "submission": a.submission}),
-            Some((&a.pane, &session, created, transcript)),
-        )
-        .map(|mut r| {
-            r["agent"] = json!(name);
-            r
-        })
+        let mut report = json!({"agent": name, "state": state, "message": a.message, "seq": a.seq, "reply": a.reply});
+        if let Some(wait) = mapped_wait.unwrap_or(supplied_wait) {
+            report["wait"] = json!(wait);
+        }
+        if let Some(submission) = a.details.submission {
+            report["submission"] = json!(submission);
+        }
+        self.apply_agent_report(report, Some((&a.pane, &session, created, transcript)))
+            .map(|mut r| {
+                r["agent"] = json!(name);
+                r
+            })
     }
 }
