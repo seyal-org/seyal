@@ -5,11 +5,11 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 
-use crate::schema;
 use crate::{
     api_schema::{action_name, tool_name},
     runtime::{ACTIONS, ActionSpec},
 };
+use crate::{schema, sync::LockExt};
 
 const PROTOCOL: &str = "2025-06-18";
 
@@ -137,11 +137,11 @@ pub struct WaitCancellation(std::sync::Mutex<(bool, Option<std::os::unix::net::U
 
 impl WaitCancellation {
     pub fn is_cancelled(&self) -> bool {
-        self.0.lock().unwrap().0
+        self.0.locked().0
     }
 
     pub(crate) fn attach(&self, conn: std::os::unix::net::UnixStream) -> std::io::Result<()> {
-        let mut state = self.0.lock().unwrap();
+        let mut state = self.0.locked();
         if state.0 {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::Interrupted,
@@ -153,7 +153,7 @@ impl WaitCancellation {
     }
 
     fn cancel(&self) {
-        let mut state = self.0.lock().unwrap();
+        let mut state = self.0.locked();
         state.0 = true;
         if let Some(conn) = state.1.take() {
             let _ = conn.shutdown(std::net::Shutdown::Both);
@@ -256,11 +256,8 @@ where
             let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
             if method == "notifications/cancelled" && msg.get("id").is_none() {
                 if let Some(id) = msg["params"].get("requestId")
-                    && let Some((_, cancellation)) = waits
-                        .lock()
-                        .unwrap()
-                        .iter()
-                        .find(|(active, _)| active == id)
+                    && let Some((_, cancellation)) =
+                        waits.locked().iter().find(|(active, _)| active == id)
                 {
                     cancellation.cancel();
                 }
@@ -282,7 +279,7 @@ where
                 }
                 continue;
             }
-            let mut active = waits.lock().unwrap();
+            let mut active = waits.locked();
             let id = &msg["id"];
             let error = if active.iter().any(|(other, _)| other == id) {
                 Some("a wait with this request id is already running")
@@ -308,7 +305,7 @@ where
                     handle(&msg, &mut *call).map(|r| bounded_reply(&msg, r))
                 };
                 let mut output = out.lock().unwrap_or_else(|e| e.into_inner());
-                let mut active = waits.lock().unwrap();
+                let mut active = waits.locked();
                 let cancelled = cancellation.is_cancelled();
                 active.retain(|(id, _)| *id != msg["id"]);
                 drop(active);
@@ -322,7 +319,7 @@ where
                 }
             });
         };
-        for (_, cancellation) in waits.lock().unwrap().iter() {
+        for (_, cancellation) in waits.locked().iter() {
             cancellation.cancel();
         }
         drop(tx);

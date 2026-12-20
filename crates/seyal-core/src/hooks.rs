@@ -521,7 +521,9 @@ pub(crate) fn edit_json_hooks(
     conflict: impl Fn(&str, &str) -> bool,
 ) -> Result<Vec<Value>, ErrorBody> {
     validate_json_hooks(doc)?;
-    let root = doc.as_object_mut().expect("validated settings object");
+    let root = doc
+        .as_object_mut()
+        .ok_or_else(|| err("refused", "settings must be a JSON object"))?;
     if let Some(hooks) = root.get("hooks").and_then(Value::as_object) {
         for (event, groups) in hooks {
             let commands = groups

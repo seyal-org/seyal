@@ -400,7 +400,7 @@ impl Runtime {
                         .filter(|_| p.holder.is_none())
                         .ok_or_else(|| err("not_ready", "queued prompt is no longer eligible"))?;
                     s.try_submit_raw(format!("{}\r", q.text).into_bytes())?;
-                    q.status = "delivered".into();
+                    q.status = "delivered";
                     q.delivered_ms = Some(now_ms());
                     Ok(q.id)
                 })
