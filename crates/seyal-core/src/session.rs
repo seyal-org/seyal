@@ -128,6 +128,8 @@ struct Shared {
     output_at: Option<std::time::Instant>,
     /// Most recent client change that could alter which text the viewport shows.
     viewport_at: Option<std::time::Instant>,
+    /// Output already read or injected by Core that has not reached a published screen.
+    pending_output: usize,
 }
 
 /// Observer of raw program output (for opt-in capture). Returns false to detach itself.
@@ -274,6 +276,7 @@ impl Session {
         let mut reader = spawned.reader;
         let out = tx.clone();
         if !replay.is_empty() {
+            shared.0.locked().pending_output += 1;
             let _ = tx.send(Msg::Output(replay.to_vec()));
         }
         let tap: Arc<Mutex<Option<Tap>>> = Arc::new(Mutex::new(None));
@@ -283,6 +286,7 @@ impl Session {
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let engine_stop = stop.clone();
         let (reap_child, reap_closing) = (child.clone(), closing.clone());
+        let reader_state = shared.clone();
         let reader_thread =
             thread::Builder::new()
                 .name("seyal-pty-read".into())
@@ -292,6 +296,8 @@ impl Session {
                         match reader.read(&mut buf) {
                             Ok(0) | Err(_) => break,
                             Ok(n) => {
+                                // Register the chunk before it can enter the engine queue.
+                                reader_state.0.locked().pending_output += 1;
                                 {
                                     let mut g = reader_tap.locked();
                                     if g.as_mut().is_some_and(|t| !t(&buf[..n])) {
@@ -407,6 +413,7 @@ impl Session {
     /// Feeds bytes to the terminal emulator as if the program had printed them. The program
     /// itself is not touched; used to clear or reset the emulator without killing the child.
     pub fn inject_output(&self, bytes: Vec<u8>) {
+        self.shared.0.locked().pending_output += 1;
         self.send(Msg::Output(bytes));
     }
 
@@ -493,8 +500,9 @@ impl Session {
         &self,
         text: String,
         expected_screen: Option<u64>,
+        protect_draft: bool,
     ) -> Result<(), crate::proto::ErrorBody> {
-        self.try_submit(Msg::PasteAndSubmit(text), expected_screen)
+        self.try_submit(Msg::PasteAndSubmit(text), expected_screen, protect_draft)
     }
 
     /// Enqueue a line as literal input, including the caller's submit bytes.
@@ -503,17 +511,31 @@ impl Session {
         bytes: Vec<u8>,
         expected_screen: u64,
     ) -> Result<(), crate::proto::ErrorBody> {
-        self.try_submit(Msg::Raw(bytes), Some(expected_screen))
+        self.try_submit(Msg::Raw(bytes), Some(expected_screen), true)
     }
 
     fn try_submit(
         &self,
         msg: Msg,
         expected_screen: Option<u64>,
+        protect_draft: bool,
     ) -> Result<(), crate::proto::ErrorBody> {
+        let human = self.human.locked();
+        if protect_draft && human.is_some_and(|at| at.elapsed() < crate::agents::HUMAN_GRACE) {
+            return Err(crate::runtime::err(
+                "human_active",
+                "a person is typing in this session",
+            ));
+        }
+        // Keep the locks through admission so human input or earlier PTY output
+        // cannot get in front of a submission authorized by an older snapshot.
         let shared = self.shared.0.locked();
         if shared.exited
-            || expected_screen.is_some_and(|generation| generation != shared.generation)
+            || expected_screen.is_some_and(|generation| {
+                generation != shared.generation
+                    || shared.pending_output != 0
+                    || shared.screen.scroll.offset != 0
+            })
         {
             return Err(crate::runtime::err(
                 "not_ready",
@@ -668,7 +690,7 @@ impl Session {
 
     pub(crate) fn matches_screen(&self, generation: u64, exited: bool) -> bool {
         let shared = self.shared.0.locked();
-        shared.generation == generation && shared.exited == exited
+        shared.generation == generation && shared.exited == exited && shared.pending_output == 0
     }
 
     /// Clipboard writes a program requested since the last call.
@@ -837,6 +859,7 @@ fn run(
     let mut awaiting_input_echo = false;
     let mut output_at = None;
     let mut viewport_at = None;
+    let mut processed_output = 0;
     // Since when the program has been mid synchronized update.
     let mut repaint_since: Option<std::time::Instant> = None;
     while !done {
@@ -869,7 +892,6 @@ fn run(
             if matches!(
                 &m,
                 Msg::Key(_)
-                    | Msg::PasteAndSubmit(_)
                     | Msg::Wheel(_)
                     | Msg::Scroll(_)
                     | Msg::Resize(..)
@@ -880,6 +902,7 @@ fn run(
             }
             match m {
                 Msg::Output(bytes) => {
+                    processed_output += 1;
                     output_at = Some(std::time::Instant::now());
                     input_echo |= std::mem::take(&mut awaiting_input_echo);
                     engine.feed(&bytes);
@@ -1092,6 +1115,7 @@ fn run(
             s.changed = Some(std::time::Instant::now());
             s.output_at = output_at;
             s.viewport_at = viewport_at;
+            s.pending_output -= std::mem::take(&mut processed_output);
             s.bell |= bell;
             s.bracketed = bracketed;
             let room = crate::engine::api::MAX_CLIPBOARD_QUEUE.saturating_sub(s.clipboard.len());

@@ -451,7 +451,7 @@ pub fn resolve_at(
 pub(crate) fn lifecycle(
     report: Option<&Report>,
     hint: Option<&Report>,
-    observed: State,
+    (observed, live_view): (State, bool),
     exited: bool,
     submitted: bool,
     awaiting_evidence: bool,
@@ -477,7 +477,12 @@ pub(crate) fn lifecycle(
         .filter(|h| h.state == State::Blocked && report.is_some_and(|r| h.at > r.at))
         .or(report)
         .or(hint);
-    resolve_at(report, observed, exited, limits, now)
+    let (state, source) = resolve_at(report, observed, exited, limits, now);
+    if !live_view && !exited && matches!(state, State::Idle | State::Done | State::Failed) {
+        (State::Unknown, Source::Observed)
+    } else {
+        (state, source)
+    }
 }
 
 /// The wait that goes with a resolved state. A fresh report's own wait (a hook said why) wins;
@@ -546,6 +551,9 @@ pub(crate) struct ReportedWork {
 }
 
 impl ReportedWork {
+    pub(crate) fn new(at: Instant, screen: Option<u64>) -> Self {
+        Self { at, screen }
+    }
     pub(crate) fn screen_fingerprint(text: &str) -> u64 {
         use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
         BuildHasherDefault::<DefaultHasher>::default().hash_one(text.trim_end())
@@ -776,7 +784,7 @@ mod tests {
             lifecycle(
                 correlated,
                 hint,
-                observed,
+                (observed, true),
                 exited,
                 true,
                 work.awaits_output(text, output_at, None),

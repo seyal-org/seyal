@@ -27,6 +27,36 @@ fn wait_for(s: &Session, needle: &str) -> bool {
     false
 }
 
+#[test]
+fn automatic_enqueue_rejects_unpublished_output_and_new_human_input() {
+    let argv = [
+        "/bin/sh".into(),
+        "-c".into(),
+        "stty -echo; echo ready; read trigger; echo 'approve this action'; sleep 60".into(),
+    ];
+    let session = Session::spawn(&argv, 40, 5, || {}).unwrap();
+    assert!(wait_for(&session, "ready"));
+    let screen_generation = session.generation();
+    let (read, received) = mpsc::channel();
+    let (unblock, released) = mpsc::channel();
+    session.set_tap(Some(Box::new(move |_| {
+        let _ = read.send(());
+        let _ = released.recv();
+        false
+    })));
+    session.write_raw(b"trigger\n".to_vec());
+    received.recv_timeout(Duration::from_secs(10)).unwrap();
+    let pending = session.try_submit_raw(b"automatic\r".to_vec(), screen_generation);
+    unblock.send(()).unwrap();
+    assert_eq!(pending.unwrap_err().code, "not_ready");
+    assert!(wait_for(&session, "approve this action"));
+
+    let screen_generation = session.generation();
+    session.type_text("draft".into());
+    let drafted = session.try_submit_raw(b"automatic\r".to_vec(), screen_generation);
+    assert_eq!(drafted.unwrap_err().code, "human_active");
+}
+
 #[cfg(unix)]
 #[test]
 fn explicit_child_working_directory_is_applied() {

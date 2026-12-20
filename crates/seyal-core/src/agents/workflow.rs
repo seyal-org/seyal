@@ -219,7 +219,8 @@ impl Runtime {
         let sent = self.submit_agent_input(to, sid, evidence, || {
             let s = self.get(sid)?;
             self.x_per(to, sid, |per| {
-                if per.holder.is_some()
+                if per.wake != "idle"
+                    || per.holder.is_some()
                     || per.wake_budget == 0
                     || per.last_wake.is_some_and(|t| t.elapsed() < WAKE_GAP)
                 {
@@ -354,29 +355,31 @@ impl Runtime {
 
     /// Delivers at most one queued reply per agent per pass. Returns whether any remain queued.
     pub(crate) fn pump_queues(self: &Arc<Self>) -> bool {
-        let names: Vec<String> = self.x_inner(|i| {
+        let sessions: Vec<_> = self.x_inner(|i| {
             i.per
                 .iter()
                 .filter(|(_, p)| p.queue.iter().any(|q| q.status == "queued"))
-                .map(|(n, _)| n.clone())
+                .map(|(name, per)| (name.clone(), per.session.clone()))
                 .collect()
         });
         let mut remaining = false;
-        for n in names {
-            let (v, sid, evidence) = match self.x_state_with_evidence(&n, None) {
-                Ok(result) => result,
-                Err(e)
-                    if matches!(
-                        e.code.as_str(),
-                        "busy" | "report_changed" | "screen_changed" | "turn_replaced"
-                    ) =>
-                {
+        for (n, sid) in sessions {
+            let sample = self.x_state_with_evidence(&n, Some(&sid));
+            let evidence = match sample {
+                Ok((view, _, evidence)) if !crate::agents::ended(&view) => {
+                    remaining = true;
+                    if !crate::agents::ready(&view) {
+                        continue;
+                    }
+                    evidence
+                }
+                Err(ref e) if super::transient_state_error(e) => {
                     remaining = true;
                     continue;
                 }
-                Err(_) => {
+                _ => {
                     self.x_inner(|i| {
-                        if let Some(p) = i.per.get_mut(&n) {
+                        if let Some(p) = i.per.get_mut(&n).filter(|p| p.session == sid) {
                             p.queue
                                 .iter_mut()
                                 .filter(|q| q.status == "queued")
@@ -386,22 +389,7 @@ impl Runtime {
                     continue;
                 }
             };
-            if crate::agents::ended(&v) {
-                self.x_per(&n, &sid, |p| {
-                    p.queue
-                        .iter_mut()
-                        .filter(|q| q.status == "queued")
-                        .for_each(|q| q.status = "dropped");
-                });
-                continue;
-            }
-            remaining = true;
-            let ready = crate::agents::ready(&v);
             let Ok(s) = self.get(&sid) else { continue };
-            let human_busy = s.human_idle().is_some_and(|d| d < HUMAN_GRACE);
-            if !ready || human_busy {
-                continue;
-            }
             let sent = self.submit_agent_input(&n, &sid, evidence, || {
                 self.x_per(&n, &sid, |p| {
                     let q = p

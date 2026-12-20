@@ -91,6 +91,7 @@ fn a_waiter_is_not_released_by_a_changing_screen_and_is_by_a_settled_one() {
 fn an_idle_prompt_in_scrollback_cannot_establish_automated_readiness() {
     let r = Runtime::new();
     let script = "
+        stty -echo
         i=0
         while [ $i -lt 500 ]; do printf '>\n'; i=$((i+1)); done
         i=0
@@ -112,6 +113,8 @@ fn an_idle_prompt_in_scrollback_cannot_establish_automated_readiness() {
             .is_some_and(|text| text.contains("live-end"))
             .then_some(())
     });
+    let submission =
+        ok(&r, "agent.prompt", json!({"agent":"history","text":"work"}))["submission"].clone();
     ok(
         &r,
         "session.scroll",
@@ -122,6 +125,18 @@ fn an_idle_prompt_in_scrollback_cannot_establish_automated_readiness() {
         (view["state"] == "idle").then_some(view)
     });
     assert_eq!(historical["lifecycle_state"], "unknown");
+    ok(
+        &r,
+        "agent.report",
+        json!({
+            "agent":"history", "state":"idle", "seq":1, "submission":submission,
+        }),
+    );
+    assert_eq!(
+        get()["lifecycle_state"],
+        "unknown",
+        "a fresh idle report cannot clear a hidden approval"
+    );
     let waited = ok(
         &r,
         "agent.wait",
@@ -170,6 +185,11 @@ fn an_unstamped_idle_hint_cannot_make_a_static_prompt_ready_after_reported_work(
     assert_eq!(wait()["satisfied"], false, "before the first submission");
     let stamp =
         ok(&r, "agent.prompt", json!({"agent":"static","text":"work"}))["submission"].clone();
+    assert_eq!(
+        wait()["satisfied"],
+        false,
+        "a no-echo submission consumes the idle prompt"
+    );
     report_unstamped_work();
     assert_eq!(wait()["satisfied"], false, "after a managed submission");
     assert_eq!(

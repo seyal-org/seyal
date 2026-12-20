@@ -205,7 +205,8 @@ impl Runtime {
         let snap = session.snapshot();
         (
             snap.generation,
-            Some(ReportedWork::screen_fingerprint(&screen_text(&snap.screen))),
+            (snap.screen.scroll.offset == 0)
+                .then(|| ReportedWork::screen_fingerprint(&screen_text(&snap.screen))),
         )
     }
 
@@ -243,13 +244,15 @@ impl Runtime {
             .map_err(|e| err("not_ready", e.message))?;
         let generation = crate::agent::next_submission_generation()
             .ok_or_else(|| err("limit", "submission generation exhausted"))?;
+        let (_, work_screen) = self.report_screen(session, State::Working);
+        let pending = ReportedWork::new(Instant::now(), work_screen);
         let result = send()?;
         self.x_per(name, session, |per| per.report_done = false);
         agent.submission_generation = generation;
         agent.submission_report = None;
         agent.submission_seq = 0;
         agent.awaiting_reported_idle = false;
-        agent.reported_work = None;
+        agent.reported_work = Some(pending);
         agent.completion_emitted = false;
         if let Some(report) = agent.report.as_mut() {
             report.set_aside = true;
@@ -369,7 +372,7 @@ impl Runtime {
         let (action_state, action_source) = lifecycle(
             submission_report.as_ref(),
             report.as_ref(),
-            live_observed,
+            (live_observed, snap.screen.scroll.offset == 0),
             snap.exited,
             generation != 0,
             awaiting_reported_idle
@@ -673,6 +676,7 @@ impl Runtime {
             s.try_submit_prompt(
                 a.text.clone(),
                 require_ready.then_some(evidence.screen_generation),
+                !a.force,
             )?;
             Ok(before)
         })?;
@@ -731,7 +735,7 @@ impl Runtime {
             let (st, src) = lifecycle(
                 report.as_ref(),
                 hint.as_ref(),
-                settled,
+                (settled, snap.screen.scroll.offset == 0),
                 snap.exited,
                 true,
                 awaiting_reported_idle
@@ -1082,17 +1086,25 @@ impl Runtime {
                             (s, g)
                         });
                     let mut states = vec![];
+                    let mut any_matched = false;
+                    let mut all_matched = true;
                     for (name, sid) in &targets {
                         self.poll_report(name, Some(sid))?;
-                        let (st, src) = self.agent_state(name, Some(sid))?.lifecycle;
+                        let (st, src, matched) = match self.agent_state(name, Some(sid)) {
+                            Ok(view) => {
+                                let (st, src) = view.lifecycle;
+                                (st, src, until.contains(&st))
+                            }
+                            Err(ref e) if crate::agents::transient_state_error(e) => {
+                                (State::Unknown, Source::Observed, false)
+                            }
+                            Err(e) => return Err(e),
+                        };
+                        any_matched |= matched;
+                        all_matched &= matched;
                         states.push(json!({"agent": name, "state": st, "source": src}));
                     }
-                    let hit = |v: &Value| until.iter().any(|u| json!(u) == v["state"]);
-                    let done = if all {
-                        states.iter().all(hit)
-                    } else {
-                        states.iter().any(hit)
-                    };
+                    let done = if all { all_matched } else { any_matched };
                     let left = end.saturating_duration_since(Instant::now());
                     if !done && crate::runtime::lifecycle::cancelled() {
                         return Err(err(

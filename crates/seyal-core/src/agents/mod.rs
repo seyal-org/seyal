@@ -916,8 +916,20 @@ impl Runtime {
         let end = start + Duration::from_millis(timeout_ms);
         loop {
             let snap = s.snapshot();
-            let Ok(view) = self.x_view_in_session(name, Some(sid)) else {
-                return json!({"ready": false, "reason": "no_session"});
+            let view = match self.x_view_in_session(name, Some(sid)) {
+                Ok(view) => view,
+                Err(ref e) if transient_state_error(e) && Instant::now() < end => {
+                    s.wait_change(
+                        snap.generation,
+                        end.saturating_duration_since(Instant::now())
+                            .min(Duration::from_millis(100)),
+                    );
+                    continue;
+                }
+                Err(ref e) if transient_state_error(e) => {
+                    return json!({"ready": false, "reason": "timeout"});
+                }
+                Err(_) => return json!({"ready": false, "reason": "no_session"}),
             };
             let (ready, reason) = if view["process"]["exited"] == true {
                 (false, "exited")
@@ -1110,4 +1122,11 @@ pub(crate) fn ended(view: &Value) -> bool {
 /// The shared lifecycle projection found affirmative readiness evidence.
 pub(crate) fn ready(view: &Value) -> bool {
     view["lifecycle_state"] == "idle"
+}
+
+pub(crate) fn transient_state_error(error: &ErrorBody) -> bool {
+    matches!(
+        error.code.as_str(),
+        "busy" | "report_changed" | "screen_changed" | "turn_replaced"
+    )
 }
