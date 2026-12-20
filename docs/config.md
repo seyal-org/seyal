@@ -150,8 +150,7 @@ In release 2026.12.16, the bell opens an eligible pending request or lists waiti
 
 On the development branch, the bell in the title bar opens the inbox (Cmd+Shift+B, Ctrl+Shift+B elsewhere, or Notifications > Show
 Notifications). It has three groups: Needs you (requests with Review and Reject, agents waiting with Show, problems
-with Clear), Working (agents marked as working and agent-associated background processes) and Done (agents that finished a turn, finished or
-failed). For other terminal programs and running jobs, use **Agents & processes** or **Activity**. The Needs you head hints the jump key. A list longer than the window scrolls by whole entries (wheel, or the
+with Clear), Working (agents marked as working and agent-associated background processes) and Done (unread finished-turn alerts, agents that finished, and agents that failed). A finished-turn alert appears after an agent goes from working to idle after reporting work, or after at least three seconds of observed work; seeing or clearing the alert removes it from Done. For other terminal programs and running jobs, use **Agents & processes** or **Activity**. The Needs you head hints the jump key. A list longer than the window scrolls by whole entries (wheel, or the
 keys), and an empty inbox says "You're all caught up". The bell's count is the size of Needs you. Up and Down walk the entries, Left, Right and Tab the buttons of the one
 selected, Enter presses the focused button and Esc closes it. Review opens the request's card, where all of the
 request is shown and Allow is answered. Reject answers no at once. The visible sidebar keeps an
@@ -171,9 +170,7 @@ On the development branch, Core suppresses an agent’s alerts when a focused wi
 `in_app` pop-ups at the bottom right without waiting for `notify.delay_ms`. The background service sends eligible
 `system` notifications immediately when the delay is zero. After a positive delay, it sends only if the alert is still unread.
 A window with its own runtime sends system alerts immediately. The system notification requests the sound name from alert data when one is set. Waiting agents
-appear under Needs you. An agent that fails, exits or finishes a turn appears under Done. A turn
-counts as finished when an agent that was working reports idle (for example from its Stop hook), or when observed
-work lasted at least three seconds. The jump key (Cmd+J, Ctrl+Shift+J elsewhere) goes to the next agent that
+appear under Needs you. An agent that fails or exits appears under Done; a finished-turn entry appears only while its alert is unread. Core raises that alert when an agent goes from working to idle after reporting work (for example from its Stop hook), or after at least three seconds of observed work. The jump key (Cmd+J, Ctrl+Shift+J elsewhere) goes to the next agent that
 waits or the next pane with a pending request. Its feedback when nothing waits is transient. (**Not in release 2026.12.16**)
 Agent hooks run `seyalctl` (`$SEYAL_CLI`): the macOS bundle ships it beside the app, and `hooks.install` warns
 when no `seyalctl` can be found, because the hooks would then report nothing.
@@ -271,7 +268,7 @@ See [consent hardening](design/consent-hardening.md), [security](security.md) an
 | `ui.project_markers` | `".git,.hg,.jj,.svn"` | config file | File or folder names (comma separated, each one name, never a path; at most 16) that mark the top of a project. A tab nobody renamed is named after the nearest folder at or above its focused pane's directory that holds one; none found, the pane's own folder. Core finds it for local panes only and never counts the home folder or anything above it. (**Not in release 2026.12.16**) |
 | `ui.tabs` | `"sidebar"` | config file | Where the active workspace's tabs are listed (in **Tab placement**, **Sidebar** and **Rail** set `ui.tabs` and `ui.sidebar`, while **Title bar** sets only `ui.tabs`): in the sidebar, or as capsules in a tray in the title bar (`titlebar`). With `titlebar` the sidebar stays and shows only the agents and processes section, at full height; tabs also move to the title bar whenever the sidebar is hidden or the window is too narrow for it. No row of tabs sits under the title bar in either case. (**Not in release 2026.12.16**) |
 | `ui.sidebar_mode` | `"panes"` | config file | The full sidebar lists the active workspace’s tabs (`tabs`), those tabs with any multi-pane tab expandable (`panes`), or every workspace with its tabs nested under it (`workspaces`). The rail shows the active workspace’s tab tiles when `ui.tabs = "sidebar"`. **Sidebar depth** is available in Settings with that placement. (**Not in release 2026.12.16** applies to development sidebar modes and placement.) |
-| `ui.sidebar_width` | `41` | config file | Sidebar width in cells when expanded; one cell is 174/28 pt, so 41 is about 256 pt. Double-click the sidebar’s edge to reset its width |
+| `ui.sidebar_width` | `41` (**Not in release 2026.12.16**; release default: `32`) | config file | Sidebar width in cells when expanded; one cell is 174/28 pt, so 41 is about 256 pt. Double-click the sidebar’s edge to reset its width |
 | `ui.sidebar_padding` | `14` | config file | Horizontal sidebar padding in logical points |
 | `ui.sidebar_spacing` | `2` | config file | Space between sidebar tab rows in logical points |
 | `ui.agents_height` | `224` | config file | Height in points of Agents & processes (0 to 4000) when tabs are in the full sidebar. Drag the divider to change it within the room available. (**Not in release 2026.12.16**) |

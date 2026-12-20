@@ -11,7 +11,7 @@ On the development branch, click the bell or press **Cmd+Shift+B** (**Ctrl+Shift
 
 - **Needs you** lists requests, agents waiting for input and problems. An approval has **Review** to open the full request and **Reject** to answer no at once. A question has **Answer**, and a blocked agent row has **Show**. (**Not in release 2026.12.16**)
 - **Working** lists agents marked as working and background processes associated with an agent. Use the sidebar’s **Agents & processes** or the right panel’s **Activity** for other terminal programs and running jobs. (**Not in release 2026.12.16**)
-- **Done** lists agents that finished a turn, finished or failed. A finished-turn entry follows a report that the agent went idle after working, or the end of at least three seconds of observed work. (**Not in release 2026.12.16**)
+- **Done** lists agents that finished a turn, finished or failed. A finished-turn entry appears only while its alert is unread. Core raises that alert when an agent goes from working to idle after reporting work, or after at least three seconds of observed work; seeing or clearing the alert removes the entry. (**Not in release 2026.12.16**)
 
 A long list scrolls by whole entries. An empty inbox says “You're all caught up”. (**Not in release 2026.12.16**)
 

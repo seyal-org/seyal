@@ -29,9 +29,9 @@ can do the same: `font.adjust`, `tab.broadcast`, `session.scroll`, `session.find
 | Scroll page / top / bottom | ⇧PageUp / ⇧PageDown / ⇧Home / ⇧End | same |
 | Find in scrollback | ⌘F | Ctrl+Shift+F |
 | Reopen a retained pane | ⌘⇧T or ⌘P | Ctrl+Shift+Z |
-| Broadcast typing to every pane of the tab | ⌘⌥I (**Not in release 2026.12.16**) | In the release palette, choose `tab.broadcast` and press Enter at both blank prompts to toggle the active tab. In development, choose **Type in All Panes** (**Not in release 2026.12.16**). |
+| Broadcast typing to every pane of the tab | ⌘⌥I | In the release palette, choose `tab.broadcast` and press Enter at both blank prompts to toggle the active tab. In development, choose **Type in All Panes** (**Not in release 2026.12.16**). |
 | Workspace quick slot 1–9 | ⌘⌥1–⌘⌥9 | Ctrl+Alt+1–9 |
-| Right panel, Activity segment (agents and background work) | ⌘⌥0 | Ctrl+Alt+0 |
+| Work overlay (agents and background work) in the release; right panel, Activity in development | ⌘⌥0 | Ctrl+Alt+0 (**Not in release 2026.12.16** applies to the right-panel Activity view) |
 | Line start / end (to the program) | ⌘← / ⌘→ | Home / End |
 | Delete to line start | ⌘⌫ | Ctrl+U (program's own) |
 | Word left / right | ⌥← / ⌥→ | Ctrl+← / Ctrl+→ |
@@ -84,8 +84,8 @@ not run; use another chord. Whether Start Dictation and Emoji & Symbols work wit
 
 In release 2026.12.16, the title-bar **Settings** button opens the palette when there is room for it. The Settings sheet below is **Not in release 2026.12.16**.
 
-On macOS, **Seyal > Settings…** in the app menu, ⌘, and the **Settings…** palette entry open the Settings sheet (elsewhere Ctrl+, and the palette entry do; there is no icon in the top bar). It shows common settings; the [configuration reference](config.md) lists every Core setting
-on one of eleven pages: General, Interface, Themes, Terminal, Workspaces, Shortcuts, Agents, Browser, Notifications, Privacy and Advanced (sections, cards, labels, help and controls come from the registry). The settings that only suit a text file sit in Advanced under "Configuration file only", each with a Copy TOML button (`file_only` in `docs/config.md`). Changes apply at once. When there is room, the footer says where settings are saved. Tab and Shift+Tab move between controls, Space or Enter presses, arrows move between a section's options, Esc
+On macOS, **Seyal > Settings…** in the app menu, ⌘, and the **Settings…** palette entry open the Settings sheet (elsewhere Ctrl+, and the palette entry do; there is no icon in the top bar).
+The Settings sheet organises common settings into eleven pages: General, Interface, Themes, Terminal, Workspaces, Shortcuts, Agents, Browser, Notifications, Privacy and Advanced (sections, cards, labels, help and controls come from the registry). The linked [configuration reference](config.md) lists every Core setting. Settings that only suit a text file sit in Advanced under "Configuration file only", each with a Copy TOML button (`file_only` in `docs/config.md`). Changes apply at once. When there is room, the footer says where settings are saved. Tab and Shift+Tab move between controls, Space or Enter presses, arrows move between a section's options, Esc
 closes a popup, then clears the search, then closes the sheet. ⌘, (Ctrl+, elsewhere) opens it, as on the rest of the
 platform; on macOS it used to be leader+`,` "previous workspace", which is now reached from the palette or the
 workspace list.
@@ -108,7 +108,7 @@ workspace list.
 - Palette leader (Cmd+Shift on macOS, Ctrl+Shift elsewhere)+`Backspace`: dismiss the newest pop-up (errors stay up until dismissed; the notification centre keeps them).
 - Leader+`T`: new tab; leader+`N`: new workspace.
 - Leader+`M`: master-stack parameters; `C`: columns parameters.
-- Leader then `Q` (a separate key press, unrelated to Cmd+Q, which quits): reorder pane; `A`: reorder tab. In release 2026.12.16, leader then `I` opens the `pane.move` prompts. On the development branch, choose **Tabs: In the Title Bar** and drag from the program tile or a clear area of the header onto the visible destination tab. (**Not in release 2026.12.16** applies to the tab placement command.)
+- To reorder a pane or tab, open the action palette and choose `pane.reorder` or `tab.reorder`; enter its ID and new position. In release 2026.12.16, hold **Cmd+I** on macOS or **Ctrl+Shift+I** elsewhere to open the `pane.move` prompts. On the development branch, move a pane to a visible destination tab by dragging from its program tile or a clear area of the header. (**Not in release 2026.12.16** applies to moving a pane by dragging it to a tab.)
 - Leader+`X`: swap panes; `V`: multifocus; `U`: close other panes (confirmation); `E`: terminate pane (confirmation).
 - Leader+`Y`: enter Core copy mode. Arrows or `H/J/K/L` move, `V` selects characters, `Shift+V` selects lines, `Ctrl+V` selects a rectangle, `Y` yanks to clipboard, `Esc` exits.
 - Risky paste (control characters or several lines) asks for `Y` or `Esc`.

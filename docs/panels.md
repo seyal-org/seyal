@@ -106,7 +106,7 @@ window side; both have tests).
   short label under it, the status dot on the tile and the active tab on the lens. Click selects a tab;
   right-click opens its menu. Drag the sidebar's right edge to resize it; narrower than about 210 pt it
   snaps to the rail, and dragging the rail's edge out past that expands it. Double-click the edge to return
-  to the default width (`ui.sidebar_width`, 41 cells, about 256 pt).
+  to the default width (`ui.sidebar_width`, 41 cells, about 256 pt; **Not in release 2026.12.16**, when the default is 32).
 - **Tab labels.** Release 2026.12.16 uses **Terminal 1**, **Terminal 2**, and so on for unnamed tabs.
   On the development branch an unnamed tab uses the focused pane’s project or, when no project is
   known, its folder. Custom names persist across restarts. Drag a title-bar tab capsule to reorder tabs.
