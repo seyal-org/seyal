@@ -640,7 +640,7 @@ fn hook_install_is_idempotent_confirmed_and_non_destructive() {
         "unsupported"
     );
     let f = d.join("settings.json");
-    std::fs::write(&f, r#"{"theme":"dark","hooks":{"Stop":[{"hooks":[{"type":"command","command":"echo mine"}]}]}}"#).unwrap();
+    std::fs::write(&f, r#"{"theme":"dark","hooks":{"Stop":[{"matcher":"example","hooks":[{"type":"command","command":"echo mine"}]}]}}"#).unwrap();
     let original = std::fs::read_to_string(&f).unwrap();
     let dry = rt
         .call(
@@ -671,7 +671,7 @@ fn hook_install_is_idempotent_confirmed_and_non_destructive() {
     let mut un = args.clone();
     un["op"] = json!("uninstall");
     assert!(once.starts_with(
-        r#"{"theme":"dark","hooks":{"Stop":[{"hooks":[{"type":"command","command":"echo mine"}]},"#
+        r#"{"theme":"dark","hooks":{"Stop":[{"matcher":"example","hooks":[{"type":"command","command":"echo mine"}]},"#
     ));
     rt.call("integration.hook_install", un.clone()).unwrap();
     assert_eq!(std::fs::read_to_string(&f).unwrap(), original);
@@ -720,6 +720,16 @@ fn hook_install_is_idempotent_confirmed_and_non_destructive() {
             code(rt.call("integration.hook_install", args.clone())),
             "refused"
         );
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), malformed);
+    }
+    for group in [json!({"matcher": "example"}), json!({"hooks": {}})] {
+        let malformed = json!({"hooks": {"Stop": [group]}}).to_string();
+        std::fs::write(&f, &malformed).unwrap();
+        let error = rt
+            .call("integration.hook_install", args.clone())
+            .unwrap_err();
+        assert_eq!(error.code, "refused");
+        assert!(error.message.contains("hooks.Stop[0].hooks"), "{error:?}");
         assert_eq!(std::fs::read_to_string(&f).unwrap(), malformed);
     }
     std::fs::write(&f, "not json").unwrap();

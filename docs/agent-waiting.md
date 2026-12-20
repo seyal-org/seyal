@@ -24,7 +24,7 @@
   32 bytes and a count up to 10000.
 - `agent.state` is emitted when the pair (state, wait kind) changes, so approval turning into a
   question is announced. `state` stays as it was for clients that ignore `wait`.
-- **Not in release 2026.12.16.** Each entry of `agent.wait`'s `agents` says where its state came from: `{agent, state, source}` with `source` `reported` (the agent or its hooks said so) or `observed` (read from the terminal, or the process exit). No reply text is in a wait entry; to read what an agent said, use `thread.get {role:"reply"}` (what its hook reported) or `thread.transcript` (a bounded read of the provider's own transcript file; [design](design/agent-transcript-read.md)).
+- **Not in release 2026.12.16.** Each entry of `agent.wait`'s `agents` says where its state came from: `{agent, state, source}` with `source` `reported` (the agent or its hooks said so) or `observed` (read from the terminal, or the process exit). No reply text is in a wait entry; to read what an agent said, use `thread.get {role:"reply"}` (reply text Seyal accepted) or `thread.transcript` (a bounded read of the provider's own transcript file; [design](design/agent-transcript-read.md)).
 - **Not in release 2026.12.16.** Unrecognised output stays `unknown` even after the screen stops changing. Readiness requires a recognised idle prompt held for `agent.settle_ms` (default 1500, range 200 to 30000) or a correlated `idle` report. Launch readiness, automated prompt delivery and `agent.wait` use that lifecycle state.
 - **Not in release 2026.12.16.** `agent.prompt` stamps each submission with a session and increasing generation. A reporting integration captures the `submission` object from the send response or `agent.get` when it receives the prompt and echoes the same object with its reports. An earlier or unstamped report cannot settle the prompt or publish a reply. Observed work followed by a settled prompt can also finish a prompt wait.
 - Any report expires after the report TTL (120 s by default), so a crashed agent does not show
@@ -139,7 +139,7 @@ table in `crates/seyal-core/src/hooks.rs` maps it. An event with no row changes 
 | claude | `Stop` with unfinished `background_tasks` | idle, background (count, types) |
 | claude, codex | `Stop` otherwise | idle |
 
-**Not in release 2026.12.16.** A report for the current submission can carry `reply` with `idle`, `done` or `failed`. Seyal masks it, clips it to 8 KiB, records it in the thread and returns it when the report ends a prompt wait. Built-in hooks currently send unstamped status hints. A report's `message` is masked and cut to 1000 bytes.
+**Not in release 2026.12.16.** A report for the current submission can carry `reply` with `idle`, `done` or `failed`. Seyal masks it, clips it to 8 KiB, records it in the thread and returns it when the report ends a prompt wait. Built-in hooks send unstamped status hints. After a managed prompt, any reply text on those hints is discarded. Before the first managed submission, the current pane occupant's hook can record an initial reply. If no reply arrives, use the wait outcome and read assistant text with `thread.transcript` when available. A report's `message` is masked and cut to 1000 bytes.
 
 | claude, codex | `PostToolUse` (only with `agent.hook_post_tool`) | working |
 | claude, codex | `Interrupt` (the user ends a turn; no `Stop` follows) | idle |

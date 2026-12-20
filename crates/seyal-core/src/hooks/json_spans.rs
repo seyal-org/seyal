@@ -213,7 +213,9 @@ pub(super) fn rewrite(
         out
     };
     super::check_output_size(&proposed, super::MAX_FILE)?;
-    if super::parse_json_settings(Some(&proposed))? != *after {
+    let parsed = super::parse_json_settings(Some(&proposed))?;
+    super::validate_json_hooks(&parsed)?;
+    if parsed != *after {
         return Err(err("refused", "proposed JSON does not match the hook edit"));
     }
     Ok(proposed)

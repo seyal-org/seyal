@@ -438,6 +438,53 @@ fn group_fingerprint(group: &Value) -> String {
     crate::work::sha256_hex(group.to_string().as_bytes())
 }
 
+fn validate_json_hooks(doc: &Value) -> Result<(), ErrorBody> {
+    let root = doc
+        .as_object()
+        .ok_or_else(|| err("refused", "settings must be a JSON object"))?;
+    let Some(hooks) = root.get("hooks") else {
+        return Ok(());
+    };
+    let hooks = hooks
+        .as_object()
+        .ok_or_else(|| err("refused", "hooks must be an object"))?;
+    for (event, list) in hooks {
+        let list = list
+            .as_array()
+            .ok_or_else(|| err("refused", format!("hooks.{event} must be an array")))?;
+        for (group_index, group) in list.iter().enumerate() {
+            let group = group.as_object().ok_or_else(|| {
+                err(
+                    "refused",
+                    format!("hooks.{event}[{group_index}] must be an object"),
+                )
+            })?;
+            let commands = group
+                .get("hooks")
+                .and_then(Value::as_array)
+                .ok_or_else(|| {
+                    err(
+                        "refused",
+                        format!("hooks.{event}[{group_index}].hooks must be an array"),
+                    )
+                })?;
+            for (command_index, command) in commands.iter().enumerate() {
+                if command.get("type").and_then(Value::as_str).is_none()
+                    || command.get("command").and_then(Value::as_str).is_none()
+                {
+                    return Err(err(
+                        "refused",
+                        format!(
+                            "hooks.{event}[{group_index}].hooks[{command_index}] must be an object with string type and command fields"
+                        ),
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Validate the entire hook layout before editing. Only remove a container when removing
 /// an owned command emptied it. Retain the first current command in place on reinstall.
 pub(crate) fn edit_json_hooks(
@@ -448,53 +495,23 @@ pub(crate) fn edit_json_hooks(
     known: impl Fn(&str, &str) -> bool,
     conflict: impl Fn(&str, &str) -> bool,
 ) -> Result<Vec<Value>, ErrorBody> {
-    let root = doc
-        .as_object_mut()
-        .ok_or_else(|| err("refused", "settings must be a JSON object"))?;
-    if let Some(hooks) = root.get("hooks") {
-        let hooks = hooks
-            .as_object()
-            .ok_or_else(|| err("refused", "hooks must be an object"))?;
-        for (event, list) in hooks {
-            let list = list
+    validate_json_hooks(doc)?;
+    let root = doc.as_object_mut().expect("validated settings object");
+    if let Some(hooks) = root.get("hooks").and_then(Value::as_object) {
+        for (event, groups) in hooks {
+            let commands = groups
                 .as_array()
-                .ok_or_else(|| err("refused", format!("hooks.{event} must be an array")))?;
-            for group in list {
-                if !group.is_object() {
-                    return Err(err(
-                        "refused",
-                        format!("hooks.{event} groups must be objects"),
-                    ));
-                }
-                if let Some(commands) = group.get("hooks") {
-                    let commands = commands.as_array().ok_or_else(|| {
-                        err(
-                            "refused",
-                            format!("hooks.{event} group hooks must be an array"),
-                        )
-                    })?;
-                    if commands.iter().any(|entry| {
-                        let kind = entry.get("type").and_then(Value::as_str);
-                        kind.is_none()
-                            || ((kind == Some("command") || entry.get("command").is_some())
-                                && hook_command(entry).is_none())
-                    }) {
-                        return Err(err(
-                            "refused",
-                            format!("hooks.{event} has a malformed command object"),
-                        ));
-                    }
-                    if commands
-                        .iter()
-                        .filter_map(hook_command)
-                        .any(|cmd| conflict(event, cmd))
-                    {
-                        return Err(err(
-                            "refused",
-                            "the other installer already configured report hooks; uninstall those first",
-                        ));
-                    }
-                }
+                .into_iter()
+                .flatten()
+                .flat_map(|group| group["hooks"].as_array().into_iter().flatten());
+            if commands
+                .filter_map(hook_command)
+                .any(|cmd| conflict(event, cmd))
+            {
+                return Err(err(
+                    "refused",
+                    "the other installer already configured report hooks; uninstall those first",
+                ));
             }
         }
     }

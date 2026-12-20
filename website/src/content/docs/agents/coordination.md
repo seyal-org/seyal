@@ -38,9 +38,11 @@ The receiving agent reports with `agent.result` from its own pane identity. Use 
 
 ## Read an agent’s reply
 
-Before the first managed submission, the current pane occupant's hook can record an initial reply in its thread. After a submission, a hook needs the matching stamp to record a reply.
+**Not in release 2026.12.16.** Before the first managed submission, the current pane occupant's hook can record an initial reply in its thread. After a managed prompt, built-in hooks send unstamped status hints and any reply text they include is discarded.
 
-**Not in release 2026.12.16.** An agent that reports the end of the current submitted turn with its original `submission` stamp and a `reply` leaves that reply in its thread, masked and at most 8 KiB. `agent.prompt` with `wait` returns it as `reply`, labelled `reported`, and a parent reads a child's replies with `thread.get {"agent":"child","role":"reply"}`. A pane token can read its own replies and its descendants’ replies. A reply is what the agent said, not proof the work is correct: check tests and diffs.
+**Not in release 2026.12.16.** An agent that reports the end of the current submitted turn with its original `submission` stamp and a `reply` leaves that reply in its thread, masked and at most 8 KiB. When that report ends the prompt wait, `agent.prompt` with `wait` returns it as `reply`, labelled `reported`, and a parent reads a child's replies with `thread.get {"agent":"child","role":"reply"}`. A pane token can read its own replies and its descendants’ replies. A reply is what the agent said, not proof the work is correct: check tests and diffs.
+
+**Not in release 2026.12.16.** If no reply arrives, use the wait outcome to determine the turn's status and call `thread.transcript` for assistant text when available.
 
 ## Read an agent's transcript
 
