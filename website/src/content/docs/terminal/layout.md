@@ -19,7 +19,7 @@ Open the action palette with **Cmd+Shift+P** on macOS or **Ctrl+Shift+P** on Lin
 | **Sidebar: Workspaces and Tabs** | Expand a workspace to see its tab names. |
 | **Sidebar: Workspaces, Tabs and Panes** | Expand a tab to see each pane's name or directory and its foreground process when available. This is the default view. |
 
-Use the disclosure arrows to expand or collapse a branch. In the panes view, the sidebar scrolls to and highlights the focused pane when its branch is expanded. To adjust the width, drag the sidebar’s right edge. Hover over a pane whose path is truncated to read the full directory. Use **Cmd+Option+0** for background activity, and set `activity.ignore` to filter terminal background processes by name. [Check the bell](/terminal/notifications/#check-the-bell) for requests and agent status.
+Use the disclosure arrows to expand or collapse a branch. In the panes view, the sidebar scrolls to and highlights the focused pane when its branch is expanded. To adjust the width, drag the sidebar’s right edge. Hover over a pane whose path is truncated to read the full directory. Use **Cmd+Option+0** for background activity, and set `activity.ignore` to filter terminal background processes by name. On the development branch, that filter also affects the [quit decision](/terminal/session-state/) (**Not in release 2026.12.16**). [Check the bell](/terminal/notifications/#check-the-bell) for requests and agent status.
 
 Right-click a workspace, tab, or pane to rename it. The default shortcuts for the focused items are **Ctrl+Shift+F4** for the workspace, **Ctrl+Shift+F3** for the tab, and **Ctrl+Shift+F2** for the pane. Right-click a workspace and choose **Change Color…**. Enter a hex color such as `#439288` to set the swatch, tab accent, and pane outline. Clear the color field and apply it to restore the default. On the development branch, choose a swatch or **Custom Color…** in the workspace menu. The colour appears on the workspace button, in its dropdown, and on workspace rows in the sidebar. The focused pane uses the app accent. (**Not in release 2026.12.16**)
 
@@ -33,7 +33,7 @@ The **Sidebar depth** setting (Settings, Interface) chooses what the sidebar lis
 
 Choose **Tabs: In the Title Bar** in the action palette to put the tabs in the title bar as a row of capsules instead (setting `ui.tabs`). The tabs are there too when the sidebar is hidden or has given way to the right panel in a narrow window. Capsules are as wide as their names and show only the tile, name, status and a close button; the folder is in the pane header and the hover card. As tabs are added they share the bar and narrow together, down to a minimum width where a name still reads. Past that the strip scrolls sideways with the wheel or trackpad, fades at an edge that hides tabs, and always scrolls the tab you choose into view, including with **Cmd+1** to **9**. Drag a capsule to reorder tabs. When tabs overflow, the **⋯** button after **+** opens a dropdown with a filter, one two-line row per tab (`~/folder · program` and its state or number key) and **New Tab** at the bottom; it scrolls, and **Esc** closes it. In every placement the panes start right under the title bar. (**Not in release 2026.12.16**)
 
-**Agents & processes** stays at the bottom of the visible sidebar. It lists agent states and running programs, with locations when known. Select a row linked to a pane to go to that pane. The two-second age filter (`activity.min_age_secs`) applies to foreground programs. Background programs skip that filter. Use `activity.ignore` to hide programs from the list. (**Not in release 2026.12.16**)
+**Agents & processes** stays at the bottom of the visible sidebar. It lists agent states and running programs, with locations when known. Select a row linked to a pane to go to that pane. The two-second age filter (`activity.min_age_secs`) applies to foreground programs. Background programs skip that filter. Use `activity.ignore` to hide matching background programs from the list. The same filter applies to the [quit decision](/terminal/session-state/). (**Not in release 2026.12.16**)
 
 With tabs in the full sidebar, drag the divider to resize **Agents & processes** or click its header to fold it. With tabs in the title bar, the section fills the sidebar. On the rail, agents and processes are tiles and **+N** counts items that do not fit. In a narrow window, the sidebar can shrink to the rail to let the right panel fit. If both still cannot fit, the panel opened last takes precedence. (**Not in release 2026.12.16**)
 
@@ -71,10 +71,19 @@ Drag the floating pane’s header to move it, or drag an edge or corner to resiz
 
 ## Choose a layout scheme
 
-Use the palette to find columns, master stack, balance, or rotate. Columns arrange panes side by side, while master stack gives one pane more space and groups the others beside it. Drag a divider to resize panes. On the development branch, press **Tab** in the palette to find the advanced command **Resize Pane…**. (**Not in release 2026.12.16**)
+In release 2026.12.16, open the palette and select an action below. Press **Enter** after each value and at each blank optional prompt. Find tab and pane IDs with `seyal --ctl layout.get`.
+
+| Release action | What to enter |
+| --- | --- |
+| `layout.columns` | Tab ID, then a column width from `0.2` to `1.0` as a fraction of the available width. |
+| `layout.master_stack` | Tab ID, then a master-pane ratio from `0.2` to `0.8`. Leave the remaining four prompts blank for a master pane on the left. |
+| `pane.balance` | Tab ID to equalize the splits. |
+| `pane.rotate_split` | ID of a pane in the split you want to rotate. |
+
+Drag a divider to resize panes. On the development branch, press **Tab** in the palette to find the advanced command **Resize Pane…**. (**Not in release 2026.12.16**)
 
 ## Restore or reuse a layout
 
-Use the action palette to find layout options and templates. A saved layout describes where panes go. See [session state and restore](/terminal/session-state/) to understand what happens to the programs inside them.
+In the release palette, choose `layout.template.save` to save a template or `layout.template.load` to apply one. Type the template name and press **Enter**, then enter the source or destination tab ID and press **Enter** again. The destination needs at least as many tiled panes as the template has slots. A template arranges panes. See [session state and restore](/terminal/session-state/) for what happens to the programs inside them.
 
 See [keyboard shortcuts](/start/keyboard/) for focus, zoom, and split controls.

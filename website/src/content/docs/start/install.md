@@ -68,7 +68,11 @@ See [Update Seyal](/help/updates/).
 
 ## Roll back
 
-Rolling back means reinstalling an earlier archive from the [releases page](https://github.com/seyal-org/seyal/releases). The Homebrew tap carries only the current version. First run `seyal --stop-all` to stop the background service and **end all your shells**. A state file written by a newer version is set aside at restart. If the rollback changes the policy revision, reissue affected tokens and recreate their scheduled work. See [Update Seyal](/help/updates/#before-restarting-the-service).
+Rolling back means reinstalling an earlier archive from the [releases page](https://github.com/seyal-org/seyal/releases). The Homebrew tap carries only the current version. First run `seyal --stop-all` to stop the background service and **end all your shells**.
+
+If a state file uses a schema newer than the older build supports, Seyal leaves it at its original path and freezes that store. Changes to the frozen store cannot persist. Corrupt files may be set aside. See [storage troubleshooting](/help/troubleshooting/).
+
+If the rollback changes the policy revision, reissue affected tokens and recreate their scheduled work. See [Update Seyal](/help/updates/#before-restarting-the-service).
 
 ## Uninstall
 

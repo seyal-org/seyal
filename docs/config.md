@@ -11,7 +11,7 @@ or the [development branch](config.example.toml), whose example includes keys ma
 A bad entry is reported with its line and omitted from the parsed values. Reload resets a previously applied ordinary
 setting if its new value is invalid or its entry is removed. On the development branch, consent settings retain their approved values pending approval. (**Not in release 2026.12.16**)
 A TOML syntax error leaves the last good settings active. The runtime polls the file every 2 s and applies it when it changes.
-Choose `config.reload` in the release palette to apply the file immediately. The development label is **Reload Configuration File** (**Not in release 2026.12.16**). Shared changes made with
+Choose `config.reload` in the release palette, leave the optional path blank, and press **Enter** to reload the active file. The development command **Reload Configuration File** runs at once (**Not in release 2026.12.16**). Shared changes made with
 `settings.set` persist in app data. Overrides sent with a `client` ID last only for the running service. Release 2026.12.16
 applies valid file values on startup and reload. On the development branch, file changes to consent settings follow
 the approval flow below. (**Not in release 2026.12.16**)
@@ -206,7 +206,7 @@ The Codex event names are unverified against a live Codex.
 **Update check** (`[update]`). Seyal sends no telemetry. The check is one plain `GET` of the latest-release document, with
 no identifier beyond the User-Agent `seyal-update-check`, a 10 s limit and a 256 KiB cap, over https only. The release palette entry is **update: check for updates**. On the development branch it is **Check for Updates**. (**Not in release 2026.12.16** applies to the new label.) `update.release_source` sets the address for manual and automatic window checks. An empty value uses the project’s GitHub latest-release endpoint. If you set `update.auto_check = true` (default `false`), the window checks at most once a day at startup. `update.last_check_status` holds the UTC date in the settings store.
 
-`seyal-term --ctl update.latest` uses the built-in GitHub address unless you supply a `source` argument. For example, `seyal-term --ctl update.latest '{"source":"https://example.com/releases/latest"}'` prints the reply and exits 2 on failure. The notice shows only a tag that parsed as a calendar date, and says to run
+`seyal-term --ctl update.latest` uses the built-in GitHub address unless you supply a `source` argument. Replace the placeholder URL in `seyal-term --ctl update.latest '{"source":"https://example.com/releases/latest"}'` with an HTTPS endpoint that returns JSON with a valid calendar version in `tag_name`, such as `v2026.12.16`. The command prints the reply and exits 2 on failure. The notice says to run
 `brew upgrade --cask seyal`: Homebrew stays the installer, nothing is downloaded or installed. A newer release stays on the
 banner line; "up to date" and failures (offline, timeout, rate limit, bad answer) are a short toast for a manual check and
 silent for the automatic one. A build without a release version (a development build) is never told to upgrade. The check
@@ -300,7 +300,7 @@ See [consent hardening](design/consent-hardening.md), [security](security.md) an
 | `confirm.pane` | `true` | app data | In release 2026.12.16, controls confirmation for idle panes. Running work still prompts. On the development branch, controls confirmation for panes running a program. A pending request from an agent in the pane or a close that would also close the workspace still asks when this is off. (**Not in release 2026.12.16**) |
 | `confirm.tab` | `true` | app data | Ask before closing a tab that has nothing running (turned off by "Don't ask again") |
 | `confirm.workspace` | `true` | app data | Ask before closing a workspace that has nothing running (turned off by "Don't ask again") |
-| `quit.behavior` | `"ask"` | app data | Controls window close and Cmd+Q. With `ask`, Seyal prompts when it lists running programs, agents or jobs. With only idle shells listed, Cmd+Q stops the service and closing the window keeps it running. `stop` still asks if a request is pending or an agent is working, blocked or has unknown state. The macOS Quit menu exits the window and keeps the service running. (**Not in release 2026.12.16**) |
+| `quit.behavior` | `"ask"` | app data | Controls window close and Cmd+Q. With `ask` and an empty `session.running` list, closing leaves the service running and Cmd+Q stops it without asking. The list skips background processes matched by `activity.ignore`. Use `keep` to leave work running in either case. `stop` still asks if a request is pending or an agent is working, blocked or has unknown state. The macOS Quit menu exits the window and keeps the service running. (**Not in release 2026.12.16**) |
 | `term.focus_follows_pointer` | `false` | config file | Focus the pane under the pointer when it moves |
 
 ### Agents & attention
@@ -371,7 +371,7 @@ See [consent hardening](design/consent-hardening.md), [security](security.md) an
 | `term.theme_dark` | `"dark"` | config file | Theme (built-in or saved name) for a dark appearance in auto mode |
 | `agents.wrappers` | `""` | app data | Wrapper process names (comma-separated or JSON array) to merge with manifest defaults for automatic agent detection |
 | `agent.hook_post_tool` | `false` | app data | Install an agent hook that runs after every tool call, so an answered approval ends at once (one process per tool call; any finished tool ends a pending approval; reinstall hooks after changing it). (**Not in release 2026.12.16**) |
-| `activity.ignore` | `""` | app data | Filter terminal background processes by program name, including in release 2026.12.16. Use comma-separated names or a JSON array. The development sidebar’s **Agents & processes** and the inbox’s **Working** group also use the filtered list. (**Not in release 2026.12.16** applies to those views.) |
+| `activity.ignore` | `""` | app data | Filter terminal background processes by program name. Use comma-separated names or a JSON array. On the development branch, the sidebar’s **Agents & processes**, the inbox’s **Working** group and the quit dialog’s running list skip those processes. See `quit.behavior`. (**Not in release 2026.12.16** applies to those views and the quit decision.) |
 | `activity.show_args` | `false` | app data | Show a background process's full command line (credentials masked) instead of only its program name |
 | `browser.executable` | `""` | app data | Browser the agent browser runs: a program name on PATH or a full path to any Chromium-family browser. Empty finds one (see docs/config.md) |
 | `browser.headed` | `false` | app data | Open agent browsers as visible windows by default (browser.open headed:true does it for one) |

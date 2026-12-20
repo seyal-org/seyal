@@ -24,6 +24,6 @@ Use [tasks and review records](/terminal/tasks/) when you need to keep the goal,
 
 In release 2026.12.16, closing the window keeps shells running in the background service. Reopen Seyal to return to the same runtime.
 
-On the development branch, set `quit.behavior = "keep"` to leave shells running, or choose **Keep running in background and close** if prompted. With `quit.behavior = "stop"`, closing can end shells without asking. A pending request or an agent that is working, blocked or has unknown state still triggers the dialog. (**Not in release 2026.12.16**)
+On the development branch, set `quit.behavior = "keep"` to leave shells running when you close or quit, or choose **Keep running in background and close** if prompted. With `quit.behavior = "stop"`, closing can end shells without asking. A pending request or an agent that is working, blocked or has unknown state still triggers the dialog. (**Not in release 2026.12.16**)
 
 See [session state and restore](/terminal/session-state/) before ending the service or rebooting.

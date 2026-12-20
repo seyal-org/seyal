@@ -28,7 +28,7 @@ One exception comes from macOS, not Seyal. macOS adds Enter Full Screen (⌃⌘F
 
 **Cmd+,** opens **Settings…** even though its menu item has no shortcut label. (**Not in release 2026.12.16**)
 
-**Quit Seyal** in the Seyal menu or the menu-bar icon exits the window and leaves the background service running. **Cmd+Q** follows `quit.behavior`. With the default `"ask"`, it stops the service without a dialog when Seyal lists only idle shells. (**Not in release 2026.12.16**) See [session state](/terminal/session-state/).
+**Quit Seyal** in the Seyal menu or the menu-bar icon exits the window and leaves the background service running. **Cmd+Q** follows `quit.behavior`. With `"ask"`, it stops the service without a dialog when the running list is empty, even if a background command was filtered out by `activity.ignore`. Use `"keep"` to leave work running when you quit. (**Not in release 2026.12.16**) See [session state](/terminal/session-state/).
 
 ## The menu-bar icon
 

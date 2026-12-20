@@ -79,7 +79,7 @@ window side; both have tests).
   (**Not in release 2026.12.16** applies to the rail and these shortcuts.)
 - **Rename in place.** Double-click a tab or pane row in the full sidebar, a title-bar tab capsule, or
   the workspace button in the title bar. Enter or a click elsewhere keeps the name, and Escape cancels.
-  Use Rename in the workspace row’s menu. The context menus and palette also offer rename commands.
+  Use Rename in the workspace row’s menu. In the release palette, choose `workspace.rename`, `tab.rename` or `pane.title` for the active workspace, active tab or focused pane. Type the new name and press Enter.
   (**Not in release 2026.12.16** applies to inline rename.)
 - **Context menus.** Right-click a tab (rename, move tabs to the title bar or sidebar), a pane row, the
   empty sidebar (New Tab, Collapse to Rail or Expand Sidebar, move tabs), the title-bar tab tray (move

@@ -3,7 +3,9 @@
 > **Superseded in part.** On the development branch, the setting is `quit.behavior` (`ask` | `keep` |
 > `stop`), the list of what would be lost comes from `session.running`, and the one-time notice
 > is recorded by `notice.claim` in the state directory (no `app.on_close`, `app.quit_impact` or
-> `app.background_notice_secs`). Cmd+Q and the window close button use that setting. The macOS
+> `app.background_notice_secs`). Cmd+Q and the window close button use that setting. The running
+> list skips background commands matched by `activity.ignore`. An empty list makes Cmd+Q stop the
+> service under `ask`. Use `keep` to leave work running when quitting. The macOS
 > Quit menu closes the window and leaves the service running. See [keyboard controls](../term-keys.md)
 > for details. (**Not in release 2026.12.16**) Stopping the service
 > withdraws every waiting agent request (`requests_withdrawn` in the `core.stop` answer).

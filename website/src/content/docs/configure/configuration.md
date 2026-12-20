@@ -11,7 +11,7 @@ seyal --ctl config init
 seyal --ctl config check
 ```
 
-Initialization preserves an existing file. The running service checks for changes. To apply them immediately, choose `config.reload` in the release palette. The development label is **Reload Configuration File** (**Not in release 2026.12.16**).
+Initialization preserves an existing file. The running service checks for changes. To apply them immediately in release 2026.12.16, choose `config.reload` in the palette, leave the optional path blank, and press **Enter** to reload the active file. The development label is **Reload Configuration File** (**Not in release 2026.12.16**).
 
 Run `config check` for the affected field or line. A TOML syntax error keeps the last good configuration active. A bad value can reset a previously applied setting on reload. Changes to consent settings in the file, including a reset, need approval (**Not in release 2026.12.16**). See [validation and reload](/configure/customize/#how-changes-apply).
 

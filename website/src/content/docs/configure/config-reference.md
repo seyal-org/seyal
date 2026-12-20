@@ -93,7 +93,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `confirm.pane` | `true` | In release 2026.12.16, this controls confirmation for idle panes. Running work still prompts. On the development branch, this controls confirmation for panes running a program, and idle panes generally close immediately. Seyal still asks if an agent in the pane has a pending request or the close would also close the workspace. (**Not in release 2026.12.16**) |
 | `confirm.tab` | `true` | Ask before closing an idle tab. |
 | `confirm.workspace` | `true` | Ask before closing an idle workspace. |
-| `quit.behavior` | `"ask"` | Controls window close and **Cmd+Q**. With `ask`, Seyal prompts when it lists running programs, agents or jobs. With only idle shells listed, **Cmd+Q** stops the service and closing the window keeps it running. `stop` still asks if a request is pending or an agent is working, blocked or has unknown state. The macOS Quit menu exits the window and keeps the service running. (**Not in release 2026.12.16**) |
+| `quit.behavior` | `"ask"` | Controls window close and **Cmd+Q**. With `ask` and an empty running list, closing leaves the service running and **Cmd+Q** stops it without asking. The list skips background processes matched by `activity.ignore`. Use `keep` to leave work running in either case. `stop` still asks if a request is pending or an agent is working, blocked or has unknown state. The macOS Quit menu exits the window and keeps the service running. (**Not in release 2026.12.16**) |
 | `term.focus_follows_pointer` | `false` | Focus the pane under the pointer when it moves. |
 
 ### Agents & attention
@@ -164,7 +164,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `term.theme_dark` | `"dark"` | The theme used when the appearance is dark and the theme follows it. A built-in or saved theme name. |
 | `agents.wrappers` | `""` | Programs, such as a launcher script, that start an agent for you, so Seyal still recognises it. Added to the built-in list. Separate them with commas. |
 | `agent.hook_post_tool` | `false` | Adds a small step after every tool call an agent makes, so an approval you answered clears at once. Each tool call starts one extra process. After changing it, run seyal --ctl hook install claude --yes (or codex --yes) again. (Not in release 2026.12.16) |
-| `activity.ignore` | `""` | Filter terminal background processes by program name, including in release 2026.12.16. Separate names with commas. The development inbox’s **Working** group and the sidebar’s **Agents & processes** also use the filtered list. (**Not in release 2026.12.16** applies to those views.) |
+| `activity.ignore` | `""` | Filter terminal background processes by program name. Separate names with commas. On the development branch, the inbox’s **Working** group, the sidebar’s **Agents & processes** and the [quit decision](/terminal/session-state/) skip those processes. (**Not in release 2026.12.16** applies to those views and the quit decision.) |
 | `activity.show_args` | `false` | Show a background program's whole command line, with passwords masked, instead of only its name. |
 | `browser.executable` | `""` | The Chromium-based browser agents drive: a program name or a full path. Empty finds one for you. |
 | `browser.headed` | `false` | Open agent browsers as visible windows. Off runs them without a window. |
@@ -173,7 +173,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `mcp.profile` | `"curated"` | Offer agents a short curated set of Seyal's actions, or every action. |
 | `mcp.tools_allow` | `""` | Actions to add to the short list, separated by commas. |
 | `mcp.tools_deny` | `""` | Tools to hide from agents, separated by commas. |
-| `update.release_source` | `""` | HTTPS address for manual and automatic window update checks. Empty uses the project’s GitHub releases. Pass a `source` argument to use another address with `seyal --ctl update.latest`. Direct changes with `settings.set` require the `approve` scope. The development branch holds configuration-file changes for approval. (**Not in release 2026.12.16** applies to file approval.) |
+| `update.release_source` | `""` | HTTPS endpoint for manual and automatic window update checks. It must return JSON with a valid calendar version in `tag_name`. Empty uses the project’s GitHub releases. Pass a `source` argument to [override the CLI check](/help/updates/). Direct changes with `settings.set` require the `approve` scope. The development branch holds configuration-file changes for approval. (**Not in release 2026.12.16** applies to file approval.) |
 | `core.restore` | `"on"` | When Seyal's background service starts, recreate the saved layout with fresh shells. |
 
 ### Limits

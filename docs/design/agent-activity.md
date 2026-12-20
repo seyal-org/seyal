@@ -24,7 +24,8 @@ without being the thing you look at: managed jobs and processes left running by 
   process group and are not the foreground group (a `cmd &`, a dev server an agent started). One `ps`
   snapshot per call, bounded (`activity.max_items`, default 100).
 - **Noise control is data:** `activity.ignore` (comma list of program names, default empty) hides
-  helper processes a user does not care about. No program name is built in.
+  matching background processes. The development branch also skips those processes in the
+  [quit decision](quit-and-background.md). (**Not in release 2026.12.16** applies to the quit decision.) No program name is built in.
 
 ## Cost
 Read on the sidebar's existing refresh (focus, layout, agent change, 3 s while visible). The process

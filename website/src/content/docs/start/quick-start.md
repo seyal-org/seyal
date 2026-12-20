@@ -21,7 +21,7 @@ Press **Cmd+D** to split right, or **Cmd+Shift+D** to split down. Click the new 
 
 ## 3. Find an action by name
 
-Press **Cmd+Shift+P**, type `split`, and use the arrow keys to select a match. In release 2026.12.16, **Enter** on `pane.split` opens prompts for the pane ID, direction, and optional settings. Use the shortcuts in step 2 for an immediate split, or press **Esc** to leave the palette.
+In release 2026.12.16, press **Cmd+Shift+P**, type `pane.split`, and press **Enter** on that row. Type the pane ID, then the direction (`right` or `down`, for example), pressing **Enter** after each. Press **Enter** at each remaining optional prompt to use its default. Find the pane ID with `seyal --ctl layout.get`. Use the shortcuts in step 2 for an immediate split, or press **Esc** to leave the palette.
 
 On the development branch, **Split Pane** and **Split Pane Down** run at once. Press **Tab** in the palette to include advanced commands. (**Not in release 2026.12.16**) See [keyboard shortcuts](/start/keyboard/).
 
@@ -33,7 +33,7 @@ In either pane, run:
 export SEYAL_QUICKSTART=ready
 ```
 
-On the development branch, set `quit.behavior = "keep"` to keep shells running when you close the window, or choose **Keep running in background and close** if prompted. (**Not in release 2026.12.16**)
+On the development branch, set `quit.behavior = "keep"` to keep shells running when you close or quit the window, or choose **Keep running in background and close** if prompted on close. (**Not in release 2026.12.16**)
 
 Close the window with the red close button, then open Seyal again. In the same pane, run:
 
