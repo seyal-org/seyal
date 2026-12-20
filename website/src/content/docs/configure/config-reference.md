@@ -65,8 +65,8 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `ui.sidebar_width` | `41` | Width of the expanded sidebar, in steps of about 6 points (41 is about 256 points). Resize by dragging the sidebar edge. The 41-cell default is **Not in release 2026.12.16**. The release default is 32. |
 | `ui.sidebar_padding` | `14` | Space at the sides of the sidebar rows. (**Not in release 2026.12.16**) The release default is `7`. |
 | `ui.sidebar_spacing` | `2` | Space between sidebar rows. (**Not in release 2026.12.16**) The release default is `7`. |
-| `ui.agents_height` | `224` | Height of the Agents & processes section under the tabs. Drag its divider to change it. (**Not in release 2026.12.16**) |
-| `ui.agents_collapsed` | `false` | Fold the Agents & processes section to its header. (**Not in release 2026.12.16**) |
+| `ui.agents_height` | `224` | Height of **Agents & processes** when tabs are in the full sidebar. Drag its divider to change it. (**Not in release 2026.12.16**) |
+| `ui.agents_collapsed` | `false` | Fold **Agents & processes** to its header when tabs are in the full sidebar. (**Not in release 2026.12.16**) |
 | `ui.shortcut_hints` | `true` | Hold the command key alone to show each tab, workspace and button's shortcut as a small badge. Any other key, a click or leaving the window hides them. (**Not in release 2026.12.16**) |
 | `ui.shortcut_hints_delay_ms` | `450` | How long to hold the command key before the hints show, in milliseconds. (**Not in release 2026.12.16**) |
 | `ui.tab_hover_delay_ms` | `600` | How long to rest on a tab before a card lists its panes, in milliseconds. (**Not in release 2026.12.16**) |
@@ -108,8 +108,8 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `agents.spawn_max_children` | `4` | Most panes a tool inside a pane may start below it. More needs your approval. |
 | `agents.spawn_max_depth` | `2` | Deepest spawn tree a tool may create. Deeper needs your approval. |
 | `agent.human_grace_secs` | `3` | Automation waits this long after you last typed. |
-| `integrations.auto_register` | `true` | On start, register Seyal's tool server with the agent command-line tools you have installed, only while `mcp.grant` is also on. (**Not in release 2026.12.16**) |
-| `integrations.auto_register_status` | `"Not run"` | What the latest automatic registration with the agent command-line tools reported. A record, not a preference. Seyal writes it; you cannot set it. |
+| `integrations.auto_register` | `true` | Attempt to register Seyal’s tool server with installed agent tools at startup. The development branch also requires `mcp.grant` to be on. (**Not in release 2026.12.16**) |
+| `integrations.auto_register_status` | `"Not run"` | The outcome Seyal recorded for the latest automatic registration. |
 
 ### Notifications
 
@@ -121,7 +121,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `notify.sound_done` | `"chime"` | Sound name. Empty is silent. |
 | `notify.sound_request` | `"ping"` | Sound name. Empty is silent. |
 | `notify.subagents` | `"suppress"` | Whether sub-agents raise their own alerts. |
-| `ui.toasts` | `"important"` | Which pop-ups appear. Important shows errors, agents that need you or fail, and brief feedback. All also shows agents that finish. Off suppresses pop-ups and system alerts. Requests remain in the bell inbox. (Not in release 2026.12.16) |
+| `ui.toasts` | `"important"` | Important shows errors, agents that need you or fail, and brief feedback. All adds finished-agent pop-ups. Off hides these pop-ups and suppresses agent notifications sent by the background service. Requests remain in the inbox. (**Not in release 2026.12.16**) |
 | `term.bell` | `"visual"` | How a bell from a program is announced. |
 
 ### Privacy & recording
@@ -132,7 +132,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `timeline.states` | `true` | Remember each pane's working, needs you, failed, done and idle changes. No screen content. Only you can change it: a program needs your approval. (Not in release 2026.12.16) |
 | `timeline.scope` | `"agents"` | Record panes that have an agent, or every pane. Only you can change it: a program needs your approval. (Not in release 2026.12.16) |
 | `timeline.max_age_mins` | `60` | Older state changes and screens are deleted automatically. Only you can change it: a program needs your approval. (Not in release 2026.12.16) |
-| `update.last_check_status` | `""` | Date of the latest automatic update check. A record, not a preference. Seyal writes it; you cannot set it. |
+| `update.last_check_status` | `""` | The UTC date recorded for the latest automatic update check. |
 | `update.auto_check` | `false` | Once a day, ask the release address whether a newer Seyal exists. It sends nothing else. Only you can change it: a program needs your approval. |
 | `mcp.grant` | `true` | Allow local MCP adapters without a token to use the shared profile. Release 2026.12.16 defaults to off. On the development branch, fresh installs default to on and existing installations keep their approved choice. Change it under **Settings > Agents > Integrate with installed agents**. Changes made through the config file require your approval. (**Not in release 2026.12.16**) Scoped tokens have their own grants. |
 | `clipboard.remote_write` | `false` | Allow clipboard writes that come from a remote host. |
@@ -141,7 +141,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 
 | Key | Default | Use |
 | --- | --- | --- |
-| `keys.prefix` | `"ctrl+b"` | Chord that starts a key sequence. Separate several with commas. (**Not in release 2026.12.16**) Sequences such as `ctrl+b d` are no longer bound by default; choose **Keyboard Shortcut Style…** (`keys.preset`, preset `prefix`) to install them. |
+| `keys.prefix` | `"ctrl+b"` | Chord that starts a key sequence. Separate several with commas. On the development branch, press **Tab** in the palette to include advanced commands, then choose **Keyboard Shortcut Style…** and the prefix preset to install sequences such as `ctrl+b d`. (**Not in release 2026.12.16**) |
 | `keys.sequence_timeout_ms` | `900` | How long a started sequence waits for its next key. |
 | `keys.repeat_ms` | `600` | How long a repeatable binding stays armed after it ran. 0 never repeats. |
 | `palette.keep_advanced` | `false` | Keep advanced commands in the command palette when you open it again. (Not in release 2026.12.16) |

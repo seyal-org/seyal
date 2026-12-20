@@ -11,7 +11,9 @@ In release 2026.12.16, `mcp.grant` defaults to `false`. Local MCP adapters witho
 
 On the development branch, fresh installs enable `mcp.grant` by default and upgrades keep the existing choice. Turn it off under **Settings > Agents > Integrate with installed agents**. (**Not in release 2026.12.16**)
 
-Seyal reserves `mcp.grant`, `update.auto_check`, `update.release_source` and the `timeline.*` settings for you. Agents, tokens and programs started in a pane cannot change them. (**Not in release 2026.12.16**)
+Direct changes to `mcp.grant`, `update.auto_check` and `update.release_source` require the `approve` scope in release 2026.12.16. Agent profiles and issued tokens lack that scope.
+
+The development branch extends that protection to the `timeline.*` settings and holds changes from the config file for your approval. (**Not in release 2026.12.16**)
 
 Once Seyal has started, editing `config.toml` does not change them. When the file asks for a different value, Seyal keeps the value you approved and asks you: "The config file changes “Screen history” from off to on. Apply this change?" Choose **Apply** or **Keep current** in the window, or answer from a terminal with `seyal --ctl request.answer`. If you keep the current value, Seyal does not ask again until the file value changes. `config.issues` lists held changes (the `config check` command prints only problems with the file itself). (Not in release 2026.12.16)
 

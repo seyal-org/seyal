@@ -17,12 +17,12 @@ Terminal tabs end with their window, and it is hard to tell which of several pan
 
 [Release status](/help/release-status/) lists what was run against the released app and what was not. Shortcuts, MCP, and live agent status are described here but have not all been exercised end to end.
 
-- **Keep shells alive.** Close the window and reopen it to return to the same running shells. If the service itself stops, Seyal restores the layout with fresh shells. [Session state](/terminal/session-state/)
+- **Keep shells alive.** Close the window and reopen it to return to the same running shells while the service stays up. With layout restore enabled, restarting the service brings the layout back with fresh shells. [Session state](/terminal/session-state/)
 - **Arrange work.** Workspaces, tabs, and split panes, with a navigable workspace tree. [Layouts](/terminal/layout/)
-- **Find an action.** Press **Cmd+Shift+P** to search every action by name. [Keyboard](/start/keyboard/)
+- **Find a command.** Press **Cmd+Shift+P** to search the action palette. [Keyboard](/start/keyboard/)
 - **See what needs you.** Look for waiting agents in the sidebar or under the bell. **Cmd+J** jumps to the next blocked agent. On the development branch it also visits panes with pending requests (**Not in release 2026.12.16**). [Notifications](/terminal/notifications/)
 - **Review changes.** Show changed files and a diff beside the terminal in a Git checkout. [Worktrees and diffs](/terminal/git-review/)
-- **Script it.** The same actions are available from `seyal --ctl`, a local socket, and MCP. [CLI](/reference/cli/)
+- **Script it.** Call runtime actions with `seyal --ctl` or the local socket. MCP clients get access according to their grant. [CLI](/reference/cli/)
 
 ![Seyal 2026.12.16 activity view with one agent blocked, one working, and one finished](/images/release-2026-12-16/agent-activity.png)
 

@@ -25,13 +25,15 @@ The first edit to an existing configuration keeps a `.before-seyal` backup. Inst
 
 ## Verify or remove a hook
 
-Open an agent in a Seyal pane. From a second shell, run `seyal --ctl agent.list` and look for the agent's state and source while using it. To diagnose a missing report, run `seyal --ctl agent.list` and read the `source`. In release 2026.12.16 a pane does not have `SEYAL_CLI` set by default, because the app bundle contains only `seyal-term`, so a hook that calls `$SEYAL_CLI` cannot report. Agents that Seyal starts with `agent.start` report through `SEYAL_AGENT_REPORT` instead ([how](/build/agent-reporting/)). Hook-based reporting by real Claude Code or Codex sessions was not tested for this release.
+Open an agent in a Seyal pane. From a second shell, use `seyal --ctl agent.list` to check the agent’s state and `source`. Release 2026.12.16 does not bundle `seyalctl`. Without a separately discoverable helper, `SEYAL_CLI` is unset and hooks that use it cannot report. Hook-based reporting by real Claude Code or Codex sessions was not tested for this release.
+
+The development macOS bundle includes `seyalctl` next to `seyal-term`. When Core finds the helper, it sets `SEYAL_CLI` in new panes. (**Not in release 2026.12.16**) Agents launched through `agent.start` can report with `SEYAL_AGENT_REPORT`. See [agent reporting](/build/agent-reporting/).
 
 To remove Seyal entries, preview `seyal --ctl hook uninstall claude` or `seyal --ctl hook uninstall codex`, then repeat with `--yes` after reviewing the changes. Uninstall preserves entries without Seyal's marker.
 
 ## Connect MCP
 
-The desktop attempts to register its MCP server with installed Claude Code and Codex clients at startup, only while both `mcp.grant` and `integrations.auto_register` are on. (**Not in release 2026.12.16**)
+The desktop attempts to register its MCP server with installed clients at startup when `integrations.auto_register` is on, which is the default. On the development branch, automatic registration also requires `mcp.grant` to be on. (**Not in release 2026.12.16**)
 
 MCP registration tells the client how to launch the server. A fresh installation enables `mcp.grant` by default, so a local client without a token can use the shared profile as soon as it connects. Actions that require approval still ask. Existing installations keep their earlier choice. (**Not in release 2026.12.16**) In the release the shared profile defaults to off.
 

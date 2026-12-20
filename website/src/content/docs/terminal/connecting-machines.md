@@ -20,9 +20,11 @@ Click the host chip at the foot of the visible sidebar or press **Cmd+Shift+K** 
 | Failed | Sign-in, network or timeout failure, with the reason | **Retry** |
 | Saved | Saved, not connected | **Open Pane** and **Connect** |
 
-Left and Right choose among a row's actions, Enter runs the chosen one, and typing filters the list. Each row shows a state dot, its name and `user@host · ssh · state`, and one action word at the right. **Add Host…** opens the same form as the palette’s **Add Remote Host**. **Open SSH Pane Here…** asks for a host and opens an SSH session beside the focused pane (`remote.session`). (**Not in release 2026.12.16**) A pane that runs on another host shows its host's name and state beside the title. That state is the saved host's managed connection, not this pane's own ssh process; a pane running a plain `ssh` command is not marked, because Seyal cannot tell where it goes.
+Left and Right choose among a row's actions, Enter runs the chosen one, and typing filters the list. Each row shows a state dot, its name and `user@host · ssh · state`, and one action word at the right. **Add Host…** opens the same form as the palette’s **Add Remote Host**. **Open SSH Pane Here…** asks for a host and opens an SSH session beside the focused pane (`remote.session`). (**Not in release 2026.12.16**)
 
-**Retry** never trusts a key. It asks again, and the same failure comes back until you have verified the key and added it to `known_hosts` yourself (below).
+For **Host key rejected**, verify the host key and update `known_hosts` as described below before choosing **Retry**. For **Failed**, check the sign-in, network or timeout error before retrying. (**Not in release 2026.12.16**)
+
+A pane attached to a saved host can show a badge with the host name and managed connection state. A plain `ssh` command in a local pane does not add a badge. (**Not in release 2026.12.16**)
 
 ## Work with a saved host
 

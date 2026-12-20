@@ -8,9 +8,10 @@ New here? [Customize Seyal](https://seyal-org.github.io/seyal/configure/customiz
 `settings::DEFS` (`[term] font_size = 14`); documented defaults: [config.example.toml](config.example.toml)
 (`seyal-term --ctl config init` writes it, never overwriting). Precedence: default < file < runtime `settings.set`.
 A bad entry is reported (line, field, message) and the setting keeps the value it has now (its default, unless something changed it while Seyal ran); a syntax error applies nothing and keeps the
-last good settings. The runtime polls the file every 2 s and applies it only when it changed (mtime, size or inode);
-"Reload Configuration File" in the palette (`config.reload`) is explicit. A value set at runtime, in the Settings window
-or with `settings.set`, lasts until the service restarts or the file changes; after either, every entry the file holds is applied again.
+last good settings. The runtime polls the file every 2 s and applies it when it changed (mtime, size or inode).
+Use **Reload Configuration File** in the palette (`config.reload`) to apply it immediately. Shared changes made with
+`settings.set` persist in app data. Overrides sent with a `client` ID last only for the running service. On startup
+or reload, the file reapplies ordinary settings it lists, and consent settings follow the approval flow below.
 No action opens the file in an editor: `config.path` prints where it is.
 
 The Settings window has eleven pages (General, Interface, Themes, Terminal, Workspaces, Shortcuts, Agents, Browser, Notifications, Privacy, Advanced). Advanced > **Configuration file only** has copyable TOML for settings such as `term.title_template`.
@@ -64,7 +65,7 @@ a swatch or **Custom Color…** to save the entry. In the custom colour field, c
 layout state through the API takes priority until you change that workspace's colour in the window.
 
 **Keys**: `[keys] split_right = "cmd+d"`, or `"none"` to switch the name's core default off. A name is an action id or one
-of the short names listed in the example file. Sequences use spaces (`"ctrl+b d"`). Choose **Keyboard Shortcut Style…** and the prefix preset to install the shipped sequences. The file’s bindings and runtime overrides take precedence over defaults.
+of the short names listed in the example file. Sequences use spaces (`"ctrl+b d"`). Press **Tab** in the palette to include advanced commands, then choose **Keyboard Shortcut Style…** and the prefix preset to install the shipped sequences. The file’s bindings and runtime overrides take precedence over defaults.
 Limit: Term's fixed leader shortcuts (docs/term-keys.md) are not in the registry, so `"none"` cannot disable them. An action that holds `approve` or `admin`, or that changes settings, approvals or access (`settings.set`, `core.stop`, ...), is reported in `config.issues` as not allowed in the config file and ignored; `keys.bind`, `keys.unbind`, `keys.reset` and `keys.preset` refuse any token.
 
 **Command names**: the palette shows customer titles and descriptions that Core ships as data
@@ -153,7 +154,7 @@ request is shown and Allow is answered. Reject answers no at once. The visible s
 that begin to wait and agents that fail; short feedback for something you just did (the key that finds nothing
 waiting, a copy, a font size) shows briefly, repeats merge into one with a count, and none of it is kept in the inbox
 or counted on the bell. `all` also shows a toast when an agent finishes a turn or exits (it fades after about ten
-seconds). `off` shows no pop-up, takes no focus and makes no sound, keeping every item in the inbox with a count.
+seconds). `off` hides these pop-ups and suppresses agent notifications sent by the background service. The inbox remains available.
 An agent toast reads `workspace > tab` then the message, and has **Jump**, which goes to that toast's own agent
 (its tab and workspace come to the front), and **Later**, which closes it; a waiting toast also closes by itself
 once the agent no longer waits. Errors, questions and waiting agents stay until dismissed and are announced to
@@ -265,8 +266,8 @@ table or from the website's settings reference, or when a default differs.
 | `ui.sidebar_width` | `41` | config file | Sidebar width in cells when expanded; one cell is 174/28 pt, so 41 is about 256 pt. Double-click the sidebar’s edge to reset its width |
 | `ui.sidebar_padding` | `14` | config file | Horizontal sidebar padding in logical points |
 | `ui.sidebar_spacing` | `2` | config file | Space between sidebar tab rows in logical points |
-| `ui.agents_height` | `224` | config file | Height in points of the sidebar's Agents & processes section (0 to 4000). Drag the divider above it to change it; it is saved when you let go. The window keeps it within what fits |
-| `ui.agents_collapsed` | `false` | config file | Fold the Agents & processes section to its header. Click the header to fold or open it; the choice is kept across restarts |
+| `ui.agents_height` | `224` | config file | Height in points of Agents & processes (0 to 4000) when tabs are in the full sidebar. Drag the divider to change it within the room available |
+| `ui.agents_collapsed` | `false` | config file | Fold Agents & processes to its header when tabs are in the full sidebar. Click the header to fold or open it |
 | `ui.shortcut_hints` | `true` | config file | Hold the command key (Cmd on macOS) alone and, after `ui.shortcut_hints_delay_ms`, a small badge shows the shortcut on each sidebar tab row, rail item, title-bar tab, the workspace button and its dropdown rows, and the toolbar buttons. The badges are read from your key bindings. Any other key, a click or leaving the window hides them; with reduced motion they appear without animation |
 | `ui.shortcut_hints_delay_ms` | `450` | config file | How long the command key is held alone before the hints show, in milliseconds (150 to 2000) |
 | `ui.tab_hover_delay_ms` | `600` | config file | How long the pointer rests on a sidebar tab row or a title-bar tab before a card lists the tab's panes (name, folder and status), in milliseconds (150 to 2000). Leaving or clicking dismisses it |
@@ -321,7 +322,7 @@ table or from the website's settings reference, or when a default differs.
 | `notify.sound_done` | `"chime"` | app data | Sound name for a finished agent (empty: silent) |
 | `notify.sound_request` | `"ping"` | app data | Sound name for an agent waiting for a decision (empty: silent) |
 | `notify.subagents` | `"suppress"` | app data | Whether sub-agents raise their own alerts |
-| `ui.toasts` | `"important"` | config file | Pop-up notices: important shows errors, agents that need you or fail, and brief feedback for what you just did; all also shows agents that finish; off shows none and keeps every item in the notification centre with a count |
+| `ui.toasts` | `"important"` | config file | Important shows errors, agents that need you or fail, and brief feedback. All adds finished-agent pop-ups. Off hides these pop-ups and suppresses agent notifications sent by the background service |
 | `term.bell` | `"visual"` | config file | How a bell is announced; none suppresses session.bell events |
 
 ### Privacy & recording

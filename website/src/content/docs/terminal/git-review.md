@@ -21,7 +21,7 @@ By default Seyal creates `worktrees/review-tests` inside the repository and uses
 
 Press **Cmd+Shift+G** to open Changes for the focused pane’s checkout. Select a file to inspect its diff. Press **Enter** to open the selected diff in a pager pane, then **q** to close the pager. The development branch keeps the right panel closed by default, adds **Activity** beside **Changes** and **Files**, and lets you drag the panel’s left edge to resize it (**Not in release 2026.12.16**). If the panel does not appear in a narrow window, widen the window.
 
-Use **Cmd+Shift+O** to browse files. Files starts with no authorized folders. If the panel shows **Not allowed for browsing**, press **Enter** to authorize the displayed folder. Select a file and press **Enter** to insert its quoted path in your terminal. The shell runs a command only when you submit it at the prompt.
+Use **Cmd+Shift+O** to browse files. Seyal allows browsing in the focused pane’s working directory and Git root when it knows them. If a folder needs permission, press **Enter** to allow the displayed folder. Select a file and press **Enter** to insert its quoted path in your terminal.
 
 If someone already had local edits when the task started, call `changes.begin` before the work and pass the returned baseline to `changes.get` as `begin`. This records the starting working tree so you can see changes made during the task.
 

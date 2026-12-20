@@ -46,7 +46,7 @@ An action approval covers the specific action and parameters presented to you.
 
 Errors stay on screen until you dismiss them. Press **Cmd+Shift+Backspace** (**Ctrl+Shift+Backspace** on Linux and Windows) to dismiss the newest one, or click **Dismiss**. Choose **Details** for the technical reason. Problems stay listed in the inbox afterwards.
 
-Set `ui.toasts` to choose which pop-ups appear. `important` (default) includes errors, agents that need you or fail, and brief feedback. `all` adds finished-agent pop-ups. `off` suppresses pop-ups, their sounds and system alerts. Open the inbox to answer waiting requests. (**Not in release 2026.12.16**)
+Set `ui.toasts` to choose which pop-ups appear. `important` (default) includes errors, agents that need you or fail, and brief feedback. `all` adds finished-agent pop-ups. `off` hides these pop-ups and suppresses agent notifications sent by the background service. Requests are still available in the inbox. (**Not in release 2026.12.16**)
 
 A paste that could run commands (several lines or control characters) asks first. **Cancel** is selected; press **Y** or choose **Paste** to send it. Opening anything else cancels the paste.
 

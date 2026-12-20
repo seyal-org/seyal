@@ -7,9 +7,9 @@ description: "Understand when shells stay live and when Seyal opens fresh ones."
 
 | Action | Result |
 | --- | --- |
-| Close the window | The background service keeps shells running. Reopen Seyal to return to them. |
+| Close the window | With the background service still running, reopen Seyal to return to the same shells. If the development window asks what to do, choose **Keep running in background and close**. (**Not in release 2026.12.16** applies to the dialog.) |
 | Close a pane | Press **Cmd+Shift+T** within `mux.undo_close_secs` seconds (10 by default) to reopen a closed pane with its original shell. Undo before changing the tab. Seyal refuses to reopen the pane if the tab has closed or its state differs from just after the close. Set the timeout to 0 to end the shell immediately. |
-| Choose **Quit Seyal and end all shells** in the palette | The service ends its shells and keeps the saved layout. |
+| Choose **Quit Seyal and end all shells** in the palette | The service ends its shells and keeps the saved layout. On the development branch, press **Tab** to show advanced commands before choosing **Quit Seyal and End All Shells**. (**Not in release 2026.12.16** applies to the advanced palette step.) |
 | Restart the service or Mac | Seyal can restore the layout and working directories with fresh shells. Restart any programs you still need. |
 
 

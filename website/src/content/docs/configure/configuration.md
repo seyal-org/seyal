@@ -68,6 +68,6 @@ split_right = "cmd+d"
 Infrastructure = "#439288"
 ```
 
-Add the keys to any existing tables with those names. To share the same automatic swatches, include `ui.workspace_colors`. The active values can come from the built-in defaults, the file, or a runtime setting. Run `seyal --ctl settings.list` to see the values in use, and press **Cmd+?** to inspect effective shortcuts and conflicts.
+Add the keys to any existing tables with those names. To share the same automatic swatches, include `ui.workspace_colors`. Run `seyal --ctl settings.list` to see the values in use, and press **Cmd+?** to inspect effective shortcuts.
 
 See the [settings reference](/configure/config-reference/) for keys, [workspace navigation](/terminal/layout/#switch-the-sidebar-view) for layout controls, and [agent integrations](/agents/integrations/) for agent setup.

@@ -34,15 +34,17 @@ Choose **Tabs: In the Title Bar** in the action palette to put the tabs in the t
 
 **Agents & processes** stays at the bottom of the visible sidebar. It lists agents with their state and running programs with their location and elapsed time. Select a row to go to its pane. The two-second age filter (`activity.min_age_secs`) applies to foreground programs. Background programs skip that filter. Use `activity.ignore` to hide programs from the list. (**Not in release 2026.12.16**)
 
-Drag the divider to resize the section or click its header to fold it. With tabs in the title bar, the section fills the sidebar. On the rail, agents and processes are tiles and **+N** counts items that do not fit. In a narrow window, the sidebar can shrink to the rail to let the right panel fit. If both still cannot fit, the panel opened last takes precedence. (**Not in release 2026.12.16**)
+With tabs in the full sidebar, drag the divider to resize **Agents & processes** or click its header to fold it. With tabs in the title bar, the section fills the sidebar. On the rail, agents and processes are tiles and **+N** counts items that do not fit. In a narrow window, the sidebar can shrink to the rail to let the right panel fit. If both still cannot fit, the panel opened last takes precedence. (**Not in release 2026.12.16**)
 
-Press **Cmd+Backslash** to switch the sidebar between full and the rail; **Cmd+Option+Backslash** hides or shows it. (**Not in release 2026.12.16**) In the release, **Cmd+Backslash** shows or hides the sidebar. Double-click a tab, pane or workspace name to rename it in place. Right-click a tab, an empty part of the sidebar, the tab tray in the title bar, or a workspace for its menu, which includes moving the tabs between the sidebar and the title bar and a row of colour swatches for the workspace. (**Not in release 2026.12.16**)
+In the release, **Cmd+Backslash** shows or hides the sidebar. On the development branch, **Cmd+Backslash** switches between full and rail, and **Cmd+Option+Backslash** shows or hides the sidebar. (**Not in release 2026.12.16**)
+
+On the development branch, double-click a visible tab, pane or workspace name to rename it in place. Right-click a tab, empty sidebar space or the title-bar tab tray to move tabs between the sidebar and title bar. Open a workspace’s menu to choose its colour. (**Not in release 2026.12.16**)
 
 **Not in release 2026.12.16.** A tab you have not renamed takes the project name of its focused pane, using the nearest folder that contains a marker from `ui.project_markers`, such as `.git`. Outside a project, the tab follows the working directory. Paths use `~` for your home folder. The program tile becomes a move handle on hover, and you can drag anywhere on the header to move the pane. A new workspace takes the next free quick slot for **Cmd+Option+1** to **9**. Use `workspace.slot` to change it.
 
 Hold **Cmd** alone for about half a second to show shortcut badges on tabs, toolbar buttons and the workspace button. On sidebar rows the badge sits over the tab's tile. Another key, a click or leaving the window hides the badges. Hover over a title-bar button for its name and shortcut, or over a tab for about 0.6 seconds for a card listing its panes. Adjust the hints with `ui.shortcut_hints`, `ui.shortcut_hints_delay_ms` and `ui.tab_hover_delay_ms`. (**Not in release 2026.12.16**)
 
-In a narrow pane header, the path gives way first, then the status word becomes a dot. The title shortens last if there is still too little room. The buttons stay on one row and fewer appear as the header narrows. **Agents & processes** remembers its resized height and whether it is folded (`ui.agents_height`, `ui.agents_collapsed`). (**Not in release 2026.12.16**)
+In a narrow pane header, the path gives way first, then the status word becomes a dot. The title shortens last if there is still too little room. The buttons stay on one row and fewer appear as the header narrows. With tabs in the full sidebar, **Agents & processes** remembers its resized height and whether it is folded (`ui.agents_height`, `ui.agents_collapsed`). (**Not in release 2026.12.16**)
 
 Drag the sidebar's right edge to resize it. Narrower than about 210 pt it becomes a rail of tiles with a short label under each; drag the rail's edge out to bring the full sidebar back, or double-click the edge to return to the default width. The tile says what the tab does: git, cargo, a pager, a benchmark, kubectl, an editor, a database client, an agent and so on. A shell waiting at its prompt shows the tile of its project (Rust, Node, Python, Go, Ruby, Java, container, cloud or git) found from files such as `Cargo.toml` or `package.json` in its folder or the ones above it, and a launcher such as `uv run pytest` or `sudo vim` shows the tile of the program it runs. The subtitle stays the folder and the program, for example `~/code/api · zsh`. A program Seyal does not know gets a run glyph whose colour comes from its name, so the same program always has the same colour and different programs differ. Set `ui.process_icons_context` to `false` to keep the plain shell tile at a prompt, or `ui.show_process_icon` to `false` to make every tile grey. Extend the list with `ui.process_icons`. (**Not in release 2026.12.16**)
 
@@ -56,7 +58,9 @@ Use `ui.pane_gap` to set the distance between split panes. See [configuration](/
 
 ## Move a running terminal
 
-Drag the pane header onto another pane's edge to split there, or onto its center to swap. Drop it on a tab to move it into that tab. These moves preserve the shell. Drag a tab in the tab strip to reorder it. On the development branch, drag its capsule in the title bar (**Not in release 2026.12.16**).
+Drag the pane header onto another pane’s edge to split there, or onto its center to swap. In the release, drop the header onto a tab in the tab strip to move it there. Drag a tab in the strip to reorder it. These moves preserve the shell.
+
+On the development branch, drop the pane onto a tab in the title bar. With sidebar tabs, focus the pane, open the palette, press **Tab** to include advanced commands, and choose **Move Pane to Tab…**. To reorder tabs, drag their capsules in the title bar. (**Not in release 2026.12.16**)
 
 ## Pop a pane out (Not in release 2026.12.16)
 
@@ -66,7 +70,7 @@ Drag the floating pane’s header to move it, or drag an edge or corner to resiz
 
 ## Choose a layout scheme
 
-Use the palette to look for columns, master stack, balance, or rotate. Columns arrange panes side by side, while master stack gives one pane more space and groups the others beside it. Use the palette's resize action or drag a divider to change how space is shared.
+Use the palette to find columns, master stack, balance, or rotate. Columns arrange panes side by side, while master stack gives one pane more space and groups the others beside it. Drag a divider to resize panes. On the development branch, press **Tab** in the palette to find the advanced command **Resize Pane…**. (**Not in release 2026.12.16**)
 
 ## Restore or reuse a layout
 

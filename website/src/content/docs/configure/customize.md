@@ -3,7 +3,7 @@ title: Customize Seyal
 description: What you can change in the Settings window, what only the config file can do, and how to check, reload and reset it.
 ---
 
-Seyal has two ways to change how it looks and behaves. The **Settings window** offers search and controls for common settings (**Not in release 2026.12.16**). The **config file** is a single text file that can change everything, including a few things the window cannot. Both change the same settings, so you can mix them.
+Use the **config file** to set preferences and advanced options. The **Settings window** also offers search and controls for common settings (**Not in release 2026.12.16**).
 
 Rows and steps marked **Not in release 2026.12.16** are on the development branch only.
 
@@ -27,7 +27,7 @@ Use the config file for custom key sequences, file-based overrides and advanced 
 
 | In the file | What it does |
 | --- | --- |
-| `[keys]` | Add file-based bindings and custom sequences such as `"ctrl+b d"`. Use `"none"` to turn off a registry default. On the development branch, choose **Keyboard Shortcut Style…** in the palette to install the prefix set of sequences (**Not in release 2026.12.16**). Use **Cmd+?** to check the result. |
+| `[keys]` | Add file-based bindings and custom sequences such as `"ctrl+b d"`. Use `"none"` to turn off a registry default. On the development branch, press **Tab** in the palette to include advanced commands, then choose **Keyboard Shortcut Style…** and the prefix preset. (**Not in release 2026.12.16**) Use **Cmd+?** to check the result. |
 | `[actions."pane.split"]` (**Not in release 2026.12.16**) | Rename a command in the palette, hide or show it, add search words, and set how its form asks for details. |
 | `[workspace_colors]` | Give a workspace a color by its exact name. In the release, right-click a workspace and choose **Change Color…**. On the development branch, use a swatch or **Custom Color…** in the workspace menu (**Not in release 2026.12.16**). |
 | Test runners (**Not in release 2026.12.16**) | Programs such as `cargo test`, `go test`, `npm test`, `pytest`, `jest` and `vitest` get a flask tile, and the sidebar names `cargo test` rather than `cargo`. Add your own in `ui.process_icons`, for example `test #2fa36b make+check` (a `+` joins a program and its subcommand). |
@@ -70,7 +70,7 @@ The file is `~/.config/seyal/config.toml`. If `XDG_CONFIG_HOME` is set, it is un
 seyal --ctl config path
 ```
 
-There is no command that opens the file in an editor. Open the path it prints in your own editor. To create a starter file that lists every setting commented out at its default, run `seyal --ctl config init`. It never overwrites an existing file. If the file is a symlink into your dotfiles, Seyal edits the real file and keeps the link.
+Open the printed path in your editor. To create a starter file with commented-out defaults for editable settings, run `seyal --ctl config init`. It preserves any existing file. If the file is a symlink into your dotfiles, Seyal edits the destination and keeps the link.
 
 Keep the file under 64 KiB. Start it with `version = 1`.
 
@@ -82,11 +82,13 @@ Seyal checks the file every couple of seconds and applies it when it changes. To
 seyal --ctl config reload
 ```
 
-Most settings take effect at once. A few apply later: `terminal.shell_integration` affects shells started afterwards, `integrations.auto_register` runs when Seyal starts, `core.restore` applies when the background service starts, and a change to `agent.hook_post_tool` needs the agent hooks installed again with `seyal --ctl hook install claude --yes` (or `codex`). (**Not in release 2026.12.16**)
+Most settings take effect at once. `terminal.shell_integration` affects new shells. `integrations.auto_register` runs at desktop startup, and `core.restore` applies when the background service starts.
+
+After changing `agent.hook_post_tool`, reinstall the relevant hooks with `seyal --ctl hook install claude --yes` (or `codex`). (**Not in release 2026.12.16**)
 
 A mistake never stops Seyal. A wrong value or unknown name is reported with its line, and that one setting keeps the value it has now (the default, unless you set something else while Seyal was running) while the rest apply. A syntax error applies nothing and the last good settings stay active.
 
-Order of precedence, lowest first: built-in default, the file, then a change made while Seyal runs (the Settings window or `settings.set`). A change made while running lasts until the service restarts or the file changes. After either, every setting the file lists is applied again, so remove a setting from the file if you want to keep changing it in the window.
+Shared changes made with `settings.set` persist in app data. Overrides sent with a `client` ID last only for the running service. On startup or reload, the file reapplies ordinary settings it lists. The Settings window writes portable changes to the config file when it can save there. (**Not in release 2026.12.16** applies to the Settings window.)
 
 ## Check your file
 
@@ -94,13 +96,13 @@ Order of precedence, lowest first: built-in default, the file, then a change mad
 seyal --ctl config check
 ```
 
-It prints the file path and `ok`, or one line per problem as `path:line: setting: message`, and exits 1 when there are problems. With no file it says that every default applies. `seyal --ctl config print --changed` shows only the settings that differ from the defaults and where each came from.
+It prints the file path and `ok`, or one line per problem as `path:line: setting: message`, and exits 1 when there are problems. `seyal --ctl config print --changed` omits settings whose source is the built-in default.
 
 ## Reset
 
-- One setting: delete its line from the file, or comment it out. Seyal returns to the default when the file is next applied.
-- One setting at runtime: `seyal --ctl settings.reset '{"key":"term.font_size"}'`.
-- Everything: delete the file or restore a backup. Resetting every runtime value needs `confirm`: `seyal --ctl settings.reset '{"all":true,"confirm":true}'`.
+- To remove a config override, delete or comment out its line. Reloading the same file resets an ordinary setting that was previously applied from it.
+- To reset a saved value, run `seyal --ctl settings.reset '{"key":"term.font_size"}'`. Remove any matching file entry to keep it from coming back on reload.
+- To reset all saved values, run `seyal --ctl settings.reset '{"all":true,"confirm":true}'`. Review your config file separately.
 
 ## Fonts, themes and your terminal config
 
@@ -116,7 +118,9 @@ Keep Mac Awake is not a setting. It is off every time Seyal starts and is not sa
 
 ## Who can change what
 
-A few settings are your choice alone: `mcp.grant`, `update.auto_check`, `update.release_source` and the `timeline.` settings. (**Not in release 2026.12.16**: before it, a change in the file applied by itself.) Editing the file does not change them by itself. When the file asks for a different value, Seyal keeps the value you approved, asks you to apply the change, and lists it as held for approval in `seyal --ctl config.issues`. Only you can answer: in the window, or with `seyal --ctl request.list` and `request.answer` from a terminal outside Seyal. Agents and tokens can never answer. If you say no, Seyal does not ask again for the same file content, and asks again at most every 10 minutes if the file keeps changing.
+In release 2026.12.16, direct changes to `mcp.grant`, `update.auto_check` and `update.release_source` require the `approve` scope. The development branch extends that protection to `timeline.*` and holds changes from the config file. (**Not in release 2026.12.16**)
+
+When the file asks for a different value, Seyal keeps the approved value and lists the change in `seyal --ctl config.issues`. Respond in the window or use `seyal --ctl request.list` and `request.answer` from a terminal outside Seyal. If you decline, Seyal remembers the rejected value and asks at most once every 10 minutes if it changes again. (**Not in release 2026.12.16**)
 
 After an upgrade, Seyal adopts the values it had already stored and asks once about a consent value found only in the file. (Not in release 2026.12.16)
 

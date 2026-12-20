@@ -7,7 +7,7 @@ description: The macOS menu bar, the Seyal icon in it, and Keep Mac Awake.
 
 ## The menu bar
 
-Every menu item does something Seyal already does elsewhere, so the menus never offer anything the palette cannot.
+The menu bar includes Seyal’s workspace, pane and notification commands alongside the standard macOS app and window controls.
 
 | Menu | What it holds |
 |---|---|
