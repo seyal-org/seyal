@@ -369,7 +369,7 @@ impl Runtime {
             generation != 0,
             awaiting_reported_idle
                 || (!shell_back
-                    && reported_work.is_some_and(|work| work.awaits_output(&text, snap.output_at))),
+                    && reported_work.is_some_and(|work| work.awaits_live_output(&text, &snap))),
             lim,
         );
         let (st, src) = resolve_at(report.as_ref(), observed, snap.exited, lim, now);
@@ -702,8 +702,7 @@ impl Runtime {
                 true,
                 awaiting_reported_idle
                     || (!shell_back
-                        && reported_work
-                            .is_some_and(|work| work.awaits_output(&text, snap.output_at))),
+                        && reported_work.is_some_and(|work| work.awaits_live_output(&text, &snap))),
                 limits,
             );
             let fresh_observation =

@@ -101,17 +101,17 @@ fn an_unstamped_idle_hint_cannot_make_a_static_prompt_ready_after_reported_work(
     until("the initial prompt to settle", || {
         (state(&r, "static") == "idle").then_some(())
     });
-    let stamp =
-        ok(&r, "agent.prompt", json!({"agent":"static","text":"work"}))["submission"].clone();
-    for reported in ["working", "idle"] {
-        ok(
-            &r,
-            "agent.report",
-            json!({"agent":"static","state":reported}),
-        );
-    }
-    // The display still recognizes the same prompt. Automation must wait for evidence of this turn.
-    assert_eq!(state(&r, "static"), "idle");
+    let report_unstamped_work = || {
+        for reported in ["working", "idle"] {
+            ok(
+                &r,
+                "agent.report",
+                json!({"agent":"static","state":reported}),
+            );
+        }
+        // The display still recognizes the same prompt. Automation needs evidence of this turn.
+        assert_eq!(state(&r, "static"), "idle");
+    };
     let wait = || {
         ok(
             &r,
@@ -121,7 +121,12 @@ fn an_unstamped_idle_hint_cannot_make_a_static_prompt_ready_after_reported_work(
             }),
         )
     };
-    assert_eq!(wait()["satisfied"], false);
+    report_unstamped_work();
+    assert_eq!(wait()["satisfied"], false, "before the first submission");
+    let stamp =
+        ok(&r, "agent.prompt", json!({"agent":"static","text":"work"}))["submission"].clone();
+    report_unstamped_work();
+    assert_eq!(wait()["satisfied"], false, "after a managed submission");
     assert_eq!(
         ok(
             &r,

@@ -126,6 +126,8 @@ struct Shared {
     changed: Option<std::time::Instant>,
     /// Most recent PTY output reflected in the published screen.
     output_at: Option<std::time::Instant>,
+    /// Most recent client change that could alter which text the viewport shows.
+    viewport_at: Option<std::time::Instant>,
 }
 
 /// Observer of raw program output (for opt-in capture). Returns false to detach itself.
@@ -155,6 +157,7 @@ pub struct Snapshot {
     pub screen: Arc<Screen>,
     pub generation: u64,
     pub(crate) output_at: Option<std::time::Instant>,
+    pub(crate) viewport_at: Option<std::time::Instant>,
     /// The child has exited and its output is drained.
     pub exited: bool,
     /// The program's output ended. The child may still be running (`exited` is false then).
@@ -610,6 +613,7 @@ impl Session {
             screen: Arc::clone(&s.screen),
             generation: s.generation,
             output_at: s.output_at,
+            viewport_at: s.viewport_at,
             exited: s.exited,
             output_ended: s.eof,
         }
@@ -806,6 +810,7 @@ fn run(
     let mut last_publish = std::time::Instant::now();
     let mut awaiting_input_echo = false;
     let mut output_at = None;
+    let mut viewport_at = None;
     // Since when the program has been mid synchronized update.
     let mut repaint_since: Option<std::time::Instant> = None;
     while !done {
@@ -835,6 +840,18 @@ fn run(
         // Bound the batch so continuous output still publishes scrolling updates.
         while let Some(m) = msg.take() {
             batch += 1;
+            if matches!(
+                &m,
+                Msg::Key(_)
+                    | Msg::PasteAndSubmit(_)
+                    | Msg::Wheel(_)
+                    | Msg::Scroll(_)
+                    | Msg::Resize(..)
+                    | Msg::CellSize(..)
+                    | Msg::JumpPrompt(..)
+            ) {
+                viewport_at = Some(std::time::Instant::now());
+            }
             match m {
                 Msg::Output(bytes) => {
                     output_at = Some(std::time::Instant::now());
@@ -1048,6 +1065,7 @@ fn run(
             s.generation += 1;
             s.changed = Some(std::time::Instant::now());
             s.output_at = output_at;
+            s.viewport_at = viewport_at;
             s.bell |= bell;
             s.bracketed = bracketed;
             let room = crate::engine::api::MAX_CLIPBOARD_QUEUE.saturating_sub(s.clipboard.len());

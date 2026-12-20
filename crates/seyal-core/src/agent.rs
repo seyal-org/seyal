@@ -551,11 +551,21 @@ impl ReportedWork {
         BuildHasherDefault::<DefaultHasher>::default().hash_one(text.trim_end())
     }
 
-    pub(crate) fn awaits_output(self, text: &str, output_at: Option<Instant>) -> bool {
-        !output_at.is_some_and(|t| t > self.at)
+    fn awaits_output(
+        self,
+        text: &str,
+        output_at: Option<Instant>,
+        viewport_at: Option<Instant>,
+    ) -> bool {
+        viewport_at.is_some_and(|t| t >= self.at)
+            || !output_at.is_some_and(|t| t > self.at)
             || !self
                 .screen
                 .is_some_and(|before| before != Self::screen_fingerprint(text))
+    }
+
+    pub(crate) fn awaits_live_output(self, text: &str, snap: &crate::session::Snapshot) -> bool {
+        snap.screen.scroll.offset != 0 || self.awaits_output(text, snap.output_at, snap.viewport_at)
     }
 }
 
@@ -633,9 +643,7 @@ impl Agent {
                 at: report.at,
                 screen,
             });
-        } else if (correlated || self.submission_generation == 0)
-            && matches!(report.state, State::Idle | State::Done | State::Failed)
-        {
+        } else if correlated && matches!(report.state, State::Idle | State::Done | State::Failed) {
             self.reported_work = None;
         }
         if correlated {
@@ -771,7 +779,7 @@ mod tests {
                 observed,
                 exited,
                 true,
-                work.awaits_output(text, output_at),
+                work.awaits_output(text, output_at, None),
                 limits(30),
             )
         };
@@ -800,6 +808,9 @@ mod tests {
                 State::Done
             );
         }
+        // Output and viewport updates cannot be combined into a different live prompt.
+        assert!(work.awaits_output("history\n> ", Some(now), Some(now)));
+        assert!(work.awaits_output("history\n> ", Some(now), Some(now - Duration::from_secs(1))));
         assert_eq!(
             project(
                 Some(&idle),
