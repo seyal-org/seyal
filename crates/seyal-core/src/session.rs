@@ -482,9 +482,25 @@ impl Session {
     pub fn paste_automated(&self, text: String) {
         self.send(Msg::Paste(text));
     }
-    /// A paste with Enter submit as one atomic PTY operation (from automation).
-    pub fn paste_and_submit_automated(&self, text: String) {
-        self.send(Msg::PasteAndSubmit(text));
+    /// Enqueue a paste with Enter in one PTY operation without waiting for queue capacity.
+    pub(crate) fn try_submit_prompt(&self, text: String) -> Result<(), crate::proto::ErrorBody> {
+        self.try_submit(Msg::PasteAndSubmit(text))
+    }
+
+    /// Enqueue a line as literal input, including the caller's submit bytes.
+    pub(crate) fn try_submit_raw(&self, bytes: Vec<u8>) -> Result<(), crate::proto::ErrorBody> {
+        self.try_submit(Msg::Raw(bytes))
+    }
+
+    fn try_submit(&self, msg: Msg) -> Result<(), crate::proto::ErrorBody> {
+        self.tx.try_send(msg).map_err(|e| match e {
+            mpsc::TrySendError::Full(_) => {
+                crate::runtime::err("busy", "terminal input queue is full")
+            }
+            mpsc::TrySendError::Disconnected(_) => {
+                crate::runtime::err("not_found", "terminal session has ended")
+            }
+        })
     }
     pub fn mouse(&self, event: MouseEvent) {
         self.send(Msg::Mouse(event));

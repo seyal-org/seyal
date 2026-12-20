@@ -414,17 +414,6 @@ impl Runtime {
 
     fn x_view_in_session(self: &Arc<Self>, name: &str, expected: Option<&str>) -> CallResult {
         let mut v = self.agent_json(name, true, expected)?;
-        // A dead process's last screen says nothing about what it needs now.
-        if v["state"] != "blocked" && !ended(&v) {
-            let kind = v["kind"].as_str().unwrap_or("").to_string();
-            let text = v["text"].as_str().unwrap_or("").to_string();
-            let det = self.x_inner(|i| i.manifest.active.detect(&kind, &text));
-            if det.state == "blocked" {
-                v["state"] = json!("blocked");
-                v["source"] = json!("observed");
-                v["detection"] = json!({"rule": det.rule.map(|r| r.id), "inferred": true});
-            }
-        }
         let turn = self
             .ext
             .inner
@@ -483,16 +472,29 @@ impl Runtime {
     ) -> Result<(Value, String), ErrorBody> {
         let v = self.x_view_in_session(name, expected)?;
         let sid = v["session"].as_str().unwrap_or("").to_string();
-        let st = v["state"].as_str().unwrap_or("unknown").to_string();
+        let st = v["lifecycle_state"]
+            .as_str()
+            .unwrap_or("unknown")
+            .to_string();
         let agents = self.agents.locked();
         let agent = agents
             .get(name)
             .ok_or_else(|| err("not_found", format!("no agent {name}")))?;
         self.check_agent_session(name, &agent.session, Some(&sid))?;
-        // The record exists for this session (a different occupant's is replaced).
+        if agent.submission_generation != v["submission"]["generation"].as_u64().unwrap_or(0) {
+            return Err(err("turn_replaced", "another prompt was submitted"));
+        }
+        let can_finish = v["lifecycle_source"] == "observed"
+            || agent.submission_report.as_ref().is_some_and(|report| {
+                report.state.to_string_lower() == st
+                    && report.is_fresh(Instant::now(), self.report_limits())
+            });
         self.x_per(name, &sid, |_| ());
+        let checkpoint = self.note_state(name, &sid, &st, can_finish);
         drop(agents);
-        self.note_state(name, &sid, &st);
+        if let Some((dir, turn)) = checkpoint {
+            self.queue_checkpoint(name, &st, dir, turn);
+        }
         Ok((v, sid))
     }
 
@@ -519,8 +521,14 @@ impl Runtime {
     /// Records a state the agent was seen in or reported, and what follows from a turn that
     /// ended (unread mark, turn count, the opt-in checkpoint). Only touches the record of this
     /// exact session: a replaced agent's record is never reset from here.
-    pub(crate) fn note_state(self: &Arc<Self>, name: &str, sid: &str, st: &str) {
-        let fired = self.x_inner(|i| {
+    fn note_state(
+        &self,
+        name: &str,
+        sid: &str,
+        st: &str,
+        can_finish: bool,
+    ) -> Option<(std::path::PathBuf, u64)> {
+        self.x_inner(|i| {
             let p = i.per.get_mut(name).filter(|p| p.session == sid)?;
             // A screen not yet settled reads `unknown` for a moment between working and idle;
             // that is not the end of the turn, and it must not hide the turn's end behind it.
@@ -533,9 +541,10 @@ impl Runtime {
                 p.saw_work = true;
                 p.settled_by = None;
                 p.unread = false;
-            } else if prev.as_deref() != Some(st)
+            } else if can_finish
+                && prev.as_deref() != Some(st)
                 && p.saw_work
-                && matches!(st, "idle" | "done" | "blocked" | "failed")
+                && matches!(st, "idle" | "done" | "failed")
                 && prev.as_deref() == Some("working")
             {
                 p.unread = true;
@@ -543,23 +552,21 @@ impl Runtime {
                 p.turns += 1;
                 fired = p.auto_cp.clone().map(|d| (d, p.turns));
             }
-            if st == "done" && prev.as_deref() != Some("done") {
+            if can_finish && st == "done" && prev.as_deref() != Some("done") {
                 p.unread |= p.saw_work;
             }
             fired
-        });
-        if let Some((dir, turn)) = fired {
-            self.queue_checkpoint(name, st, dir, turn);
-        }
+        })
     }
 
     /// A report arrived (agent.report, report file or in-band): apply its state transition now.
     pub(crate) fn note_reported(
-        self: &Arc<Self>,
+        &self,
         name: &str,
         sid: &str,
         state: crate::agent::State,
-    ) {
+        correlated: bool,
+    ) -> Option<(std::path::PathBuf, u64)> {
         if matches!(
             state,
             crate::agent::State::Working
@@ -568,13 +575,15 @@ impl Runtime {
                 | crate::agent::State::Done
                 | crate::agent::State::Failed
         ) {
-            self.note_state(name, sid, state.to_string_lower());
+            self.note_state(name, sid, state.to_string_lower(), correlated)
+        } else {
+            None
         }
     }
 
     /// A turn boundary was seen: snapshot the directory the agent asked to have kept. The Git
     /// work runs on its own short thread (at most a few at once), never on the caller's.
-    fn queue_checkpoint(
+    pub(crate) fn queue_checkpoint(
         self: &Arc<Self>,
         name: &str,
         st: &str,
@@ -729,7 +738,7 @@ impl Runtime {
                 self.poll_reports();
                 return self.agent_call(m, p);
             }
-            "agent.prompt" => return self.ext_prompt(p, None),
+            "agent.prompt" => return self.ext_prompt(p, None, false),
             "agent.interrupt" => {
                 let holder = p["holder"].as_str().map(String::from);
                 self.x_guard(p["agent"].as_str().unwrap_or(""), holder.as_deref())?;
@@ -808,7 +817,10 @@ impl Runtime {
             }
         }
         let ready_wait = p["wait_ready"].as_bool().unwrap_or(false);
-        let ready_ms = p["ready_timeout_ms"].as_u64().unwrap_or(10_000).min(60_000);
+        let ready_ms = p["ready_timeout_ms"]
+            .as_u64()
+            .unwrap_or(READY_TIMEOUT_MS)
+            .min(60_000);
         let token = random_token();
         let dir = report_dir();
         let path = dir.join(format!("{name}-{}.rep", &token[..8]));
@@ -851,7 +863,7 @@ impl Runtime {
             r["prompt"] = json!("queued");
         }
         r["report_channel"] = json!({"protocol": 1, "env": ["SEYAL_AGENT_NAME", "SEYAL_AGENT_TOKEN", "SEYAL_AGENT_REPORT", "SEYAL_AGENT_CONTROL"],
-            "format": "append one JSON object per line: {token, seq, state, message?, turn?, ack?}", "source": "reported"});
+            "format": "append one JSON object per line: {token, seq, state, message?, turn?, ack?, submission?, reply?}", "source": "reported"});
         Ok(r)
     }
 
@@ -867,19 +879,11 @@ impl Runtime {
             let Ok(view) = self.x_view_in_session(name, Some(sid)) else {
                 return json!({"ready": false, "reason": "no_session"});
             };
-            let quiet = s
-                .quiet_for()
-                .is_some_and(|q| q >= Duration::from_millis(400))
-                && snap.generation == s.generation();
             let (ready, reason) = if view["process"]["exited"] == true {
                 (false, "exited")
-            } else if quiet && view["state"] == "blocked" {
+            } else if view["lifecycle_state"] == "blocked" {
                 (false, "blocked")
-            } else if quiet
-                && ready(&view)
-                && crate::agent::observe(view["text"].as_str().unwrap_or_default())
-                    == crate::agent::State::Idle
-            {
+            } else if ready(&view) {
                 (true, "settled")
             } else if Instant::now() >= end {
                 (false, "timeout")
@@ -891,16 +895,21 @@ impl Runtime {
                 );
                 continue;
             };
-            return json!({"ready": ready, "reason": reason, "waited_ms": start.elapsed().as_millis() as u64, "source": "observed"});
+            return json!({"ready": ready, "reason": reason, "waited_ms": start.elapsed().as_millis() as u64, "source": view["lifecycle_source"]});
         }
     }
 
-    fn ext_prompt(self: &Arc<Self>, p: Value, expected: Option<&str>) -> CallResult {
+    fn ext_prompt(
+        self: &Arc<Self>,
+        p: Value,
+        expected: Option<&str>,
+        require_ready: bool,
+    ) -> CallResult {
         let name = p["agent"].as_str().unwrap_or("").to_string();
         let holder = p["holder"].as_str().map(String::from);
         self.poll_reports();
         let (v, sid) = self.x_guard_in_session(&name, holder.as_deref(), expected)?;
-        if v["state"] == "blocked" {
+        if v["lifecycle_state"] == "blocked" {
             return Err(err(
                 "blocked",
                 "agent is waiting on an approval prompt; use agent.blocked then agent.answer, or attach and answer it natively",
@@ -908,7 +917,7 @@ impl Runtime {
         }
         let text = p["text"].as_str().unwrap_or("").to_string();
         let turn_before = v["turn"].clone();
-        let mut r = self.prompt_session(p, Some(&sid))?;
+        let mut r = self.prompt_session(p, Some(&sid), require_ready)?;
         if let Ok(v) = self.x_view_in_session(&name, Some(&sid)) {
             if !v["turn"].is_null() && v["turn"] != turn_before {
                 r["turn"] = v["turn"].clone();
@@ -986,6 +995,8 @@ fn executable_on_path(cmd: &str) -> bool {
     std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| ok(&d.join(cmd))))
 }
 
+const READY_TIMEOUT_MS: u64 = 10_000;
+
 fn report_dir() -> std::path::PathBuf {
     use std::os::unix::fs::DirBuilderExt;
     let d = std::env::temp_dir().join(format!("seyal-agent-{}", std::process::id()));
@@ -1053,17 +1064,10 @@ pub(crate) fn req_str<'a>(p: &'a Value, k: &str) -> Result<&'a str, ErrorBody> {
 /// The agent has finished: it reported `done`, or its process has exited (an exited agent may
 /// read `done` or `failed`; the process is what says it is gone).
 pub(crate) fn ended(view: &Value) -> bool {
-    view["state"] == "done" || view["process"]["exited"] == true
+    view["lifecycle_state"] == "done" || view["process"]["exited"] == true
 }
 
-/// The agent is at its prompt and can be given work: idle, or failed while its process still
-/// runs and its screen does not show work (a failed turn, for example an API error, leaves the
-/// prompt usable; the next prompt clears the failure).
+/// The shared lifecycle projection found affirmative readiness evidence.
 pub(crate) fn ready(view: &Value) -> bool {
-    view["state"] == "idle"
-        || (view["state"] == "failed"
-            && view["process"]["exited"] != true
-            // A failed report is a claim; a screen that shows work means the agent has resumed.
-            && crate::agent::observe(view["text"].as_str().unwrap_or(""))
-                != crate::agent::State::Working)
+    view["lifecycle_state"] == "idle"
 }

@@ -1,8 +1,4 @@
-//! #134: a screen that matches no known text is not taken for an idle agent while it is still
-//! changing. The stand-in redraws a timer made of words Seyal does not know (no "esc to
-//! interrupt", no prompt text), which the old rule read as idle after 400 ms of quiet between
-//! ticks. Such a screen reads `unknown` until it has stood still for `agent.settle_ms`; an agent
-//! that reports its own state is not delayed.
+//! Readiness requires a recognised prompt or a correlated report.
 mod common;
 
 use std::{
@@ -117,4 +113,45 @@ fn the_settle_window_is_a_setting_with_a_bounded_range() {
         "settings.set",
         json!({"key": "agent.settle_ms", "value": 300}),
     );
+}
+
+#[test]
+fn a_static_tool_display_stays_unknown_and_receives_no_delegated_prompt() {
+    let r = Runtime::new();
+    ok(
+        &r,
+        "settings.set",
+        json!({"key": "agent.settle_ms", "value": 200}),
+    );
+    ok(
+        &r,
+        "agent.start",
+        json!({
+            "name": "parent", "kind": "generic", "argv": ["/bin/sh", "-c", "sleep 60"],
+        }),
+    );
+    let delegated = ok(
+        &r,
+        "agent.delegate",
+        json!({
+            "parent": "parent", "name": "child", "kind": "generic", "prompt": "must not arrive",
+            "argv": ["/bin/sh", "-c", "echo 'tool display'; read line; echo received; sleep 60"],
+        }),
+    );
+    assert_eq!(delegated["prompt_submitted"], false, "{delegated}");
+    let child = ok(&r, "agent.get", json!({"agent": "child"}));
+    assert_eq!(child["state"], "unknown", "{child}");
+    assert_eq!(child["lifecycle_state"], "unknown", "{child}");
+    let text = child["text"].as_str().unwrap();
+    assert!(
+        text.contains("tool display") && !text.contains("received"),
+        "{child}"
+    );
+    let wait = ok(
+        &r,
+        "agent.wait",
+        json!({"agents": ["child"], "timeout_ms": 300}),
+    );
+    assert_eq!(wait["timed_out"], true, "{wait}");
+    assert_eq!(wait["agents"][0]["state"], "unknown", "{wait}");
 }

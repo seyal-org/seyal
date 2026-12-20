@@ -261,23 +261,22 @@ pub fn observe(screen_text: &str) -> State {
         State::Blocked
     } else if WORKING.iter().any(|m| tail.contains(m)) {
         State::Working
-    } else if tail.trim().is_empty() {
-        State::Unknown
-    } else {
+    } else if tail
+        .lines()
+        .find(|line| !line.trim().is_empty())
+        .is_some_and(|line| matches!(line.trim(), ">" | "❯" | "›"))
+    {
         State::Idle
+    } else {
+        State::Unknown
     }
 }
 
-/// Default for `agent.settle_ms`: how long a screen that matches nothing must stand still before
-/// it reads as idle. Longer than one tick of an on-screen timer that redraws once a second.
+/// Default for `agent.settle_ms`: how long a recognised idle prompt must stand still before
+/// it reads as idle.
 pub const SETTLE_DEFAULT_MS: u64 = 1500;
 
-/// An observed `Idle` is only a screen that matched no work or prompt text; that is not evidence
-/// the agent has stopped, since a busy agent can draw a spinner or timer with none of the words
-/// `observe` knows. Such a screen reads `Unknown` until it has stood still for `settle`, so a
-/// screen that is still changing is never called idle. `None` (no change ever seen) carries no
-/// sign of motion. Blocked, working and unknown pass through, and a reported state is not
-/// touched here: an agent that says it is idle is believed over this check.
+/// Require a recognised idle prompt to remain visible through the settle window.
 pub fn settle_idle(observed: State, quiet: Option<Duration>, settle: Duration) -> State {
     match (observed, quiet) {
         (State::Idle, Some(q)) if q < settle => State::Unknown,
@@ -432,6 +431,34 @@ pub fn resolve_at(
     }
 }
 
+/// The lifecycle state used for automated actions. Uncorrelated terminal reports
+/// can describe the agent in status views, but cannot establish readiness or end a submitted turn.
+pub(crate) fn lifecycle(
+    report: Option<&Report>,
+    hint: Option<&Report>,
+    observed: State,
+    exited: bool,
+    submitted: bool,
+    limits: Limits,
+) -> (State, Source) {
+    let now = Instant::now();
+    let hint = hint
+        .filter(|r| r.is_fresh(now, limits))
+        .filter(|r| match r.state {
+            State::Working | State::Blocked => true,
+            State::Done => !submitted,
+            State::Failed => !submitted && observed != State::Idle,
+            State::Idle | State::Unknown => false,
+        });
+    let report = report.filter(|r| r.is_fresh(now, limits));
+    // A newer approval hint is a safety signal even when a correlated report says idle.
+    let report = hint
+        .filter(|h| h.state == State::Blocked && report.is_some_and(|r| h.at > r.at))
+        .or(report)
+        .or(hint);
+    resolve_at(report, observed, exited, limits, now)
+}
+
 /// The wait that goes with a resolved state. A fresh report's own wait (a hook said why) wins;
 /// otherwise a blocked state that only the screen text showed is `input`, observed, low
 /// confidence: text cannot tell a question from an approval, and never shows background work.
@@ -476,6 +503,12 @@ pub struct TranscriptRef {
     pub path: String,
 }
 
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub(crate) struct Submission {
+    pub session: String,
+    pub generation: u64,
+}
+
 pub struct Agent {
     pub name: String,
     pub kind: String,
@@ -485,6 +518,8 @@ pub struct Agent {
     pub role: Option<String>,
     pub lifetime: Lifetime,
     pub report: Option<Report>,
+    pub(crate) submission_generation: u64,
+    pub(crate) submission_report: Option<Report>,
     /// The provider's own conversation id, if the agent or its hook reported it.
     pub provider_session: Option<String>,
     /// The transcript file this occupant's own hook named, private to Core: never serialized,
@@ -493,6 +528,7 @@ pub struct Agent {
     pub created: Instant,
     pub state_since: Instant,
     pub last_state: State,
+    pub last_display_state: State,
     /// The wait kind last announced with `last_state`, and since when.
     pub last_wait: Option<WaitKind>,
     pub wait_since: Instant,
@@ -503,6 +539,14 @@ pub fn valid_name(n: &str) -> bool {
     c.next().is_some_and(|f| f.is_ascii_lowercase())
         && n.len() <= 32
         && c.all(|x| x.is_ascii_lowercase() || x.is_ascii_digit() || x == '_' || x == '-')
+}
+
+impl Agent {
+    pub(crate) fn matches_submission(&self, submission: &Submission) -> bool {
+        submission.session == self.session
+            && submission.generation != 0
+            && submission.generation == self.submission_generation
+    }
 }
 
 #[cfg(test)]

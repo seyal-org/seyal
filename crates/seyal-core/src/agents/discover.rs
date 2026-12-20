@@ -249,7 +249,8 @@ impl Runtime {
             }
             (inval, per.stopped_since)
         });
-        let exited = crate::agents::ended(&v) || !occupant_alive;
+        // Discovery tracks the process independently of the agent's turn lifecycle.
+        let exited = v["process"]["exited"] == true || !occupant_alive;
         let lifecycle = if exited {
             "exited"
         } else if main_stopped {

@@ -343,7 +343,7 @@ fn recorded_harness_screens_are_classified_without_guessing() {
     // the idle composer of another harness is not mistaken for a block or for work
     show_file(&r, "cmp", "codex", &fixture("codex-first.txt"), false);
     wait_text(&r, "cmp", "Ask Codex");
-    // A screen no rule recognises reads `unknown` until it has stood still for the settle window.
+    // The recognised composer must remain visible through the settle window.
     until("the codex composer settles to idle", 30, || {
         (state(&r, "cmp") == "idle").then_some(())
     });
@@ -825,14 +825,13 @@ fn thread_fills_itself_from_prompts_and_reports_with_source_labels() {
         "echo TOK=$SEYAL_AGENT_TOKEN; echo REP=$SEYAL_AGENT_REPORT; cat",
     );
     let t = token(&r, "th");
-    ok(
+    let prompt = ok(
         &r,
         "agent.prompt",
         json!({"agent": "th", "text": "fix the bug token=hunter2value"}),
     );
-    let rep = format!(
-        "{{\"token\":\"{t}\",\"seq\":1,\"state\":\"idle\",\"message\":\"done: fixed it\"}}"
-    );
+    let rep = json!({"token": t, "seq": 1, "state": "idle",
+        "submission": prompt["submission"], "reply": "done: fixed it"});
     let f = PathBuf::from(
         ok(
             &r,
@@ -1277,7 +1276,7 @@ fn start_validates_the_program_and_can_wait_for_a_settled_screen() {
         &r,
         "agent.start",
         json!({"name": "slow", "kind": "x", "wait_ready": true, "ready_timeout_ms": 10000,
-        "argv": ["sh", "-c", "sleep 0.5; echo BANNER; sleep 60"]}),
+        "argv": ["sh", "-c", "sleep 0.5; echo BANNER; echo ' >'; sleep 60"]}),
     );
     assert_eq!(v["ready"]["ready"], true, "{v}");
     assert_eq!(v["ready"]["reason"], "settled");
@@ -1314,7 +1313,7 @@ fn prompt_wait_reports_observed_outcomes_and_wait_matches_immediately() {
         &r,
         "pw",
         "x",
-        "echo ready; while read l; do clear; echo 'working (esc to interrupt)'; sleep 1.2; clear; echo done-with:$l; done",
+        "echo ready; while read l; do clear; echo 'working (esc to interrupt)'; sleep 1.2; clear; echo done-with:$l; echo ' >'; done",
     );
     wait_text(&r, "pw", "ready");
     let v = ok(
@@ -1706,7 +1705,7 @@ fn checkpoint_turn_boundary_and_automatic_checkpoints() {
         "tb",
         "x",
         &format!(
-            "cd '{}' && echo 'esc to interrupt'; echo w > made.txt; while [ ! -e '{}' ]; do sleep 0.05; done; printf '\\033[2J\\033[Hfinished\\n'; sleep 60",
+            "cd '{}' && echo 'esc to interrupt'; echo w > made.txt; while [ ! -e '{}' ]; do sleep 0.05; done; printf '\\033[2J\\033[Hfinished\\n> \n'; sleep 60",
             d.display(),
             go.display()
         ),

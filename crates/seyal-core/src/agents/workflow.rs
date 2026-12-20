@@ -184,7 +184,7 @@ impl Runtime {
         if mode != "idle" {
             return json!({"mode": mode, "woken": false, "reason": if mode == "off" { "off" } else { "hook_event_only" }});
         }
-        let Ok((v, _)) = self.x_state(to) else {
+        let Ok((v, _)) = self.x_state_in_session(to, Some(sid)) else {
             return json!({"mode": mode, "woken": false, "reason": "no_state"});
         };
         let human_busy = self
@@ -203,7 +203,7 @@ impl Runtime {
             }
         });
         let reason = if !crate::agents::ready(&v) {
-            Some(match v["state"].as_str() {
+            Some(match v["lifecycle_state"].as_str() {
                 Some("blocked") => "blocked",
                 Some("working") => "busy",
                 _ => "not_idle",
@@ -216,18 +216,28 @@ impl Runtime {
         if let Some(r) = reason {
             return json!({"mode": mode, "woken": false, "reason": r});
         }
-        if let Ok(s) = self.get(sid) {
-            s.write_raw(
-                format!("[seyal] new agent mail #{id}: read it with agent.mail_read\r")
-                    .into_bytes(),
-            );
-            // A line submitted to the agent answers an earlier failure like any prompt.
-            self.clear_failed(to);
-        }
-        self.x_per(to, sid, |per| {
-            per.wake_budget -= 1;
-            per.last_wake = Some(std::time::Instant::now());
+        let generation = v["submission"]["generation"].as_u64().unwrap_or(0);
+        let sent = self.submit_agent_input(to, sid, generation, || {
+            let s = self.get(sid)?;
+            self.x_per(to, sid, |per| {
+                if per.holder.is_some()
+                    || per.wake_budget == 0
+                    || per.last_wake.is_some_and(|t| t.elapsed() < WAKE_GAP)
+                {
+                    return Err(err("not_ready", "mail wake is no longer eligible"));
+                }
+                s.try_submit_raw(
+                    format!("[seyal] new agent mail #{id}: read it with agent.mail_read\r")
+                        .into_bytes(),
+                )?;
+                per.wake_budget -= 1;
+                per.last_wake = Some(std::time::Instant::now());
+                Ok(())
+            })
         });
+        if sent.is_err() {
+            return json!({"mode": mode, "woken": false, "reason": "not_idle"});
+        }
         json!({"mode": mode, "woken": true, "text": "fixed notice; sender text is never pasted"})
     }
 
@@ -377,19 +387,25 @@ impl Runtime {
             let ready = crate::agents::ready(&v);
             let Ok(s) = self.get(&sid) else { continue };
             let human_busy = s.human_idle().is_some_and(|d| d < HUMAN_GRACE);
-            let text = self.x_per(&n, &sid, |p| {
-                if !ready || human_busy || p.holder.is_some() {
-                    return None;
-                }
-                let q = p.queue.iter_mut().find(|q| q.status == "queued")?;
-                q.status = "delivered";
-                q.delivered_ms = Some(now_ms());
-                Some((q.id, q.text.clone()))
+            if !ready || human_busy {
+                continue;
+            }
+            let generation = v["submission"]["generation"].as_u64().unwrap_or(0);
+            let sent = self.submit_agent_input(&n, &sid, generation, || {
+                self.x_per(&n, &sid, |p| {
+                    let q = p
+                        .queue
+                        .iter_mut()
+                        .find(|q| q.status == "queued")
+                        .filter(|_| p.holder.is_none())
+                        .ok_or_else(|| err("not_ready", "queued prompt is no longer eligible"))?;
+                    s.try_submit_raw(format!("{}\r", q.text).into_bytes())?;
+                    q.status = "delivered".into();
+                    q.delivered_ms = Some(now_ms());
+                    Ok(q.id)
+                })
             });
-            if let Some((id, t)) = text {
-                s.write_raw(format!("{t}\r").into_bytes());
-                // A reply typed to the agent answers an earlier failure like any prompt.
-                self.clear_failed(&n);
+            if let Ok((_, id)) = sent {
                 self.emit(
                     "agent.reply_delivered",
                     json!({"agent": n, "id": id, "delivery": "written_to_terminal"}),

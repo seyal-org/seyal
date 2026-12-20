@@ -593,7 +593,7 @@ fn a_quick_answer_seen_on_the_screen_ends_the_wait_for_good_and_drops_the_alert_
     // (its output goes quiet and reads idle) without ever sending a hook.
     let script = format!(
         "while [ ! -e '{}' ]; do sleep 0.1; done; printf 'Working (esc to interrupt)\\n'; \
-         while [ ! -e '{}' ]; do sleep 0.1; done; seq 1 40; printf 'all done\\n'; sleep 60",
+         while [ ! -e '{}' ]; do sleep 0.1; done; seq 1 40; printf 'all done\\n> \\n'; sleep 60",
         go.display(),
         idle.display()
     );
@@ -914,9 +914,12 @@ fn a_stop_failure_hook_fails_the_agent_once_alerts_and_a_new_prompt_clears_it() 
 fn wait_entries_say_whether_the_state_was_reported_or_observed() {
     let (rt, _) = start();
     ok_start(&rt);
+    let submitted = rt
+        .call("agent.prompt", json!({"agent": "w", "text": "work"}))
+        .unwrap();
     rt.call(
         "agent.report",
-        json!({"agent": "w", "state": "idle", "seq": 1}),
+        json!({"agent": "w", "state": "idle", "seq": 1, "submission": submitted["submission"]}),
     )
     .unwrap();
     let w = rt

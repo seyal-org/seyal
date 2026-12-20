@@ -384,7 +384,7 @@ The Settings window shows these as sliders or dropdowns of preset sizes (Termina
 | `activity.min_age_secs` | `2` | app data | Seconds a program in front of a shell (0 to 60) runs before activity.state lists it as running (`foreground:true`); keeps instant commands from flickering |
 | `activity.max_items` | `100` | app data | Most agents and most background items activity.state reports |
 | `agent.report_ttl_secs` | `120` | app data | How long a reported agent state overrides observation |
-| `agent.settle_ms` | `1500` | app data | How long an agent's screen must stand still, when it matches no known text, before it reads idle instead of unknown |
+| `agent.settle_ms` | `1500` | app data | How long a recognised idle prompt must remain still before the agent reads as idle |
 | `agent.wait_max_secs` | `900` | app data | The longest a reported approval or question keeps an agent blocked when no hook reports it answered |
 | `agents.detect_interval_ms` | `1000` | app data | How often the supervisor checks for auto-detectable agents; 0 disables detection |
 | `browser.max_instances` | `4` | app data | Most agent browsers open at once |

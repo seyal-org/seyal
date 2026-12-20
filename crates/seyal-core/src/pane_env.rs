@@ -61,11 +61,14 @@ impl Runtime {
                 role: None,
                 lifetime: crate::agent::Lifetime::Persistent,
                 report: None,
+                submission_generation: 0,
+                submission_report: None,
                 provider_session: None,
                 transcript: None,
                 created: now,
                 state_since: now,
                 last_state: crate::agent::State::Unknown,
+                last_display_state: crate::agent::State::Unknown,
                 last_wait: None,
                 wait_since: now,
             },
@@ -246,6 +249,7 @@ impl Runtime {
             seq: u64,
             wait: Option<Value>,
             reply: Option<String>,
+            submission: Option<crate::agent::Submission>,
             hook: Option<Hook>,
             /// A built-in kind's hook, mapped by `seyalctl agent hook`, names its transcript here.
             transcript: Option<HookTranscript>,
@@ -323,7 +327,7 @@ impl Runtime {
             .ok_or_else(|| err("not_found", "pane occupant changed"))?;
         let transcript = transcript.map(|(kind, path)| crate::agent::TranscriptRef { kind, path });
         self.apply_agent_report(
-            json!({"agent": name, "state": a.state, "message": a.message, "seq": a.seq, "wait": a.wait, "reply": a.reply}),
+            json!({"agent": name, "state": a.state, "message": a.message, "seq": a.seq, "wait": a.wait, "reply": a.reply, "submission": a.submission}),
             Some((&a.pane, &session, created, transcript)),
         )
         .map(|r| json!({"agent": name, "applied": r["applied"]}))

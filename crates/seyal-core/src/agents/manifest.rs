@@ -556,6 +556,13 @@ impl Manifest {
             process_names: vec!["codex".into()],
             identify: vec!["codex".into()],
             queue: true,
+            rules: vec![r(
+                "composer-idle",
+                "idle",
+                &["› ask ", " to do anything", "for shortcuts"],
+                &[],
+                &[],
+            )],
             command: vec!["codex".into()],
             resume: vec!["codex".into(), "resume".into()],
             mcp_list: ["mcp", "list"].map(String::from).to_vec(),
@@ -1154,11 +1161,7 @@ impl Loaded {
             }
         }
         Detection {
-            state: if text.trim().is_empty() {
-                "unknown"
-            } else {
-                "idle"
-            },
+            state: "unknown",
             rule: None,
             scope: "none",
             evidence: vec![],

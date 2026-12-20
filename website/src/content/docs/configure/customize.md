@@ -43,7 +43,7 @@ The Settings window shows these limits as sliders or dropdowns of preset sizes. 
 | `browser.max_instances` | Agent browsers open together | A new one is refused until one closes | 4 |
 | `agents.detect_interval_ms` | How often Seyal looks for newly started agents | 0 turns automatic detection off | 1000 ms |
 | `agent.report_ttl_secs` | How long what an agent reports about itself outranks what Seyal sees | Seyal's own observation takes over again | 120 seconds |
-| `agent.settle_ms` (**Not in release 2026.12.16**) | How long an agent's screen must stop changing, when it shows no text Seyal recognises, before it counts as idle; until then its state is unknown | A quiet screen waits this long before Seyal treats the agent as idle | 1500 ms |
+| `agent.settle_ms` (**Not in release 2026.12.16**) | How long a recognised idle prompt must remain still before the agent reads as idle | Unrecognised output stays unknown | 1500 ms |
 | `agent.wait_max_secs` (**Not in release 2026.12.16**) | How long an unanswered approval or question keeps an agent shown as waiting | Seyal stops showing it as waiting | 900 seconds |
 | `jobs.retention_secs` | How long a finished job and its log are kept | They are deleted (a job can set its own time) | 3600 seconds |
 | `remote.stale_secs` | How long a remote host may stay silent | It is shown as stale | 60 seconds |

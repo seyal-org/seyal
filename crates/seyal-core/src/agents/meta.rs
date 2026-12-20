@@ -493,6 +493,12 @@ impl Runtime {
         let ok_token = v["token"].as_str() == Some(token);
         let state = report_state(&v);
         let seq = v["seq"].as_u64().unwrap_or(0);
+        let submission =
+            serde_json::from_value::<crate::agent::Submission>(v["submission"].clone()).ok();
+        let correlated = submission
+            .as_ref()
+            .is_some_and(|s| agent.matches_submission(s));
+        let terminal_claim = correlated || agent.submission_generation == 0;
         let accepted = self.x_inner(|i| {
             let Some(p) = i.per.get_mut(name).filter(|p| p.session == sid) else {
                 return false;
@@ -507,7 +513,7 @@ impl Runtime {
                 return false;
             }
             p.report_seq = seq;
-            p.report_done = state == State::Done;
+            p.report_done |= terminal_claim && state == State::Done;
             if let Some(t) = v["turn"].as_str() {
                 let t = sanitize(t, 64, false);
                 p.turn = (!t.is_empty()).then_some(t);
@@ -519,11 +525,16 @@ impl Runtime {
         });
         if accepted {
             let msg = v["message"].as_str().map(|m| sanitize(m, 200, false));
-            if let Some(m) = &msg {
-                crate::agents::integ::thread_push(self, name, "reported", "reply", m);
+            let reply = (correlated && matches!(state, State::Idle | State::Done | State::Failed))
+                .then(|| v["reply"].as_str().or(v["message"].as_str()))
+                .flatten()
+                .map(|s| crate::platform::clip(&self.scrub_text(s), crate::agents_api::REPLY_MAX))
+                .filter(|s| !s.trim().is_empty());
+            if let Some(text) = &reply {
+                crate::agents::integ::thread_push(self, name, "reported", "reply", text);
             }
             // The file/OSC sequence is validated separately from agent.report's sequence.
-            agent.report = Some(Report {
+            let report = Report {
                 state,
                 message: msg,
                 seq: 0,
@@ -531,10 +542,21 @@ impl Runtime {
                 wait,
                 screen_gen,
                 set_aside: false,
-                reply: None,
-            });
+                reply,
+            };
+            if correlated {
+                agent.submission_report = Some(report.clone());
+            }
+            agent.report = Some(report);
+            let checkpoint = (correlated
+                || matches!(state, State::Working | State::Blocked)
+                || (terminal_claim && matches!(state, State::Done | State::Failed)))
+            .then(|| self.note_reported(name, sid, state, correlated))
+            .flatten();
             drop(agents);
-            self.note_reported(name, sid, state);
+            if let Some((dir, turn)) = checkpoint {
+                self.queue_checkpoint(name, state.to_string_lower(), dir, turn);
+            }
         }
     }
 }
