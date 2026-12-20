@@ -633,6 +633,7 @@ fn agent_named(name: &str, pane: &str, session: &str) -> crate::agent::Agent {
         submission_report: None,
         submission_seq: 0,
         awaiting_reported_idle: false,
+        reported_work: None,
         completion_emitted: false,
         provider_session: None,
         transcript: None,

@@ -22,6 +22,16 @@ pub enum State {
 }
 
 impl State {
+    pub(crate) fn validate_reply(self, has_reply: bool) -> Result<(), crate::proto::ErrorBody> {
+        if has_reply && !matches!(self, Self::Idle | Self::Done | Self::Failed) {
+            return Err(crate::runtime::err(
+                "invalid_params",
+                "reply goes with idle, done or failed: it is what ended the turn",
+            ));
+        }
+        Ok(())
+    }
+
     pub fn to_string_lower(self) -> &'static str {
         match self {
             State::Idle => "idle",
@@ -126,7 +136,7 @@ const MAX_COUNT: u32 = 10_000;
 
 /// A wait as a report carries it (`agent.report`, `pane.report`). Always a claim, so its source
 /// is `reported`; the daemon masks and bounds the free text before keeping it.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct WaitIn {
     pub kind: WaitKind,
@@ -136,13 +146,7 @@ pub struct WaitIn {
 }
 
 impl WaitIn {
-    /// Validates this wait against the state it is reported with. `mask` hides secrets in free
-    /// text; it runs before the text is cut to its bound so a secret is never split in two.
-    pub fn into_wait(
-        self,
-        state: State,
-        mask: impl Fn(&str) -> String,
-    ) -> Result<Wait, crate::proto::ErrorBody> {
+    pub(crate) fn validate(&self, state: State) -> Result<(), crate::proto::ErrorBody> {
         if !Wait::fits(self.kind, state) {
             return Err(crate::runtime::err(
                 "invalid_params",
@@ -167,6 +171,17 @@ impl WaitIn {
                 "a background wait needs a count of at least 1",
             ));
         }
+        Ok(())
+    }
+
+    /// Validates this wait against the state it is reported with. `mask` hides secrets in free
+    /// text; it runs before the text is cut to its bound so a secret is never split in two.
+    pub fn into_wait(
+        self,
+        state: State,
+        mask: impl Fn(&str) -> String,
+    ) -> Result<Wait, crate::proto::ErrorBody> {
+        self.validate(state)?;
         let clean = |s: &str, max: usize| {
             let wide = crate::agents::sanitize(s, 1024, false);
             crate::agents::sanitize(&mask(&wide), max, false)
@@ -436,10 +451,10 @@ pub fn resolve_at(
 pub(crate) fn lifecycle(
     report: Option<&Report>,
     hint: Option<&Report>,
-    observed: State,
+    (observed, live_view): (State, bool),
     exited: bool,
     submitted: bool,
-    awaiting_reported_idle: bool,
+    awaiting_evidence: bool,
     limits: Limits,
 ) -> (State, Source) {
     let now = Instant::now();
@@ -452,7 +467,7 @@ pub(crate) fn lifecycle(
             State::Idle | State::Unknown => false,
         });
     let report = report.filter(|r| r.is_fresh(now, limits));
-    let observed = if awaiting_reported_idle && matches!(observed, State::Idle | State::Unknown) {
+    let observed = if awaiting_evidence && matches!(observed, State::Idle | State::Unknown) {
         State::Working
     } else {
         observed
@@ -462,7 +477,12 @@ pub(crate) fn lifecycle(
         .filter(|h| h.state == State::Blocked && report.is_some_and(|r| h.at > r.at))
         .or(report)
         .or(hint);
-    resolve_at(report, observed, exited, limits, now)
+    let (state, source) = resolve_at(report, observed, exited, limits, now);
+    if !live_view && !exited && matches!(state, State::Idle | State::Done | State::Failed) {
+        (State::Unknown, Source::Observed)
+    } else {
+        (state, source)
+    }
 }
 
 /// The wait that goes with a resolved state. A fresh report's own wait (a hook said why) wins;
@@ -515,6 +535,77 @@ pub(crate) struct Submission {
     pub generation: u64,
 }
 
+#[derive(Deserialize)]
+pub(crate) struct ReportDetails {
+    #[serde(default, deserialize_with = "deserialize_present")]
+    pub(crate) submission: Option<Submission>,
+    #[serde(default, deserialize_with = "deserialize_present")]
+    pub(crate) wait: Option<WaitIn>,
+}
+
+/// A working report remains a readiness barrier even after its display hint expires or is replaced.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ReportedWork {
+    at: Instant,
+    screen: Option<u64>,
+    deferred: bool,
+}
+
+impl ReportedWork {
+    pub(crate) fn new(at: Instant, screen: Option<u64>) -> Self {
+        Self {
+            at,
+            screen,
+            deferred: false,
+        }
+    }
+
+    pub(crate) fn after_pending_output(at: Instant) -> Self {
+        Self {
+            at,
+            screen: None,
+            deferred: true,
+        }
+    }
+    fn awaits_output(
+        self,
+        text: &str,
+        output_at: Option<Instant>,
+        viewport_baseline: Option<(Instant, u64)>,
+    ) -> bool {
+        let (baseline_at, baseline) = viewport_baseline
+            .filter(|(at, _)| *at >= self.at)
+            .map_or((self.at, self.screen), |(at, hash)| (at, Some(hash)));
+        !output_at.is_some_and(|t| t > baseline_at)
+            || !baseline.is_some_and(|before| before != crate::session::screen_fingerprint(text))
+    }
+
+    pub(crate) fn awaits_live_output(self, text: &str, snap: &crate::session::Snapshot) -> bool {
+        if snap.screen.scroll.offset != 0 {
+            return true;
+        }
+        let baseline = if self.deferred {
+            let Some((at, screen)) = snap.work_baseline(self.at) else {
+                return true;
+            };
+            Self::new(at, screen)
+        } else {
+            self
+        };
+        baseline.awaits_output(text, snap.output_at, snap.viewport_baseline)
+    }
+}
+
+// An absent field is optional. An explicitly supplied value must have the
+// expected shape, including when it is JSON null.
+fn deserialize_present<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(deserializer).map(Some)
+}
+
 pub struct Agent {
     pub name: String,
     pub kind: String,
@@ -530,6 +621,7 @@ pub struct Agent {
     pub(crate) submission_seq: u64,
     /// A turn started outside managed input after a correlated terminal report.
     pub(crate) awaiting_reported_idle: bool,
+    pub(crate) reported_work: Option<ReportedWork>,
     /// Shared by the observed fallback and correlated report intake for this generation.
     pub(crate) completion_emitted: bool,
     /// The provider's own conversation id, if the agent or its hook reported it.
@@ -566,7 +658,18 @@ pub(crate) fn next_submission_generation() -> Option<u64> {
 
 impl Agent {
     /// Store an accepted report for lifecycle projection.
-    pub(crate) fn record_report(&mut self, report: Report, correlated: bool, unstamped: bool) {
+    pub(crate) fn record_report(
+        &mut self,
+        report: Report,
+        correlated: bool,
+        unstamped: bool,
+        work: Option<ReportedWork>,
+    ) {
+        if report.state == State::Working {
+            self.reported_work = work;
+        } else if correlated && matches!(report.state, State::Idle | State::Done | State::Failed) {
+            self.reported_work = None;
+        }
         if correlated {
             self.awaiting_reported_idle &= report.state != State::Idle;
             self.submission_seq = self.submission_seq.max(report.seq);
@@ -682,6 +785,71 @@ mod tests {
             ttl: Duration::from_secs(ttl_secs),
             wait_max: Duration::from_secs(900),
         }
+    }
+
+    #[test]
+    fn reported_work_needs_new_output_and_changed_text_to_settle() {
+        let now = Instant::now();
+        let work = ReportedWork::new(
+            now - Duration::from_secs(60),
+            Some(crate::session::screen_fingerprint("> ")),
+        );
+        let working = report(State::Working, None, work.at);
+        let idle = report(State::Idle, None, now);
+        let project = |correlated, hint, observed, text, output_at, exited| {
+            lifecycle(
+                correlated,
+                hint,
+                (observed, true),
+                exited,
+                true,
+                work.awaits_output(text, output_at, None),
+                limits(30),
+            )
+        };
+        // The current hint may be expired working or a later unstamped idle.
+        for hint in [Some(&working), Some(&idle)] {
+            assert_eq!(
+                project(None, hint, State::Idle, "shifted\n> ", Some(work.at), false).0,
+                State::Working,
+                "a client-only change cannot establish readiness"
+            );
+            assert_eq!(
+                project(None, hint, State::Idle, "> ", Some(now), false).0,
+                State::Working,
+                "repainting the same prompt cannot establish readiness"
+            );
+            assert_eq!(
+                project(None, hint, State::Idle, "finished\n> ", Some(now), false).0,
+                State::Idle
+            );
+            assert_eq!(
+                project(None, hint, State::Blocked, "> ", Some(work.at), false).0,
+                State::Blocked
+            );
+            assert_eq!(
+                project(None, hint, State::Idle, "> ", Some(work.at), true).0,
+                State::Done
+            );
+        }
+        // Output and viewport updates cannot be combined into a different live prompt.
+        let moved_view = "history\n> ";
+        let baseline = Some((now, crate::session::screen_fingerprint(moved_view)));
+        assert!(work.awaits_output(moved_view, Some(now), baseline));
+        let later = now + Duration::from_secs(1);
+        assert!(work.awaits_output(moved_view, Some(later), baseline));
+        assert!(!work.awaits_output("new output\n> ", Some(later), baseline));
+        assert_eq!(
+            project(
+                Some(&idle),
+                Some(&working),
+                State::Idle,
+                "> ",
+                Some(work.at),
+                false
+            ),
+            (State::Idle, Source::Reported)
+        );
     }
 
     /// A pending approval or question sticks, but only up to the ceiling, then the screen

@@ -338,8 +338,15 @@ const TOML_END: &str = "# seyal-managed:end";
 
 /// The managed block for a TOML config: one top-level `notify` entry between marker lines.
 /// Only that block is ever added or removed; a `notify` the user wrote is never replaced.
+fn toml_install(
+    pp: &Path,
+    install: bool,
+    confirm: bool,
+    state: &str,
+    ownership_state: &Path,
+) -> CallResult {
+    use crate::hooks::HookOwnership;
 
-fn toml_install(pp: &Path, install: bool, confirm: bool, state: &str) -> CallResult {
     let snippet = |command| format!("notify = [\"/bin/sh\", \"-c\", {command:?}]");
     let snippet_new = snippet(report_cmd(state));
     let snippet_old = snippet(old_report_cmd(state));
@@ -372,6 +379,8 @@ fn toml_install(pp: &Path, install: bool, confirm: bool, state: &str) -> CallRes
     })?;
     let block = format!("{TOML_BEGIN}\n{snippet_new}\n{TOML_END}\n");
     let old_block = format!("{TOML_BEGIN}\n{snippet_old}\n{TOML_END}\n");
+    let mut ownership = HookOwnership::load(ownership_state, pp, parent.as_ref())?;
+    let mut inserted = None;
     let new = if let Some(notify) = parsed.as_table().get("notify") {
         // The parser's value span ties the exact three lines to the actual root entry.
         // Identical text inside a multiline string cannot own that entry.
@@ -391,6 +400,18 @@ fn toml_install(pp: &Path, install: bool, confirm: bool, state: &str) -> CallRes
             "refused",
             "the config has its own notify entry or an edited managed notify; the file was not touched",
         ))?;
+        if !ownership.owns_notify(&text[range.clone()]) {
+            // Clear a stale record when the exact block no longer matches it.
+            if let Some(dir) = parent.as_ref().filter(|_| confirm) {
+                ownership.set_notify(None);
+                HookOwnership::save(ownership.prepare(ownership_state, pp, dir)?)?;
+            }
+            return Ok(json!({
+                "applied": false, "would_change": false, "changes": [],
+                "kept_user_entries": [{"key": "notify"}],
+                "ownership_note": "Kept the unrecorded notify block as your own entry."
+            }));
+        }
         let mut new = text.to_owned();
         let replacement = if install {
             block.replace('\n', newline)
@@ -398,9 +419,12 @@ fn toml_install(pp: &Path, install: bool, confirm: bool, state: &str) -> CallRes
             String::new()
         };
         new.replace_range(range, &replacement);
+        inserted = install.then_some(replacement);
         new
     } else if install {
-        block + text
+        let new = format!("{block}{text}");
+        inserted = Some(block);
+        new
     } else {
         text.to_owned()
     };
@@ -420,7 +444,14 @@ fn toml_install(pp: &Path, install: bool, confirm: bool, state: &str) -> CallRes
             json!({"applied": false, "would_change": !unchanged, "changes": changes, "needs": "repeat with confirm:true to write and keep a backup of existing settings"}),
         );
     }
-    if !unchanged {
+    if unchanged {
+        if parsed.as_table().get("notify").is_none()
+            && let Some(dir) = parent.as_ref()
+        {
+            ownership.set_notify(None);
+            HookOwnership::save(ownership.prepare(ownership_state, pp, dir)?)?;
+        }
+    } else {
         let parent = match parent {
             Some(dir) => dir,
             None => open_settings_parent(pp, true)?
@@ -431,6 +462,9 @@ fn toml_install(pp: &Path, install: bool, confirm: bool, state: &str) -> CallRes
         } else {
             None
         };
+        // Retire any old record before removing or replacing its block. Grant
+        // ownership of new bytes only after the settings write succeeds.
+        ownership.set_notify(None);
         commit_locked_settings(
             &parent,
             pp,
@@ -438,8 +472,23 @@ fn toml_install(pp: &Path, install: bool, confirm: bool, state: &str) -> CallRes
             &new,
             TOML_LIMIT,
             ".seyal.bak",
-            None,
+            ownership.prepare(ownership_state, pp, &parent)?,
         )?;
+        if let Some(block) = inserted.as_deref() {
+            ownership.set_notify(Some(block));
+            ownership
+                .prepare(ownership_state, pp, &parent)
+                .and_then(HookOwnership::save)
+                .map_err(|e| {
+                    err(
+                        &e.code,
+                        format!(
+                            "notify was written without an ownership record: {}",
+                            e.message
+                        ),
+                    )
+                })?;
+        }
     }
     Ok(json!({"applied": !unchanged, "changes": changes, "idempotent": true}))
 }
@@ -539,6 +588,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                     p["op"].as_str() != Some("uninstall"),
                     p["confirm"] == true,
                     notify_state(&legacy),
+                    &rt.hook_ownership_state(),
                 );
             }
             if !pp.is_absolute() || pp.extension().and_then(|e| e.to_str()) != Some("json") {

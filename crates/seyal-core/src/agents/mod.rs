@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::{
+    agents_api::StateEvidence,
     proto::ErrorBody,
     runtime::{CallResult, Runtime, err},
 };
@@ -416,7 +417,18 @@ impl Runtime {
     }
 
     fn x_view_in_session(self: &Arc<Self>, name: &str, expected: Option<&str>) -> CallResult {
-        let mut v = self.agent_json(name, true, expected)?;
+        self.retry_agent_sample(name, expected, |sid| {
+            self.x_view_with_evidence(name, Some(sid))
+                .map(|(view, _)| view)
+        })
+    }
+
+    fn x_view_with_evidence(
+        self: &Arc<Self>,
+        name: &str,
+        expected: Option<&str>,
+    ) -> Result<(Value, StateEvidence), ErrorBody> {
+        let (mut v, evidence) = self.agent_json_with_evidence(name, true, expected)?;
         let turn = self
             .ext
             .inner
@@ -428,7 +440,7 @@ impl Runtime {
         if let Some(t) = turn {
             v["turn"] = json!({"id": t, "source": "reported"});
         }
-        Ok(v)
+        Ok((v, evidence))
     }
 
     /// Runs `f` on the agent's ext state, replacing it when another session now holds the name.
@@ -483,8 +495,29 @@ impl Runtime {
         name: &str,
         expected: Option<&str>,
     ) -> Result<(Value, String), ErrorBody> {
-        let v = self.x_view_in_session(name, expected)?;
-        let sid = v["session"].as_str().unwrap_or("").to_string();
+        self.x_state_with_evidence(name, expected)
+            .map(|(view, session, _)| (view, session))
+    }
+
+    fn x_state_with_evidence(
+        self: &Arc<Self>,
+        name: &str,
+        expected: Option<&str>,
+    ) -> Result<(Value, String, StateEvidence), ErrorBody> {
+        self.retry_agent_sample(name, expected, |sid| {
+            self.sample_state_with_evidence(name, sid)
+                .map(|(view, evidence)| (view, sid.to_owned(), evidence))
+        })
+    }
+
+    fn sample_state_with_evidence(
+        self: &Arc<Self>,
+        name: &str,
+        sid: &str,
+    ) -> Result<(Value, StateEvidence), ErrorBody> {
+        self.poll_report(name, Some(sid))?;
+        let (v, evidence) = self.x_view_with_evidence(name, Some(sid))?;
+        let session = self.get(sid)?;
         let st = v["lifecycle_state"]
             .as_str()
             .unwrap_or("unknown")
@@ -493,22 +526,26 @@ impl Runtime {
         let agent = agents
             .get(name)
             .ok_or_else(|| err("not_found", format!("no agent {name}")))?;
-        self.check_agent_session(name, &agent.session, Some(&sid))?;
-        if agent.submission_generation != v["submission"]["generation"].as_u64().unwrap_or(0) {
-            return Err(err("turn_replaced", "another prompt was submitted"));
+        self.check_agent_session(name, &agent.session, Some(sid))?;
+        evidence.check_agent(agent)?;
+        if st == "idle" && !session.matches_screen(evidence.screen_generation, false) {
+            return Err(err(
+                "screen_changed",
+                "terminal changed during state sampling",
+            ));
         }
         let can_finish = v["lifecycle_source"] == "observed"
             || agent.submission_report.as_ref().is_some_and(|report| {
                 report.state.to_string_lower() == st
                     && report.is_fresh(Instant::now(), self.report_limits())
             });
-        self.x_per(name, &sid, |_| ());
-        let checkpoint = self.note_state(name, &sid, &st, can_finish);
+        self.x_per(name, sid, |_| ());
+        let checkpoint = self.note_state(name, sid, &st, can_finish);
         drop(agents);
         if let Some((dir, turn)) = checkpoint {
             self.queue_checkpoint(name, &st, dir, turn);
         }
-        Ok((v, sid))
+        Ok((v, evidence))
     }
 
     /// The state last recorded for this agent's session: set as soon as a report arrives (see
@@ -665,7 +702,20 @@ impl Runtime {
         holder: Option<&str>,
         expected: Option<&str>,
     ) -> Result<(Value, String), ErrorBody> {
-        let (v, sid) = self.x_state_in_session(name, expected)?;
+        let sid = self.x_session(name)?;
+        self.check_agent_session(name, &sid, expected)?;
+        self.x_check_holder(name, &sid, holder)?;
+        let (v, sid) = self.x_state_in_session(name, Some(&sid))?;
+        self.x_check_holder(name, &sid, holder)?;
+        Ok((v, sid))
+    }
+
+    pub(crate) fn x_check_holder(
+        &self,
+        name: &str,
+        sid: &str,
+        holder: Option<&str>,
+    ) -> Result<(), ErrorBody> {
         let h = self.x_inner(|i| {
             i.per
                 .get(name)
@@ -680,7 +730,7 @@ impl Runtime {
                 format!("{name} is controlled by {h}; automation is refused until it is released"),
             ));
         }
-        Ok((v, sid))
+        Ok(())
     }
 
     /// Refuses to type over a person's draft unless forced.
@@ -889,8 +939,23 @@ impl Runtime {
         let end = start + Duration::from_millis(timeout_ms);
         loop {
             let snap = s.snapshot();
-            let Ok(view) = self.x_view_in_session(name, Some(sid)) else {
-                return json!({"ready": false, "reason": "no_session"});
+            let sample = self
+                .poll_report(name, Some(sid))
+                .and_then(|()| self.x_view_in_session(name, Some(sid)));
+            let view = match sample {
+                Ok(view) => view,
+                Err(ref e) if transient_state_error(e) && Instant::now() < end => {
+                    s.wait_change(
+                        snap.generation,
+                        end.saturating_duration_since(Instant::now())
+                            .min(Duration::from_millis(100)),
+                    );
+                    continue;
+                }
+                Err(ref e) if transient_state_error(e) => {
+                    return json!({"ready": false, "reason": "timeout"});
+                }
+                Err(_) => return json!({"ready": false, "reason": "no_session"}),
             };
             let (ready, reason) = if view["process"]["exited"] == true {
                 (false, "exited")
@@ -919,27 +984,28 @@ impl Runtime {
         require_ready: bool,
     ) -> CallResult {
         let name = p["agent"].as_str().unwrap_or("").to_string();
-        let holder = p["holder"].as_str().map(String::from);
         self.poll_reports();
-        let (v, sid) = self.x_guard_in_session(&name, holder.as_deref(), expected)?;
-        if v["lifecycle_state"] == "blocked" {
-            return Err(err(
-                "blocked",
-                "agent is waiting on an approval prompt; use agent.blocked then agent.answer, or attach and answer it natively",
-            ));
-        }
+        let sid = self.x_session(&name)?;
+        self.check_agent_session(&name, &sid, expected)?;
         let text = p["text"].as_str().unwrap_or("").to_string();
-        let turn_before = v["turn"].clone();
+        let turn_before = self.x_inner(|inner| {
+            inner
+                .per
+                .get(&name)
+                .filter(|per| per.session == sid)
+                .and_then(|per| per.turn.clone())
+        });
         let mut r = self.prompt_session(p, Some(&sid), require_ready)?;
-        if let Ok(v) = self.x_view_in_session(&name, Some(&sid)) {
-            if !v["turn"].is_null() && v["turn"] != turn_before {
-                r["turn"] = v["turn"].clone();
-            }
-            let agents = self.agents.locked();
-            if agents.get(&name).is_some_and(|agent| agent.session == sid) {
-                // What was sent through the terminal is on the thread, labelled as typed input.
-                crate::agents::integ::thread_push(self, &name, "typed", "prompt", &text);
-            }
+        if let Ok(v) = self.x_view_in_session(&name, Some(&sid))
+            && let Some(turn) = v["turn"]["id"].as_str()
+            && Some(turn) != turn_before.as_deref()
+        {
+            r["turn"] = v["turn"].clone();
+        }
+        let agents = self.agents.locked();
+        if agents.get(&name).is_some_and(|agent| agent.session == sid) {
+            // What was sent through the terminal is on the thread, labelled as typed input.
+            crate::agents::integ::thread_push(self, &name, "typed", "prompt", &text);
         }
         Ok(r)
     }
@@ -1083,4 +1149,11 @@ pub(crate) fn ended(view: &Value) -> bool {
 /// The shared lifecycle projection found affirmative readiness evidence.
 pub(crate) fn ready(view: &Value) -> bool {
     view["lifecycle_state"] == "idle"
+}
+
+pub(crate) fn transient_state_error(error: &ErrorBody) -> bool {
+    matches!(
+        error.code.as_str(),
+        "busy" | "report_changed" | "screen_changed" | "turn_replaced"
+    )
 }

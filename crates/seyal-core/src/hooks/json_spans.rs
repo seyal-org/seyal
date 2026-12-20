@@ -65,8 +65,8 @@ impl Scan<'_> {
                 while !matches!(self.peek(), b'}' | b']') {
                     let start = self.pos;
                     let key = if open == b'{' {
-                        let key: String =
-                            serde_json::from_str(self.string()).expect("validated key");
+                        let key: String = serde_json::from_str(self.string())
+                            .map_err(|e| err("refused", format!("invalid JSON key: {e}")))?;
                         if !keys.insert(key.clone()) {
                             return Err(err("refused", format!("duplicate JSON key {key:?}")));
                         }
@@ -115,7 +115,13 @@ impl Scan<'_> {
 type Edits = Vec<(Range<usize>, String)>;
 
 impl Node {
-    fn edits(&self, after: &Value, removals: &Removals, path: &mut Vec<String>, edits: &mut Edits) {
+    fn edits(
+        &self,
+        after: &Value,
+        removals: &Removals,
+        path: &mut Vec<String>,
+        edits: &mut Edits,
+    ) -> Result<(), ErrorBody> {
         let mut survivor = None;
         let mut array_index = 0;
         let removed = removals.get(path).map_or(&[][..], Vec::as_slice);
@@ -134,7 +140,7 @@ impl Node {
                 } else {
                     path.push(index.to_string());
                 }
-                member.value.edits(next, removals, path, edits);
+                member.value.edits(next, removals, path, edits)?;
                 path.pop();
                 survivor = Some(member);
             } else {
@@ -153,10 +159,9 @@ impl Node {
                 .collect();
             for (key, value) in object {
                 if !existing.contains(key.as_str()) {
-                    added.push(format!(
-                        "{}:{value}",
-                        serde_json::to_string(key).expect("JSON key")
-                    ));
+                    let key = serde_json::to_string(key)
+                        .map_err(|e| err("refused", format!("could not encode JSON key: {e}")))?;
+                    added.push(format!("{key}:{value}"));
                 }
             }
         } else if let Some(array) = after.as_array() {
@@ -169,6 +174,7 @@ impl Node {
             let (at, prefix) = survivor.map_or((self.start + 1, ""), |m| (m.value.end, ","));
             edits.push((at..at, prefix.to_owned() + &added.join(",")));
         }
+        Ok(())
     }
 }
 
@@ -187,7 +193,8 @@ pub(super) fn rewrite(
     let proposed = if before == after {
         original.to_owned()
     } else if &original[tree.start..tree.end] == "{}" {
-        let pretty = serde_json::to_string_pretty(after).expect("JSON settings");
+        let pretty = serde_json::to_string_pretty(after)
+            .map_err(|e| err("refused", format!("could not encode hook settings: {e}")))?;
         let newline = if final_newline && tree.end == original.len() {
             "\n"
         } else {
@@ -200,7 +207,7 @@ pub(super) fn rewrite(
         )
     } else {
         let mut edits = Vec::new();
-        tree.edits(after, removals, &mut Vec::new(), &mut edits);
+        tree.edits(after, removals, &mut Vec::new(), &mut edits)?;
         edits.sort_unstable_by_key(|(span, _)| (span.start, span.end));
         let mut out = String::new();
         let mut cursor = 0;

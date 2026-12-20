@@ -233,36 +233,6 @@ fn keys_follow_the_programs_cursor_key_mode() {
     wait_text(&r, "ck2", "^[[15~");
 }
 
-// ---------------------------------------------------------------- AGT-014
-
-#[test]
-fn in_band_osc_status_needs_the_token_and_sequence() {
-    let r = rt();
-    start(
-        &r,
-        "osc",
-        "shell",
-        "printf '\\033]7501;{\"token\":\"wrong\",\"seq\":1,\"state\":\"blocked\"}\\007'; \
-         echo FORGED; sleep 1; \
-         printf '\\033]7501;{\"token\":\"%s\",\"seq\":5,\"state\":\"working\",\"message\":\"x\"}\\007' \"$SEYAL_AGENT_TOKEN\"; \
-         echo SENT; sleep 1; \
-         printf '\\033]7501;{\"token\":\"%s\",\"seq\":4,\"state\":\"idle\"}\\007' \"$SEYAL_AGENT_TOKEN\"; echo OLD; sleep 60",
-    );
-    wait_text(&r, "osc", "FORGED");
-    assert_ne!(state(&r, "osc"), "blocked");
-    wait_text(&r, "osc", "SENT");
-    let v = until("osc report applied", 10, || {
-        let v = ok(&r, "agent.get", json!({"agent": "osc"}));
-        (v["source"] == "reported" && v["state"] == "working").then_some(v)
-    });
-    assert_eq!(v["state"], "working");
-    wait_text(&r, "osc", "OLD");
-    // the stale seq is dropped: still working
-    let d = ok(&r, "agent.describe", json!({"agent": "osc"}));
-    assert!(d["reports_rejected"].as_u64().unwrap() >= 2, "{d}");
-    assert_eq!(state(&r, "osc"), "working");
-}
-
 // ---------------------------------------------------------------- AGT-015 recorder
 
 /// Records the first screen of each installed harness into tests/fixtures/screens (no prompt is

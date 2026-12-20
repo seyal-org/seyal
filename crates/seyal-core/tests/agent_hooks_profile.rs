@@ -524,3 +524,135 @@ fn permission_weakening_and_defaults_require_approve_scope() {
         assert_eq!(error.code, "denied");
     }
 }
+
+#[test]
+fn legacy_hook_install_checks_the_proposed_json_and_toml_byte_limits() {
+    let dir = home().join(settings_dir("legacy-limits"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let rt = Runtime::with_state(Some(dir.join("state.json")));
+    for (kind, name, limit) in [
+        ("claude", "limit.json", 4 * 1024 * 1024_usize),
+        ("codex", "limit.toml", 1024 * 1024),
+    ] {
+        let file = dir.join(name);
+        let args = json!({"kind": kind, "path": file, "confirm": true});
+        let settings = |room| {
+            if kind == "claude" {
+                format!(r#"{{"padding":"{}"}}"#, "x".repeat(limit - room - 14))
+            } else {
+                format!("#{}\n", "x".repeat(limit - room - 2))
+            }
+        };
+        let too_large = settings(1);
+        std::fs::write(&file, &too_large).unwrap();
+        assert_eq!(
+            code(&rt, "integration.hook_install", args.clone()),
+            "refused"
+        );
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), too_large);
+        assert!(!dir.join(format!("{name}.seyal.bak")).exists());
+
+        if kind == "claude" {
+            let empty = format!("{{{}}}", " ".repeat(limit - 3));
+            std::fs::write(&file, &empty).unwrap();
+            assert_eq!(
+                code(&rt, "integration.hook_install", args.clone()),
+                "refused"
+            );
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), empty);
+            assert!(!dir.join(format!("{name}.seyal.bak")).exists());
+        }
+
+        let fits = settings(8192);
+        std::fs::write(&file, &fits).unwrap();
+        assert_eq!(
+            rt.call("integration.hook_install", args.clone()).unwrap()["applied"],
+            true
+        );
+        assert!(std::fs::metadata(&file).unwrap().len() <= limit as u64);
+        let mut uninstall = args;
+        uninstall["op"] = json!("uninstall");
+        assert_eq!(
+            rt.call("integration.hook_install", uninstall).unwrap()["applied"],
+            true
+        );
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), fits);
+    }
+}
+
+// AGT-019 (codex TOML)
+#[test]
+fn toml_hook_install_is_a_managed_block_and_never_shadows_user_notify() {
+    let d = home().join(settings_dir("legacy-toml"));
+    std::fs::create_dir_all(&d).unwrap();
+    let rt = Runtime::with_state(Some(d.join("state.json")));
+    let f = d.join("config.toml");
+    let original = "\r\n\r\nmodel = \"x\"\r\n\r\n[tui]\r\nfoo = 1";
+    std::fs::write(&f, original).unwrap();
+    let args = json!({"kind": "codex", "path": f.to_str().unwrap()});
+    let dry = rt.call("integration.hook_install", args.clone()).unwrap();
+    assert_eq!(dry["applied"], false);
+    assert_eq!(dry["would_change"], true);
+    assert_eq!(std::fs::read_to_string(&f).unwrap(), original);
+    let mut go = args.clone();
+    go["confirm"] = json!(true);
+    rt.call("integration.hook_install", go.clone()).unwrap();
+    let once = std::fs::read_to_string(&f).unwrap();
+    assert!(
+        once.starts_with("# seyal-managed:begin\nnotify = ["),
+        "{once}"
+    );
+    assert!(once.ends_with(original));
+    let again = rt.call("integration.hook_install", go.clone()).unwrap();
+    assert_eq!(again["applied"], false, "idempotent");
+    assert_eq!(once, std::fs::read_to_string(&f).unwrap());
+    assert!(d.join("config.toml.seyal.bak").exists());
+    let mut un = go.clone();
+    un["op"] = json!("uninstall");
+    rt.call("integration.hook_install", un.clone()).unwrap();
+    assert_eq!(std::fs::read_to_string(&f).unwrap(), original);
+    assert_eq!(
+        rt.call("integration.hook_install", un.clone()).unwrap()["applied"],
+        false
+    );
+    let embedded = format!(
+        "example = '''\n{}'''\n",
+        once.strip_suffix(original).unwrap()
+    );
+    std::fs::write(&f, &embedded).unwrap();
+    assert_eq!(
+        rt.call("integration.hook_install", un.clone()).unwrap()["applied"],
+        false
+    );
+    assert_eq!(std::fs::read_to_string(&f).unwrap(), embedded);
+
+    // A manually pasted copy matches the installer bytes but has no ownership record.
+    std::fs::write(&f, &once).unwrap();
+    let mut preview = un.clone();
+    preview["confirm"] = json!(false);
+    for request in [preview, go.clone(), un.clone()] {
+        let kept = rt.call("integration.hook_install", request).unwrap();
+        assert_eq!(kept["would_change"], false, "{kept}");
+        assert_eq!(kept["kept_user_entries"][0]["key"], "notify", "{kept}");
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), once);
+    }
+
+    let edited = once.replacen("/bin/sh", "/bin/true", 1);
+    std::fs::write(&f, &edited).unwrap();
+    assert_eq!(code(&rt, "integration.hook_install", un), "refused");
+    assert_eq!(std::fs::read_to_string(&f).unwrap(), edited);
+
+    // A quoted root key is still a notify entry.
+    std::fs::write(&f, "\"notify\" = [\"/bin/true\"]\n").unwrap();
+    assert_eq!(code(&rt, "integration.hook_install", go.clone()), "refused");
+    assert_eq!(
+        std::fs::read_to_string(&f).unwrap(),
+        "\"notify\" = [\"/bin/true\"]\n"
+    );
+    // damaged block is refused untouched; wrong extension is invalid
+    std::fs::write(&f, "# seyal-managed:begin\nnotify = []\n").unwrap();
+    assert_eq!(code(&rt, "integration.hook_install", go.clone()), "refused");
+    let mut bad = go;
+    bad["path"] = json!(d.join("c.json").to_str().unwrap());
+    assert_eq!(code(&rt, "integration.hook_install", bad), "invalid_params");
+}

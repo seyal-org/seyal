@@ -265,13 +265,16 @@ impl Runtime {
             };
             loop {
                 let Some(rt) = weak.upgrade() else { return };
-                let Ok((v, sid)) = rt.x_state_in_session(&agent, Some(&session)) else {
-                    mark(&rt, "undelivered", "agent_gone");
-                    return;
+                let idle = match rt.x_state_in_session(&agent, Some(&session)) {
+                    Ok((view, _)) => crate::agents::ready(&view),
+                    Err(ref e) if super::transient_state_error(e) => false,
+                    Err(_) => {
+                        mark(&rt, "undelivered", "agent_gone");
+                        return;
+                    }
                 };
-                let idle = crate::agents::ready(&v);
                 let human_busy = rt
-                    .get(&sid)
+                    .get(&session)
                     .ok()
                     .and_then(|s| s.human_idle())
                     .is_some_and(|d| d < HUMAN_GRACE);
@@ -288,10 +291,11 @@ impl Runtime {
                         }
                         // A person started typing or the agent changed state between the checks.
                         Err(e)
-                            if matches!(
-                                e.code.as_str(),
-                                "human_active" | "blocked" | "not_ready" | "busy"
-                            ) => {}
+                            if super::transient_state_error(&e)
+                                || matches!(
+                                    e.code.as_str(),
+                                    "human_active" | "blocked" | "not_ready"
+                                ) => {}
                         Err(e) if matches!(e.code.as_str(), "agent_replaced" | "not_found") => {
                             mark(&rt, "undelivered", "agent_gone");
                             return;

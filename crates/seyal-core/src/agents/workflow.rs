@@ -184,7 +184,7 @@ impl Runtime {
         if mode != "idle" {
             return json!({"mode": mode, "woken": false, "reason": if mode == "off" { "off" } else { "hook_event_only" }});
         }
-        let Ok((v, _)) = self.x_state_in_session(to, Some(sid)) else {
+        let Ok((v, _, evidence)) = self.x_state_with_evidence(to, Some(sid)) else {
             return json!({"mode": mode, "woken": false, "reason": "no_state"});
         };
         let human_busy = self
@@ -216,11 +216,11 @@ impl Runtime {
         if let Some(r) = reason {
             return json!({"mode": mode, "woken": false, "reason": r});
         }
-        let generation = v["submission"]["generation"].as_u64().unwrap_or(0);
-        let sent = self.submit_agent_input(to, sid, generation, || {
+        let sent = self.submit_agent_input(to, sid, evidence, || {
             let s = self.get(sid)?;
             self.x_per(to, sid, |per| {
-                if per.holder.is_some()
+                if per.wake != "idle"
+                    || per.holder.is_some()
                     || per.wake_budget == 0
                     || per.last_wake.is_some_and(|t| t.elapsed() < WAKE_GAP)
                 {
@@ -229,6 +229,7 @@ impl Runtime {
                 s.try_submit_raw(
                     format!("[seyal] new agent mail #{id}: read it with agent.mail_read\r")
                         .into_bytes(),
+                    evidence.screen_generation,
                 )?;
                 per.wake_budget -= 1;
                 per.last_wake = Some(std::time::Instant::now());
@@ -354,44 +355,42 @@ impl Runtime {
 
     /// Delivers at most one queued reply per agent per pass. Returns whether any remain queued.
     pub(crate) fn pump_queues(self: &Arc<Self>) -> bool {
-        let names: Vec<String> = self.x_inner(|i| {
+        let sessions: Vec<_> = self.x_inner(|i| {
             i.per
                 .iter()
                 .filter(|(_, p)| p.queue.iter().any(|q| q.status == "queued"))
-                .map(|(n, _)| n.clone())
+                .map(|(name, per)| (name.clone(), per.session.clone()))
                 .collect()
         });
         let mut remaining = false;
-        for n in names {
-            let Ok((v, sid)) = self.x_state(&n) else {
-                self.x_inner(|i| {
-                    if let Some(p) = i.per.get_mut(&n) {
-                        p.queue
-                            .iter_mut()
-                            .filter(|q| q.status == "queued")
-                            .for_each(|q| q.status = "dropped");
+        for (n, sid) in sessions {
+            let sample = self.x_state_with_evidence(&n, Some(&sid));
+            let evidence = match sample {
+                Ok((view, _, evidence)) if !crate::agents::ended(&view) => {
+                    remaining = true;
+                    if !crate::agents::ready(&view) {
+                        continue;
                     }
-                });
-                continue;
+                    evidence
+                }
+                Err(ref e) if super::transient_state_error(e) => {
+                    remaining = true;
+                    continue;
+                }
+                _ => {
+                    self.x_inner(|i| {
+                        if let Some(p) = i.per.get_mut(&n).filter(|p| p.session == sid) {
+                            p.queue
+                                .iter_mut()
+                                .filter(|q| q.status == "queued")
+                                .for_each(|q| q.status = "dropped");
+                        }
+                    });
+                    continue;
+                }
             };
-            if crate::agents::ended(&v) {
-                self.x_per(&n, &sid, |p| {
-                    p.queue
-                        .iter_mut()
-                        .filter(|q| q.status == "queued")
-                        .for_each(|q| q.status = "dropped");
-                });
-                continue;
-            }
-            remaining = true;
-            let ready = crate::agents::ready(&v);
             let Ok(s) = self.get(&sid) else { continue };
-            let human_busy = s.human_idle().is_some_and(|d| d < HUMAN_GRACE);
-            if !ready || human_busy {
-                continue;
-            }
-            let generation = v["submission"]["generation"].as_u64().unwrap_or(0);
-            let sent = self.submit_agent_input(&n, &sid, generation, || {
+            let sent = self.submit_agent_input(&n, &sid, evidence, || {
                 self.x_per(&n, &sid, |p| {
                     let q = p
                         .queue
@@ -399,8 +398,11 @@ impl Runtime {
                         .find(|q| q.status == "queued")
                         .filter(|_| p.holder.is_none())
                         .ok_or_else(|| err("not_ready", "queued prompt is no longer eligible"))?;
-                    s.try_submit_raw(format!("{}\r", q.text).into_bytes())?;
-                    q.status = "delivered".into();
+                    s.try_submit_raw(
+                        format!("{}\r", q.text).into_bytes(),
+                        evidence.screen_generation,
+                    )?;
+                    q.status = "delivered";
                     q.delivered_ms = Some(now_ms());
                     Ok(q.id)
                 })

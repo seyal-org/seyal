@@ -88,6 +88,192 @@ fn a_waiter_is_not_released_by_a_changing_screen_and_is_by_a_settled_one() {
 }
 
 #[test]
+fn an_idle_prompt_in_scrollback_cannot_establish_automated_readiness() {
+    let r = Runtime::new();
+    let script = "
+        stty -echo
+        i=0
+        while [ $i -lt 500 ]; do printf '>\n'; i=$((i+1)); done
+        i=0
+        while [ $i -lt 200 ]; do printf 'output\n'; i=$((i+1)); done
+        echo live-end
+        sleep 60
+    ";
+    let agent = ok(
+        &r,
+        "agent.start",
+        json!({
+            "name":"history", "kind":"generic", "argv":["/bin/sh", "-c", script],
+        }),
+    );
+    let get = || ok(&r, "agent.get", json!({"agent":"history"}));
+    until("the latest output to appear", || {
+        get()["text"]
+            .as_str()
+            .is_some_and(|text| text.contains("live-end"))
+            .then_some(())
+    });
+    let submission =
+        ok(&r, "agent.prompt", json!({"agent":"history","text":"work"}))["submission"].clone();
+    ok(
+        &r,
+        "session.scroll",
+        json!({"session":agent["session"],"to":"top"}),
+    );
+    let historical = until("scrollback to show the old prompt", || {
+        let view = get();
+        (view["state"] == "idle").then_some(view)
+    });
+    assert_eq!(historical["lifecycle_state"], "working");
+    ok(
+        &r,
+        "agent.report",
+        json!({
+            "agent":"history", "state":"idle", "seq":1, "submission":submission,
+        }),
+    );
+    assert_eq!(
+        get()["lifecycle_state"],
+        "unknown",
+        "a fresh idle report cannot clear a hidden approval"
+    );
+    let waited = ok(
+        &r,
+        "agent.wait",
+        json!({
+            "agents":["history"], "until":["idle"], "timeout_ms":250,
+        }),
+    );
+    assert_eq!(waited["satisfied"], false, "{waited}");
+}
+
+#[test]
+fn an_unstamped_idle_hint_cannot_make_a_static_prompt_ready_after_reported_work() {
+    let r = Runtime::new();
+    let script = "stty -echo; printf '> '; cat >/dev/null";
+    ok(
+        &r,
+        "agent.start",
+        json!({
+            "name":"static", "kind":"generic", "argv":["/bin/sh", "-c", script],
+        }),
+    );
+    until("the initial prompt to settle", || {
+        (state(&r, "static") == "idle").then_some(())
+    });
+    let report_unstamped_work = || {
+        for reported in ["working", "idle"] {
+            ok(
+                &r,
+                "agent.report",
+                json!({"agent":"static","state":reported}),
+            );
+        }
+        // The display still recognizes the same prompt. Automation needs evidence of this turn.
+        assert_eq!(state(&r, "static"), "idle");
+    };
+    let wait = || {
+        ok(
+            &r,
+            "agent.wait",
+            json!({
+                "agents":["static"], "until":["idle"], "timeout_ms":250,
+            }),
+        )
+    };
+    report_unstamped_work();
+    assert_eq!(wait()["satisfied"], false, "before the first submission");
+    let stamp =
+        ok(&r, "agent.prompt", json!({"agent":"static","text":"work"}))["submission"].clone();
+    assert_eq!(
+        wait()["satisfied"],
+        false,
+        "a no-echo submission consumes the idle prompt"
+    );
+    report_unstamped_work();
+    assert_eq!(wait()["satisfied"], false, "after a managed submission");
+    assert_eq!(
+        ok(
+            &r,
+            "agent.report",
+            json!({
+                "agent":"static", "state":"idle", "submission":stamp, "seq":1,
+            })
+        )["applied"],
+        true
+    );
+    assert_eq!(wait()["satisfied"], true);
+}
+
+#[test]
+fn a_direct_prompt_delivers_once_or_refuses_a_new_approval() {
+    let script = "
+        stty -echo
+        echo '>'
+        read trigger
+        printf '%s\n' \"$1\"
+        while IFS= read -r line; do printf 'received:%s\n' \"$line\"; done
+    ";
+    for (output, allowed) in [
+        ("esc to interrupt", true),
+        ("Do you want to proceed?", false),
+    ] {
+        let r = Runtime::new();
+        let agent = ok(
+            &r,
+            "agent.start",
+            json!({
+                "name":"intake", "kind":"generic", "argv":["/bin/sh", "-c", script, "intake", output],
+            }),
+        );
+        let session = r.session(agent["session"].as_str().unwrap()).unwrap();
+        until("initial idle prompt", || {
+            (state(&r, "intake") == "idle").then_some(())
+        });
+        let (pending, received) = std::sync::mpsc::channel();
+        let (unblock, resume) = std::sync::mpsc::channel();
+        session.set_tap(Some(Box::new(move |_| {
+            let _ = pending.send(());
+            let _ = resume.recv();
+            false
+        })));
+        session.write_raw(b"trigger\n".to_vec());
+        received.recv_timeout(Duration::from_secs(10)).unwrap();
+        let (calling, started) = std::sync::mpsc::channel();
+        let caller = {
+            let r = r.clone();
+            thread::spawn(move || {
+                calling.send(()).unwrap();
+                r.call(
+                    "agent.prompt",
+                    json!({"agent":"intake","text":"verify-payload"}),
+                )
+            })
+        };
+        started.recv_timeout(Duration::from_secs(10)).unwrap();
+        unblock.send(()).unwrap();
+        let result = caller.join().unwrap();
+        if allowed {
+            assert_eq!(result.unwrap()["sent"], true);
+        } else {
+            assert_eq!(result.unwrap_err().code, "blocked");
+        }
+        // Input is FIFO. Read the child's receipt for the sentinel before
+        // counting any earlier deliveries of the actual prompt.
+        session.write_raw(b"sentinel\n".to_vec());
+        let received = until("the sentinel receipt", || {
+            let view = ok(&r, "agent.get", json!({"agent":"intake"}));
+            let text = view["text"].as_str().unwrap();
+            text.contains("received:sentinel").then(|| text.to_owned())
+        });
+        assert_eq!(
+            received.matches("received:verify-payload").count(),
+            usize::from(allowed)
+        );
+    }
+}
+
+#[test]
 fn the_settle_window_is_a_setting_with_a_bounded_range() {
     let r = Runtime::new();
     let all = ok(&r, "settings.list", json!({}));

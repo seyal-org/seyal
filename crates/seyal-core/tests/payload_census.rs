@@ -717,6 +717,8 @@ const WAIT_SITES: &[(&str, &[&str])] = &[
         "agents_api.rs",
         &["agent.prompt", "agent.wait", "agent.cancel"],
     ),
+    // Test-only file (`#[cfg(test)]` at its declaration): coordinates a PTY tap with the test.
+    ("agents_api/readiness_tests.rs", &[]),
     ("childenv.rs", &[]),
     // The bounded config scan (5 s): a read waits for it, no action is a waiting method for it.
     ("gitsafe.rs", &[]),
