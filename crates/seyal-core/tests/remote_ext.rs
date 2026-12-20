@@ -18,13 +18,14 @@ const FAKE_SSH: &str = r#"#!/bin/sh
 D="$(dirname "$0")"
 echo "$*" >> "$D/log"
 PATH="$D:$PATH"
-ctl=""; op=""; master=0; fwd=""
+ctl=""; op=""; master=0; fwd=""; port=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --) shift; break;;
     -o) case "$2" in ControlPath=*) ctl="${2#ControlPath=}";; ControlMaster=yes) master=1;; esac; shift 2;;
     -O) op="$2"; shift 2;;
-    -p|-i|-J) shift 2;;
+    -p) port="$2"; shift 2;;
+    -i|-J) shift 2;;
     -L|-R) fwd="$2"; shift 2;;
     *) shift;;
   esac
@@ -41,13 +42,22 @@ case "$host" in
   down.example) echo "ssh: connect to host down.example port 22: Connection refused" >&2; exit 255;;
 esac
 if [ -n "$op" ]; then
+  if [ -e "$D/$host.reject-$op" ]; then
+    echo "fixture: could not exchange control messages" >&2; exit 255
+  fi
   case "$op" in
     check) [ -e "$ctl" ] && exit 0; echo "Control socket connect($ctl): No such file or directory" >&2; exit 255;;
-    exit) rm -f "$ctl"; exit 0;;
+    exit) [ -e "$D/$host.hold-exit" ] || rm -f "$ctl"; exit 0;;
     forward) [ -e "$ctl" ] || exit 255
       case "$fwd" in /*:/*) ln -sf "${fwd#*:}" "${fwd%%:*}";; esac; exit 0;;
     cancel) [ -e "$ctl" ] || exit 255; exit 0;;
   esac
+fi
+if [ "$host" = slow-check.example ] && [ "$port" = 2222 ]; then
+  exec 3<"$D/$host.resume"
+  touch "$D/$host.started"
+  read -r resume <&3
+  echo "$dest: Permission denied (publickey)." >&2; exit 255
 fi
 if [ "$master" = 1 ]; then
     touch "$ctl"

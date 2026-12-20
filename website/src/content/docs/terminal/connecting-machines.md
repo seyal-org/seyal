@@ -22,7 +22,7 @@ The footer of the sidebar has a host chip: **This Mac · local**, or the host th
 
 Left and Right choose among a row's actions, Enter runs the chosen one, and typing filters the list. Each row shows a state dot, its name and `user@host · ssh · state`, and one action word at the right. **Add Host…** opens the same form as the palette's Add Remote Host, and **Open SSH Pane Here…** asks for a host and opens an ssh session in a pane beside the focused one.
 
-**Open Pane** on a saved host uses its saved port, identity file, and jump host. Both Open Pane and Open SSH Pane Here use `remote.open_session`. A pane shows managed status when its saved profile still matches the settings used to open it. A free-form pane or a pane whose profile changed shows the destination alone. **Not in release 2026.12.16**
+**Open Pane** on a saved host uses its saved port, identity file, and jump host. Both Open Pane and Open SSH Pane Here use `remote.open_session`. A pane shows managed status when its saved profile still matches the settings used to open it. A free-form pane or a pane whose profile changed shows the destination alone. When `pane.broadcast_text` targets panes on distinct SSH endpoints, it lists the destinations and asks for confirmation. This includes panes on the same hostname with different ports. **Not in release 2026.12.16**
 
 A pane running a plain `ssh` command is not marked, because Seyal cannot tell where it goes.
 

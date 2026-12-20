@@ -411,6 +411,45 @@ fn the_screen_reader_gets_each_row_its_actions_and_add_host() {
     assert_eq!(ids.len(), panel.rows.len(), "node ids are unique");
 }
 
+#[test]
+fn a_host_refresh_keeps_keyboard_selection_and_accessible_actions_on_the_same_host() {
+    let mut app = app();
+    app.set_overlay(Overlay::Connections);
+    app.query = ".example".into();
+    app.selected = 0;
+    let alpha = Target::Run {
+        id: Some("h1".into()),
+        action: Action::OpenPane,
+    };
+    assert_eq!(app.selected_connection_target(), Some(alpha.clone()));
+    let open_alpha = |app: &App| {
+        accesskit::NodeId(
+            app.accessible_connections()
+                .rows
+                .into_iter()
+                .find(|(_, text, _)| text == "Open Pane: alpha")
+                .unwrap()
+                .0,
+        )
+    };
+    let original_node = open_alpha(&app);
+    let mut updated = fixture();
+    updated[0]["state"] = json!("disconnected");
+    updated[1]["state"] = json!("connected");
+    app.apply_host_list(&updated, None);
+
+    assert_eq!(items(&app)[0].id.as_deref(), Some("h2"));
+    assert_eq!(app.selected_connection_target(), Some(alpha.clone()));
+    assert_eq!(open_alpha(&app), original_node);
+    assert_eq!(app.accessible_connection_target(original_node), Some(alpha));
+
+    updated.as_array_mut().unwrap().remove(0);
+    app.apply_host_list(&updated, None);
+    let _ = app.accessible_connections();
+    assert_eq!(app.selected_connection_target(), Some(Target::AddHost));
+    assert!(app.accessible_connection_target(original_node).is_none());
+}
+
 fn sessions(app: &App) -> Vec<String> {
     app.rt
         .call("session.list", json!({}))

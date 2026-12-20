@@ -292,7 +292,7 @@ impl Runtime {
 
     pub(crate) fn host_check(self: &Arc<Self>, p: &Value) -> CallResult {
         let prof = self.host(need(p, "host_id")?)?;
-        self.guard_blocked(&prof.id, p["force"].as_bool().unwrap_or(false))?;
+        self.guard_blocked(&prof, p["force"].as_bool().unwrap_or(false))?;
         let to = dur(p, 20_000);
         let mut checks = vec![];
         let mut push = |name: &str, ok: bool, detail: Value| {
@@ -418,7 +418,7 @@ impl Runtime {
 
     pub(crate) fn host_api(self: &Arc<Self>, p: &Value) -> CallResult {
         let prof = self.host(need(p, "host_id")?)?;
-        self.guard_blocked(&prof.id, p["force"].as_bool().unwrap_or(false))?;
+        self.guard_blocked(&prof, p["force"].as_bool().unwrap_or(false))?;
         let method = need(p, "method")?;
         if !Self::bridgeable(method) {
             return Err(err(

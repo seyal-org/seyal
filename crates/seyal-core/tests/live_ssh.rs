@@ -398,8 +398,8 @@ fn live_ssh_sessions_reuse_only_the_master_for_their_connection_settings() {
     interactive(&warm);
     assert_eq!(socket(), old_socket);
 
-    // Hold master retirement after host.edit has published a new port. Reserve the new
-    // endpoint locally so it cannot be an sshd, then open through the newly published profile.
+    // Pause retirement and verify the new profile is published only after the old master exits.
+    // The new endpoint is reserved locally so it cannot be an sshd.
     let other = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let new_port = other.local_addr().unwrap().port();
     struct ResumeMasterExit(PathBuf);
@@ -419,8 +419,12 @@ fn live_ssh_sessions_reuse_only_the_master_for_their_connection_settings() {
         }
         let old_alive = old_socket.exists();
         let hosts = ok(&r, "host.list", json!({}));
-        assert_eq!(hosts[0]["port"], new_port);
-        assert_eq!(hosts[0]["state"], "disconnected");
+        assert_eq!(hosts[0]["port"], l.port);
+        assert_eq!(hosts[0]["state"], "connected");
+        drop(hold);
+        let edited = edit.join().unwrap();
+        assert_eq!(edited["port"], new_port);
+        assert_eq!(edited["state"], "disconnected");
         let changed = open();
         let ended = ok(
             &r,
@@ -428,8 +432,6 @@ fn live_ssh_sessions_reuse_only_the_master_for_their_connection_settings() {
             json!({"session": changed, "until_exit": true, "timeout_ms": 6000}),
         );
         let new_socket = socket();
-        drop(hold);
-        assert_eq!(edit.join().unwrap()["port"], new_port);
         assert!(
             started.exists() && old_alive,
             "the old master must still be live during the edit"

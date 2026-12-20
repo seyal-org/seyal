@@ -101,6 +101,7 @@ fn a_saved_host_session_uses_its_profile_not_just_its_destination() {
         json!({"workspace": workspace["workspace"], "argv": ["/bin/sh"]}),
     );
     let destination = format!("me@{host}");
+    let mut panes = Vec::new();
     for id in [&first, &second] {
         let attached = ok(
             &r,
@@ -125,6 +126,7 @@ fn a_saved_host_session_uses_its_profile_not_just_its_destination() {
             .unwrap();
         assert_eq!(row["host_connection"], saved["host_connection"]);
         assert_eq!(row["host_port"], saved["port"]);
+        panes.push(attached["pane"].clone());
     }
     let end = std::time::Instant::now() + Duration::from_secs(10);
     while log_lines(host).len() < 2 && std::time::Instant::now() < end {
@@ -149,6 +151,32 @@ fn a_saved_host_session_uses_its_profile_not_just_its_destination() {
         );
         assert!(args.contains("ControlPath="), "{args}");
     }
+    // The confirmation uses the endpoints that actually launched the two panes.
+    ok(&r, "host.edit", json!({"host_id": first, "port": 2202}));
+    for pane in panes {
+        ok(
+            &r,
+            "pane.multifocus",
+            json!({"pane": pane, "selected": true}),
+        );
+    }
+    let broadcast = ok(&r, "pane.broadcast_text", json!({"text": "uptime"}));
+    assert_eq!(broadcast["needs_confirm"], true);
+    assert_eq!(broadcast["sent"], json!([]));
+    assert_eq!(broadcast["reasons"], json!(["multi_host"]));
+    assert_eq!(
+        broadcast["hosts"],
+        json!([
+            "me@twin.example (port 2201) via jump.example",
+            "me@twin.example (port 2202) via jump.example"
+        ])
+    );
+    let sent = ok(
+        &r,
+        "pane.broadcast_text",
+        json!({"text": "uptime", "confirm": true}),
+    );
+    assert_eq!(sent["sent"].as_array().unwrap().len(), 2);
     // The destination is the one the gate authorized: another one is refused, and so is an unknown id.
     let wrong = r
         .call(
@@ -165,6 +193,64 @@ fn a_saved_host_session_uses_its_profile_not_just_its_destination() {
         ),
         "not_found"
     );
+}
+
+#[test]
+fn a_check_on_the_old_endpoint_cannot_block_the_edited_profile() {
+    use std::{fs::OpenOptions, io::Write, process::Command, time::Instant};
+
+    let (r, _dir) = rt_in("old-endpoint-check");
+    let host = "slow-check.example";
+    let id = add(&r, "check fixture", host, json!({"port": 2222}));
+    let fifo = fake_dir().join(format!("{host}.resume"));
+    assert!(
+        Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let mut resume = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(fifo)
+        .unwrap();
+    let checker = r.clone();
+    let checking_id = id.clone();
+    let check = thread::spawn(move || {
+        checker.call(
+            "host.check",
+            json!({"host_id": checking_id, "timeout_ms": 30_000}),
+        )
+    });
+    let marker = fake_dir().join(format!("{host}.started"));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !marker.exists() {
+        assert!(
+            Instant::now() < deadline,
+            "old SSH check did not reach the barrier"
+        );
+        thread::yield_now();
+    }
+    let edited = ok(&r, "host.edit", json!({"host_id": id, "port": 2200}));
+    resume.write_all(b"resume\n").unwrap();
+    let result = check.join().unwrap().unwrap();
+    assert_eq!(result["ok"], false);
+    assert!(
+        result["checks"][0]["detail"]
+            .as_str()
+            .unwrap()
+            .contains("Permission denied")
+    );
+    let saved = ok(&r, "host.list", json!({}));
+    assert_eq!(saved[0]["state"], "disconnected");
+    assert!(saved[0]["error"].is_null());
+    let opened = ok(
+        &r,
+        "remote.open_session",
+        json!({"host": format!("me@{host}"), "host_id": id, "host_connection": edited["host_connection"]}),
+    );
+    assert!(opened["session"].is_string());
 }
 
 #[test]

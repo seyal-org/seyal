@@ -241,22 +241,41 @@ impl Runtime {
                         crate::terminal::paste::assess(&a.text)
                     };
                 // Typing into panes of several machines at once is a mutation on each of them.
-                let hosts: std::collections::BTreeSet<String> = {
+                let endpoints: std::collections::BTreeSet<_> = {
                     let meta = self.st.meta.locked();
                     sessions
                         .iter()
                         .map(|(_, sid)| {
-                            meta.get(sid)
-                                .and_then(|m| m.host.clone())
-                                .unwrap_or_else(|| "local".into())
+                            meta.get(sid).and_then(|m| {
+                                Some((m.host.clone()?, m.host_port, m.host_proxy_jump.clone()))
+                            })
                         })
                         .collect()
                 };
                 let mut reasons: Vec<&str> = reasons;
-                if hosts.len() > 1 {
+                if endpoints.len() > 1 {
                     reasons.push("multi_host");
                 }
                 if !reasons.is_empty() && !a.confirm {
+                    let mut hosts: Vec<_> = endpoints
+                        .into_iter()
+                        .map(|endpoint| match endpoint {
+                            Some((mut host, port, jump)) => {
+                                if host == "local" {
+                                    host.push_str(" (SSH)");
+                                }
+                                if let Some(port) = port {
+                                    host = format!("{host} (port {port})");
+                                }
+                                if let Some(jump) = jump {
+                                    host = format!("{host} via {jump}");
+                                }
+                                host
+                            }
+                            None => "local".into(),
+                        })
+                        .collect();
+                    hosts.sort();
                     return answer(
                         json!({"sent": [], "needs_confirm": true, "reasons": reasons,
                         "unprotected_panes": plain, "hosts": hosts,

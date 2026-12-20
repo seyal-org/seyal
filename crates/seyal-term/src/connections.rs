@@ -163,6 +163,14 @@ pub(super) struct State {
     pub wheel: f32,
     /// The saved host last asked about because its pane took the focus.
     pub probed: Option<String>,
+    nodes: std::cell::RefCell<ConnectionNodes>,
+}
+
+#[derive(Default)]
+struct ConnectionNodes {
+    /// Each saved host keeps its accessibility row ID across sorting and filtering.
+    row_ids: HashMap<Option<String>, u64>,
+    next: u64,
 }
 
 // ---------------------------------------------------------------- rows and actions
@@ -383,8 +391,54 @@ impl App {
 
     pub(super) fn refresh_hosts(&mut self) {
         let list = self.call("host.list", json!({}));
-        self.conn.hosts = parse_hosts(&list);
+        self.apply_host_list(&list, None);
+    }
+
+    fn update_connection_rows(&mut self, change: impl FnOnce(&mut State)) {
+        let before = (self.overlay == Overlay::Connections).then(|| items(self));
+        change(&mut self.conn);
+        if let Some(before) = before {
+            let after = items(self);
+            if let Some(old) = before.get(self.selected) {
+                let old_actions = old.actions();
+                let chosen =
+                    old_actions.get(self.conn.action.min(old_actions.len().saturating_sub(1)));
+                self.selected = after
+                    .iter()
+                    .position(|row| row.id == old.id)
+                    .unwrap_or(after.len());
+                self.conn.action = after
+                    .get(self.selected)
+                    .filter(|row| row.id == old.id)
+                    .and_then(|row| {
+                        row.actions()
+                            .iter()
+                            .position(|action| Some(action) == chosen)
+                    })
+                    .unwrap_or(0);
+            } else {
+                self.selected = after.len() + (self.selected - before.len()).min(1);
+            }
+        }
         self.force_dirty = true;
+    }
+
+    fn apply_host_list(&mut self, list: &Value, connecting_host: Option<&str>) {
+        self.update_connection_rows(|state| {
+            if let Some(id) = connecting_host
+                && let Some(pending) = state.connecting.get_mut(id)
+            {
+                *pending -= 1;
+                if *pending == 0 {
+                    state.connecting.remove(id);
+                }
+            }
+            state.hosts = parse_hosts(list);
+        });
+    }
+
+    pub(super) fn host_connect_started(&mut self, id: String) {
+        self.update_connection_rows(|state| *state.connecting.entry(id).or_default() += 1);
     }
 
     /// A pane header's location: only for a pane Core says runs on another host.
@@ -1164,15 +1218,8 @@ impl App {
 
     /// An answer from a `host.*` action: the connect is over, and the hosts changed.
     pub(super) fn hosts_answered(&mut self, connecting_host: Option<&str>) {
-        if let Some(id) = connecting_host
-            && let Some(pending) = self.conn.connecting.get_mut(id)
-        {
-            *pending -= 1;
-            if *pending == 0 {
-                self.conn.connecting.remove(id);
-            }
-        }
-        self.refresh_hosts();
+        let list = self.call("host.list", json!({}));
+        self.apply_host_list(&list, connecting_host);
     }
 
     /// Left and right choose among a row's actions.
@@ -1298,6 +1345,11 @@ impl App {
     pub(super) fn accessible_connections(&self) -> super::panels::AccessiblePanel {
         let all = items(self);
         let mut rows = Vec::new();
+        let mut nodes = self.conn.nodes.borrow_mut();
+        nodes.row_ids.retain(|id, _| {
+            id.as_ref()
+                .is_none_or(|id| self.conn.hosts.iter().any(|host| &host.id == id))
+        });
         for (index, item) in all.iter().enumerate() {
             let place = match item.panes.len() {
                 0 => String::new(),
@@ -1315,11 +1367,21 @@ impl App {
                     item.subtitle.split(" \u{b7} ").next().unwrap_or("")
                 )
             };
-            let base = A11Y_CONNECTIONS + 1 + (index as u64) * 4;
+            let base = if let Some(id) = nodes.row_ids.get(&item.id) {
+                *id
+            } else {
+                let id = A11Y_CONNECTIONS_ROWS + nodes.next;
+                if id >= A11Y_CONNECTIONS_ROWS_END {
+                    continue;
+                }
+                nodes.next += 8;
+                nodes.row_ids.insert(item.id.clone(), id);
+                id
+            };
             rows.push((base, name, index == self.selected));
-            for (k, action) in item.actions().into_iter().enumerate() {
+            for action in item.actions() {
                 rows.push((
-                    base + 1 + k as u64,
+                    base + 1 + action as u64,
                     format!("{}: {}", action.label(), item.label),
                     false,
                 ));
@@ -1376,34 +1438,35 @@ impl App {
             self.sync();
             return true;
         }
-        let Some(slot) = node.0.checked_sub(A11Y_CONNECTIONS + 1) else {
+        let Some(target) = self.accessible_connection_target(node) else {
             return false;
         };
-        let all = items(self);
-        let Some(item) = all.get((slot / 4) as usize) else {
-            return false;
-        };
-        let actions = item.actions();
-        let k = (slot % 4) as usize;
-        let action = if k == 0 {
-            actions.first().copied()
-        } else {
-            actions.get(k - 1).copied()
-        };
-        if let Some(action) = action {
-            self.run_connection_target(Target::Run {
-                id: item.id.clone(),
-                action,
-            });
-            self.sync();
-        }
+        self.run_connection_target(target);
+        self.sync();
         true
+    }
+
+    fn accessible_connection_target(&self, node: accesskit::NodeId) -> Option<Target> {
+        let offset = node.0 % 8;
+        let base = node.0 - offset;
+        let nodes = self.conn.nodes.borrow();
+        let (id, _) = nodes.row_ids.iter().find(|(_, value)| **value == base)?;
+        let row = items(self).into_iter().find(|item| &item.id == id)?;
+        let mut actions = row.actions().into_iter();
+        let action = if offset == 0 {
+            actions.next()
+        } else {
+            actions.find(|action| 1 + *action as u64 == offset)
+        }?;
+        Some(Target::Run { id: row.id, action })
     }
 }
 
 pub(super) const A11Y_CONNECTIONS: u64 = 0x7800_0000;
 const A11Y_CONNECTIONS_ADD: u64 = A11Y_CONNECTIONS + 0x1000;
 const A11Y_CONNECTIONS_SSH: u64 = A11Y_CONNECTIONS + 0x1001;
+const A11Y_CONNECTIONS_ROWS: u64 = 0x7900_0000;
+const A11Y_CONNECTIONS_ROWS_END: u64 = 0x7a00_0000;
 pub(super) const A11Y_HOST_CHIP: u64 = 0x7801_0001;
 
 #[cfg(test)]

@@ -175,6 +175,13 @@ impl Runtime {
     ) -> Result<String, crate::proto::ErrorBody> {
         let subject = format!("{SUBJECT}{session}");
         let mut tokens = self.tokens();
+        // Shutdown sets its flag before revoking pane tokens under this same store lock.
+        if self.life.stopping() {
+            return Err(err(
+                "shutting_down",
+                "the runtime is shutting down; no new work is admitted",
+            ));
+        }
         // A restored session replaces its previous credential.
         tokens.remove_subject(&subject);
         let mut scopes = vec!["read".into(), "input".into()];

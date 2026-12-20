@@ -44,6 +44,14 @@ pub(crate) struct Hosts {
     pub(crate) masters: std::collections::HashMap<String, String>,
 }
 
+impl Hosts {
+    pub(crate) fn is_current(&self, profile: &Profile) -> bool {
+        self.profiles.iter().any(|saved| {
+            saved.id == profile.id && !super::profile::connection_changed(profile, saved)
+        })
+    }
+}
+
 pub struct State {
     pub(crate) dir: Option<PathBuf>,
     /// Short private directory for control and forwarded sockets (unix socket paths are short).
@@ -207,21 +215,75 @@ pub(crate) fn current_uid() -> u32 {
 impl Drop for State {
     fn drop(&mut self) {
         let h = self.hosts.lock().unwrap_or_else(|e| e.into_inner());
+        let mut retired = true;
         for p in &h.profiles {
-            if (h.masters.contains_key(&p.id) || matches!(h.conns.get(&p.id), Some(Conn::Up(_))))
-                && let Ok(Some(c)) = self.ctl_path(p)
-            {
-                let _ = exit_master(p, &c);
+            if h.masters.contains_key(&p.id) || matches!(h.conns.get(&p.id), Some(Conn::Up(_))) {
+                retired &= self
+                    .ctl_path(p)
+                    .map_err(|e| err("internal", e))
+                    .and_then(|path| path.map_or(Ok(()), |c| retire_master(p, &c)))
+                    .is_ok();
             }
         }
-        let _ = std::fs::remove_dir_all(&self.ctl);
+        if retired {
+            let _ = std::fs::remove_dir_all(&self.ctl);
+        }
     }
 }
 
-pub(crate) fn exit_master(p: &Profile, ctl: &Path) -> R<Output> {
+fn run_master_command(p: &Profile, ctl: &Path, op: &str) -> R<Output> {
     let mut c = crate::childenv::command(ssh::program());
-    c.args(ssh::argv(p, Some(ctl), 5, &["-O", "exit"]));
+    c.env("LC_ALL", "C");
+    c.args(ssh::argv(p, Some(ctl), 5, &["-O", op]));
     crate::remote::run(c, None, Duration::from_secs(8))
+}
+
+/// True if the master acknowledged the command, false if its control socket has no listener.
+/// Other failures tell us nothing about the master and must leave its socket and owner intact.
+pub(crate) fn control_master(p: &Profile, ctl: &Path, op: &str) -> Result<bool, ErrorBody> {
+    if socket_missing(ctl) {
+        return Ok(false);
+    }
+    let result = run_master_command(p, ctl, op).map_err(|e| err("remote_failed", e))?;
+    if result.status == Some(0) {
+        return Ok(true);
+    }
+    let refused = format!(
+        "Control socket connect({}): Connection refused",
+        ctl.display()
+    );
+    if result.stderr.lines().any(|line| line == refused) || socket_missing(ctl) {
+        return Ok(false);
+    }
+    Err(err(
+        "remote_failed",
+        format!(
+            "cannot confirm SSH master {op}: {}",
+            result.stderr.lines().next().unwrap_or("no reply")
+        ),
+    ))
+}
+
+fn socket_missing(ctl: &Path) -> bool {
+    std::fs::symlink_metadata(ctl).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+}
+
+pub(crate) fn retire_master(p: &Profile, ctl: &Path) -> Result<(), ErrorBody> {
+    if control_master(p, ctl, "exit")? {
+        // The acknowledgment can arrive before OpenSSH unlinks its listener. Wait for that
+        // unlink so an exiting master cannot later remove a replacement's socket.
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while !socket_missing(ctl) {
+            if Instant::now() >= deadline {
+                return Err(err(
+                    "remote_failed",
+                    "SSH master did not retire its control socket",
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn dur(p: &Value, default_ms: u64) -> Duration {

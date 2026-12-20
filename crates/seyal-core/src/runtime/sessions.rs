@@ -163,8 +163,11 @@ impl Runtime {
             format!("s{n}")
         };
         self.spawn_session_for(&id, argv, cols, rows, cwd, extra_env, pane)?;
-        // The grant that asked for it owns the program: revoking the grant closes the session.
-        self.note_owned_quiet("session", &id);
+        session_start_checkpoint("before ownership registration", &id);
+        if let Err(error) = self.record_live_session(&id) {
+            self.end_session(&id);
+            return Err(error);
+        }
         self.emit("session.created", json!({"session": id}));
         Ok(id)
     }
@@ -235,6 +238,7 @@ impl Runtime {
         env.extend(extra_env.iter().cloned());
         // Before the shell integration rewrites an empty argv (bash gets a command line).
         let login_shell = argv.is_empty();
+        session_start_checkpoint("before child setup", id);
         let argv = self
             .child_setup(id, argv, &mut env, pane)
             .inspect_err(|_| {
@@ -281,8 +285,20 @@ impl Runtime {
                 .and_then(|v| v.as_bool())
                 .unwrap_or(true),
         );
+        session_start_checkpoint("before session publication", id);
         // Re-check the cap where we insert, so concurrent creates cannot exceed it.
         let mut m = self.sessions.locked();
+        // Shutdown sets its flag before draining this map. A spawn that reached its insert first
+        // is drained by shutdown. Otherwise it must clean up the child locally.
+        if self.life.stopping() {
+            drop(m);
+            self.drop_session_env(id);
+            s.terminate();
+            return Err(err(
+                "shutting_down",
+                "the runtime is shutting down; no new work is admitted",
+            ));
+        }
         if m.len() >= MAX_SESSIONS && !m.contains_key(id) {
             drop(m);
             self.drop_session_env(id);
@@ -394,4 +410,11 @@ impl Runtime {
             .cloned()
             .ok_or_else(|| err("not_found", format!("no session {id}")))
     }
+}
+
+fn session_start_checkpoint(phase: &str, session: &str) {
+    #[cfg(test)]
+    super::f19_state_tests::session_start_checkpoint(phase, session);
+    #[cfg(not(test))]
+    let _ = (phase, session);
 }

@@ -181,6 +181,22 @@ impl Runtime {
         }
     }
 
+    /// A revoke before registration is caught by the recheck. A later revoke sees the entry.
+    pub(crate) fn record_live_session(&self, id: &str) -> Result<(), ErrorBody> {
+        if let Some(owner) = self.record_owned("session", id, None)
+            && !self.grant_alive(&owner)
+        {
+            if let Some(entries) = self.rx.tokens.locked().owned.get_mut(&owner) {
+                entries.retain(|entry| entry.0 != "session" || entry.1 != id);
+            }
+            return Err(err(
+                "denied",
+                "the grant ended while the session was starting",
+            ));
+        }
+        Ok(())
+    }
+
     /// Records work the calling grant just started. Recorded first, checked second: a revoke that
     /// lands before the record is seen by the check and stops the work at once; one that lands
     /// after finds it in the table.
@@ -226,11 +242,17 @@ impl Runtime {
     /// Cancels the jobs and closes the agents started under any of `tokens`. Returns what was
     /// stopped and what is deliberately left.
     pub(crate) fn stop_work_of(self: &Arc<Self>, tokens: &[String]) -> Value {
-        let work: Vec<Entry> = {
+        let mut work: Vec<_> = {
             let mut t = self.rx.tokens.locked();
             tokens
                 .iter()
-                .flat_map(|id| t.owned.remove(id).unwrap_or_default())
+                .flat_map(|id| {
+                    t.owned
+                        .remove(id)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(move |entry| (id, entry))
+                })
                 .collect()
         };
         let (mut jobs, mut agents) = (vec![], vec![]);
@@ -245,9 +267,8 @@ impl Runtime {
             "forward" => 3,
             _ => 4,
         };
-        let mut work = work;
-        work.sort_by_key(|e| rank(e.0));
-        for e in work {
+        work.sort_by_key(|(_, e)| rank(e.0));
+        for (owner, e) in work {
             // The runtime stops work it was told to stop; the revoking caller's own scopes are not
             // what authorizes cancelling the revoked caller's job.
             let stopped = access::as_embedding(|| match e.0 {
@@ -276,8 +297,19 @@ impl Runtime {
                         kept.push(e.1.clone());
                     }
                     if !others && let Ok(profile) = self.host(&e.1) {
-                        self.disconnect(&profile);
-                        true
+                        if self.disconnect(&profile).is_ok() {
+                            return true;
+                        }
+                        // Retry this exact generation on the next sweep. The grant itself stays revoked.
+                        self.rx
+                            .tokens
+                            .locked()
+                            .owned
+                            .entry(owner.clone())
+                            .or_default()
+                            .push(e.clone());
+                        kept.push(e.1.clone());
+                        false
                     } else {
                         false
                     }
@@ -297,7 +329,7 @@ impl Runtime {
         }
         json!({"jobs_cancelled": jobs, "agents_closed": agents, "sessions_closed": sessions,
             "forwards_closed": forwards, "hosts_disconnected": hosts, "hosts_kept": kept,
-            "residual": "sessions, forwards and connections that someone else started are not the grant's and stay; a host connection stays while another caller's forwards are open on it (hosts_kept)"})
+            "residual": "sessions, forwards and connections that someone else started are not the grant's and stay; hosts_kept includes connections with someone else's forwards or retirement pending retry"})
     }
 
     /// The periodic sweep: stops the work of grants that ended without anyone saying so (expired,

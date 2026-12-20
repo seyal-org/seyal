@@ -21,6 +21,134 @@ pub(super) fn before_pane_attach() {
     }
 }
 
+type SessionStartHook = std::cell::RefCell<Option<Box<dyn Fn(&str, &str)>>>;
+thread_local! {
+    static SESSION_START_HOOK: SessionStartHook = const { std::cell::RefCell::new(None) };
+}
+
+pub(super) fn session_start_checkpoint(phase: &str, session: &str) {
+    SESSION_START_HOOK.with(|hook| {
+        if let Some(checkpoint) = hook.borrow().as_ref() {
+            checkpoint(phase, session);
+        }
+    });
+}
+
+struct PausedSessionStart {
+    phase: &'static str,
+    session: String,
+    resume: std::sync::mpsc::Sender<()>,
+}
+
+fn observe_session_start(
+    phases: &'static [&'static str],
+    reached: std::sync::mpsc::Sender<PausedSessionStart>,
+) {
+    SESSION_START_HOOK.with(|hook| {
+        *hook.borrow_mut() = Some(Box::new(move |phase, session| {
+            if let Some(&phase) = phases.iter().find(|p| **p == phase) {
+                let (resume, wait) = std::sync::mpsc::channel();
+                reached
+                    .send(PausedSessionStart {
+                        phase,
+                        session: session.into(),
+                        resume,
+                    })
+                    .unwrap();
+                wait.recv_timeout(std::time::Duration::from_secs(20))
+                    .unwrap();
+            }
+        }));
+    });
+}
+
+#[test]
+fn revoking_a_grant_during_ssh_start_rolls_back_before_attachment() {
+    use std::{net::TcpListener, sync::mpsc, time::Duration};
+
+    let rt = Runtime::new();
+    // A loopback listener without an SSH banner keeps the connecting process local to the test.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let host = rt.call("host.add", json!({"host": "127.0.0.1", "label": "local fixture", "port": listener.local_addr().unwrap().port(), "managed_control": false})).unwrap();
+    let pane = rt.call("pane.new", json!({"argv": ["/bin/cat"]})).unwrap();
+    let grant = rt.call("token.issue", json!({"label": "fixture", "kind": "agent", "subject": "ssh start", "scopes": ["control"], "ttl_secs": 60})).unwrap();
+    let mut caller = crate::access::Caller::full();
+    caller.scopes = vec!["control".into()];
+    caller.token = grant["token_id"].as_str().map(str::to_owned);
+    let (reached, waits) = mpsc::channel();
+    let opening = rt.clone();
+    let params = json!({"host": "127.0.0.1", "host_id": host["host_id"], "pane": pane["pane"]});
+    let action = std::thread::spawn(move || {
+        observe_session_start(&["before ownership registration"], reached);
+        crate::access::with_caller(Some(caller), || opening.call("remote.open_session", params))
+    });
+    let pause = waits.recv_timeout(Duration::from_secs(10)).unwrap();
+    let child = rt.session(&pause.session).unwrap();
+    assert!(child.exit_info().is_none());
+    rt.call("token.revoke", json!({"token_id": grant["token_id"]}))
+        .unwrap();
+    pause.resume.send(()).unwrap();
+    assert_eq!(action.join().unwrap().unwrap_err().code, "denied");
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while child.exit_info().is_none() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "revoked SSH child is still running"
+        );
+        std::thread::yield_now();
+    }
+    assert!(rt.session(&pause.session).is_none());
+    assert!(
+        !rt.model
+            .locked()
+            .panes
+            .iter()
+            .any(|p| p.session == pause.session)
+    );
+    assert!(!rt.events_after(0, Duration::ZERO).iter().any(|event| {
+        event.kind == "session.created" && event.data["session"] == pause.session
+    }));
+}
+
+#[test]
+fn admitted_pane_creation_cannot_publish_after_shutdown_cleanup() {
+    use std::{sync::mpsc, time::Duration};
+
+    let cases: [&'static [&'static str]; 2] = [
+        &["before child setup", "before session publication"],
+        &["before session publication"],
+    ];
+    for phases in cases {
+        let rt = Runtime::new();
+        let (reached, waits) = mpsc::channel();
+        let opening = rt.clone();
+        let action = std::thread::spawn(move || {
+            observe_session_start(phases, reached);
+            opening.call("pane.new", json!({"argv": ["/bin/cat"]}))
+        });
+        let pause = waits.recv_timeout(Duration::from_secs(10)).unwrap();
+        let subject = format!("{}{}", crate::pane_env::SUBJECT, pause.session);
+        let has_token = || rt.tokens().items.iter().any(|g| g.subject == subject);
+        assert_eq!(has_token(), pause.phase == "before session publication");
+        assert_eq!(rt.shutdown(Duration::ZERO).sessions_closed, 0);
+        pause.resume.send(()).unwrap();
+        assert!(matches!(
+            waits.recv_timeout(Duration::from_secs(10)),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        ));
+        assert_eq!(action.join().unwrap().unwrap_err().code, "shutting_down");
+        assert!(!has_token());
+        assert!(rt.session(&pause.session).is_none());
+        assert!(
+            !rt.model
+                .locked()
+                .panes
+                .iter()
+                .any(|p| p.session == pause.session)
+        );
+    }
+}
+
 #[test]
 fn attachment_holds_the_session_until_the_pane_is_committed() {
     use std::sync::mpsc;

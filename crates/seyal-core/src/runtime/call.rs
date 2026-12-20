@@ -206,7 +206,7 @@ impl Runtime {
                                 "host is not the destination of that saved host",
                             ));
                         }
-                        self.guard_blocked(id, false)?;
+                        self.guard_blocked(&profile, false)?;
                         let ctl = self.rx.ctl_path(&profile).map_err(fail)?;
                         (
                             crate::remote::ssh::session_argv(&profile, ctl.as_deref()),
@@ -230,6 +230,7 @@ impl Runtime {
                     if let Some(profile) = profile {
                         entry.host_connection = Some(profile.connection_key());
                         entry.host_port = profile.port;
+                        entry.host_proxy_jump = profile.proxy_jump;
                         entry.host_id = Some(profile.id);
                     }
                 }

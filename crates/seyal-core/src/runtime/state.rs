@@ -247,6 +247,7 @@ pub struct SessMeta {
     pub host_id: Option<String>,
     pub host_connection: Option<String>,
     pub host_port: Option<u16>,
+    pub host_proxy_jump: Option<String>,
 }
 
 pub struct State {

@@ -78,8 +78,7 @@ impl App {
             })
         }) {
             if let Some(host) = host {
-                *self.conn.connecting.entry(host).or_default() += 1;
-                self.force_dirty = true;
+                self.host_connect_started(host);
             }
         } else {
             self.toast("Window action queue is full");

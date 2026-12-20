@@ -18,6 +18,77 @@ fn fake_master_socket(host: &str) -> PathBuf {
 }
 
 #[test]
+fn inconclusive_master_commands_preserve_the_socket_and_its_grant_owner() {
+    let (r, _dir) = rt_in("master-control-failure");
+    let host = "pending-master.example";
+    let id = add(&r, "pending master", host, json!({"port": 2201}));
+    let grant = ok(
+        &r,
+        "token.issue",
+        json!({"label":"fixture","kind":"agent","subject":host,"scopes":["control"],"ttl_secs":60}),
+    );
+    as_token(grant["token_id"].as_str().unwrap(), || {
+        ok(&r, "host.connect", json!({"host_id": id}));
+    });
+    let socket = fake_master_socket(host);
+    let reject_check = fake_dir().join(format!("{host}.reject-check"));
+    let reject_exit = fake_dir().join(format!("{host}.reject-exit"));
+    let hold_exit = fake_dir().join(format!("{host}.hold-exit"));
+    std::fs::write(&hold_exit, []).unwrap();
+    assert_eq!(
+        code(&r, "host.disconnect", json!({"host_id": id})),
+        "remote_failed"
+    );
+    assert!(
+        socket.exists(),
+        "an exit acknowledgment does not retire the listener"
+    );
+    std::fs::remove_file(hold_exit).unwrap();
+    std::fs::write(&reject_check, []).unwrap();
+    assert_eq!(
+        code(&r, "host.status", json!({"host_id": id})),
+        "remote_failed"
+    );
+    assert_eq!(
+        code(&r, "host.connect", json!({"host_id": id})),
+        "remote_failed"
+    );
+    assert!(socket.exists());
+    assert_eq!(
+        log_lines(host)
+            .iter()
+            .filter(|line| line.contains("ControlMaster=yes"))
+            .count(),
+        1
+    );
+
+    std::fs::write(&reject_exit, []).unwrap();
+    let revoke = || ok(&r, "token.revoke", json!({"token_id": grant["token_id"]}));
+    let stopped = revoke();
+    assert_eq!(stopped["stopped"]["hosts_disconnected"], json!([]));
+    assert_eq!(stopped["stopped"]["hosts_kept"], json!([id]));
+    assert_eq!(
+        code(&r, "host.edit", json!({"host_id": id, "port": 2202})),
+        "remote_failed"
+    );
+    assert_eq!(
+        code(&r, "host.remove", json!({"host_id": id})),
+        "remote_failed"
+    );
+    assert_eq!(ok(&r, "host.list", json!({}))[0]["port"], 2201);
+    assert!(socket.exists());
+
+    std::fs::remove_file(reject_exit).unwrap();
+    assert_eq!(revoke()["stopped"]["hosts_disconnected"], json!([id]));
+    assert!(!socket.exists());
+    std::fs::remove_file(reject_check).unwrap();
+    assert_eq!(
+        ok(&r, "host.status", json!({"host_id": id}))["state"],
+        "disconnected"
+    );
+}
+
+#[test]
 fn revoking_a_grant_closes_its_sessions_forwards_and_host_connection_and_leaves_others() {
     let (rt, sock, _d) = start_daemon("revokeall");
     let h = add(&rt, "r", "ok.example", json!({}));
