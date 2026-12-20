@@ -106,6 +106,10 @@ pub fn render(method: &str, v: &Value) -> (String, i32) {
                     ": already up to date"
                 }
             ));
+            if let Some(warning) = v["warning"].as_str().filter(|w| !w.is_empty()) {
+                s.push_str("\nwarning: ");
+                s.push_str(warning);
+            }
             (s, 0)
         }
         _ => (serde_json::to_string_pretty(v).unwrap_or_default(), 0),

@@ -706,6 +706,8 @@ fn a_page_fade_asks_for_a_rebuild_every_frame_and_one_more_when_it_ends() {
 #[test]
 fn the_page_data_is_read_off_the_click_path_and_pages_say_loading_until_it_lands() {
     let mut app = open();
+    let bindings = sheet(&app).bindings.clone();
+    assert!(!bindings.is_empty());
     {
         let sheet = app.settings_sheet.as_mut().unwrap();
         sheet.bindings.clear();
@@ -726,20 +728,32 @@ fn the_page_data_is_read_off_the_click_path_and_pages_say_loading_until_it_lands
     );
     app.settings_page_data();
     assert!(!sheet(&app).page_loading);
-    // Which agent programs Core finds depends on the machine, so both outcomes are drawn from
-    // data set here. The detected programs are one line of names; no path is printed.
-    app.settings_sheet.as_mut().unwrap().integrations = vec![super::super::model::Integration {
-        kind: "codex".into(),
-        installed: true,
-        path: "/opt/agents/bin/codex".into(),
-        resume: false,
-        hook_snippet: false,
-    }];
+    assert_eq!(sheet(&app).bindings, bindings);
+
+    let load_inventory = |app: &mut App, harnesses: Value| {
+        let raw = super::super::fetch_page_data(|method, _| match method {
+            "actions.search" => Ok(json!({"results": []})),
+            "integration.inventory" => Ok(json!({"harnesses": harnesses})),
+            _ => panic!("unexpected page data request {method}"),
+        });
+        let sheet = app.settings_sheet.as_mut().unwrap();
+        sheet.page_loading = true;
+        *sheet.page_slot.lock().unwrap() = Some(raw);
+        app.settings_poll();
+    };
+    let path = "/opt/test-agents/bin/codex";
+    load_inventory(
+        &mut app,
+        json!([{"kind": "codex", "installed": true, "path": path}]),
+    );
+    assert!(!sheet(&app).page_loading);
+    assert_eq!(sheet(&app).integrations[0].path, path);
+    assert!(page_texts(&mut app).iter().any(|text| text == "Codex"));
     let all = page_texts(&mut app).join("\n");
     assert!(!all.contains("Found at"), "{all}");
-    assert!(!all.contains("/opt/agents/bin/codex"), "{all}");
+    assert!(!all.contains(path), "{all}");
     assert!(all.contains("Found on this machine"), "{all}");
-    app.settings_sheet.as_mut().unwrap().integrations.clear();
+    load_inventory(&mut app, json!([]));
     let all = page_texts(&mut app).join("\n");
     assert!(
         all.contains("No agent programs found on this machine yet."),

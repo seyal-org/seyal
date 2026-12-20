@@ -19,7 +19,9 @@ use anyhow::Result;
 use crate::{
     engine::{
         ShellPhase,
-        api::{Engine, KeyPress, MouseEvent, Screen, Scroll, Select, Theme, WheelEvent},
+        api::{
+            CursorStyle, Engine, KeyPress, MouseEvent, Screen, Scroll, Select, Theme, WheelEvent,
+        },
         vt::VtEngine,
     },
     pty::{self, Child, Pty},
@@ -69,11 +71,15 @@ enum Msg {
     Resize(u16, u16, Option<(u32, u32)>),
     CellSize(u32, u32),
     Image(u32, mpsc::Sender<Option<crate::engine::api::Image>>),
-    Theme(Option<Theme>),
+    Theme {
+        palette: Option<Theme>,
+        cursor_style: Option<CursorStyle>,
+        cursor_blink: Option<bool>,
+    },
     /// The cursor shape and blink a program has not overridden with DECSCUSR.
-    Cursor(crate::engine::api::CursorStyle, bool),
+    Cursor(CursorStyle, bool),
     /// The same as `Cursor` before the terminal has shown anything: not a screen change.
-    StartCursor(crate::engine::api::CursorStyle, bool),
+    StartCursor(CursorStyle, bool),
     /// The palette a session starts with: not a change anyone needs to see (no repaint, never counts as activity).
     StartTheme(Theme),
     Focus(bool),
@@ -499,15 +505,27 @@ impl Session {
         self.send(Msg::Select(select));
     }
     pub fn set_theme(&self, theme: Option<Theme>) {
-        self.send(Msg::Theme(theme));
+        self.set_theme_with_cursor(theme, None, None);
+    }
+    pub(crate) fn set_theme_with_cursor(
+        &self,
+        palette: Option<Theme>,
+        cursor_style: Option<CursorStyle>,
+        cursor_blink: Option<bool>,
+    ) {
+        self.send(Msg::Theme {
+            palette,
+            cursor_style,
+            cursor_blink,
+        });
     }
     /// The cursor shape and blink the terminal uses until its program asks for another (DECSCUSR);
     /// a program that resets to the default gets this one.
-    pub fn set_default_cursor(&self, style: crate::engine::api::CursorStyle, blink: bool) {
+    pub fn set_default_cursor(&self, style: CursorStyle, blink: bool) {
         self.send(Msg::Cursor(style, blink));
     }
     /// `set_default_cursor` for a session just created (it counts as no change of its screen).
-    pub fn set_start_cursor(&self, style: crate::engine::api::CursorStyle, blink: bool) {
+    pub fn set_start_cursor(&self, style: CursorStyle, blink: bool) {
         self.send(Msg::StartCursor(style, blink));
     }
     pub fn focus(&self, focused: bool) {
@@ -905,8 +923,17 @@ fn run(
                 Msg::Image(id, reply) => {
                     let _ = reply.send(engine.image(id));
                 }
-                Msg::Theme(t) => {
-                    let _ = engine.set_theme(t.as_ref());
+                Msg::Theme {
+                    palette,
+                    cursor_style,
+                    cursor_blink,
+                } => {
+                    let _ = engine.set_theme(palette.as_ref());
+                    if let Some(style) = cursor_style {
+                        let _ = engine.set_default_cursor(style, cursor_blink.unwrap_or(true));
+                    } else if let Some(blink) = cursor_blink {
+                        let _ = engine.set_default_cursor_blink(blink);
+                    }
                     dirty = true;
                 }
                 Msg::StartTheme(t) => {
