@@ -175,14 +175,51 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
             let rest: Vec<String> = args.collect();
             let dry = rest.iter().any(|a| a == "--dry-run");
             let only = rest.iter().find(|a| !a.starts_with("--")).cloned();
-            let agents: Vec<String> = match only {
-                Some(a) => vec![a],
-                None => {
-                    crate::integrations::registrable(&crate::agents::manifest::Manifest::builtin())
+            let mut client = match Client::connect(&socket) {
+                Ok(client) => Some(client),
+                Err(crate::client::ClientError::Connect(e))
+                    if e.kind() == std::io::ErrorKind::NotFound =>
+                {
+                    None
                 }
+                Err(e) => return Err(e.into()),
             };
+            if let Some(c) = client.as_mut()
+                && let Ok(token) =
+                    std::env::var("SEYAL_TOKEN").or_else(|_| std::env::var("SEYAL_PANE_TOKEN"))
+            {
+                c.call("core.auth", serde_json::json!({"token": token}))?;
+            }
+            let manifest = match client.as_mut() {
+                Some(c) => {
+                    let info =
+                        c.call("agent.manifest", serde_json::json!({"registration": true}))?;
+                    serde_json::from_value(info["registration"].clone())?
+                }
+                None => crate::agents::manifest::Manifest::builtin(),
+            };
+            let agents = match only {
+                Some(a) => vec![a],
+                None => crate::integrations::registrable(&manifest),
+            };
+            if !dry
+                && agents
+                    .iter()
+                    .any(|a| manifest.kinds.get(a).is_some_and(|k| !k.mcp_add.is_empty()))
+            {
+                let grant = match client.as_mut() {
+                    Some(c) => {
+                        c.call("settings.get", serde_json::json!({"key": "mcp.grant"}))?["value"]
+                            .as_bool()
+                    }
+                    None => None,
+                };
+                if grant != Some(true) {
+                    anyhow::bail!("denied: MCP registration requires consent (mcp.grant)");
+                }
+            }
             for a in agents {
-                let (outcome, cmd) = crate::integrations::register(&a, dry, None);
+                let (outcome, cmd) = crate::integrations::register_in(&manifest, &a, dry, None);
                 println!(
                     "{a}: {outcome:?}{}",
                     if cmd.is_empty() {

@@ -980,7 +980,7 @@ impl Store {
                     .manifest
                     .kinds
                     .get(*k)
-                    .is_some_and(|old| exec_differs(old, new))
+                    .map_or_else(|| !new.mcp_add.is_empty(), |old| exec_differs(old, new))
             })
             .map(|(k, _)| k.clone())
             .collect();

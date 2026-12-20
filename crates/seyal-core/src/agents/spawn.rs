@@ -32,23 +32,6 @@ impl Runtime {
         child.is_some_and(|child| self.pane_tree.locked().owns(session, &child))
     }
 
-    /// Whether `target` is the agent directly above the caller: the caller's record names it as
-    /// its parent and the spawn tree puts the caller's session directly under the target's. Both
-    /// must agree; a child made without a spawn link, or a detached one, has no parent here. The
-    /// two locks are taken one after the other, never together.
-    fn is_direct_parent(&self, me: &str, session: &str, target: &str) -> bool {
-        let (named_parent, target_session) = {
-            let agents = self.agents.locked();
-            let named = agents.get(me).and_then(|a| a.parent.clone());
-            (named, agents.get(target).map(|a| a.session.clone()))
-        };
-        let Some(target_session) = target_session else {
-            return false;
-        };
-        named_parent.as_deref() == Some(target)
-            && self.pane_tree.locked().parent_of(session) == Some(target_session.as_str())
-    }
-
     /// The caller's answer for `method` when it holds `spawn`: `Some` decides, `None` leaves the
     /// ordinary gate to decide (which, for a target-restricted caller, denies by default).
     pub(crate) fn spawn_gate(
@@ -206,14 +189,7 @@ impl Runtime {
                         | "thread.get"
                         | "thread.transcript"
                 );
-                // A child may read its direct parent's last reply, and nothing else of it: from
-                // the thread, the last reply; from the provider's transcript, the last message.
-                let parent_reply = match method {
-                    "thread.get" => params["role"] == "reply" && params["limit"] == 1,
-                    "thread.transcript" => params["limit"].is_null() || params["limit"] == 1,
-                    _ => false,
-                } && self.is_direct_parent(&me, session, target);
-                if self.owns_agent(session, target) || (read_only && target == me) || parent_reply {
+                if self.owns_agent(session, target) || (read_only && target == me) {
                     Some(Ok(()))
                 } else {
                     denied(format!(

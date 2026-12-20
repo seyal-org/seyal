@@ -1,6 +1,6 @@
 # Reading an agent's transcript (`thread.transcript`)
 
-**Not in release 2026.12.16.** Status: implemented on the #388/#134 branch; owner decision (e) of 2026-12-19 (turn results use both a hook reply field and a bounded on-demand transcript read; parent and child agents may read each other for communication).
+**Not in release 2026.12.16.** Status: implemented on the #388/#134 branch; owner decision (e) of 2026-12-19 (turn results use both a hook reply field and a bounded on-demand transcript read; pane agents may read their own results and their descendants’ results).
 
 This note records a change to **read authority**: for the first time Core opens a file the provider wrote, outside Seyal's own state, on behalf of an agent in a pane. It says what is read, who may ask, what is checked on every read, what is bounded, and what is deliberately not built.
 
@@ -17,7 +17,7 @@ or `{"agent": "kid", "available": false, "reason": "..."}`. It is a read-scope, 
 
 ## Why it exists
 
-The `reply` a hook carries (`last_assistant_message`) is cut to 8 KiB and exists only for agents whose hook sends it. A parent that wants a child's last few messages, or a child that wants the parent's last message, otherwise has to parse screen text. The file is the provider's own account of the turn.
+The `reply` a hook carries (`last_assistant_message`) is cut to 8 KiB and exists only for agents whose hook sends it. A parent that wants a child's last few messages otherwise has to parse screen text. The file is the provider's own account of the turn.
 
 ## Authority
 
@@ -26,10 +26,9 @@ Who may name which agent is the `thread.get` lineage rule in `agents/spawn.rs`, 
 | Caller | May read |
 | --- | --- |
 | an agent | itself, and any descendant (any `limit`) |
-| a child | its **direct parent**, `limit` 1 (or none) only |
-| anyone else | nothing: siblings, cousins, grandparents, unrelated agents and agents with no spawn link are denied |
+| anyone else | nothing: ancestors, siblings, cousins and unrelated agents are denied **(Not in release 2026.12.16)** |
 
-Lineage is decided by the two records that must agree (the child's `parent` and the spawn tree), exactly as for `thread.get`; a closed parent or a reused name gives no read. Callers that are not pane tokens (the embedder, an admin or `read`-scoped token) are limited only by scope, as for `thread.get`.
+**Not in release 2026.12.16.** The live pane spawn tree determines descendants for both `thread.get` and `thread.transcript`. Callers that are not pane tokens (the embedder, an admin or `read`-scoped token) are limited only by scope, as for `thread.get`.
 
 ## Threat model
 
@@ -72,7 +71,7 @@ Roots are manifest data: built in `~/.claude/projects` (claude) and `~/.codex/se
 - The **raw or whole transcript**, or a way to page through it.
 - **Tool calls, tool results and thinking**, in any form.
 - A **caller-supplied path**, a path from `agent.report`, or a path from any non-hook source.
-- **Sibling, cousin and grandparent reads**; a child reading more than its parent's newest message.
+- **Reads of ancestors, siblings, cousins and unrelated agents.** **Not in release 2026.12.16.**
 - **Not in release 2026.12.16.** If a resume changes the provider session ID, an unscoped control caller must update the association before the next hook can replace the path.
 - **Live tailing**, subscription or push of new messages: each call is one bounded read.
 - **Persisting the extracted text** anywhere (no thread entry, no event, no store); the path is not persisted either and does not survive a restart.

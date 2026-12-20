@@ -84,7 +84,25 @@ impl Runtime {
             "agent.focus" => self.x_focus(p),
             "agent.cancel" => self.x_cancel(p),
             "agent.explain" => self.x_explain(p),
-            "agent.manifest" => Ok(self.x_inner(|i| i.manifest.active_info())),
+            "agent.manifest" => {
+                Ok(self.x_inner(|i| {
+                    let mut info = i.manifest.active_info();
+                    if p["registration"] == true {
+                        let manifest = &i.manifest.active.manifest;
+                        let kinds: serde_json::Map<String, Value> = manifest.kinds.iter()
+                        .filter(|(_, k)| !k.mcp_add.is_empty())
+                        .map(|(name, k)| (name.clone(), json!({
+                            "command": k.command.first().into_iter().collect::<Vec<_>>(),
+                            "mcp_list": k.mcp_list,
+                            "mcp_add": k.mcp_add,
+                            "order": k.order,
+                        })))
+                        .collect();
+                        info["registration"] = json!({"version": manifest.version, "kinds": kinds});
+                    }
+                    info
+                }))
+            }
             "agent.manifest_load" => self.x_manifest_load(p),
             "agent.manifest_rollback" => self
                 .x_inner(|i| i.manifest.rollback())
@@ -434,19 +452,21 @@ impl Runtime {
         let expect = p["sha256"].as_str();
         // Changing what an existing kind launches is a change of authority: only a person or the
         // app (`approve` scope) may do it; a token may still tune rules.
-        let changed = self.x_inner(|i| i.manifest.exec_changes(&text));
-        if !changed.is_empty() && !crate::access::current().has("approve") {
-            return Err(err(
-                "denied",
-                format!(
-                    "this manifest changes how {} launch; that needs the approve scope",
-                    changed.join(", ")
-                ),
-            ));
-        }
-        // A rejected manifest leaves the active one untouched (fallback).
-        self.x_inner(|i| i.manifest.load(&text, &source, expect))
-            .map_err(|e| err("invalid_manifest", e))?;
+        self.x_inner(|i| {
+            let changed = i.manifest.exec_changes(&text);
+            if !changed.is_empty() && !crate::access::current().has("approve") {
+                return Err(err(
+                    "denied",
+                    format!(
+                        "this manifest changes how {} launch; that needs the approve scope",
+                        changed.join(", ")
+                    ),
+                ));
+            }
+            i.manifest
+                .load(&text, &source, expect)
+                .map_err(|e| err("invalid_manifest", e))
+        })?;
         self.emit("agent.manifest", json!({"loaded": source}));
         Ok(self.x_inner(|i| i.manifest.active_info()))
     }

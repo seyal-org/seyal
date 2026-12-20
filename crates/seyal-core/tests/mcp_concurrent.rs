@@ -1,10 +1,12 @@
 //! The MCP stdio adapter does not let one request hold up the ones behind it (#134): a long
 //! `agent.wait` runs on its own daemon connection, so a quick call on the same stdio stream is
-//! answered while it is still waiting. No daemon is involved; the "daemon" is a scripted call.
+//! answered while it is still waiting. Dispatch tests use scripted calls, and the EOF regression uses a real daemon.
 //!
 //! Nothing here depends on timing: a blocked call is released by something the test observes (a
 //! reply line, another call), and a lost wake-up would show as a failed assertion, not a hang
 //! (every wait has a generous bound).
+mod common;
+
 use std::{
     collections::VecDeque,
     io::{BufRead, Cursor, Read, Write},
@@ -123,9 +125,15 @@ fn a_quick_call_is_answered_while_a_long_wait_is_still_running() {
             })
         }
     };
-    let (out, buf) = Out::new(|_| {});
+    let finished = Arc::new(AtomicUsize::new(0));
+    let (out, buf) = Out::new({
+        let finished = finished.clone();
+        move |_| {
+            finished.fetch_add(1, SeqCst);
+        }
+    });
     let input = [tool(1, "seyal_agent_wait"), tool(2, "seyal_agent_list")].concat();
-    serve_concurrent(&mut Cursor::new(input.into_bytes()), out, 4, factory).unwrap();
+    serve_concurrent(&mut Lockstep::until(input, finished, 2), out, 4, factory).unwrap();
     let r = replies(&buf);
     // Both are answered. Which reply is written first is a race (the quick call releases the wait
     // before it returns), so the proof is that the wait was released: handled one at a time it
@@ -148,16 +156,18 @@ fn ping_and_initialize_are_answered_while_every_worker_is_busy() {
         }
     };
     // The ping reply is what releases the blocked call.
+    let finished = Arc::new(AtomicUsize::new(0));
     let (out, buf) = Out::new({
-        let release = release.clone();
+        let (release, finished) = (release.clone(), finished.clone());
         move |v| {
+            finished.fetch_add(1, SeqCst);
             if v["id"] == 2 {
                 release.release();
             }
         }
     });
     let input = [tool(1, "seyal_agent_wait"), ping(2)].concat();
-    serve_concurrent(&mut Cursor::new(input.into_bytes()), out, 1, factory).unwrap();
+    serve_concurrent(&mut Lockstep::until(input, finished, 2), out, 1, factory).unwrap();
     let r = replies(&buf);
     assert_eq!(ids(&r), [2, 1], "{r:?}");
     assert!(text(&r[1]).contains("\"released\": true"), "{r:?}");
@@ -166,9 +176,12 @@ fn ping_and_initialize_are_answered_while_every_worker_is_busy() {
 #[test]
 fn a_read_is_answered_with_eight_outstanding_waits() {
     let release = Latch::default();
+    let finished = Arc::new(AtomicUsize::new(0));
     let (out, buf) = Out::new({
         let release = release.clone();
+        let finished = finished.clone();
         move |reply| {
+            finished.fetch_add(1, SeqCst);
             if reply["id"] == 9 {
                 release.release();
             }
@@ -181,6 +194,7 @@ fn a_read_is_answered_with_eight_outstanding_waits() {
             .map(|id| tool(id, "seyal_agent_wait"))
             .collect::<String>()
             .into_bytes(),
+        eof: Some((finished.clone(), 9)),
         pos: 0,
         delivered: 8,
         answered: started.clone(),
@@ -212,9 +226,12 @@ fn a_read_is_answered_with_eight_outstanding_waits() {
 #[test]
 fn a_ninth_wait_gets_busy_while_the_reader_keeps_dispatching() {
     let release = Latch::default();
+    let finished = Arc::new(AtomicUsize::new(0));
     let (out, buf) = Out::new({
         let release = release.clone();
+        let finished = finished.clone();
         move |reply| {
+            finished.fetch_add(1, SeqCst);
             if reply["id"] == 10 {
                 release.release();
             }
@@ -224,7 +241,7 @@ fn a_ninth_wait_gets_busy_while_the_reader_keeps_dispatching() {
         .map(|id| tool(id, "seyal_agent_wait"))
         .chain([ping(10)])
         .collect::<String>();
-    serve_concurrent(&mut Cursor::new(input), out, 8, |_| {
+    serve_concurrent(&mut Lockstep::until(input, finished, 10), out, 8, |_| {
         let release = release.clone();
         Box::new(move |_, _| Ok(json!({"released": release.wait()})))
     })
@@ -244,9 +261,12 @@ fn a_ninth_wait_gets_busy_while_the_reader_keeps_dispatching() {
 #[test]
 fn cancellation_ends_only_the_wait_with_the_matching_id() {
     let release = Latch::default();
+    let finished = Arc::new(AtomicUsize::new(0));
     let (out, buf) = Out::new({
         let release = release.clone();
+        let finished = finished.clone();
         move |reply| {
+            finished.fetch_add(1, SeqCst);
             if reply["id"] == 2 {
                 release.release();
             }
@@ -261,6 +281,7 @@ fn cancellation_ends_only_the_wait_with_the_matching_id() {
         cur: [tool(1, "seyal_agent_wait"), tool(2, "seyal_agent_wait")]
             .concat()
             .into_bytes(),
+        eof: Some((finished.clone(), 2)),
         pos: 0,
         delivered: 2,
         answered: started.clone(),
@@ -296,11 +317,24 @@ fn cancellation_ends_only_the_wait_with_the_matching_id() {
 /// Input that gives out the next request only once every earlier request has been answered, as
 /// a client that waits for each reply does.
 struct Lockstep {
+    eof: Option<(Arc<AtomicUsize>, usize)>,
     pending: VecDeque<Vec<u8>>,
     cur: Vec<u8>,
     pos: usize,
     delivered: usize,
     answered: Arc<AtomicUsize>,
+}
+impl Lockstep {
+    fn until(input: String, answered: Arc<AtomicUsize>, count: usize) -> Self {
+        Self {
+            eof: Some((answered.clone(), count)),
+            cur: input.into_bytes(),
+            pos: 0,
+            pending: VecDeque::new(),
+            delivered: 0,
+            answered,
+        }
+    }
 }
 impl Read for Lockstep {
     fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
@@ -318,6 +352,13 @@ impl BufRead for Lockstep {
     fn fill_buf(&mut self) -> std::io::Result<&[u8]> {
         if self.pos >= self.cur.len() {
             let Some(next) = self.pending.pop_front() else {
+                if let Some((answered, count)) = &self.eof {
+                    let end = Instant::now() + BOUND;
+                    while answered.load(SeqCst) < *count {
+                        assert!(Instant::now() < end, "a reply never came before EOF");
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
+                }
                 return Ok(&[]);
             };
             let end = Instant::now() + BOUND;
@@ -373,6 +414,7 @@ fn a_client_that_waits_for_each_reply_uses_one_connection() {
         }
     });
     let mut input = Lockstep {
+        eof: None,
         pending: (1..=6)
             .map(|i| tool(i, "seyal_agent_list").into_bytes())
             .collect(),
@@ -404,9 +446,12 @@ fn each_concurrent_request_gets_its_own_connection_and_its_own_reply() {
     };
     // Three requests are running at once when the third reply is not yet possible: release them
     // all once a ping sent after them has been answered.
+    let finished = Arc::new(AtomicUsize::new(0));
     let (out, buf) = Out::new({
         let release = release.clone();
+        let finished = finished.clone();
         move |v| {
+            finished.fetch_add(1, SeqCst);
             if v["id"] == 4 {
                 release.release();
             }
@@ -419,7 +464,7 @@ fn each_concurrent_request_gets_its_own_connection_and_its_own_reply() {
         ping(4),
     ]
     .concat();
-    serve_concurrent(&mut Cursor::new(input.into_bytes()), out, 8, factory).unwrap();
+    serve_concurrent(&mut Lockstep::until(input, finished, 4), out, 8, factory).unwrap();
     let r = replies(&buf);
     let mut got = ids(&r);
     assert_eq!(got.remove(0), 4, "the ping is answered first: {r:?}");
@@ -457,4 +502,72 @@ fn an_oversized_line_is_refused_and_reading_goes_on() {
     assert_eq!(r.len(), 2, "{r:?}");
     assert_eq!(r[0]["error"]["code"], -32600);
     assert_eq!(r[1]["id"], 7);
+}
+
+#[test]
+fn eof_cancels_an_active_daemon_wait_and_releases_its_slot() {
+    use seyal_core::{limits::Gauges, runtime::Runtime, server};
+    use std::{
+        io::{BufRead, BufReader, Write},
+        process::{Command, Stdio},
+    };
+
+    let rt = Runtime::new();
+    let session = rt
+        .call(
+            "session.create",
+            json!({"argv": ["/bin/sh", "-c", "sleep 120"]}),
+        )
+        .unwrap()["session"]
+        .clone();
+    let socket = common::unique_socket("mcp-eof");
+    let gauges = Arc::new(Gauges::default());
+    std::thread::spawn({
+        let (rt, socket, gauges) = (rt.clone(), socket.clone(), gauges.clone());
+        move || server::serve_new_with(rt, &socket, gauges, || {}).unwrap()
+    });
+    common::wait_ready(&socket);
+    let start_bridge = || {
+        Command::new(env!("CARGO_BIN_EXE_seyal-mcp"))
+            .env("SEYAL_SOCKET", &socket)
+            .env_remove("SEYAL_TOKEN")
+            .env_remove("SEYAL_PANE_TOKEN")
+            .env_remove("SEYAL_SCOPES")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let request = |timeout_ms| {
+        json!({"jsonrpc":"2.0","id":1,"method":"tools/call",
+        "params":{"name":"seyal_call","arguments":{"action":"session.wait",
+            "params":{"session":session,"contains":"never","timeout_ms":timeout_ms}}}})
+    };
+    let until = |condition: &dyn Fn() -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !condition() {
+            assert!(Instant::now() < deadline, "daemon wait slot did not change");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    };
+
+    let mut bridge = start_bridge();
+    let mut input = bridge.stdin.take().unwrap();
+    writeln!(input, "{}", request(60_000)).unwrap();
+    until(&|| gauges.in_flight().1 == 1);
+    drop(input);
+    until(&|| gauges.in_flight().1 == 0);
+    assert!(bridge.wait().unwrap().success());
+
+    let mut bridge = start_bridge();
+    let mut input = bridge.stdin.take().unwrap();
+    writeln!(input, "{}", request(100)).unwrap();
+    let mut reply = String::new();
+    BufReader::new(bridge.stdout.take().unwrap())
+        .read_line(&mut reply)
+        .unwrap();
+    assert!(reply.contains("timed_out"), "{reply}");
+    drop(input);
+    assert!(bridge.wait().unwrap().success());
+    rt.shutdown(Duration::from_secs(5));
 }

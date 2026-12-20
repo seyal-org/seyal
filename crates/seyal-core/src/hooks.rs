@@ -238,17 +238,27 @@ fn command(agent: &str, event: &str, what: &str) -> String {
 /// Open without following a final symlink or blocking on a special file. Bound the read
 /// itself in case the file grows after opening.
 pub(crate) fn read_settings(path: &Path, limit: u64) -> Result<Option<String>, ErrorBody> {
-    use std::io::Read;
-    use std::os::unix::fs::OpenOptionsExt;
+    Ok(read_settings_at(rustix::fs::CWD, path, limit)?.map(|(text, _)| text))
+}
 
-    let file = match std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)
-    {
-        Ok(file) => file,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) if e.raw_os_error() == Some(libc::ELOOP) => {
+fn read_settings_at(
+    dir: impl std::os::fd::AsFd,
+    path: &Path,
+    limit: u64,
+) -> Result<Option<(String, u32)>, ErrorBody> {
+    use rustix::fs::{Mode, OFlags, openat};
+    use rustix::io::Errno;
+    use std::{io::Read, os::unix::fs::PermissionsExt};
+
+    let file = match openat(
+        dir,
+        path,
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+    ) {
+        Ok(fd) => std::fs::File::from(fd),
+        Err(Errno::NOENT) => return Ok(None),
+        Err(Errno::LOOP) => {
             return Err(err(
                 "refused",
                 "the settings file is a symlink; it was not touched",
@@ -271,7 +281,7 @@ pub(crate) fn read_settings(path: &Path, limit: u64) -> Result<Option<String>, E
         return Err(err("refused", "the settings file is too large"));
     }
     String::from_utf8(bytes)
-        .map(Some)
+        .map(|text| Some((text, metadata.permissions().mode() & 0o777)))
         .map_err(|_| err("refused", "the settings file is not UTF-8"))
 }
 
@@ -296,7 +306,12 @@ pub(crate) fn backup_settings(
 
 pub(crate) fn read_json_settings(path: &Path) -> Result<(Option<String>, Value), ErrorBody> {
     let text = read_settings(path, MAX_FILE)?;
-    let doc = match &text {
+    let doc = parse_json_settings(text.as_deref())?;
+    Ok((text, doc))
+}
+
+fn parse_json_settings(text: Option<&str>) -> Result<Value, ErrorBody> {
+    Ok(match text {
         Some(text) => serde_json::from_str(text).map_err(|e| {
             err(
                 "refused",
@@ -304,8 +319,7 @@ pub(crate) fn read_json_settings(path: &Path) -> Result<(Option<String>, Value),
             )
         })?,
         None => json!({}),
-    };
-    Ok((text, doc))
+    })
 }
 
 pub(crate) fn profile_commands(agent: &str, event: &str) -> impl Iterator<Item = String> {
@@ -549,8 +563,35 @@ fn run(
         )
     })?;
     let file = target(profile, home);
-    let (before_text, doc) = read_json_settings(&file)?;
-    let existed = before_text.is_some();
+    let (name, directories) = profile
+        .settings
+        .split_last()
+        .ok_or_else(|| err("invalid_params", "missing hook settings filename"))?;
+    let anchor = rustix::fs::open(
+        if home.is_absolute() { "/" } else { "." },
+        settings_directory_flags(),
+        rustix::fs::Mode::empty(),
+    )
+    .map(std::fs::File::from)
+    .map_err(settings_dir_error)?;
+    let mut components = Vec::new();
+    for component in home.components() {
+        match component {
+            std::path::Component::RootDir | std::path::Component::CurDir => {}
+            std::path::Component::Normal(name) => components.push(name),
+            _ => return Err(err("refused", "invalid hook settings home path")),
+        }
+    }
+    let home = settings_parent(&anchor, components, false)?
+        .ok_or_else(|| err("io", "hook settings home directory does not exist"))?;
+    let directories = directories.iter().map(std::ffi::OsStr::new);
+    let parent = settings_parent(&home, directories.clone(), false)?;
+    let before = match &parent {
+        Some(dir) => read_settings_at(dir, Path::new(name), MAX_FILE)?,
+        None => None,
+    };
+    let doc = parse_json_settings(before.as_ref().map(|(text, _)| text.as_str()))?;
+    let existed = before.is_some();
     let merged = merge(&doc, &a.agent, profile, install, post_tool)?;
     let would_change = merged != doc;
     let after_text = serde_json::to_string_pretty(&merged).unwrap_or_default() + "\n";
@@ -574,24 +615,112 @@ fn run(
         }
         return Ok(r);
     }
-    if let Some(original) = before_text
-        && let Some(backup) = backup_settings(&file, ".before-seyal", &original)?
-    {
-        r["backup"] = json!(backup.display().to_string());
+    let parent = match parent {
+        Some(dir) => dir,
+        None => settings_parent(&home, directories, true)?
+            .ok_or_else(|| err("io", "could not create settings directory"))?,
+    };
+    let mode = if let Some((original, mode)) = before {
+        let backup = format!("{name}.before-seyal");
+        if write_settings_at(&parent, &backup, original.as_bytes(), 0o600, false)? {
+            r["backup"] = json!(file.with_file_name(backup).display().to_string());
+        }
+        mode
+    } else {
+        0o600
+    };
+    if !write_settings_at(&parent, name, after_text.as_bytes(), mode, existed)? {
+        return Err(err(
+            "conflict",
+            "hook settings appeared during installation; retry",
+        ));
     }
-    write_keeping_mode(&file, after_text.as_bytes()).map_err(|e| err("io", e.to_string()))?;
     r["applied"] = json!(true);
     Ok(r)
 }
 
-fn write_keeping_mode(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    let dir = path.parent().unwrap_or(Path::new("."));
-    std::fs::create_dir_all(dir)?;
-    let mode = std::fs::metadata(path)
-        .map(|m| m.permissions().mode() & 0o777)
-        .unwrap_or(0o600);
-    crate::private::write_durable_mode(path, bytes, mode)
+fn settings_directory_flags() -> rustix::fs::OFlags {
+    use rustix::fs::OFlags;
+    OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC
+}
+
+fn settings_dir_error(e: rustix::io::Errno) -> ErrorBody {
+    use rustix::io::Errno;
+    let code = if matches!(e, Errno::LOOP | Errno::NOTDIR) {
+        "refused"
+    } else {
+        "io"
+    };
+    err(code, format!("could not open hook settings directory: {e}"))
+}
+
+fn settings_parent<'a>(
+    home: &std::fs::File,
+    directories: impl IntoIterator<Item = &'a std::ffi::OsStr>,
+    create: bool,
+) -> Result<Option<std::fs::File>, ErrorBody> {
+    use rustix::fs::{Mode, mkdirat, openat};
+    use rustix::io::Errno;
+    let mut dir = home.try_clone().map_err(|e| err("io", e.to_string()))?;
+    for name in directories {
+        let open = || openat(&dir, name, settings_directory_flags(), Mode::empty());
+        let fd = match open() {
+            Err(Errno::NOENT) if !create => return Ok(None),
+            Err(Errno::NOENT) => {
+                match mkdirat(&dir, name, Mode::from_raw_mode(0o700)) {
+                    Ok(()) | Err(Errno::EXIST) => {}
+                    Err(e) => return Err(settings_dir_error(e)),
+                }
+                open()
+            }
+            result => result,
+        };
+        dir = std::fs::File::from(fd.map_err(settings_dir_error)?);
+    }
+    Ok(Some(dir))
+}
+
+fn write_settings_at(
+    dir: &std::fs::File,
+    name: &str,
+    bytes: &[u8],
+    mode: u32,
+    replace: bool,
+) -> Result<bool, ErrorBody> {
+    use rustix::fs::{AtFlags, Mode, OFlags, fchmod, linkat, openat, renameat, unlinkat};
+    use rustix::io::Errno;
+    use std::io::Write;
+    let io_error = |e: std::io::Error| err("io", e.to_string());
+    let temp = format!(
+        ".seyal-hooks-{}",
+        crate::private::random_hex(16).map_err(io_error)?
+    );
+    let fd = openat(
+        dir,
+        temp.as_str(),
+        OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+        Mode::from_raw_mode(0o600),
+    )
+    .map_err(|e| io_error(e.into()))?;
+    let mut file = std::fs::File::from(fd);
+    let result = (|| {
+        file.write_all(bytes)?;
+        fchmod(&file, Mode::from_raw_mode(mode as _))?;
+        file.sync_all()?;
+        if replace {
+            renameat(dir, temp.as_str(), dir, name)?;
+        } else {
+            match linkat(dir, temp.as_str(), dir, name, AtFlags::empty()) {
+                Ok(()) => {}
+                Err(Errno::EXIST) => return Ok(false),
+                Err(e) => return Err(e.into()),
+            }
+        }
+        dir.sync_all()?;
+        Ok(true)
+    })();
+    let _ = unlinkat(dir, temp.as_str(), AtFlags::empty());
+    result.map_err(io_error)
 }
 
 impl Runtime {
@@ -882,6 +1011,33 @@ mod tests {
         let e = call(&h, claude, true, true, false).unwrap_err();
         assert_eq!(e.code, "refused");
         assert_eq!(std::fs::read_to_string(&f).unwrap(), theirs);
+    }
+
+    #[test]
+    fn symlinked_settings_directory_is_refused() {
+        let home = tmp("linked-home");
+        let outside = tmp("linked-outside");
+        let manifest = crate::agents::manifest::Manifest::builtin();
+        let (agent, profile) = manifest
+            .kinds
+            .iter()
+            .find_map(|(name, kind)| {
+                kind.hooks
+                    .as_ref()
+                    .filter(|p| p.settings.len() == 2)
+                    .map(|p| (name, p))
+            })
+            .unwrap();
+        let settings = target(profile, &home);
+        let outside_settings = outside.join(settings.file_name().unwrap());
+        std::fs::write(&outside_settings, "{}").unwrap();
+        std::os::unix::fs::symlink(&outside, settings.parent().unwrap()).unwrap();
+
+        let e = call(&home, agent, true, true, false).unwrap_err();
+        assert_eq!(e.code, "refused");
+        assert_eq!(std::fs::read_to_string(outside_settings).unwrap(), "{}");
+        assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 1);
+        assert_eq!(std::fs::read_dir(&home).unwrap().count(), 1);
     }
 
     #[test]
