@@ -25,7 +25,7 @@ without being the thing you look at: managed jobs and processes left running by 
   snapshot per call, bounded (`activity.max_items`, default 100).
 - **Noise control is data:** `activity.ignore` (comma list of program names, default empty) hides
   matching background processes. The development branch also skips those processes in the
-  [quit decision](quit-and-background.md). (**Not in release 2026.12.16** applies to the quit decision.) No program name is built in.
+  [quit](quit-and-background.md) and [pane-close](../term-keys.md) decisions. (**Not in release 2026.12.16** applies to both decisions.) No program name is built in.
 
 ## Cost
 Read on the sidebar's existing refresh (focus, layout, agent change, 3 s while visible). The process
@@ -42,5 +42,5 @@ agent lists. An alert is raised for an agent that needs a person, fails, exits, 
 `agent.state` event, and the agent's state does not change). The window reports the tab it shows with
 `alert.focus`, shows a toast when `notify.channel = in_app`, and lists unread finished turns under Done;
 the service sends system notifications when the channel is `system`. Action feedback is a transient
-notice that never enters the inbox. The jump key (`attention.jump`) goes to the next blocked agent or the next
-pane with a pending request and reveals its tab.
+notice that never enters the inbox. The release jump key (`attention.jump`) goes to the next blocked agent.
+The development branch also visits panes with pending requests and reveals their tabs. (**Not in release 2026.12.16** applies to the added targets.)

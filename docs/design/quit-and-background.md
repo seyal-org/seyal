@@ -7,7 +7,8 @@
 > list skips background commands matched by `activity.ignore`. An empty list makes Cmd+Q stop the
 > service under `ask`. Use `keep` to leave work running when quitting. The macOS
 > Quit menu closes the window and leaves the service running. See [keyboard controls](../term-keys.md)
-> for details. (**Not in release 2026.12.16**) Stopping the service
+> for details. The palette’s **Quit Seyal and End All Shells** runs `core.stop` after confirmation
+> even when the running list is empty. (**Not in release 2026.12.16**) Stopping the service
 > withdraws every waiting agent request (`requests_withdrawn` in the `core.stop` answer).
 
 **Problem.** The service keeps every shell, server and agent running when the window closes (MUX-001,

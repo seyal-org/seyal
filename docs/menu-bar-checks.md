@@ -14,8 +14,9 @@ Menus cannot be clicked by automation here (System Events is refused), so the mo
    screen once, never twice.
 2. Seyal > Settings… and the palette's Settings… entry open the Settings sheet. (**Not in release 2026.12.16**)
 3. File: New Workspace and New Tab create them; Split Pane Right/Down split; Command Palette… opens the palette;
-   Go to Workspace… opens it filtered to workspaces; Close Pane/Tab/Other Tabs/Workspace ask as their keys do; Close
-   Window behaves like the red button (asks only when something runs).
+   Go to Workspace… opens it filtered to workspaces. Close Pane, Tab, Other Tabs and Workspace follow their
+   [confirmation rules](term-keys.md). Close Window follows the red button’s `quit.behavior` rule.
+   With `ask` and an empty running list, it leaves the background service running without prompting.
 4. Edit: select text, Edit > Copy, then Paste into the pane. With no pane focused both are grey. Find… opens find.
 5. View: Toggle Sidebar, Show Changed Files, Show Folder, Background Activity, tab and pane navigation, Bigger/Smaller/
    Actual Text Size. Enter Full Screen in View is macOS's own item (there is no Seyal item for it: the full-screen

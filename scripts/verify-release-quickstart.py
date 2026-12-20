@@ -38,6 +38,8 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Callable, Iterator
+from functools import partial
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -165,22 +167,24 @@ def names_in_docs(docs: Path) -> dict[str, list[str]]:
     return found
 
 
+def fenced_commands(text: str) -> Iterator[tuple[int, str]]:
+    in_block = False
+    for index, line in enumerate(text.splitlines()):
+        line = line.strip()
+        if line.startswith("```"):
+            in_block = not in_block
+        elif in_block and line.split(maxsplit=1)[:1] == ["seyal"]:
+            yield index, line
+
+
 def doc_commands(docs: Path) -> list[tuple[str, str]]:
-    commands = []
-    for page in ("start/install.md", "start/quick-start.md", "help/troubleshooting.md",
-                 "configure/configuration.md", *PARAMETERIZED_GUIDES.values()):
-        in_block = False
-        for line in (docs / page).read_text().splitlines():
-            line = line.strip()
-            if line.startswith("```"):
-                in_block = not in_block
-                continue
-            if in_block and line.startswith("seyal "):
-                commands.append((page, line))
-    return commands
+    pages = ("start/install.md", "start/quick-start.md", "help/troubleshooting.md",
+             "configure/configuration.md", *PARAMETERIZED_GUIDES.values())
+    return [(page, command) for page in pages
+            for _, command in fenced_commands((docs / page).read_text())]
 
 
-def guide_params(commands: list[tuple[str, str]], action: str) -> dict:
+def guide_example(commands: list[tuple[str, str]], action: str) -> tuple[str, dict]:
     page = PARAMETERIZED_GUIDES[action]
     prefix = ["seyal", "--ctl", action]
     matches = [command for source, command in commands
@@ -193,6 +197,12 @@ def guide_params(commands: list[tuple[str, str]], action: str) -> dict:
     params = json.loads(argv[3])
     if not isinstance(params, dict):
         raise ValueError(f"{page}: {action} must take one JSON object")
+    return matches[0], params
+
+
+def guide_params(commands: list[tuple[str, str]], action: str) -> dict:
+    page = PARAMETERIZED_GUIDES[action]
+    _, params = guide_example(commands, action)
     if action == "settings.list" and (
         params.keys() != {"query"} or not isinstance(params["query"], str) or not params["query"].strip()
     ):
@@ -664,6 +674,23 @@ EXPECTED = {
 }
 
 
+def mutate_guide_example(text: str, action: str, change: Callable[[dict], dict]) -> str:
+    commands = list(fenced_commands(text))
+    page = PARAMETERIZED_GUIDES[action]
+    command, params = guide_example([(page, line) for _, line in commands], action)
+    replacement = shlex.join(["seyal", "--ctl", action, json.dumps(change(params))])
+    index = next(index for index, line in commands if line == command)
+    lines = text.splitlines(keepends=True)
+    lines[index] = lines[index].replace(command, replacement, 1)
+    return "".join(lines)
+
+
+def invalid_update_port(params: dict) -> dict:
+    url = urlsplit(params["source"])
+    authority = re.sub(r":[0-9]*$", "", url.netloc)
+    return {**params, "source": url._replace(netloc=f"{authority}:abc").geturl()}
+
+
 def self_test(docs: Path, release: str, sha256: str) -> int:
     """Prove the static checks fail on broken documentation, using a throwaway copy."""
     work = Path(tempfile.mkdtemp(prefix="sq-self-"))
@@ -678,12 +705,18 @@ def self_test(docs: Path, release: str, sha256: str) -> int:
             "a launch-protection bypass": ("start/install.md", lambda s: s + "\nChoose Open Anyway.\n"),
             "a stale release number with a v prefix": ("start/install.md", lambda s: s.replace("v" + release, "v2000.01.01", 1) if "v" + release in s else s + "\nSee v2000.01.01.\n"),
             "a missing image": ("start/quick-start.md", lambda s: s + "\n![x](/images/missing.png)\n"),
-            "pagination in the release settings query": ("agents/configuration.md", lambda s: s.replace('"query":"cursor"', '"query":"cursor","limit":3', 1)),
-            "a misspelled update source": ("help/updates.md", lambda s: s.replace('"source":', '"sources":', 1)),
-            "an invalid update source port": ("help/updates.md", lambda s: s.replace("https://example.com/", "https://example.com:abc/", 1)),
-            "a bulk reset without confirmation": ("configure/customize.md", lambda s: s.replace(',"confirm":true', '', 1)),
-            "a numeric marketplace version": ("configure/marketplace.md", lambda s: s.replace('"name":"example"', '"name":"example","version":1', 1)),
         }
+        argument_mutations = {
+            "pagination in the release settings query": ("settings.list", lambda p: {**p, "limit": 3}),
+            "a misspelled update source": ("update.latest", lambda p: {"sources": p["source"]}),
+            "an invalid update source port": ("update.latest", invalid_update_port),
+            "a bulk reset without confirmation": ("settings.reset", lambda p: {k: v for k, v in p.items() if k != "confirm"}),
+            "a numeric marketplace version": ("market.install", lambda p: {**p, "version": 1}),
+        }
+        mutations.update({
+            label: (PARAMETERIZED_GUIDES[action], partial(mutate_guide_example, action=action, change=change))
+            for label, (action, change) in argument_mutations.items()
+        })
         broken = 0
         before = len(RESULTS)
         with contextlib.redirect_stdout(io.StringIO()):
@@ -691,7 +724,8 @@ def self_test(docs: Path, release: str, sha256: str) -> int:
         clean = not any(r["status"] == "FAIL" for r in RESULTS[before:])
         del RESULTS[before:]
         record("self-test: the unmodified pages pass", "PASS" if clean else "FAIL")
-        broken += not clean
+        if not clean:
+            return 1
         for label, (page, change) in mutations.items():
             expect = EXPECTED[label]
             target = copy / page

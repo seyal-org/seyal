@@ -90,9 +90,9 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `mux.zoom_focus` | `"unzoom"` | What focusing another pane does while one is zoomed. |
 | `mux.cwd_inherit` | `"source"` | Where a new split or tab starts: your shell's default, or the folder of the pane it came from. |
 | `layout.autobalance` | `true` | Share space equally after a split, close or move. |
-| `confirm.pane` | `true` | In release 2026.12.16, this controls confirmation for idle panes. Running work still prompts. On the development branch, this controls confirmation for panes running a program, and idle panes generally close immediately. Seyal still asks if an agent in the pane has a pending request or the close would also close the workspace. (**Not in release 2026.12.16**) |
-| `confirm.tab` | `true` | Ask before closing an idle tab. |
-| `confirm.workspace` | `true` | Ask before closing an idle workspace. |
+| `confirm.pane` | `true` | In release 2026.12.16, controls the close card when it finds no agent or foreground program. In development, controls confirmation when the pane is listed as running. Background commands matched by `activity.ignore` are skipped, so they may be running when a pane closes without asking. A pending request from an agent in the pane or a close that removes the workspace still prompts. (**Not in release 2026.12.16** applies to the development close rules.) |
+| `confirm.tab` | `true` | Controls whether to ask before closing a tab when the card finds no agent or foreground program. Background work alone does not force confirmation. |
+| `confirm.workspace` | `true` | Controls whether to ask before closing a workspace when the card finds no agent or foreground program. Background work alone does not force confirmation. |
 | `quit.behavior` | `"ask"` | Controls window close and **Cmd+Q**. With `ask` and an empty running list, closing leaves the service running and **Cmd+Q** stops it without asking. The list skips background processes matched by `activity.ignore`. Use `keep` to leave work running in either case. `stop` still asks if a request is pending or an agent is working, blocked or has unknown state. The macOS Quit menu exits the window and keeps the service running. (**Not in release 2026.12.16**) |
 | `term.focus_follows_pointer` | `false` | Focus the pane under the pointer when it moves. |
 
@@ -164,7 +164,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `term.theme_dark` | `"dark"` | The theme used when the appearance is dark and the theme follows it. A built-in or saved theme name. |
 | `agents.wrappers` | `""` | Programs, such as a launcher script, that start an agent for you, so Seyal still recognises it. Added to the built-in list. Separate them with commas. |
 | `agent.hook_post_tool` | `false` | Adds a small step after every tool call an agent makes, so an approval you answered clears at once. Each tool call starts one extra process. After changing it, run seyal --ctl hook install claude --yes (or codex --yes) again. (Not in release 2026.12.16) |
-| `activity.ignore` | `""` | Filter terminal background processes by program name. Separate names with commas. On the development branch, the inbox’s **Working** group, the sidebar’s **Agents & processes** and the [quit decision](/terminal/session-state/) skip those processes. (**Not in release 2026.12.16** applies to those views and the quit decision.) |
+| `activity.ignore` | `""` | Filter terminal background processes by program name. Separate names with commas. On the development branch, the inbox’s **Working** group, the sidebar’s **Agents & processes** and the [quit and pane-close decisions](/terminal/session-state/) skip those processes. (**Not in release 2026.12.16** applies to those views and decisions.) |
 | `activity.show_args` | `false` | Show a background program's whole command line, with passwords masked, instead of only its name. |
 | `browser.executable` | `""` | The Chromium-based browser agents drive: a program name or a full path. Empty finds one for you. |
 | `browser.headed` | `false` | Open agent browsers as visible windows. Off runs them without a window. |

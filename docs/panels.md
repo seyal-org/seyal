@@ -13,7 +13,7 @@ window side; both have tests).
 | Right panel, Activity: agents and background work with state and location when known. Click a row or press Enter to jump when it has a pane location. (**Not in release 2026.12.16** applies to Activity in the right panel.) | `agent.list`, `panel.state`, `pane.reveal` | ⌘⌥0 / Ctrl+Alt+0 |
 | Right panel, Files: the pane's folder; Enter opens a folder or **types the file's quoted name** into the terminal (never runs it); Backspace/← goes up | `files.list`, `session.insert_path` | ⌘⇧O / Ctrl+Shift+O |
 | Show or hide panels | `panel.toggle {panel: sidebar\|right\|changes\|files, on?}`. The development branch adds `activity` and `compact`, and the `ui.right_panel_width` setting. (**Not in release 2026.12.16** applies to those additions.) | the keys above; the top-bar buttons; × in the panel |
-| Bell: in the release, click it to review a pending request or list waiting and finished agents across workspaces. The development inbox offers row actions such as Review, Reject, Answer and Show. Enter activates the selected button. (**Not in release 2026.12.16** applies to the inbox and row actions.) | `agent.list`, `agent.focus`, `request.list`, `request.answer` | ⌘J jumps to the next blocked agent (`attention.jump`) |
+| Bell: in the release, click it to review a pending request or list waiting and finished agents across workspaces. The development inbox offers row actions such as Review, Reject, Answer and Show. Enter activates the selected button. (**Not in release 2026.12.16** applies to the inbox and row actions.) | `agent.list`, `agent.focus`, `request.list`, `request.answer` | ⌘J jumps to the next blocked agent (`attention.jump`). In development it also visits panes with pending requests. (**Not in release 2026.12.16** applies to those extra targets.) |
 | The release palette lists the active workspace’s tabs and offers entries to focus agents. The development palette lists tabs from every workspace. (**Not in release 2026.12.16** applies to listing tabs across workspaces.) | `tab.activate`, `agent.focus` | ⌘⇧P / Ctrl+Shift+P |
 
 - **Development sidebar.** It lists the tabs of the active workspace under a **Tabs** header with their count; the
@@ -49,11 +49,13 @@ window side; both have tests).
   the workspace orb. (**Not in release 2026.12.16** applies to the swatches, new label and orb.) Enter a
   hex colour such as `#0f887b` and click **Apply**. Clear the field and apply to restore the palette colour.
   The default shortcuts are
-  Ctrl+Shift+F2 for a pane, Ctrl+Shift+F3 for a tab and Ctrl+Shift+F4 for a workspace. Closing uses
-  the existing confirmation with the affected workspace and shell count.
+  Ctrl+Shift+F2 for a pane, Ctrl+Shift+F3 for a tab and Ctrl+Shift+F4 for a workspace. Sidebar closes
+  use the same [confirmation rules](term-keys.md) as keyboard closes.
   Closing the last pane in a tab removes the tab when the workspace has another tab. On the development branch,
-  `confirm.pane` controls the centered confirmation dialog for a pane running a program. A pending agent request in the pane
-  or a close that would also close the workspace still prompts. (**Not in release 2026.12.16**)
+  `confirm.pane` controls confirmation for a pane listed as running. A pane running only background commands
+  matched by `activity.ignore` can close without asking. A pending request from an agent in the pane or a close
+  that would also close the workspace still prompts. When confirmation is needed, Seyal asks inside the pane
+  if it is visible and its details are available. (**Not in release 2026.12.16**)
   The development window passes
   `close_empty_workspace: true` to `pane.close`/`pane.terminate`, and Core then also closes that
   pane's own workspace when it becomes empty and another workspace remains: only that workspace,

@@ -7,17 +7,21 @@ description: "Understand when shells stay live and when Seyal opens fresh ones."
 
 | Action | Result |
 | --- | --- |
-| Close a window connected to the background service | Release 2026.12.16 leaves the service and its shells running. On the development branch, set `quit.behavior = "keep"` or choose **Keep running in background and close** if prompted. (**Not in release 2026.12.16**) |
+| Close a window connected to the background service | Release 2026.12.16 leaves the service and its shells running. On the development branch, the default `quit.behavior = "ask"` prompts when the running list has items and keeps the service running without a prompt when it is empty. Use `"keep"` or choose **Keep running in background and close** if prompted. (**Not in release 2026.12.16**) |
 | Press **Cmd+Q** | On the development branch, the default `quit.behavior = "ask"` shows a dialog when `session.running` lists programs, agents, or jobs. An empty list makes **Cmd+Q** stop the service without asking. The list skips background commands matched by `activity.ignore`, so the service can stop while those commands are still running. If the query fails, Seyal closes the window and leaves the service running. Set `quit.behavior = "keep"` to leave the service and shells running when you quit. (**Not in release 2026.12.16**) |
-| Choose **Quit Seyal** from the macOS menu | On the development branch, the menu item exits the window and leaves the background service running. (**Not in release 2026.12.16**) |
-| Close a pane | Press **Cmd+Shift+T** or **Cmd+P** to reopen a retained pane with its shell if its tab is still open and unchanged. Closing a tab’s last pane also removes that tab if another tab remains in the workspace, so undo is unavailable. On the development branch, closing the last pane of a workspace’s only tab closes the workspace if another workspace remains. That also prevents undo. (**Not in release 2026.12.16** applies to closing the workspace.) |
-| Stop the service from the palette | In release 2026.12.16, select `app.quit_all` and confirm. On the development branch, press **Tab** to show advanced commands and choose **Quit Seyal and End All Shells**. Confirm if prompted. An empty `session.running` list stops the service immediately, including when unlisted background work is still running. (**Not in release 2026.12.16** applies to the development command and its confirmation rule.) Stopping ends the shells and keeps the saved layout. |
+| Choose **Quit Seyal** from the macOS menu | On the development branch, the menu item exits the window without a quit dialog and leaves the background service running. (**Not in release 2026.12.16**) |
+| Close a pane | Press **Cmd+Shift+T** or **Cmd+P** to reopen a retained pane with its shell if its tab is still open and unchanged. Closing a tab’s last pane also removes that tab without a second prompt if another tab remains in the workspace. Undo is unavailable in that case. On the development branch, closing the last pane of a workspace’s only tab closes the workspace if another workspace remains. That also prevents undo. (**Not in release 2026.12.16** applies to closing the workspace.) |
+| Stop the service from the palette | In release 2026.12.16, select `app.quit_all` and confirm. On the development branch, press **Tab** to show advanced commands, choose **Quit Seyal and End All Shells** (`core.stop`), and confirm in the card even if the running list is empty. (**Not in release 2026.12.16** applies to the development command.) Stopping ends the shells and keeps the saved layout. |
 | Restart the service or Mac | Seyal can restore the layout and working directories with fresh shells. Restart any programs you still need. |
 
 
-In release 2026.12.16, `confirm.pane` controls whether idle panes ask before closing. Running work still prompts.
+## Confirm a pane, tab, or workspace close
 
-On the development branch, idle panes usually close immediately. With pop-ups enabled, the close notice can offer **Undo**. By default, a pane running a program asks first with **Cancel** selected. A pane with an agent waiting on a request, or a pane whose close would also close the workspace, asks even if `confirm.pane` is off. (**Not in release 2026.12.16**)
+In release 2026.12.16, `confirm.pane` controls whether a pane asks before closing when the card finds no agent or foreground program. A detected agent or foreground program still triggers confirmation. Background work alone does not count as a foreground program.
+
+On the development branch, a pane listed as running asks with **Cancel** selected when `confirm.pane` is on. The list skips background commands matched by `activity.ignore`. A pane running only those commands can close without asking even with `confirm.pane` on. A pending request from an agent in the pane or a close that would also close the workspace still triggers confirmation. With pop-ups enabled, an eligible close notice can offer **Undo**. (**Not in release 2026.12.16**)
+
+In both versions, a tab or workspace closes without a card if its `confirm.tab` or `confirm.workspace` setting is off and the card finds no agent or foreground program. Background work may still be running. Closing other tabs or other panes and terminating a pane always ask. If no panes remain in the layout after a close, the window exits without a separate prompt.
 
 Seyal retains up to 16 closed panes for `mux.undo_close_secs` seconds (10 by default). Set it to `0` to end a pane’s shell immediately on close.
 
