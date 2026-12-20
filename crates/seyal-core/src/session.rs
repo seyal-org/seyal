@@ -820,11 +820,6 @@ impl Session {
             && shared.screen_ready_for_input()
     }
 
-    pub(crate) fn matches_published_screen(&self, generation: u64, exited: bool) -> bool {
-        let shared = self.shared.0.locked();
-        shared.generation == generation && shared.exited == exited
-    }
-
     /// Clipboard writes a program requested since the last call.
     pub fn take_clipboard(&self) -> Vec<String> {
         std::mem::take(&mut self.shared.0.locked().clipboard)

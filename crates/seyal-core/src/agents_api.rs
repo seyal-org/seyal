@@ -199,6 +199,14 @@ fn live_screen_fingerprint(screen: &crate::engine::api::Screen) -> Option<u64> {
     (screen.scroll.offset == 0).then(|| crate::session::screen_fingerprint(&screen_text(screen)))
 }
 
+fn session_exit_failure(
+    session: &crate::session::Session,
+    last: State,
+) -> Option<crate::agent::Wait> {
+    let (code, signal) = session.exit_info()?;
+    exit_failure(Some(code), signal.as_deref(), last)
+}
+
 fn capture_report_screen(
     session: Option<&crate::session::Session>,
     state: State,
@@ -225,12 +233,14 @@ impl Runtime {
         capture_report_screen(self.get(sid).ok().as_deref(), state)
     }
 
-    /// Reserve a stamped completion before another report can replace its turn.
-    /// The caller holds the agent lock and publishes the captured event after release.
+    /// Reserve a stamped completion against the screen publication captured at
+    /// report intake. The caller holds the agent lock so a newer report cannot
+    /// replace the submission before this decision is recorded.
     pub(crate) fn reserve_report_completion(
         &self,
         agent: &mut Agent,
         session: &crate::session::Session,
+        snap: &crate::session::Snapshot,
     ) -> Option<Value> {
         let report = agent.submission_report.as_ref()?;
         if agent.completion_emitted
@@ -238,7 +248,6 @@ impl Runtime {
         {
             return None;
         }
-        let snap = session.snapshot();
         let live = snap.screen.scroll.offset == 0;
         let observed = if live {
             self.observe_agent_screen(&agent.kind, &screen_text(&snap.screen))
@@ -247,7 +256,7 @@ impl Runtime {
             State::Unknown
         };
         let limits = self.report_limits();
-        let (state, source) = lifecycle(
+        let (mut state, mut source) = lifecycle(
             Some(report),
             agent.report.as_ref(),
             (observed, live),
@@ -256,12 +265,19 @@ impl Runtime {
             agent.awaiting_reported_idle,
             limits,
         );
-        if !matches!(state, State::Idle | State::Done | State::Failed)
-            || !session.matches_published_screen(snap.generation, snap.exited)
-        {
+        let failed_exit = if snap.exited {
+            session_exit_failure(session, report.state)
+        } else {
+            None
+        };
+        if failed_exit.is_some() {
+            (state, source) = (State::Failed, Source::Observed);
+        }
+        if !matches!(state, State::Idle | State::Done | State::Failed) {
             return None;
         }
-        let wait = wait_for(Some(report), state, source, Instant::now(), limits)
+        let wait = failed_exit
+            .or_else(|| wait_for(Some(report), state, source, Instant::now(), limits))
             .map(|wait| wait.to_json(0));
         agent.completion_emitted = true;
         Some(json!({
@@ -459,11 +475,7 @@ impl Runtime {
                     .filter(|a| a.session == sid)
                     .map(|a| a.last_state)
             });
-            let info = session.exit_info();
-            last.and_then(|l| {
-                let (code, signal) = info.as_ref()?;
-                exit_failure(Some(*code), signal.as_deref(), l)
-            })
+            last.and_then(|state| session_exit_failure(&session, state))
         } else {
             None
         };
@@ -1090,7 +1102,7 @@ impl Runtime {
         let completion = if correlated {
             session_handle
                 .as_deref()
-                .and_then(|session| self.reserve_report_completion(x, session))
+                .and_then(|session| self.reserve_report_completion(x, session, &session.snapshot()))
         } else {
             None
         };

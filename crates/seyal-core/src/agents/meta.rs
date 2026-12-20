@@ -616,9 +616,9 @@ impl Runtime {
             };
             agent.record_report(report, correlated, submission.is_none(), work_screen);
             let completion = if correlated {
-                self.get(sid)
-                    .ok()
-                    .and_then(|session| self.reserve_report_completion(agent, &session))
+                self.get(sid).ok().and_then(|session| {
+                    self.reserve_report_completion(agent, &session, &session.snapshot())
+                })
             } else {
                 None
             };

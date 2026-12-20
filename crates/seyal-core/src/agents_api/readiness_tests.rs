@@ -182,3 +182,85 @@ fn an_approval_after_the_first_file_batch_is_still_applied() {
         .unwrap_err();
     assert_eq!(refused.code, "blocked");
 }
+
+#[test]
+fn a_completion_uses_the_snapshot_captured_before_an_intervening_publication() {
+    let rt = Runtime::new();
+    let started = rt.call("agent.start", json!({
+        "name":"publication", "kind":"generic", "argv":["/bin/sh", "-c", "stty -echo; sleep 60"],
+    })).unwrap();
+    let sid = started["session"].as_str().unwrap();
+    let stamp = rt
+        .call("agent.prompt", json!({"agent":"publication","text":"work"}))
+        .unwrap()["submission"]
+        .clone();
+    let session = rt.get(sid).unwrap();
+    let intake = session.snapshot();
+    session.inject_output(b"later frame\n".to_vec());
+    assert_ne!(
+        session.wait_change(intake.generation, Duration::from_secs(10)),
+        intake.generation
+    );
+    let mut agents = rt.agents.locked();
+    let agent = agents.get_mut("publication").unwrap();
+    let report = Report {
+        state: State::Done,
+        message: None,
+        seq: 1,
+        at: Instant::now(),
+        wait: None,
+        screen_gen: intake.generation,
+        set_aside: false,
+        reply: None,
+    };
+    agent.record_report(report, true, false, None);
+    let event = rt
+        .reserve_report_completion(agent, &session, &intake)
+        .unwrap();
+    assert_eq!(event["submission"], stamp);
+    assert!(
+        rt.reserve_report_completion(agent, &session, &intake)
+            .is_none()
+    );
+}
+
+#[test]
+fn a_correlated_failure_report_after_eof_reserves_a_failed_event() {
+    let rt = Runtime::new();
+    let started = rt.call("agent.start", json!({
+        "name":"failed", "kind":"generic", "argv":["/bin/sh", "-c", "stty -echo; read trigger; exit 1"],
+    })).unwrap();
+    let sid = started["session"].as_str().unwrap();
+    let stamp = rt
+        .call("agent.prompt", json!({"agent":"failed","text":"work"}))
+        .unwrap()["submission"]
+        .clone();
+    let session = rt.get(sid).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !session.has_exited() {
+        let now = Instant::now();
+        assert!(now < deadline, "child did not exit");
+        session.wait_change(
+            session.generation(),
+            deadline.saturating_duration_since(now),
+        );
+    }
+    let after = rt.last_seq();
+    rt.call(
+        "agent.report",
+        json!({
+            "agent":"failed", "state":"failed", "seq":1, "submission":stamp,
+        }),
+    )
+    .unwrap();
+    let events = rt.call("events.poll", json!({"after":after})).unwrap();
+    let finished = events
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|event| event["data"]["turn_finished"] == true)
+        .unwrap();
+    assert_eq!(finished["data"]["submission"], stamp);
+    assert_eq!(finished["data"]["state"], "failed");
+    assert_eq!(finished["data"]["wait"]["kind"], "error");
+}
