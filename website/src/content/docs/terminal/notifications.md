@@ -23,7 +23,9 @@ Use Up and Down to move between entries, Left and Right to move between buttons,
 
 ## Receive system notifications
 
-Seyal decides once who should be told, then shows it where `notify.channel` says. With the default `in_app`, alerts go to the window. On the development branch, `system` lets the background service send a system alert when an agent needs you, fails or finishes. It waits for `notify.delay_ms` and drops the alert if you looked at the agent meanwhile. (**Not in release 2026.12.16**) If the focused window already shows that agent, Seyal sends nothing. Check the agent's pane and macOS notification settings if an expected alert is missing.
+In release 2026.12.16, the background service sends a system notification when an agent becomes blocked or finishes, unless a focused window is already showing its pane. This happens regardless of `notify.channel`.
+
+On the development branch, the default `notify.channel = "in_app"` routes agent alerts to the window. With `notify.channel = "system"`, the service can send system alerts for agents that need you, fail or finish. It skips panes already visible in a focused window and drops a delayed alert if you look at the pane during the `notify.delay_ms` wait. (**Not in release 2026.12.16**)
 
 ## Answer a request or approval
 

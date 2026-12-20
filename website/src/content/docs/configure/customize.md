@@ -17,13 +17,17 @@ Under **Interface > Tabs**, **Tab placement** offers **Sidebar**, **Rail** and *
 
 **Not in release 2026.12.16.** Its eleven pages are General, Interface, Themes, Terminal, Workspaces, Shortcuts, Agents, Browser, Notifications, Privacy and Advanced. Search sits at the top of the settings navigator, or above the page when the navigator narrows to a rail. Turn on **Setting names** (bottom right of the page) to see each setting's config-file key. A setting changed from its default shows a small dot. Hover over the row or tab to its controls to reveal **Reset** or copy its TOML. Settings that only make sense as text (such as `term.title_template`) are in Advanced under **Configuration file only**, with a **Copy TOML** button. The [settings reference](/configure/config-reference/) lists every setting, its default and what it does.
 
+Under **Settings > Terminal**, **Window font** offers **Use system font** when `ui.font` overrides the interface font. Changes to cursor shape or blink reapply the default in open panes. Programs can set their own cursor again. (**Not in release 2026.12.16**)
+
+To rebind an existing shortcut, open **Settings > Shortcuts**, select the keys beside the binding and press the new combination. If the combination is in use, press it again to confirm. (**Not in release 2026.12.16**)
+
 ## What only the config file can do
 
-The window cannot do these. Each is a table in the file.
+Use the config file for custom key sequences, file-based overrides and advanced settings.
 
 | In the file | What it does |
 | --- | --- |
-| `[keys]` | Bind a shortcut to an action, switch a registry default off with `"none"`, or set key sequences such as `"ctrl+b d"`. Key sequences are no longer bound by default; choose **Keyboard Shortcut Style…** in the palette to install the prefix set (**Not in release 2026.12.16**). Use **Cmd+?** to check the result. |
+| `[keys]` | Add file-based bindings and custom sequences such as `"ctrl+b d"`. Use `"none"` to turn off a registry default. On the development branch, choose **Keyboard Shortcut Style…** in the palette to install the prefix set of sequences (**Not in release 2026.12.16**). Use **Cmd+?** to check the result. |
 | `[actions."pane.split"]` (**Not in release 2026.12.16**) | Rename a command in the palette, hide or show it, add search words, and set how its form asks for details. |
 | `[workspace_colors]` | Give a workspace a color by its exact name. In the release, right-click a workspace and choose **Change Color…**. On the development branch, use a swatch or **Custom Color…** in the workspace menu (**Not in release 2026.12.16**). |
 | Test runners (**Not in release 2026.12.16**) | Programs such as `cargo test`, `go test`, `npm test`, `pytest`, `jest` and `vitest` get a flask tile, and the sidebar names `cargo test` rather than `cargo`. Add your own in `ui.process_icons`, for example `test #2fa36b make+check` (a `+` joins a program and its subcommand). |
@@ -52,7 +56,7 @@ Set these limits in the config file. Settings also shows some limits, such as ti
 | `remote.stale_secs` | How long a remote host may stay silent | It is shown as stale | 60 seconds |
 | `term.bell_min_interval_ms` | Time between bell announcements in one session | Extra bells are not announced | 1000 ms |
 
-Set the limits on what a tool inside a pane may start with `agents.spawn_max_children` (4) and `agents.spawn_max_depth` (2) in the config file. (**Not in release 2026.12.16**) The `timeline.` settings also record what is on your screens: see [Agents and configuration](/agents/configuration/).
+Set the limits on what a tool inside a pane may start with `agents.spawn_max_children` (4) and `agents.spawn_max_depth` (2) in the config file. The `timeline.` settings cover state recording and screen history (**Not in release 2026.12.16**). See [Agents and configuration](/agents/configuration/).
 
 ## Why the file is TOML
 

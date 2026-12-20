@@ -53,12 +53,12 @@ Set `SEYAL_MCP_PROFILE=full` in the client environment to list all tools availab
 
 ## Revoke access
 
-Disable the shared profile by setting `mcp.grant` to false. You can also switch off **Integrate with installed agents** in **Settings > Agents** (**Not in release 2026.12.16**).
+Set `mcp.grant` to `false` to disable the shared profile. Seyal immediately cancels jobs and closes agents and sessions tracked under that grant. It refuses each shared-profile connection's next call. You can also switch off **Integrate with installed agents** in **Settings > Agents** (**Not in release 2026.12.16**).
 
 ```sh
 seyal --ctl settings.set '{"key":"mcp.grant","value":false}'
 ```
 
-This takes effect for shared-profile connections on their next call. Revoke individually issued tokens with `token.revoke` and the token ID. Change or remove the client's server configuration if it should no longer launch the adapter.
+Revoke individually issued tokens with `token.revoke` and the token ID. Change or remove the client's server configuration if it should no longer launch the adapter.
 
 Replace `seyal --ctl` with `seyalctl` for a Core runtime. See the [permission policy](https://github.com/seyal-org/seyal/blob/v2026.12.16/docs/mcp-permissions.md) for the complete shared profile and token behavior.

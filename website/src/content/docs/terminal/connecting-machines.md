@@ -54,7 +54,9 @@ seyal --ctl host.status '{"host_id":"HOST_ID"}'
 
 `host.check` reports each step separately: `link`, `host_trust`, `authentication` and `platform`. On a machine without the remote Seyal runtime the last item, `seyald_installed`, is false and the overall `ok` is false. The earlier steps can all be true, and a plain SSH shell works. Seyal does not install anything on the remote machine.
 
-`host.status` shows `connected`, `disconnected` or `failed` (with an `error` that says why) and whether the information is stale. A connection that was up and whose managed transport has ended reports `failed` with the error code `connection_dropped`; `host.connect` brings it back without `force`. When you finish, `seyal --ctl host.disconnect '{"host_id":"HOST_ID"}'` closes the managed connection and its forwards.
+`host.status` reports the connection state and whether it is stale. A lost managed connection reports `disconnected` in release 2026.12.16. On the development branch it reports `failed` with `error.code` set to `connection_dropped`. (**Not in release 2026.12.16**)
+
+Use `host.connect` to reconnect after a drop. When you finish, `seyal --ctl host.disconnect '{"host_id":"HOST_ID"}'` closes the managed connection and its forwards.
 
 ### Known limit
 

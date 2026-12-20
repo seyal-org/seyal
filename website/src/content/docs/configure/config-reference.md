@@ -5,7 +5,9 @@ description: Find configuration keys and inspect the values your runtime uses.
 
 ## Inspect your settings
 
-Settings asks only for the choices that matter and picks good defaults for the rest; every finer setting is here and in your config file. Each setting is described completely, for people and for agents: `seyal --ctl settings.list` returns, for every key, its type, description, default, allowed values (`allowed`) and an example line for the config file (`example`), so an agent never needs the source. Run `seyal --ctl settings.list` to inspect runtime values and `seyal --ctl config print` to inspect the configuration. Add `--changed` to the latter command to focus on settings changed from defaults. The [example TOML](https://github.com/seyal-org/seyal/blob/v2026.12.16/docs/config.example.toml) lists the settings supported in release 2026.12.16.
+Run `seyal --ctl settings.list` to see each setting’s current value, type, description and default. The development response also includes allowed values (`allowed`) and a TOML example (`example`). (**Not in release 2026.12.16**)
+
+Run `seyal --ctl config print` to inspect the configuration. Add `--changed` to see settings that differ from the defaults. The [example TOML](https://github.com/seyal-org/seyal/blob/v2026.12.16/docs/config.example.toml) lists the settings supported in release 2026.12.16.
 
 ## All settings
 
@@ -31,7 +33,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `ui.text_size` | `12` | Size of sidebar, tabs and dialogs. Does not change terminal text. |
 | `term.font_family` | `"monospace"` | The font used inside every pane. Needs a monospaced font. |
 | `term.font_size` | `14` | Size of terminal text. |
-| `ui.pane_header` | `"minimal"` | What the one-row pane header shows after the title: `minimal` the folder, `compact` the program, `detailed` both. The header is one row in every mode. |
+| `ui.pane_header` | `"minimal"` | The release palette calls `minimal`, `compact` and `detailed` **Single Line**, **Two Lines** and **Three Lines**. The development branch uses one row in every mode, with **Folder**, **Program** and **Folder and Program** presets. (**Not in release 2026.12.16**) |
 | `term.animations` | `true` | Animate panes and popovers. |
 | `term.reduced_motion` | `false` | Turn interface animations off. Seyal also honors the system’s reduced-motion preference and disables animations when macOS Increase Contrast is on at startup. |
 
@@ -43,8 +45,8 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `term.font_style` | `"normal"` | Normal or italic terminal text. |
 | `term.font_ligatures` | `false` | Join characters such as -> into one symbol when the font supports it. |
 | `term.line_height` | `100` | Row height as a percentage of the font's own. |
-| `term.cursor_style` | `"block"` | Shape of the text cursor. |
-| `term.cursor_blink` | `true` | Blink the text cursor. |
+| `term.cursor_style` | `"block"` | Default text cursor shape. On the development branch, changes reapply the default in existing panes. Programs can set their own shape again. (**Not in release 2026.12.16**) |
+| `term.cursor_blink` | `true` | Default text cursor blink. On the development branch, changes reapply the default in existing panes. Programs can set their own blink behavior again. (**Not in release 2026.12.16**) |
 | `term.copy_on_release` | `false` | Copy the selection to the clipboard as soon as you release the pointer. |
 | `term.paste_warning` | `"unsafe"` | Ask before pasting several lines or control characters. |
 | `terminal.click_to_move_cursor` | `true` | A plain click on the shell's command line moves the text cursor there. |
@@ -113,9 +115,9 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 
 | Key | Default | Use |
 | --- | --- | --- |
-| `notify.channel` | `"in_app"` | Route agent alerts to the app, the system, the outer terminal, or off. |
+| `notify.channel` | `"in_app"` | Route agent alerts to the app, the system, the outer terminal, or off. On the development branch, this setting also controls system notifications from the service. (**Not in release 2026.12.16**) |
 | `notify.position` | `"top_right"` | Corner where in-app alerts appear. |
-| `notify.delay_ms` | `0` | Wait before showing an alert. It is dropped if you saw the pane meanwhile. |
+| `notify.delay_ms` | `0` | Alert delay in milliseconds. On the development branch, this also delays system alerts from the service. Viewing the pane during the delay drops the alert. (**Not in release 2026.12.16**) |
 | `notify.sound_done` | `"chime"` | Sound name. Empty is silent. |
 | `notify.sound_request` | `"ping"` | Sound name. Empty is silent. |
 | `notify.subagents` | `"suppress"` | Whether sub-agents raise their own alerts. |
