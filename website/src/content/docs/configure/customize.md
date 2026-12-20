@@ -70,7 +70,7 @@ The file is `~/.config/seyal/config.toml`. If `XDG_CONFIG_HOME` is set, it is un
 seyal --ctl config path
 ```
 
-Open the printed path in your editor. To create a starter file with commented-out defaults for editable settings, run `seyal --ctl config init`. It preserves any existing file. If the file is a symlink into your dotfiles, Seyal edits the destination and keeps the link.
+Open the printed path in your editor. To create a starter file with commented-out defaults for editable settings, run `seyal --ctl config init`. It preserves any existing file. If the path is a dangling symlink, initialization fails and leaves it alone.
 
 Keep the file under 64 KiB. Start it with `version = 1`.
 
@@ -88,7 +88,7 @@ After changing `agent.hook_post_tool`, reinstall the relevant hooks with `seyal 
 
 Seyal reports invalid values and unknown names with their line numbers and applies the valid entries. If a setting previously applied from the file now has an invalid value, a successful reload treats it as removed and resets it to its default. On the development branch, consent settings keep their approved value until you approve a change. (**Not in release 2026.12.16**) A TOML syntax error leaves the last good settings active without applying the file.
 
-Shared changes made with `settings.set` persist in app data. Overrides sent with a `client` ID last only for the running service. On startup or reload, the file reapplies ordinary settings it lists. The Settings window writes portable changes to the config file when it can save there. (**Not in release 2026.12.16** applies to the Settings window.)
+Shared changes made with `settings.set` persist in app data. Overrides sent with a `client` ID last only for the running service. On startup or reload, the file reapplies ordinary settings it lists. The Settings window writes portable changes to the config file when it can save there, following a symlink to its existing target. (**Not in release 2026.12.16** applies to the Settings window.)
 
 ## Check your file
 
