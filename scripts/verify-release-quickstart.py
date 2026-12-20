@@ -31,21 +31,33 @@ import io
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Callable, Iterator
+from functools import partial
 from pathlib import Path
+from urllib.parse import urlsplit
 
 RESULTS: list[dict] = []
 # A documentation name on a line carrying one of these markers (case-insensitive) is deliberately not in the release.
 UNRELEASED_MARKERS = ("⏭", "not in release", "not in 20")
-# Documented commands that are safe to replay in the isolated profile. Everything else is skipped.
+# Commands without JSON arguments that are safe to replay in the isolated profile.
 SAFE_CTL = re.compile(
     r"^seyal --ctl (actions\.list|session\.list|config path|config check|core\.health|settings\.list|keys\.list|help)\s*$"
 )
+
+
+PARAMETERIZED_GUIDES = {
+    "settings.list": "agents/configuration.md",
+    "market.install": "configure/marketplace.md",
+    "update.latest": "help/updates.md",
+    "settings.reset": "configure/customize.md",
+}
 
 
 def record(name: str, status: str, detail: str = "") -> None:
@@ -119,6 +131,15 @@ def static_checks(release: str, docs: Path, sha256: str | None) -> None:
                 bad_links.append(f"{path.relative_to(docs)} -> {target}")
     check("docs: internal page links resolve to a source page", not bad_links, "; ".join(bad_links[:5]))
 
+    commands = doc_commands(docs)
+    for action in PARAMETERIZED_GUIDES:
+        name = f"docs: fenced {action} example"
+        try:
+            guide_params(commands, action)
+            check(name, True)
+        except ValueError as exc:
+            check(name, False, str(exc))
+
 
 def claims_in_docs(docs: Path) -> tuple[str, str] | None:
     """The release number and archive digest the customer pages state."""
@@ -132,12 +153,17 @@ def claims_in_docs(docs: Path) -> tuple[str, str] | None:
     return (release.group(1), digest.group(0)) if release and digest else None
 
 
+def marked_unreleased(line: str) -> bool:
+    lower = line.lower()
+    return any(marker in lower for marker in UNRELEASED_MARKERS)
+
+
 def names_in_docs(docs: Path) -> dict[str, list[str]]:
     """Dotted action/setting names in code spans, excluding lines marked as not in the release."""
     found: dict[str, list[str]] = {}
     for path in doc_files(docs):
         for line in path.read_text().splitlines():
-            if any(marker in line.lower() for marker in UNRELEASED_MARKERS):
+            if marked_unreleased(line):
                 continue
             for name in re.findall(r"`([a-z_]+(?:\.[a-z_0-9]+)+)`", line):
                 if name.startswith(("params.", "result.")) or name == "service.log":
@@ -146,17 +172,67 @@ def names_in_docs(docs: Path) -> dict[str, list[str]]:
     return found
 
 
+def fenced_commands(text: str) -> Iterator[tuple[int, str]]:
+    in_block = False
+    for index, line in enumerate(text.splitlines()):
+        line = line.strip()
+        if line.startswith("```"):
+            in_block = not in_block
+        elif in_block and not marked_unreleased(line) and line.split(maxsplit=1)[:1] == ["seyal"]:
+            yield index, line
+
+
 def doc_commands(docs: Path) -> list[tuple[str, str]]:
-    commands = []
-    for page in ("start/install.md", "start/quick-start.md", "help/troubleshooting.md", "configure/configuration.md"):
-        in_block = False
-        for line in (docs / page).read_text().splitlines():
-            if line.startswith("```"):
-                in_block = not in_block
-                continue
-            if in_block and line.startswith("seyal "):
-                commands.append((page, line.strip()))
-    return commands
+    pages = ("start/install.md", "start/quick-start.md", "help/troubleshooting.md",
+             "configure/configuration.md", *PARAMETERIZED_GUIDES.values())
+    return [(page, command) for page in pages
+            for _, command in fenced_commands((docs / page).read_text())]
+
+
+def guide_example(commands: list[tuple[str, str]], action: str) -> tuple[str, dict]:
+    page = PARAMETERIZED_GUIDES[action]
+    prefix = ["seyal", "--ctl", action]
+    matches = [command for source, command in commands
+               if source == page and command.split(maxsplit=3)[:3] == prefix]
+    if len(matches) != 1:
+        raise ValueError(f"{page}: expected one {action} example, found {len(matches)}")
+    argv = shlex.split(matches[0])
+    if len(argv) != 4:
+        raise ValueError(f"{page}: {action} must take one JSON object")
+    params = json.loads(argv[3])
+    if not isinstance(params, dict):
+        raise ValueError(f"{page}: {action} must take one JSON object")
+    return matches[0], params
+
+
+def guide_params(commands: list[tuple[str, str]], action: str) -> dict:
+    page = PARAMETERIZED_GUIDES[action]
+    _, params = guide_example(commands, action)
+    if action == "settings.list" and (
+        params.keys() != {"query"} or not isinstance(params["query"], str) or not params["query"].strip()
+    ):
+        raise ValueError(f"{page}: settings.list must supply only a nonempty query")
+    if action == "update.latest":
+        source = params.get("source")
+        if params.keys() != {"source"} or not isinstance(source, str):
+            raise ValueError(f"{page}: update.latest must supply only a source URL")
+        url = urlsplit(source)
+        if not source.startswith("https://") or not url.hostname or any(c.isspace() for c in source):
+            raise ValueError(f"{page}: update.latest must use an HTTPS source")
+        if "\\" in url.netloc:
+            raise ValueError(f"{page}: update.latest has an invalid HTTPS authority")
+        # urlsplit validates the port lazily. Check it before rewriting the scheme.
+        try:
+            _ = url.port
+        except ValueError as exc:
+            raise ValueError(f"{page}: update.latest has an invalid HTTPS port") from exc
+    if action == "settings.reset" and (
+        params.keys() != {"all", "confirm"} or params["all"] is not True or params["confirm"] is not True
+    ):
+        raise ValueError(f"{page}: bulk reset must pass all:true and confirm:true with no other options")
+    if action == "market.install" and params != {"name": "example"}:
+        raise ValueError(f"{page}: market.install must pass exactly the example name")
+    return params
 
 
 # ---------------------------------------------------------------- isolated runtime
@@ -347,15 +423,16 @@ def runtime_checks(box: Sandbox, release: str, docs: Path | None, window: bool) 
           cfg.returncode == 0 and "no config file" in cfg.stdout)
 
     if docs:
-        actions = {a["name"] for a in box.call("actions.list")}
+        actions = {a["name"]: a for a in box.call("actions.list")}
         settings = {s["key"] for s in box.call("settings.list")}
-        known = actions | settings
+        known = actions.keys() | settings
         missing = {n: p for n, p in names_in_docs(docs).items() if n not in known}
         check("docs: every action and setting named in the docs exists in the release",
               not missing, "; ".join(f"{n} ({p[0]})" for n, p in sorted(missing.items())[:8]))
         failed = []
         ran = 0
-        for page, command in doc_commands(docs):
+        commands = doc_commands(docs)
+        for page, command in commands:
             if not SAFE_CTL.match(command):
                 continue
             argv = command.split()[2:]
@@ -364,9 +441,101 @@ def runtime_checks(box: Sandbox, release: str, docs: Path | None, window: bool) 
             if done.returncode != 0:
                 failed.append(f"{page}: {command} -> rc {done.returncode}")
         check("docs: every replayable documented command succeeds", not failed and ran > 0, f"{ran} run; " + "; ".join(failed))
+        parameterized_guide_checks(box, commands, actions, settings)
         worktree_guide_checks(box)
         ssh_guide_checks(box)
         agent_guide_checks(box)
+        update_guide_checks(box, commands)
+        settings_reset_guide_checks(box, commands)
+
+
+def parameterized_guide_checks(box: Sandbox, commands: list[tuple[str, str]],
+                               actions: dict[str, dict], settings: set[str]) -> None:
+    name = "guide: settings.list runs the documented query"
+    try:
+        params = guide_params(commands, "settings.list")
+        rows = box.call("settings.list", params)
+        check(name, isinstance(rows, list) and 0 < len(rows) < len(settings))
+    except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as exc:
+        check(name, False, str(exc))
+
+    name = "guide: market.install arguments match the release schema"
+    try:
+        params = guide_params(commands, "market.install")
+        # actions.list exposes the argument types enforced before action dispatch.
+        args = actions["market.install"]["args"]
+        required = {arg["name"] for arg in args if arg["required"]}
+        check(name, required <= params.keys()
+              and any(arg["name"] == "name" and arg["type"] == "string" for arg in args))
+    except (ValueError, KeyError, TypeError) as exc:
+        check(name, False, str(exc))
+
+
+def update_guide_checks(box: Sandbox, commands: list[tuple[str, str]]) -> None:
+    """Exercise the update source argument without fetching from an external server."""
+    # A supplied HTTP URL reaches the source validator, which rejects it before any request.
+    # Deny network access even if ignoring the argument regresses to the built-in HTTPS endpoint.
+    name = "guide: update.latest uses the supplied source and rejects HTTP"
+    try:
+        params = guide_params(commands, "update.latest")
+        params["source"] = urlsplit(params["source"])._replace(scheme="http").geturl()
+        done = subprocess.run(
+            ["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)(deny network*)",
+             box.bin, "--ctl", "update.latest", json.dumps(params)],
+            env=box.env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20,
+        )
+        error = json.loads(done.stdout or "{}").get("error", {})
+    except (OSError, subprocess.SubprocessError, ValueError) as exc:
+        check(name, False, str(exc))
+        return
+    check(name,
+          done.returncode == 2 and error.get("code") == "update_check_failed"
+          and error.get("message") == "update.release_source must be an https address",
+          done.stderr.strip())
+
+
+def settings_reset_guide_checks(box: Sandbox, commands: list[tuple[str, str]]) -> None:
+    """Replay the bulk reset last, since it resets the shared settings of this fixture."""
+    try:
+        params = guide_params(commands, "settings.reset")
+    except ValueError as exc:
+        check("guide: the bulk reset example has valid arguments", False, str(exc))
+        return
+    config = Path(box.call("config.path")["path"]).resolve()
+    if not config.parent.is_relative_to(box.home.resolve()):
+        raise RuntimeError("refusing to edit a settings-reset fixture outside the sandbox profile")
+    contents = b'version = 1\n\n[term]\ncursor_style = "bar"\n'
+    config.parent.mkdir(parents=True, exist_ok=True)
+    with config.open("xb") as fixture:
+        fixture.write(contents)
+
+    def file_setting_applied() -> bool:
+        origin = box.call("config.origin", {"key": "term.cursor_style"})
+        return origin["value"] == "bar" and origin["origin"]["from"] == "config"
+
+    check("guide: the bulk reset fixture loads an active TOML preference",
+          box.call("config.reload")["applied"] and file_setting_applied())
+    font = {"key": "term.font_size"}
+    cursor = {"key": "term.cursor_blink"}
+    font_default = box.call("settings.get", font)["default"]
+    cursor_default = box.call("settings.get", cursor)["default"]
+    font_override = 16 if font_default != 16 else 17
+    box.call("settings.set", {**font, "value": font_override})
+    box.call("settings.set", {**cursor, "value": not cursor_default})
+
+    unconfirmed = {key: value for key, value in params.items() if key != "confirm"}
+    refused = box.ctl("settings.reset", json.dumps(unconfirmed))
+    check("guide: bulk settings reset requires confirmation",
+          refused.returncode != 0 and "confirmation_required" in refused.stdout + refused.stderr
+          and box.call("settings.get", font)["value"] == font_override
+          and box.call("settings.get", cursor)["value"] == (not cursor_default))
+    box.call("settings.reset", params)
+    check("guide: confirmed bulk reset restores shared defaults",
+          box.call("settings.get", font)["value"] == font_default
+          and box.call("settings.get", cursor)["value"] == cursor_default)
+    check("guide: confirmed bulk reset preserves an active TOML preference",
+          config.is_file() and config.read_bytes() == contents
+          and box.call("config.reload")["applied"] and file_setting_applied())
 
 
 def worktree_guide_checks(box: Sandbox) -> None:
@@ -504,7 +673,43 @@ EXPECTED = {
     "a wrong checksum": "SHA-256",
     "a launch-protection bypass": "bypass",
     "a missing image": "image",
+    "pagination in the release settings query": "fenced settings.list",
+    "a misspelled update source": "fenced update.latest",
+    "an invalid update source port": "fenced update.latest",
+    "an invalid update source authority": "fenced update.latest",
+    "a bulk reset without confirmation": "fenced settings.reset",
+    "a numeric marketplace version": "fenced market.install",
 }
+
+
+def mutate_guide_example(text: str, action: str, change: Callable[[dict], dict]) -> str:
+    commands = list(fenced_commands(text))
+    page = PARAMETERIZED_GUIDES[action]
+    command, params = guide_example([(page, line) for _, line in commands], action)
+    replacement = shlex.join(["seyal", "--ctl", action, json.dumps(change(params))])
+    index = next(index for index, line in commands if line == command)
+    lines = text.splitlines(keepends=True)
+    lines[index] = lines[index].replace(command, replacement, 1)
+    return "".join(lines)
+
+
+def invalid_update_port(params: dict) -> dict:
+    url = urlsplit(params["source"])
+    authority = re.sub(r":[0-9]*$", "", url.netloc)
+    return {**params, "source": url._replace(netloc=f"{authority}:abc").geturl()}
+
+
+def invalid_update_authority(params: dict) -> dict:
+    return {**params, "source": params["source"].replace("example.com", "example.com\\releases", 1)}
+
+
+def static_failures(docs: Path, release: str, sha256: str) -> list[str]:
+    before = len(RESULTS)
+    with contextlib.redirect_stdout(io.StringIO()):
+        static_checks(release, docs, sha256)
+    failures = [r["check"] for r in RESULTS[before:] if r["status"] == "FAIL"]
+    del RESULTS[before:]
+    return failures
 
 
 def self_test(docs: Path, release: str, sha256: str) -> int:
@@ -522,24 +727,39 @@ def self_test(docs: Path, release: str, sha256: str) -> int:
             "a stale release number with a v prefix": ("start/install.md", lambda s: s.replace("v" + release, "v2000.01.01", 1) if "v" + release in s else s + "\nSee v2000.01.01.\n"),
             "a missing image": ("start/quick-start.md", lambda s: s + "\n![x](/images/missing.png)\n"),
         }
-        broken = 0
-        before = len(RESULTS)
-        with contextlib.redirect_stdout(io.StringIO()):
-            static_checks(release, copy, sha256)
-        clean = not any(r["status"] == "FAIL" for r in RESULTS[before:])
-        del RESULTS[before:]
+        argument_mutations = {
+            "pagination in the release settings query": ("settings.list", lambda p: {**p, "limit": 3}),
+            "a misspelled update source": ("update.latest", lambda p: {"sources": p["source"]}),
+            "an invalid update source port": ("update.latest", invalid_update_port),
+            "an invalid update source authority": ("update.latest", invalid_update_authority),
+            "a bulk reset without confirmation": ("settings.reset", lambda p: {k: v for k, v in p.items() if k != "confirm"}),
+            "a numeric marketplace version": ("market.install", lambda p: {**p, "version": 1}),
+        }
+        mutations.update({
+            label: (PARAMETERIZED_GUIDES[action], partial(mutate_guide_example, action=action, change=change))
+            for label, (action, change) in argument_mutations.items()
+        })
+        clean = not static_failures(copy, release, sha256)
         record("self-test: the unmodified pages pass", "PASS" if clean else "FAIL")
-        broken += not clean
+        if not clean:
+            return 1
+        # Exercise the fence filter with both examples present, including during the rejection tests.
+        settings_guide = copy / PARAMETERIZED_GUIDES["settings.list"]
+        settings_guide.write_text(
+            settings_guide.read_text()
+            + f"\n```sh\nseyal --ctl settings.list '{{\"query\":\"font\",\"limit\":3}}' # Not in release {release}\n```\n"
+        )
+        paired = not static_failures(copy, release, sha256)
+        record("self-test: a marked development example can accompany the release example", "PASS" if paired else "FAIL")
+        if not paired:
+            return 1
+        broken = 0
         for label, (page, change) in mutations.items():
             expect = EXPECTED[label]
             target = copy / page
             original = target.read_text()
             target.write_text(change(original))
-            before = len(RESULTS)
-            with contextlib.redirect_stdout(io.StringIO()):
-                static_checks(release, copy, sha256)
-            caught = any(r["status"] == "FAIL" and expect in r["check"] for r in RESULTS[before:])
-            del RESULTS[before:]
+            caught = any(expect in failure for failure in static_failures(copy, release, sha256))
             target.write_text(original)
             record(f"self-test: the checks reject {label}", "PASS" if caught else "FAIL")
             broken += not caught

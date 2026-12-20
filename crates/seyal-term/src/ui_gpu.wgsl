@@ -214,4 +214,3 @@ fn rounded_distance(p: vec2<f32>, half_size: vec2<f32>, radii: vec4<f32>) -> f32
     }
     return vec4<f32>(i.fill.rgb * alpha, alpha);
 }
-

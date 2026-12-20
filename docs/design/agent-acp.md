@@ -1,5 +1,7 @@
 # ACP driver (AGT-065, AGT-067, ADR-0008)
 
+The `run.takeover` and `drivers.acp.takeover` calls below are proposed interfaces. (**Not in release 2026.12.16**)
+
 **Goal.** Run any ACP-speaking agent headless under Seyal with exact lifecycle, replies, tool calls,
 plans, usage and structured approvals; let a person take it over in its real TUI.
 

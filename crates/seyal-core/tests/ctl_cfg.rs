@@ -5,12 +5,8 @@ mod common;
 use std::{path::Path, process::Command};
 
 fn ctl(dir: &Path, args: &[&str]) -> (i32, String, String) {
-    let o = Command::new(env!("CARGO_BIN_EXE_seyalctl"))
+    let o = ctl_command(dir, Path::new(env!("CARGO_BIN_EXE_seyalctl")))
         .args(args)
-        .env("HOME", dir)
-        .env("SEYAL_CONFIG", dir.join("seyal/config.toml"))
-        .env("SEYAL_SOCKET", dir.join("none.sock"))
-        .env_remove("XDG_CONFIG_HOME")
         .output()
         .unwrap();
     (
@@ -18,6 +14,16 @@ fn ctl(dir: &Path, args: &[&str]) -> (i32, String, String) {
         String::from_utf8_lossy(&o.stdout).to_string(),
         String::from_utf8_lossy(&o.stderr).to_string(),
     )
+}
+
+fn ctl_command(dir: &Path, exe: &Path) -> Command {
+    let mut command = Command::new(exe);
+    command
+        .env("HOME", dir)
+        .env("SEYAL_CONFIG", dir.join("seyal/config.toml"))
+        .env("SEYAL_SOCKET", dir.join("none.sock"))
+        .env_remove("XDG_CONFIG_HOME");
+    command
 }
 
 fn tmp(name: &str) -> std::path::PathBuf {
@@ -101,4 +107,27 @@ fn hook_install_is_a_dry_run_until_confirmed_and_uninstall_restores() {
     assert_eq!(ctl(&d, &["hook", "install", "codex", "--yes"]).0, 0);
     assert!(d.join(".codex/hooks.json").exists());
     assert_ne!(ctl(&d, &["hook", "install", "vim", "--yes"]).0, 0);
+}
+
+#[test]
+fn hook_install_prints_the_missing_cli_warning_after_written() {
+    let d = tmp("hook-no-cli");
+    let bin = d.join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    // The running executable can render the reply but has no sibling named seyalctl to install.
+    let exe = bin.join("hook-installer");
+    std::fs::copy(env!("CARGO_BIN_EXE_seyalctl"), &exe).unwrap();
+    let output = ctl_command(&d, &exe)
+        .env_remove("SEYAL_CLI")
+        .args(["hook", "install", "codex", "--yes"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{:?}", output);
+    let out = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        out.contains(": written\nwarning: no seyalctl was found"),
+        "{out}"
+    );
+    assert!(out.contains("the installed hooks cannot report"), "{out}");
+    assert!(d.join(".codex/hooks.json").is_file());
 }

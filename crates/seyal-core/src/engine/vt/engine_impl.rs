@@ -2,6 +2,14 @@
 
 use super::{keys::physical, *};
 
+impl VtEngine {
+    /// Updates the default blink, leaving any active DECSCUSR override in effect.
+    pub(crate) fn set_default_cursor_blink(&mut self, blink: bool) -> Result<()> {
+        self.terminal.set_default_cursor_blink(Some(blink))?;
+        Ok(())
+    }
+}
+
 impl Engine for VtEngine {
     fn feed(&mut self, bytes: &[u8]) {
         self.other_keys.feed(bytes);

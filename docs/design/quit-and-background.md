@@ -1,16 +1,22 @@
 # Closing, quitting and background work (MUX-049, MUX-050)
 
-> **Superseded in part.** What shipped is simpler: the setting is `quit.behavior` (`ask` | `keep` |
+> **Superseded in part.** On the development branch, the setting is `quit.behavior` (`ask` | `keep` |
 > `stop`), the list of what would be lost comes from `session.running`, and the one-time notice
 > is recorded by `notice.claim` in the state directory (no `app.on_close`, `app.quit_impact` or
-> `app.background_notice_secs`). One dialog serves Cmd+Q, the window's close button and the
-> menu's Quit; see `docs/term-keys.md`. The status item below is not built. Stopping the service
-> withdraws every waiting agent request (`requests_withdrawn` in the `core.stop` answer).
+> `app.background_notice_secs`). Cmd+Q and the window close button use that setting. The running
+> list skips background commands matched by `activity.ignore`. An empty list makes Cmd+Q stop the
+> service under `ask`. Use `keep` to leave work running when quitting. The palette’s
+> **Quit Seyal and End All Shells** runs `core.stop` after confirmation even when the running list is empty.
+> (**Not in release 2026.12.16**) Stopping the service withdraws every waiting agent request
+> (`requests_withdrawn` in the `core.stop` answer).
+>
+> The macOS app menu’s Quit item leaves the background service running in both versions. In release
+> 2026.12.16, Cmd+Q invokes that same item. See [keyboard controls](../term-keys.md).
 
 **Problem.** The service keeps every shell, server and agent running when the window closes (MUX-001,
 like a tmux server). That is the point of the design, but today it is invisible: closing the window
-looks like stopping, and the only way to end everything is the palette entry "Quit and end all
-shells" (`app.quit_all`, confirm card) or `seyal-term --stop-all`. Some people expect a quit to stop
+looks like stopping. In release 2026.12.16, users can end everything by confirming `app.quit_all`
+in the palette or running `seyal-term --stop-all`. Some people expect a quit to stop
 everything (battery, a laptop going home, agents spending money in the background); others expect
 their dev server and agents to keep going. Both are legitimate, so it is a choice, made visibly.
 

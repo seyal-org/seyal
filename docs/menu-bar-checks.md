@@ -12,10 +12,11 @@ Menus cannot be clicked by automation here (System Events is refused), so the mo
    not appear. macOS's Start Dictation and Emoji & Symbols are not Seyal items: check whether they do anything useful
    with Seyal's text input (unverified; note the result). Also check that Enter Full Screen and ⌃⌘F both toggle full
    screen once, never twice.
-2. Seyal > Settings… opens the Settings sheet. The palette's Settings… does the same.
+2. Seyal > Settings… and the palette's Settings… entry open the Settings sheet. (**Not in release 2026.12.16**)
 3. File: New Workspace and New Tab create them; Split Pane Right/Down split; Command Palette… opens the palette;
-   Go to Workspace… opens it filtered to workspaces; Close Pane/Tab/Other Tabs/Workspace ask as their keys do; Close
-   Window behaves like the red button (asks only when something runs).
+   Go to Workspace… opens it filtered to workspaces. Close Pane, Tab, Other Tabs and Workspace follow their
+   [confirmation rules](term-keys.md). Close Window follows the red button’s `quit.behavior` rule.
+   With `ask` and an empty running list, it leaves the background service running without prompting.
 4. Edit: select text, Edit > Copy, then Paste into the pane. With no pane focused both are grey. Find… opens find.
 5. View: Toggle Sidebar, Show Changed Files, Show Folder, Background Activity, tab and pane navigation, Bigger/Smaller/
    Actual Text Size. Enter Full Screen in View is macOS's own item (there is no Seyal item for it: the full-screen
@@ -24,11 +25,11 @@ Menus cannot be clicked by automation here (System Events is refused), so the mo
    Clear All Notices follow the counts.
 7. History > Reopen Closed Pane after closing an idle pane.
 8. Window: Minimize, Zoom, Bring All to Front, window list. Help: three links open in the default browser.
-9. Menu-bar icon (Settings > Agents > Show Seyal in the menu bar, on by default): the icon appears with a glyph that
+9. Menu-bar icon (Settings > General > Menu bar > Show Seyal in the menu bar, on by default): the icon appears with a glyph that
    reads in light and dark menu bars. Start an agent that needs you: a number appears beside the icon and the menu
    header says "1 needs you". Minimize the window, choose the agent in the icon's menu: the window returns on that
    pane. Open Seyal raises the window. Turn the setting off: the icon disappears at once.
-10. Keep Mac Awake: choose it in the Seyal menu or the icon (checkmark appears in both). In a terminal run
+10. Keep Mac Awake (**Not in release 2026.12.16**): choose it in the Seyal menu or the icon (checkmark appears in both). In a terminal run
     `pmset -g assertions | grep -i caffeinate`: a `caffeinate` assertion (PreventUserIdleSystemSleep) is listed. Choose
     it again: the line is gone. Toggle with `seyalctl power.keep_awake '{"on":true}'`: both checkmarks follow.
     Quit Seyal's service: no assertion remains.

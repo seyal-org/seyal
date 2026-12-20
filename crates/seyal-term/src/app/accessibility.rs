@@ -1,6 +1,7 @@
 use super::request_layout::{Control, ControlKind, Target};
 use super::*;
 use accesskit::Toggled;
+use seyal_protocol::limits::SETTING_TEXT_BYTES;
 
 pub(super) struct AccessiblePane {
     pub(super) id: String,
@@ -680,15 +681,21 @@ pub(super) fn accessibility_tree(
                     super::settings_sheet::HitKind::Button => Role::Button,
                     super::settings_sheet::HitKind::Slider => Role::Slider,
                     super::settings_sheet::HitKind::Switch => Role::Switch,
-                    super::settings_sheet::HitKind::Option => Role::ListBoxOption,
+                    super::settings_sheet::HitKind::Option
+                    | super::settings_sheet::HitKind::FontOption => Role::ListBoxOption,
                     super::settings_sheet::HitKind::Radio => Role::RadioButton,
                     super::settings_sheet::HitKind::Tab => Role::Tab,
                     super::settings_sheet::HitKind::Combo => Role::ComboBox,
                     super::settings_sheet::HitKind::TextInput => Role::TextInput,
                 });
-                node.set_label(safe_text(&hit.label, 200));
+                let label_limit = if hit.kind == super::settings_sheet::HitKind::FontOption {
+                    SETTING_TEXT_BYTES
+                } else {
+                    200
+                };
+                node.set_label(safe_text(&hit.label, label_limit));
                 if !hit.value.is_empty() {
-                    node.set_value(safe_text(&hit.value, 200));
+                    node.set_value(safe_text(&hit.value, SETTING_TEXT_BYTES));
                 }
                 if !hit.description.is_empty() {
                     node.set_description(safe_text(&hit.description, 600));
@@ -696,7 +703,8 @@ pub(super) fn accessibility_tree(
                 match (hit.kind, hit.checked) {
                     (
                         super::settings_sheet::HitKind::Tab
-                        | super::settings_sheet::HitKind::Option,
+                        | super::settings_sheet::HitKind::Option
+                        | super::settings_sheet::HitKind::FontOption,
                         Some(selected),
                     ) => node.set_selected(selected),
                     (_, Some(on)) => node.set_toggled(if on {

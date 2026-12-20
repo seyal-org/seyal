@@ -7,7 +7,9 @@ An MCP-compatible client can call Seyal actions through a stdio server. Start th
 
 ## Register the server
 
-The desktop app attempts registration with installed Claude Code and Codex clients at startup, but only while both `mcp.grant` (Settings > Agents > Integrate with installed agents) and `integrations.auto_register` are on; turning them on registers at the next start. (**Not in release 2026.12.16**) For a manual setup, add an MCP server named `seyal` with **stdio** transport, the absolute path to the bundled executable, and one argument, `--mcp`. For a standard macOS install the executable is `/Applications/Seyal.app/Contents/MacOS/seyal-term`. Adjust it if the app lives elsewhere.
+At startup, the desktop attempts to register the server with installed clients when `integrations.auto_register` is on, which is the default. On the development branch, it also checks that `mcp.grant` is on. (**Not in release 2026.12.16**)
+
+For a manual setup, add an MCP server named `seyal` with **stdio** transport, the absolute path to the bundled executable, and one argument, `--mcp`. For a standard macOS install the executable is `/Applications/Seyal.app/Contents/MacOS/seyal-term`. Adjust it if the app lives elsewhere.
 
 With [Seyal Core](/reference/headless/), configure the `seyal-mcp` executable with no arguments. Core can preview its built-in registration commands.
 
@@ -31,11 +33,13 @@ seyal --ctl token.issue '{"profile":"mcp","kind":"agent","label":"My MCP client"
 
 Review the actions, targets, and expiration before repeating the request with `"confirm":true` and the returned `"digest"` in the same JSON object. Pass the issued secret as `SEYAL_TOKEN` through the client's server environment. Keep it out of prompts, logs, and support reports.
 
-A client launched inside a Seyal pane can inherit `SEYAL_PANE_TOKEN`. Its pane grant can restrict the targets available to that client. A token bound to a connection is checked for expiry and revocation.
+A client launched inside a Seyal pane can inherit `SEYAL_PANE_TOKEN`. Its pane grant can restrict the targets available to that client. A token bound to a connection is checked for expiry and revocation. See [Update Seyal](/help/updates/#before-restarting-the-service) before upgrading across policy revisions.
 
 ### Shared profile
 
-On fresh installations, untokened local adapters receive the shared `mcp` profile by default (`mcp.grant`, shown in Settings > Agents as **Integrate with installed agents**). Existing installations keep their prior choice: if it was off, it stays off until you turn it on. A person can disable or re-enable the shared profile on the running service.
+In release 2026.12.16, the shared profile is off by default. On the development branch, a fresh installation enables `mcp.grant` by default. Local adapters without a token can use the shared `mcp` profile on connection, and existing installations keep their prior choice. Actions that require approval still ask. The switch is **Settings > Agents > Integrate with installed agents**. (**Not in release 2026.12.16**)
+
+Use the following command to enable the shared profile on the running service.
 
 ```sh
 seyal --ctl settings.set '{"key":"mcp.grant","value":true}'
@@ -51,12 +55,16 @@ Set `SEYAL_MCP_PROFILE=full` in the client environment to list all tools availab
 
 ## Revoke access
 
-Switch off **Integrate with installed agents** in Settings > Agents, or set `mcp.grant` to false, to disable the shared profile. Turning it on again later does not restart what agents scheduled or queued before. (**Not in release 2026.12.16**: there, that work continues when you turn the profile back on.)
+Set `mcp.grant` to `false` to disable the shared profile. Seyal immediately invokes cleanup for jobs, agents and sessions tracked under that grant. It refuses each shared-profile connection's next call. You can also switch off **Integrate with installed agents** in **Settings > Agents** (**Not in release 2026.12.16**).
+
+Turning the profile on again does not restart what agents scheduled or queued before. (**Not in release 2026.12.16**: there, that work continues when you turn the profile back on.)
+
+In release 2026.12.16, a shared CLI reset that includes `mcp.grant` turns the shared profile off and can immediately stop its tracked work. The development branch enables the shared profile on the same reset (**Not in release 2026.12.16**). To reset another preference, use a [single-key reset](/configure/customize/#reset).
 
 ```sh
 seyal --ctl settings.set '{"key":"mcp.grant","value":false}'
 ```
 
-This takes effect for shared-profile connections on their next call. Revoke individually issued tokens with `token.revoke` and the token ID. Change or remove the client's server configuration if it should no longer launch the adapter.
+Revoke individually issued tokens with `token.revoke` and the token ID. Change or remove the client's server configuration if it should no longer launch the adapter.
 
 Replace `seyal --ctl` with `seyalctl` for a Core runtime. See the [permission policy](https://github.com/seyal-org/seyal/blob/v2026.12.16/docs/mcp-permissions.md) for the complete shared profile and token behavior.

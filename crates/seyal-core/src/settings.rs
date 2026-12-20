@@ -9,6 +9,7 @@ use std::{
 
 use serde::Deserialize;
 use serde_json::{Value, json};
+use seyal_protocol::limits::SETTING_TEXT_BYTES;
 
 use crate::runtime::{CallResult, Runtime, err, params};
 
@@ -129,7 +130,7 @@ pub(crate) fn validate(d: &Def, v: &Value) -> Result<(), String> {
         },
         Kind::Text
             if v.as_str()
-                .is_some_and(|s| s.len() <= 1024 && !s.contains('\0')) =>
+                .is_some_and(|s| s.len() <= SETTING_TEXT_BYTES && !s.contains('\0')) =>
         {
             Ok(())
         }
@@ -137,7 +138,7 @@ pub(crate) fn validate(d: &Def, v: &Value) -> Result<(), String> {
         Kind::Choice(c) => Err(format!("{} must be one of {c:?}", d.key)),
         Kind::Bool => Err(format!("{} must be true or false", d.key)),
         Kind::Text => Err(format!(
-            "{} must be text without NUL (max 1024 bytes)",
+            "{} must be text without NUL (max {SETTING_TEXT_BYTES} bytes)",
             d.key
         )),
     }

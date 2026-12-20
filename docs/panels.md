@@ -7,16 +7,16 @@ window side; both have tests).
 
 | What | Core action | Default key (macOS / Linux) |
 |---|---|---|
-| Sidebar: the active workspace's tabs, with the active tab's panes nested under it. Click **+** in its header to open a new tab. | `layout.get`, `panel.state`, `tab.create`, `tab.activate`, `workspace.collapse`, `pane.reveal` | ⌘\ / Ctrl+Shift+\ |
-| Host chip in the sidebar footer (a tile on the rail) and the Connections popover it opens: this Mac, then saved hosts, live first, each with a state (Connected, Connecting, Lost, Host key rejected, Failed, Saved) and its actions: Focus (a pane on that host), Open Pane, Connect, Reconnect, Retry; Add Host opens the palette form and Open SSH Pane Here opens the `remote.session` form, then attaches the new session beside the focused pane. A pane on another host shows a location chip (name and state) in its header. State is the saved host's managed connection (`error.code` `connection_dropped` is Lost, `host_key` is Host key rejected); a pane's host comes from the `host` of its `panel.state` row (set by `remote.session`). Retry sends `host.connect` with `force:true` and trusts no key | `host.list`, `host.status`, `host.connect`, `remote.session`, `pane.attach`, `pane.focus`, `host.add`, `panel.state` | ⌘⇧K / Ctrl+Shift+K |
+| Development sidebar: with sidebar tab placement, the default view lists the active workspace’s tabs. Expand any multi-pane tab to see its panes. Click **+** in the header to open a new tab. (**Not in release 2026.12.16**) | `layout.get`, `panel.state`, `tab.create`, `tab.activate`, `workspace.collapse`, `pane.reveal` | ⌘\ / Ctrl+Shift+\ (**Not in release 2026.12.16**; release chords toggle sidebar visibility) |
+| Host chip in the sidebar footer (a tile on the rail) and the Connections popover it opens: this Mac, then saved hosts, live first, each with a state (Connected, Connecting, Lost, Host key rejected, Failed, Saved) and its actions: Focus (a pane on that host), Open Pane, Connect, Reconnect, Retry; Add Host opens the palette form and Open SSH Pane Here opens the `remote.session` form, then attaches the new session beside the focused pane. A pane on another host shows a location chip (name and state) in its header. State is the saved host's managed connection (`error.code` `connection_dropped` is Lost, `host_key` is Host key rejected); a pane's host comes from the `host` of its `panel.state` row (set by `remote.session`). Retry sends `host.connect` with `force:true` and trusts no key. (**Not in release 2026.12.16** applies to the footer chip and popover. The release’s title-bar Connections button opens the palette filtered to host actions.) | `host.list`, `host.status`, `host.connect`, `remote.session`, `pane.attach`, `pane.focus`, `host.add`, `panel.state` | ⌘⇧K / Ctrl+Shift+K (**Not in release 2026.12.16**; release title-bar button opens palette) |
 | Right panel, Changes: status letters (A M D R), the selected file's diff (bounded, printable text only, added/removed lines tinted); Enter or a second click opens the diff in a **new pane** that pages it (`q` closes it) | `changes.get`, `diff.view` | ⌘⇧G / Ctrl+Shift+G |
-| Right panel, Activity: the agents (blocked, working, done, failed) and the background jobs, each with a tile, status chip and subtitle (a background job's subtitle is where it runs, workspace, tab and pane, then how long); no row is filled in until the keyboard moves into the list; click or Enter jumps to its pane | `agent.list`, `panel.state`, `pane.reveal` | ⌘⌥0 / Ctrl+Alt+0 |
+| Right panel, Activity: agents and background work across the runtime, including jobs without a pane. Click a row or press Enter to jump when it has a pane location. (**Not in release 2026.12.16** applies to Activity in the right panel.) | `agent.list`, `panel.state`, `pane.reveal` | ⌘⌥0 / Ctrl+Alt+0 |
 | Right panel, Files: the pane's folder; Enter opens a folder or **types the file's quoted name** into the terminal (never runs it); Backspace/← goes up | `files.list`, `session.insert_path` | ⌘⇧O / Ctrl+Shift+O |
-| Show or hide any of them | `panel.toggle {panel: sidebar\|right\|changes\|files\|activity, on?}` (settings `ui.sidebar`, `ui.right_panel`, `ui.right_panel_width`) | the keys above; the top-bar buttons; × in the panel |
-| Bell: agents that need input or finished, across every workspace, with a count; click or Enter jumps there | `agent.list`, `agent.focus` | ⌘J jumps to the next blocked agent (`attention.jump`) |
-| Palette also lists your tabs and agents | `tab.activate`, `agent.focus` | ⌘⇧P / Ctrl+Shift+P |
+| Show or hide panels | `panel.toggle {panel: sidebar\|right\|changes\|files, on?}`. The development branch adds `activity` and `compact`, and the `ui.right_panel_width` setting. (**Not in release 2026.12.16** applies to those additions.) | the keys above; the top-bar buttons; × in the panel |
+| Bell: in the release, click it to review a pending request or list waiting and finished agents across workspaces. The development inbox offers Review and Reject on approvals, Answer on questions, and Show on blocked agent rows. Click an agent row or press Enter on it to jump to its pane when there is one. (**Not in release 2026.12.16** applies to the inbox and row actions.) | `agent.list`, `agent.focus`, `request.list`, `request.answer` | ⌘J jumps to the next blocked agent (`attention.jump`). In development it also visits panes with pending requests. (**Not in release 2026.12.16** applies to those extra targets.) |
+| The release palette lists the active workspace’s tabs and offers entries to focus agents. The development palette lists tabs from every workspace. (**Not in release 2026.12.16** applies to listing tabs across workspaces.) | `tab.activate`, `agent.focus` | ⌘⇧P / Ctrl+Shift+P |
 
-- **Sidebar.** It lists the tabs of the active workspace under a **Tabs** header with their count; the
+- **Development sidebar.** It lists the tabs of the active workspace under a **Tabs** header with their count; the
   workspaces themselves are in the title-bar dropdown (right-click a workspace there to rename it, change
   its colour, close it, copy its ID or reveal its folder). Each tab row has a process tile, the tab name,
   `path · program` (the tilde path, its start elided so the folder stays visible) and, for a verified
@@ -34,63 +34,66 @@ window side; both have tests).
   group its first row belongs to, and the hold-key badge on a header is its quick-slot chord. The
   title-bar dropdown stays; the rail and title-bar tabs are unchanged. The tile is a rounded glossy square with a white glyph that says what the tab does: git, folder, build, test, logs, bench, agent, node, python, go, ruby, java, k8s, editor, db, monitor, cloud, container, remote, vm or the shell prompt. Which glyph and colour stand for which
   program is data: `crates/seyal-term/src/process_icons.txt`, extended by `ui.process_icons`. A shell at its prompt takes the tile of its project, found from marker files in its folder or the ones above it (`@marker` lines; `ui.process_icons_context`), and a launcher such as `uv run pytest` or `sudo vim` takes the tile of the program it runs (`@launcher` lines). A program no entry names gets a run glyph in a hue taken from its name. The subtitle stays the folder and the program Core reports (`~/path · zsh`). `ui.show_process_icon = false`
-  makes every tile neutral. The status dot sits on the tile's corner.
+  makes every tile neutral. The status dot sits on the tile's corner. (**Not in release 2026.12.16** applies to the icon manifest, `ui.process_icons` and `ui.process_icons_context`.)
   Click a tab row to select it and, if it has several panes, open them; click the selected tab again to
-  fold them. The chevron toggles the panes without changing the selection. Click a pane row to focus that pane. With
+  fold them. Use the chevron on any multi-pane tab to toggle its panes without changing the selection. Click a pane row to focus that pane. With
   sidebar focus, use Left and Right to fold and unfold, and Left on a pane to select its tab.
   A list longer than the room scrolls with the wheel (by whole rows), fills the space down to Agents &
   processes and shows a scroll cue (a fade and a thin thumb) at the edge that has more; a pane row
   scrolled into view brings its tab row with it, so panes never appear without their tab.
   A fresh session starts in **Workspace**. A new workspace made without a name, from the dropdown, ⇧⌘N or
   `workspace.create`, gets a generated name such as **quiet-harbor** (word lists in
-  `workspace.name_adjectives` and `workspace.name_nouns`); **Create** in the dropdown keeps the name you typed. Right-click a tab or pane in the sidebar (or a tab in the title bar) to
-  rename it. In the workspace dropdown, right-click a workspace for its menu. **Change Color…** takes a
-  hex colour such as `#0f887b` (**Apply**); clear the field and apply to restore the palette colour. Seyal
-  saves the override and uses it on the workspace orb (pane edges never carry it). The default shortcuts are
-  Ctrl+Shift+F2 for a pane, Ctrl+Shift+F3 for a tab and Ctrl+Shift+F4 for a workspace. Closing uses
-  the existing confirmation with the affected workspace and shell count.
-  Closing a tab's last pane closes the tab (one confirmation shown as the pane's inline strip when a program is running, which `confirm.pane` turns off; an idle pane closes at once). The window passes
+  `workspace.name_adjectives` and `workspace.name_nouns`). (**Not in release 2026.12.16**) **Create** in the dropdown keeps the name you typed. Right-click a tab or pane in the sidebar (or a tab in the title bar) to
+  rename it. In the workspace dropdown, right-click a workspace and choose **Change Color…** in release
+  2026.12.16. The development menu offers swatches and **Custom Color…** and uses the chosen colour on
+  the workspace orb. (**Not in release 2026.12.16** applies to the swatches, new label and orb.) Enter a
+  hex colour such as `#0f887b` and click **Apply**. Clear the field and apply to restore the palette colour.
+  The default shortcuts are
+  Ctrl+Shift+F2 for a pane, Ctrl+Shift+F3 for a tab and Ctrl+Shift+F4 for a workspace. Sidebar closes
+  use the same [confirmation rules](term-keys.md) as keyboard closes.
+  Closing the last pane in a tab removes the tab when the workspace has another tab. On the development branch,
+  `confirm.pane` controls confirmation for a pane listed as running. A pane running only background commands
+  matched by `activity.ignore` can close without asking. A pending request from an agent in the pane or a close
+  that would also close the workspace still prompts. When confirmation is needed, Seyal asks inside the pane
+  if it is visible and its details are available. (**Not in release 2026.12.16**)
+  The development window passes
   `close_empty_workspace: true` to `pane.close`/`pane.terminate`, and Core then also closes that
   pane's own workspace when it becomes empty and another workspace remains: only that workspace,
   never other empty ones, and never the last workspace. Other unrestricted callers (CLI, MCP) get the
   same behaviour by passing the parameter; callers limited to panes or sessions, and pane tokens,
   may not pass it (denied); without it an empty tab stays. A workspace closed this
   way cannot be reopened: the toast says so and `pane.reopen` does not bring it back. Closing the
-  last pane anywhere closes the window. `tab.close` keeps following `mux.last_tab_behavior`.
+  last pane anywhere closes the window. `tab.close` keeps following `mux.last_tab_behavior`. (**Not in release 2026.12.16** applies to the automatic workspace close.)
 - **Sidebar depth and placement.** Press Cmd+Shift+P on macOS or Ctrl+Shift+P on Linux and search for
   **Sidebar: Tabs Only** or **Sidebar: Tabs and Panes**, and **Tabs: In the Sidebar** or **Tabs: In the
   Title Bar** (`ui.tabs`). With the tabs in the title bar they are capsules in a tray after the
   workspace button; the active one is raised. The tabs are in the title bar too whenever the sidebar is
-  hidden or has given way to the right panel in a narrow window. Either way the pane grid starts right under the title bar.
-- **Agents and processes.** A section pinned to the bottom of the sidebar, always shown while the sidebar
-  is: every agent with its state chip (needs you, working, done, failed), its tab and folder, and a Show
-  action on hover; the running background processes are listed under the agents. Drag the divider above
-  it to resize, or click its header to fold it to the header; it never disappears. It reads the same
-  state as the bell's inbox. With `ui.tabs = titlebar` the sidebar stays and is only this section, at
-  full height. The section is as tall as its content, up to the room the tab list leaves free (never
-  under 224 pt while it has that much to show); a longer list scrolls and ends in an "N more" line. A
-  height you dragged is kept as set (`ui.agents_height`; the default, 224, follows the content). On the
-  rail the agents and then the processes are small tiles below the tabs, with a "+N" tile for what does
-  not fit.
+  hidden or has given way to the right panel in a narrow window. Either way the pane grid starts right under the title bar. (**Not in release 2026.12.16**)
+- **Agents & processes.** The visible sidebar lists agents and running programs. Select a row
+  with a pane location to go there. With tabs in the full sidebar, click the section header to fold or
+  open it and drag the divider above the open section to resize it. Seyal remembers the height
+  (`ui.agents_height`) and folded state. With `ui.tabs = titlebar`, the section fills the sidebar.
+  On the rail, agents and processes are small tiles and **+N** counts items that do not fit.
+  (**Not in release 2026.12.16**)
 - **Modes.** The sidebar is full, the rail (`ui.sidebar = collapsed`) or hidden. Cmd+\ switches
   full and rail (`panel.toggle {panel: compact}`); Cmd+Option+\ shows or hides it. The sidebar's
   context menu has Collapse to Rail or Expand Sidebar. Settings and the menus call the stored value `collapsed` Rail.
-- **Rename in place.** Double-click a tab, pane or workspace name to edit it where it is: Enter keeps the
-  name, Escape cancels, a click elsewhere keeps it. The dialog stays for names that are not on screen
-  (the rail). The Rename item of the context menu and the palette actions use the same field.
-- **Context menus.** Right-click a tab (rename, move tabs to the title bar or sidebar), a pane row, the
-  empty sidebar (New Tab, Collapse to Rail or Expand Sidebar, move tabs), the title-bar tab tray (move
-  tabs to the sidebar) or the workspace button or a workspace row (rename, Show in Finder, copy ID,
-  a row of colour swatches, Close Workspace in red).
+  (**Not in release 2026.12.16** applies to the rail and these shortcuts.)
+- **Rename in place.** Double-click a tab or pane row in the full sidebar, a title-bar tab capsule, or
+  the workspace button in the title bar. Enter or a click elsewhere keeps the name, and Escape cancels.
+  Use Rename in the workspace row’s menu. In the release palette, choose `workspace.rename`, `tab.rename` or `pane.title` for the active workspace, active tab or focused pane. Type the new name and press Enter.
+  (**Not in release 2026.12.16** applies to inline rename.)
+- **Context menus.** A tab or empty sidebar offers to move tabs to the other placement. The title-bar tab tray offers **Move Tabs to Sidebar**. The empty sidebar also offers **New Tab** and either **Collapse to Rail** or **Expand Sidebar**. A pane row offers rename. The workspace button and workspace rows offer rename, copy ID, colour swatches and close. A workspace with an absolute folder also offers **Show in Finder** on macOS or **Show in File Manager** on other Unix systems.
 - **Pane headers** keep one row. The title is never cut while it fits; the path gives way first (its start
   is elided), then the status chip drops its word and becomes a coloured dot. The controls (pop out, split, expand,
   close) show on the focused pane and the one under the pointer, in one row at the right; a narrow header has
   fewer of them (close and expand first) rather than a second row, and a pane that does not show them gives
   their room to the title and path.
-- **Floating pane.** With more than one pane in the tab, a header's **Pop Out** control (`pane.float_toggle`; ⌘⌥O / Ctrl+Alt+O) lifts that pane out of the tiling to float above it as a card with the floating elevation and the focus ring. Core stores one floating pane per tab and its rectangle as fractions of the tab area (`pane.float_rect`), so it survives window resizes and a restart; the pane keeps its place in the split tree, so **Pop In** (`pane.dock`) returns it exactly where it was. Closing the other tiles docks it. A pop-out or pop-in glides over `fast` like any layout change and is instant under reduced motion; dragging the header or an edge draws only while the pointer moves. A tab with one pane has nothing to pop out of: the control is absent and the action is refused.
-- **Hold-key hints.** The tab number badges sit over each sidebar row's tile, so they cover no title,
-  subtitle or status chip; the bell's badge stops short of its count, and a badge that would still touch
-  the count (the right-panel button's) hangs below its button. No badge overlaps another badge or a pip.
+- **Floating pane.** With more than one pane in the tab, a header's **Pop Out** control (`pane.float_toggle`; ⌘⌥O / Ctrl+Alt+O) lifts that pane out of the tiling to float above it as a card with the floating elevation and the focus ring. Core stores one floating pane per tab and its rectangle as fractions of the tab area (`pane.float_rect`), so it survives window resizes and a restart; the pane keeps its place in the split tree, so **Pop In** (`pane.dock`) returns it exactly where it was. Closing the other tiles docks it. A pop-out or pop-in glides over `fast` like any layout change and is instant under reduced motion; dragging the header or an edge draws only while the pointer moves. A tab with one pane has nothing to pop out of: the control is absent and the action is refused. (**Not in release 2026.12.16**)
+- **Hold-key hints.** Hold Cmd on macOS or Ctrl+Shift elsewhere for badges. In the sidebar, the badges
+  sit over the tiles of visible tabs 1–9 in the active workspace. Workspace rows need a quick slot to show a badge.
+  The toolbar shows badges for Sidebar, Changes, Notifications and New Tab when those controls are visible.
+  The bell’s badge stops short of its count, and the right-panel badge moves below its button if it needs space.
 - **Jump to anything.** The title bar has a 190 x 32 pt field (tray fill, search glyph, the palette chord at
   its right) before the bell. A click runs the same open-palette action as the shortcut and the menu. It
   hides when the bar lacks room beside the workspace button, and tabs in the title bar keep their room
@@ -103,12 +106,13 @@ window side; both have tests).
   short label under it, the status dot on the tile and the active tab on the lens. Click selects a tab;
   right-click opens its menu. Drag the sidebar's right edge to resize it; narrower than about 210 pt it
   snaps to the rail, and dragging the rail's edge out past that expands it. Double-click the edge to return
-  to the default width (`ui.sidebar_width`, 41 cells, about 256 pt).
-- **Tab labels.** Automatic names use **Terminal 1**, **Terminal 2**, and so on in workspace order.
-  Custom names persist across restarts. Directory details belong to panes. Drag a tab capsule in the
-  title bar to reorder tabs.
+  to the default width (`ui.sidebar_width`, 41 cells, about 256 pt; **Not in release 2026.12.16**, when the default is 32).
+- **Tab labels.** Release 2026.12.16 uses **Terminal 1**, **Terminal 2**, and so on for unnamed tabs.
+  On the development branch an unnamed tab uses the focused pane’s project or, when no project is
+  known, its folder. Custom names persist across restarts. Drag a title-bar tab capsule to reorder tabs.
+  (**Not in release 2026.12.16** applies to project and folder naming and the new capsules.)
 - **Pane labels.** The first line shows the pane's name or path. The second line shows the
-  foreground executable, such as `zsh` or `node`. Hover over a pane row for the full directory.
+  foreground executable, such as `zsh` or `node`. With `ui.show_pane_cwd` on, hover over a pane row for its working directory when known.
   When an agent reports a state, the pane's status text and dot reflect it. Amber means the
   agent needs you: a `!` mark is an approval ("Approval") and a `?` mark is a
   question ("Needs input"). Blue means working, green means success, red means failure, and
@@ -124,9 +128,10 @@ window side; both have tests).
   records shell prompt and command exit states. **Idle** means the shell reached its prompt,
   and **Succeeded** means the preceding command exited with zero. Those states stay out of
   ordinary shell and tool labels. Agents and Background remain global.
-- **Right panel.** One card with a Changes / Files / Activity segment, a close button and a hairline. It is
-  closed until you open it (`ui.right_panel = hidden`, the default); `changes` / `files` / `activity` pin a
-  segment. Drag its left edge to resize (`ui.right_panel_width`, double-click resets). Changes and Files rows
+- **Right panel.** The release has Changes and Files. The development branch adds Activity and
+  keeps the panel closed until you open it (`ui.right_panel = hidden`, the default). Drag its left edge
+  to resize (`ui.right_panel_width`, double-click resets). (**Not in release 2026.12.16** applies to
+  Activity, the new default and resizing.) Changes and Files rows
   are 30 pt with a status or kind tile; the diff shows hunks and lines only. Empty states say what is
   missing: no repository, no changes, no folder, no agent activity.
 - **Auto-show.** `ui.right_panel = auto` shows the right panel while the focused pane has an

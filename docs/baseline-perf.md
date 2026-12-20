@@ -8,9 +8,11 @@ Starting reference: `full-implementation` `3063abcd28153ba7604da0e6f5581eaed458b
 - An exported `RUSTUP_TOOLCHAIN` overrides `rust-toolchain.toml`; unset it, or set it to 1.100.1.
 - Dependencies: `Cargo.lock` is committed; always pass `--locked`. Profile: `release` with cargo defaults (no custom `[profile.release]`).
 
+Clone the repository or use a fresh worktree. `make build` runs `cargo build --release --locked --workspace` through the Zig wrapper.
+
 ```sh
-git clone https://github.com/seyal-org/seyal && cd seyal   # or a fresh worktree
-make build            # = cargo build --release --locked --workspace, through with-zig.sh
+git clone https://github.com/seyal-org/seyal && cd seyal
+make build
 ```
 
 Historical results are retained by revision in the sample directory. Verified on 3063abc (built with 1.100.1 although it has no toolchain file), 795a926 and the candidate; each build succeeded with `--locked`. A failed build prints the last log lines, the command, the toolchain and the log path, and exits 1.
