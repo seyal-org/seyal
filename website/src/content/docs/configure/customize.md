@@ -27,11 +27,11 @@ Use the config file for custom key sequences, file-based overrides and advanced 
 
 | In the file | What it does |
 | --- | --- |
-| `[keys]` | Add file-based bindings and custom sequences such as `"ctrl+b d"`. Use `"none"` to turn off a registry default. On the development branch, press **Tab** in the palette to include advanced commands, then choose **Keyboard Shortcut Style…** and the prefix preset. (**Not in release 2026.12.16**) Use **Cmd+?** to check the result. |
+| `[keys]` | Add file-based bindings and custom sequences. Release 2026.12.16 includes defaults such as `"ctrl+b d"`. If you relied on those defaults, recover them on the development branch by pressing **Tab** in the palette and choosing the prefix preset under **Keyboard Shortcut Style…**. (**Not in release 2026.12.16**) Use `"none"` to disable a registry default and **Cmd+?** to check your bindings. |
 | `[actions."pane.split"]` (**Not in release 2026.12.16**) | Rename a command in the palette, hide or show it, add search words, and set how its form asks for details. |
 | `[workspace_colors]` | Give a workspace a color by its exact name. In the release, right-click a workspace and choose **Change Color…**. On the development branch, use a swatch or **Custom Color…** in the workspace menu (**Not in release 2026.12.16**). |
 | Test runners (**Not in release 2026.12.16**) | Programs such as `cargo test`, `go test`, `npm test`, `pytest`, `jest` and `vitest` get a flask tile, and the sidebar names `cargo test` rather than `cargo`. Add your own in `ui.process_icons`, for example `test #2fa36b make+check` (a `+` joins a program and its subcommand). |
-| Settings that suit text (**Not in release 2026.12.16**) | `update.release_source`, `ui.sidebar_row`, `term.title_template`, `ui.process_icons`, `workspace.name_adjectives`, `workspace.name_nouns`, `mux.column_presets`, `term.font_fallback`, `ui.project_markers`, `agents.wrappers`, `activity.ignore`, `mcp.tools_allow`, `mcp.tools_deny`, `browser.extra_args`, `browser.allowed_schemes`, `term.theme_mode`, `term.theme_light` and `term.theme_dark`. The window shows each value under Advanced > **Configuration file only** and copies the TOML line for you, except `ui.sidebar_row`, which only other clients use and the window does not list. |
+| Settings that suit text | `update.release_source`, `ui.sidebar_row`, `term.title_template`, `ui.process_icons`, `workspace.name_adjectives`, `workspace.name_nouns`, `mux.column_presets`, `term.font_fallback`, `ui.project_markers`, `agents.wrappers`, `activity.ignore`, `mcp.tools_allow`, `mcp.tools_deny`, `browser.extra_args`, `browser.allowed_schemes`, `term.theme_mode`, `term.theme_light` and `term.theme_dark`. The development Settings window shows these under Advanced > **Configuration file only** with a **Copy TOML** button, except `ui.sidebar_row`, which only other clients use. (**Not in release 2026.12.16** applies to the Settings window.) |
 
 The config file also holds finer settings such as sidebar spacing and the sequence timeout. The first part of a key in the [settings reference](/configure/config-reference/) is its table name. For example, `confirm.pane` is `pane` in the `[confirm]` table.
 
@@ -127,7 +127,7 @@ Keep Mac Awake is not a setting. It is off every time Seyal starts and is not sa
 
 ## Who can change what
 
-In release 2026.12.16, `settings.set` requires the `approve` scope for `mcp.grant`, `update.auto_check` and `update.release_source`. The development branch also checks that scope for resets of consent settings, adds `timeline.*` to the protected keys, and holds changes from the config file. (**Not in release 2026.12.16**)
+In release 2026.12.16, `settings.set` requires the `approve` scope for `mcp.grant`, `update.auto_check` and `update.release_source`. Reload applies valid values from the configuration file for those keys. The development branch also checks that scope for resets of consent settings, adds `timeline.*` to the protected keys, and holds file changes to those settings for approval. (**Not in release 2026.12.16**)
 
 When the file asks for a different value, Seyal keeps the approved value and lists the change in `seyal --ctl config.issues`. Respond in the window or use `seyal --ctl request.list` and `request.answer` from a terminal outside Seyal. If you decline, Seyal remembers the rejected value and asks at most once every 10 minutes if it changes again. (**Not in release 2026.12.16**)
 

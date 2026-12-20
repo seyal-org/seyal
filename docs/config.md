@@ -11,8 +11,9 @@ A bad entry is reported with its line and omitted from the parsed values. Reload
 setting if its new value is invalid or its entry is removed. On the development branch, consent settings retain their approved values pending approval. (**Not in release 2026.12.16**)
 A TOML syntax error leaves the last good settings active. The runtime polls the file every 2 s and applies it when it changes.
 Use `config.reload` to apply the file immediately, or choose **Reload Configuration File** in the palette (**Not in release 2026.12.16**). Shared changes made with
-`settings.set` persist in app data. Overrides sent with a `client` ID last only for the running service. On startup
-or reload, the file reapplies ordinary settings it lists, and consent settings follow the approval flow below.
+`settings.set` persist in app data. Overrides sent with a `client` ID last only for the running service. Release 2026.12.16
+applies valid file values on startup and reload. On the development branch, file changes to consent settings follow
+the approval flow below. (**Not in release 2026.12.16**)
 No action opens the file in an editor: `config.path` prints where it is.
 
 The Settings window has eleven pages (General, Interface, Themes, Terminal, Workspaces, Shortcuts, Agents, Browser, Notifications, Privacy, Advanced). Advanced > **Configuration file only** has copyable TOML for settings such as `term.title_template`. (**Not in release 2026.12.16**)
@@ -68,7 +69,7 @@ a swatch or **Custom Color…** to save the entry. In the custom colour field, c
 layout state through the API takes priority until you change that workspace's colour in the window.
 
 **Keys**: `[keys] split_right = "cmd+d"`, or `"none"` to switch the name's core default off. A name is an action id or one
-of the short names listed in the example file. Sequences use spaces (`"ctrl+b d"`). On the development branch, press **Tab** in the palette to include advanced commands, then choose **Keyboard Shortcut Style…** and the prefix preset to install the shipped sequences. (**Not in release 2026.12.16**) The file’s bindings and runtime overrides take precedence over defaults.
+of the short names listed in the example file. Sequences use spaces (`"ctrl+b d"`). Release 2026.12.16 ships default sequences. If you relied on those defaults, recover them on the development branch by pressing **Tab** in the palette and choosing the prefix preset under **Keyboard Shortcut Style…**. (**Not in release 2026.12.16**) The file’s bindings and runtime overrides take precedence over defaults.
 Term's fixed leader shortcuts (docs/term-keys.md) are outside the registry, so `"none"` cannot disable them. On the development branch, `[keys]` refuses bindings for actions that hold `approve` or `admin`, or change settings, approvals or access. Both `config check` and `config.issues` report the entry as not allowed. The `keys.bind`, `keys.unbind`, `keys.reset` and `keys.preset` actions refuse any token. (**Not in release 2026.12.16**)
 
 **Command names.** The following palette customizations are **Not in release 2026.12.16**. The palette shows customer titles and descriptions that Core ships as data
@@ -211,8 +212,11 @@ lives in `seyal-term`, so Core and `seyalctl` still make no network calls. Linux
 
 One row per entry of the settings registry, grouped as the Settings window groups them, with the default the registry
 ships (the same values as [config.example.toml](config.example.toml)). A setting saved to the *config file* is
-`portable`; the others are saved in the app data. A setting marked *needs consent* can only be changed through an action by a caller holding the `approve` scope, so no agent profile or token can turn it on. The config file does not apply one by itself: a different file value is held, the approved value stays, an approval request is raised, and `config.issues` lists it as held. See [consent hardening](design/consent-hardening.md), [security](security.md) and [upgrade](upgrade.md). A test in `seyal-core` (`tests/config_docs.rs`) fails when a registry setting is missing from this
-table or from the website's settings reference, or when a default differs.
+`portable`. Other settings are saved in app data. Release 2026.12.16 requires the `approve` scope for direct `settings.set`
+calls on `mcp.grant`, `update.auto_check` and `update.release_source`. The development branch adds `timeline.*`, checks
+that scope for consent resets and holds configuration-file changes to consent settings for approval. (**Not in release 2026.12.16**)
+See [consent hardening](design/consent-hardening.md), [security](security.md) and [upgrade](upgrade.md).
+`tests/config_docs.rs` checks this table and the website reference against the registry defaults.
 
 ### Appearance
 
@@ -332,7 +336,7 @@ table or from the website's settings reference, or when a default differs.
 | `timeline.scope` | `"agents"` | app data | Which panes the timeline records: those with an agent, or every pane (needs consent: a person must change it) |
 | `timeline.max_age_mins` | `60` | app data | Minutes a state segment or snapshot is kept (needs consent: a person must change it) |
 | `update.last_check_status` | `""` | Seyal writes it | UTC date (YYYY.MM.DD) of the latest automatic update check; it keeps the check to once a day (a record, not a preference) (read only) |
-| `update.auto_check` | `false` | app data | At most once a day on start, look for a newer Seyal release (one request to the release source, no identifier sent). Changes require approval. Use the palette action or `update.latest` to check on request |
+| `update.auto_check` | `false` | app data | At most once a day at startup, check the release address for a newer Seyal. Direct changes with `settings.set` require the `approve` scope. The development branch holds configuration-file changes for approval. (**Not in release 2026.12.16** applies to file approval.) |
 | `mcp.grant` | `true` | app data | Let an untokened local MCP adapter use the shared profile. Release 2026.12.16 defaults to off. On the development branch, fresh installs default to on and existing installs keep their approved choice. Change it under Settings > Agents > **Integrate with installed agents**. File changes require approval. See [agent integration](design/agent-integration-default.md). (**Not in release 2026.12.16**) |
 | `clipboard.remote_write` | `false` | app data | Allow clipboard writes that come from a remote origin |
 
@@ -363,7 +367,7 @@ table or from the website's settings reference, or when a default differs.
 | `term.theme_dark` | `"dark"` | config file | Theme (built-in or saved name) for a dark appearance in auto mode |
 | `agents.wrappers` | `""` | app data | Wrapper process names (comma-separated or JSON array) to merge with manifest defaults for automatic agent detection |
 | `agent.hook_post_tool` | `false` | app data | Install an agent hook that runs after every tool call, so an answered approval ends at once (one process per tool call; any finished tool ends a pending approval; reinstall hooks after changing it) |
-| `activity.ignore` | `""` | app data | Program names (comma-separated or JSON array) the inbox's Working group and the Agents & processes list leave out, e.g. helper processes an agent starts |
+| `activity.ignore` | `""` | app data | Filter terminal background processes by program name, including in release 2026.12.16. Use comma-separated names or a JSON array. The development sidebar’s **Agents & processes** and the inbox’s **Working** group also use the filtered list. (**Not in release 2026.12.16** applies to those views.) |
 | `activity.show_args` | `false` | app data | Show a background process's full command line (credentials masked) instead of only its program name |
 | `browser.executable` | `""` | app data | Browser the agent browser runs: a program name on PATH or a full path to any Chromium-family browser. Empty finds one (see docs/config.md) |
 | `browser.headed` | `false` | app data | Open agent browsers as visible windows by default (browser.open headed:true does it for one) |
@@ -372,7 +376,7 @@ table or from the website's settings reference, or when a default differs.
 | `mcp.profile` | `"curated"` | app data | Tools the MCP server offers agents: a short curated set, or every action |
 | `mcp.tools_allow` | `""` | app data | Extra action names (comma separated) to expose as MCP tools in the curated profile |
 | `mcp.tools_deny` | `""` | app data | MCP tool names (comma separated) to hide from agents |
-| `update.release_source` | `""` | app data | HTTPS address for manual and automatic window update checks. Empty uses the project’s GitHub releases. For a CLI override, pass `source` to `update.latest`. Changing the setting requires approval |
+| `update.release_source` | `""` | app data | HTTPS address for manual and automatic window update checks. Empty uses the project’s GitHub releases. For a CLI override, pass `source` to `update.latest`. Direct changes with `settings.set` require the `approve` scope. The development branch holds configuration-file changes for approval. (**Not in release 2026.12.16** applies to file approval.) |
 | `core.restore` | `"on"` | app data | Recreate the saved layout with new shells when the daemon starts |
 
 ### Limits

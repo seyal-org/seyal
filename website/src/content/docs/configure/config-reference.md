@@ -133,7 +133,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `timeline.scope` | `"agents"` | Record panes that have an agent, or every pane. Only you can change it: a program needs your approval. (Not in release 2026.12.16) |
 | `timeline.max_age_mins` | `60` | Older state changes and screens are deleted automatically. Only you can change it: a program needs your approval. (Not in release 2026.12.16) |
 | `update.last_check_status` | `""` | The UTC date recorded for the latest automatic update check. |
-| `update.auto_check` | `false` | Once a day, ask the release address whether a newer Seyal exists. It sends nothing else. Only you can change it: a program needs your approval. |
+| `update.auto_check` | `false` | Once a day at startup, check the release address for a newer Seyal. Direct changes with `settings.set` require the `approve` scope. The development branch holds configuration-file changes for approval. (**Not in release 2026.12.16** applies to file approval.) |
 | `mcp.grant` | `true` | Allow local MCP adapters without a token to use the shared profile. Release 2026.12.16 defaults to off. On the development branch, fresh installs default to on and existing installations keep their approved choice. Change it under **Settings > Agents > Integrate with installed agents**. Changes made through the config file require your approval. (**Not in release 2026.12.16**) Scoped tokens have their own grants. |
 | `clipboard.remote_write` | `false` | Allow clipboard writes that come from a remote host. |
 
@@ -141,7 +141,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 
 | Key | Default | Use |
 | --- | --- | --- |
-| `keys.prefix` | `"ctrl+b"` | Chord that starts a key sequence. Separate several with commas. On the development branch, press **Tab** in the palette to include advanced commands, then choose **Keyboard Shortcut Style…** and the prefix preset to install sequences such as `ctrl+b d`. (**Not in release 2026.12.16**) |
+| `keys.prefix` | `"ctrl+b"` | Chord that starts a key sequence. Separate several with commas. Release 2026.12.16 ships default sequences such as `ctrl+b d`. To recover those defaults after upgrading to the development branch, press **Tab** in the palette and choose the prefix preset under **Keyboard Shortcut Style…**. (**Not in release 2026.12.16**) |
 | `keys.sequence_timeout_ms` | `900` | How long a started sequence waits for its next key. |
 | `keys.repeat_ms` | `600` | How long a repeatable binding stays armed after it ran. 0 never repeats. |
 | `palette.keep_advanced` | `false` | Keep advanced commands in the command palette when you open it again. (Not in release 2026.12.16) |
@@ -164,7 +164,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `term.theme_dark` | `"dark"` | The theme used when the appearance is dark and the theme follows it. A built-in or saved theme name. |
 | `agents.wrappers` | `""` | Programs, such as a launcher script, that start an agent for you, so Seyal still recognises it. Added to the built-in list. Separate them with commas. |
 | `agent.hook_post_tool` | `false` | Adds a small step after every tool call an agent makes, so an approval you answered clears at once. Each tool call starts one extra process. After changing it, run seyal --ctl hook install claude --yes (or codex --yes) again. (Not in release 2026.12.16) |
-| `activity.ignore` | `""` | Programs the inbox's Working group and the Agents & processes list skip, such as helpers an agent starts. Separate them with commas. |
+| `activity.ignore` | `""` | Filter terminal background processes by program name, including in release 2026.12.16. Separate names with commas. The development inbox’s **Working** group and the sidebar’s **Agents & processes** also use the filtered list. (**Not in release 2026.12.16** applies to those views.) |
 | `activity.show_args` | `false` | Show a background program's whole command line, with passwords masked, instead of only its name. |
 | `browser.executable` | `""` | The Chromium-based browser agents drive: a program name or a full path. Empty finds one for you. |
 | `browser.headed` | `false` | Open agent browsers as visible windows. Off runs them without a window. |
@@ -173,7 +173,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `mcp.profile` | `"curated"` | Offer agents a short curated set of Seyal's actions, or every action. |
 | `mcp.tools_allow` | `""` | Actions to add to the short list, separated by commas. |
 | `mcp.tools_deny` | `""` | Tools to hide from agents, separated by commas. |
-| `update.release_source` | `""` | HTTPS address for manual and automatic window update checks. Empty uses the project’s GitHub releases. Pass a `source` argument to use another address with `seyal --ctl update.latest`. Changing the setting requires approval. |
+| `update.release_source` | `""` | HTTPS address for manual and automatic window update checks. Empty uses the project’s GitHub releases. Pass a `source` argument to use another address with `seyal --ctl update.latest`. Direct changes with `settings.set` require the `approve` scope. The development branch holds configuration-file changes for approval. (**Not in release 2026.12.16** applies to file approval.) |
 | `core.restore` | `"on"` | When Seyal's background service starts, recreate the saved layout with fresh shells. |
 
 ### Limits

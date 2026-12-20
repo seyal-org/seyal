@@ -16,15 +16,15 @@ Short rules for a program that reads or changes Seyal's settings. Details: [conf
 
 ## Change
 
-- At run time: `settings.set {key, value}`. It checks the value and is not saved in the file. `{config:true}` also saves a portable setting in the file (needs `approve`).
-- File edit: validate the full new text, write it to a new `.toml` file in the same folder, rename it over the old one, then `config.reload` and read back with `config.origin`.
+- At run time, `settings.set {key, value}` checks the value. `{config:true}` also saves a portable setting in the file.
+- For a TOML edit, validate the full new text, resolve any symlink, and replace the target. Keep the original if migrating a legacy `.conf` file. Reload with `config.reload` and read back with `config.origin`. See the [agent configuration guide](https://seyal-org.github.io/seyal/agents/configuration/#edit-the-config-file-safely).
 - An MCP grant can read and validate but cannot call `settings.set` or `config.reload`; do not look for a way around that.
 
 ## Leave to a person
 
 Design and limits: [consent hardening](design/consent-hardening.md), [security](security.md), [upgrade](upgrade.md).
 
-- `mcp.grant`, `update.auto_check`, `update.release_source` and every `timeline.` setting need the `approve` scope through an action. Ask first, showing the exact line.
+- Release 2026.12.16 checks the `approve` scope on direct `settings.set` calls for `mcp.grant`, `update.auto_check` and `update.release_source`. Reload applies valid file values for those keys. The development branch adds `timeline.*` and checks the scope for resets of consent settings. (**Not in release 2026.12.16**) Ask the person and show the change.
 - The file does not apply them by itself: Seyal keeps the approved value, raises an approval request, and lists the change in `config.issues` as held (the `config check` command line prints only parse problems and disallowed `[keys]` entries; the `config.check` action also returns `held`). Only a caller with `approve` answers it, and agents and tokens never have it. A "no" is remembered for the same file content, with a 10-minute pause per key. (Not in release 2026.12.16)
 - A program in a pane or job without a valid token can only read and type in its own pane. A pane's own token keeps its scopes. Tools started in a pane (an MCP server) must inherit the pane's environment. A person changes settings from a terminal outside Seyal or the Settings window. (Not in release 2026.12.16)
 - `keys.*` writes refuse any token, and `[keys]` entries for approving, admin, settings, approval or access actions are ignored and listed as not allowed. (Not in release 2026.12.16)

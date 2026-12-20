@@ -395,11 +395,13 @@ def update_guide_checks(box: Sandbox) -> None:
 
 def settings_reset_guide_checks(box: Sandbox) -> None:
     """Replay the bulk reset last, since it resets the shared settings of this fixture."""
-    config = Path(box.call("config.init")["path"]).resolve()
-    if not config.is_relative_to(box.home.resolve()):
+    config = Path(box.call("config.path")["path"]).resolve()
+    if not config.parent.is_relative_to(box.home.resolve()):
         raise RuntimeError("refusing to edit a settings-reset fixture outside the sandbox profile")
     contents = b'version = 1\n\n[term]\ncursor_style = "bar"\n'
-    config.write_bytes(contents)
+    config.parent.mkdir(parents=True, exist_ok=True)
+    with config.open("xb") as fixture:
+        fixture.write(contents)
 
     def file_setting_applied() -> bool:
         origin = box.call("config.origin", {"key": "term.cursor_style"})

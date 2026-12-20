@@ -49,14 +49,17 @@ window side; both have tests).
   saves the override and uses it on the workspace orb (pane edges never carry it). The default shortcuts are
   Ctrl+Shift+F2 for a pane, Ctrl+Shift+F3 for a tab and Ctrl+Shift+F4 for a workspace. Closing uses
   the existing confirmation with the affected workspace and shell count.
-  Closing a tab's last pane closes the tab (one confirmation shown as the pane's inline strip when a program is running, which `confirm.pane` turns off; an idle pane closes at once). The window passes
+  Closing the last pane in a tab removes the tab when the workspace has another tab. On the development branch,
+  `confirm.pane` controls the inline confirmation for a pane running a program. A pending agent request in the pane
+  or a close that would also close the workspace still prompts. (**Not in release 2026.12.16**)
+  The development window passes
   `close_empty_workspace: true` to `pane.close`/`pane.terminate`, and Core then also closes that
   pane's own workspace when it becomes empty and another workspace remains: only that workspace,
   never other empty ones, and never the last workspace. Other unrestricted callers (CLI, MCP) get the
   same behaviour by passing the parameter; callers limited to panes or sessions, and pane tokens,
   may not pass it (denied); without it an empty tab stays. A workspace closed this
   way cannot be reopened: the toast says so and `pane.reopen` does not bring it back. Closing the
-  last pane anywhere closes the window. `tab.close` keeps following `mux.last_tab_behavior`.
+  last pane anywhere closes the window. `tab.close` keeps following `mux.last_tab_behavior`. (**Not in release 2026.12.16** applies to the automatic workspace close.)
 - **Sidebar depth and placement.** Press Cmd+Shift+P on macOS or Ctrl+Shift+P on Linux and search for
   **Sidebar: Tabs Only** or **Sidebar: Tabs and Panes**, and **Tabs: In the Sidebar** or **Tabs: In the
   Title Bar** (`ui.tabs`). With the tabs in the title bar they are capsules in a tray after the

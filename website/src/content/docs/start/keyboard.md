@@ -17,7 +17,7 @@ description: "Find the default shortcuts and inspect your effective bindings."
 | Open or close the notifications inbox (not in release 2026.12.16) | Cmd+Shift+B |
 | Open or close the [Connections popover](/terminal/connecting-machines/#see-your-connections) (**Not in release 2026.12.16**) | Cmd+Shift+K |
 | View activity. The development branch opens the right panel’s Activity view (**Not in release 2026.12.16**). | Cmd+Option+0 |
-| [Undo a pane close](/terminal/session-state/) | Cmd+Shift+T |
+| [Undo a pane close](/terminal/session-state/) | Cmd+Shift+T or Cmd+P |
 | [Quit with `quit.behavior`](/terminal/session-state/) (**Not in release 2026.12.16**). With the default `"ask"`, quitting stops the service immediately when Seyal lists only idle shells. | Cmd+Q |
 | Rename the pane / tab / workspace | Ctrl+Shift+F2 / Ctrl+Shift+F3 / Ctrl+Shift+F4 |
 | Show changes / files | Cmd+Shift+G / Cmd+Shift+O |
@@ -52,4 +52,4 @@ The Keymap overlay lists every binding with the same title the palette uses and 
 
 ## Inspect and customize
 
-Press **Cmd+?** to see the effective bindings. On the development branch, open the palette and press **Tab** to include advanced commands. Choose **Keyboard Shortcut Style…** and the prefix preset to install sequences such as **Ctrl+B**, then **D**. (**Not in release 2026.12.16**) See [configuration](/configure/configuration/) to override a binding and the [full keyboard reference](https://github.com/seyal-org/seyal/blob/v2026.12.16/docs/term-keys.md) for additional defaults and platform differences.
+Press **Cmd+?** to see the effective bindings. Release 2026.12.16 includes sequences such as **Ctrl+B**, then **D** by default. If you relied on those defaults and upgrade to the development branch, press **Tab** in the palette and choose the prefix preset under **Keyboard Shortcut Style…** to install the shipped sequences again. (**Not in release 2026.12.16**) See [configuration](/configure/configuration/) to override a binding and the [full keyboard reference](https://github.com/seyal-org/seyal/blob/v2026.12.16/docs/term-keys.md) for additional defaults and platform differences.

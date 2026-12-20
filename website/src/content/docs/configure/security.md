@@ -1,11 +1,11 @@
 ---
 title: What Seyal protects
-description: Which settings only you can change, and what programs running inside Seyal can and cannot do.
+description: Which changes require approval, and what programs running inside Seyal can do.
 ---
 
-Seyal runs programs and agents for you under your own account. A few settings change what is recorded, what is shared or what an agent may do, so Seyal keeps them for you alone.
+Seyal runs programs and agents under your own account. Some settings that affect recording, sharing, or agent access have extra checks.
 
-## Settings only you can change
+## Settings that require approval
 
 In release 2026.12.16, `mcp.grant` defaults to `false`. Local MCP adapters without a token need you to enable it before they can use the shared profile.
 
@@ -27,8 +27,9 @@ Tools started inside a pane, such as an MCP server for an agent, must keep the p
 
 Key bindings run with your own authority when you press the key, so only you can change them (in the window, or with `seyal --ctl` from a terminal outside Seyal): a token or an agent cannot. A key binding, or a `[keys]` line in the configuration file, for a settings, approval or access action is refused; the config line is listed by `seyal --ctl config check` as not allowed and ignored. (Not in release 2026.12.16)
 
-## What this protects, and what it does not
+## Where these checks apply
 
-Protected: edits to these settings in the configuration file once Seyal has started, and programs running inside a pane or job without a valid token.
+- Release 2026.12.16 checks the `approve` scope on direct `settings.set` calls for the three keys above. Reload applies valid configuration values for those keys without an approval request.
+- On the development branch, Seyal also holds file changes to consent settings for approval and limits what programs without a token can do from a pane or managed job. (**Not in release 2026.12.16**)
 
-Not protected: Seyal runs as you, and so do your other programs. A program that deliberately detaches itself from its pane (its own session and a double fork), a program started by the system or by another login, and malware running as you are not recognised as running inside Seyal. Edits to Seyal's own settings store are not covered either, and a `[keys]` line in the configuration file for an ordinary action takes effect when you press that key. Seyal limits agents running in its panes and edits they make to your config file. It is not a defence against code that already controls your account.
+Seyal runs as you, and so do your other programs. The pane and job restrictions apply to processes Seyal identifies as running inside it. A `[keys]` entry for an ordinary action can still take effect when you press the key. Code running under your account can edit your configuration and state files directly.
