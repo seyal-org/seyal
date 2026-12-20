@@ -106,6 +106,23 @@ pub fn render(method: &str, v: &Value) -> (String, i32) {
                     ": already up to date"
                 }
             ));
+            if let Some(error) = v["ownership_error"].as_str() {
+                s.push('\n');
+                s.push_str(error);
+            }
+            if let Some(note) = v["ownership_note"].as_str() {
+                s.push('\n');
+                s.push_str(note);
+                if let Some(entries) = v["kept_user_entries"].as_array() {
+                    for entry in entries {
+                        s.push_str(&format!(
+                            "\n  {}: {}",
+                            entry["event"].as_str().unwrap_or(""),
+                            entry["command"].as_str().unwrap_or("")
+                        ));
+                    }
+                }
+            }
             (s, 0)
         }
         _ => (serde_json::to_string_pretty(v).unwrap_or_default(), 0),

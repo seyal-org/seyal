@@ -6,6 +6,7 @@
 //! it. No user file is edited without `confirm:true` and an explicit path, and a file that is not
 //! the expected JSON is never overwritten.
 
+use crate::hooks::{commit_locked_settings, lock_settings, open_settings_parent, read_settings_at};
 use crate::sync::LockExt;
 use std::{collections::BTreeMap, path::Path, sync::Arc, time::Duration};
 
@@ -15,7 +16,6 @@ use serde_json::{Value, json};
 use crate::agents::manifest::{LegacyHooks, LegacyMechanism};
 use crate::childenv::run_bounded;
 use crate::platform::clip;
-use crate::private::write_durable;
 use crate::redact::scrub;
 use crate::runtime::str_arg;
 use crate::runtime::{ActionSpec, CallResult, Runtime, err};
@@ -338,6 +338,7 @@ const TOML_END: &str = "# seyal-managed:end";
 
 /// The managed block for a TOML config: one top-level `notify` entry between marker lines.
 /// Only that block is ever added or removed; a `notify` the user wrote is never replaced.
+
 fn toml_install(pp: &Path, install: bool, confirm: bool, state: &str) -> CallResult {
     let snippet = |command| format!("notify = [\"/bin/sh\", \"-c\", {command:?}]");
     let snippet_new = snippet(report_cmd(state));
@@ -348,8 +349,21 @@ fn toml_install(pp: &Path, install: bool, confirm: bool, state: &str) -> CallRes
             "path must be an absolute path to a .toml config file",
         ));
     }
-    let original = crate::hooks::read_settings(pp, TOML_LIMIT)?;
-    let text = original.as_deref().unwrap_or_default();
+    let parent = open_settings_parent(pp, false)?;
+    let _lock = if confirm {
+        parent.as_ref().map(lock_settings).transpose()?
+    } else {
+        None
+    };
+    let snapshot = match &parent {
+        Some(dir) => read_settings_at(
+            dir,
+            Path::new(pp.file_name().unwrap_or_default()),
+            TOML_LIMIT,
+        )?,
+        None => None,
+    };
+    let text = snapshot.as_ref().map_or("", |(text, _)| text.as_str());
     let parsed = toml_edit::Document::parse(text).map_err(|e| {
         err(
             "refused",
@@ -403,14 +417,28 @@ fn toml_install(pp: &Path, install: bool, confirm: bool, state: &str) -> CallRes
     ];
     if !confirm {
         return Ok(
-            json!({"applied": false, "would_change": !unchanged, "changes": changes, "needs": "repeat with confirm:true to write; the file is backed up first"}),
+            json!({"applied": false, "would_change": !unchanged, "changes": changes, "needs": "repeat with confirm:true to write and keep a backup of existing settings"}),
         );
     }
     if !unchanged {
-        if let Some(original) = original {
-            crate::hooks::backup_settings(pp, ".seyal.bak", &original)?;
-        }
-        write_durable(pp, new.as_bytes()).map_err(|e| err("io", e.to_string()))?;
+        let parent = match parent {
+            Some(dir) => dir,
+            None => open_settings_parent(pp, true)?
+                .ok_or_else(|| err("io", "could not create settings directory"))?,
+        };
+        let _new_lock = if _lock.is_none() {
+            Some(lock_settings(&parent)?)
+        } else {
+            None
+        };
+        commit_locked_settings(
+            &parent,
+            pp,
+            snapshot.as_ref(),
+            &new,
+            TOML_LIMIT,
+            ".seyal.bak",
+        )?;
     }
     Ok(json!({"applied": !unchanged, "changes": changes, "idempotent": true}))
 }
@@ -418,6 +446,7 @@ fn toml_install(pp: &Path, install: bool, confirm: bool, state: &str) -> CallRes
 fn merge_hooks(
     doc: &mut Value,
     removals: &mut crate::hooks::Removals,
+    ownership: &mut crate::hooks::HookOwnership,
     legacy: &LegacyHooks,
     install: bool,
     kind: &str,
@@ -437,6 +466,7 @@ fn merge_hooks(
         doc,
         removals,
         rows,
+        ownership,
         |_, cmd| is_legacy_command(cmd),
         |event, cmd| {
             install && crate::hooks::profile_commands(kind, event).any(|generated| generated == cmd)
@@ -517,30 +547,77 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 ));
             }
             let install = p["op"].as_str().unwrap_or("install") != "uninstall";
-            let (original, mut doc) = crate::hooks::read_json_settings(pp)?;
+            let parent = open_settings_parent(pp, false)?;
+            let _lock = if p["confirm"] == true {
+                parent.as_ref().map(lock_settings).transpose()?
+            } else {
+                None
+            };
+            let snapshot = match &parent {
+                Some(dir) => read_settings_at(
+                    dir,
+                    Path::new(pp.file_name().unwrap_or_default()),
+                    crate::hooks::MAX_FILE,
+                )?,
+                None => None,
+            };
+            let original = snapshot.as_ref().map(|(text, _)| text.as_str());
+            let mut doc = crate::hooks::parse_json_settings(original)?;
             let before = doc.clone();
             let mut removals = crate::hooks::Removals::new();
-            let changes = merge_hooks(&mut doc, &mut removals, &legacy, install, kind)?;
-            let proposed = crate::hooks::rewrite_json_settings(
-                original.as_deref(),
-                &before,
-                &doc,
-                &removals,
-                false,
+            let state = rt.hook_ownership_state();
+            let mut ownership = crate::hooks::HookOwnership::load(&state, pp, parent.as_ref())?;
+            let changes = merge_hooks(
+                &mut doc,
+                &mut removals,
+                &mut ownership,
+                &legacy,
+                install,
+                kind,
             )?;
+            let proposed =
+                crate::hooks::rewrite_json_settings(original, &before, &doc, &removals, false)?;
             let unchanged = doc == before;
+            let mut result = json!({"applied": false, "changes": changes, "idempotent": true});
+            if !ownership.kept_user_entries.is_empty() {
+                result["kept_user_entries"] = json!(ownership.kept_user_entries);
+                result["ownership_note"] = json!(crate::hooks::UNRECORDED_HOOKS_NOTE);
+            }
             if p["confirm"] != true {
-                return Ok(
-                    json!({"applied": false, "would_change": !unchanged, "changes": changes, "needs": "repeat with confirm:true to write; the file is backed up first"}),
+                result["would_change"] = json!(!unchanged);
+                result["needs"] = json!(
+                    "repeat with confirm:true to write and keep a backup of existing settings"
                 );
+                return Ok(result);
             }
             if !unchanged {
-                if let Some(original) = original {
-                    crate::hooks::backup_settings(pp, ".seyal.bak", &original)?;
+                let parent = match parent {
+                    Some(dir) => dir,
+                    None => open_settings_parent(pp, true)?
+                        .ok_or_else(|| err("io", "could not create settings directory"))?,
+                };
+                let _new_lock = if _lock.is_none() {
+                    Some(lock_settings(&parent)?)
+                } else {
+                    None
+                };
+                let prepared = ownership.prepare(&state, pp, &parent)?;
+                commit_locked_settings(
+                    &parent,
+                    pp,
+                    snapshot.as_ref(),
+                    &proposed,
+                    crate::hooks::MAX_FILE,
+                    ".seyal.bak",
+                )?;
+                if let Err(e) = crate::hooks::HookOwnership::save(prepared) {
+                    result["ownership_error"] = json!(e.message);
                 }
-                write_durable(pp, proposed.as_bytes()).map_err(|e| err("io", e.to_string()))?;
+                result["applied"] = json!(true);
+            } else if let Some(parent) = &parent {
+                crate::hooks::HookOwnership::save(ownership.prepare(&state, pp, parent)?)?;
             }
-            Ok(json!({"applied": !unchanged, "changes": changes, "idempotent": true}))
+            Ok(result)
         }
         "adapter.negotiate" => {
             let agent = str_arg(&p, "agent")?.to_string();
@@ -696,72 +773,38 @@ mod hook_tests {
             .unwrap()
     }
 
-    /// An install made before approvals had their own event: `Notification` reported blocked.
     #[test]
-    fn reinstalling_replaces_the_old_notification_entry_and_uninstall_is_clean() {
-        let theirs = json!({"hooks": [{"type": "command", "command": "notify-send hi"}]});
-        let mut doc = json!({"model": "x", "hooks": {
-            "UserPromptSubmit": ours("working"),
-            "Notification": [theirs.clone(), ours("blocked")[0].clone()],
-            "Stop": ours("idle"),
-        }});
+    fn unrecorded_legacy_hooks_are_kept_and_reported() {
+        let old = json!({"model": "x", "hooks": {"Notification": ours("blocked")}});
+        let mut doc = old.clone();
         let kind = "claude";
         let legacy = legacy_of(kind);
-        let changes = merge_hooks(
-            &mut doc,
-            &mut crate::hooks::Removals::new(),
-            &legacy,
-            true,
-            kind,
-        )
-        .unwrap();
-        assert!(
-            changes.contains(&json!({"event": "Notification", "action": "removed"})),
-            "{changes:?}"
-        );
-        // Only the user's own notification hook is left; ours moved to the permission event.
-        assert_eq!(doc["hooks"]["Notification"], json!([theirs]));
-        assert!(
-            doc["hooks"]["PermissionRequest"][0]
-                .to_string()
-                .contains("approval")
-        );
-        assert_eq!(doc["model"], "x");
-        // Again: the same document.
-        let once = doc.clone();
-        merge_hooks(
-            &mut doc,
-            &mut crate::hooks::Removals::new(),
-            &legacy,
-            true,
-            kind,
-        )
-        .unwrap();
-        assert_eq!(doc, once);
-        // Uninstall leaves the user's entries and nothing of ours.
-        merge_hooks(
-            &mut doc,
-            &mut crate::hooks::Removals::new(),
-            &legacy,
-            false,
-            kind,
-        )
-        .unwrap();
-        assert_eq!(
-            doc,
-            json!({"model": "x", "hooks": {"Notification": [theirs]}})
-        );
-        // A legacy-only entry (nothing else of theirs) goes without leaving an empty list.
-        let mut old = json!({"hooks": {"Notification": ours("blocked")}});
-        merge_hooks(
-            &mut old,
-            &mut crate::hooks::Removals::new(),
-            &legacy,
-            true,
-            kind,
-        )
-        .unwrap();
-        assert!(old["hooks"].get("Notification").is_none(), "{old}");
+        let mut ownership = crate::hooks::HookOwnership::default();
+        for install in [true, true, false] {
+            merge_hooks(
+                &mut doc,
+                &mut crate::hooks::Removals::new(),
+                &mut ownership,
+                &legacy,
+                install,
+                kind,
+            )
+            .unwrap();
+            assert!(
+                ownership
+                    .kept_user_entries
+                    .iter()
+                    .any(|entry| entry["event"] == "Notification")
+            );
+            if install {
+                assert!(
+                    doc["hooks"]["PermissionRequest"][0]
+                        .to_string()
+                        .contains("approval")
+                );
+            }
+        }
+        assert_eq!(doc, old);
     }
 
     #[test]
