@@ -37,7 +37,7 @@ Ask the running Seyal, never a remembered list. Settings differ between versions
 
 4. To find an action by what it does, use `actions.search` with a `query`. `brief:true` returns short rows without the long technical text (**Not in release 2026.12.16**).
 
-A row with `portable:true` can be saved to the config file with `"config":true`. On the development branch, the Settings window also saves portable settings there when it can write the file. Other settings save in app data. (**Not in release 2026.12.16** applies to the Settings window.) Any setting can be written in the config file by hand.
+A row with `portable:true` can be saved to the config file with `"config":true` and the `approve` scope. On the development branch, the Settings window also saves portable settings there when it can write the file. Other settings save in app data. (**Not in release 2026.12.16** applies to the Settings window.) Any setting can be written in the config file by hand.
 
 ## Change a setting at run time
 
@@ -45,9 +45,9 @@ A row with `portable:true` can be saved to the config file with `"config":true`.
 seyal --ctl settings.set '{"key":"term.cursor_style","value":"bar"}'
 ```
 
-An invalid value is refused with `invalid_params` and exit 2. An unknown key returns `not_found` and exit 5. To save a portable setting in the config file as well as changing it at runtime, add `"config":true`. The write keeps comments and order, replaces the file atomically, and keeps a symlink in place.
+An invalid value is refused with `invalid_params` and exit 2. An unknown key returns `not_found` and exit 5. To save a portable setting in the config file as well as changing it at runtime, add `"config":true`. The file write requires the `approve` scope. It keeps comments and order, replaces the file atomically, and keeps a symlink in place.
 
-Use a [single-key reset](/configure/customize/#reset) for one preference. Add `"config":true` only when resetting a single portable setting and removing its file entry. A reset of multiple settings requires `"confirm":true`. On the development branch, a shared CLI reset that includes `mcp.grant` enables shared MCP access, including on upgraded installations that kept it off. (**Not in release 2026.12.16**)
+Use a [single-key reset](/configure/customize/#reset) for one preference. Add `"config":true` to remove a single portable setting’s file entry. This requires the `approve` scope. A reset of multiple settings requires `"confirm":true`. On the development branch, a shared CLI reset that includes `mcp.grant` enables shared MCP access, including on upgraded installations that kept it off. (**Not in release 2026.12.16**)
 
 ## Edit the config file safely
 

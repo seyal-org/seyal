@@ -6,7 +6,7 @@ Short rules for a program that reads or changes Seyal's settings. Details: [conf
 
 - Ask the running Seyal, not memory: `settings.list {query, limit}`; `settings.get {key, presentation:true}` adds the label, control, `consent` and `readonly`.
 - A row's `type` is its valid range or choices. `api.schema {action}` gives an action's inputs, scope and whether it changes anything; it does not list setting values.
-- `portable: true` means the Settings window and `config:true` save the setting in the config file; `false` means Seyal keeps it in its app data. Any setting can be written in the file by hand.
+- `portable: true` means the setting can be saved in the config file with `config:true` and the `approve` scope, or through the development Settings window. (**Not in release 2026.12.16** applies to the Settings window.) For `false`, Seyal saves it in app data. A person can write any setting in the file by hand.
 - `config.path` says where the file is. `config.print {changed:true}` and `config.origin {key}` say what differs from the defaults and which line set it.
 
 ## Check before you write
@@ -16,7 +16,7 @@ Short rules for a program that reads or changes Seyal's settings. Details: [conf
 
 ## Change
 
-- At run time, `settings.set {key, value}` checks the value. `{config:true}` also saves a portable setting in the file.
+- At run time, `settings.set {key, value}` checks the value. Add `config:true` to save a portable setting in the file or to remove its entry with a single-key `settings.reset`. Either file edit requires the `approve` scope.
 - For a TOML edit, validate the full new text, resolve any symlink, and replace the target. Keep the original if migrating a legacy `.conf` file. Reload with `config.reload` and read back with `config.origin`. See the [agent configuration guide](https://seyal-org.github.io/seyal/agents/configuration/#edit-the-config-file-safely).
 - An MCP grant can read and validate but cannot call `settings.set` or `config.reload`; do not look for a way around that.
 

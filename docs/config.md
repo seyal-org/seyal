@@ -5,8 +5,9 @@ New here? [Customize Seyal](https://seyal-org.github.io/seyal/configure/customiz
 
 **File**: `$SEYAL_CONFIG` (an absolute path), else `$XDG_CONFIG_HOME/seyal/config.toml`, else `~/.config/seyal/config.toml`
 (TOML, `version = 1`, at most 64 KiB). Every setting is one entry of
-`settings::DEFS` (`[term] font_size = 14`); documented defaults: [config.example.toml](config.example.toml)
-(`seyal-term --ctl config init` writes it without overwriting an existing file).
+`settings::DEFS` (`[term] font_size = 14`). See the defaults for [release 2026.12.16](https://github.com/seyal-org/seyal/blob/v2026.12.16/docs/config.example.toml)
+or the [development branch](config.example.toml), whose example includes keys marked **Not in release 2026.12.16** below.
+`seyal-term --ctl config init` writes the example for your build without overwriting an existing file.
 A bad entry is reported with its line and omitted from the parsed values. Reload resets a previously applied ordinary
 setting if its new value is invalid or its entry is removed. On the development branch, consent settings retain their approved values pending approval. (**Not in release 2026.12.16**)
 A TOML syntax error leaves the last good settings active. The runtime polls the file every 2 s and applies it when it changes.
@@ -21,8 +22,9 @@ The Settings window has eleven pages (General, Interface, Themes, Terminal, Work
 The **portable** settings (`portable: true` in `settings.get`: every `ui.*` setting and the 19 `term.*`
 settings `font_family`, `font_size`, `font_style`, `font_fallback`, `font_fallbacks`, `font_ligatures`, `line_height`, `theme`,
 `theme_file`, `theme_mode`, `theme_light`, `theme_dark`, `cursor_style`, `cursor_blink`, `copy_on_release`, `reduced_motion`,
-`animations`, `focus_follows_pointer` and `bell`) are saved to the config file by the Settings window and by
-`settings.set {config:true}`. Every other setting is saved in the app data (`settings.json` in the state directory, which no
+`animations`, `focus_follows_pointer` and `bell`) can be saved to the config file with
+`settings.set {config:true}` and the `approve` scope, or through the development Settings window. (**Not in release 2026.12.16** applies to the Settings window.)
+Every other setting is saved in the app data (`settings.json` in the state directory, which no
 file action can read or write) and can still be set in the file. `[keys]`, `[actions."id"]` and `[workspace_colors]`
 are file tables, not registry settings. Stored elsewhere and never in this file: layout, sessions, tokens, saved themes,
 redaction patterns (`privacy.config`), work records and history.
@@ -35,18 +37,19 @@ Removing a previously applied consent key from the file requests its default. A 
 control kind, option labels, unit, group, `consent`, `readonly` for records the program writes, `file_only`). The whole presented list is about 75 KB and fits one reply; `offset` and `limit` take a page if wanted (no total or cursor: a page shorter than `limit` is the last). The `section` filter matches the key's first part (`ui`, `term`), while `presentation.section` is the window's section; free-text `query` matches labels and help, and colour/color alike. These come from `settings_meta.rs`, so any client draws the same
 settings window. A setting with no entry there appears in Advanced with its registry description as help.
 
-**Config file only.** Settings marked `file_only:true` in `presentation` appear under Advanced > **Configuration file only** with a **Copy TOML** button. They are `update.release_source`, `ui.sidebar_row` (hidden in the window), `term.title_template`, `ui.process_icons`, `workspace.name_adjectives`, `workspace.name_nouns`, `mux.column_presets`, `term.font_fallback`, `ui.project_markers`, `agents.wrappers`, `activity.ignore`, `mcp.tools_allow`, `mcp.tools_deny`, `browser.extra_args`, `browser.allowed_schemes`, `term.theme_mode`, `term.theme_light` and `term.theme_dark`.
+**Config file only.** These settings suit direct edits in both versions: `update.release_source`, `ui.sidebar_row`, `term.title_template`, `mux.column_presets`, `term.font_fallback`, `agents.wrappers`, `activity.ignore`, `mcp.tools_allow`, `mcp.tools_deny`, `browser.extra_args`, `browser.allowed_schemes`, `term.theme_mode`, `term.theme_light` and `term.theme_dark`. The development branch adds `ui.process_icons`, `ui.project_markers`, `workspace.name_adjectives` and `workspace.name_nouns`. Its Settings window shows these `file_only:true` entries under Advanced > **Configuration file only** with a **Copy TOML** button, except `ui.sidebar_row`. (**Not in release 2026.12.16** applies to the four added keys and the Settings window.)
 
-The window also omits settings marked `presentation.hidden`, including `activity.min_age_secs` and several spacing and timing controls. Set them in the config file or with `settings.set`. Core also provides clients with `section_summary`, `section_cluster`, `card` and `choices_from` for discovered shells, sounds and browsers.
+The development Settings window also omits settings marked `presentation.hidden`, including `activity.min_age_secs` and several spacing and timing controls. (**Not in release 2026.12.16** applies to the Settings window and `activity.min_age_secs`.) Set them in the config file or with `settings.set`. Core also provides clients with `section_summary`, `section_cluster`, `card` and `choices_from` for discovered shells, sounds and browsers.
 
 `seyal-term --ctl config init | check | print [--changed] | path | reload` (`check` exits 1 on problems; init/check/path
 work with no app running). Actions: `config.init/check/print/path/issues/reload`. Term shows the first problem as a note.
 
 Window appearance and terminal theme palette commands, sidebar resizing, and edits to portable visual
 settings in the Settings window save to the active TOML file. Back up or Stow that file. If it is a
-symlink, Seyal edits the destination and keeps the link. CLI and MCP clients can opt in with
-`settings.set {key, value, config:true}` for a portable key. The `settings.get` response exposes
-`portable`. An active legacy `config.conf` remains readable. Move its settings to `config.toml` to
+symlink, Seyal edits the destination and keeps the link. A CLI caller can opt in with
+`settings.set {key, value, config:true}` for a portable key. Use `settings.reset {key, config:true}`
+to remove a single portable key from the file. Both file edits require the `approve` scope.
+The `settings.get` response exposes `portable`. An active legacy `config.conf` remains readable. Move its settings to `config.toml` to
 save appearance from the window.
 
 ```toml
@@ -87,7 +90,7 @@ visibility = "advanced"
 ```
 
 `popular = true` in the catalogue marks the commands the empty palette suggests. With nothing typed the palette lists the open tabs of every workspace above them. The palette starts without advanced
-commands (agent-to-agent orchestration such as `agent.start` and `agent.handover` is advanced); Tab ("include advanced commands") lists them and turns off when the palette closes unless `palette.keep_advanced` is true.
+commands (agent-to-agent orchestration such as `agent.start` and `agent.handover` is advanced); Tab ("include advanced commands") lists them and turns off when the palette closes unless `palette.keep_advanced` is true. (**Not in release 2026.12.16**)
 Parameter arguments carry a `kind` (`pane`, `tab`, `workspace`, `session`, `agent`, `folder`) so a client can offer a picker; the
 action decides what `from`, `to`, `parent` and `target` refer to. An `[actions."id"]` entry may also set the form hints a
 client uses: `form` (`run` runs at once, `ask` always asks), `fields` (optional parameters to ask), `require` (parameters
@@ -110,7 +113,7 @@ engine's defaults. `auto`, `dark` and `light` are what older Settings windows wr
 they are read as `app`, so a file an older window wrote follows the theme (so do `term.theme_mode = "auto"` with the default
 names `light` and `dark`). `theme.apply` with one of those older names still pins what it asked for. While an override is
 in force, Settings › Themes says so and offers **Use theme colours**; `theme.resolve` reports `override: true`. An interface
-font set in the file (`ui.font`, which Settings no longer shows) is shown under Settings › Terminal with **Use system font**. Term reports its window appearance and reacts to changes. Set `term.theme_file` to a theme file
+font set in the file with `ui.font` is shown under Settings › Terminal with **Use system font**. (**Not in release 2026.12.16** applies to the interface font setting and the Settings window.) Term reports its window appearance and reacts to changes. Set `term.theme_file` to a theme file
 in any format accepted by `theme.import`. Default ANSI palettes are tested for 4.5:1 contrast on the default background.
 
 Ghostty-format colour files support RGB foreground, background and cursor, named colours, all 256 palette indices,
@@ -130,7 +133,7 @@ Use **Show Pane Headers** or **Hide Pane Headers** to set `ui.show_pane_header`.
 Use `ui.show_pane_cwd`, `ui.show_process`,
 `ui.show_pane_status` and `ui.show_process_icon` for directory, foreground executable, agent status,
 and the process tile.
-The command palette has **Pane Signals: Quiet**, **Full** and **Classic**. `ui.pane_signals` is `quiet`
+**Not in release 2026.12.16.** The command palette has **Pane Signals: Quiet**, **Full** and **Classic**. `ui.pane_signals` is `quiet`
 (default), `full` or `classic`. Quiet marks a pane that needs you or failed with a state-coloured edge
 (the header takes no tint), and a thin static top line on an unfocused pane while an agent works; the focused pane
 shows its accent focus ring instead. Classic shows only the header status. Full adds a
@@ -160,7 +163,7 @@ seconds). `off` hides these pop-ups and prevents the background service from sch
 An agent toast reads `workspace > tab` then the message, and has **Jump**, which goes to that toast's own agent
 (its tab and workspace come to the front), and **Later**, which closes it; a waiting toast also closes by itself
 once the agent no longer waits. Error pop-ups have no timer. Toasts are announced to assistive technology and stack
-above the pane-close strip and below dialogs. With toasts off, approvals and
+above the pane-close dialog and below other overlays. With toasts off, approvals and
 questions show as the needs-you mark and in the inbox, and open only when asked for.
 Core raises alerts based on channel, sub-agent policy, mute, focus and repeated state. The development window shows
 `in_app` pop-ups at the bottom right without waiting for `notify.delay_ms`. The background service waits before sending
@@ -176,7 +179,8 @@ The inbox's popover
 animates only when motion is allowed (reduced motion, the animations setting and the system settings all
 turn it off) and nothing runs once it has settled.
 Use `ui.text_size`, `ui.sidebar_width`, `ui.sidebar_padding`, `ui.sidebar_spacing`, `ui.pane_padding`,
-`ui.pane_gap`, `ui.window_inset` (macOS: side margin so the rounded window corners do not clip a pane; 0 turns it off, full screen has none), `ui.border_width`, `ui.corner_radius` and `ui.pane_radius` to adjust the interface.
+`ui.pane_gap`, `ui.border_width`, `ui.corner_radius` and `ui.pane_radius` to adjust the interface.
+On macOS, `ui.window_inset` sets the side margin around rounded window corners. Set it to 0 to turn it off. Full screen uses no inset. (**Not in release 2026.12.16**)
 Use `term.font_size` to size the terminal text. A program can suppress its own ANSI colours when
 its environment sets `NO_COLOR`. Seyal displays the colours the program emits. `--window-size WIDTHxHEIGHT` starts the window at a specific size
 in logical points.
@@ -197,7 +201,7 @@ proxy). Profiles are private and deleted on close; background update/telemetry t
 `$SEYAL_CLI agent report <state>` (prompt submit) or `$SEYAL_CLI agent hook <kind> <event>` (notifications, permission requests, stop: the hook JSON on stdin says why the agent waits, see [agent waiting](agent-waiting.md)); `seyalctl agent report <working|idle|blocked|done>` exists and a pane's shell gets `SEYAL_CLI` when `seyalctl` is found. Installing again upgrades an older install.
 The Codex event names are unverified against a live Codex.
 
-`timeline.states` (default on), `timeline.snapshots` (default off), `timeline.scope`, `timeline.snapshot_interval_secs`, `timeline.pane_bytes`, `timeline.total_bytes` and `timeline.max_age_mins` control the in-memory [pane timeline](timeline.md); screen snapshots are opt-in.
+`timeline.states` (default on), `timeline.snapshots` (default off), `timeline.scope`, `timeline.snapshot_interval_secs`, `timeline.pane_bytes`, `timeline.total_bytes` and `timeline.max_age_mins` control the in-memory [pane timeline](timeline.md). Screen snapshots are opt-in. (**Not in release 2026.12.16**)
 
 **Update check** (`[update]`). Seyal sends no telemetry. The check is one plain `GET` of the latest-release document, with
 no identifier beyond the User-Agent `seyal-update-check`, a 10 s limit and a 256 KiB cap, over https only. The release palette entry is **update: check for updates**. On the development branch it is **Check for Updates**. (**Not in release 2026.12.16** applies to the new label.) `update.release_source` sets the address for manual and automatic window checks. An empty value uses the project’s GitHub latest-release endpoint. If you set `update.auto_check = true` (default `false`), the window checks at most once a day at startup. `update.last_check_status` holds the UTC date in the settings store.
@@ -210,8 +214,8 @@ lives in `seyal-term`, so Core and `seyalctl` still make no network calls. Linux
 
 ## Every setting
 
-One row per entry of the settings registry, grouped as the Settings window groups them, with the default the registry
-ships (the same values as [config.example.toml](config.example.toml)). A setting saved to the *config file* is
+One row per entry of the development settings registry, grouped as the Settings window groups them, with the defaults
+in the [development example](config.example.toml). A setting saved to the *config file* is
 `portable`. Other settings are saved in app data. Release 2026.12.16 requires the `approve` scope for direct `settings.set`
 calls on `mcp.grant`, `update.auto_check` and `update.release_source`. The development branch adds `timeline.*`, checks
 that scope for consent resets and holds configuration-file changes to consent settings for approval. (**Not in release 2026.12.16**)
@@ -223,7 +227,7 @@ See [consent hardening](design/consent-hardening.md), [security](security.md) an
 | Key | Default | Saved by the Settings window to | What it does |
 | --- | --- | --- | --- |
 | `ui.appearance` | `"system"` | config file | Application appearance: system follows the operating system, or always light or dark. Chooses which of ui.light_palette and ui.dark_palette is in force |
-| `ui.font` | `"system"` | config file | The interface font for menus, labels and tabs: `system` (the platform interface face), or family names separated by commas; the first installed one is used, then the platform default. Changes apply live. On macOS `system` is the system's variable face, drawn at the optical size of each text (its point size, at least the face's smallest cut), so small text uses the open text cut and large headings the display cut; the other platforms use the first installed of their usual faces, then the platform sans-serif |
+| `ui.font` | `"system"` | config file | The interface font for menus, labels and tabs: `system` (the platform interface face), or family names separated by commas; the first installed one is used, then the platform default. Changes apply live. On macOS `system` is the system's variable face, drawn at the optical size of each text (its point size, at least the face's smallest cut), so small text uses the open text cut and large headings the display cut; the other platforms use the first installed of their usual faces, then the platform sans-serif. (**Not in release 2026.12.16**) |
 | `ui.light_palette` | `"light"` | config file | The theme for light appearance: the window chrome, pane cards and the terminal colours (unless term.theme says otherwise) |
 | `ui.dark_palette` | `"graphite"` | config file | The theme for dark appearance: the window chrome, pane cards and the terminal colours (unless term.theme says otherwise) |
 | `ui.accent` | `""` | config file | Application accent override (#RRGGBB), or empty for the palette default |
@@ -262,32 +266,32 @@ See [consent hardening](design/consent-hardening.md), [security](security.md) an
 | Key | Default | Saved by the Settings window to | What it does |
 | --- | --- | --- | --- |
 | `ui.sidebar` | `"expanded"` | config file | Hide the sidebar, show the rail (`collapsed`, about 80 pt), or show full rows (`expanded`). It lists agents and background processes when visible. The rail shows tab tiles when `ui.tabs = "sidebar"`. Cmd+\ switches between full and rail. Drag the edge below about 210 pt to switch to rail, or out to switch back. (**Not in release 2026.12.16** applies to the rail and Agents & processes.) |
-| `ui.project_markers` | `".git,.hg,.jj,.svn"` | config file | File or folder names (comma separated, each one name, never a path; at most 16) that mark the top of a project. A tab nobody renamed is named after the nearest folder at or above its focused pane's directory that holds one; none found, the pane's own folder. Core finds it for local panes only and never counts the home folder or anything above it |
-| `ui.tabs` | `"sidebar"` | config file | Where the active workspace's tabs are listed (in **Tab placement**, **Sidebar** and **Rail** set `ui.tabs` and `ui.sidebar`, while **Title bar** sets only `ui.tabs`): in the sidebar, or as capsules in a tray in the title bar (`titlebar`). With `titlebar` the sidebar stays and shows only the agents and processes section, at full height; tabs also move to the title bar whenever the sidebar is hidden or the window is too narrow for it. No row of tabs sits under the title bar in either case |
+| `ui.project_markers` | `".git,.hg,.jj,.svn"` | config file | File or folder names (comma separated, each one name, never a path; at most 16) that mark the top of a project. A tab nobody renamed is named after the nearest folder at or above its focused pane's directory that holds one; none found, the pane's own folder. Core finds it for local panes only and never counts the home folder or anything above it. (**Not in release 2026.12.16**) |
+| `ui.tabs` | `"sidebar"` | config file | Where the active workspace's tabs are listed (in **Tab placement**, **Sidebar** and **Rail** set `ui.tabs` and `ui.sidebar`, while **Title bar** sets only `ui.tabs`): in the sidebar, or as capsules in a tray in the title bar (`titlebar`). With `titlebar` the sidebar stays and shows only the agents and processes section, at full height; tabs also move to the title bar whenever the sidebar is hidden or the window is too narrow for it. No row of tabs sits under the title bar in either case. (**Not in release 2026.12.16**) |
 | `ui.sidebar_mode` | `"panes"` | config file | The full sidebar lists the active workspace’s tabs (`tabs`), those tabs with any multi-pane tab expandable (`panes`), or every workspace with its tabs nested under it (`workspaces`). The rail shows the active workspace’s tab tiles when `ui.tabs = "sidebar"`. **Sidebar depth** is available in Settings with that placement. (**Not in release 2026.12.16** applies to development sidebar modes and placement.) |
 | `ui.sidebar_width` | `41` | config file | Sidebar width in cells when expanded; one cell is 174/28 pt, so 41 is about 256 pt. Double-click the sidebar’s edge to reset its width |
 | `ui.sidebar_padding` | `14` | config file | Horizontal sidebar padding in logical points |
 | `ui.sidebar_spacing` | `2` | config file | Space between sidebar tab rows in logical points |
-| `ui.agents_height` | `224` | config file | Height in points of Agents & processes (0 to 4000) when tabs are in the full sidebar. Drag the divider to change it within the room available |
-| `ui.agents_collapsed` | `false` | config file | Fold Agents & processes to its header when tabs are in the full sidebar. Click the header to fold or open it |
+| `ui.agents_height` | `224` | config file | Height in points of Agents & processes (0 to 4000) when tabs are in the full sidebar. Drag the divider to change it within the room available. (**Not in release 2026.12.16**) |
+| `ui.agents_collapsed` | `false` | config file | Fold Agents & processes to its header when tabs are in the full sidebar. Click the header to fold or open it. (**Not in release 2026.12.16**) |
 | `ui.shortcut_hints` | `true` | config file | Hold Cmd on macOS or Ctrl+Shift elsewhere to show badges for visible tabs 1–9 of the active workspace, workspaces with quick slots, and selected toolbar controls. Another key, a click or leaving the window hides them. (**Not in release 2026.12.16**) |
 | `ui.shortcut_hints_delay_ms` | `450` | config file | Milliseconds to hold Cmd on macOS or Ctrl+Shift elsewhere before the badges appear (150 to 2000). (**Not in release 2026.12.16**) |
-| `ui.tab_hover_delay_ms` | `600` | config file | How long the pointer rests on a sidebar tab row or a title-bar tab before a card lists the tab's panes (name, folder and status), in milliseconds (150 to 2000). Leaving or clicking dismisses it |
+| `ui.tab_hover_delay_ms` | `600` | config file | How long the pointer rests on a sidebar tab row or a title-bar tab before a card lists the tab's panes (name, folder and status), in milliseconds (150 to 2000). Leaving or clicking dismisses it. (**Not in release 2026.12.16**) |
 | `ui.right_panel` | `"hidden"` | config file | The panel on the right: `changes` (the focused pane's changed files and diff), `files` (its folder) or `activity` (agents and background work). It is closed (`hidden`) until you open it; `auto` shows Changes while the pane has an agent or its repository has changes |
-| `ui.right_panel_width` | `310` | config file | Right panel width in logical points (240 to 640, and at most half the window). Drag the panel's left edge to change it; double-click the edge to return to this width |
+| `ui.right_panel_width` | `310` | config file | Right panel width in logical points (240 to 640, and at most half the window). Drag the panel's left edge to change it; double-click the edge to return to this width. (**Not in release 2026.12.16**) |
 | `ui.show_pane_header` | `true` | config file | Show the pane header and its controls |
 | `ui.show_pane_cwd` | `true` | config file | Show the working directory in pane details |
 | `ui.show_process` | `true` | config file | Show the active process name |
 | `ui.show_process_icon` | `true` | config file | Show a process tile on sidebar rows, the rail, title-bar tabs and pane headers: a rounded glossy square with a white glyph (git, folder, build, test, logs, bench, agent, shell prompt and a few more) in a hue. The glyph and hue come from the process-icon manifest below. Off shows the neutral shell tile everywhere |
-| `ui.process_icons_context` | `true` | config file | A shell at its prompt takes its tile from the project its folder is in (`Cargo.toml`, `package.json`, `.git` and so on: the manifest's `@marker` lines) instead of the plain shell tile. The subtitle stays the folder and the program, such as `~/code/api · zsh`. The folder is read off the UI thread, at most 8 folders up and never above the repository root or your home folder |
-| `ui.process_icons` | `""` | config file | Extra process-icon entries, separated by semicolons, in the form `glyph #RRGGBB program program…`; `@marker FILE glyph` and `@launcher NAME [WORD…]` lines work too. They come before the shipped list and win over it. A name with a plus joins a program and its subcommand: `test #2fa36b cargo+test go+test npm+test` gives `cargo test`, `go test` and `npm test` the test tile (a flask) and shows that whole name beside the tab or pane instead of just `cargo`. Options and a toolchain such as `+nightly` between them are skipped. Shipped: `cargo test`, `cargo nextest`, `go test`, `npm`, `pnpm`, `yarn`, `bun` and `deno test`, `dotnet test`, `mvn test`, `gradle test`, and the programs `pytest jest vitest nextest tox rspec mocha phpunit ctest playwright cypress`. Glyphs: `shell git build agent test logs folder bench node remote vm python go ruby java k8s editor db monitor cloud container run`; an unknown glyph draws the shell prompt |
+| `ui.process_icons_context` | `true` | config file | A shell at its prompt takes its tile from the project its folder is in (`Cargo.toml`, `package.json`, `.git` and so on: the manifest's `@marker` lines) instead of the plain shell tile. The subtitle stays the folder and the program, such as `~/code/api · zsh`. The folder is read off the UI thread, at most 8 folders up and never above the repository root or your home folder. (**Not in release 2026.12.16**) |
+| `ui.process_icons` | `""` | config file | Extra process-icon entries, separated by semicolons, in the form `glyph #RRGGBB program program…`; `@marker FILE glyph` and `@launcher NAME [WORD…]` lines work too. They come before the shipped list and win over it. A name with a plus joins a program and its subcommand: `test #2fa36b cargo+test go+test npm+test` gives `cargo test`, `go test` and `npm test` the test tile (a flask) and shows that whole name beside the tab or pane instead of just `cargo`. Options and a toolchain such as `+nightly` between them are skipped. Shipped: `cargo test`, `cargo nextest`, `go test`, `npm`, `pnpm`, `yarn`, `bun` and `deno test`, `dotnet test`, `mvn test`, `gradle test`, and the programs `pytest jest vitest nextest tox rspec mocha phpunit ctest playwright cypress`. Glyphs: `shell git build agent test logs folder bench node remote vm python go ruby java k8s editor db monitor cloud container run`; an unknown glyph draws the shell prompt. (**Not in release 2026.12.16**) |
 | `ui.show_pane_status` | `true` | config file | Show verified pane status |
 | `ui.pane_padding` | `18` | config file | Padding between a pane's side edges and its terminal text in logical points. The bottom edge keeps 4 less (14 at the default), and under a header the text starts 4 below it |
 | `ui.pane_gap` | `10` | config file | Spacing between split panes, and half of it around the pane grid, in logical points |
 | `ui.border_width` | `1` | config file | Pane and navigator border width in logical points |
 | `ui.corner_radius` | `5` | config file | Selection and control corner radius in logical points |
 | `ui.pane_radius` | `14` | config file | Pane corner radius in logical points |
-| `ui.window_inset` | `5` | config file | Margin between the pane grid and the window's side edges in logical points, so rounded window corners do not clip a pane on macOS (0 turns it off; full screen has none) |
+| `ui.window_inset` | `5` | config file | Margin between the pane grid and the window's side edges in logical points, so rounded window corners do not clip a pane on macOS (0 turns it off; full screen has none). (**Not in release 2026.12.16**) |
 | `mux.last_tab_behavior` | `"keep_empty"` | app data | Behavior when the last tab closes |
 | `mux.undo_close_secs` | `10` | app data | Seconds to retain closed pane sessions for undo when their tab still exists and its layout can be restored. `0` ends the session immediately |
 | `mux.zoom_focus` | `"unzoom"` | app data | Focusing another pane while one is zoomed: unzoom, move the zoom to it, or keep the zoom and only record the focus |
@@ -304,7 +308,7 @@ See [consent hardening](design/consent-hardening.md), [security](security.md) an
 | Key | Default | Saved by the Settings window to | What it does |
 | --- | --- | --- | --- |
 | `ui.status_item` | `true` | config file | Show the macOS menu-bar icon with agents, notices and the Needs you count. (**Not in release 2026.12.16**) |
-| `ui.pane_signals` | `"quiet"` | config file | Pane state signals: classic shows only the header status, quiet also marks panes that need you or failed, full adds a ring and motion while the window is visible and focused |
+| `ui.pane_signals` | `"quiet"` | config file | Pane state signals: classic shows only the header status, quiet also marks panes that need you or failed, full adds a ring and motion while the window is visible and focused. (**Not in release 2026.12.16**) |
 | `agents.autodetect` | `true` | app data | Automatically create agent records when processes matching the manifest appear in a pane |
 | `agents.auto_tab_cap` | `4` | app data | Agents started with placement auto split the pane until the tab holds this many panes, then open a new tab (0: never open one for that reason) |
 | `agents.auto_scheme` | `"longest_side"` | app data | Where an auto-placed agent splits: the longer side of the focused pane (a grid), or the tab's own insertion scheme |
@@ -331,10 +335,10 @@ See [consent hardening](design/consent-hardening.md), [security](security.md) an
 
 | Key | Default | Saved by the Settings window to | What it does |
 | --- | --- | --- | --- |
-| `timeline.snapshots` | `false` | app data | Opt in: also keep masked screen snapshots in memory (never on disk, empty after a restart) for pane.snapshot_at, readable by any caller allowed to read the pane for as long as timeline.max_age_mins; taken at state changes, at exit and at most every snapshot_interval_secs while the screen changes (needs consent: a person must change it) |
-| `timeline.states` | `true` | app data | Record each pane's state changes (working, needs you, failed, done, idle, background with an agent's reported wait, unknown when the header shows none) in memory for pane.timeline; no screen content, nothing is written to disk (needs consent: a person must change it) |
-| `timeline.scope` | `"agents"` | app data | Which panes the timeline records: those with an agent, or every pane (needs consent: a person must change it) |
-| `timeline.max_age_mins` | `60` | app data | Minutes a state segment or snapshot is kept (needs consent: a person must change it) |
+| `timeline.snapshots` | `false` | app data | Opt in: also keep masked screen snapshots in memory (never on disk, empty after a restart) for pane.snapshot_at, readable by any caller allowed to read the pane for as long as timeline.max_age_mins; taken at state changes, at exit and at most every snapshot_interval_secs while the screen changes (needs consent: a person must change it). (**Not in release 2026.12.16**) |
+| `timeline.states` | `true` | app data | Record each pane's state changes (working, needs you, failed, done, idle, background with an agent's reported wait, unknown when the header shows none) in memory for pane.timeline; no screen content, nothing is written to disk (needs consent: a person must change it). (**Not in release 2026.12.16**) |
+| `timeline.scope` | `"agents"` | app data | Which panes the timeline records: those with an agent, or every pane (needs consent: a person must change it). (**Not in release 2026.12.16**) |
+| `timeline.max_age_mins` | `60` | app data | Minutes a state segment or snapshot is kept (needs consent: a person must change it). (**Not in release 2026.12.16**) |
 | `update.last_check_status` | `""` | Seyal writes it | UTC date (YYYY.MM.DD) of the latest automatic update check; it keeps the check to once a day (a record, not a preference) (read only) |
 | `update.auto_check` | `false` | app data | At most once a day at startup, check the release address for a newer Seyal. Direct changes with `settings.set` require the `approve` scope. The development branch holds configuration-file changes for approval. (**Not in release 2026.12.16** applies to file approval.) |
 | `mcp.grant` | `true` | app data | Let an untokened local MCP adapter use the shared profile. Release 2026.12.16 defaults to off. On the development branch, fresh installs default to on and existing installs keep their approved choice. Change it under Settings > Agents > **Integrate with installed agents**. File changes require approval. See [agent integration](design/agent-integration-default.md). (**Not in release 2026.12.16**) |
@@ -354,8 +358,8 @@ See [consent hardening](design/consent-hardening.md), [security](security.md) an
 | Key | Default | Saved by the Settings window to | What it does |
 | --- | --- | --- | --- |
 | `mux.column_presets` | `"0.33,0.5,0.66,1.0"` | app data | Widths (0.2 to 1.0 of the tab, comma separated) that layout.columns.cycle steps through |
-| `workspace.name_adjectives` | `"quiet,brisk,amber,gentle,lucid,mellow,nimble,patient,rugged,silver,steady,sunny,swift,tidy,velvet,wild,woolly,bright,calm,clever,cosy,crisp,dapper,eager,fresh,golden,hardy,hazy,humble,jolly,keen,lively,mossy,narrow,open,plucky,proud,rosy,sandy,serene"` | app data | Adjectives (comma separated) for generated workspace names such as `quiet-harbor`. A `workspace.create` without a name, from any client, picks one adjective and one noun and never repeats a name in use |
-| `workspace.name_nouns` | `"harbor,meadow,lantern,orchard,summit,willow,anchor,beacon,canyon,compass,delta,ember,fjord,glacier,grove,hollow,island,juniper,kettle,lagoon,marsh,nest,oasis,pebble,quarry,ridge,river,sparrow,thicket,tundra,valley,wharf,workshop,yard,atlas,bridge,cabin,dune,forge,garden"` | app data | Nouns (comma separated) for generated workspace names. An empty list falls back to the default |
+| `workspace.name_adjectives` | `"quiet,brisk,amber,gentle,lucid,mellow,nimble,patient,rugged,silver,steady,sunny,swift,tidy,velvet,wild,woolly,bright,calm,clever,cosy,crisp,dapper,eager,fresh,golden,hardy,hazy,humble,jolly,keen,lively,mossy,narrow,open,plucky,proud,rosy,sandy,serene"` | app data | Adjectives (comma separated) for generated workspace names such as `quiet-harbor`. A `workspace.create` without a name, from any client, picks one adjective and one noun and never repeats a name in use. (**Not in release 2026.12.16**) |
+| `workspace.name_nouns` | `"harbor,meadow,lantern,orchard,summit,willow,anchor,beacon,canyon,compass,delta,ember,fjord,glacier,grove,hollow,island,juniper,kettle,lagoon,marsh,nest,oasis,pebble,quarry,ridge,river,sparrow,thicket,tundra,valley,wharf,workshop,yard,atlas,bridge,cabin,dune,forge,garden"` | app data | Nouns (comma separated) for generated workspace names. An empty list falls back to the default. (**Not in release 2026.12.16**) |
 | `mux.drop_preview_delay_ms` | `150` | app data | How long a dragged pane hovers over a target before its drop preview shows |
 | `ui.sidebar_row` | `"{name}  {state}"` | config file | Row text of the `sidebar.rows` action for other clients, with {name}, {state}, {tabs}, {kind} and {host}; Seyal's own sidebar does not use it and the window does not list it |
 | `term.title_template` | `"{title}"` | app data | Pane title text with {title}, {cwd}, {cwd_base}, {session}, {workspace}, {tab} and {host} |
@@ -366,7 +370,7 @@ See [consent hardening](design/consent-hardening.md), [security](security.md) an
 | `term.theme_light` | `"light"` | config file | Theme (built-in or saved name) for a light appearance in auto mode |
 | `term.theme_dark` | `"dark"` | config file | Theme (built-in or saved name) for a dark appearance in auto mode |
 | `agents.wrappers` | `""` | app data | Wrapper process names (comma-separated or JSON array) to merge with manifest defaults for automatic agent detection |
-| `agent.hook_post_tool` | `false` | app data | Install an agent hook that runs after every tool call, so an answered approval ends at once (one process per tool call; any finished tool ends a pending approval; reinstall hooks after changing it) |
+| `agent.hook_post_tool` | `false` | app data | Install an agent hook that runs after every tool call, so an answered approval ends at once (one process per tool call; any finished tool ends a pending approval; reinstall hooks after changing it). (**Not in release 2026.12.16**) |
 | `activity.ignore` | `""` | app data | Filter terminal background processes by program name, including in release 2026.12.16. Use comma-separated names or a JSON array. The development sidebar’s **Agents & processes** and the inbox’s **Working** group also use the filtered list. (**Not in release 2026.12.16** applies to those views.) |
 | `activity.show_args` | `false` | app data | Show a background process's full command line (credentials masked) instead of only its program name |
 | `browser.executable` | `""` | app data | Browser the agent browser runs: a program name on PATH or a full path to any Chromium-family browser. Empty finds one (see docs/config.md) |
@@ -385,10 +389,10 @@ Set these limits in the config file. Some also appear in Settings, such as the t
 
 | Key | Default | Saved by the Settings window to | What it does |
 | --- | --- | --- | --- |
-| `activity.min_age_secs` | `2` | app data | Minimum runtime in seconds (0 to 60) before `activity.state` lists a foreground program. Background programs skip this age check. |
+| `activity.min_age_secs` | `2` | app data | Minimum runtime in seconds (0 to 60) before `activity.state` lists a foreground program. Background programs skip this age check. (**Not in release 2026.12.16**) |
 | `activity.max_items` | `100` | app data | Most agents and most background items activity.state reports |
 | `agent.report_ttl_secs` | `120` | app data | How long a reported agent state overrides observation |
-| `agent.wait_max_secs` | `900` | app data | The longest a reported approval or question keeps an agent blocked when no hook reports it answered |
+| `agent.wait_max_secs` | `900` | app data | The longest a reported approval or question keeps an agent blocked when no hook reports it answered. (**Not in release 2026.12.16**) |
 | `agents.detect_interval_ms` | `1000` | app data | How often the supervisor checks for auto-detectable agents; 0 disables detection |
 | `browser.max_instances` | `4` | app data | Most agent browsers open at once |
 | `jobs.retention_secs` | `3600` | app data | How long a finished job and its log are kept (a job may override) |
@@ -396,13 +400,15 @@ Set these limits in the config file. Some also appear in Settings, such as the t
 | `remote.stale_secs` | `60` | app data | A remote host not heard from for this long is reported stale |
 | `term.bell_min_interval_ms` | `1000` | app data | Minimum gap between bell announcements per session |
 | `term.scrollback_bytes` | `10000000` | app data | Scrollback limit per pane in bytes |
-| `timeline.pane_bytes` | `4194304` | app data | Most memory one pane's timeline may use in bytes, counting the last screen it holds (estimated) and its state segments; the oldest snapshots go first (needs consent: a person must change it) |
-| `timeline.snapshot_interval_secs` | `10` | app data | Fewest seconds between two interval snapshots of one pane (needs consent: a person must change it) |
-| `timeline.total_bytes` | `33554432` | app data | Most memory all timelines together may use in bytes, counted the same way; the oldest snapshots go first, then held screens, then old segments (each pane keeps one) (needs consent: a person must change it) |
+| `timeline.pane_bytes` | `4194304` | app data | Most memory one pane's timeline may use in bytes, counting the last screen it holds (estimated) and its state segments; the oldest snapshots go first (needs consent: a person must change it). (**Not in release 2026.12.16**) |
+| `timeline.snapshot_interval_secs` | `10` | app data | Fewest seconds between two interval snapshots of one pane (needs consent: a person must change it). (**Not in release 2026.12.16**) |
+| `timeline.total_bytes` | `33554432` | app data | Most memory all timelines together may use in bytes, counted the same way; the oldest snapshots go first, then held screens, then old segments (each pane keeps one) (needs consent: a person must change it). (**Not in release 2026.12.16**) |
 
 ## Process icons
 
-The tile in front of a tab or pane says what runs in it. The shipped default in `crates/seyal-term/src/process_icons.txt` defines one entry per line with a glyph, a `#RRGGBB` colour and bare program names in lower case. `ui.process_icons` adds entries in the same format separated by `;`, and Seyal checks those entries first. An unrecognized program gets a run glyph with one of eight colours selected by its name. Names can share a colour. Lines starting with `@` describe other tile types. (**Not in release 2026.12.16** applies to this icon manifest and fallback.)
+**Not in release 2026.12.16.** The manifest and settings below are for the development branch.
+
+The tile in front of a tab or pane says what runs in it. The shipped default in `crates/seyal-term/src/process_icons.txt` defines one entry per line with a glyph, a `#RRGGBB` colour and bare program names in lower case. `ui.process_icons` adds entries in the same format separated by `;`, and Seyal checks those entries first. An unrecognized program gets a run glyph with one of eight colours selected by its name. Names can share a colour. Lines starting with `@` describe other tile types.
 
 - `@kind glyph #RRGGBB` sets the tile of something that is not a program: `notice`, `problem`, `action`, `host` and the file status hues `file-m`, `file-a`, `file-d`.
 - `@marker FILE glyph` gives a shell at its prompt the tile of its project (`ui.process_icons_context`). Seyal looks in the shell's folder, then each folder above it, up to the repository root or your home folder (never into it), for a file named `FILE` (`*.tf` matches an ending) and uses the nearest hit; earlier lines win inside one folder. The tile takes the hue of the entries for that glyph. Shipped: `Cargo.toml` build, `package.json` node, `pyproject.toml` `requirements.txt` `setup.py` python, `go.mod` go, `Gemfile` ruby, `pom.xml` `build.gradle` java, `Dockerfile` `compose.yaml` container, `*.tf` cloud, `.git` git; anywhere else the shell tile. Answers are cached per folder and refreshed in the background; nothing is read while drawing.

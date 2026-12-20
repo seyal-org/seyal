@@ -2,6 +2,8 @@
 
 ## Design system decisions (2026-12-18)
 
+The settings `ui.tabs`, `ui.window_inset`, `ui.right_panel_width` and `ui.tab_hover_delay_ms` below are for the development branch. (**Not in release 2026.12.16**)
+
 The owner approved the [design system](design-system.md) as the target for desktop chrome. Until each part ships, the implemented rules below stay authoritative for current behaviour. When a part ships, these decisions replace the conflicting rules:
 
 1. **Navigation.** Workspaces move to a title-bar workspace dropdown, and the sidebar lists the active workspace's tabs (with the active tab's panes nested). This replaces the three navigator modes. Tabs can also sit in the title bar (`ui.tabs`), and the sidebar can be expanded, a rail, or hidden (`ui.sidebar`), and is resizable.

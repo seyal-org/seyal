@@ -23,6 +23,8 @@ Use the disclosure arrows to expand or collapse a branch. In the panes view, the
 
 Right-click a workspace, tab, or pane to rename it. The default shortcuts for the focused items are **Ctrl+Shift+F4** for the workspace, **Ctrl+Shift+F3** for the tab, and **Ctrl+Shift+F2** for the pane. Right-click a workspace and choose **Change Color…**. Enter a hex color such as `#439288` to set the swatch, tab accent, and pane outline. Clear the color field and apply it to restore the default. On the development branch, choose a swatch or **Custom Color…** in the workspace menu. The colour appears on the workspace button, in its dropdown, and on workspace rows in the sidebar. The focused pane uses the app accent. (**Not in release 2026.12.16**)
 
+When the title-bar tabs overflow, click **⋯** to open the tab switcher. **Cmd+Shift+S** on macOS or **Ctrl+Shift+S** on Linux also opens it.
+
 ## Place the tabs (Not in release 2026.12.16)
 
 **Not in release 2026.12.16.** The development branch changes where tabs live. When tabs are placed in the sidebar, the default view lists the active workspace’s tabs under a **Tabs** header. Each row has a coloured tile with a glyph for the program running in the tab, the tab name, `path · program`, and the agent state in words when Seyal has verified one. The tab you are in is raised. When there are more tabs than fit, the list scrolls with the wheel and shows a thin scroll cue at the edge that has more; it uses all the room down to **Agents & processes**. In the default **Tabs and panes** view, use the arrow beside any multi-pane tab to see its panes, even when that tab is inactive. Click **+** in the header for a new tab. Workspaces are in the dropdown at the left of the title bar; right-click a workspace there to rename, recolour, or close it. A workspace made without a name (**Cmd+Shift+N** or the dropdown) gets a generated name such as `quiet-harbor`; change the word lists with `workspace.name_adjectives` and `workspace.name_nouns`.
@@ -37,7 +39,7 @@ With tabs in the full sidebar, drag the divider to resize **Agents & processes**
 
 In the release, **Cmd+Backslash** shows or hides the sidebar. On the development branch, **Cmd+Backslash** switches between full and rail, and **Cmd+Option+Backslash** shows or hides the sidebar. (**Not in release 2026.12.16**)
 
-On the development branch, double-click a visible tab, pane or workspace name to rename it in place. Right-click a tab, empty sidebar space or the title-bar tab tray to move tabs between the sidebar and title bar. Open a workspace’s menu to choose its colour. (**Not in release 2026.12.16**)
+On the development branch, double-click a tab or pane row in the full sidebar, a title-bar tab capsule, or the workspace button in the title bar to rename it in place. Right-click a tab, empty sidebar space or the title-bar tab tray to move tabs between the sidebar and title bar. Open a workspace’s menu to choose its colour. (**Not in release 2026.12.16**)
 
 **Not in release 2026.12.16.** A tab you have not renamed takes the project name of its focused pane, using the nearest folder that contains a marker from `ui.project_markers`, such as `.git`. Outside a project, the tab follows the working directory. Paths use `~` for your home folder. The program tile becomes a move handle on hover, and you can drag anywhere on the header to move the pane. A new workspace takes the next free quick slot for **Cmd+Option+1** to **9**. Use `workspace.slot` to change it.
 

@@ -2,6 +2,8 @@
 
 Status: approved direction (owner, 2026-12-18). Not yet implemented. This document is the target for the desktop chrome. Where it changes a rule in [approved workspace UI](approved-workspace-ui.md), the decisions are listed in that document's "Design system decisions (2026-12-18)" section. Everything not listed there still applies.
 
+The settings `ui.tabs`, `ui.shortcut_hints_delay_ms` and `ui.tab_hover_delay_ms` are for the development branch. (**Not in release 2026.12.16**)
+
 Seyal stays terminal-first. The chrome is calm, tactile and quick, with soft depth, rounded capsules and motion that explains a change, and the terminal keeps the largest share of the window. The design adds no product features: every control below is an entry point to an existing typed action. The exception is Targets (§9), which still needs its Core work and a design note.
 
 ## 1. Principles
