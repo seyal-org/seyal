@@ -350,11 +350,12 @@ fn imported_extended_colours_apply_to_a_live_pty_without_losing_cells() {
         "session.theme",
         json!({"session": sid, "theme": theme, "cursor_blink": false}),
     );
-    until("extended palette and steady cursor applied", || {
-        let updated = screen(&r, &sid);
-        rgb(&updated["rows"][0][0]).0 == 18 && updated["cursor_blink"] == false
+    until("extended palette applied", || {
+        rgb(&cell(&r, &sid, 0, 0)).0 == 18
     });
-    assert_eq!(screen(&r, &sid)["cursor_style"], "underline");
+    let updated = screen(&r, &sid);
+    assert_eq!(updated["cursor_style"], "underline");
+    assert_eq!(updated["cursor_blink"], true);
     // The program can select the session's original default shape with the new blink setting.
     send(&r, &sid, "\r");
     until("the session's default cursor restored", || {

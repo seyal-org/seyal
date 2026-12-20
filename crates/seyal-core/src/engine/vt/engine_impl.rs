@@ -3,11 +3,9 @@
 use super::{keys::physical, *};
 
 impl VtEngine {
-    /// Updates live and default blink while preserving the active and default cursor shapes.
+    /// Updates the default blink, leaving any active DECSCUSR override in effect.
     pub(crate) fn set_default_cursor_blink(&mut self, blink: bool) -> Result<()> {
-        self.terminal
-            .set_default_cursor_blink(Some(blink))?
-            .set_mode(Mode::CURSOR_BLINKING, blink)?;
+        self.terminal.set_default_cursor_blink(Some(blink))?;
         Ok(())
     }
 }
