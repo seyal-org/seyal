@@ -144,7 +144,7 @@ no pane is in those states. It is off, leaving the static marks, when `term.redu
 header status has a glyph and a word, with the word dropped in narrow panes. In a split tab the focused
 pane has an accent ring around its card. (**Not in release 2026.12.16** applies to pane signals and the focus ring.)
 `ui.status_item` (default `true`, macOS) shows the Seyal icon in the menu bar. It lists agents and notices and shows the **Needs you** count for blocked agents, pending requests and uncleared problems. The icon goes away when the window closes, even if the service stays running. (**Not in release 2026.12.16**)
-In release 2026.12.16, the bell opens an eligible pending request or lists waiting and finished agents. The service sends system notifications for unwatched agents that become blocked or done regardless of `notify.channel`.
+In release 2026.12.16, the bell opens an eligible pending request or lists waiting and finished agents. The service sends a system notification when an agent becomes blocked or finishes, unless its pane is active in a focused window. This happens regardless of `notify.channel`.
 
 On the development branch, the bell in the title bar opens the inbox (Cmd+Shift+B, Ctrl+Shift+B elsewhere, or Notifications > Show
 Notifications). It has three groups: Needs you (requests with Review and Reject, agents waiting with Show, problems
@@ -165,7 +165,7 @@ An agent toast reads `workspace > tab` then the message, and has **Jump**, which
 once the agent no longer waits. Error pop-ups have no timer. Toasts are announced to assistive technology and stack
 above the pane-close dialog and below other overlays. With toasts off, approvals and
 questions show as the needs-you mark and in the inbox, and open only when asked for.
-Core raises alerts based on channel, sub-agent policy, mute, focus and repeated state. The development window shows
+On the development branch, Core suppresses an agent’s alerts when a focused window shows its tab, even if a different pane has keyboard focus. Core also checks channel, sub-agent policy, mute and repeated state. The development window shows
 `in_app` pop-ups at the bottom right without waiting for `notify.delay_ms`. The background service sends eligible
 `system` notifications immediately when the delay is zero. After a positive delay, it sends only if the alert is still unread.
 A window with its own runtime sends system alerts immediately. The system notification requests the sound name from alert data when one is set. Waiting agents
@@ -300,7 +300,7 @@ See [consent hardening](design/consent-hardening.md), [security](security.md) an
 | `confirm.pane` | `true` | app data | In release 2026.12.16, controls the close card when it finds no agent or foreground program. In development, controls confirmation when the pane is listed as running. Background commands matched by `activity.ignore` are skipped, so they may be running when a pane closes without asking. A pending request from an agent in the pane or a close that removes the workspace still prompts. (**Not in release 2026.12.16** applies to the development close rules.) |
 | `confirm.tab` | `true` | app data | Controls whether to ask before closing a tab when the card finds no agent or foreground program. Background work alone does not force confirmation. |
 | `confirm.workspace` | `true` | app data | Controls whether to ask before closing a workspace when the card finds no agent or foreground program. Background work alone does not force confirmation. |
-| `quit.behavior` | `"ask"` | app data | Controls window close and Cmd+Q. With `ask` and an empty `session.running` list, closing leaves the service running and Cmd+Q stops it without asking. The list skips background processes matched by `activity.ignore`. Use `keep` to leave work running in either case. `stop` still asks if a request is pending or an agent is working, blocked or has unknown state. The macOS Quit menu exits the window and keeps the service running. (**Not in release 2026.12.16**) |
+| `quit.behavior` | `"ask"` | app data | Controls window close and Cmd+Q. With `ask` and an empty `session.running` list, closing leaves the service running and Cmd+Q stops it without asking. The list skips background processes matched by `activity.ignore`. Use `keep` to leave work running in either case. `stop` still asks if a request is pending or an agent is working, blocked or has unknown state. (**Not in release 2026.12.16** applies to this setting.) The macOS app menu’s Quit item exits the app and keeps the background service running in both versions. |
 | `term.focus_follows_pointer` | `false` | config file | Focus the pane under the pointer when it moves |
 
 ### Agents & attention

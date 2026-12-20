@@ -3,7 +3,9 @@ title: Menu bar and menu-bar icon
 description: The macOS menu bar, the Seyal icon in it, and Keep Mac Awake.
 ---
 
-**Not in release 2026.12.16.** This page describes the development branch, on macOS only.
+Choosing **Quit** from the macOS app menu exits the app and leaves the background service running in both versions. In release 2026.12.16, the standard app menu also supplies **Cmd+Q** for the same action.
+
+**Not in release 2026.12.16.** The custom menus and menu-bar icon below describe the development branch.
 
 ## The menu bar
 
@@ -22,13 +24,11 @@ The menu bar includes Seyal’s workspace, pane and notification commands alongs
 
 Some items are greyed out when unavailable: there is nothing to copy without a pane, no other tab to close with one tab, nothing to mark as read when you have seen everything.
 
-Seyal adds no shortcuts to its menus: none of its items shows or registers one, Hide, Hide Others, Minimize and Quit included. macOS may add a few items of its own, such as Enter Full Screen in View or Start Dictation and Emoji & Symbols in Edit, which carry the system's shortcuts. Seyal's own items can never take a key away from your terminal or run a command twice.
-
-One exception comes from macOS, not Seyal. macOS adds Enter Full Screen (⌃⌘F) to the View menu, and Emoji & Symbols (⌃⌘Space) and Start Dictation to the Edit menu, and the menu receives a key press before Seyal's own key bindings do. By default nothing changes (⌃⌘F is already Seyal's full-screen key and does the same thing), but if you bind ⌃⌘F or ⌃⌘Space to something else in `[keys]`, macOS takes that chord first and your binding will not run. Pick another chord for those. Whether Start Dictation and Emoji & Symbols work with Seyal's text input has not been verified. Your keys are listed in [Keyboard shortcuts](/start/keyboard/).
+Seyal’s menu items show and register no shortcuts, including Hide, Hide Others, Minimize and Quit. macOS adds Enter Full Screen (⌃⌘F) to the View menu, and Emoji & Symbols (⌃⌘Space) and Start Dictation to the Edit menu. If you bind ⌃⌘F or ⌃⌘Space in `[keys]`, macOS receives the chord first. By default ⌃⌘F already toggles full screen. Whether Start Dictation and Emoji & Symbols work with Seyal's text input has not been verified. See [Keyboard shortcuts](/start/keyboard/).
 
 **Cmd+,** opens **Settings…** even though its menu item has no shortcut label. (**Not in release 2026.12.16**)
 
-**Quit Seyal** in the Seyal menu or the menu-bar icon exits the window and leaves the background service running. **Cmd+Q** follows `quit.behavior`. With `"ask"`, it stops the service without a dialog when the running list is empty, even if a background command was filtered out by `activity.ignore`. Use `"keep"` to leave work running when you quit. (**Not in release 2026.12.16**) See [session state](/terminal/session-state/).
+On the development branch, **Cmd+Q** follows `quit.behavior`. With `"ask"`, it stops the service without a dialog when the running list is empty, even if a background command was filtered out by `activity.ignore`. Use `"keep"` to leave work running when you quit. **Quit Seyal** from the menu-bar icon also exits the app and leaves the service running. (**Not in release 2026.12.16**) See [session state](/terminal/session-state/).
 
 ## The menu-bar icon
 

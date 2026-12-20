@@ -5,11 +5,13 @@
 > is recorded by `notice.claim` in the state directory (no `app.on_close`, `app.quit_impact` or
 > `app.background_notice_secs`). Cmd+Q and the window close button use that setting. The running
 > list skips background commands matched by `activity.ignore`. An empty list makes Cmd+Q stop the
-> service under `ask`. Use `keep` to leave work running when quitting. The macOS
-> Quit menu closes the window and leaves the service running. See [keyboard controls](../term-keys.md)
-> for details. The palette’s **Quit Seyal and End All Shells** runs `core.stop` after confirmation
-> even when the running list is empty. (**Not in release 2026.12.16**) Stopping the service
-> withdraws every waiting agent request (`requests_withdrawn` in the `core.stop` answer).
+> service under `ask`. Use `keep` to leave work running when quitting. The palette’s
+> **Quit Seyal and End All Shells** runs `core.stop` after confirmation even when the running list is empty.
+> (**Not in release 2026.12.16**) Stopping the service withdraws every waiting agent request
+> (`requests_withdrawn` in the `core.stop` answer).
+>
+> The macOS app menu’s Quit item leaves the background service running in both versions. In release
+> 2026.12.16, Cmd+Q invokes that same item. See [keyboard controls](../term-keys.md).
 
 **Problem.** The service keeps every shell, server and agent running when the window closes (MUX-001,
 like a tmux server). That is the point of the design, but today it is invisible: closing the window

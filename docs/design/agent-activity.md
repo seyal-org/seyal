@@ -40,8 +40,12 @@ subagents appear only for agents whose hooks are installed.
 The inbox and the toasts are fed by one path: Core's alerts (`alert.new`), not by the window comparing
 agent lists. An alert is raised for an agent that needs a person, fails, exits, or finishes a turn
 (working to idle after a reported Stop or at least three seconds of observed work; `turn_finished` on the
-`agent.state` event, and the agent's state does not change). The window reports the tab it shows with
-`alert.focus`, shows a toast when `notify.channel = in_app`, and lists unread finished turns under Done;
-the service sends system notifications when the channel is `system`. Action feedback is a transient
-notice that never enters the inbox. The release jump key (`attention.jump`) goes to the next blocked agent.
+`agent.state` event, and the agent's state does not change). A focused development window reports
+the tab it shows with `alert.focus`. Core suppresses alerts for that tab even when a different pane
+has keyboard focus. The window shows a toast when `notify.channel = in_app` and lists unread finished
+turns under Done. The service sends eligible alerts when the channel is `system`.
+(**Not in release 2026.12.16** applies to the development window and notification routing.)
+
+Action feedback is a transient notice that never enters the inbox. The release jump key
+(`attention.jump`) goes to the next blocked agent.
 The development branch also visits panes with pending requests and reveals their tabs. (**Not in release 2026.12.16** applies to the added targets.)
