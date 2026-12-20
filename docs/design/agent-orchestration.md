@@ -1,5 +1,7 @@
 # Agent orchestration: any agent drives others (AGT-060..063, AGT-069, AGT-070, AGT-073..075, ADR-0007)
 
+The task and reply examples using `agent.task`, `agent.await`, `agent.task_cancel`, `agent.reply` and `agent.grant` are proposed interfaces. (**Not in release 2026.12.16**)
+
 **Goal.** Claude, Codex, Bob or any profiled agent, from its own pane or headless, opens panes/tabs,
 starts the same or another kind, sends it work, gets the answer, follows up, and continues its own
 flow; a person and an external MCP client can do the same. Everything is visible in the run tree

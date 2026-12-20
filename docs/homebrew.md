@@ -39,7 +39,11 @@ After merging, testers can use either command.
 
 ```sh
 brew install --cask seyal-org/tap/seyal
-# With seyal-org/tap already tapped:
+```
+
+If `seyal-org/tap` is already tapped, use the shorter command.
+
+```sh
 brew install --cask seyal
 ```
 

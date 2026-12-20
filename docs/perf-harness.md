@@ -3,12 +3,14 @@
 `scripts/perf-harness.py` (stdlib Python, `python3 -I`) runs workloads against a release build, stores raw samples as JSON (`seyal-perf/1`), compares two results and renders reports. It complements [`perf-baseline.sh`](../scripts/perf-baseline.sh) (F03, which stays the build/baseline recorder). It is not part of `make test`; only its deterministic `selftest` runs in `make check`. The full matrix runs once per milestone ([performance.md](performance.md)).
 
 ```sh
-make build && cargo build --release --locked -p seyal-core --examples      # via with-zig.sh
-python3 -I scripts/perf-harness.py run --out base.json                      # short run: 5 samples + 1 warm-up
-python3 -I scripts/perf-harness.py run --full-fixture --samples 3 --out m.json   # milestone: exactly 200,000,000 bytes
-python3 -I scripts/perf-harness.py compare base.json cand.json              # report only; --fail-on-regression is opt-in
+make build && cargo build --release --locked -p seyal-core --examples
+python3 -I scripts/perf-harness.py run --out base.json
+python3 -I scripts/perf-harness.py run --full-fixture --samples 3 --out m.json
+python3 -I scripts/perf-harness.py compare base.json cand.json
 python3 -I scripts/perf-harness.py report m.json
 ```
+
+Use the Zig wrapper for the Cargo build. The short run collects five samples and one warm-up. The milestone run uses a fixture of exactly 200,000,000 bytes. The comparison only reports results unless you pass `--fail-on-regression`.
 
 Each result holds metadata (commit, dirty state, OS, CPU, RAM, power, load average, rustc, lock hash, build mode, renderer class, GPU adapter/backend, refresh rate) and per workload: owner process, unit, warm-up and raw samples, p50/p95/p99 (nearest rank), mean, stdev, cv. Run in a private HOME/socket; the owner's app is untouched.
 
@@ -36,21 +38,31 @@ Each result holds metadata (commit, dirty state, OS, CPU, RAM, power, load avera
 `seyal-latency-bench` (`crates/seyal-term/src/latency_bench`) measures the time from a real key event to the first captured frame of the Seyal window that shows the glyph. It exists because the trace's `key_to_next_present_queued_us` stops at the presentation queue. It is a separate binary behind the off-by-default cargo feature `latency-bench` (macOS only; the default and service-only builds do not link its dependencies):
 
 ```sh
-cargo build --release --locked -p seyal-term --features latency-bench --bin seyal-latency-bench   # via with-zig.sh
-scripts/package-latency-bench.sh target/release/seyal-latency-bench ~/bench-app   # ad-hoc signed bundle, id dev.seyal.latency-bench; rebuild means repackage and grant again
-# Run this from a shell inside the bench account's own logged-in desktop session (not su or ssh).
-# Always start the helper through Launch Services (`open`), never by typing its path into a shell: macOS charges
-# Accessibility and Screen Recording to the "responsible process", which for a shell-started helper is the
-# terminal app. Paths given to the helper must be absolute (it starts with / as its directory).
-mkdir -m 700 -p ~/seyal-bench-out; D=~/seyal-bench-out; APP=~/bench-app/seyal-latency-bench.app; O=$D/out.log; E=$D/err.log   # a private directory in the bench user's home, not /tmp
-bench() { rm -f "$O" "$E"; open -W -n --stdout "$O" --stderr "$E" "$APP" --args "$@"; cat "$O" "$E"; }   # open does not return the exit code; read the text
-bench request                                # once, in the bench account: ask macOS to show its prompts for the missing permissions, then toggle the app on in System Settings and run check again
-bench check                                  # permission and session state; sends no input, never prompts
+cargo build --release --locked -p seyal-term --features latency-bench --bin seyal-latency-bench
+scripts/package-latency-bench.sh target/release/seyal-latency-bench ~/bench-app
+```
+
+Use the Zig wrapper for the Cargo build. Packaging ad-hoc signs the bundle as `dev.seyal.latency-bench`. After a rebuild, repackage and grant permissions again.
+
+Run the following commands from a shell inside the bench account’s logged-in desktop session. Launch Services starts the helper through `open` so macOS attributes Accessibility and Screen Recording to the helper. Use absolute paths for its arguments because it starts in `/`. Keep the output directory private under the bench account’s home. Read the log output for the result because `open` does not return the helper’s exit code.
+
+```sh
+mkdir -m 700 -p ~/seyal-bench-out; D=~/seyal-bench-out; APP=~/bench-app/seyal-latency-bench.app; O=$D/out.log; E=$D/err.log
+bench() { rm -f "$O" "$E"; open -W -n --stdout "$O" --stderr "$E" "$APP" --args "$@"; cat "$O" "$E"; }
+bench request
+```
+
+Use `bench request` once in the bench account to prompt for missing permissions. Enable the app in System Settings, then run `bench check` to inspect permission and session state. The check sends no input and never prompts. The second run times keys while a second pane streams output.
+
+```sh
+bench check
 bench run --seyal "$PWD/target/release/seyal-term" --seyal-sha256 "$(shasum -a 256 target/release/seyal-term | cut -d" " -f1)" --trials 200 --out "$D/result.json"
-bench run --seyal "$PWD/target/release/seyal-term" --seyal-sha256 "$(shasum -a 256 target/release/seyal-term | cut -d" " -f1)" --trials 200 --out "$D/result-load.json" --output-load   # keys timed while a second pane streams output
-bench stop                                   # ends the bench window and service, removes its directory (also how to cancel a run: Ctrl-C only ends `open`, not the helper; run `bench stop`, and if the helper process remains quit it from Activity Monitor or `pkill -x seyal-latency-bench` in the bench account)
+bench run --seyal "$PWD/target/release/seyal-term" --seyal-sha256 "$(shasum -a 256 target/release/seyal-term | cut -d" " -f1)" --trials 200 --out "$D/result-load.json" --output-load
+bench stop
 python3 -I scripts/perf-harness.py run --only latency --latency-result ~/seyal-bench-out/result.json --out latency.json
 ```
+
+`bench stop` closes the bench window and service and removes the run directory. To cancel a run, press Ctrl+C to end `open`, then run `bench stop`. If the helper process remains, quit it from Activity Monitor or run `pkill -x seyal-latency-bench` in the bench account.
 
 - **Permissions and recipient.** Posting a key to another process needs Accessibility; capturing its window needs Screen Recording. macOS attaches both to the binary's identity, so run the helper from its own signed app bundle (bundle id `dev.seyal.latency-bench`) in a dedicated standard user account, and grant exactly those two permissions to that one identity, in System Settings, by the account's owner. A fresh account lists the app in neither pane until macOS has been asked, so run `bench request` once in the bench account: it shows the standard Accessibility and Screen Recording prompts (only for a permission not yet granted), then toggle the app on in System Settings > Privacy & Security and run `check`. `request` and `run` refuse unless the helper was started by Launch Services (parent pid 1; this catches accidental shell starts only and is not a guarantee, since an orphaned shell-started process also has parent 1 and would still be charged to the terminal, so the owner must read the app name in the permission prompt before clicking); `check` warns when it was not, because the state it reports is then the terminal's, not the helper's (its `identity:` line is only the bundle id). If a terminal or shell was ever granted either permission by mistake, the owner removes that entry in System Settings; `tccutil reset <permission> <terminal bundle id>` only on the owner's decision. `request` captures nothing, sends no input, starts no window and writes no files; `check`, `run` and `stop` never prompt, and `run` refuses until both are granted. `check` reports whether the binary runs inside a bundle. Do not grant them to a shell, a terminal or a general-purpose interpreter.
 - **Children run as the helper.** macOS attributes the Accessibility and Screen Recording grants to the "responsible" program, so the Seyal window, its shell and every tool the helper starts act under the helper's identity. There is no public API to disclaim that responsibility, and none is used. Mitigations: `--seyal-sha256` is mandatory and the binary is refused unless its SHA-256 matches (checked before and right after launch; the hash and, if given, `--seyal-commit` are recorded in the result and checked by the harness against the binary it reports); system tools are run by absolute path with an empty environment; Seyal gets an allow-listed environment (`HOME`, `SHELL`, state paths under the run directory, a fixed `PATH`, and `TMPDIR`, `LANG`, `LC_ALL`, `LC_CTYPE`, `TERM`, `USER`, `LOGNAME`); and the account holds no real data, so the shell the window starts can only see the synthetic fixture. Run only a binary you built and reviewed.

@@ -83,18 +83,18 @@ Both rendered with JetBrainsMono Nerd Font 16 and the same Ghostty-format config
 ## Testing Procedure
 
 ### Setup
+
+Render a baseline from the worktree.
+
 ```bash
 cd <repository>/worktrees/fix4
 
-# Render baseline
 HOME=/tmp/h1 SEYAL_STATE_DIR=/tmp/s1 SEYAL_SOCKET=/tmp/sock1 \
   ./target/release/seyal-term --snapshot /tmp/baseline.png \
   --size 1100x420 --scale 2 --script docs/screens/font/scene.json
-
-# Modify one factor at a time
-# Rebuild and render /tmp/after.png
-# Crop and compare specific glyphs/text regions
 ```
+
+Modify one factor, then rebuild and render `/tmp/after.png`. Crop and compare the same glyphs and text regions.
 
 ### Measurements
 For each factor tested:

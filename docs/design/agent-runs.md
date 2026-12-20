@@ -1,6 +1,8 @@
 # Agent runs: record, event log, monitoring, changes, worktrees, audit, retention
 (AGT-055..059, AGT-068, AGT-071, AGT-072, ADR-0007; overview: agent-platform.md)
 
+The `run.*` calls below are proposed interfaces. (**Not in release 2026.12.16**)
+
 **Goal.** For any agent, during and after the work: which worktree and branch it used, what it
 changed and committed, what its subagents and child agents did, and a timeline, kept for a bounded
 time and cleaned up safely.

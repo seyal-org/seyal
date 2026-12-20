@@ -15,11 +15,15 @@ Use a separate Git worktree when two tasks need independent checkouts of the sam
 
 - **Jobs** run commands in the runtime. Inspect jobs with `job.list`, read output with `job.output`, and use `job.wait` when your next step depends on completion. [Run a background job](/reference/jobs/).
 - **Requests** are questions and decisions that need an answer. Use `request.list` to see them and read the specific question before answering it.
-- **Approvals** authorize an action. Open pending approvals with **Cmd+Shift+A**. Review the requested action and target, then press **Y** to approve or **N** to reject. A question from an agent and an authorization to act are separate.
+- **Approvals** authorize an action. Open pending approvals with **Cmd+Shift+A**. Review the requested action and target. Press **Y** when approval is available or **N** to reject. See [request controls](/terminal/notifications/#answer-a-request-or-approval).
 
 
 Use [tasks and review records](/terminal/tasks/) when you need to keep the goal, test evidence, and review decision together.
 
 ## Pick up work later
 
-Close the window to leave shells running. Reopen Seyal to return to the same runtime. Read [session state and restore](/terminal/session-state/) before ending the service or rebooting.
+In release 2026.12.16, closing the window keeps shells running in the background service. Reopen Seyal to return to the same runtime.
+
+On the development branch, set `quit.behavior = "keep"` to leave shells running when you close or quit, or choose **Keep running in background and close** if prompted. With `quit.behavior = "stop"`, closing can end shells without asking. A pending request or an agent that is working, blocked or has unknown state still triggers the dialog. (**Not in release 2026.12.16**)
+
+See [session state and restore](/terminal/session-state/) before ending the service or rebooting.

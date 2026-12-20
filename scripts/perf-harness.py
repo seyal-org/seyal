@@ -675,7 +675,7 @@ def cmd_run(a):
     meta["pane_scale_platform_limit"] = "50 shell panes created through seyalctl; documented limit = whatever session.create accepts"
     doc = {"meta": meta, "workloads": results}
     out = a.out or os.path.join(tree, "target", "perf", f"harness-{meta['commit'][:12]}-{time.strftime('%Y%m%dT%H%M%S')}.json")
-    os.makedirs(os.path.dirname(out), exist_ok=True)
+    os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
     with open(out, "w") as f:
         json.dump(doc, f, indent=1)
     print(render_report(doc)); print(f"\nraw results: {out}")
