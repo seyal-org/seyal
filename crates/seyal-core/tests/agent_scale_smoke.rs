@@ -100,7 +100,8 @@ fn twenty_waiters_each_return_on_their_own_completion_and_the_runtime_stays_resp
 /// Agents the scale gate starts when `SEYAL_SCALE_AGENTS` is not set.
 const GATE_DEFAULT: usize = 100;
 /// The most the gate accepts. The runtime holds at most 256 sessions (`MAX_SESSIONS`); the
-/// gate keeps headroom for the churn step's replacements, so 300 waits for that cap to be raised.
+/// gate keeps headroom for the churn step's replacements. The 300-agent target of #134 is not met:
+/// raising the cap needs measured per-session fds, threads and memory first (docs/performance.md).
 const GATE_MAX: usize = 240;
 const SAMPLES: usize = 100;
 
