@@ -3,11 +3,14 @@
 
 use std::os::unix::fs::PermissionsExt;
 use std::sync::Arc;
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
 use super::Runtime;
 use crate::sync::LockExt;
+
+const SESSION_START_TIMEOUT: Duration = Duration::from_secs(10);
 
 type AttachCheckpoint = std::cell::RefCell<Option<Box<dyn FnOnce()>>>;
 
@@ -55,8 +58,7 @@ fn observe_session_start(
                         resume,
                     })
                     .unwrap();
-                wait.recv_timeout(std::time::Duration::from_secs(20))
-                    .unwrap();
+                wait.recv_timeout(SESSION_START_TIMEOUT).unwrap();
             }
         }));
     });
@@ -78,13 +80,19 @@ fn revoking_a_grant_during_ssh_start_rolls_back_before_attachment() {
     let (reached, waits) = mpsc::channel();
     let opening = rt.clone();
     let params = json!({"host": "127.0.0.1", "host_id": host["host_id"], "pane": pane["pane"]});
+    let (finished, completed) = mpsc::channel();
     let action = std::thread::spawn(move || {
         observe_session_start(&["before ownership registration"], reached);
-        crate::access::with_caller(Some(caller), || opening.call("remote.open_session", params))
+        let result = crate::access::with_caller(Some(caller), || {
+            opening.call("remote.open_session", params)
+        });
+        let _ = finished.send(result);
     });
-    let pause = waits.recv_timeout(Duration::from_secs(10)).unwrap();
-    let child = rt.session(&pause.session).unwrap();
-    assert!(child.exit_info().is_none());
+    let pause = waits.recv_timeout(SESSION_START_TIMEOUT).unwrap();
+    assert!(
+        rt.session(&pause.session).is_none(),
+        "a session must remain invisible until grant ownership is recorded"
+    );
     assert_eq!(
         rt.st.meta.locked()[&pause.session].host.as_deref(),
         Some("127.0.0.1")
@@ -93,15 +101,11 @@ fn revoking_a_grant_during_ssh_start_rolls_back_before_attachment() {
     rt.call("token.revoke", json!({"token_id": grant["token_id"]}))
         .unwrap();
     pause.resume.send(()).unwrap();
-    assert_eq!(action.join().unwrap().unwrap_err().code, "denied");
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    while child.exit_info().is_none() {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "revoked SSH child is still running"
-        );
-        std::thread::yield_now();
-    }
+    let opened = completed
+        .recv_timeout(SESSION_START_TIMEOUT)
+        .expect("revoked session startup completed within its bound");
+    action.join().unwrap();
+    assert_eq!(opened.unwrap_err().code, "denied");
     assert!(rt.session(&pause.session).is_none());
     assert!(!rt.st.meta.locked().contains_key(&pause.session));
     assert!(
@@ -114,6 +118,162 @@ fn revoking_a_grant_during_ssh_start_rolls_back_before_attachment() {
     assert!(!rt.events_after(0, Duration::ZERO).iter().any(|event| {
         event.kind == "session.created" && event.data["session"] == pause.session
     }));
+}
+
+#[test]
+fn in_process_events_poll_hides_host_events_from_a_session_only_caller() {
+    let rt = Runtime::new();
+    let profile = rt
+        .call(
+            "host.add",
+            json!({"host":"poll-filter.example","label":"poll filter"}),
+        )
+        .unwrap();
+    let host_id = profile["host_id"].as_str().unwrap();
+    rt.call(
+        "host.edit",
+        json!({"host_id":host_id,"label":"edited profile"}),
+    )
+    .unwrap();
+
+    let mut restricted = crate::access::Caller::full();
+    restricted.sessions = Some(vec!["s1".into()]);
+    let reply = crate::access::with_caller(Some(restricted), || {
+        rt.call("events.poll", json!({"after":0,"timeout_ms":0}))
+    })
+    .unwrap();
+    assert!(
+        reply.is_array(),
+        "events.poll keeps its array response: {reply}"
+    );
+    assert!(
+        reply
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|event| event["data"]["host_id"] != host_id),
+        "restricted poll exposed the edited host: {reply}"
+    );
+}
+
+#[test]
+fn detached_ssh_session_is_not_attachable_before_grant_ownership_is_committed() {
+    use std::{net::TcpListener, sync::mpsc, time::Duration};
+
+    let rt = Runtime::new();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let host = rt
+        .call(
+            "host.add",
+            json!({"host":"127.0.0.1","label":"detached fixture","port":port,"managed_control":false}),
+        )
+        .unwrap();
+    let pane = rt.call("pane.new", json!({"argv":["/bin/cat"]})).unwrap();
+    let grant = rt
+        .call(
+            "token.issue",
+            json!({"label":"fixture","kind":"agent","subject":"detached start","scopes":["control"],"ttl_secs":60}),
+        )
+        .unwrap();
+    let mut caller = crate::access::Caller::full();
+    caller.scopes = vec!["control".into()];
+    caller.token = grant["token_id"].as_str().map(str::to_owned);
+    let (reached, waits) = mpsc::channel();
+    let opening = rt.clone();
+    let params = json!({"host":"127.0.0.1","host_id":host["host_id"]});
+    let (finished, completed) = mpsc::channel();
+    let action = std::thread::spawn(move || {
+        observe_session_start(&["before ownership registration"], reached);
+        let result = crate::access::with_caller(Some(caller), || {
+            opening.call("remote.open_session", params)
+        });
+        let _ = finished.send(result);
+    });
+    let pause = waits.recv_timeout(SESSION_START_TIMEOUT).unwrap();
+    assert!(rt.session(&pause.session).is_none());
+    assert_eq!(
+        rt.st.meta.locked()[&pause.session].host.as_deref(),
+        Some("127.0.0.1")
+    );
+    assert!(matches!(rt.rx.reserve_handoff(), Err(e) if e.code == "busy"));
+    let attaching = rt.clone();
+    let session = pause.session.clone();
+    let pane_id = pane["pane"].clone();
+    let (attached, attaching_result) = mpsc::channel();
+    let attach_thread = std::thread::spawn(move || {
+        let _ = attached.send(attaching.call(
+            "pane.attach",
+            json!({"session":session,"pane":pane_id,"dir":"right"}),
+        ));
+    });
+    let attach = attaching_result
+        .recv_timeout(SESSION_START_TIMEOUT)
+        .expect("attach to an unpublished detached session returns promptly");
+    attach_thread.join().unwrap();
+    rt.call("token.revoke", json!({"token_id":grant["token_id"]}))
+        .unwrap();
+    let events_before_resume = rt.events_after(0, Duration::ZERO).len();
+    pause.resume.send(()).unwrap();
+    let opened = completed
+        .recv_timeout(SESSION_START_TIMEOUT)
+        .expect("session publication completed within its bound");
+    action.join().unwrap();
+    assert_eq!(
+        attach.unwrap_err().code,
+        "not_found",
+        "an uncommitted detached session must not be attachable"
+    );
+    assert_eq!(opened.unwrap_err().code, "denied");
+    assert!(rt.session(&pause.session).is_none());
+    assert!(!rt.st.meta.locked().contains_key(&pause.session));
+    assert!(
+        !rt.model
+            .locked()
+            .panes
+            .iter()
+            .any(|candidate| candidate.session == pause.session),
+        "the rejected concurrent attach must leave no pane reference"
+    );
+    assert_eq!(
+        rt.events_after(0, Duration::ZERO).len(),
+        events_before_resume,
+        "a revoked detached start emits no session lifecycle event"
+    );
+}
+
+#[test]
+fn remote_split_validates_its_target_before_spawning_a_session() {
+    use std::{net::TcpListener, sync::mpsc, time::Duration};
+
+    let rt = Runtime::new();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let host = rt
+        .call(
+            "host.add",
+            json!({"host":"127.0.0.1","label":"invalid split fixture","port":port,"managed_control":false}),
+        )
+        .unwrap();
+    let (reached, waits) = mpsc::channel();
+    let opening = rt.clone();
+    let params = json!({"host":"127.0.0.1","host_id":host["host_id"],"pane":"p-does-not-exist"});
+    let action = std::thread::spawn(move || {
+        observe_session_start(&["before child setup"], reached);
+        opening.call("remote.open_session", params)
+    });
+    match waits.recv_timeout(Duration::from_secs(10)) {
+        Ok(pause) => {
+            pause.resume.send(()).unwrap();
+            let result = action.join().unwrap();
+            assert_eq!(result.unwrap_err().code, "not_found");
+            panic!("SSH session spawned before validating the split target");
+        }
+        Err(mpsc::RecvTimeoutError::Disconnected) => {
+            assert_eq!(action.join().unwrap().unwrap_err().code, "not_found");
+        }
+        Err(mpsc::RecvTimeoutError::Timeout) => panic!("split validation did not finish"),
+    }
 }
 
 #[test]

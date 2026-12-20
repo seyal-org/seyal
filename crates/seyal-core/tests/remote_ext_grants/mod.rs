@@ -70,7 +70,7 @@ fn shutdown_reaps_an_ssh_master_even_while_connect_is_starting() {
 fn parallel_socket_forwards_keep_their_own_paths_and_failed_cancel_keeps_its_record() {
     use std::{fs::OpenOptions, io::Write, process::Command, time::Instant};
 
-    let (r, _dir) = rt_in("owned-forward-sockets");
+    let (r, dir) = rt_in("owned-forward-sockets");
     let host = "paused-forward.example";
     let first = add(&r, "first forward", host, json!({}));
     let second = add(&r, "second forward", "other-forward.example", json!({}));
@@ -97,11 +97,15 @@ fn parallel_socket_forwards_keep_their_own_paths_and_failed_cancel_keeps_its_rec
         .unwrap();
     let opening = r.clone();
     let first_host = first.clone();
+    let target_a = dir.join("a.sock");
+    let target_b = dir.join("b.sock");
+    std::fs::write(&target_a, []).unwrap();
+    std::fs::write(&target_b, []).unwrap();
     let first_thread = thread::spawn(move || {
         as_token(&owner, || {
             opening.call(
                 "forward.socket",
-                json!({"host_id": first_host, "remote_socket":"/tmp/a.sock"}),
+                json!({"host_id": first_host, "remote_socket":target_a}),
             )
         })
     });
@@ -117,18 +121,18 @@ fn parallel_socket_forwards_keep_their_own_paths_and_failed_cancel_keeps_its_rec
     let b = ok(
         &r,
         "forward.socket",
-        json!({"host_id": second, "remote_socket":"/tmp/b.sock"}),
+        json!({"host_id": second, "remote_socket":target_b}),
     );
     resume.write_all(b"resume\n").unwrap();
     let a = first_thread.join().unwrap().unwrap();
     assert_ne!(a["socket"], b["socket"]);
     assert_eq!(
         std::fs::read_link(a["socket"].as_str().unwrap()).unwrap(),
-        Path::new("/tmp/a.sock")
+        dir.join("a.sock")
     );
     assert_eq!(
         std::fs::read_link(b["socket"].as_str().unwrap()).unwrap(),
-        Path::new("/tmp/b.sock")
+        dir.join("b.sock")
     );
 
     let reject = fake_dir().join(format!("{host}.reject-cancel"));
@@ -162,10 +166,15 @@ fn retrying_a_cancel_after_its_reply_was_lost_retires_the_forward_record() {
     let name = "lost-cancel.example";
     let host = add(&r, "cancel fixture", name, json!({}));
     ok(&r, "host.connect", json!({"host_id": host}));
+    let port = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
     let forward = ok(
         &r,
         "forward.open",
-        json!({"host_id":host,"direction":"local","listen_port":48091,"target_port":22}),
+        json!({"host_id":host,"direction":"reverse","listen_port":port,"target_port":22}),
     );
     let lost = fake_dir().join(format!("{name}.lost-cancel-reply"));
     std::fs::write(&lost, "").unwrap();
@@ -191,6 +200,38 @@ fn retrying_a_cancel_after_its_reply_was_lost_retires_the_forward_record() {
             .as_array()
             .unwrap()
             .is_empty()
+    );
+}
+
+#[test]
+fn a_zero_status_cancel_with_a_failure_diagnostic_keeps_the_forward_record() {
+    let (r, _dir) = rt_in("zero-status-cancel-error");
+    let name = "zero-cancel.example";
+    let host = add(&r, "cancel fixture", name, json!({}));
+    ok(&r, "host.connect", json!({"host_id": host}));
+    let port = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let forward = ok(
+        &r,
+        "forward.open",
+        json!({"host_id":host,"direction":"reverse","listen_port":port,"target_port":22}),
+    );
+    let failed = fake_dir().join(format!("{name}.zero-status-cancel-error"));
+    std::fs::write(&failed, []).unwrap();
+    assert_eq!(
+        code(
+            &r,
+            "forward.close",
+            json!({"forward_id":forward["forward_id"]}),
+        ),
+        "forward_failed"
+    );
+    assert_eq!(
+        ok(&r, "forward.list", json!({})).as_array().unwrap().len(),
+        1
     );
 }
 

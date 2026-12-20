@@ -160,3 +160,41 @@ fn a_legacy_daemon_cannot_hand_off_to_this_build() {
     client.call("core.stop", json!({})).unwrap();
     assert!(old.wait().unwrap().success());
 }
+
+#[test]
+#[ignore = "requires SEYAL_TEST_BASE_DAEMON built from the previous release"]
+fn a_candidate_refuses_a_legacy_successor_before_its_token_store_changes() {
+    let exe = std::env::var_os("SEYAL_TEST_BASE_DAEMON").expect("path to base seyald");
+    let dir = tmp("candidate-to-base");
+    let sock = dir.join("core.sock");
+    let mut candidate = start_daemon(&sock);
+    let mut client = Client::connect(&sock).unwrap();
+    let session = echo_tab(&mut client);
+    candidate.extra.push(session_pid(&mut client, &session));
+    wait_text(&sock, &session, "UP-");
+    client.call("token.issue", json!({"label":"handoff fixture","kind":"agent","subject":"legacy successor","scopes":["read"],"ttl_secs":60})).unwrap();
+    let token_file = dir.join("ext").join("tokens.json");
+    let before = std::fs::read(&token_file).unwrap();
+    let failure = client
+        .call("handoff.live", json!({"exe":std::path::PathBuf::from(exe)}))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        failure.contains("handoff_failed") && failure.contains("compatibility"),
+        "{failure}"
+    );
+    assert_eq!(
+        std::fs::read(&token_file).unwrap(),
+        before,
+        "the rejected legacy successor changed tokens"
+    );
+    assert!(
+        client
+            .call("session.list", json!({}))
+            .unwrap()
+            .as_array()
+            .is_some()
+    );
+    client.call("core.stop", json!({})).unwrap();
+    assert!(candidate.wait().unwrap().success());
+}

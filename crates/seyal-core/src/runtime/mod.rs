@@ -38,6 +38,7 @@ pub(crate) mod lifecycle;
 pub mod scripting;
 mod scripting_specs;
 mod sessions;
+pub(crate) use sessions::SessionLaunch;
 mod shutdown;
 mod specs;
 pub mod state;

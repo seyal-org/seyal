@@ -2,7 +2,7 @@
 //! Nothing here interpolates into a shell except `remote::quote`d values.
 
 use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::{path::Path, path::PathBuf, time::Duration};
 
 use crate::remote::{Output, run};
@@ -13,9 +13,86 @@ pub type R<T> = Result<T, String>;
 
 /// The ssh program; `SEYAL_SSH` overrides it (tests and unusual installs).
 pub fn program() -> String {
-    resolved_program_path(&crate::remote::ssh_program())
-        .to_string_lossy()
-        .into_owned()
+    CURRENT_INVOCATION
+        .with(|current| {
+            current
+                .borrow()
+                .as_ref()
+                .map(|(program, _)| program.clone())
+        })
+        .unwrap_or_else(|| {
+            resolved_program_path(&crate::remote::ssh_program())
+                .to_string_lossy()
+                .into_owned()
+        })
+}
+
+thread_local! {
+    static CURRENT_INVOCATION: std::cell::RefCell<Option<(String, Option<bool>)>> = const { std::cell::RefCell::new(None) };
+}
+
+pub(crate) struct InvocationGuard(Option<(String, Option<bool>)>);
+
+impl Drop for InvocationGuard {
+    fn drop(&mut self) {
+        CURRENT_INVOCATION.with(|current| *current.borrow_mut() = self.0.take());
+    }
+}
+
+pub(crate) fn invocation(probe: bool) -> Result<InvocationGuard, crate::proto::ErrorBody> {
+    let program = resolved_program_path(&crate::remote::ssh_program());
+    invocation_for(&program, probe)
+}
+
+fn invocation_for(program: &Path, probe: bool) -> Result<InvocationGuard, crate::proto::ErrorBody> {
+    let capability = if probe {
+        let mut stable = None;
+        for _ in 0..3 {
+            let before = identity(program)?;
+            let supported = probe_cached(program)?;
+            if identity(program)? == before {
+                stable = Some(supported);
+                break;
+            }
+        }
+        Some(stable.ok_or_else(|| {
+            crate::runtime::err(
+                "remote_failed",
+                "SSH executable changed during capability probing; retry the action",
+            )
+        })?)
+    } else {
+        None
+    };
+    let program = program.to_string_lossy().into_owned();
+    let previous =
+        CURRENT_INVOCATION.with(|current| current.borrow_mut().replace((program, capability)));
+    Ok(InvocationGuard(previous))
+}
+
+fn invocation_capability() -> bool {
+    CURRENT_INVOCATION.with(|current| {
+        current
+            .borrow()
+            .as_ref()
+            .and_then(|(_, capability)| *capability)
+            .unwrap_or(false)
+    })
+}
+
+fn invocation_or_cached_capability() -> bool {
+    let active = CURRENT_INVOCATION.with(|current| current.borrow().is_some());
+    if active {
+        invocation_capability()
+    } else {
+        false
+    }
+}
+
+fn executable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    path.metadata()
+        .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
 }
 
 fn resolved_program_path(program: &str) -> PathBuf {
@@ -31,11 +108,14 @@ fn resolved_program_path(program: &str) -> PathBuf {
             })
             .unwrap_or_default()
     };
+    select_executable(path, candidates)
+}
+
+fn select_executable(original: &Path, candidates: Vec<PathBuf>) -> PathBuf {
     candidates
         .into_iter()
-        .find(|candidate| candidate.is_file())
-        .map(|candidate| candidate.canonicalize().unwrap_or(candidate))
-        .unwrap_or_else(|| path.to_path_buf())
+        .find(|candidate| executable(candidate))
+        .unwrap_or_else(|| original.to_path_buf())
 }
 
 fn probe_fork_after_authentication(program: &Path) -> Result<bool, crate::proto::ErrorBody> {
@@ -49,10 +129,17 @@ fn probe_fork_after_authentication(program: &Path) -> Result<bool, crate::proto:
         "--",
         "localhost",
     ]);
-    let output =
-        crate::childenv::run_output(command, Duration::from_secs(2), 64 * 1024).map_err(|_| {
-            crate::runtime::err("remote_failed", "could not start the SSH capability probe")
-        })?;
+    let output = crate::childenv::run_output(command, Duration::from_secs(2), 64 * 1024).map_err(
+        |error| {
+            crate::runtime::err(
+                "remote_failed",
+                format!(
+                    "could not start SSH capability probe for {}: {error}",
+                    program.display()
+                ),
+            )
+        },
+    )?;
     if output.timed_out {
         return Err(crate::runtime::err("timeout", "timed out"));
     }
@@ -81,41 +168,106 @@ fn probe_fork_after_authentication(program: &Path) -> Result<bool, crate::proto:
     ))
 }
 
-/// Run once per authorized SSH action before taking any ranked runtime lock. Only a successful
-/// probe or an explicit unsupported-option diagnostic is cached; transient failures remain retryable.
-pub(crate) fn preflight_fork_after_authentication() -> Result<(), crate::proto::ErrorBody> {
-    let program = PathBuf::from(program());
-    preflight_fork_after_authentication_for(&program).map(|_| ())
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct ExecutableIdentity {
+    path: PathBuf,
+    link_dev: u64,
+    link_ino: u64,
+    dev: u64,
+    ino: u64,
+    len: u64,
+    sec: i64,
+    nsec: i64,
 }
 
-fn preflight_fork_after_authentication_for(
-    program: &Path,
-) -> Result<bool, crate::proto::ErrorBody> {
-    let cache = fork_after_authentication_cache();
-    let mut cache = cache
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if let Some(supported) = cache.get(program) {
-        return Ok(*supported);
+fn identity(path: &Path) -> Result<ExecutableIdentity, crate::proto::ErrorBody> {
+    use std::os::unix::fs::MetadataExt;
+    let link = path.symlink_metadata().map_err(|error| {
+        crate::runtime::err(
+            "remote_failed",
+            format!(
+                "could not inspect SSH executable {}: {error}",
+                path.display()
+            ),
+        )
+    })?;
+    let metadata = path.metadata().map_err(|error| {
+        crate::runtime::err(
+            "remote_failed",
+            format!(
+                "could not inspect SSH executable {}: {error}",
+                path.display()
+            ),
+        )
+    })?;
+    Ok(ExecutableIdentity {
+        path: path.to_path_buf(),
+        link_dev: link.dev(),
+        link_ino: link.ino(),
+        dev: metadata.dev(),
+        ino: metadata.ino(),
+        len: metadata.len(),
+        sec: metadata.mtime(),
+        nsec: metadata.mtime_nsec(),
+    })
+}
+
+type ProbeSlot = Arc<(
+    Mutex<Option<Result<bool, crate::proto::ErrorBody>>>,
+    Condvar,
+)>;
+fn probe_cache() -> &'static Mutex<HashMap<ExecutableIdentity, ProbeSlot>> {
+    static CACHE: OnceLock<Mutex<HashMap<ExecutableIdentity, ProbeSlot>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn probe_cached(program: &Path) -> Result<bool, crate::proto::ErrorBody> {
+    let key = identity(program)?;
+    let (slot, owner) = {
+        let mut cache = probe_cache()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(slot) = cache.get(&key) {
+            (slot.clone(), false)
+        } else {
+            cache.retain(|cached, _| cached.path != key.path);
+            let slot = Arc::new((Mutex::new(None), Condvar::new()));
+            cache.insert(key.clone(), slot.clone());
+            (slot, true)
+        }
+    };
+    if owner {
+        let result = probe_fork_after_authentication(program);
+        let (lock, ready) = &*slot;
+        *lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(result.clone());
+        ready.notify_all();
+        if result.is_err() {
+            let mut cache = probe_cache()
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if cache
+                .get(&key)
+                .is_some_and(|current| Arc::ptr_eq(current, &slot))
+            {
+                cache.remove(&key);
+            }
+        }
+        result
+    } else {
+        let (lock, ready) = &*slot;
+        let mut result = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        while result.is_none() {
+            result = ready
+                .wait(result)
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+        }
+        result.as_ref().cloned().ok_or_else(|| {
+            crate::runtime::err(
+                "remote_failed",
+                "SSH capability probe was inconclusive; retry the action",
+            )
+        })?
     }
-    let supported = probe_fork_after_authentication(program)?;
-    cache.insert(program.to_path_buf(), supported);
-    Ok(supported)
-}
-
-fn fork_after_authentication_cache() -> &'static Mutex<HashMap<PathBuf, bool>> {
-    static SUPPORTED: OnceLock<Mutex<HashMap<PathBuf, bool>>> = OnceLock::new();
-    SUPPORTED.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-fn cached_fork_after_authentication() -> bool {
-    let program = PathBuf::from(program());
-    fork_after_authentication_cache()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .get(&program)
-        .copied()
-        .unwrap_or(false)
 }
 
 fn add_fork_after_authentication_safeguard(args: &mut Vec<String>, supported: bool) {
@@ -126,7 +278,7 @@ fn add_fork_after_authentication_safeguard(args: &mut Vec<String>, supported: bo
 
 pub(crate) fn fork_after_authentication_args() -> Vec<String> {
     let mut args = Vec::new();
-    add_fork_after_authentication_safeguard(&mut args, cached_fork_after_authentication());
+    add_fork_after_authentication_safeguard(&mut args, invocation_or_cached_capability());
     args
 }
 
@@ -159,7 +311,7 @@ pub fn base_args_for(
         ctl,
         timeout_secs,
         forwarding,
-        cached_fork_after_authentication(),
+        invocation_or_cached_capability(),
     )
 }
 
@@ -200,7 +352,7 @@ fn base_args_with_capability(
 /// hardening every run carries. Shared by the non-interactive runs and the interactive session,
 /// so a saved host connects the same way in both.
 fn profile_args(p: &Profile, forwarding: bool) -> Vec<String> {
-    profile_args_with_capability(p, forwarding, cached_fork_after_authentication())
+    profile_args_with_capability(p, forwarding, invocation_or_cached_capability())
 }
 
 fn profile_args_with_capability(
@@ -225,7 +377,13 @@ fn profile_args_with_capability(
         ]);
     }
     if let Some(j) = &p.proxy_jump {
-        a.extend(["-J".into(), j.clone()]);
+        a.extend([
+            "-o".into(),
+            format!(
+                "ProxyCommand={}",
+                proxy_jump_command(&program(), j, fork_after_authentication)
+            ),
+        ]);
     }
     // Explicit either way: user config can never turn agent forwarding on behind our back.
     a.push(if p.forward_agent { "-A" } else { "-a" }.into());
@@ -236,6 +394,41 @@ fn profile_args_with_capability(
     }
     add_fork_after_authentication_safeguard(&mut a, fork_after_authentication);
     a
+}
+
+fn shell_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
+}
+
+fn proxy_jump_command(program: &str, jump: &str, fork_after_authentication: bool) -> String {
+    let mut previous: Option<String> = None;
+    for host in jump
+        .split(',')
+        .map(str::trim)
+        .filter(|host| !host.is_empty())
+    {
+        let mut words = vec![
+            shell_quote(program),
+            "-o".into(),
+            shell_quote("ControlMaster=no"),
+            "-o".into(),
+            shell_quote("ControlPersist=no"),
+            "-o".into(),
+            shell_quote("ControlPath=none"),
+        ];
+        if fork_after_authentication {
+            words.extend(["-o".into(), shell_quote("ForkAfterAuthentication=no")]);
+        }
+        if let Some(proxy) = previous {
+            words.extend([
+                "-o".into(),
+                shell_quote(&format!("ProxyCommand={}", proxy.replace('%', "%%"))),
+            ]);
+        }
+        words.extend(["-W".into(), shell_quote("[%h]:%p"), shell_quote(host)]);
+        previous = Some(words.join(" "));
+    }
+    format!("exec {}", previous.unwrap_or_else(|| shell_quote(program)))
 }
 
 /// Options for Seyal's managed master. Only this command needs the foreground safeguard; ordinary
@@ -406,12 +599,13 @@ pub trait Transport {
 }
 
 pub struct SshTransport {
+    pub program: String,
     pub args: Vec<String>,
 }
 
 impl Transport for SshTransport {
     fn run(&self, command: &str, input: Option<&[u8]>, timeout: Duration) -> R<Output> {
-        let mut c = crate::childenv::command(program());
+        let mut c = crate::childenv::command(&self.program);
         c.args(&self.args).arg(command);
         run(c, input, timeout)
     }
@@ -526,8 +720,8 @@ pub(crate) mod tests {
         for path in [&supported_path, &unsupported_path] {
             std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
         }
-        let supported = preflight_fork_after_authentication_for(&supported_path).unwrap();
-        let unsupported = preflight_fork_after_authentication_for(&unsupported_path).unwrap();
+        let supported = probe_cached(&supported_path).unwrap();
+        let unsupported = probe_cached(&unsupported_path).unwrap();
         assert!(supported);
         assert!(!unsupported);
         let mut args = Vec::new();
@@ -536,9 +730,7 @@ pub(crate) mod tests {
         args.clear();
         add_fork_after_authentication_safeguard(&mut args, unsupported);
         assert!(args.is_empty());
-        let _ = std::fs::remove_file(supported_path);
-        let _ = std::fs::remove_file(unsupported_path);
-        let _ = std::fs::remove_dir(dir);
+        let _ = crate::test_support::remove_own(&dir);
     }
 
     #[test]
@@ -553,15 +745,153 @@ pub(crate) mod tests {
         .unwrap();
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
-        assert!(preflight_fork_after_authentication_for(&program).is_err());
+        assert!(probe_cached(&program).is_err());
         std::fs::write(
             &program,
             "#!/bin/sh\ncase \"$*\" in *' -G '*) printf 'forkafterauthentication no\\n'; exit 0;; esac\nexit 1\n",
         )
         .unwrap();
-        assert_eq!(preflight_fork_after_authentication_for(&program), Ok(true));
-        let _ = std::fs::remove_file(program);
-        let _ = std::fs::remove_dir(dir);
+        assert_eq!(probe_cached(&program), Ok(true));
+        let _ = crate::test_support::remove_own(&dir);
+    }
+
+    #[test]
+    fn replacing_the_ssh_executable_invalidates_its_cached_capability() {
+        let dir = std::env::temp_dir().join(format!("seyal-ssh-replaced-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let program = dir.join("ssh-wrapper");
+        let replacement = dir.join("ssh-wrapper.new");
+        std::fs::write(
+            &program,
+            "#!/bin/sh\ncase \"$*\" in *ForkAfterAuthentication*) echo 'Bad configuration option: ForkAfterAuthentication' >&2; exit 255;; esac\nexit 1\n",
+        )
+        .unwrap();
+        std::fs::write(
+            &replacement,
+            "#!/bin/sh\ncase \"$*\" in *' -G '*) printf 'forkafterauthentication no\\n'; exit 0;; esac\nexit 1\n",
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        for path in [&program, &replacement] {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        assert_eq!(probe_cached(&program), Ok(false));
+        std::fs::rename(&replacement, &program).unwrap();
+        assert_eq!(probe_cached(&program), Ok(true));
+        let _ = crate::test_support::remove_own(&dir);
+    }
+
+    #[test]
+    fn proxy_jump_helpers_are_foreground_and_do_not_open_managed_masters() {
+        let profile = Profile {
+            proxy_jump: Some("jump.example,second.example".into()),
+            ..prof()
+        };
+        let args = profile_args_with_capability(&profile, false, true);
+        let command = args
+            .iter()
+            .find(|arg| arg.starts_with("ProxyCommand="))
+            .unwrap();
+        assert!(!args.contains(&"-J".to_string()));
+        assert!(
+            command.contains("ControlMaster=no")
+                && command.contains("ControlPersist=no")
+                && command.contains("ControlPath=none")
+        );
+        assert!(
+            command.matches("ForkAfterAuthentication=no").count() == 2,
+            "{command}"
+        );
+        assert!(command.contains("-W '[%h]:%p'"), "{command}");
+        assert!(
+            command.contains("%%h"),
+            "nested target tokens must survive the outer SSH expansion: {command}"
+        );
+        assert!(command.contains("jump.example") && command.contains("second.example"));
+    }
+
+    #[test]
+    fn an_inconclusive_wrapper_does_not_block_a_probe_exempt_mux_invocation() {
+        let dir =
+            std::env::temp_dir().join(format!("seyal-ssh-mux-no-probe-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let program = dir.join("ssh-wrapper");
+        let log = dir.join("probe-log");
+        std::fs::write(
+            &program,
+            format!("#!/bin/sh\necho called >> '{}'\nexit 1\n", log.display()),
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let _invocation = invocation_for(&program, false).unwrap();
+        assert!(
+            !log.exists(),
+            "mux invocation unexpectedly ran the inconclusive -G wrapper"
+        );
+        let _ = crate::test_support::remove_own(&dir);
+    }
+
+    #[test]
+    fn concurrent_capability_checks_share_one_in_flight_probe() {
+        let dir =
+            std::env::temp_dir().join(format!("seyal-ssh-single-flight-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let program = dir.join("ssh-wrapper");
+        let count = dir.join("count");
+        std::fs::write(&program, format!("#!/bin/sh\ncase \"$*\" in *' -G '*) echo probe >> '{}'; sleep 0.2; printf 'forkafterauthentication no\\n'; exit 0;; esac\nexit 1\n", count.display())).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let left = program.clone();
+        let right = program.clone();
+        let a = std::thread::spawn(move || probe_cached(&left));
+        let b = std::thread::spawn(move || probe_cached(&right));
+        assert_eq!(a.join().unwrap(), Ok(true));
+        assert_eq!(b.join().unwrap(), Ok(true));
+        assert_eq!(std::fs::read_to_string(&count).unwrap().lines().count(), 1);
+        let _ = crate::test_support::remove_own(&dir);
+    }
+
+    #[test]
+    fn executable_lookup_skips_non_executable_path_entries_and_keeps_wrapper_name() {
+        let dir = std::env::temp_dir().join(format!("seyal-ssh-path-{}", std::process::id()));
+        let first = dir.join("first");
+        let second = dir.join("second");
+        std::fs::create_dir_all(&first).unwrap();
+        std::fs::create_dir_all(&second).unwrap();
+        let masked = first.join("ssh");
+        let real = second.join("ssh-real");
+        let wrapper = second.join("wrapper-name");
+        std::fs::write(&masked, "not executable").unwrap();
+        std::fs::write(&real, "#!/bin/sh\nexit 0\n").unwrap();
+        std::os::unix::fs::symlink(&real, &wrapper).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(
+            select_executable(Path::new("ssh"), vec![masked, real.clone()]),
+            real
+        );
+        assert_eq!(select_executable(&wrapper, vec![wrapper.clone()]), wrapper);
+        let _ = crate::test_support::remove_own(&dir);
+    }
+
+    #[test]
+    fn probe_start_failures_name_the_selected_executable_and_os_error() {
+        let path = std::env::temp_dir()
+            .join(format!("seyal-no-such-ssh-{}", std::process::id()))
+            .join("wrapper");
+        let failure = probe_fork_after_authentication(&path).unwrap_err();
+        assert!(
+            failure.message.contains(&path.display().to_string()),
+            "{failure}"
+        );
+        assert!(
+            failure
+                .message
+                .to_ascii_lowercase()
+                .contains("no such file"),
+            "{failure}"
+        );
     }
 
     #[test]

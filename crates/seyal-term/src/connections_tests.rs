@@ -441,13 +441,55 @@ fn a_host_refresh_keeps_keyboard_selection_and_accessible_actions_on_the_same_ho
     assert_eq!(items(&app)[0].id.as_deref(), Some("h2"));
     assert_eq!(app.selected_connection_target(), Some(alpha.clone()));
     assert_eq!(open_alpha(&app), original_node);
-    assert_eq!(app.accessible_connection_target(original_node), Some(alpha));
+    assert_eq!(
+        app.accessible_connection_target(original_node),
+        Some(Target::RunObserved {
+            id: Some("h1".into()),
+            connection: Some("alpha-settings".into()),
+            action: Action::OpenPane,
+        })
+    );
 
     updated.as_array_mut().unwrap().remove(0);
     app.apply_host_list(&updated, None);
     let _ = app.accessible_connections();
     assert_eq!(app.selected_connection_target(), Some(Target::AddHost));
     assert!(app.accessible_connection_target(original_node).is_none());
+}
+
+#[test]
+fn a_queued_accessible_open_is_invalidated_when_saved_connection_settings_change() {
+    let mut app = app();
+    app.set_overlay(Overlay::Connections);
+    let old_node = accesskit::NodeId(
+        app.accessible_connections()
+            .rows
+            .into_iter()
+            .find(|(_, text, _)| text == "Open Pane: alpha")
+            .unwrap()
+            .0,
+    );
+    let queued = app.accessible_connection_target(old_node).unwrap();
+    let before = sessions(&app);
+    let mut updated = fixture();
+    updated[0]["host_connection"] = json!("alpha-new-settings");
+    app.apply_host_list(&updated, None);
+    let current_node = accesskit::NodeId(
+        app.accessible_connections()
+            .rows
+            .into_iter()
+            .find(|(_, text, _)| text == "Open Pane: alpha")
+            .unwrap()
+            .0,
+    );
+    assert_ne!(old_node, current_node);
+    assert!(app.accessible_connection_target(old_node).is_none());
+    app.run_connection_target(queued);
+    assert_eq!(
+        sessions(&app),
+        before,
+        "a queued node action must keep its observed endpoint"
+    );
 }
 
 fn sessions(app: &App) -> Vec<String> {

@@ -179,6 +179,7 @@ impl Runtime {
     pub(crate) fn transport(&self, p: &Profile, secs: u64) -> Result<SshTransport, ErrorBody> {
         let ctl = self.rx.ctl_path(p).map_err(|e| err("internal", e))?;
         Ok(SshTransport {
+            program: ssh::program(),
             args: ssh::argv(p, ctl.as_deref(), secs, &[]),
         })
     }
@@ -445,8 +446,9 @@ impl Runtime {
             5,
             &["-O", "cancel", forward.flag(), &forward.spec],
         ));
+        cmd.env("LC_ALL", "C");
         matches!(crate::remote::run(cmd, None, Duration::from_secs(8)), Ok(o)
-            if o.status == Some(0) || Self::cancel_reports_absent(&o.stderr))
+            if (o.status == Some(0) && o.stderr.is_empty()) || Self::cancel_reports_absent(&o.stderr))
     }
 
     fn cancel_reports_absent(stderr: &str) -> bool {
@@ -455,7 +457,6 @@ impl Runtime {
         stderr.lines().any(|line| {
             let line = line.strip_prefix("mux_client_forward: ").unwrap_or(line);
             line == "forwarding request failed: port not forwarded"
-                || line == "forwarding request failed: port not found"
         })
     }
 
@@ -500,6 +501,9 @@ mod tests {
         ));
         assert!(!Runtime::cancel_reports_absent(
             "mux_client_forward: forwarding request failed: port not in permitted opens\n"
+        ));
+        assert!(!Runtime::cancel_reports_absent(
+            "mux_client_forward: forwarding request failed: port not found\n"
         ));
         assert!(!Runtime::cancel_reports_absent("Permission denied\n"));
     }

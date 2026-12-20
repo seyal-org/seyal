@@ -35,6 +35,12 @@ dest="$1"; shift
 host="${dest#*@}"
 case "$host" in
   retained-session.example) exec sleep 60;;
+  helper-holds-slave-*.example)
+    (sleep 60) &
+    helper_pid="$!"
+    printf '%s\n' "$helper_pid" > "$D/$host.helper-pid.tmp"
+    mv "$D/$host.helper-pid.tmp" "$D/$host.helper-pid"
+    exec sleep 60;;
   denied.example) echo "$dest: Permission denied (publickey)." >&2; exit 255;;
   hostkey.example) echo "Host key verification failed." >&2; exit 255;;
   unknown.example) echo "No ED25519 host key is known for unknown.example and you have requested strict checking." >&2; echo "Host key verification failed." >&2; exit 255;;
@@ -65,6 +71,9 @@ if [ -n "$op" ]; then
       fi
       exit 0;;
     cancel) [ -e "$ctl" ] || exit 255
+      if [ -e "$D/$host.zero-status-cancel-error" ]; then
+        echo "mux_client_forward: forwarding request failed: port not found" >&2; exit 0
+      fi
       if [ ! -e "$D/$host.forward-listener" ]; then
         echo "mux_client_forward: forwarding request failed: port not forwarded" >&2; exit 255
       fi
@@ -883,12 +892,12 @@ fn no_agent_x11_or_port_forwarding_unless_the_profile_asks_and_forwards_are_expl
         log_lines("plain.ok")
             .iter()
             .filter(|l| !l.contains("-O forward"))
-            .filter(|l| !l.contains("-O forward"))
             .all(|l| {
-                let is_mux_control = l.contains("-O check") || l.contains("-O exit");
+                let is_mux_control =
+                    l.contains("-O check") || l.contains("-O exit") || l.contains("-O cancel");
                 l.contains("-F /dev/null") == is_mux_control
             }),
-        "only forward, check, and exit requests ignore user config"
+        "only mux forward, cancel, check, and exit requests ignore user config; ordinary commands honor it"
     );
     // Agent forwarding is the profile's explicit opt-in, and only that.
     let a = add(&r, "agent", "agentfwd.ok", json!({"forward_agent": true}));

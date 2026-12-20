@@ -140,6 +140,7 @@ pub struct Session {
     tap: Arc<Mutex<Option<Tap>>>,
     shared: Arc<(Mutex<Shared>, Condvar)>,
     pty: Mutex<Pty>,
+    reader_cancel: std::os::unix::net::UnixStream,
     /// When a human last typed or pasted (automated `write_raw` does not count).
     human: Mutex<Option<std::time::Instant>>,
     child: Arc<Mutex<Box<dyn Child + Send + Sync>>>,
@@ -248,11 +249,12 @@ impl Session {
     }
 
     /// What a successor needs to take this session over: master descriptor, size and child pid.
-    pub fn handoff_parts(&self) -> Option<(std::os::fd::RawFd, u16, u16, i32)> {
+    pub fn handoff_parts(&self) -> Option<(std::os::fd::OwnedFd, u16, u16, i32)> {
         let pty = self.pty.locked();
         let (cols, rows) = pty.size()?;
+        let fd = pty.duplicate_master_fd()?;
         let pid = self.child.locked().process_id()?;
-        Some((pty.raw_fd()?, cols, rows, i32::try_from(pid).ok()?))
+        Some((fd, cols, rows, i32::try_from(pid).ok()?))
     }
 
     fn from_spawned(
@@ -272,6 +274,10 @@ impl Session {
         let shared = Arc::new((Mutex::new(Shared::default()), Condvar::new()));
 
         let mut reader = spawned.reader;
+        let reader_poll_fd = spawned
+            .pty
+            .duplicate_master_fd()
+            .ok_or_else(|| anyhow::anyhow!("PTY master has no pollable descriptor"))?;
         let out = tx.clone();
         if !replay.is_empty() {
             let _ = tx.send(Msg::Output(replay.to_vec()));
@@ -279,6 +285,7 @@ impl Session {
         let tap: Arc<Mutex<Option<Tap>>> = Arc::new(Mutex::new(None));
         let reader_tap = tap.clone();
         let child = Arc::new(Mutex::new(spawned.child));
+        let (reader_cancel, cancel_reader) = std::os::unix::net::UnixStream::pair()?;
         let closing = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let engine_stop = stop.clone();
@@ -289,6 +296,38 @@ impl Session {
                 .spawn(move || {
                     let mut buf = vec![0u8; READ_CHUNK];
                     loop {
+                        use rustix::event::{PollFd, PollFlags, poll};
+                        let (cancelled, readable) = {
+                            let mut fds = [
+                                PollFd::new(&reader_poll_fd, PollFlags::IN | PollFlags::HUP),
+                                PollFd::new(&cancel_reader, PollFlags::IN),
+                            ];
+                            match poll(&mut fds, None) {
+                                Ok(0) | Err(rustix::io::Errno::INTR) => continue,
+                                Err(_) => break,
+                                Ok(_) => {}
+                            }
+                            (
+                                fds[1].revents().intersects(
+                                    PollFlags::IN
+                                        | PollFlags::HUP
+                                        | PollFlags::ERR
+                                        | PollFlags::NVAL,
+                                ),
+                                fds[0].revents().intersects(
+                                    PollFlags::IN
+                                        | PollFlags::HUP
+                                        | PollFlags::ERR
+                                        | PollFlags::NVAL,
+                                ),
+                            )
+                        };
+                        if cancelled {
+                            return;
+                        }
+                        if !readable {
+                            continue;
+                        }
                         match reader.read(&mut buf) {
                             Ok(0) | Err(_) => break,
                             Ok(n) => {
@@ -333,6 +372,7 @@ impl Session {
             tap,
             shared,
             pty: Mutex::new(spawned.pty),
+            reader_cancel,
             human: Mutex::new(None),
             child,
             closing,
@@ -730,6 +770,7 @@ impl Session {
                 let _ = child.kill();
             }
         }
+        let _ = (&self.reader_cancel).write_all(&[1]);
         self.stop_engine();
     }
 
@@ -751,7 +792,7 @@ impl Drop for Session {
         self.closing
             .store(true, std::sync::atomic::Ordering::Relaxed);
         self.terminate();
-        // Closing the PTY ends the reader; the engine thread stops on Stop or channel close.
+        // The cancellation socket wakes the reader even when a helper keeps the PTY slave open.
         for t in self.threads.drain(..) {
             let _ = t.join();
         }

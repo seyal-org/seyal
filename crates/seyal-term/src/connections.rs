@@ -11,6 +11,9 @@
 
 use std::collections::HashMap;
 
+#[path = "connections_accessibility.rs"]
+mod accessibility;
+
 use serde_json::{Value, json};
 
 use super::appearance::{ChromeColors, Status};
@@ -168,8 +171,8 @@ pub(super) struct State {
 
 #[derive(Default)]
 struct ConnectionNodes {
-    /// Each saved host keeps its accessibility row ID across sorting and filtering.
-    row_ids: HashMap<Option<String>, u64>,
+    /// IDs survive sorting and label edits, but an endpoint change receives a new row ID.
+    row_ids: HashMap<(Option<String>, Option<String>), u64>,
     next: u64,
 }
 
@@ -623,6 +626,11 @@ const EMPTY: f32 = 150.0;
 pub(super) enum Target {
     Run {
         id: Option<String>,
+        action: Action,
+    },
+    RunObserved {
+        id: Option<String>,
+        connection: Option<String>,
         action: Action,
     },
     AddHost,
@@ -1172,6 +1180,24 @@ impl App {
                     }
                 }
             }
+            Target::RunObserved {
+                id,
+                connection,
+                action,
+            } => {
+                let Some(item) = items(self)
+                    .into_iter()
+                    .find(|item| item.id == id && item.connection == connection)
+                else {
+                    return;
+                };
+                if item.actions().contains(&action) {
+                    self.run_connection_target(Target::Run {
+                        id: item.id,
+                        action,
+                    });
+                }
+            }
         }
         self.force_dirty = true;
     }
@@ -1339,126 +1365,6 @@ impl App {
         self.set_overlay(Overlay::None);
         self.sync();
         true
-    }
-
-    /// The accessibility rows: each row, then each of its actions, then Add Host.
-    pub(super) fn accessible_connections(&self) -> super::panels::AccessiblePanel {
-        let all = items(self);
-        let mut rows = Vec::new();
-        let mut nodes = self.conn.nodes.borrow_mut();
-        nodes.row_ids.retain(|id, _| {
-            id.as_ref()
-                .is_none_or(|id| self.conn.hosts.iter().any(|host| &host.id == id))
-        });
-        for (index, item) in all.iter().enumerate() {
-            let place = match item.panes.len() {
-                0 => String::new(),
-                1 => ", 1 pane".to_owned(),
-                n => format!(", {n} panes"),
-            };
-            let name = if item.id.is_none() {
-                format!("{}, local, {}{place}", item.label, item.link.word())
-            } else {
-                format!(
-                    "{}, {}, {}, {}{place}",
-                    item.label,
-                    item.destination,
-                    item.link.word(),
-                    item.subtitle.split(" \u{b7} ").next().unwrap_or("")
-                )
-            };
-            let base = if let Some(id) = nodes.row_ids.get(&item.id) {
-                *id
-            } else {
-                let id = A11Y_CONNECTIONS_ROWS + nodes.next;
-                if id >= A11Y_CONNECTIONS_ROWS_END {
-                    continue;
-                }
-                nodes.next += 8;
-                nodes.row_ids.insert(item.id.clone(), id);
-                id
-            };
-            rows.push((base, name, index == self.selected));
-            for action in item.actions() {
-                rows.push((
-                    base + 1 + action as u64,
-                    format!("{}: {}", action.label(), item.label),
-                    false,
-                ));
-            }
-        }
-        rows.push((
-            A11Y_CONNECTIONS_ADD,
-            "Add Host".to_owned(),
-            self.selected == all.len(),
-        ));
-        rows.push((
-            A11Y_CONNECTIONS_SSH,
-            "Open SSH Pane Here".to_owned(),
-            self.selected == all.len() + 1,
-        ));
-        super::panels::AccessiblePanel {
-            id: A11Y_CONNECTIONS,
-            label: "Connections".into(),
-            rows,
-        }
-    }
-
-    /// The host chip as one accessibility row.
-    pub(super) fn accessible_host_chip(&self) -> super::panels::AccessiblePanel {
-        let chip = self.host_chip();
-        super::panels::AccessiblePanel {
-            id: A11Y_HOST_CHIP - 1,
-            label: "Host".into(),
-            rows: vec![(
-                A11Y_HOST_CHIP,
-                format!("Host {}. Opens Connections", chip.label),
-                self.overlay == Overlay::Connections,
-            )],
-        }
-    }
-
-    /// A screen reader's press on a row, an action or Add Host. True when it was one of ours.
-    pub(super) fn accessible_connections_click(&mut self, node: accesskit::NodeId) -> bool {
-        if node.0 == A11Y_HOST_CHIP {
-            self.toggle_connections();
-            self.sync();
-            return true;
-        }
-        if self.overlay != Overlay::Connections {
-            return false;
-        }
-        if node.0 == A11Y_CONNECTIONS_ADD {
-            self.run_connection_target(Target::AddHost);
-            self.sync();
-            return true;
-        }
-        if node.0 == A11Y_CONNECTIONS_SSH {
-            self.run_connection_target(Target::SshPane);
-            self.sync();
-            return true;
-        }
-        let Some(target) = self.accessible_connection_target(node) else {
-            return false;
-        };
-        self.run_connection_target(target);
-        self.sync();
-        true
-    }
-
-    fn accessible_connection_target(&self, node: accesskit::NodeId) -> Option<Target> {
-        let offset = node.0 % 8;
-        let base = node.0 - offset;
-        let nodes = self.conn.nodes.borrow();
-        let (id, _) = nodes.row_ids.iter().find(|(_, value)| **value == base)?;
-        let row = items(self).into_iter().find(|item| &item.id == id)?;
-        let mut actions = row.actions().into_iter();
-        let action = if offset == 0 {
-            actions.next()
-        } else {
-            actions.find(|action| 1 + *action as u64 == offset)
-        }?;
-        Some(Target::Run { id: row.id, action })
     }
 }
 

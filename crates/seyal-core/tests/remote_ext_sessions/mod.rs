@@ -102,6 +102,58 @@ fn a_long_saved_destination_can_be_opened_with_a_scoped_grant() {
 }
 
 #[test]
+fn closing_session_cancels_reader_when_a_quiet_helper_keeps_the_pty_slave_open() {
+    let (r, _) = rt_in("quiet-pty-helper");
+    let host = format!("helper-holds-slave-{}.example", std::process::id());
+    let close_while_helper_holds_slave = |session: String| {
+        let pid_path = fake_dir().join(format!("{host}.helper-pid"));
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        let helper_pid = loop {
+            if let Ok(contents) = std::fs::read_to_string(&pid_path)
+                && let Ok(pid) = contents.trim().parse::<i32>()
+            {
+                break pid;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the quiet PTY helper did not publish a complete PID"
+            );
+            thread::sleep(Duration::from_millis(10));
+        };
+        let closing = r.clone();
+        let (done, closed) = std::sync::mpsc::channel();
+        let closer = thread::spawn(move || {
+            let _ = done.send(closing.call("session.close", json!({"session":session})));
+        });
+        let result = closed.recv_timeout(Duration::from_secs(2));
+        let _ = std::process::Command::new("kill")
+            .arg("-KILL")
+            .arg(helper_pid.to_string())
+            .status();
+        closer.join().unwrap();
+        assert!(
+            result.is_ok(),
+            "session close waited for EOF while the helper held the PTY slave"
+        );
+        let _ = std::fs::remove_file(pid_path);
+    };
+
+    let bare = ok(&r, "remote.session", json!({"host":host}))["session"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    close_while_helper_holds_slave(bare);
+
+    let host_id = add(&r, "quiet helper", &host, json!({}));
+    let opened = ok(
+        &r,
+        "remote.open_session",
+        json!({"host":format!("me@{host}"),"host_id":host_id}),
+    );
+    close_while_helper_holds_slave(opened["session"].as_str().unwrap().to_owned());
+}
+
+#[test]
 fn handoff_preserves_the_broadcast_boundary_between_ports_on_one_host() {
     use std::process::{Command, Stdio};
 
@@ -382,7 +434,11 @@ fn a_saved_host_session_uses_its_profile_not_just_its_destination() {
             "{args}"
         );
         assert!(
-            args.contains("-i /keys/test") && args.contains("-J jump.example"),
+            args.contains("-i /keys/test")
+                && args.contains("ProxyCommand=exec")
+                && args.contains("jump.example")
+                && args.contains("ControlMaster=no")
+                && !args.contains(" -J "),
             "{args}"
         );
         assert!(args.contains("ControlPath="), "{args}");
@@ -616,7 +672,7 @@ fn opening_a_saved_host_does_not_retry_a_rejected_host_key() {
 }
 
 #[test]
-fn a_remote_session_whose_destination_pane_closed_is_rolled_back() {
+fn a_remote_session_with_a_closed_destination_is_rejected_before_creation() {
     let (r, _d) = rt_in("session-rollback");
     let workspace = ok(&r, "workspace.create", json!({"name": "w"}));
     let tab = ok(
@@ -660,23 +716,26 @@ fn a_remote_session_whose_destination_pane_closed_is_rolled_back() {
     );
     let auth = json!({"token": grant["token"]});
     assert_eq!(ok(&r, "core.auth", auth.clone())["sessions"], json!([next]));
-    assert_eq!(
-        code(
-            &r,
+    let events_before = r.events_after(0, Duration::ZERO).len();
+    let failed_open = r
+        .call(
             "remote.open_session",
-            json!({"host": "missing-pane.example", "pane": sibling["pane"]})
-        ),
-        "not_found"
-    );
+            json!({"host": "missing-pane.example", "pane": sibling["pane"]}),
+        )
+        .unwrap_err();
+    assert_eq!(failed_open.code, "not_found");
     assert_eq!(
         list(),
         before,
         "the failed attachment must leave no extra session"
     );
-    assert!(
-        r.events_after(0, Duration::ZERO)
-            .iter()
-            .any(|event| { event.kind == "session.closed" && event.data["session"] == next })
+    assert_eq!(
+        r.events_after(0, Duration::ZERO).len(),
+        events_before,
+        "early split validation must emit no events"
     );
-    assert_eq!(code(&r, "core.auth", auth), "auth_failed");
+    let auth_after = ok(&r, "core.auth", auth);
+    assert_eq!(auth_after["active"], true);
+    assert_eq!(auth_after["used"], false);
+    assert_eq!(auth_after["sessions"], json!([next]));
 }

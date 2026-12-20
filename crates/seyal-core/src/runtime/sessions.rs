@@ -3,6 +3,16 @@
 use super::*;
 use crate::sync::LockExt;
 
+pub(crate) struct SessionLaunch<'a> {
+    pub(crate) id: &'a str,
+    pub(crate) argv: &'a [String],
+    pub(crate) cols: Option<u16>,
+    pub(crate) rows: Option<u16>,
+    pub(crate) cwd: Option<&'a Path>,
+    pub(crate) extra_env: &'a [(String, String)],
+    pub(crate) pane: PaneRef<'a>,
+}
+
 impl Runtime {
     /// Why `action` cannot do anything right now because of what exists (not who asks): a
     /// machine-readable code and a sentence for a person. `None` when it can run. Only actions
@@ -123,7 +133,16 @@ impl Runtime {
         rows: Option<u16>,
         meta: super::state::SessMeta,
     ) -> Result<String, ErrorBody> {
-        self.start_new_session(argv, (cols, rows), None, &[], PaneRef::None, Some(meta))
+        // Reserve the whole SSH session start, including ID/meta setup, child creation, ownership
+        // registration and publication. This covers saved and free-form starts, whether or not
+        // the caller has a grant. begin_ssh_operation takes the unranked hosts mutex briefly and
+        // releases it before start_new_session can take any ranked session/state lock; its guard
+        // is only a counter token and holds no mutex. A pane open may already hold st.gate here.
+        let _start_reservation = self.rx.begin_ssh_operation()?;
+        let result =
+            self.start_new_session(argv, (cols, rows), None, &[], PaneRef::None, Some(meta));
+        drop(_start_reservation);
+        result
     }
 
     fn start_new_session(
@@ -189,20 +208,20 @@ impl Runtime {
         if let Some(meta) = meta {
             self.st.meta.locked().insert(id.clone(), meta);
         }
-        self.spawn_session_for(&id, argv, size.0, size.1, cwd, extra_env, pane)
-            .inspect_err(|_| {
-                if has_meta {
-                    self.st.meta.locked().remove(&id);
-                }
-            })?;
-        session_start_checkpoint("before ownership registration", &id);
-        if let Err(error) = self.record_live_session(&id) {
-            self.end_session(&id);
+        self.spawn_session_owned(SessionLaunch {
+            id: &id,
+            argv,
+            cols: size.0,
+            rows: size.1,
+            cwd,
+            extra_env,
+            pane,
+        })
+        .inspect_err(|_| {
             if has_meta {
                 self.st.meta.locked().remove(&id);
             }
-            return Err(error);
-        }
+        })?;
         self.emit("session.created", json!({"session": id}));
         Ok(id)
     }
@@ -238,23 +257,42 @@ impl Runtime {
         cwd: Option<&Path>,
         extra_env: &[(String, String)],
     ) -> Result<(), ErrorBody> {
-        self.spawn_session_for(id, argv, cols, rows, cwd, extra_env, PaneRef::None)
+        self.spawn_session_for(SessionLaunch {
+            id,
+            argv,
+            cols,
+            rows,
+            cwd,
+            extra_env,
+            pane: PaneRef::None,
+        })
     }
 
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "one argument per stored field; a parameter struct would only restate them"
-    )]
-    pub(crate) fn spawn_session_for(
+    pub(crate) fn spawn_session_for(&self, launch: SessionLaunch<'_>) -> Result<(), ErrorBody> {
+        self.spawn_session_inner(launch, false)
+    }
+
+    fn spawn_session_owned(&self, launch: SessionLaunch<'_>) -> Result<(), ErrorBody> {
+        self.spawn_session_inner(launch, true)
+    }
+
+    fn spawn_session_inner(
         &self,
-        id: &str,
-        argv: &[String],
-        cols: Option<u16>,
-        rows: Option<u16>,
-        cwd: Option<&Path>,
-        extra_env: &[(String, String)],
-        pane: PaneRef<'_>,
+        launch: SessionLaunch<'_>,
+        record_owner: bool,
     ) -> Result<(), ErrorBody> {
+        let SessionLaunch {
+            id,
+            argv,
+            cols,
+            rows,
+            cwd,
+            extra_env,
+            pane,
+        } = launch;
+        // Initialize the asynchronous drop worker before a child is spawned, so a worker startup
+        // failure is a typed action error and cannot strand a live child.
+        let reaper = session_reaper()?;
         // Output is coalesced by generation; clients follow it with session.wait.
         let mut env = crate::agents::spawn_env();
         // Core decides the colours, so a program that asks for them right away gets the answer
@@ -321,25 +359,42 @@ impl Runtime {
                 .unwrap_or(true),
         );
         session_start_checkpoint("before session publication", id);
-        // Re-check the cap where we insert, so concurrent creates cannot exceed it.
-        let mut m = self.sessions.locked();
-        // Shutdown sets its flag before draining this map. A spawn that reached its insert first
-        // is drained by shutdown. Otherwise it must clean up the child locally.
-        if self.life.stopping() {
-            drop(m);
-            self.drop_session_env(id);
-            s.terminate();
-            return Err(err(
-                "shutting_down",
-                "the runtime is shutting down; no new work is admitted",
-            ));
+        let session = Arc::new(s);
+        if record_owner {
+            session_start_checkpoint("before ownership registration", id);
         }
-        if m.len() >= MAX_SESSIONS && !m.contains_key(id) {
-            drop(m);
+        let result = {
+            // Re-check the cap where we insert, so concurrent creates cannot exceed it.
+            let mut m = self.sessions.locked();
+            // Shutdown sets its flag before draining this map. A spawn that reached its insert
+            // first is drained by shutdown. Otherwise it cleans up locally.
+            if self.life.stopping() {
+                Err(err(
+                    "shutting_down",
+                    "the runtime is shutting down; no new work is admitted",
+                ))
+            } else if m.len() >= MAX_SESSIONS && !m.contains_key(id) {
+                Err(err("busy", "too many sessions"))
+            } else {
+                let ownership = if record_owner {
+                    self.record_live_session(id)
+                } else {
+                    Ok(())
+                };
+                ownership.map(|()| {
+                    m.insert(id.to_string(), Arc::clone(&session));
+                })
+            }
+        };
+        if let Err(error) = result {
+            session.terminate();
+            let queued = reaper
+                .send(session)
+                .map_err(|_| err("internal", "session reaper stays alive"));
             self.drop_session_env(id);
-            return Err(err("busy", "too many sessions"));
+            queued?;
+            return Err(error);
         }
-        m.insert(id.to_string(), Arc::new(s));
         Ok(())
     }
 
@@ -374,6 +429,10 @@ impl Runtime {
     }
 
     pub(crate) fn end_session(&self, id: &str) {
+        let _ = self.end_session_checked(id);
+    }
+
+    pub(crate) fn end_session_checked(&self, id: &str) -> Result<(), ErrorBody> {
         // A reader that sees the session disappear must also see its credential revoked.
         // Terminating the PTY can take time, including while other callers hold its Arc.
         self.drop_session_env(id);
@@ -388,6 +447,12 @@ impl Runtime {
             self.model.locked().session_names.remove(id);
             self.emit("session.closed", json!({"session": id}));
         }
+        if let Some(session) = ended {
+            session_reaper()?
+                .send(session)
+                .map_err(|_| err("internal", "session reaper stays alive"))?;
+        }
+        Ok(())
     }
 
     /// Drops the undo entries of panes that were closed out of `tabs`, which no longer exist, and
@@ -445,6 +510,26 @@ impl Runtime {
             .cloned()
             .ok_or_else(|| err("not_found", format!("no session {id}")))
     }
+}
+
+fn session_reaper() -> Result<&'static std::sync::mpsc::Sender<Arc<Session>>, ErrorBody> {
+    static REAPER: std::sync::OnceLock<Result<std::sync::mpsc::Sender<Arc<Session>>, ErrorBody>> =
+        std::sync::OnceLock::new();
+    REAPER
+        .get_or_init(|| {
+            let (sender, receiver) = std::sync::mpsc::channel::<Arc<Session>>();
+            let _worker = std::thread::Builder::new()
+                .name("seyal-session-reaper".into())
+                .spawn(move || {
+                    while let Ok(session) = receiver.recv() {
+                        drop(session);
+                    }
+                })
+                .map_err(|_| err("internal", "session reaper thread starts"))?;
+            Ok(sender)
+        })
+        .as_ref()
+        .map_err(Clone::clone)
 }
 
 fn session_start_checkpoint(phase: &str, session: &str) {

@@ -14,7 +14,7 @@ use std::{
     io::{IoSlice, IoSliceMut, Read, Write},
     mem::MaybeUninit,
     os::{
-        fd::{BorrowedFd, OwnedFd},
+        fd::{AsFd, BorrowedFd, OwnedFd},
         unix::{
             fs::MetadataExt,
             net::{UnixListener, UnixStream},
@@ -221,6 +221,37 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
         None => std::env::current_exe().map_err(|e| bad(e.to_string()))?,
     };
     check_exe(&exe)?;
+    // Ask the exact successor binary for its wire contract while this daemon still owns the
+    // state directory. Older candidates may initialize stores before reading an offer.
+    let scratch = std::env::temp_dir().join(format!(
+        "seyal-handoff-check-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
+    ));
+    std::fs::create_dir(&scratch).map_err(|error| bad(error.to_string()))?;
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&scratch, std::fs::Permissions::from_mode(0o700))
+            .map_err(|error| bad(error.to_string()))?;
+    }
+    let mut compatibility = crate::childenv::command(&exe);
+    compatibility.arg("--handoff-compat").current_dir(&scratch);
+    let answer = crate::childenv::run_output(compatibility, Duration::from_secs(2), 4096);
+    let _ = std::fs::remove_dir_all(&scratch);
+    let answer =
+        answer.map_err(|error| bad(format!("successor compatibility check failed: {error}")))?;
+    if answer.timed_out || !answer.complete || !answer.success() {
+        return Err(bad(
+            "successor compatibility check failed; use a cold restart",
+        ));
+    }
+    let contract: Value = serde_json::from_slice(&answer.stdout)
+        .map_err(|_| bad("successor compatibility check failed; use a cold restart"))?;
+    let offer = json!({"schema": contract["schema"], "daemon":{"protocol":contract["protocol"]}});
+    check_compat(&offer).map_err(bad)?;
     let ssh_handoff = rt.rx.reserve_handoff()?;
     let running = rt
         .call("job.list", json!({}))
@@ -352,12 +383,8 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
     )
     .map_err(|e| bad(e.to_string()))?;
     let go: Result<(), String> = (|| {
-        // SAFETY: each descriptor is a session's PTY master; the sessions are held in `live`,
-        // which outlives this closure, so none can be closed while it is borrowed here.
-        let borrowed: Vec<BorrowedFd<'_>> = parts
-            .iter()
-            .map(|fd| unsafe { BorrowedFd::borrow_raw(*fd) })
-            .collect();
+        // The duplicated descriptors in `parts` stay owned through this send.
+        let borrowed: Vec<_> = parts.iter().map(|fd| fd.as_fd()).collect();
         send_with_fds(&conn, &(body.len() as u32).to_be_bytes(), &borrowed)
             .map_err(|e| e.to_string())?;
         conn.write_all(&body).map_err(|e| e.to_string())?;

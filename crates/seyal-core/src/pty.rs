@@ -118,6 +118,14 @@ impl Pty {
         self.master.as_raw_fd()
     }
 
+    /// Duplicates the master descriptor for a poller or handoff while this PTY keeps it alive.
+    pub fn duplicate_master_fd(&self) -> Option<std::os::fd::OwnedFd> {
+        use std::os::fd::BorrowedFd;
+        let raw = self.raw_fd()?;
+        // SAFETY: `self.master` owns `raw` for this call; `dup` returns an independently owned fd.
+        unsafe { rustix::io::dup(BorrowedFd::borrow_raw(raw)).ok() }
+    }
+
     /// The kernel's idea of the terminal size.
     pub fn size(&self) -> Option<(u16, u16)> {
         self.master.get_size().ok().map(|s| (s.cols, s.rows))

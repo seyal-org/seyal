@@ -55,7 +55,7 @@ Set `SEYAL_MCP_PROFILE=full` in the client environment to list all tools availab
 
 ## Revoke access
 
-Set `mcp.grant` to `false` to disable the shared profile. Seyal immediately invokes cleanup for jobs, agents and sessions tracked under that grant. It refuses each shared-profile connection's next call. You can also switch off **Integrate with installed agents** in **Settings > Agents** (**Not in release 2026.12.16**).
+Set `mcp.grant` to `false` to disable the shared profile. Seyal immediately revokes the grant and starts cleanup for its jobs, agents, sessions, forwards and managed SSH masters. A forward or master that cannot be stopped at once is retained for cleanup retry; the grant still cannot use it. It refuses each shared-profile connection's next call. You can also switch off **Integrate with installed agents** in **Settings > Agents** (**Not in release 2026.12.16**).
 
 In release 2026.12.16, a shared CLI reset that includes `mcp.grant` turns the shared profile off and can immediately stop its tracked work. The development branch enables the shared profile on the same reset (**Not in release 2026.12.16**). To reset another preference, use a [single-key reset](/configure/customize/#reset).
 

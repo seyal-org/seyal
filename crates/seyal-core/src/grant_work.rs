@@ -172,19 +172,34 @@ impl Runtime {
         }
     }
 
-    /// A revoke before registration is caught by the recheck. A later revoke sees the entry.
+    /// Record ownership while the caller holds the sessions lock, before making the session
+    /// visible. This lock order is sessions, then tokens. Revocation releases tokens before it
+    /// looks up sessions, so it cannot invert the order or miss a session being published.
     pub(crate) fn record_live_session(&self, id: &str) -> Result<(), ErrorBody> {
-        if let Some(owner) = self.record_owned("session", id, None)
-            && !self.grant_alive(&owner)
-        {
-            if let Some(entries) = self.rx.tokens.locked().owned.get_mut(&owner) {
-                entries.retain(|entry| entry.0 != "session" || entry.1 != id);
-            }
+        let Some(owner) = Self::grant_token() else {
+            return Ok(());
+        };
+        let mut owned = self.rx.tokens.locked();
+        let alive = if owner == crate::profiles::OPT_IN_TOKEN {
+            self.mcp_grant_enabled()
+        } else {
+            let at = crate::security::token::now();
+            owned
+                .items
+                .iter()
+                .any(|grant| grant.id == owner && grant.active(at) && grant.policy_is_current())
+        };
+        if !alive {
             return Err(err(
                 "denied",
                 "the grant ended while the session was starting",
             ));
         }
+        owned
+            .owned
+            .entry(owner)
+            .or_default()
+            .push(("session", id.to_string(), None));
         Ok(())
     }
 

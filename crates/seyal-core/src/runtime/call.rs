@@ -188,6 +188,9 @@ impl Runtime {
                         "pane.attach",
                         &json!({"pane": pane}),
                     )?;
+                    if self.model.locked().tab_of_pane(pane).is_err() {
+                        return Err(err("not_found", "pane not found"));
+                    }
                 }
                 let (argv, profile) = match a.host_id.as_deref() {
                     Some(id) => {
@@ -296,26 +299,10 @@ impl Runtime {
 
     fn call_admitted(self: &Arc<Self>, method: &str, p: Value) -> CallResult {
         crate::schema::validate_call(method, &p).map_err(|m| err("invalid_params", m))?;
-        if matches!(
-            method,
-            "host.connect"
-                | "host.exec"
-                | "host.check"
-                | "host.api"
-                | "host.ports"
-                | "host.copy_to"
-                | "host.copy_from"
-                | "forward.open"
-                | "forward.close"
-                | "forward.socket"
-                | "remote.exec"
-                | "remote.read_file"
-                | "remote.write_file"
-                | "remote.session"
-                | "remote.open_session"
-        ) {
-            crate::remote::ssh::preflight_fork_after_authentication()?;
-        }
+        let ssh_action = is_ssh_action(method);
+        let _ssh_invocation = ssh_action
+            .then(|| crate::remote::ssh::invocation(ssh_probe_required(method, &p)))
+            .transpose()?;
         if crate::access::spawn_creates(method, &p)
             && let Some(caller) = crate::access::ambient()
             && crate::access::spawn_source(&caller).is_some()
@@ -409,7 +396,7 @@ impl Runtime {
             "session.close" => {
                 let a: Id = params(p)?;
                 self.get(&a.session)?;
-                self.end_session(&a.session);
+                self.end_session_checked(&a.session)?;
                 self.undo_closed
                     .locked()
                     .retain(|c| c.pane.session != a.session);
@@ -633,8 +620,13 @@ impl Runtime {
                 let a: A = params(p)?;
                 let timeout = Duration::from_millis(a.timeout_ms.unwrap_or(0).min(1_000));
                 let ev = self.events_after(a.after.unwrap_or(0), timeout);
+                let caller = crate::access::current();
+                let visible = ev
+                    .into_iter()
+                    .filter(|event| crate::events::poll::visible_to(&caller, &event.data))
+                    .collect();
                 Ok(json!(crate::events::poll::bound_batch(
-                    ev,
+                    visible,
                     a.limit.map(|l| l as u64)
                 )))
             }
@@ -705,6 +697,35 @@ impl Runtime {
     }
 }
 
+fn is_ssh_action(method: &str) -> bool {
+    matches!(
+        method,
+        "host.connect"
+            | "host.exec"
+            | "host.api"
+            | "host.ports"
+            | "host.copy_to"
+            | "host.copy_from"
+            | "forward.open"
+            | "forward.close"
+            | "forward.socket"
+            | "remote.exec"
+            | "remote.read_file"
+            | "remote.write_file"
+            | "remote.session"
+            | "remote.open_session"
+    )
+}
+
+fn ssh_probe_required(method: &str, params: &Value) -> bool {
+    is_ssh_action(method)
+        && !matches!(
+            method,
+            "forward.open" | "forward.close" | "forward.socket" | "host.check"
+        )
+        && !(method == "host.api" && params.get("forward_id").and_then(Value::as_str).is_some())
+}
+
 /// Calls an action on behalf of the ambient caller, limited to scopes read, input and task.
 /// The call runs only if the *caller's* scopes and targets allow it (the intersection with that
 /// ceiling), so a composed call can never reach more than its entry point could.
@@ -726,4 +747,22 @@ pub(crate) fn call_low(
     }
     rt.gate(&crate::access::current(), action, &params)?;
     rt.call(action, params)
+}
+
+#[cfg(test)]
+mod ssh_probe_policy_tests {
+    use super::*;
+
+    #[test]
+    fn mux_cleanup_and_existing_socket_api_do_not_probe_wrappers() {
+        for method in ["forward.open", "forward.close", "forward.socket"] {
+            assert!(!ssh_probe_required(method, &json!({"host_id":"p1"})));
+        }
+        assert!(!ssh_probe_required("host.api", &json!({"forward_id":"f1"})));
+        assert!(ssh_probe_required("host.exec", &json!({"host_id":"p1"})));
+        assert!(ssh_probe_required(
+            "remote.open_session",
+            &json!({"host":"host"})
+        ));
+    }
 }

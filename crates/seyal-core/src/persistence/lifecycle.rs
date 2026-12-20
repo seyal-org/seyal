@@ -146,15 +146,15 @@ impl Runtime {
             let cwd = cwd
                 .map(std::path::PathBuf::from)
                 .filter(|d| d.is_absolute() && d.is_dir());
-            match self.spawn_session_for(
-                &session,
-                &[],
-                None,
-                None,
-                cwd.as_deref(),
-                &[],
-                crate::pane_env::PaneRef::Existing(&pane),
-            ) {
+            match self.spawn_session_for(crate::runtime::SessionLaunch {
+                id: &session,
+                argv: &[],
+                cols: None,
+                rows: None,
+                cwd: cwd.as_deref(),
+                extra_env: &[],
+                pane: crate::pane_env::PaneRef::Existing(&pane),
+            }) {
                 Ok(()) => {
                     self.st.meta.locked().insert(
                         session.clone(),

@@ -23,6 +23,13 @@ fn main() -> anyhow::Result<()> {
     let argv: Vec<String> = std::env::args().skip(1).collect();
     let first = argv.first().map(String::as_str);
     match first {
+        Some("--handoff-compat") => {
+            println!(
+                "{{\"schema\":\"seyal.handoff.live/2\",\"protocol\":{}}}",
+                seyal_core::proto::VERSION
+            );
+            return Ok(());
+        }
         Some("--help" | "-h") => {
             println!("{HELP}");
             return Ok(());
