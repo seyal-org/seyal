@@ -2,10 +2,7 @@
 
 use crate::sync::LockExt;
 use std::{
-    sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -35,8 +32,6 @@ pub(crate) fn report_ttl() -> Duration {
         Duration::from_secs(secs.clamp(1, 3600))
     })
 }
-// Unique across agent records, including successive occupants of the same session.
-static SUBMISSION_GENERATION: AtomicU64 = AtomicU64::new(0);
 /// How long a prompt may take to show a sign of work before it counts as not started.
 const START_WINDOW: Duration = Duration::from_secs(5);
 /// Automation will not write into a prompt a person touched this recently.
@@ -159,6 +154,7 @@ struct AgentReports {
     generation: u64,
     hint: Option<Report>,
     correlated: Option<Report>,
+    awaiting_reported_idle: bool,
 }
 
 impl Runtime {
@@ -227,14 +223,14 @@ impl Runtime {
         if agent.submission_generation != expected_generation {
             return Err(err("not_ready", "another prompt was submitted"));
         }
-        let generation = SUBMISSION_GENERATION
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
-            .map_err(|_| err("limit", "submission generation exhausted"))?
-            + 1;
+        let generation = crate::agent::next_submission_generation()
+            .ok_or_else(|| err("limit", "submission generation exhausted"))?;
         let result = send()?;
         self.x_per(name, session, |per| per.report_done = false);
         agent.submission_generation = generation;
         agent.submission_report = None;
+        agent.awaiting_reported_idle = false;
+        agent.completion_emitted = false;
         if let Some(report) = agent.report.as_mut() {
             report.set_aside = true;
         }
@@ -263,6 +259,7 @@ impl Runtime {
                 generation: ag.submission_generation,
                 hint: ag.report.clone(),
                 correlated: ag.submission_report.clone(),
+                awaiting_reported_idle: ag.awaiting_reported_idle,
             }
         };
         self.check_agent_session(name, &reports.session, expected)?;
@@ -299,6 +296,7 @@ impl Runtime {
             generation,
             hint: report,
             correlated: submission_report,
+            awaiting_reported_idle,
         } = self.agent_reports(name, expected)?;
         let session = self.get(&sid)?;
         let snap = session.snapshot();
@@ -338,6 +336,7 @@ impl Runtime {
             observed,
             snap.exited,
             generation != 0,
+            awaiting_reported_idle,
             lim,
         );
         let (st, src) = resolve_at(report.as_ref(), observed, snap.exited, lim, now);
@@ -386,12 +385,19 @@ impl Runtime {
         if ag.submission_generation != generation {
             return Err(err("turn_replaced", "another prompt was submitted"));
         }
-        let turn_finished = turn_ended(
-            ag.last_state,
-            action_state,
-            action_source,
-            now.saturating_duration_since(ag.state_since),
-        );
+        let turn_finished = (generation == 0 || !ag.completion_emitted)
+            && (generation == 0 || action_source == Source::Observed)
+            && turn_ended(
+                ag.last_state,
+                action_state,
+                action_source,
+                now.saturating_duration_since(ag.state_since),
+            );
+        ag.completion_emitted |= turn_finished && generation != 0;
+        let submission = (turn_finished && generation != 0).then(|| crate::agent::Submission {
+            session: sid.clone(),
+            generation,
+        });
         if ag.last_state != action_state {
             ag.last_state = action_state;
             ag.state_since = now;
@@ -406,10 +412,12 @@ impl Runtime {
         drop(a);
         let wait = wait.map(|w| w.to_json(since.as_millis() as u64));
         if changed || turn_finished {
-            self.emit(
-                "agent.state",
-                json!({"agent": name, "state": st, "wait": wait, "turn_finished": turn_finished}),
-            );
+            let mut event =
+                json!({"agent": name, "state": st, "wait": wait, "turn_finished": turn_finished});
+            if let Some(submission) = submission {
+                event["submission"] = json!(submission);
+            }
+            self.emit("agent.state", event);
         }
         Ok(AgentStateView {
             state: st,
@@ -609,6 +617,7 @@ impl Runtime {
                 generation,
                 hint,
                 correlated: report,
+                awaiting_reported_idle,
                 ..
             } = self.agent_reports(&a.agent, Some(&sid))?;
             if generation != submission.generation {
@@ -637,6 +646,7 @@ impl Runtime {
                 settled,
                 snap.exited,
                 true,
+                awaiting_reported_idle,
                 limits,
             );
             let fresh_observation =
@@ -713,6 +723,13 @@ impl Runtime {
             text: None,
         });
         Ok(())
+    }
+
+    pub(crate) fn agent_completion(agent: &Agent, state: State) -> Value {
+        json!({"agent": agent.name, "session": agent.session, "state": state,
+            "wait": agent.report.as_ref().and_then(|r| r.wait.as_ref()).map(|w| w.to_json(0)),
+            "turn_finished": true, "submission": {"session": agent.session,
+            "generation": agent.submission_generation}})
     }
 
     pub(crate) fn apply_agent_report(
@@ -802,10 +819,10 @@ impl Runtime {
             set_aside: false,
             reply: reply.clone(),
         };
-        if correlated {
-            x.submission_report = Some(report.clone());
-        }
-        x.report = Some(report);
+        let starts_turn = a.submission.is_none() && x.starts_reported_turn(a.state);
+        let completion = x
+            .record_report(report, correlated, a.submission.is_none())
+            .then(|| Self::agent_completion(x, a.state));
         if let Some((_, _, _, Some(named))) = occupant
             && x.kind == named.kind
             && x.provider_session
@@ -818,6 +835,9 @@ impl Runtime {
             crate::agents::integ::thread_push(self, &a.agent, "reported", "reply", text);
         }
         drop(model);
+        if starts_turn {
+            self.x_per(&a.agent, &sid, |per| per.report_done = false);
+        }
         // A turn that starts and ends between two samples still counts.
         let checkpoint = (correlated
             || matches!(a.state, State::Working | State::Blocked)
@@ -825,6 +845,9 @@ impl Runtime {
         .then(|| self.note_reported(&a.agent, &sid, a.state, correlated))
         .flatten();
         drop(ag);
+        if let Some(event) = completion {
+            self.emit("agent.state", event);
+        }
         if let Some((dir, turn)) = checkpoint {
             self.queue_checkpoint(&a.agent, a.state.to_string_lower(), dir, turn);
         }
@@ -891,6 +914,8 @@ impl Runtime {
                         report: None,
                         submission_generation: 0,
                         submission_report: None,
+                        awaiting_reported_idle: false,
+                        completion_emitted: false,
                         provider_session: None,
                         transcript: None,
                         created: now,

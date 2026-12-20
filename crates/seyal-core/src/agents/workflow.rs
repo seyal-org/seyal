@@ -542,7 +542,6 @@ impl Runtime {
                     branch: w.branch,
                     baseline: w.baseline,
                     status: "pending".into(),
-                    saw_work: false,
                     error: None,
                     verify: None,
                     options,
@@ -589,7 +588,7 @@ impl Runtime {
                         f.prompt.clone(),
                         f.attempts
                             .iter()
-                            .map(|a| (a.idx, a.agent.clone(), a.status.clone(), a.saw_work))
+                            .map(|a| (a.idx, a.agent.clone(), a.status.clone()))
                             .collect::<Vec<_>>(),
                     )
                 })
@@ -597,34 +596,19 @@ impl Runtime {
             let (max, prompt, list) =
                 snap.ok_or_else(|| err("not_found", format!("no fan {id}")))?;
             let mut occupied = 0;
-            for (idx, agent, status, saw) in &list {
+            for (_, agent, status) in &list {
                 if status != "started" {
                     continue;
                 }
-                let st = self
+                let free = self
                     .x_state(agent)
-                    .ok()
-                    .map(|x| x.0["state"].as_str().unwrap_or("unknown").to_string());
-                let saw_now = *saw || st.as_deref() == Some("working");
-                self.x_inner(|i| {
-                    if let Some(a) = i
-                        .fans
-                        .get_mut(id)
-                        .and_then(|f| f.attempts.iter_mut().find(|a| a.idx == *idx))
-                    {
-                        a.saw_work = saw_now;
-                    }
-                });
-                let free = match st.as_deref() {
-                    None | Some("done" | "failed") => true,
-                    Some("idle") => saw_now,
-                    _ => false,
-                };
+                    .is_ok_and(|(v, _)| Self::lifecycle_settled(&v))
+                    || !self.agents.locked().contains_key(agent);
                 if !free {
                     occupied += 1;
                 }
             }
-            let Some((idx, _, _, _)) = list.iter().find(|x| x.2 == "pending") else {
+            let Some((idx, _, _)) = list.iter().find(|x| x.2 == "pending") else {
                 break;
             };
             if occupied >= max {

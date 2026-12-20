@@ -439,6 +439,7 @@ pub(crate) fn lifecycle(
     observed: State,
     exited: bool,
     submitted: bool,
+    awaiting_reported_idle: bool,
     limits: Limits,
 ) -> (State, Source) {
     let now = Instant::now();
@@ -451,6 +452,11 @@ pub(crate) fn lifecycle(
             State::Idle | State::Unknown => false,
         });
     let report = report.filter(|r| r.is_fresh(now, limits));
+    let observed = if awaiting_reported_idle && matches!(observed, State::Idle | State::Unknown) {
+        State::Working
+    } else {
+        observed
+    };
     // A newer approval hint is a safety signal even when a correlated report says idle.
     let report = hint
         .filter(|h| h.state == State::Blocked && report.is_some_and(|r| h.at > r.at))
@@ -520,6 +526,10 @@ pub struct Agent {
     pub report: Option<Report>,
     pub(crate) submission_generation: u64,
     pub(crate) submission_report: Option<Report>,
+    /// A turn started outside managed input after a correlated terminal report.
+    pub(crate) awaiting_reported_idle: bool,
+    /// Shared by the observed fallback and correlated report intake for this generation.
+    pub(crate) completion_emitted: bool,
     /// The provider's own conversation id, if the agent or its hook reported it.
     pub provider_session: Option<String>,
     /// The transcript file this occupant's own hook named, private to Core: never serialized,
@@ -541,7 +551,50 @@ pub fn valid_name(n: &str) -> bool {
         && c.all(|x| x.is_ascii_lowercase() || x.is_ascii_digit() || x == '_' || x == '-')
 }
 
+// Unique across agent records, including successive occupants of the same session.
+static SUBMISSION_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub(crate) fn next_submission_generation() -> Option<u64> {
+    use std::sync::atomic::Ordering::Relaxed;
+    SUBMISSION_GENERATION
+        .try_update(Relaxed, Relaxed, |n| n.checked_add(1))
+        .ok()
+        .map(|n| n + 1)
+}
+
 impl Agent {
+    /// Store an accepted report and identify the first completion for this submission.
+    pub(crate) fn record_report(
+        &mut self,
+        report: Report,
+        correlated: bool,
+        unstamped: bool,
+    ) -> bool {
+        let terminal = matches!(report.state, State::Idle | State::Done | State::Failed);
+        if correlated {
+            self.awaiting_reported_idle &= report.state != State::Idle;
+            self.submission_report = Some(report.clone());
+        } else if unstamped && self.starts_reported_turn(report.state) {
+            self.awaiting_reported_idle = true;
+            if let Some(generation) = next_submission_generation() {
+                self.submission_generation = generation;
+                self.completion_emitted = false;
+            }
+            self.submission_report = None;
+        }
+        self.report = Some(report);
+        let completed = correlated && terminal && !self.completion_emitted;
+        self.completion_emitted |= completed;
+        completed
+    }
+
+    pub(crate) fn starts_reported_turn(&self, state: State) -> bool {
+        state == State::Working
+            && self.submission_report.as_ref().is_some_and(|report| {
+                matches!(report.state, State::Idle | State::Done | State::Failed)
+            })
+    }
+
     pub(crate) fn matches_submission(&self, submission: &Submission) -> bool {
         submission.session == self.session
             && submission.generation != 0
