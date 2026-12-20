@@ -61,7 +61,7 @@ pub fn run(
         }
     });
     if let Some(hs) = adopt {
-        let mut conn = match crate::persistence::live::adopt(&rt, &hs) {
+        let (mut conn, adopted) = match crate::persistence::live::adopt(&rt, &hs) {
             Ok(c) => c,
             Err(e) => {
                 eprintln!("handoff failed: {e}");
@@ -71,8 +71,8 @@ pub fn run(
         };
         let restored = rt.cold_restore();
         eprintln!("handoff adopted; restore: {restored}");
-        return server::serve_takeover(rt, &socket, || {
-            crate::persistence::live::serving(&mut conn)
+        return server::serve_takeover_checked(rt.clone(), &socket, || {
+            crate::persistence::live::serving(&mut conn, &rt, &adopted)
         });
     }
     // Bind first: restoring starts shells, which must not happen in a second, losing service.

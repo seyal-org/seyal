@@ -14,7 +14,7 @@ use std::{
     io::{IoSlice, IoSliceMut, Read, Write},
     mem::MaybeUninit,
     os::{
-        fd::{BorrowedFd, OwnedFd},
+        fd::{AsFd, BorrowedFd, OwnedFd},
         unix::{
             fs::MetadataExt,
             net::{UnixListener, UnixStream},
@@ -343,12 +343,7 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
     )
     .map_err(|e| bad(e.to_string()))?;
     let go: Result<(), String> = (|| {
-        // SAFETY: each descriptor is a session's PTY master; the sessions are held in `live`,
-        // which outlives this closure, so none can be closed while it is borrowed here.
-        let borrowed: Vec<BorrowedFd<'_>> = parts
-            .iter()
-            .map(|fd| unsafe { BorrowedFd::borrow_raw(*fd) })
-            .collect();
+        let borrowed: Vec<BorrowedFd<'_>> = parts.iter().map(|fd| fd.as_fd()).collect();
         send_with_fds(&conn, &(body.len() as u32).to_be_bytes(), &borrowed)
             .map_err(|e| e.to_string())?;
         conn.write_all(&body).map_err(|e| e.to_string())?;
@@ -421,7 +416,7 @@ pub fn check_compat(msg: &Value) -> Result<(), String> {
 }
 
 /// Successor: take the sessions the old daemon sends. Returns the connection to report on.
-pub fn adopt(rt: &Arc<Runtime>, hs: &Path) -> Result<UnixStream, String> {
+pub fn adopt(rt: &Arc<Runtime>, hs: &Path) -> Result<(UnixStream, Vec<String>), String> {
     let mut conn = UnixStream::connect(hs).map_err(|e| format!("connect {}: {e}", hs.display()))?;
     let _ = conn.set_read_timeout(Some(STEP));
     let _ = conn.set_write_timeout(Some(STEP));
@@ -488,12 +483,20 @@ pub fn adopt(rt: &Arc<Runtime>, hs: &Path) -> Result<UnixStream, String> {
     if go["go"] != true {
         return Err("predecessor cancelled the handoff".into());
     }
-    Ok(conn)
+    // Keep the PTYs staged until the successor has bound its public socket and acknowledges that
+    // it is serving. A failed bind or acknowledgement must leave termination authority upstream.
+    Ok((conn, adopted))
 }
 
 /// Successor: tell the predecessor the public socket is ours.
-pub fn serving(conn: &mut UnixStream) {
-    let _ = write_msg(conn, &json!({"serving": true}));
+pub fn serving(conn: &mut UnixStream, rt: &Runtime, adopted: &[String]) -> std::io::Result<()> {
+    write_msg(conn, &json!({"serving": true}))?;
+    for id in adopted {
+        if let Some(session) = rt.session(id) {
+            session.commit_adoption();
+        }
+    }
+    Ok(())
 }
 
 impl Runtime {
@@ -508,13 +511,21 @@ impl Runtime {
     ) -> Result<(), ErrorBody> {
         let wake = self.session_wake.locked().clone();
         let bell = Arc::clone(&self.screens.bell);
-        let s = crate::session::Session::adopt(fd, pid, cols, rows, replay, move || {
+        let s = crate::session::Session::adopt_staged(fd, pid, cols, rows, replay, move || {
             bell.ring();
             if let Some(w) = &wake {
                 w();
             }
         })
-        .map_err(|e| err("spawn_failed", e.to_string()))?;
+        .map_err(|e| {
+            if e.downcast_ref::<crate::pty::CleanupCapacityError>()
+                .is_some()
+            {
+                err("busy", e.to_string())
+            } else {
+                err("spawn_failed", e.to_string())
+            }
+        })?;
         self.sessions.locked().insert(id.to_string(), Arc::new(s));
         Ok(())
     }

@@ -268,7 +268,13 @@ impl Runtime {
         )
         .map_err(|e| {
             self.drop_session_env(id);
-            err("spawn_failed", e.to_string())
+            if e.downcast_ref::<crate::pty::CleanupCapacityError>()
+                .is_some()
+            {
+                err("busy", e.to_string())
+            } else {
+                err("spawn_failed", e.to_string())
+            }
         })?;
         s.set_login_shell(login_shell);
         // The cursor shape and blink the settings choose, until a program asks for another.
@@ -283,6 +289,11 @@ impl Runtime {
         );
         // Re-check the cap where we insert, so concurrent creates cannot exceed it.
         let mut m = self.sessions.locked();
+        if self.life.stopping() {
+            drop(m);
+            self.drop_session_env(id);
+            return Err(err("shutting_down", "runtime is shutting down"));
+        }
         if m.len() >= MAX_SESSIONS && !m.contains_key(id) {
             drop(m);
             self.drop_session_env(id);
@@ -324,6 +335,9 @@ impl Runtime {
 
     pub(crate) fn end_session(&self, id: &str) {
         let ended = self.sessions.locked().remove(id);
+        if let Some(session) = &ended {
+            session.terminate();
+        }
         self.drop_session_env(id);
         self.agent_session_ended(id);
         if ended.is_some() {

@@ -210,19 +210,31 @@ pub fn serve_after_bind(
         rt,
         path,
         others,
-        None::<fn()>,
+        None::<fn() -> std::io::Result<()>>,
         Some(Box::new(move || after_bind(&rt2))),
     )
 }
 
 /// `serve` with an explicit list of other socket paths to check for a rival daemon.
 pub fn serve_with(rt: Arc<Runtime>, path: &Path, others: &[PathBuf]) -> Result<()> {
-    serve_inner(rt, path, others, None::<fn()>, None)
+    serve_inner(rt, path, others, None::<fn() -> std::io::Result<()>>, None)
 }
 
 /// Serve as the successor of a live handoff: the predecessor still answers on `path`, so take
 /// the path over instead of refusing. `bound` runs once the new socket exists.
 pub fn serve_takeover(rt: Arc<Runtime>, path: &Path, bound: impl FnOnce()) -> Result<()> {
+    serve_takeover_checked(rt, path, || {
+        bound();
+        Ok(())
+    })
+}
+
+/// Fallible form used when binding the service socket is not enough to grant takeover authority.
+pub fn serve_takeover_checked(
+    rt: Arc<Runtime>,
+    path: &Path,
+    bound: impl FnOnce() -> std::io::Result<()>,
+) -> Result<()> {
     serve_inner(rt, path, &[], Some(bound), None)
 }
 
@@ -280,7 +292,7 @@ fn serve_inner(
     rt: Arc<Runtime>,
     path: &Path,
     others: &[PathBuf],
-    takeover: Option<impl FnOnce()>,
+    takeover: Option<impl FnOnce() -> std::io::Result<()>>,
     after_bind: Option<Box<dyn FnOnce() + 'static>>,
 ) -> Result<()> {
     if let Some(dir) = path.parent() {
@@ -311,8 +323,11 @@ fn serve_inner(
         fs::remove_file(path)?;
     }
     let listener = bind_private(path)?;
-    if let Some(bound) = takeover {
-        bound();
+    if let Some(bound) = takeover
+        && let Err(error) = bound()
+    {
+        let _ = fs::remove_file(path);
+        return Err(error.into());
     }
     if let Some(after) = after_bind {
         // Clients that connect meanwhile wait in the listen queue.

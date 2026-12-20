@@ -165,6 +165,7 @@ fn shutdown_stops_every_kind_of_work_within_the_bound_and_twice_is_safe() {
     assert!(took < SHUTDOWN_BOUND, "shutdown took {took:?}");
     assert_eq!(report.tasks_cancelled, 2, "two queued calls: {report:?}");
     assert_eq!(report.sessions_closed, 1, "{report:?}");
+    assert_eq!(report.pending_children, 0, "{report:?}");
     assert_eq!(report.jobs_stopped, 1, "{report:?}");
     assert_eq!(report.abandoned_ops, 0, "{report:?}");
     assert_eq!(report.abandoned_threads, 0, "{report:?}");
@@ -369,6 +370,7 @@ fn shutdown_alone_closes_an_active_pty() {
     let s = session(&r, "echo ready; sleep 60");
     let report = shutdown_alone(&r, &d.join("layout.json"));
     assert_eq!(report.sessions_closed, 1, "{report:?}");
+    assert_eq!(report.pending_children, 0, "{report:?}");
     assert_eq!(report.jobs_stopped, 0, "{report:?}");
     assert_eq!(report.tasks_cancelled, 0, "{report:?}");
     assert!(r.session(&s).is_none(), "the PTY session is gone");

@@ -5,6 +5,8 @@
 //! Clients get coalesced screen snapshots and a wake callback; they never touch the engine.
 
 use crate::sync::LockExt;
+#[cfg(test)]
+use std::cell::Cell;
 use std::{
     io::{Read, Write},
     sync::{
@@ -24,8 +26,13 @@ use crate::{
         },
         vt::VtEngine,
     },
-    pty::{self, Child, Pty},
+    pty::{self, Pty},
 };
+
+#[cfg(test)]
+thread_local! {
+    static FAIL_AFTER_CHILD_START: Cell<bool> = const { Cell::new(false) };
+}
 
 /// Output chunks queued between the PTY reader and the engine.
 const OUTPUT_QUEUE: usize = 32;
@@ -46,18 +53,17 @@ impl From<EngineTimeout> for crate::proto::ErrorBody {
 }
 /// Minimum gap between screen publications while output keeps arriving.
 const PUBLISH_GAP: std::time::Duration = std::time::Duration::from_millis(8);
-/// The longest wait between reap checks for a child that outlives its output.
-const REAP_MAX_GAP: std::time::Duration = std::time::Duration::from_millis(200);
 const READ_CHUNK: usize = 64 * 1024;
+/// Number of non-blocking child checks made by the process-wide cleanup supervisor.
+pub use crate::pty::REAP_CHECKS;
 /// The longest a program's synchronized update may hold the screen back. A program that never
 /// ends one (or sends garbage) is shown anyway after this.
 const SYNC_MAX: std::time::Duration = std::time::Duration::from_millis(1000);
-
 enum Msg {
     Output(Vec<u8>),
     /// The output side of the PTY ended (the child may still be running).
     Eof,
-    /// The child was reaped with this exit code (sent after `Eof`; see `reap_after_eof`).
+    /// The child was reaped with this exit code. The engine publishes exit only after PTY EOF.
     ChildExited(u32, Option<String>),
     Key(KeyPress),
     Paste(String),
@@ -140,17 +146,25 @@ pub struct Session {
     tap: Arc<Mutex<Option<Tap>>>,
     shared: Arc<(Mutex<Shared>, Condvar)>,
     pty: Mutex<Pty>,
+    #[cfg(test)]
+    reader_fd: std::os::fd::RawFd,
     /// When a human last typed or pasted (automated `write_raw` does not count).
     human: Mutex<Option<std::time::Instant>>,
-    child: Arc<Mutex<Box<dyn Child + Send + Sync>>>,
-    /// Set on drop so the post-EOF reap loop ends.
-    closing: Arc<std::sync::atomic::AtomicBool>,
+    child: pty::ChildLease,
+    cancel: Arc<pty::Cancel>,
     /// Tells the engine thread to stop even when its queue is full (a `Stop` message would not fit).
     stop: Arc<std::sync::atomic::AtomicBool>,
     threads: Vec<JoinHandle<()>>,
     /// The child is the user's login shell (started with no argv), which sends prompt marks;
     /// any other child may print marks of its own, and that says nothing about a shell.
     login_shell: bool,
+}
+
+/// The reader descriptor is dropped before its cleanup accounting guard, even if thread creation
+/// fails and the closure is dropped without running.
+struct ReaderWorker {
+    reader: Box<dyn Read + Send>,
+    _owner: pty::ChildWorker,
 }
 
 /// A copy of the screen and the generation it belongs to.
@@ -236,6 +250,21 @@ impl Session {
         replay: &[u8],
         wake: impl Fn() + Send + 'static,
     ) -> Result<Session> {
+        let session = Self::adopt_staged(fd, pid, cols, rows, replay, wake)?;
+        session.commit_adoption();
+        Ok(session)
+    }
+
+    /// Builds a live-handoff session without termination authority until the service socket is
+    /// bound and the predecessor has been acknowledged.
+    pub(crate) fn adopt_staged(
+        fd: std::os::fd::OwnedFd,
+        pid: i32,
+        cols: u16,
+        rows: u16,
+        replay: &[u8],
+        wake: impl Fn() + Send + 'static,
+    ) -> Result<Session> {
         Self::from_spawned(
             pty::adopt(fd, pid, cols, rows)?,
             false,
@@ -248,11 +277,16 @@ impl Session {
     }
 
     /// What a successor needs to take this session over: master descriptor, size and child pid.
-    pub fn handoff_parts(&self) -> Option<(std::os::fd::RawFd, u16, u16, i32)> {
+    pub fn handoff_parts(&self) -> Option<(std::os::fd::OwnedFd, u16, u16, i32)> {
         let pty = self.pty.locked();
         let (cols, rows) = pty.size()?;
-        let pid = self.child.locked().process_id()?;
-        Some((pty.raw_fd()?, cols, rows, i32::try_from(pid).ok()?))
+        let pid = self.child.process_id()?;
+        Some((
+            pty.duplicate_master().ok()?,
+            cols,
+            rows,
+            i32::try_from(pid).ok()?,
+        ))
     }
 
     fn from_spawned(
@@ -271,25 +305,60 @@ impl Session {
         }
         let shared = Arc::new((Mutex::new(Shared::default()), Condvar::new()));
 
-        let mut reader = spawned.reader;
+        let pty::Spawned {
+            pty,
+            reader,
+            writer: sink,
+            child: spawned_child,
+            cancel,
+            #[cfg(test)]
+            reader_fd,
+            ..
+        } = spawned;
+        #[cfg(test)]
+        if FAIL_AFTER_CHILD_START.with(|fail| fail.replace(false)) {
+            return Err(anyhow::anyhow!(
+                "injected session setup failure after child start"
+            ));
+        }
         let out = tx.clone();
         if !replay.is_empty() {
             let _ = tx.send(Msg::Output(replay.to_vec()));
         }
         let tap: Arc<Mutex<Option<Tap>>> = Arc::new(Mutex::new(None));
         let reader_tap = tap.clone();
-        let child = Arc::new(Mutex::new(spawned.child));
-        let closing = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let mut child = spawned_child;
+        let exit_shared = shared.clone();
+        let exit_tx = tx.clone();
+        child.set_exit_handler(Box::new(move |status| {
+            {
+                let mut state = exit_shared.0.lock().unwrap_or_else(|e| e.into_inner());
+                state.exit = Some(status.exit_code());
+                state.exit_signal = status.signal().map(bounded_signal);
+                state.exited = state.eof;
+            }
+            exit_shared.1.notify_all();
+            let _ = exit_tx.try_send(Msg::ChildExited(
+                status.exit_code(),
+                status.signal().map(bounded_signal),
+            ));
+        }));
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let engine_stop = stop.clone();
-        let (reap_child, reap_closing) = (child.clone(), closing.clone());
+        let reader_cancel = cancel.clone();
+        let reader_owner = child.add_worker();
+        let reader_worker = ReaderWorker {
+            reader,
+            _owner: reader_owner,
+        };
         let reader_thread =
             thread::Builder::new()
                 .name("seyal-pty-read".into())
                 .spawn(move || {
+                    let mut reader_worker = reader_worker;
                     let mut buf = vec![0u8; READ_CHUNK];
                     loop {
-                        match reader.read(&mut buf) {
+                        match reader_worker.reader.read(&mut buf) {
                             Ok(0) | Err(_) => break,
                             Ok(n) => {
                                 {
@@ -298,46 +367,82 @@ impl Session {
                                         *g = None;
                                     }
                                 }
-                                if out.send(Msg::Output(buf[..n].to_vec())).is_err() {
+                                if !send_output(
+                                    &out,
+                                    Msg::Output(buf[..n].to_vec()),
+                                    &reader_cancel,
+                                ) {
                                     return;
                                 }
                             }
                         }
                     }
-                    if out.send(Msg::Eof).is_ok() {
-                        reap_after_eof(&reap_child, &reap_closing, &out);
+                    if !reader_cancel.is_cancelled() {
+                        let _ = send_output(&out, Msg::Eof, &reader_cancel);
                     }
                 })?;
 
-        let mut writer = crate::pty_input::spawn_input_writer(spawned.writer)?;
+        let (mut writer, writer_thread) = match crate::pty_input::spawn_input_writer(
+            sink,
+            cancel.clone(),
+            Some(child.add_worker()),
+        ) {
+            Ok(writer) => writer,
+            Err(error) => {
+                cancel.cancel();
+                let _ = reader_thread.join();
+                return Err(error);
+            }
+        };
         let state = shared.clone();
         // The engine is not `Send`: it is created, used and dropped on its own thread.
         let (ready_tx, ready) = mpsc::channel::<Result<(), String>>();
-        let engine_thread = thread::Builder::new().name("seyal-engine".into()).spawn(
-            move || match VtEngine::new(cols, rows) {
-                Ok(mut engine) => {
-                    let _ = ready_tx.send(Ok(()));
-                    run(&mut engine, &rx, &mut writer, &state, &wake, &engine_stop);
+        let engine_thread =
+            match thread::Builder::new()
+                .name("seyal-engine".into())
+                .spawn(move || match VtEngine::new(cols, rows) {
+                    Ok(mut engine) => {
+                        let _ = ready_tx.send(Ok(()));
+                        run(&mut engine, &rx, &mut writer, &state, &wake, &engine_stop);
+                    }
+                    Err(e) => {
+                        let _ = ready_tx.send(Err(e.to_string()));
+                    }
+                }) {
+                Ok(thread) => thread,
+                Err(error) => {
+                    cancel.cancel();
+                    let _ = reader_thread.join();
+                    let _ = writer_thread.join();
+                    return Err(error.into());
                 }
-                Err(e) => {
-                    let _ = ready_tx.send(Err(e.to_string()));
-                }
-            },
-        )?;
-        ready
-            .recv()?
-            .map_err(|e| anyhow::anyhow!("terminal engine: {e}"))?;
+            };
+        if let Err(error) = ready
+            .recv()
+            .map_err(anyhow::Error::from)
+            .and_then(|r| r.map_err(|e| anyhow::anyhow!("terminal engine: {e}")))
+        {
+            cancel.cancel();
+            stop.store(true, std::sync::atomic::Ordering::SeqCst);
+            let _ = reader_thread.join();
+            let _ = writer_thread.join();
+            let _ = engine_thread.join();
+            return Err(error);
+        }
 
+        child.release_setup_pin();
         Ok(Session {
             tx,
             tap,
             shared,
-            pty: Mutex::new(spawned.pty),
+            pty: Mutex::new(pty),
+            #[cfg(test)]
+            reader_fd,
             human: Mutex::new(None),
             child,
-            closing,
+            cancel,
             stop,
-            threads: vec![reader_thread, engine_thread],
+            threads: vec![reader_thread, writer_thread, engine_thread],
             login_shell,
         })
     }
@@ -426,17 +531,14 @@ impl Session {
 
     /// OS process ids: the child we started and the foreground process group, where known.
     pub fn pids(&self) -> (Option<u32>, Option<i32>) {
-        let child = self.child.locked().process_id();
+        let child = self.child.process_id();
         let foreground = self.pty.locked().foreground();
         (child, foreground)
     }
 
     /// The child's pid and the terminal device its programs hold as their controlling terminal.
     pub(crate) fn process_identity(&self) -> (Option<u32>, Option<String>) {
-        (
-            self.child.locked().process_id(),
-            self.pty.locked().tty_name(),
-        )
+        (self.child.process_id(), self.pty.locked().tty_name())
     }
 
     /// Whether the child is the login shell (false for a pane started with its own command).
@@ -696,8 +798,7 @@ impl Session {
     }
 
     /// The child's exit code once it has exited (None while running or when unknown). It is known
-    /// from the post-EOF reap (`reap_after_eof`) or, for a child that exited before its output
-    /// ended, from one non-blocking check here.
+    /// from the process-wide cleanup supervisor, once that child has exited.
     pub fn exit_code(&self) -> Option<u32> {
         self.exit_info().map(|(code, _)| code)
     }
@@ -705,26 +806,26 @@ impl Session {
     /// The exit code and, when a signal ended the child, its description (the code is then 1:
     /// the PTY library reports a signalled child that way). `None` while it runs.
     pub fn exit_info(&self) -> Option<(u32, Option<String>)> {
-        {
-            let s = self.shared.0.locked();
-            if let Some(code) = s.exit {
-                return Some((code, s.exit_signal.clone()));
-            }
-        }
-        self.child
-            .locked()
-            .try_wait()
-            .ok()
-            .flatten()
-            .map(|s| (s.exit_code(), s.signal().map(bounded_signal)))
+        let s = self.shared.0.locked();
+        s.exit.map(|code| (code, s.exit_signal.clone()))
     }
 
     /// Ends the child and the session's threads without waiting for them: the child is killed
     /// (a second call, or one after exit, does nothing) and the engine is told to stop. The
-    /// threads are joined when the last reference is dropped.
+    /// finished workers are joined when the last reference is dropped.
     pub fn terminate(&self) {
-        let _ = self.child.locked().kill();
+        self.child.terminate();
+        self.cancel.cancel();
         self.stop_engine();
+    }
+
+    /// Gives this session termination authority after the live handoff is committed.
+    pub(crate) fn commit_adoption(&self) {
+        self.child.commit_adoption();
+    }
+
+    pub(crate) fn cleanup_finished(&self) -> bool {
+        self.child.cleanup_finished()
     }
 
     /// Stops the engine thread without blocking. The flag is what cannot be lost: while a program
@@ -742,13 +843,33 @@ impl Session {
 
 impl Drop for Session {
     fn drop(&mut self) {
-        self.closing
-            .store(true, std::sync::atomic::Ordering::Relaxed);
-        let _ = self.child.locked().kill();
+        self.child.terminate();
+        self.cancel.cancel();
         self.stop_engine();
-        // Closing the PTY ends the reader; the engine thread stops on Stop or channel close.
+        // Cancellation ends the I/O workers. Join only workers which have already finished;
+        // cleanup must not inherit an arbitrary callback or engine stall.
         for t in self.threads.drain(..) {
-            let _ = t.join();
+            if t.is_finished() {
+                let _ = t.join();
+            }
+        }
+    }
+}
+
+/// Sends output with bounded queue backpressure while remaining responsive to session
+/// cancellation. The reader owns no engine state and can always release its PTY descriptor.
+fn send_output(out: &SyncSender<Msg>, mut msg: Msg, cancel: &pty::Cancel) -> bool {
+    loop {
+        if cancel.is_cancelled() {
+            return false;
+        }
+        match out.try_send(msg) {
+            Ok(()) => return true,
+            Err(mpsc::TrySendError::Disconnected(_)) => return false,
+            Err(mpsc::TrySendError::Full(back)) => {
+                msg = back;
+                thread::sleep(std::time::Duration::from_millis(2));
+            }
         }
     }
 }
@@ -756,38 +877,6 @@ impl Drop for Session {
 /// A signal description from the PTY library, cut to a short bound.
 fn bounded_signal(s: &str) -> String {
     s.chars().take(40).collect()
-}
-
-/// How many non-blocking child checks the post-EOF reap loop has made in this process (a test
-/// observes that idle polling stays bounded).
-pub static REAP_CHECKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-/// After the output ended, tells the engine when the child is reaped. End of output does not mean
-/// the child exited (it can close its terminal and run on), so the session is not reported exited
-/// until the child is. Polling is bounded: it only runs while a child outlives its output, starts
-/// at 2 ms and backs off to `REAP_MAX_GAP`, and ends when the session is dropped (which kills the
-/// child). A child that exits first is found on the first check.
-fn reap_after_eof(
-    child: &Mutex<Box<dyn Child + Send + Sync>>,
-    closing: &std::sync::atomic::AtomicBool,
-    out: &SyncSender<Msg>,
-) {
-    let mut gap = std::time::Duration::from_millis(2);
-    loop {
-        REAP_CHECKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        if let Some(status) = child.locked().try_wait().ok().flatten() {
-            let _ = out.send(Msg::ChildExited(
-                status.exit_code(),
-                status.signal().map(bounded_signal),
-            ));
-            return;
-        }
-        if closing.load(std::sync::atomic::Ordering::Relaxed) {
-            return;
-        }
-        thread::sleep(gap);
-        gap = (gap * 2).min(REAP_MAX_GAP);
-    }
 }
 
 fn run(
@@ -843,7 +932,6 @@ fn run(
                     dirty = true;
                 }
                 Msg::Eof => {
-                    shared.0.locked().eof = true;
                     eof = true;
                     dirty = true;
                 }
@@ -852,7 +940,6 @@ fn run(
                     s.exit = Some(code);
                     s.exit_signal = signal;
                     drop(s);
-                    eof = true; // publish now, not after a held-back repaint
                     dirty = true;
                 }
                 Msg::Key(k) => {
@@ -1048,6 +1135,7 @@ fn run(
             let clip = engine.take_clipboard();
             let bracketed = engine.bracketed_paste();
             let mut s = shared.0.locked();
+            s.eof |= eof;
             s.screen = Arc::new(screen);
             s.shell_phase = engine.shell_phase();
             s.generation += 1;
@@ -1062,6 +1150,7 @@ fn run(
             wake();
         } else if eof {
             let mut s = shared.0.locked();
+            s.eof = true;
             s.exited = s.eof && s.exit.is_some();
             drop(s);
             shared.1.notify_all();

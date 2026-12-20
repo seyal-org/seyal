@@ -37,7 +37,8 @@ impl Runtime {
             self.flush_durable();
             self.more.power.stop();
             report.jobs_stopped = self.stop_jobs(JOB_GRACE.min(bound / 8));
-            report.sessions_closed = self.close_sessions();
+            report.sessions_closed = self.close_sessions(budget.at(0.75));
+            report.pending_children = crate::pty::CleanupReservation::drain_until(budget.at(1.0));
             // A refused admission bumps the counter for an instant, so the count is read only
             // when the drain timed out, not after it succeeded.
             let drained = life.drain_until(budget.at(0.75));
@@ -57,7 +58,7 @@ impl Runtime {
 
     /// Kills every session's child and drops the sessions (their threads end and are joined by the
     /// drop, off this thread, so one stuck session cannot hold the shutdown past its bound).
-    fn close_sessions(&self) -> usize {
+    fn close_sessions(&self, deadline: Instant) -> usize {
         let all: Vec<Arc<Session>> = {
             let mut m = self.sessions.locked();
             m.drain().map(|(_, s)| s).collect()
@@ -66,6 +67,9 @@ impl Runtime {
             s.terminate();
         }
         let n = all.len();
+        while all.iter().any(|s| !s.cleanup_finished()) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
         if n > 0 {
             let _ = std::thread::Builder::new()
                 .name("seyal-close".into())

@@ -163,6 +163,283 @@ fn terminating_and_dropping_a_session_whose_output_queue_is_full_returns() {
     }
 }
 
+/// A quiet descendant can keep the PTY slave open after its parent exits. Closing the session
+/// must cancel the reader directly rather than waiting for EOF from that descendant.
+#[cfg(unix)]
+#[test]
+fn closing_a_session_does_not_wait_for_a_quiet_slave_holder() {
+    let argv = [
+        "/bin/sh".to_string(),
+        "-c".into(),
+        "sleep 30 & echo session-ready; exit 0".into(),
+    ];
+    let session = Session::spawn(&argv, 80, 24, || {}).unwrap();
+    assert!(wait_for(&session, "session-ready"));
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    thread::spawn(move || {
+        drop(session);
+        let _ = tx.send(());
+    });
+    assert_eq!(
+        rx.recv_timeout(Duration::from_secs(2)),
+        Ok(()),
+        "session close waited for the descendant to release the PTY slave"
+    );
+}
+
+/// A child that ignores the initial hangup must be escalated and reaped when its session closes.
+#[cfg(unix)]
+#[test]
+fn closing_a_session_escalates_and_reaps_a_child_that_ignores_hangup() {
+    let argv = [
+        "/bin/sh".to_string(),
+        "-c".into(),
+        "trap '' HUP; echo child-ready; while :; do sleep 1; done".into(),
+    ];
+    let session = Session::spawn(&argv, 80, 24, || {}).unwrap();
+    assert!(wait_for(&session, "child-ready"));
+    let pid = session.pids().0.unwrap() as i32;
+    let cleanup = session.child.cleanup_probe();
+    drop(session);
+    let end = Instant::now() + Duration::from_secs(5);
+    while !cleanup.is_finished() && Instant::now() < end {
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(
+        cleanup.is_finished(),
+        "cleanup supervisor did not reap PID {pid}"
+    );
+    assert!(
+        !crate::platform::sys::exists(pid),
+        "child {pid} was not reaped"
+    );
+}
+
+/// Setup fails after a real child has started and ignores the first HUP. The reserved supervisor
+/// slot owns it through SIGKILL and reap even though no Session is ever returned.
+#[cfg(unix)]
+#[test]
+fn a_post_spawn_setup_failure_is_supervised_and_reaped() {
+    let argv = [
+        "/bin/sh".to_string(),
+        "-c".into(),
+        "trap '' HUP; echo child-ready; while :; do sleep 1; done".into(),
+    ];
+    let spawned = crate::pty::spawn(&argv, 80, 24, None, &[]).unwrap();
+    let pid = spawned.child.process_id().unwrap() as i32;
+    let mut reader = std::fs::File::from(spawned.pty.duplicate_master().unwrap());
+    let mut bytes = [0u8; 1024];
+    let mut output = Vec::new();
+    let end = Instant::now() + Duration::from_secs(5);
+    let mut ready = false;
+    while !ready && Instant::now() < end {
+        match reader.read(&mut bytes) {
+            Ok(n) => {
+                output.extend_from_slice(&bytes[..n]);
+                ready = String::from_utf8_lossy(&output).contains("child-ready");
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                thread::sleep(Duration::from_millis(2));
+            }
+            Err(error) => panic!("could not read child readiness: {error}"),
+        }
+    }
+    assert!(ready, "the child did not reach its HUP handler");
+    let cleanup = spawned.child.cleanup_probe();
+    super::FAIL_AFTER_CHILD_START.with(|fail| fail.set(true));
+    let result = Session::from_spawned(spawned, false, 80, 24, &[], None, || {});
+    assert!(result.is_err(), "the setup seam did not fire");
+
+    let end = Instant::now() + Duration::from_secs(5);
+    while !cleanup.is_finished() && Instant::now() < end {
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(
+        cleanup.is_finished(),
+        "the reserved cleanup slot remained pending"
+    );
+    assert!(
+        !crate::platform::sys::exists(pid),
+        "child {pid} was not reaped"
+    );
+}
+
+/// A competing reader consumes PTY readiness after the session reader has polled but before it
+/// reads. The session reader must see WouldBlock, poll again, and still cancel while a daemonised
+/// helper outside the session's process group keeps the slave open. Close signals only the direct
+/// child, so both worker descriptors and that child are released before the helper is killed.
+#[cfg(unix)]
+#[test]
+fn competing_reader_steals_readiness_without_pinning_cleanup() {
+    static NEXT_FIXTURE: AtomicU64 = AtomicU64::new(1);
+    let fixture = crate::test_support::unique_dir(&format!(
+        "pty-reader-{}-{}",
+        std::process::id(),
+        NEXT_FIXTURE.fetch_add(1, Ordering::Relaxed)
+    ));
+    struct RemoveFixture(std::path::PathBuf);
+    impl Drop for RemoveFixture {
+        fn drop(&mut self) {
+            let _ = crate::test_support::remove_own(&self.0);
+        }
+    }
+    let _remove_fixture = RemoveFixture(fixture.clone());
+    let gate_path = fixture.join("go");
+    let helper_pid_path = fixture.join("helper-pid");
+    let shell_quote =
+        |path: &std::path::Path| format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"));
+    let argv = [
+        "/bin/sh".to_string(),
+        "-c".into(),
+        format!(
+            "trap '' HUP; perl -MPOSIX -e 'POSIX::setsid() or die \"setsid failed\"; exec @ARGV or die \"exec failed\"' /bin/sleep 30 & echo $! > {}; while [ ! -e {} ]; do sleep 0.01; done; printf readiness; exec sleep 30",
+            shell_quote(&helper_pid_path),
+            shell_quote(&gate_path)
+        ),
+    ];
+    let rt = crate::runtime::Runtime::new();
+    let id = rt
+        .call("session.create", serde_json::json!({"argv": argv}))
+        .unwrap()["session"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let session = rt.session(&id).unwrap();
+    let child_pid = session.pids().0.unwrap() as i32;
+    let cleanup = session.child.cleanup_probe();
+    let pause = crate::pty::ReaderReadyPause::install(session.reader_fd);
+    let mut competitor = std::fs::File::from(session.handoff_parts().unwrap().0);
+    struct Unpause(Arc<crate::pty::ReaderReadyPause>);
+    impl Drop for Unpause {
+        fn drop(&mut self) {
+            self.0.release();
+        }
+    }
+    let _unpause = Unpause(pause.clone());
+
+    let end = Instant::now() + Duration::from_secs(5);
+    let helper_pid = loop {
+        if let Ok(text) = std::fs::read_to_string(&helper_pid_path)
+            && let Ok(pid) = text.trim().parse::<i32>()
+        {
+            break pid;
+        }
+        assert!(Instant::now() < end, "the quiet helper did not start");
+        thread::sleep(Duration::from_millis(1));
+    };
+    struct KillHelper(i32);
+    impl Drop for KillHelper {
+        fn drop(&mut self) {
+            let _ = crate::platform::sys::signal(self.0, rustix::process::Signal::KILL);
+        }
+    }
+    let _kill_helper = KillHelper(helper_pid);
+    std::fs::write(&gate_path, b"go").unwrap();
+    assert!(
+        pause.wait_until_ready(Instant::now() + Duration::from_secs(5)),
+        "the session reader never observed PTY readiness"
+    );
+
+    let mut stolen = Vec::new();
+    let end = Instant::now() + Duration::from_secs(2);
+    while !String::from_utf8_lossy(&stolen).contains("readiness") && Instant::now() < end {
+        let mut buf = [0u8; 1024];
+        match competitor.read(&mut buf) {
+            Ok(n) if n > 0 => stolen.extend_from_slice(&buf[..n]),
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                thread::sleep(Duration::from_millis(1));
+            }
+            _ => thread::yield_now(),
+        }
+    }
+    let stolen = String::from_utf8_lossy(&stolen).into_owned();
+    assert!(
+        stolen.contains("readiness"),
+        "competing reader got {stolen:?}"
+    );
+    pause.release();
+    let closed = rt.call("session.close", serde_json::json!({"session": id}));
+    assert!(closed.is_ok(), "session.close failed: {closed:?}");
+
+    let end = Instant::now() + Duration::from_secs(5);
+    while !cleanup.is_finished() && Instant::now() < end {
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(
+        cleanup.is_finished(),
+        "reader or writer retained its cleanup slot"
+    );
+    assert!(
+        !crate::platform::sys::exists(child_pid),
+        "first child was not reaped"
+    );
+    let mut quiet = [0u8; 1];
+    match competitor.read(&mut quiet) {
+        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
+        other => panic!("the helper no longer holds the slave open: {other:?}"),
+    }
+
+    let second_id = rt
+        .call(
+            "session.create",
+            serde_json::json!({"argv": ["/bin/sh", "-c", "exit 0"]}),
+        )
+        .unwrap()["session"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let second = rt.session(&second_id).unwrap();
+    let second_pid = second.pids().0.unwrap() as i32;
+    let second_cleanup = second.child.cleanup_probe();
+    let second_closed = rt.call("session.close", serde_json::json!({"session": second_id}));
+    assert!(
+        second_closed.is_ok(),
+        "second session.close failed: {second_closed:?}"
+    );
+    let end = Instant::now() + Duration::from_secs(5);
+    while !second_cleanup.is_finished() && Instant::now() < end {
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(second_cleanup.is_finished(), "second child was not reaped");
+    assert!(!crate::platform::sys::exists(second_pid));
+    assert!(
+        crate::platform::sys::exists(helper_pid),
+        "helper was released too early"
+    );
+    match competitor.read(&mut quiet) {
+        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
+        other => panic!("the quiet helper released the slave: {other:?}"),
+    }
+}
+
+/// A handoff descriptor is duplicated atomically with close-on-exec, so an unrelated exec cannot
+/// inherit the live terminal master.
+#[cfg(target_os = "linux")]
+#[test]
+fn unrelated_child_does_not_inherit_a_live_pty_master() {
+    let argv = ["/bin/sh".to_string(), "-c".into(), "exec sleep 30".into()];
+    let session = Session::spawn(&argv, 80, 24, || {}).unwrap();
+    let original = session.pty.lock().unwrap().raw_fd().unwrap();
+    let (master, _, _, _) = session.handoff_parts().unwrap();
+    for (label, fd) in [
+        ("original portable-pty master", original),
+        (
+            "handoff duplicate",
+            std::os::fd::AsRawFd::as_raw_fd(&master),
+        ),
+    ] {
+        let status = std::process::Command::new("/usr/bin/readlink")
+            .arg(format!("/proc/self/fd/{fd}"))
+            .status()
+            .unwrap();
+        assert!(
+            !status.success(),
+            "the unrelated exec inherited the {label}"
+        );
+    }
+}
+
 /// A stalled engine (held in its wake callback) cannot hang `click_move` or `hyperlink_at`:
 /// each reports `EngineTimeout`. Before, both waited on `rx.recv()` with no bound.
 #[test]

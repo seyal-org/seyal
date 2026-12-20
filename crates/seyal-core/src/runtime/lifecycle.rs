@@ -53,6 +53,8 @@ pub struct ShutdownReport {
     pub jobs_stopped: usize,
     /// Terminal sessions (PTY children) closed.
     pub sessions_closed: usize,
+    /// Native PTY children still awaiting reap when the shutdown budget expired.
+    pub pending_children: usize,
     /// Calls, tasks or hooks still running when the bound ran out (they cannot be stopped).
     pub abandoned_ops: usize,
     /// Background threads that had not ended when the bound ran out.

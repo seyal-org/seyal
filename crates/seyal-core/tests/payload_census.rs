@@ -727,6 +727,10 @@ const WAIT_SITES: &[(&str, &[&str])] = &[
     ("events/script.rs", &["script.invoke", "script.exec"]),
     ("work/tools.rs", &["tool.call"]),
     ("pool.rs", &[]),
+    // PTY readiness and process-exit waits are owned by worker threads; no action caller waits
+    // inside these modules.
+    ("pty.rs", &[]),
+    ("pty_input.rs", &[]),
     (
         "remote/conn.rs",
         &[
@@ -811,6 +815,7 @@ fn every_source_file_that_blocks_on_a_wait_is_reviewed_and_its_actions_are_waiti
         "recv_timeout",
         "wait_timeout",
         ".wait()",
+        ".wait(",
     ];
     let mut found: Vec<String> = files
         .iter()
