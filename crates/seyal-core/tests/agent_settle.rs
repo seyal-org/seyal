@@ -206,7 +206,7 @@ fn an_unstamped_idle_hint_cannot_make_a_static_prompt_ready_after_reported_work(
 }
 
 #[test]
-fn a_direct_prompt_retries_pending_output_without_submitting_into_an_approval() {
+fn a_direct_prompt_delivers_once_or_refuses_a_new_approval() {
     let script = "
         stty -echo
         echo '>'

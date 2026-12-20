@@ -141,6 +141,8 @@ struct Shared {
     bracketed: bool,
     /// Status payloads the program sent in-band (OSC 7501), oldest first, bounded.
     status: std::collections::VecDeque<String>,
+    /// Batches drained by the runtime whose reports have not all been applied yet.
+    applying_status: usize,
     /// When the screen last changed (None: never).
     changed: Option<std::time::Instant>,
     /// Most recent PTY output reflected in the published screen.
@@ -164,6 +166,10 @@ enum DeferredWorkScreen {
 }
 
 impl Shared {
+    fn screen_ready_for_input(&self) -> bool {
+        self.pending_screen_updates == 0 && self.status.is_empty() && self.applying_status == 0
+    }
+
     fn register_output(&mut self) -> std::time::Instant {
         self.pending_screen_updates += 1;
         std::time::Instant::now()
@@ -631,7 +637,7 @@ impl Session {
         let mut shared = self.shared.0.locked();
         if shared.exited
             || expected_screen != shared.generation
-            || shared.pending_screen_updates != 0
+            || !shared.screen_ready_for_input()
             || shared.screen.scroll.offset != 0
         {
             return Err(crate::runtime::err(
@@ -811,7 +817,7 @@ impl Session {
         let shared = self.shared.0.locked();
         shared.generation == generation
             && shared.exited == exited
-            && shared.pending_screen_updates == 0
+            && shared.screen_ready_for_input()
     }
 
     /// Clipboard writes a program requested since the last call.
@@ -824,9 +830,26 @@ impl Session {
         self.shared.0.locked().bracketed
     }
 
-    /// In-band status payloads (OSC 7501) received since the last call. Untrusted text.
-    pub fn take_status(&self) -> Vec<String> {
-        self.shared.0.locked().status.drain(..).collect()
+    /// Apply a batch of untrusted in-band status payloads without admitting input
+    /// between removing one from the queue and applying it to the agent.
+    pub(crate) fn for_each_status(&self, mut apply: impl FnMut(&str)) {
+        struct Applying<'a>(&'a Mutex<Shared>);
+        impl Drop for Applying<'_> {
+            fn drop(&mut self) {
+                self.0.locked().applying_status -= 1;
+            }
+        }
+        let (batch, _applying) = {
+            let mut shared = self.shared.0.locked();
+            if shared.status.is_empty() {
+                return;
+            }
+            shared.applying_status += 1;
+            (std::mem::take(&mut shared.status), Applying(&self.shared.0))
+        };
+        for report in &batch {
+            apply(report);
+        }
     }
 
     pub fn take_bell(&self) -> bool {

@@ -425,12 +425,21 @@ impl Runtime {
                 )
             })
         }) else {
+            // There is no registered token for this occupant, so none of its
+            // queued in-band claims can be accepted.
+            if let Ok(session) = self.get(&sid) {
+                session.for_each_status(|_| {});
+            }
             return Ok(());
         };
         // The same channel arrives in-band as OSC 7501; the token still has to match.
         if let Ok(session) = self.get(&sid) {
-            for body in session.take_status().iter().take(64) {
-                self.apply_report(name, &sid, &token, body, None);
+            let mut correlated = false;
+            session.for_each_status(|body| {
+                correlated |= self.apply_report(name, &sid, &token, body, None);
+            });
+            if correlated {
+                let _ = self.agent_state(name, Some(&sid));
             }
         }
         let Some(path) = path else { return Ok(()) };
@@ -477,13 +486,15 @@ impl Runtime {
         let mut position = start;
         for line in buf[..end].split_inclusive(|b| *b == b'\n').take(64) {
             position += line.len() as u64;
-            self.apply_report(
+            if self.apply_report(
                 name,
                 &sid,
                 &token,
                 &String::from_utf8_lossy(line),
                 Some((epoch, position)),
-            );
+            ) {
+                let _ = self.agent_state(name, Some(&sid));
+            }
         }
         self.x_inner(|i| {
             if let Some(p) = i.per.get_mut(name).filter(|p| p.session == sid)
@@ -504,7 +515,7 @@ impl Runtime {
         token: &str,
         line: &str,
         position: Option<(u64, u64)>,
-    ) {
+    ) -> bool {
         // Reject bad fields and mask the wait before changing the agent or its report sequence.
         let parsed = (|| {
             let v = serde_json::from_str::<Value>(line).ok()?;
@@ -522,11 +533,11 @@ impl Runtime {
                     p.reports_rejected += 1;
                 }
             });
-            return;
+            return false;
         };
         let mut agents = self.agents.locked();
         let Some(agent) = agents.get_mut(name).filter(|a| a.session == sid) else {
-            return;
+            return false;
         };
         let ok_token = v["token"].as_str() == Some(token);
         let seq = v["seq"].as_u64().unwrap_or(0);
@@ -605,13 +616,11 @@ impl Runtime {
             .then(|| self.note_reported(name, sid, state, correlated))
             .flatten();
             drop(agents);
-            if correlated {
-                let _ = self.agent_state(name, Some(sid));
-            }
             if let Some((dir, turn)) = checkpoint {
                 self.queue_checkpoint(name, state.to_string_lower(), dir, turn);
             }
         }
+        accepted && correlated
     }
 }
 

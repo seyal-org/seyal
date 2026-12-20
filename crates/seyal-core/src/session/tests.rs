@@ -60,6 +60,35 @@ fn automatic_enqueue_rejects_unpublished_output_and_new_human_input() {
 }
 
 #[test]
+fn pending_in_band_status_revokes_input_until_the_runtime_applies_it() {
+    let argv = ["/bin/sh".into(), "-c".into(), "echo '>'; sleep 60".into()];
+    let session = Session::spawn(&argv, 40, 5, || {}).unwrap();
+    assert!(wait_for(&session, ">"));
+    let before = session.generation();
+    session.inject_output(b"\x1b]7501;in-band-status\x07".to_vec());
+    let generation = session.wait_change(before, Duration::from_secs(10));
+    assert_ne!(generation, before);
+    assert_eq!(
+        session
+            .try_submit_prompt("direct".into(), generation, true)
+            .unwrap_err()
+            .code,
+        "not_ready"
+    );
+    let mut applied = false;
+    session.for_each_status(|body| {
+        assert_eq!(body, "in-band-status");
+        assert!(
+            !session.matches_screen(generation, false),
+            "draining the queue does not apply the report"
+        );
+        applied = true;
+    });
+    assert!(applied);
+    assert!(session.matches_screen(generation, false));
+}
+
+#[test]
 fn output_read_before_work_intake_only_sets_the_deferred_baseline() {
     let argv = [
         "/bin/sh".into(),

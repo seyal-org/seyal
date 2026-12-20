@@ -638,6 +638,34 @@ impl Runtime {
         Ok((v, evidence))
     }
 
+    fn sample_prompt_state(
+        self: &Arc<Self>,
+        name: &str,
+        sid: &str,
+        require_ready: bool,
+        deadline: Instant,
+        wait: impl Fn(Duration),
+    ) -> Result<AgentStateView, crate::proto::ErrorBody> {
+        loop {
+            self.poll_report(name, Some(sid))?;
+            match self.agent_state(name, Some(sid)) {
+                Err(ref e)
+                    if !require_ready
+                        && crate::agents::transient_state_error(e)
+                        && Instant::now() < deadline
+                        && !crate::runtime::lifecycle::cancelled() =>
+                {
+                    wait(
+                        deadline
+                            .saturating_duration_since(Instant::now())
+                            .min(Duration::from_millis(100)),
+                    );
+                }
+                result => return result,
+            }
+        }
+    }
+
     pub(crate) fn prompt_session(
         self: &Arc<Self>,
         p: Value,
@@ -649,24 +677,16 @@ impl Runtime {
         self.check_agent_session(&a.agent, &sid, expected)?;
         let s = self.get(&sid)?;
         let enqueue_deadline = Instant::now() + START_WINDOW;
-        let sample = loop {
-            match self.agent_state(&a.agent, Some(&sid)) {
-                Err(ref e)
-                    if !require_ready
-                        && crate::agents::transient_state_error(e)
-                        && Instant::now() < enqueue_deadline
-                        && !crate::runtime::lifecycle::cancelled() =>
-                {
-                    s.wait_change(
-                        s.generation(),
-                        enqueue_deadline
-                            .saturating_duration_since(Instant::now())
-                            .min(Duration::from_millis(100)),
-                    );
-                }
-                result => break result?,
-            }
+        let wait_for_sample = |duration| {
+            s.wait_change(s.generation(), duration);
         };
+        let sample = self.sample_prompt_state(
+            &a.agent,
+            &sid,
+            require_ready,
+            enqueue_deadline,
+            wait_for_sample,
+        )?;
         let AgentStateView {
             exited,
             lifecycle: (state, _),
@@ -741,22 +761,23 @@ impl Runtime {
                             .saturating_duration_since(Instant::now())
                             .min(Duration::from_millis(100)),
                     );
-                    match self.agent_state(&a.agent, Some(&sid)) {
-                        Ok(view) => {
-                            if view.evidence.generation != initial_generation {
-                                return Err(err("turn_replaced", "another prompt was submitted"));
-                            }
-                            if view.exited || view.lifecycle.0 == State::Blocked {
-                                return Err(err(
-                                    "blocked",
-                                    "agent cannot receive a prompt in its current state",
-                                ));
-                            }
-                            evidence = view.evidence;
-                        }
-                        Err(ref e) if crate::agents::transient_state_error(e) => continue,
-                        Err(e) => return Err(e),
+                    let view = self.sample_prompt_state(
+                        &a.agent,
+                        &sid,
+                        false,
+                        enqueue_deadline,
+                        wait_for_sample,
+                    )?;
+                    if view.evidence.generation != initial_generation {
+                        return Err(err("turn_replaced", "another prompt was submitted"));
                     }
+                    if view.exited || view.lifecycle.0 == State::Blocked {
+                        return Err(err(
+                            "blocked",
+                            "agent cannot receive a prompt in its current state",
+                        ));
+                    }
+                    evidence = view.evidence;
                 }
                 result => break result?,
             }
@@ -1377,51 +1398,5 @@ impl Runtime {
 }
 
 #[cfg(test)]
-mod readiness_tests {
-    use super::*;
-
-    #[test]
-    fn a_same_turn_approval_revokes_a_sample_before_input_or_checkpointing() {
-        let rt = Runtime::new();
-        rt.call(
-            "agent.start",
-            json!({"name":"review","kind":"generic","argv":["/bin/sh","-c","sleep 60"]}),
-        )
-        .unwrap();
-        let sent = rt
-            .call("agent.prompt", json!({"agent":"review","text":"work"}))
-            .unwrap();
-        let stamp = &sent["submission"];
-        rt.call(
-            "agent.report",
-            json!({"agent":"review","state":"idle","submission":stamp,"seq":1}),
-        )
-        .unwrap();
-        let ready = rt.agent_state("review", None).unwrap();
-        assert_eq!(ready.lifecycle.0, State::Idle);
-        rt.call(
-            "agent.report",
-            json!({"agent":"review","state":"blocked","submission":stamp,"seq":2,
-                   "wait":{"kind":"approval"}}),
-        )
-        .unwrap();
-        {
-            let agents = rt.agents.locked();
-            let agent = &agents["review"];
-            assert_eq!(agent.submission_generation, ready.evidence.generation);
-            assert_eq!(
-                ready.evidence.check_agent(agent).unwrap_err().code,
-                "report_changed"
-            );
-        }
-        let send = || -> Result<(), crate::proto::ErrorBody> {
-            panic!("stale readiness allowed automatic input");
-        };
-        let denied = rt
-            .submit_agent_input("review", &ready.session, ready.evidence, send)
-            .unwrap_err();
-        assert_eq!(denied.code, "not_ready");
-        let current = rt.agent_state("review", Some(&ready.session)).unwrap();
-        assert_eq!(current.lifecycle.0, State::Blocked);
-    }
-}
+#[path = "agents_api/readiness_tests.rs"]
+mod readiness_tests;

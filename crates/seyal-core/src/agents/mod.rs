@@ -915,6 +915,9 @@ impl Runtime {
         let start = Instant::now();
         let end = start + Duration::from_millis(timeout_ms);
         loop {
+            if self.poll_report(name, Some(sid)).is_err() {
+                return json!({"ready": false, "reason": "no_session"});
+            }
             let snap = s.snapshot();
             let view = match self.x_view_in_session(name, Some(sid)) {
                 Ok(view) => view,
