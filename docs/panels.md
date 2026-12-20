@@ -7,16 +7,16 @@ window side; both have tests).
 
 | What | Core action | Default key (macOS / Linux) |
 |---|---|---|
-| Sidebar: with sidebar tab placement, the default view lists the active workspace’s tabs. Expand any multi-pane tab to see its panes. Click **+** in the header to open a new tab. | `layout.get`, `panel.state`, `tab.create`, `tab.activate`, `workspace.collapse`, `pane.reveal` | ⌘\ / Ctrl+Shift+\ |
-| Host chip in the sidebar footer (a tile on the rail) and the Connections popover it opens: this Mac, then saved hosts, live first, each with a state (Connected, Connecting, Lost, Host key rejected, Failed, Saved) and its actions: Focus (a pane on that host), Open Pane, Connect, Reconnect, Retry; Add Host opens the palette form and Open SSH Pane Here opens the `remote.session` form, then attaches the new session beside the focused pane. A pane on another host shows a location chip (name and state) in its header. State is the saved host's managed connection (`error.code` `connection_dropped` is Lost, `host_key` is Host key rejected); a pane's host comes from the `host` of its `panel.state` row (set by `remote.session`). Retry sends `host.connect` with `force:true` and trusts no key | `host.list`, `host.status`, `host.connect`, `remote.session`, `pane.attach`, `pane.focus`, `host.add`, `panel.state` | ⌘⇧K / Ctrl+Shift+K |
+| Development sidebar: with sidebar tab placement, the default view lists the active workspace’s tabs. Expand any multi-pane tab to see its panes. Click **+** in the header to open a new tab. (**Not in release 2026.12.16**) | `layout.get`, `panel.state`, `tab.create`, `tab.activate`, `workspace.collapse`, `pane.reveal` | ⌘\ / Ctrl+Shift+\ |
+| Host chip in the sidebar footer (a tile on the rail) and the Connections popover it opens: this Mac, then saved hosts, live first, each with a state (Connected, Connecting, Lost, Host key rejected, Failed, Saved) and its actions: Focus (a pane on that host), Open Pane, Connect, Reconnect, Retry; Add Host opens the palette form and Open SSH Pane Here opens the `remote.session` form, then attaches the new session beside the focused pane. A pane on another host shows a location chip (name and state) in its header. State is the saved host's managed connection (`error.code` `connection_dropped` is Lost, `host_key` is Host key rejected); a pane's host comes from the `host` of its `panel.state` row (set by `remote.session`). Retry sends `host.connect` with `force:true` and trusts no key. (**Not in release 2026.12.16** applies to the footer chip and popover. The release’s title-bar Connections button opens the palette filtered to host actions.) | `host.list`, `host.status`, `host.connect`, `remote.session`, `pane.attach`, `pane.focus`, `host.add`, `panel.state` | ⌘⇧K / Ctrl+Shift+K |
 | Right panel, Changes: status letters (A M D R), the selected file's diff (bounded, printable text only, added/removed lines tinted); Enter or a second click opens the diff in a **new pane** that pages it (`q` closes it) | `changes.get`, `diff.view` | ⌘⇧G / Ctrl+Shift+G |
 | Right panel, Activity: agents and background work with state and location when known. Click a row or press Enter to jump when it has a pane location. (**Not in release 2026.12.16** applies to Activity in the right panel.) | `agent.list`, `panel.state`, `pane.reveal` | ⌘⌥0 / Ctrl+Alt+0 |
 | Right panel, Files: the pane's folder; Enter opens a folder or **types the file's quoted name** into the terminal (never runs it); Backspace/← goes up | `files.list`, `session.insert_path` | ⌘⇧O / Ctrl+Shift+O |
 | Show or hide panels | `panel.toggle {panel: sidebar\|right\|changes\|files, on?}`. The development branch adds `activity` and `compact`, and the `ui.right_panel_width` setting. (**Not in release 2026.12.16** applies to those additions.) | the keys above; the top-bar buttons; × in the panel |
-| Bell: agents that need input or finished, across every workspace, with a count; click or Enter jumps there | `agent.list`, `agent.focus` | ⌘J jumps to the next blocked agent (`attention.jump`) |
-| Palette also lists your tabs and agents | `tab.activate`, `agent.focus` | ⌘⇧P / Ctrl+Shift+P |
+| Bell: in the release, click it to review a pending request or list waiting and finished agents across workspaces. The development inbox offers row actions such as Review, Reject, Answer and Show. Enter activates the selected button. (**Not in release 2026.12.16** applies to the inbox and row actions.) | `agent.list`, `agent.focus`, `request.list`, `request.answer` | ⌘J jumps to the next blocked agent (`attention.jump`) |
+| The release palette lists the active workspace’s tabs and offers entries to focus agents. The development palette lists tabs from every workspace. (**Not in release 2026.12.16** applies to listing tabs across workspaces.) | `tab.activate`, `agent.focus` | ⌘⇧P / Ctrl+Shift+P |
 
-- **Sidebar.** It lists the tabs of the active workspace under a **Tabs** header with their count; the
+- **Development sidebar.** It lists the tabs of the active workspace under a **Tabs** header with their count; the
   workspaces themselves are in the title-bar dropdown (right-click a workspace there to rename it, change
   its colour, close it, copy its ID or reveal its folder). Each tab row has a process tile, the tab name,
   `path · program` (the tilde path, its start elided so the folder stays visible) and, for a verified
@@ -108,9 +108,10 @@ window side; both have tests).
   right-click opens its menu. Drag the sidebar's right edge to resize it; narrower than about 210 pt it
   snaps to the rail, and dragging the rail's edge out past that expands it. Double-click the edge to return
   to the default width (`ui.sidebar_width`, 41 cells, about 256 pt).
-- **Tab labels.** Automatic names use **Terminal 1**, **Terminal 2**, and so on in workspace order.
-  Custom names persist across restarts. Directory details belong to panes. Drag a tab capsule in the
-  title bar to reorder tabs.
+- **Tab labels.** Release 2026.12.16 uses **Terminal 1**, **Terminal 2**, and so on for unnamed tabs.
+  On the development branch an unnamed tab uses the focused pane’s project or, when no project is
+  known, its folder. Custom names persist across restarts. Drag a title-bar tab capsule to reorder tabs.
+  (**Not in release 2026.12.16** applies to project and folder naming and the new capsules.)
 - **Pane labels.** The first line shows the pane's name or path. The second line shows the
   foreground executable, such as `zsh` or `node`. Hover over a pane row for the full directory.
   When an agent reports a state, the pane's status text and dot reflect it. Amber means the

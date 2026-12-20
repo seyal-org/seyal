@@ -141,7 +141,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 
 | Key | Default | Use |
 | --- | --- | --- |
-| `keys.prefix` | `"ctrl+b"` | Chord that starts a key sequence. Separate several with commas. Release 2026.12.16 ships default sequences such as `ctrl+b d`. To recover those defaults after upgrading to the development branch, press **Tab** in the palette and choose the prefix preset under **Keyboard Shortcut Style…**. (**Not in release 2026.12.16**) |
+| `keys.prefix` | `"ctrl+b"` | Chord that starts a key sequence. Separate several with commas. Release 2026.12.16 supplies defaults for each prefix. On the development branch, press **Tab** in the palette and choose the prefix preset under **Keyboard Shortcut Style…**. It replaces the previous preset and installs sequences for the first prefix. Add explicit bindings for additional prefixes. (**Not in release 2026.12.16** applies to the preset.) |
 | `keys.sequence_timeout_ms` | `900` | How long a started sequence waits for its next key. |
 | `keys.repeat_ms` | `600` | How long a repeatable binding stays armed after it ran. 0 never repeats. |
 | `palette.keep_advanced` | `false` | Keep advanced commands in the command palette when you open it again. (Not in release 2026.12.16) |

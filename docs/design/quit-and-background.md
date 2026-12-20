@@ -10,8 +10,8 @@
 
 **Problem.** The service keeps every shell, server and agent running when the window closes (MUX-001,
 like a tmux server). That is the point of the design, but today it is invisible: closing the window
-looks like stopping, and the only way to end everything is the palette entry "Quit and end all
-shells" (`app.quit_all`, confirm card) or `seyal-term --stop-all`. Some people expect a quit to stop
+looks like stopping. In release 2026.12.16, users can end everything by confirming `app.quit_all`
+in the palette or running `seyal-term --stop-all`. Some people expect a quit to stop
 everything (battery, a laptop going home, agents spending money in the background); others expect
 their dev server and agents to keep going. Both are legitimate, so it is a choice, made visibly.
 

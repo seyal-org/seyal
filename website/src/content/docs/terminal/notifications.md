@@ -23,9 +23,9 @@ Use Up and Down to move between entries, Left and Right to move between buttons,
 
 ## Receive system notifications
 
-In release 2026.12.16, the background service sends a system notification when an agent becomes blocked or finishes, unless a focused window is already showing its pane. This happens regardless of `notify.channel`.
+In release 2026.12.16, the background service sends a system notification when an agent becomes blocked or finishes, unless its pane is active in a focused window. This happens regardless of `notify.channel`.
 
-On the development branch, the default `notify.channel = "in_app"` shows agent pop-ups at the bottom right without waiting for `notify.delay_ms`. With `notify.channel = "system"`, the background service can notify when an agent needs you, fails or finishes. It skips agents already visible in a focused window. The default delay of zero sends eligible alerts immediately. With a positive `notify.delay_ms`, the service waits and sends only if the alert is still unread. A window with its own embedded runtime sends system alerts immediately. (**Not in release 2026.12.16**)
+On the development branch, the default `notify.channel = "in_app"` shows agent pop-ups at the bottom right without waiting for `notify.delay_ms`. With `notify.channel = "system"`, the background service can notify when an agent needs you, fails or finishes. It skips an agent if its pane is active in a focused window. The default delay of zero sends eligible alerts immediately. With a positive `notify.delay_ms`, the service waits and sends only if the alert is still unread. A window with its own embedded runtime sends system alerts immediately. (**Not in release 2026.12.16**)
 
 ## Answer a request or approval
 

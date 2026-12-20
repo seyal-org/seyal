@@ -31,7 +31,7 @@ redaction patterns (`privacy.config`), work records and history.
 
 **Consent settings.** On the development branch, the ten consent keys (`mcp.grant`, `update.auto_check`, `update.release_source`, `timeline.*`) keep the last approved value when the file asks for another. Core raises a request and lists the change in `config.issues`. The `config.check` action previews it under `held`. Answer in the window or with `request.answer`. A decline is remembered until the file asks for a different value. Core asks again at most once per 10 minutes per key. See the [upgrade notes](upgrade.md) for values previously set only in the file. (**Not in release 2026.12.16**)
 
-Removing a previously applied consent key from the file requests its default. A shared `settings.reset` that includes `mcp.grant` directly approves its default and enables shared MCP access. Use a single-key reset for an unrelated preference. (**Not in release 2026.12.16**)
+Removing a previously applied consent key from the file requests its default if that differs from the approved value. A shared `settings.reset` that includes `mcp.grant` directly approves its default and enables shared MCP access. Use a single-key reset for an unrelated preference. (**Not in release 2026.12.16**)
 
 Filter `settings.list` by `query` or by the key's first part with `section` (`ui`, `term`). Use `settings.get {key}` for one setting.
 On the development branch, `offset` and `limit` page the list. A page shorter than `limit` is the last.
@@ -72,7 +72,7 @@ The colour entry matches the exact workspace name on each machine. Right-click a
 layout state through the API takes priority until you change that workspace's colour in the window.
 
 **Keys**: `[keys] split_right = "cmd+d"`, or `"none"` to switch the name's core default off. A name is an action id or one
-of the short names listed in the example file. Sequences use spaces (`"ctrl+b d"`). Release 2026.12.16 ships default sequences. If you relied on those defaults, recover them on the development branch by pressing **Tab** in the palette and choosing the prefix preset under **Keyboard Shortcut Style…**. (**Not in release 2026.12.16**) The file’s bindings and runtime overrides take precedence over defaults.
+of the short names listed in the example file. Sequences use spaces (`"ctrl+b d"`). Release 2026.12.16 supplies defaults for each configured prefix. On the development branch, press **Tab** in the palette and choose the prefix preset under **Keyboard Shortcut Style…**. It replaces any previous preset and installs sequences for the first prefix. Add explicit bindings for additional prefixes you still use. (**Not in release 2026.12.16** applies to the preset.) The file’s bindings and runtime overrides take precedence over defaults.
 Term's fixed leader shortcuts (docs/term-keys.md) are outside the registry, so `"none"` cannot disable them. On the development branch, `[keys]` refuses bindings for actions that hold `approve` or `admin`, or change settings, approvals or access. Both `config check` and `config.issues` report the entry as not allowed. The `keys.bind`, `keys.unbind`, `keys.reset` and `keys.preset` actions refuse any token. (**Not in release 2026.12.16**)
 
 **Command names.** The following palette customizations are **Not in release 2026.12.16**. The palette shows customer titles and descriptions that Core ships as data

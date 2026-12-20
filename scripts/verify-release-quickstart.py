@@ -39,6 +39,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
 
 RESULTS: list[dict] = []
 # A documentation name on a line carrying one of these markers (case-insensitive) is deliberately not in the release.
@@ -52,6 +53,8 @@ SAFE_CTL = re.compile(
 PARAMETERIZED_GUIDES = {
     "settings.list": "agents/configuration.md",
     "market.install": "configure/marketplace.md",
+    "update.latest": "help/updates.md",
+    "settings.reset": "configure/customize.md",
 }
 
 
@@ -126,6 +129,15 @@ def static_checks(release: str, docs: Path, sha256: str | None) -> None:
                 bad_links.append(f"{path.relative_to(docs)} -> {target}")
     check("docs: internal page links resolve to a source page", not bad_links, "; ".join(bad_links[:5]))
 
+    commands = doc_commands(docs)
+    for action in PARAMETERIZED_GUIDES:
+        name = f"docs: fenced {action} example"
+        try:
+            guide_params(commands, action)
+            check(name, True)
+        except ValueError as exc:
+            check(name, False, str(exc))
+
 
 def claims_in_docs(docs: Path) -> tuple[str, str] | None:
     """The release number and archive digest the customer pages state."""
@@ -181,6 +193,23 @@ def guide_params(commands: list[tuple[str, str]], action: str) -> dict:
     params = json.loads(argv[3])
     if not isinstance(params, dict):
         raise ValueError(f"{page}: {action} must take one JSON object")
+    if action == "settings.list" and (
+        params.keys() != {"query"} or not isinstance(params["query"], str) or not params["query"].strip()
+    ):
+        raise ValueError(f"{page}: settings.list must supply only a nonempty query")
+    if action == "update.latest":
+        source = params.get("source")
+        if params.keys() != {"source"} or not isinstance(source, str):
+            raise ValueError(f"{page}: update.latest must supply only a source URL")
+        url = urlsplit(source)
+        if not source.startswith("https://") or not url.hostname or any(c.isspace() for c in source):
+            raise ValueError(f"{page}: update.latest must use an HTTPS source")
+    if action == "settings.reset" and (
+        params.keys() != {"all", "confirm"} or params["all"] is not True or params["confirm"] is not True
+    ):
+        raise ValueError(f"{page}: bulk reset must pass all:true and confirm:true with no other options")
+    if action == "market.install" and params != {"name": "example"}:
+        raise ValueError(f"{page}: market.install must pass exactly the example name")
     return params
 
 
@@ -394,8 +423,8 @@ def runtime_checks(box: Sandbox, release: str, docs: Path | None, window: bool) 
         worktree_guide_checks(box)
         ssh_guide_checks(box)
         agent_guide_checks(box)
-        update_guide_checks(box)
-        settings_reset_guide_checks(box)
+        update_guide_checks(box, commands)
+        settings_reset_guide_checks(box, commands)
 
 
 def parameterized_guide_checks(box: Sandbox, commands: list[tuple[str, str]],
@@ -404,8 +433,7 @@ def parameterized_guide_checks(box: Sandbox, commands: list[tuple[str, str]],
     try:
         params = guide_params(commands, "settings.list")
         rows = box.call("settings.list", params)
-        check(name, isinstance(params.get("query"), str) and bool(params["query"].strip())
-              and isinstance(rows, list) and 0 < len(rows) < len(settings))
+        check(name, isinstance(rows, list) and 0 < len(rows) < len(settings))
     except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as exc:
         check(name, False, str(exc))
 
@@ -413,30 +441,29 @@ def parameterized_guide_checks(box: Sandbox, commands: list[tuple[str, str]],
     try:
         params = guide_params(commands, "market.install")
         # actions.list exposes the argument types enforced before action dispatch.
-        args = {arg["name"]: arg for arg in actions["market.install"]["args"]}
-        required = {key for key, arg in args.items() if arg["required"]}
-        types = {"string": str, "integer": int}
-        check(name, required <= params.keys() <= args.keys()
-              and all(type(value) is types.get(args[key]["type"]) for key, value in params.items()),
-              f"documented keys: {', '.join(sorted(params))}")
+        args = actions["market.install"]["args"]
+        required = {arg["name"] for arg in args if arg["required"]}
+        check(name, required <= params.keys()
+              and any(arg["name"] == "name" and arg["type"] == "string" for arg in args))
     except (ValueError, KeyError, TypeError) as exc:
         check(name, False, str(exc))
 
 
-def update_guide_checks(box: Sandbox) -> None:
+def update_guide_checks(box: Sandbox, commands: list[tuple[str, str]]) -> None:
     """Exercise the update source argument without fetching from an external server."""
     # A supplied HTTP URL reaches the source validator, which rejects it before any request.
     # Deny network access even if ignoring the argument regresses to the built-in HTTPS endpoint.
     name = "guide: update.latest uses the supplied source and rejects HTTP"
-    source = json.dumps({"source": "http://example.invalid/releases/latest"})
     try:
+        params = guide_params(commands, "update.latest")
+        params["source"] = urlsplit(params["source"])._replace(scheme="http").geturl()
         done = subprocess.run(
             ["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)(deny network*)",
-             box.bin, "--ctl", "update.latest", source],
+             box.bin, "--ctl", "update.latest", json.dumps(params)],
             env=box.env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20,
         )
         error = json.loads(done.stdout or "{}").get("error", {})
-    except (OSError, subprocess.SubprocessError, json.JSONDecodeError) as exc:
+    except (OSError, subprocess.SubprocessError, ValueError) as exc:
         check(name, False, str(exc))
         return
     check(name,
@@ -445,8 +472,13 @@ def update_guide_checks(box: Sandbox) -> None:
           done.stderr.strip())
 
 
-def settings_reset_guide_checks(box: Sandbox) -> None:
+def settings_reset_guide_checks(box: Sandbox, commands: list[tuple[str, str]]) -> None:
     """Replay the bulk reset last, since it resets the shared settings of this fixture."""
+    try:
+        params = guide_params(commands, "settings.reset")
+    except ValueError as exc:
+        check("guide: the bulk reset example has valid arguments", False, str(exc))
+        return
     config = Path(box.call("config.path")["path"]).resolve()
     if not config.parent.is_relative_to(box.home.resolve()):
         raise RuntimeError("refusing to edit a settings-reset fixture outside the sandbox profile")
@@ -469,12 +501,13 @@ def settings_reset_guide_checks(box: Sandbox) -> None:
     box.call("settings.set", {**font, "value": font_override})
     box.call("settings.set", {**cursor, "value": not cursor_default})
 
-    refused = box.ctl("settings.reset", '{"all":true}')
+    unconfirmed = {key: value for key, value in params.items() if key != "confirm"}
+    refused = box.ctl("settings.reset", json.dumps(unconfirmed))
     check("guide: bulk settings reset requires confirmation",
           refused.returncode != 0 and "confirmation_required" in refused.stdout + refused.stderr
           and box.call("settings.get", font)["value"] == font_override
           and box.call("settings.get", cursor)["value"] == (not cursor_default))
-    box.call("settings.reset", {"all": True, "confirm": True})
+    box.call("settings.reset", params)
     check("guide: confirmed bulk reset restores shared defaults",
           box.call("settings.get", font)["value"] == font_default
           and box.call("settings.get", cursor)["value"] == cursor_default)
@@ -618,6 +651,10 @@ EXPECTED = {
     "a wrong checksum": "SHA-256",
     "a launch-protection bypass": "bypass",
     "a missing image": "image",
+    "pagination in the release settings query": "fenced settings.list",
+    "a misspelled update source": "fenced update.latest",
+    "a bulk reset without confirmation": "fenced settings.reset",
+    "a numeric marketplace version": "fenced market.install",
 }
 
 
@@ -635,6 +672,10 @@ def self_test(docs: Path, release: str, sha256: str) -> int:
             "a launch-protection bypass": ("start/install.md", lambda s: s + "\nChoose Open Anyway.\n"),
             "a stale release number with a v prefix": ("start/install.md", lambda s: s.replace("v" + release, "v2000.01.01", 1) if "v" + release in s else s + "\nSee v2000.01.01.\n"),
             "a missing image": ("start/quick-start.md", lambda s: s + "\n![x](/images/missing.png)\n"),
+            "pagination in the release settings query": ("agents/configuration.md", lambda s: s.replace('"query":"cursor"', '"query":"cursor","limit":3', 1)),
+            "a misspelled update source": ("help/updates.md", lambda s: s.replace('"source":', '"sources":', 1)),
+            "a bulk reset without confirmation": ("configure/customize.md", lambda s: s.replace(',"confirm":true', '', 1)),
+            "a numeric marketplace version": ("configure/marketplace.md", lambda s: s.replace('"name":"example"', '"name":"example","version":1', 1)),
         }
         broken = 0
         before = len(RESULTS)

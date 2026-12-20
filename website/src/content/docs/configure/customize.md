@@ -27,7 +27,7 @@ Use the config file for custom key sequences, file-based overrides and advanced 
 
 | In the file | What it does |
 | --- | --- |
-| `[keys]` | Add file-based bindings and custom sequences. Release 2026.12.16 includes defaults such as `"ctrl+b d"`. If you relied on those defaults, recover them on the development branch by pressing **Tab** in the palette and choosing the prefix preset under **Keyboard Shortcut Style…**. (**Not in release 2026.12.16**) Use `"none"` to disable a registry default and **Cmd+?** to check your bindings. |
+| `[keys]` | Add file-based bindings and custom sequences. Release 2026.12.16 includes default sequences for every configured prefix. On the development branch, the [prefix preset](/start/keyboard/#inspect-and-customize) replaces the previous preset and installs sequences for the first prefix. Add explicit bindings for any additional prefixes you use. (**Not in release 2026.12.16** applies to the preset.) Use `"none"` to disable a registry default and **Cmd+?** to check your bindings. |
 | `[actions."pane.split"]` (**Not in release 2026.12.16**) | Rename a command in the palette, hide or show it, add search words, and set how its form asks for details. |
 | `[workspace_colors]` | Give a workspace a color by its exact name. In the release, right-click a workspace and choose **Change Color…**. On the development branch, use a swatch or **Custom Color…** in the workspace menu (**Not in release 2026.12.16**). |
 | Test runners (**Not in release 2026.12.16**) | Programs such as `cargo test`, `go test`, `npm test`, `pytest`, `jest` and `vitest` get a flask tile, and the sidebar names `cargo test` rather than `cargo`. Add your own in `ui.process_icons`, for example `test #2fa36b make+check` (a `+` joins a program and its subcommand). |
@@ -131,7 +131,7 @@ In release 2026.12.16, `settings.set` requires the `approve` scope for `mcp.gran
 
 When the file asks for a different value, Seyal keeps the approved value and lists the change in `seyal --ctl config.issues`. Respond in the window or use `seyal --ctl request.list` and `request.answer` from a terminal outside Seyal. If you decline, Seyal remembers the rejected value and asks at most once every 10 minutes if it changes again. (**Not in release 2026.12.16**)
 
-After an upgrade, Seyal adopts the values it had already stored and asks once about a consent value found only in the file. (Not in release 2026.12.16)
+After an upgrade, Seyal adopts the consent values it had already stored. A value found only in the file can prompt when it differs from the effective approved value. For example, a file that sets `mcp.grant = false` matches an existing installation that kept the previous default and needs no prompt. (**Not in release 2026.12.16**)
 
 Programs started inside a Seyal pane, or by a job, can read and type in their own pane but cannot change settings or key bindings. To change settings yourself, use the Settings window, or run `seyal --ctl` in a terminal outside Seyal. Start Seyal from Finder, the Dock or a terminal outside Seyal: a window started from a pane is limited too. Tools an agent starts in a pane, such as an MCP server, must inherit the pane's environment. (Not in release 2026.12.16)
 

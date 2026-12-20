@@ -27,4 +27,6 @@ Download the matching Apple Silicon archive from [Seyal releases](https://github
 
 ## Before restarting the service
 
-Save your work and review [session restore behavior](/terminal/session-state/). Replacing the window app and restarting the service have different consequences for running shells. Token compatibility can also change between releases. Check the [upgrade notes](https://github.com/seyal-org/seyal/blob/v2026.12.16/docs/upgrade.md) for changes that affect your version.
+Save your work and review [session restore behavior](/terminal/session-state/). Replacing the window app and restarting the service have different consequences for running shells.
+
+When upgrading from release 2026.12.16 to the development branch, reissue tokens from the older policy revision and recreate schedules and subscriptions tied to them. The service refuses tokens from an older policy revision and stops work stored under them. (**Not in release 2026.12.16** applies to this upgrade.)

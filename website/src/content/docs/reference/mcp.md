@@ -33,7 +33,7 @@ seyal --ctl token.issue '{"profile":"mcp","kind":"agent","label":"My MCP client"
 
 Review the actions, targets, and expiration before repeating the request with `"confirm":true` and the returned `"digest"` in the same JSON object. Pass the issued secret as `SEYAL_TOKEN` through the client's server environment. Keep it out of prompts, logs, and support reports.
 
-A client launched inside a Seyal pane can inherit `SEYAL_PANE_TOKEN`. Its pane grant can restrict the targets available to that client. A token bound to a connection is checked for expiry and revocation.
+A client launched inside a Seyal pane can inherit `SEYAL_PANE_TOKEN`. Its pane grant can restrict the targets available to that client. A token bound to a connection is checked for expiry and revocation. See [Update Seyal](/help/updates/#before-restarting-the-service) before upgrading across policy revisions.
 
 ### Shared profile
 

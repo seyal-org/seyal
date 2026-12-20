@@ -65,7 +65,7 @@ One registry, one gate. Every action is declared once (`ActionSpec`: scope, para
 
 **Limits.** All of this is same-user scoping, not isolation: `core.info.caller.isolation` and each grant's `isolation` say `same_uid_not_isolated`, and a same-user process can open the socket without presenting a grant.
 
-**Upgrade note.** A token records the `POLICY_REVISION` it was issued under. After a revision bump it is refused at `core.auth`, an already-connected one is closed, and work stored under it stops with "token predates the current policy revision; reissue it". Tolerating bumps that only add actions is a follow-up. Turning `mcp.grant` off also closes tokenless adapters at their next call.
+**Upgrade note.** `core.auth` refuses tokens from an older policy revision, and schedules and subscriptions stored under them stop. Reissue those tokens and recreate their scheduled work under the new token. Turning `mcp.grant` off also closes tokenless adapters at their next call.
 
 ## Plugins, agents and revocation (F09 step 2)
 

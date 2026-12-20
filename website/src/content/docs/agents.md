@@ -9,7 +9,7 @@ Run your coding agent in a Seyal pane to keep its conversation beside your edito
 
 1. Open your project directory in a pane and start the installed agent as you normally would.
 2. Press **Cmd+D** to split right. Use the new pane for tests or logs while the agent works.
-3. Look in the pane header or the tab list for agent status. Select an agent under the bell to jump to it, or press **Cmd+J** to go to the next blocked agent. On the development branch the inbox has a **Show** action and **Cmd+J** also visits panes with pending requests (**Not in release 2026.12.16**).
+3. Look in the pane header or the tab list for agent status. In the release, select an agent from the bell’s list to jump to it, or press **Cmd+J** to go to the next blocked agent. On the development branch, use **Show** on an agent’s inbox row. **Cmd+J** also visits panes with pending requests. (**Not in release 2026.12.16** applies to those two changes.)
 
 For agents you launch regularly, search the command palette for agent actions. On the development branch, press **Tab** to include advanced commands such as **Start Agent…**. (**Not in release 2026.12.16**) The agent’s own sign-in and permissions still apply.
 

@@ -57,7 +57,7 @@ Image 3 also samples a light window bar of `#eaedf2`, workspace heading surface 
 
 ## Names, process information and density
 
-Workspace, tab and pane context menus and configurable keyboard shortcuts open the existing rename interaction for the respective resource. Persist custom names through the existing layout state. Unnamed tabs use their workspace ordinal. Keep tab labels on one line. Directory details belong to panes. In the tree, an unnamed pane uses its directory as the primary label, with the foreground executable on the second line. Header titles use the directory name and keep the full path available as metadata.
+Workspace, tab and pane context menus and configurable keyboard shortcuts open the existing rename interaction for the respective resource. Persist custom names through the existing layout state. Release 2026.12.16 uses workspace order for unnamed tabs. The development branch labels an unnamed tab with the focused pane’s project or folder when known. (**Not in release 2026.12.16**) Keep tab labels on one line. In the tree, an unnamed pane uses its directory as the primary label, with the foreground executable on the second line. Header titles use the directory name and keep the full path available as metadata.
 
 | Header density | First line | Second line | Third line |
 | --- | --- | --- | --- |
