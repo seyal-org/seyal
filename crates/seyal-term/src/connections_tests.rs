@@ -288,3 +288,91 @@ fn the_screen_reader_gets_each_row_its_actions_and_add_host() {
     let ids: HashSet<_> = panel.rows.iter().map(|(id, _, _)| *id).collect();
     assert_eq!(ids.len(), panel.rows.len(), "node ids are unique");
 }
+
+fn sessions(app: &App) -> Vec<String> {
+    app.rt
+        .call("session.list", json!({}))
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|s| s["session"].as_str().or(s["id"].as_str()).map(String::from))
+        .collect()
+}
+
+#[test]
+fn open_pane_on_a_saved_host_asks_core_for_that_profile() {
+    let (mut app, _) = crate::app::ui_tests::app_with_real_tabs(1);
+    app.conn.hosts = parse_hosts(&fixture());
+    // `h1` is in the list but not saved in this Core: the id is what Core resolves, so it
+    // refuses, where a bare `user@host` would have opened a session on whatever answers.
+    let before = (app.views.len(), sessions(&app));
+    app.open_host_pane(Some("h1"), "me@alpha.example");
+    assert_eq!((app.views.len(), sessions(&app)), before);
+    // A saved host opens a pane marked with its destination.
+    let saved = app
+        .rt
+        .call(
+            "host.add",
+            json!({"label": "twin", "host": "twin.invalid", "user": "me", "port": 2222}),
+        )
+        .unwrap()["host_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    app.open_host_pane(Some(&saved), "me@twin.invalid");
+    app.refresh_layout();
+    assert_eq!(app.views.len(), before.0 + 1);
+    assert!(
+        app.call("panel.state", json!({}))
+            .to_string()
+            .contains("me@twin.invalid")
+    );
+}
+
+#[test]
+fn a_session_that_cannot_be_attached_is_closed() {
+    let mut app = app();
+    let made = app
+        .rt
+        .call("remote.session", json!({"host": "example.invalid"}))
+        .unwrap();
+    let session = made["session"].as_str().unwrap().to_owned();
+    assert!(sessions(&app).contains(&session));
+    // The pane it was to sit beside is gone.
+    app.attach_ssh_session(&session, "no-such-pane");
+    assert!(
+        !sessions(&app).contains(&session),
+        "the session is not left running without a pane"
+    );
+}
+
+#[test]
+fn an_answer_clears_only_the_host_it_is_for() {
+    let mut app = app();
+    app.conn.connecting.insert("h1".into());
+    app.conn.connecting.insert("h4".into());
+    // A failure carries no host id of its own; the request says which host it was for.
+    app.hosts_answered(
+        "host.connect",
+        &json!({"host_id": "h1"}),
+        &json!({"error": {"code": "auth_failed", "message": "denied"}}),
+    );
+    assert!(!app.conn.connecting.contains("h1"));
+    assert!(app.conn.connecting.contains("h4"), "h4 is still connecting");
+}
+
+#[test]
+fn a_new_session_goes_beside_the_pane_that_was_focused_when_it_was_asked() {
+    let mut app = app();
+    app.conn.ssh_targets.push_back("no-such-pane".into());
+    let made = app
+        .rt
+        .call("remote.session", json!({"host": "example.invalid"}))
+        .unwrap();
+    let session = made["session"].as_str().unwrap().to_owned();
+    // Focus is elsewhere by the time it answers; the asked pane is gone, so it is not attached.
+    app.ssh_session_opened(&made);
+    assert!(app.conn.ssh_targets.is_empty());
+    assert!(!sessions(&app).contains(&session));
+}

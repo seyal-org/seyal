@@ -743,7 +743,7 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             }
         } else if let Some(destination) = step["open_host_pane"].as_str() {
             // The Open Pane path of the Connections popover, for a fixture host.
-            app.open_host_pane(destination);
+            app.open_host_pane(None, destination);
             app.refresh_layout();
             app.refresh_hosts();
         } else if let Some(path) = step["snapshot"].as_str() {

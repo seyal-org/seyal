@@ -53,6 +53,18 @@ pub fn base_args_for(
         "-o".into(),
         format!("ConnectTimeout={}", timeout_secs.clamp(1, 120)),
     ]);
+    a.extend(profile_args(p, forwarding));
+    if let Some(c) = ctl {
+        a.extend(["-o".into(), format!("ControlPath={}", c.display())]);
+    }
+    a
+}
+
+/// The profile's own options: keepalive, port, identity, jump host, agent forwarding and the
+/// hardening every run carries. Shared by the non-interactive runs and the interactive session,
+/// so a saved host connects the same way in both.
+fn profile_args(p: &Profile, forwarding: bool) -> Vec<String> {
+    let mut a: Vec<String> = Vec::new();
     if let Some(k) = p.keepalive_secs.filter(|k| *k > 0) {
         a.extend(["-o".into(), format!("ServerAliveInterval={k}")]);
         a.extend(["-o".into(), "ServerAliveCountMax=3".into()]);
@@ -77,9 +89,6 @@ pub fn base_args_for(
     a.extend(["-x".into(), "-o".into(), "ForwardX11=no".into()]);
     if !forwarding {
         a.extend(["-o".into(), "ClearAllForwardings=yes".into()]);
-    }
-    if let Some(c) = ctl {
-        a.extend(["-o".into(), format!("ControlPath={}", c.display())]);
     }
     a
 }
@@ -108,6 +117,21 @@ fn argv_for(
 ) -> Vec<String> {
     let mut a = base_args_for(p, ctl, timeout_secs, forwarding);
     a.extend(extra.iter().map(|s| s.to_string()));
+    a.push("--".into());
+    a.push(destination(p));
+    a
+}
+
+/// Argv for an interactive shell on a saved host, run in a PTY. It carries the profile's port,
+/// identity, jump host, keepalive and agent choice, and rides the managed connection when the
+/// profile has one. Unlike `argv` it is not `BatchMode`: a person is at the terminal, so a
+/// passphrase or an unknown host key can be answered there.
+pub fn session_argv(p: &Profile, ctl: Option<&Path>) -> Vec<String> {
+    let mut a = vec![program(), "-tt".to_string()];
+    a.extend(profile_args(p, false));
+    if let Some(c) = ctl {
+        a.extend(["-o".into(), format!("ControlPath={}", c.display())]);
+    }
     a.push("--".into());
     a.push(destination(p));
     a
@@ -284,6 +308,16 @@ pub(crate) mod tests {
             !a.join(" ").contains("ServerAlive"),
             "user keepalive config is respected"
         );
+    }
+
+    #[test]
+    fn a_session_carries_the_profile_and_stays_interactive() {
+        let a = session_argv(&prof(), Some(Path::new("/tmp/c/h1.sock")));
+        let j = a.join(" ");
+        assert!(a.contains(&"-tt".to_string()) && !j.contains("BatchMode"), "{j}");
+        assert!(j.contains("-p 2222") && j.contains("IdentitiesOnly=yes"), "{j}");
+        assert!(j.contains("ControlPath=/tmp/c/h1.sock") && j.contains("ClearAllForwardings=yes"));
+        assert_eq!(&a[a.len() - 2..], ["--", "me@example.com"]);
     }
 
     #[test]

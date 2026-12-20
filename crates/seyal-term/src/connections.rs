@@ -154,6 +154,9 @@ pub(super) struct State {
     pub hosts: Vec<HostEntry>,
     /// Hosts with a `host.connect` the person asked for that has not answered.
     pub connecting: HashSet<String>,
+    /// The pane each `remote.session` in flight was asked beside, oldest first: a session goes
+    /// where the person was when they asked, not where focus is when it answers.
+    pub ssh_targets: std::collections::VecDeque<String>,
     /// Which action of the selected row Enter runs.
     pub action: usize,
     /// The first row the list shows, and wheel travel not yet worth a whole row.
@@ -1100,14 +1103,17 @@ impl App {
                     }
                     Action::OpenPane => {
                         self.set_overlay(Overlay::None);
-                        self.open_host_pane(&item.destination);
+                        self.open_host_pane(item.id.as_deref(), &item.destination);
                     }
                     Action::Connect | Action::Reconnect | Action::Retry => {
                         if let (Some((name, params)), Some(id)) =
                             (host_call(&item, action), item.id.as_ref())
                         {
                             self.conn.connecting.insert(id.clone());
-                            self.launch_action(name.to_owned(), params);
+                            if !self.launch_action(name.to_owned(), params) {
+                                // Refused before it ran: no answer will clear the row.
+                                self.conn.connecting.remove(id);
+                            }
                         }
                     }
                 }
@@ -1117,30 +1123,44 @@ impl App {
     }
 
     /// `remote.session` answered from the palette form: put the session in a new pane beside the
-    /// focused one, as Open Pane does for a saved host.
-    pub(super) fn ssh_session_opened(&mut self, value: &Value) {
-        if let Some(session) = value["session"].as_str() {
-            let pane = self.focused.clone();
-            self.action(
-                "pane.attach",
-                json!({"session": session, "pane": pane, "dir": "right"}),
-            );
+    /// pane that was focused when it was asked, as Open Pane does for a saved host.
+    pub(super) fn ssh_session_opened(&mut self, answer: &Value) {
+        let pane = self.conn.ssh_targets.pop_front();
+        if let (Some(session), Some(pane), None) =
+            (answer["session"].as_str(), pane, answer.get("error"))
+        {
+            self.attach_ssh_session(session, &pane);
         }
     }
 
-    /// A new pane that runs an ssh session on `destination` beside the focused pane.
-    pub(super) fn open_host_pane(&mut self, destination: &str) {
+    /// Puts a new ssh session in a pane beside `pane`. A session that cannot be attached (the pane
+    /// went away, or Core refused) would run with no pane to show it or close it, so it is closed.
+    fn attach_ssh_session(&mut self, session: &str, pane: &str) {
+        let attached = self.action_ok(
+            "pane.attach",
+            json!({"session": session, "pane": pane, "dir": "right"}),
+        );
+        if !attached {
+            let _ = self.rt.call("session.close", json!({"session": session}));
+        }
+    }
+
+    /// A new pane that runs an ssh session on `destination` beside the focused pane. A saved host
+    /// (`host_id`) connects as its profile says: its port, identity, jump host and managed
+    /// connection, not just its `user@host`.
+    pub(super) fn open_host_pane(&mut self, host_id: Option<&str>, destination: &str) {
         if destination.is_empty() {
             return;
         }
-        match self.rt.call("remote.session", json!({"host": destination})) {
+        let pane = self.focused.clone();
+        let mut params = json!({"host": destination});
+        if let Some(id) = host_id {
+            params["host_id"] = json!(id);
+        }
+        match self.rt.call("remote.session", params) {
             Ok(made) => {
                 let session = made["session"].as_str().unwrap_or("").to_owned();
-                let pane = self.focused.clone();
-                self.action(
-                    "pane.attach",
-                    json!({"session": session, "pane": pane, "dir": "right"}),
-                );
+                self.attach_ssh_session(&session, &pane);
             }
             Err(error) => self.fail(&error.code, &error.message),
         }
@@ -1165,12 +1185,13 @@ impl App {
     }
 
     /// An answer from a `host.*` action: the connect is over, and the hosts changed.
-    pub(super) fn hosts_answered(&mut self, name: &str, value: &Value) {
-        if name == "host.connect" {
-            // The id is not in the reply of a failure; nothing is connecting any more.
-            self.conn.connecting.clear();
+    pub(super) fn hosts_answered(&mut self, name: &str, asked: &Value, _value: &Value) {
+        if name == "host.connect"
+            && let Some(id) = asked["host_id"].as_str()
+        {
+            // Only the host this answer is for stops connecting; another may still be.
+            self.conn.connecting.remove(id);
         }
-        let _ = value;
         self.refresh_hosts();
     }
 

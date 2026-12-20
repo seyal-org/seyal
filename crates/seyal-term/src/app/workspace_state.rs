@@ -3,22 +3,30 @@ use serde_json::json;
 
 impl App {
     pub(super) fn action(&mut self, n: &str, p: Value) {
-        match self.rt.call(n, p) {
+        self.action_ok(n, p);
+    }
+
+    /// Runs an action like `action`, and says whether it succeeded.
+    pub(super) fn action_ok(&mut self, n: &str, p: Value) -> bool {
+        let ok = match self.rt.call(n, p) {
             Ok(v) => {
                 self.result = None;
                 self.after_action(n, &v);
+                true
             }
             Err(e) => {
                 // The window keeps running: the failure is logged and shown as a notice.
                 eprintln!("seyal-term: action {n} failed: {}: {}", e.code, e.message);
                 self.fail(&e.code, &e.message);
+                false
             }
-        }
+        };
         self.refresh_layout();
         self.force_dirty = true;
         if let Some(w) = &self.window {
             w.request_redraw();
         }
+        ok
     }
     pub(super) fn geometry(&self) -> Geometry {
         Geometry::new(self.viewport_size, self.scale, self.cell)

@@ -100,6 +100,7 @@ impl Runtime {
         #[derive(Deserialize)]
         struct Rm {
             host: String,
+            host_id: Option<String>,
             command: Option<String>,
             path: Option<String>,
             text: Option<String>,
@@ -173,7 +174,23 @@ impl Runtime {
                 Ok(Value::Null)
             }
             "remote.session" => {
-                let argv = crate::remote::session_argv(&a.host).map_err(fail)?;
+                // A saved host connects the way its profile says (port, identity, jump host,
+                // managed connection); `host` stays the destination the gate authorized and what
+                // the pane reports, so it must name that profile.
+                let argv = match a.host_id.as_deref() {
+                    Some(id) => {
+                        let profile = self.host(id)?;
+                        if crate::remote::ssh::destination(&profile) != a.host {
+                            return Err(err(
+                                "invalid_params",
+                                "host is not the destination of that saved host",
+                            ));
+                        }
+                        let ctl = self.rx.ctl_path(&profile).map_err(fail)?;
+                        crate::remote::ssh::session_argv(&profile, ctl.as_deref())
+                    }
+                    None => crate::remote::session_argv(&a.host).map_err(fail)?,
+                };
                 let session = self.new_session(&argv, a.cols, a.rows)?;
                 self.st
                     .meta

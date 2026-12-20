@@ -370,7 +370,8 @@ struct PendingForm {
 }
 
 enum UserEvent {
-    ActionComplete(String, Value),
+    /// An action's name, the parameters it was asked with (host actions only), and its answer.
+    ActionComplete(String, Value, Value),
     /// A palette search finished on its worker.
     PaletteReady,
     /// The settings window's page data (shortcuts, agent programs) arrived on its worker.
