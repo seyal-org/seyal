@@ -264,3 +264,70 @@ fn a_correlated_failure_report_after_eof_reserves_a_failed_event() {
     assert_eq!(finished["data"]["state"], "failed");
     assert_eq!(finished["data"]["wait"]["kind"], "error");
 }
+
+#[test]
+fn a_prompt_wait_keeps_its_submission_while_report_batches_drain() {
+    let rt = Runtime::new();
+    let script = "stty -echo; while IFS= read -r input; do echo \"received:$input\"; done";
+    let started = rt
+        .call(
+            "agent.start",
+            json!({
+                "name":"wait-batch", "kind":"generic", "argv":["/bin/sh","-c",script],
+            }),
+        )
+        .unwrap();
+    let sid = started["session"].as_str().unwrap();
+    let session = rt.get(sid).unwrap();
+    let caller = {
+        let rt = rt.clone();
+        std::thread::spawn(move || {
+            rt.call(
+                "agent.prompt",
+                json!({
+                    "agent":"wait-batch", "text":"one", "wait":true, "timeout_ms":5000,
+                }),
+            )
+        })
+    };
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let generation = loop {
+        let snap = session.snapshot();
+        let generation = rt
+            .agent_reports("wait-batch", Some(sid))
+            .unwrap()
+            .generation;
+        if generation != 0 && screen_text(&snap.screen).contains("received:one") {
+            break generation;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "child did not receive the submitted prompt"
+        );
+        session.wait_change(snap.generation, Duration::from_millis(20));
+    };
+    let (path, token) = rt.x_inner(|inner| {
+        let per = &inner.per["wait-batch"];
+        (per.report_path.clone().unwrap(), per.token.clone())
+    });
+    let stamp = json!({"session":sid,"generation":generation});
+    let mut batch = "bad report\n".repeat(64);
+    batch.push_str(
+        &json!({
+            "token":token, "seq":1, "state":"idle", "submission":stamp, "reply":"complete",
+        })
+        .to_string(),
+    );
+    batch.push('\n');
+    std::fs::write(path, batch).unwrap();
+    let result = caller.join().unwrap().unwrap();
+    assert_eq!(result["outcome"], "settled_after_activity");
+    assert_eq!(result["submission"], stamp);
+    assert_eq!(result["reply"]["text"], "complete");
+    assert_eq!(
+        screen_text(&session.snapshot().screen)
+            .matches("received:one")
+            .count(),
+        1
+    );
+}

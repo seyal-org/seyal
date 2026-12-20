@@ -861,7 +861,11 @@ impl Runtime {
         let start_by = end.min(submitted_at + START_WINDOW);
         let mut started = false;
         loop {
-            self.poll_report(&a.agent, Some(&sid))?;
+            let reports_pending = match self.poll_report(&a.agent, Some(&sid)) {
+                Ok(()) => false,
+                Err(ref error) if crate::agents::transient_state_error(error) => true,
+                Err(error) => return Err(error),
+            };
             let AgentReports {
                 generation,
                 hint,
@@ -922,7 +926,10 @@ impl Runtime {
                 Some("cancelled")
             } else if st == State::Blocked {
                 Some("blocked")
-            } else if started && matches!(st, State::Idle | State::Done | State::Failed) {
+            } else if !reports_pending
+                && started
+                && matches!(st, State::Idle | State::Done | State::Failed)
+            {
                 Some("settled_after_activity")
             } else if now >= end && started {
                 Some("stalled_working")
