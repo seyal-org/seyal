@@ -38,7 +38,7 @@ The Settings window shows these limits as sliders or dropdowns of preset sizes. 
 | `timeline.total_bytes` (**Not in release 2026.12.16**) | Memory for saved history across all panes | The oldest screens go first, then older state changes; each pane keeps its latest | 33,554,432 bytes (32 MiB) |
 | `timeline.snapshot_interval_secs` (**Not in release 2026.12.16**) | Shortest time between two saved screens of one pane | A changing screen is saved at most this often | 10 seconds |
 | `mux.minimum_pane_cells` | Smallest width and height a resize may give a pane | A resize does not go below it | 8 cells |
-| `activity.min_age_secs` | Seconds a program runs before it is listed as running | A shorter command never appears in Agents & processes | 2 seconds |
+| `activity.min_age_secs` | Seconds a program in front of the shell runs before it is listed as running | A shorter foreground command never appears in Agents & processes; background programs are not held back | 2 seconds |
 | `activity.max_items` | Agents and background programs listed at once | Seyal reports no more than this | 100 |
 | `browser.max_instances` | Agent browsers open together | A new one is refused until one closes | 4 |
 | `agents.detect_interval_ms` | How often Seyal looks for newly started agents | 0 turns automatic detection off | 1000 ms |
