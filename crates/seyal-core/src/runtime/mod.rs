@@ -471,7 +471,7 @@ impl Runtime {
         if let Some(d) = &rt.st.dir {
             rt.restore_jobs(d.join("jobs"));
         }
-        rt.drop_stale_pane_tokens();
+        rt.revoke_all_pane_tokens();
         // The approved record of the consent settings exists from the first start, with or
         // without a config file, so no later file can be adopted as a first run.
         {

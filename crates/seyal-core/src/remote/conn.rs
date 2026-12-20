@@ -79,7 +79,7 @@ impl Runtime {
         let mut v = json!({"host_id": p.id, "label": p.label, "host": p.host, "user": p.user, "port": p.port,
             "identity_file": p.identity_file, "proxy_jump": p.proxy_jump, "forward_agent": p.forward_agent,
             "keepalive_secs": p.keepalive_secs, "managed_control": p.managed_control,
-            "transport": "ssh", "state": Self::state_name(c)});
+            "transport": "ssh", "state": Self::state_name(c), "host_connection": p.connection_key()});
         if let Some(o) = self.host_freshness(&p.id).as_object() {
             for (k, x) in o {
                 v[k] = x.clone();
@@ -171,11 +171,7 @@ impl Runtime {
             .map_err(|e| (Fail::Other, e))?
             .ok_or((Fail::Other, "no control path".into()))?;
         let _ = std::fs::remove_file(&ctl); // stale socket from a dead master
-        let errf = self
-            .rx
-            .ctl_dir()
-            .map_err(|e| (Fail::Other, e))?
-            .join(format!("{}.err", p.id));
+        let errf = ctl.with_extension("err");
         let sink = std::fs::File::create(&errf).map_err(|e| (Fail::Other, e.to_string()))?;
         let mut c = crate::childenv::command(ssh::program());
         c.args(ssh::base_args(p, Some(&ctl), to.as_secs()))

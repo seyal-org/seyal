@@ -46,6 +46,26 @@ fn plain_host(h: &str) -> bool {
 }
 
 impl Profile {
+    fn connection_settings(&self) -> impl Serialize + Eq + '_ {
+        (
+            &self.host,
+            &self.user,
+            self.port,
+            &self.identity_file,
+            &self.proxy_jump,
+            self.forward_agent,
+            self.keepalive_secs,
+            self.managed_control,
+        )
+    }
+
+    /// An opaque identity for this profile's current connection settings. Keep the socket name
+    /// short enough for OpenSSH's temporary suffix and the Unix socket address limit.
+    pub(crate) fn connection_key(&self) -> String {
+        let settings = serde_json::json!([self.id, self.connection_settings()]);
+        crate::work::sha256_hex(settings.to_string().as_bytes())[..32].to_owned()
+    }
+
     /// Checks every field; ssh options are never built from unchecked text.
     pub fn validate(&self) -> Result<(), String> {
         if self.label.is_empty()
@@ -146,11 +166,7 @@ pub fn patch(p: &mut Profile, fields: &Value) -> Result<(), String> {
 
 /// Fields that change how the connection itself is made; editing one drops a live connection.
 pub fn connection_changed(a: &Profile, b: &Profile) -> bool {
-    (&a.host, &a.user, a.port, &a.identity_file, &a.proxy_jump)
-        != (&b.host, &b.user, b.port, &b.identity_file, &b.proxy_jump)
-        || a.forward_agent != b.forward_agent
-        || a.managed_control != b.managed_control
-        || a.keepalive_secs != b.keepalive_secs
+    a.connection_settings() != b.connection_settings()
 }
 
 #[cfg(test)]

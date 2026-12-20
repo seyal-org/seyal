@@ -188,6 +188,8 @@ fn setup() -> Option<Live> {
     std::fs::write(
         dir.join("config"),
         conf("livebox", "known_hosts")
+            + &conf("paneeditbox", "known_hosts")
+            + "  ControlMaster auto\n  ControlPersist 60\n  ConnectTimeout 3\n"
             + &conf("forgedbox", "known_hosts_forged")
             + &conf("unknownbox", "known_hosts_empty")
             + &conf("resolutionbox", "known_hosts_resolution")
@@ -203,8 +205,26 @@ fn setup() -> Option<Live> {
     std::fs::write(
         &wrap,
         format!(
-            "#!/bin/sh\nexec ssh -F \"{}/config\" \"$@\"\n",
-            dir.display()
+            r#"#!/bin/sh
+root="{}"
+case " $* " in
+  *" -- paneeditbox ")
+    for arg do
+      case "$arg" in
+        ControlPath=*) printf '%s\n' "${{arg#ControlPath=}}" > "$root/pane-socket";;
+      esac
+    done
+    case " $* " in
+      *" -O exit "*)
+        if [ -f "$root/pause-pane-exit" ]; then
+          : > "$root/pane-exit-started"
+          while [ -f "$root/pause-pane-exit" ]; do sleep 0.02; done
+        fi;;
+    esac;;
+esac
+exec ssh -F "$root/config" "$@"
+"#,
+            dir.display(),
         ),
     )
     .ok()?;
@@ -316,6 +336,105 @@ fn live_connect_exec_reuse_and_user_config() {
         ok(&r, "host.status", json!({"host_id": h}))["state"],
         "disconnected"
     );
+}
+
+#[test]
+fn live_ssh_sessions_reuse_only_the_master_for_their_connection_settings() {
+    let l = need_live!();
+    let (r, _d) = rt("pane-profile");
+    let host = "paneeditbox";
+    let id = add(&r, "pane profile", host, json!({"port": l.port}));
+    let open = || {
+        ok(
+            &r,
+            "remote.open_session",
+            json!({"host": host, "host_id": id}),
+        )["session"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let interactive = |session: &str| {
+        ok(
+            &r,
+            "session.send_text",
+            json!({"session": session, "text": "printf 'PANE_%s\\n' READY\r"}),
+        );
+        let ready = ok(
+            &r,
+            "session.wait",
+            json!({"session": session, "contains": "PANE_READY", "timeout_ms": 10_000}),
+        );
+        assert_eq!(ready["matched"], true, "{ready}");
+    };
+    let socket = || {
+        PathBuf::from(
+            std::fs::read_to_string(l.dir.join("pane-socket"))
+                .unwrap()
+                .trim(),
+        )
+    };
+
+    let cold = open();
+    interactive(&cold);
+    let old_socket = socket();
+    assert!(!old_socket.exists(), "the pane must not create a master");
+    ok(&r, "session.close", json!({"session": cold}));
+    ok(&r, "host.connect", json!({"host_id": id}));
+    assert!(old_socket.exists(), "Core owns a live master");
+    let warm = open();
+    interactive(&warm);
+    assert_eq!(socket(), old_socket);
+
+    // Hold master retirement after host.edit has published a new port. Reserve the new
+    // endpoint locally so it cannot be an sshd, then open through the newly published profile.
+    let other = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let new_port = other.local_addr().unwrap().port();
+    struct ResumeMasterExit(PathBuf);
+    impl Drop for ResumeMasterExit {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+    std::thread::scope(|s| {
+        let hold = ResumeMasterExit(l.dir.join("pause-pane-exit"));
+        std::fs::write(&hold.0, "").unwrap();
+        let edit = s.spawn(|| ok(&r, "host.edit", json!({"host_id": id, "port": new_port})));
+        let started = l.dir.join("pane-exit-started");
+        let deadline = std::time::Instant::now() + Duration::from_secs(15);
+        while !started.exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let old_alive = old_socket.exists();
+        let hosts = ok(&r, "host.list", json!({}));
+        assert_eq!(hosts[0]["port"], new_port);
+        assert_eq!(hosts[0]["state"], "disconnected");
+        let changed = open();
+        let ended = ok(
+            &r,
+            "session.wait",
+            json!({"session": changed, "until_exit": true, "timeout_ms": 6000}),
+        );
+        let new_socket = socket();
+        drop(hold);
+        assert_eq!(edit.join().unwrap()["port"], new_port);
+        assert!(
+            started.exists() && old_alive,
+            "the old master must still be live during the edit"
+        );
+        assert_ne!(new_socket, old_socket);
+        assert_eq!(
+            ended["exit_code"], 255,
+            "the new endpoint cannot supply a shell: {ended}"
+        );
+    });
+    // The warm pane used the master that Core just retired. A direct connection would stay open.
+    let ended = ok(
+        &r,
+        "session.wait",
+        json!({"session": warm, "until_exit": true, "timeout_ms": 10_000}),
+    );
+    assert_eq!(ended["timed_out"], false, "{ended}");
 }
 
 #[test]

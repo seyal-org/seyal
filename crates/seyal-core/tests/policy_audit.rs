@@ -657,7 +657,7 @@ const SITES: &[Site] = &[
     // browser through the seyal-browser crate (`launch.rs` there), reached only from `browser.rs`.
     Site {
         file: "runtime/call.rs",
-        spawns: &["session.create", "remote.session"],
+        spawns: &["session.create", "remote.session", "remote.open_session"],
         complete: None,
         why: "a session with a program the caller names, or an ssh session",
     },

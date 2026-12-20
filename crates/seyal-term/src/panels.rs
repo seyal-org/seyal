@@ -296,6 +296,8 @@ pub(super) struct PaneRow {
     /// The ssh destination the pane's session runs on, when Core says it is not this machine.
     pub host: Option<String>,
     pub host_id: Option<String>,
+    pub host_connection: Option<String>,
+    pub host_port: Option<u16>,
 }
 
 impl PaneRow {
@@ -352,7 +354,7 @@ pub(super) fn plain(text: &str, max: usize) -> String {
         .collect()
 }
 
-fn opt(value: &Value, max: usize) -> Option<String> {
+pub(super) fn opt(value: &Value, max: usize) -> Option<String> {
     value
         .as_str()
         .map(|s| plain(s, max))
@@ -424,6 +426,10 @@ pub(super) fn pane_rows(state: &Value) -> Vec<PaneRow> {
                 wait,
                 host: opt(&row["host"], 255),
                 host_id: opt(&row["host_id"], 64),
+                host_connection: opt(&row["host_connection"], 64),
+                host_port: row["host_port"]
+                    .as_u64()
+                    .and_then(|p| u16::try_from(p).ok()),
             })
         })
         .collect()

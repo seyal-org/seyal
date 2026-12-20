@@ -26,7 +26,7 @@ impl App {
         if name == "worktree.remove" {
             self.worktree_removed(&reply);
         }
-        if name == "remote.session" {
+        if name == "remote.open_session" {
             self.note_action_result(name, &reply);
             if reply["pane"].is_string() {
                 self.request_layout();

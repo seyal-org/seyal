@@ -58,6 +58,7 @@ impl Runtime {
     /// Kills every session's child and drops the sessions (their threads end and are joined by the
     /// drop, off this thread, so one stuck session cannot hold the shutdown past its bound).
     fn close_sessions(&self) -> usize {
+        self.revoke_all_pane_tokens();
         let all: Vec<Arc<Session>> = {
             let mut m = self.sessions.locked();
             m.drain().map(|(_, s)| s).collect()
@@ -79,6 +80,35 @@ impl Runtime {
 mod tests {
     use super::*;
     use std::sync::atomic::Ordering;
+
+    #[test]
+    fn shutdown_revokes_terminal_credentials_and_preserves_other_grants() {
+        let rt = Runtime::new();
+        let session = rt.new_session(&["/bin/cat".into()], None, None).unwrap();
+        let (terminal, other) = {
+            let mut tokens = rt.tokens();
+            let (_, terminal) = tokens
+                .issue(
+                    "terminal",
+                    "agent",
+                    &format!("{}{session}", crate::pane_env::SUBJECT),
+                    vec!["read".into()],
+                    Some(vec![session]),
+                    60,
+                )
+                .unwrap();
+            let (_, other) = tokens
+                .issue("other", "agent", "other", vec!["read".into()], None, 60)
+                .unwrap();
+            assert!(tokens.verify(&terminal).is_ok());
+            (terminal, other)
+        };
+
+        assert_eq!(rt.shutdown(Duration::from_secs(5)).sessions_closed, 1);
+        let tokens = rt.tokens();
+        assert_eq!(tokens.verify(&terminal).unwrap_err().0, "auth_failed");
+        assert!(tokens.verify(&other).is_ok());
+    }
 
     /// The worker pool is process-wide: tests that fill or watch its lanes take turns.
     fn pool_turn() -> std::sync::MutexGuard<'static, ()> {

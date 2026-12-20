@@ -11,7 +11,7 @@ impl App {
             self.start_update_check();
             return;
         }
-        let params = self.window_action_params(&name, params);
+        let (name, params) = self.window_action(name, params);
         self.note_worktree_remove(&name, &params);
         let Some(proxy) = self.proxy.clone() else {
             self.call_in_place(&name, params);
@@ -22,14 +22,21 @@ impl App {
         });
     }
 
-    pub(super) fn window_action_params(&self, name: &str, mut params: Value) -> Value {
-        if name == "remote.session"
+    pub(super) fn window_action(&self, name: String, mut params: Value) -> (String, Value) {
+        // The legacy palette entry asks for a host. The pane request uses a distinct wire
+        // action so an older service will reject it before opening SSH.
+        let name = if name == "remote.session" {
+            "remote.open_session".to_owned()
+        } else {
+            name
+        };
+        if name == "remote.open_session"
             && params["pane"].is_null()
             && let Some(fields) = params.as_object_mut()
         {
             fields.insert("pane".into(), json!(self.focused));
         }
-        params
+        (name, params)
     }
 
     pub(super) fn submit_action(

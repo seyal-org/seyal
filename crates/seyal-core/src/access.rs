@@ -166,8 +166,9 @@ fn schema(method: &str) -> Option<&'static [(&'static str, Kind)]> {
         | "host.exec" | "host.api" | "forward.list" | "forward.open" | "host.edit"
         | "host.remove" | "host.copy_to" | "host.copy_from" | "forward.socket"
         | "remote.fetch_open" | "remote.open_url" => H,
-        "remote.exec" | "remote.read_file" | "remote.write_file" | "compose.attach" => HH,
-        "remote.session" => &[("host", Host), ("host_id", Host), ("pane", Pane)],
+        "remote.exec" | "remote.read_file" | "remote.write_file" | "remote.session"
+        | "compose.attach" => HH,
+        "remote.open_session" => &[("host", Host), ("host_id", Host), ("pane", Pane)],
         _ => return None,
     })
 }
@@ -348,7 +349,7 @@ impl Caller {
             return Err(self.denied(method));
         }
         for (key, kind) in declared {
-            if method == "remote.session"
+            if method == "remote.open_session"
                 && matches!(*key, "host_id" | "pane")
                 && params[*key].is_null()
             {

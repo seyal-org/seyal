@@ -22,7 +22,7 @@ fn a_saved_host_session_uses_its_profile_not_just_its_destination() {
     for id in [&first, &second] {
         let attached = ok(
             &r,
-            "remote.session",
+            "remote.open_session",
             json!({"host": destination, "host_id": id, "pane": tab["pane"]}),
         );
         let state = ok(&r, "panel.state", json!({"processes": false}));
@@ -34,6 +34,15 @@ fn a_saved_host_session_uses_its_profile_not_just_its_destination() {
             .expect("attached pane row");
         assert_eq!(row["host"], destination);
         assert_eq!(row["host_id"], id.as_str());
+        let hosts = ok(&r, "host.list", json!({}));
+        let saved = hosts
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|saved| saved["host_id"] == id.as_str())
+            .unwrap();
+        assert_eq!(row["host_connection"], saved["host_connection"]);
+        assert_eq!(row["host_port"], saved["port"]);
     }
     let end = std::time::Instant::now() + Duration::from_secs(10);
     while log_lines(host).len() < 2 && std::time::Instant::now() < end {
@@ -61,7 +70,7 @@ fn a_saved_host_session_uses_its_profile_not_just_its_destination() {
     // The destination is the one the gate authorized: another one is refused, and so is an unknown id.
     let wrong = r
         .call(
-            "remote.session",
+            "remote.open_session",
             json!({"host": "me@elsewhere.example", "host_id": first}),
         )
         .expect_err("a host that is not the saved host's destination");
@@ -69,11 +78,67 @@ fn a_saved_host_session_uses_its_profile_not_just_its_destination() {
     assert_eq!(
         code(
             &r,
-            "remote.session",
+            "remote.open_session",
             json!({"host": "me@twin.example", "host_id": "nope"})
         ),
         "not_found"
     );
+}
+
+#[test]
+fn the_legacy_session_action_refuses_saved_profile_parameters() {
+    let (r, _d) = rt_in("legacy-session-parameters");
+    let host = "legacy-profile.example";
+    let host_id = add(&r, "test", host, json!({"port": 2222}));
+    assert_eq!(
+        code(
+            &r,
+            "remote.session",
+            json!({"host": format!("me@{host}"), "host_id": host_id})
+        ),
+        "invalid_params"
+    );
+    assert!(log_lines(host).is_empty());
+}
+
+#[test]
+fn opening_an_ssh_pane_is_refused_before_approval_or_schedule_creation() {
+    let (r, _d) = rt_in("ssh-delegation");
+    let params = json!({"host": "me@delegation.example", "host_id": "h1", "pane": "p1"});
+    let mut request = json!({"action": "remote.open_session", "params": params});
+    assert_eq!(code(&r, "approval.request", request.clone()), "denied");
+    let mut schedule = json!({"name": "ssh", "action": "remote.open_session", "every_ms": 60_000, "params": params});
+    assert_eq!(code(&r, "schedule.add", schedule.clone()), "denied");
+    // A request using the former wire spelling cannot spend an approval either.
+    request["action"] = json!("remote.session");
+    schedule["action"] = json!("remote.session");
+    assert_eq!(code(&r, "approval.request", request), "invalid_params");
+    assert_eq!(code(&r, "schedule.add", schedule), "invalid_params");
+    assert_eq!(ok(&r, "schedule.list", json!({})), json!([]));
+}
+
+#[test]
+fn ending_an_ssh_session_stops_its_child_with_a_reader_still_attached() {
+    let (r, _d) = rt_in("ssh-retained-session");
+    let host_id = add(&r, "test", "retained-session.example", json!({}));
+    let opened = ok(
+        &r,
+        "remote.open_session",
+        json!({"host": "me@retained-session.example", "host_id": host_id}),
+    );
+    let id = opened["session"].as_str().unwrap();
+    let reader = r.session(id).expect("reader holds a live session");
+    assert!(reader.exit_info().is_none());
+    // Rollback and session.close use the same lifetime owner.
+    ok(&r, "session.close", json!({"session": id}));
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while reader.exit_info().is_none() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "SSH child is still alive"
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
 }
 
 #[test]
@@ -89,7 +154,7 @@ fn a_saved_profile_and_attachment_require_their_own_authority() {
         .expect("the destination-only grant still works for a bare host");
     r.gate(
         &caller,
-        "remote.session",
+        "remote.open_session",
         &json!({"host": destination, "host_id": granted}),
     )
     .expect("the grant can open the saved profile it names");
@@ -97,7 +162,7 @@ fn a_saved_profile_and_attachment_require_their_own_authority() {
     assert_eq!(
         access::with_caller(Some(caller), || code(
             &r,
-            "remote.session",
+            "remote.open_session",
             json!({"host": destination, "host_id": other})
         )),
         "denied"
@@ -110,11 +175,11 @@ fn a_saved_profile_and_attachment_require_their_own_authority() {
         json!({"workspace": workspace["workspace"], "argv": ["/bin/sh"]}),
     );
     let mut caller = Caller::full();
-    caller.actions = Some(vec!["remote.session".to_owned()]);
+    caller.actions = Some(vec!["remote.open_session".to_owned()]);
     assert_eq!(
         access::with_caller(Some(caller), || code(
             &r,
-            "remote.session",
+            "remote.open_session",
             json!({"host": destination, "pane": tab["pane"]})
         )),
         "denied"
@@ -138,7 +203,7 @@ fn opening_a_saved_host_does_not_retry_a_rejected_host_key() {
     assert_eq!(
         code(
             &r,
-            "remote.session",
+            "remote.open_session",
             json!({"host": "me@hostkey.example", "host_id": host_id})
         ),
         "host_key"
@@ -174,10 +239,27 @@ fn a_remote_session_whose_destination_pane_closed_is_rolled_back() {
             .collect::<Vec<_>>()
     };
     let before = list();
+    // Stage a credential for the next session to exercise rollback of session-owned grants.
+    // An ordinary SSH launch does not issue a pane credential before attachment.
+    let last = sibling["session"].as_str().unwrap();
+    let next = format!(
+        "s{}",
+        last.strip_prefix('s').unwrap().parse::<u64>().unwrap() + 1
+    );
+    let grant = ok(
+        &r,
+        "token.issue",
+        json!({
+            "label": "rollback fixture", "kind": "agent", "subject": format!("pane-session:{next}"),
+            "scopes": ["read"], "sessions": [next], "ttl_secs": 60,
+        }),
+    );
+    let auth = json!({"token": grant["token"]});
+    assert_eq!(ok(&r, "core.auth", auth.clone())["sessions"], json!([next]));
     assert_eq!(
         code(
             &r,
-            "remote.session",
+            "remote.open_session",
             json!({"host": "missing-pane.example", "pane": sibling["pane"]})
         ),
         "not_found"
@@ -187,4 +269,10 @@ fn a_remote_session_whose_destination_pane_closed_is_rolled_back() {
         before,
         "the failed attachment must leave no extra session"
     );
+    assert!(
+        r.events_after(0, Duration::ZERO)
+            .iter()
+            .any(|event| { event.kind == "session.closed" && event.data["session"] == next })
+    );
+    assert_eq!(code(&r, "core.auth", auth), "auth_failed");
 }

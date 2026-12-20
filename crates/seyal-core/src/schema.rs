@@ -247,7 +247,11 @@ pub fn validate(spec: &ActionSpec, params: &Value) -> Result<(), String> {
     };
     let args = args_of(spec);
     for (k, v) in map {
-        if AMBIENT.contains(&k.as_str()) {
+        if spec.name == "remote.session" && k == "host_id" && !v.is_null() {
+            return Err("use remote.open_session to open a saved host profile".into());
+        }
+        if AMBIENT.contains(&k.as_str()) && !(spec.name == "remote.open_session" && k == "host_id")
+        {
             continue;
         }
         let Some(a) = args.iter().find(|a| &a.name == k) else {

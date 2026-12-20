@@ -20,7 +20,11 @@ The footer of the sidebar has a host chip: **This Mac · local**, or the host th
 | Failed | Sign-in, network or timeout failure, with the reason | **Retry** |
 | Saved | Saved, not connected | **Open Pane** and **Connect** |
 
-Left and Right choose among a row's actions, Enter runs the chosen one, and typing filters the list. Each row shows a state dot, its name and `user@host · ssh · state`, and one action word at the right. **Add Host…** opens the same form as the palette's Add Remote Host, and **Open SSH Pane Here…** asks for a host and opens an ssh session in a pane beside the focused one (the `remote.session` action). **Open Pane** on a saved host connects the way its saved settings say: its port, identity file, jump host and managed connection, not only `user@host`, so two saved hosts that differ only by port open on different servers. A pane that runs on another host shows its host's name and state beside the title. That state is the saved host's managed connection, not this pane's own ssh process; a pane running a plain `ssh` command is not marked, because Seyal cannot tell where it goes.
+Left and Right choose among a row's actions, Enter runs the chosen one, and typing filters the list. Each row shows a state dot, its name and `user@host · ssh · state`, and one action word at the right. **Add Host…** opens the same form as the palette's Add Remote Host, and **Open SSH Pane Here…** asks for a host and opens an ssh session in a pane beside the focused one (the `remote.session` action).
+
+**Open Pane** on a saved host uses its saved port, identity file, and jump host. It can reuse the profile’s managed connection through `remote.open_session`. **Not in release 2026.12.16**
+
+A pane that runs on another host shows its host's name and state beside the title. That state is the saved host's managed connection, not this pane's own ssh process; a pane running a plain `ssh` command is not marked, because Seyal cannot tell where it goes.
 
 **Retry** never trusts a key. It asks again, and the same failure comes back until you have verified the key and added it to `known_hosts` yourself (below).
 

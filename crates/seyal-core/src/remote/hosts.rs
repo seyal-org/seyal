@@ -8,7 +8,7 @@
 
 use std::{
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Arc, Mutex, Weak},
     time::{Duration, Instant},
 };
 
@@ -48,6 +48,8 @@ pub struct State {
     /// Short private directory for control and forwarded sockets (unix socket paths are short).
     pub(crate) ctl: PathBuf,
     pub(crate) hosts: Mutex<Hosts>,
+    /// Serializes master creation and retirement for one profile without blocking other hosts.
+    connection_locks: Mutex<std::collections::HashMap<String, Weak<Mutex<()>>>>,
     pub(crate) fwd: Mutex<Forwards>,
     pub(crate) tokens: Mutex<Tokens>,
     /// State-changing remote requests by idempotency key (see `host_calls::run_op`).
@@ -133,6 +135,7 @@ impl State {
                 profiles,
                 next,
             }),
+            connection_locks: Mutex::default(),
             fwd: Mutex::new(Forwards::default()),
             ops: Mutex::new(Default::default()),
             tokens: Mutex::new(Tokens::load(dir.as_ref().map(|d| d.join("tokens.json")))),
@@ -182,7 +185,23 @@ impl State {
         if !p.managed_control {
             return Ok(None);
         }
-        Ok(Some(self.ctl_dir()?.join(format!("{}.sock", p.id))))
+        Ok(Some(
+            self.ctl_dir()?.join(format!("{}.sock", p.connection_key())),
+        ))
+    }
+
+    pub(crate) fn connection_lock(&self, id: &str) -> Arc<Mutex<()>> {
+        use crate::sync::LockExt;
+
+        let mut locks = self.connection_locks.locked();
+        if let Some(lock) = locks.get(id).and_then(Weak::upgrade) {
+            return lock;
+        }
+        // Idle and removed hosts do not keep a lock alive.
+        locks.retain(|_, lock| lock.strong_count() != 0);
+        let lock = Arc::new(Mutex::new(()));
+        locks.insert(id.to_owned(), Arc::downgrade(&lock));
+        lock
     }
 }
 

@@ -475,6 +475,7 @@ pub(super) const EFFECTS: &[(Effect, &[&str])] = &[
             "publish.push",
             "remote.exec",
             "remote.fetch_open",
+            "remote.open_session",
             "remote.open_url",
             "remote.session",
             "remote.write_file",

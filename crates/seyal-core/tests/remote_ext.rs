@@ -32,6 +32,7 @@ done
 dest="$1"; shift
 host="${dest#*@}"
 case "$host" in
+  retained-session.example) exec sleep 60;;
   denied.example) echo "$dest: Permission denied (publickey)." >&2; exit 255;;
   hostkey.example) echo "Host key verification failed." >&2; exit 255;;
   unknown.example) echo "No ED25519 host key is known for unknown.example and you have requested strict checking." >&2; echo "Host key verification failed." >&2; exit 255;;

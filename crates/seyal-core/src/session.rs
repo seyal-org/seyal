@@ -705,7 +705,13 @@ impl Session {
     /// (a second call, or one after exit, does nothing) and the engine is told to stop. The
     /// threads are joined when the last reference is dropped.
     pub fn terminate(&self) {
-        let _ = self.child.locked().kill();
+        {
+            let mut child = self.child.locked();
+            // The PTY child's kill operation can signal its numeric PID even after reaping.
+            if matches!(child.try_wait(), Ok(None)) {
+                let _ = child.kill();
+            }
+        }
         self.stop_engine();
     }
 
@@ -726,8 +732,7 @@ impl Drop for Session {
     fn drop(&mut self) {
         self.closing
             .store(true, std::sync::atomic::Ordering::Relaxed);
-        let _ = self.child.locked().kill();
-        self.stop_engine();
+        self.terminate();
         // Closing the PTY ends the reader; the engine thread stops on Stop or channel close.
         for t in self.threads.drain(..) {
             let _ = t.join();

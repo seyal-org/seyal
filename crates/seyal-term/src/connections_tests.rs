@@ -5,10 +5,10 @@ use std::collections::HashSet;
 /// A synthetic `host.list`: one host in each state Core can report.
 fn fixture() -> Value {
     json!([
-        {"host_id":"h1","label":"alpha","host":"alpha.example","user":"me","state":"connected","transport":"ssh"},
+        {"host_id":"h1","host_connection":"alpha-settings","label":"alpha","host":"alpha.example","user":"me","state":"connected","transport":"ssh","port":2222},
         {"host_id":"h2","label":"beta","host":"beta.example","user":"me","state":"failed","transport":"ssh",
          "error":{"code":"connection_dropped","message":"the managed connection ended","retry_safe":false}},
-        {"host_id":"h3","label":"gamma","host":"gamma.example","state":"failed","transport":"ssh",
+        {"host_id":"h3","host_connection":"gamma-settings","label":"gamma","host":"gamma.example","state":"failed","transport":"ssh",
          "error":{"code":"host_key","message":"Host key verification failed.","retry_safe":false}},
         {"host_id":"h4","label":"delta","host":"delta.example","user":"me","state":"disconnected","transport":"ssh"},
         {"host_id":"h5","label":"eps","host":"eps.example","state":"auth_failed","transport":"ssh",
@@ -115,9 +115,20 @@ fn rows_offer_focus_only_when_a_pane_runs_there() {
     let mut row = crate::app::panels::pane_rows(&json!({"rows":[
         {"pane":"p1","title":"t","host":"me@alpha.example"}]}));
     assert_eq!(row[0].host.as_deref(), Some("me@alpha.example"));
+    app.panels.rows.extend(row.iter().cloned());
+    assert_eq!(alpha(&app).actions(), [Action::OpenPane]);
+    assert!(
+        app.pane_location(app.panels.rows.first())
+            .unwrap()
+            .link
+            .is_none()
+    );
+    row[0].pane = "p2".into();
+    row[0].host_id = Some("h1".into());
+    row[0].host_connection = Some("alpha-settings".into());
     app.panels.rows.append(&mut row);
     assert_eq!(alpha(&app).actions(), [Action::Focus, Action::OpenPane]);
-    assert_eq!(alpha(&app).panes, ["p1"]);
+    assert_eq!(alpha(&app).panes, ["p2"]);
 }
 
 #[test]
@@ -136,13 +147,13 @@ fn a_connect_in_flight_shows_connecting_and_offers_nothing() {
 fn panes_and_location_chips_follow_the_saved_profile_when_destinations_match() {
     let mut app = app();
     app.conn.hosts = parse_hosts(&json!([
-        {"host_id":"h1","label":"First","host":"twin.example","state":"connected"},
-        {"host_id":"h2","label":"Second","host":"twin.example","state":"failed",
+        {"host_id":"h1","host_connection":"first-settings","label":"First","host":"twin.example","state":"connected"},
+        {"host_id":"h2","host_connection":"second-settings","label":"Second","host":"twin.example","state":"failed",
          "error":{"code":"connection_dropped"}}
     ]));
     app.panels.rows = crate::app::panels::pane_rows(&json!({"rows": [
-        {"pane":"p1","title":"first","host":"twin.example","host_id":"h1"},
-        {"pane":"p2","title":"second","host":"twin.example","host_id":"h2","focused":true},
+        {"pane":"p1","title":"first","host":"twin.example","host_id":"h1","host_connection":"first-settings"},
+        {"pane":"p2","title":"second","host":"twin.example","host_id":"h2","host_connection":"second-settings","host_port":2222,"focused":true},
         {"pane":"p3","title":"legacy","host":"twin.example"}
     ]}));
     let entries = items(&app);
@@ -159,6 +170,14 @@ fn panes_and_location_chips_follow_the_saved_profile_when_destinations_match() {
     let unknown = app.pane_location(app.panels.rows.get(2)).unwrap();
     assert_eq!(unknown.label, "twin.example");
     assert!(unknown.link.is_none());
+    app.conn.hosts[1].connection = Some("edited-settings".into());
+    let edited = items(&app)
+        .into_iter()
+        .find(|row| row.id.as_deref() == Some("h2"))
+        .unwrap();
+    assert!(edited.panes.is_empty());
+    assert_eq!(app.host_chip().label, "twin.example (port 2222)");
+    assert!(app.host_chip().link.is_none());
 }
 
 #[test]
@@ -167,7 +186,7 @@ fn the_chip_names_this_mac_or_the_focused_panes_host() {
     assert_eq!(app.host_chip().link, Some(Link::Local));
     assert!(app.host_chip().label.ends_with("local"));
     let mut rows = crate::app::panels::pane_rows(&json!({"rows":[
-        {"pane":"p1","title":"t","focused":true,"host":"gamma.example"}]}));
+        {"pane":"p1","title":"t","focused":true,"host":"gamma.example","host_id":"h3","host_connection":"gamma-settings"}]}));
     app.panels.rows.append(&mut rows);
     let chip = app.host_chip();
     assert_eq!(chip.link, Some(Link::KeyRejected));
@@ -371,11 +390,13 @@ fn a_new_session_goes_beside_the_pane_that_was_focused_when_it_was_asked() {
     let original = pane_of_tab(&app, &tabs[0]).unwrap();
     let other = pane_of_tab(&app, &tabs[1]).unwrap();
     app.focus_tab(tabs[0].clone(), Some(original.clone()));
-    let params = app.window_action_params("remote.session", json!({"host": "example.invalid"}));
+    let (method, params) =
+        app.window_action("remote.session".into(), json!({"host": "example.invalid"}));
+    assert_eq!(method, "remote.open_session");
     assert_eq!(params["pane"], original);
     app.focus_tab(tabs[1].clone(), Some(other.clone()));
     assert_eq!(app.focused, other);
-    let made = app.rt.call("remote.session", params).unwrap();
+    let made = app.rt.call(&method, params).unwrap();
     let state = app.call("panel.state", json!({"processes": false}));
     let row = state["rows"]
         .as_array()
@@ -384,4 +405,94 @@ fn a_new_session_goes_beside_the_pane_that_was_focused_when_it_was_asked() {
         .find(|row| row["pane"] == made["pane"])
         .unwrap();
     assert_eq!(row["tab"], tabs[0]);
+}
+
+#[test]
+#[ignore = "requires SEYAL_TEST_MAIN_DAEMON built from 872ceefdc"]
+fn ssh_pane_and_headless_profile_requests_are_refused_by_main() {
+    use std::process::{Child, Command};
+    use std::time::{Duration, Instant};
+
+    struct Daemon(Child);
+    impl Drop for Daemon {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    let exe = std::env::var_os("SEYAL_TEST_MAIN_DAEMON").expect("path to seyald from 872ceefdc");
+    let root = crate::test_support::root().join("main-ssh-compat");
+    std::fs::create_dir_all(&root).unwrap();
+    let socket = root.join("s.sock");
+    let _daemon = Daemon(
+        Command::new(exe)
+            .arg(&socket)
+            .env("HOME", &root)
+            .env("SEYAL_CONFIG", root.join("config.toml"))
+            .env_remove("SEYAL_SSH")
+            .spawn()
+            .unwrap(),
+    );
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut client = loop {
+        if let Ok(client) = seyal_client::Client::connect(&socket) {
+            break client;
+        }
+        assert!(Instant::now() < deadline, "main daemon did not start");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let legacy = client
+        .call("api.schema", json!({"action": "remote.session"}))
+        .unwrap();
+    assert_eq!(legacy["policy_revision"], 9);
+    assert!(
+        !legacy["methods"][0]["inputs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|input| input["name"] == "host_id" || input["name"] == "pane")
+    );
+    let workspace = client
+        .call("workspace.create", json!({"name": "Test"}))
+        .unwrap();
+    client
+        .call(
+            "tab.create",
+            json!({"workspace": workspace["workspace"], "argv": ["/bin/cat"]}),
+        )
+        .unwrap();
+    let profile = client
+        .call(
+            "host.add",
+            json!({"label": "Test", "host": "profile.invalid", "port": 2222}),
+        )
+        .unwrap();
+    let id = profile["host_id"].as_str().unwrap();
+    let count = |client: &mut seyal_client::Client| {
+        client
+            .call("session.list", json!({}))
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .len()
+    };
+    let before = count(&mut client);
+    let error = client
+        .call(
+            "remote.open_session",
+            json!({"host": "profile.invalid", "host_id": id}),
+        )
+        .unwrap_err();
+    assert!(error.to_string().contains("unknown_method"), "{error}");
+    assert_eq!(count(&mut client), before);
+
+    let mut app = crate::app::ui_tests::window_on(&socket);
+    app.open_host_pane(Some(id), "profile.invalid");
+    assert!(
+        app.notices
+            .recent()
+            .any(|item| item.text.contains("Update the Seyal service"))
+    );
+    assert_eq!(count(&mut client), before);
 }

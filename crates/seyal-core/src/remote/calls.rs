@@ -36,6 +36,17 @@ pub(crate) fn holds_every_scope() -> bool {
 
 impl Runtime {
     pub(crate) fn remote_ext_call(self: &Arc<Self>, m: &str, p: Value) -> CallResult {
+        let connection = if matches!(
+            m,
+            "host.edit" | "host.remove" | "host.connect" | "host.disconnect" | "host.status"
+        ) {
+            Some(self.rx.connection_lock(need(&p, "host_id")?))
+        } else {
+            None
+        };
+        // Callbacks may re-enter a host action. Dispatch them after releasing the host lock.
+        let _events = connection.as_ref().map(|_| self.defer_dispatch());
+        let _connection = connection.as_ref().map(|lock| lock.locked());
         match m {
             "host.add" => {
                 let mut prof = Profile {
@@ -79,7 +90,7 @@ impl Runtime {
                 let old = self.host(need(&p, "host_id")?)?;
                 let mut new = old.clone();
                 profile::patch(&mut new, &p).map_err(|e| err("invalid_params", e))?;
-                {
+                let dropped = {
                     let mut h = self.rx.hosts.locked();
                     if h.profiles
                         .iter()
@@ -93,10 +104,11 @@ impl Runtime {
                     if let Some(x) = h.profiles.iter_mut().find(|x| x.id == new.id) {
                         *x = new.clone();
                     }
+                    let dropped = profile::connection_changed(&old, &new)
+                        && matches!(h.conns.remove(&old.id), Some(Conn::Up(_)));
                     self.rx.save_hosts(&h);
-                }
-                let dropped = profile::connection_changed(&old, &new)
-                    && matches!(self.rx.hosts.locked().conns.get(&old.id), Some(Conn::Up(_)));
+                    dropped
+                };
                 if dropped {
                     self.disconnect(&old);
                 }

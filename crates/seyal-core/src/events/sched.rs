@@ -180,6 +180,9 @@ pub fn check_action(
     if !crate::policy::of(spec).is_some_and(|p| p.schedulable) {
         return Err(err("denied", format!("{action} cannot be scheduled")));
     }
+    if action == "remote.session" {
+        crate::schema::validate(spec, params).map_err(|m| err("invalid_params", m))?;
+    }
     if has_secret(params) {
         return Err(err(
             "invalid_params",

@@ -245,6 +245,8 @@ pub struct SessMeta {
     pub host: Option<String>,
     /// The saved profile used for this SSH session, if any.
     pub host_id: Option<String>,
+    pub host_connection: Option<String>,
+    pub host_port: Option<u16>,
 }
 
 pub struct State {
@@ -438,7 +440,7 @@ impl Runtime {
         if handles(m) {
             return Some(self.state_call(m, p.clone()));
         }
-        if LAYOUT_MUTATIONS.contains(&m) || (m == "remote.session" && p["pane"].is_string()) {
+        if LAYOUT_MUTATIONS.contains(&m) || (m == "remote.open_session" && p["pane"].is_string()) {
             return Some(self.serialized_layout(m, p.clone()));
         }
         match m {

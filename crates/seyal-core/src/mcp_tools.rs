@@ -679,6 +679,33 @@ mod tests {
     }
 
     #[test]
+    fn ssh_open_publishes_optional_string_targets_in_api_and_mcp() {
+        let action = crate::runtime::ACTIONS
+            .iter()
+            .find(|a| a.name == "remote.open_session")
+            .expect("the SSH action");
+        let rt = crate::runtime::Runtime::new();
+        let api = rt
+            .call("api.schema", json!({"action": action.name}))
+            .unwrap();
+        let inputs = api["methods"][0]["inputs"].as_array().unwrap();
+        let mcp = crate::mcp::input_schema_for_test(action);
+        for target in ["host_id", "pane"] {
+            let input = inputs.iter().find(|input| input["name"] == target).unwrap();
+            assert_eq!(input["type"], "string");
+            assert_eq!(input["required"], false);
+            assert_eq!(mcp["properties"][target]["type"], "string");
+            assert!(!mcp["required"].as_array().unwrap().contains(&json!(target)));
+            let mut params = json!({"host": "fixture.example"});
+            params[target] = json!(22);
+            assert_eq!(
+                rt.call(action.name, params).unwrap_err().code,
+                "invalid_params"
+            );
+        }
+    }
+
+    #[test]
     fn run_command_opens_a_pane_waits_and_returns_output_and_exit_code() {
         let log = std::cell::RefCell::new(Vec::<String>::new());
         let mut call = |a: &str, p: Value| -> Result<Value, String> {

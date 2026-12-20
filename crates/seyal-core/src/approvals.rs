@@ -177,6 +177,9 @@ impl Runtime {
         if !args.is_object() || args.to_string().len() > MAX_PARAMS_BYTES {
             return Err(err("invalid_params", "params: an object of at most 16 KiB"));
         }
+        if a.action == "remote.session" {
+            crate::schema::validate(spec, &args).map_err(|m| err("invalid_params", m))?;
+        }
         let ttl = a.ttl_ms.unwrap_or(DEFAULT_TTL_MS).clamp(1, MAX_TTL_MS);
         let who = a
             .requested_by

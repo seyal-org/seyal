@@ -323,8 +323,15 @@ impl Runtime {
     }
 
     pub(crate) fn end_session(&self, id: &str) {
-        let ended = self.sessions.locked().remove(id);
+        // A reader that sees the session disappear must also see its credential revoked.
+        // Terminating the PTY can take time, including while other callers hold its Arc.
         self.drop_session_env(id);
+        let ended = self.sessions.locked().remove(id);
+        if let Some(session) = &ended {
+            // Reads and waits can hold an Arc past removal. End the child while this call
+            // still owns the session, outside the sessions lock.
+            session.terminate();
+        }
         self.agent_session_ended(id);
         if ended.is_some() {
             self.model.locked().session_names.remove(id);

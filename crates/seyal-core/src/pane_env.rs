@@ -211,8 +211,8 @@ impl Runtime {
         self.model.locked().release_pane(session);
     }
 
-    /// At start: tokens of sessions that no longer exist are gone.
-    pub(crate) fn drop_stale_pane_tokens(&self) {
+    /// At startup and shutdown, discard credentials for the runtime's terminal sessions.
+    pub(crate) fn revoke_all_pane_tokens(&self) {
         self.tokens().remove_prefix(SUBJECT);
     }
 

@@ -5,7 +5,7 @@
 //! its own beyond "a connect I asked for is still running". The saved hosts and their states come
 //! from `host.list` (no network access), a pane's host from `panel.state`. The actions are the
 //! typed ones: `host.connect` (with `force` only when the person chose Retry), `host.status`,
-//! `remote.session` with the destination pane for Open Pane and Open SSH Pane Here, `pane.focus` for Focus and `host.add`
+//! `remote.open_session` with the destination pane for Open Pane and Open SSH Pane Here, `pane.focus` for Focus and `host.add`
 //! (through the palette form) for Add Host. Nothing here trusts a host key: a rejected key is
 //! shown with its reason, and Retry asks Core to try again, nothing more.
 
@@ -78,6 +78,7 @@ impl Link {
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct HostEntry {
     pub id: String,
+    pub connection: Option<String>,
     pub label: String,
     /// The ssh destination, `user@host` (what `remote.session` takes and a pane row names).
     pub destination: String,
@@ -139,6 +140,7 @@ pub(super) fn parse_hosts(list: &Value) -> Vec<HostEntry> {
                     label
                 },
                 id,
+                connection: super::panels::opt(&host["host_connection"], 64),
                 destination,
                 transport: super::panels::plain(host["transport"].as_str().unwrap_or("ssh"), 16),
                 link,
@@ -347,18 +349,14 @@ impl App {
     }
 
     fn saved_host(&self, row: &super::panels::PaneRow) -> Option<&HostEntry> {
-        if let Some(id) = &row.host_id {
-            return self.conn.hosts.iter().find(|host| &host.id == id);
-        }
-        // Older services only send the destination. It cannot identify one of several profiles.
+        let id = row.host_id.as_deref()?;
+        let connection = row.host_connection.as_deref()?;
         let destination = row.host.as_deref()?;
-        let mut matches = self
-            .conn
-            .hosts
-            .iter()
-            .filter(|host| host.destination == destination);
-        let host = matches.next()?;
-        matches.next().is_none().then_some(host)
+        self.conn.hosts.iter().find(|host| {
+            host.id == id
+                && host.connection.as_deref() == Some(connection)
+                && host.destination == destination
+        })
     }
 
     /// When a pane on a saved, connected host takes the focus, asks Core whether that
@@ -400,7 +398,10 @@ impl App {
                 }),
             },
             None => Chip {
-                label: super::panels::plain(destination, 120),
+                label: row.host_port.map_or_else(
+                    || super::panels::plain(destination, 120),
+                    |port| format!("{} (port {port})", super::panels::plain(destination, 120)),
+                ),
                 link: None,
             },
         })
@@ -1119,7 +1120,7 @@ impl App {
         if let Some(id) = host_id {
             params["host_id"] = json!(id);
         }
-        self.launch_action("remote.session".to_owned(), params);
+        self.launch_action("remote.open_session".to_owned(), params);
     }
 
     /// The row Enter runs.

@@ -178,6 +178,10 @@ impl App {
     /// Routine successes stay silent; only a failed action is surfaced.
     pub(super) fn note_action_result(&mut self, name: &str, value: &Value) {
         if let Some(error) = value.get("error") {
+            if name == "remote.open_session" && error["code"] == "unknown_method" {
+                self.toast("Update the Seyal service to open SSH panes from this window");
+                return;
+            }
             let message = error["message"].as_str().or_else(|| error.as_str());
             let (text, detail) = super::notices::failure(
                 name,

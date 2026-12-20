@@ -127,11 +127,19 @@ fn argv_for(
 /// profile has one. Unlike `argv` it is not `BatchMode`: a person is at the terminal, so a
 /// passphrase or an unknown host key can be answered there.
 pub fn session_argv(p: &Profile, ctl: Option<&Path>) -> Vec<String> {
-    let mut a = vec![program(), "-tt".to_string()];
+    let mut a = vec![
+        program(),
+        "-tt".into(),
+        "-o".into(),
+        "ControlMaster=no".into(),
+        "-o".into(),
+        "ControlPersist=no".into(),
+        "-o".into(),
+        "ForkAfterAuthentication=no".into(),
+    ];
     a.extend(profile_args(p, false));
-    if let Some(c) = ctl {
-        a.extend(["-o".into(), format!("ControlPath={}", c.display())]);
-    }
+    let control = ctl.map_or_else(|| "none".into(), |path| path.display().to_string());
+    a.extend(["-o".into(), format!("ControlPath={control}")]);
     a.push("--".into());
     a.push(destination(p));
     a

@@ -498,7 +498,7 @@ impl ApplicationHandler<UserEvent> for App {
                     || name.starts_with("tab.")
                     || name.starts_with("workspace.")
                     || name == "diff.view"
-                    || (name == "remote.session" && value["pane"].is_string())
+                    || (name == "remote.open_session" && value["pane"].is_string())
                 {
                     self.request_layout();
                 }

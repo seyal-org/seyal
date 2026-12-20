@@ -174,7 +174,7 @@ impl Runtime {
                 })?;
                 Ok(Value::Null)
             }
-            "remote.session" => {
+            "remote.session" | "remote.open_session" => {
                 if let Some(pane) = &a.pane {
                     // Check attach authority before starting SSH. A target-restricted caller
                     // cannot already have the new session in its allowed targets.
@@ -184,7 +184,7 @@ impl Runtime {
                         &json!({"pane": pane}),
                     )?;
                 }
-                let argv = match a.host_id.as_deref() {
+                let (argv, profile) = match a.host_id.as_deref() {
                     Some(id) => {
                         let profile = self.host(id)?;
                         if crate::remote::ssh::destination(&profile) != a.host {
@@ -195,16 +195,23 @@ impl Runtime {
                         }
                         self.guard_blocked(id, false)?;
                         let ctl = self.rx.ctl_path(&profile).map_err(fail)?;
-                        crate::remote::ssh::session_argv(&profile, ctl.as_deref())
+                        (
+                            crate::remote::ssh::session_argv(&profile, ctl.as_deref()),
+                            Some(profile),
+                        )
                     }
-                    None => crate::remote::session_argv(&a.host).map_err(fail)?,
+                    None => (crate::remote::session_argv(&a.host).map_err(fail)?, None),
                 };
                 let session = self.new_session(&argv, a.cols, a.rows)?;
                 {
                     let mut meta = self.st.meta.locked();
                     let entry = meta.entry(session.clone()).or_default();
                     entry.host = Some(a.host);
-                    entry.host_id = a.host_id;
+                    if let Some(profile) = profile {
+                        entry.host_connection = Some(profile.connection_key());
+                        entry.host_port = profile.port;
+                        entry.host_id = Some(profile.id);
+                    }
                 }
                 let Some(pane) = a.pane else {
                     return Ok(json!({"session": session}));

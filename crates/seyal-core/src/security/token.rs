@@ -497,6 +497,8 @@ mod tests {
         assert!(t.verify(&secret).is_ok());
         t.items[0].policy_revision = Some(crate::policy::POLICY_REVISION + 1);
         assert_eq!(t.present(&secret, None).unwrap_err().0, "auth_failed");
+        t.items[0].policy_revision = Some(9);
+        assert_eq!(t.present(&secret, None).unwrap_err().0, "auth_failed");
         t.items[0].policy_revision = Some(crate::policy::POLICY_REVISION);
         assert_eq!(
             t.present(&secret, Some("mallory")).unwrap_err().0,
