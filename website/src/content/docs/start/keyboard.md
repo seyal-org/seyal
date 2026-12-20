@@ -35,14 +35,15 @@ Click a pane to focus it. Drag to select text, then press **Cmd+C**. When a term
 
 ## Use the command palette
 
-Press **Cmd+Shift+P** or click **Jump to anything** in the title bar. Type what you want to do, such as “split”, “new tab” or “find”. Look under **Actions** for commands. On the development branch, commands can show a shortcut or explain why they are unavailable. With nothing typed, the palette can also show **Recent** or **Popular** commands. (**Not in release 2026.12.16**)
+Press **Cmd+Shift+P** or click **Jump to anything** in the title bar. Type what you want to do, such as “split”, “new tab” or “find”. In release 2026.12.16, **Actions** is the title of the palette’s flat list. On the development branch, **Actions** groups the main commands in the results. Commands can show shortcuts or explain why they are unavailable, and the empty search can show **Recent** or **Popular** commands. (**Not in release 2026.12.16**)
 
 - Move with the arrow keys and press **Enter** to run. Press **Esc** to close.
 - With nothing typed, the palette shows tabs from every workspace under **Tabs**, above the command suggestions. Typing a workspace, folder or program name finds tabs too. Press **Enter** to switch to the selected tab. (**Not in release 2026.12.16**)
 - Press **Tab** to include advanced commands; with nothing found, a button offers them too. It turns off again each time the palette closes, unless you set `palette.keep_advanced` to `true`. A last row such as "12 more commands" loads the next page. (Not in release 2026.12.16)
 - On the development branch, press **Tab** to find **Start Agent…** and **Hand Over to Another Agent…** under advanced commands. (**Not in release 2026.12.16**) You can also start an installed agent directly in a pane. Scripts can use the `agent.start` and `agent.handover` actions.
 - Common commands such as **New Tab**, **Split Pane** and **Split Pane Down** run at once. **Close Pane** follows the pane’s confirmation rules.
-- Other commands open a form that asks only what is needed: a choice, a switch, a number, text, or a picker for an agent, pane, tab or workspace, with **Choose...** for a folder. **Esc** goes back to the list, **Tab** moves between fields, **Enter** runs.
+- In release 2026.12.16, when a command prompts for parameters, press **Enter** to accept each value. Leave optional values blank to skip them. **Esc** closes the palette.
+- On the development branch, a command can open a form with several fields. **Tab** moves between controls. Press **Enter** to submit or use a focused button. **Esc** returns to the list when you opened the form from it. (**Not in release 2026.12.16**)
 - **Start Agent** (an advanced command; Not in release 2026.12.16) lists the agents Seyal finds on your computer, then asks for a name, folder, what the agent may do without asking, and where to open it (new tab, split right, split below or auto layout). A mode that lets the agent skip approval prompts shows a warning and needs you to turn on its own switch before **Start** works.
 
 Search for **Sidebar**, **Appearance**, **Palette**, or **Pane Headers** to change the corresponding [layout](/terminal/layout/) or [appearance](/configure/configuration/#change-the-theme) setting.

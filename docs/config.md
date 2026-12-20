@@ -250,7 +250,7 @@ table or from the website's settings reference, or when a default differs.
 | `term.paste_warning` | `"unsafe"` | app data | Ask before pasting multiline or control-character text when bracketed paste is off. `never` skips the prompt |
 | `terminal.click_to_move_cursor` | `true` | app data | A plain click on the shell's command line moves its text cursor there (needs the shell integration's prompt marks; never when a program asked for the mouse) |
 | `terminal.shell_integration` | `true` | app data | Make the login shell (zsh, bash, fish) report prompts, command status and its directory; applies to shells started afterwards, never to an explicit program |
-| `terminal.image_paste` | `"auto"` | app data | How to paste images: auto -> file path when the clipboard has an image and no text, path -> file path whenever there is an image, ctrl_v -> never paste an image |
+| `terminal.image_paste` | `"auto"` | app data | In release 2026.12.16, `auto` inserts the image file path when the clipboard contains both image and text. Development `auto` pastes nonempty text first and uses the image path when there is no text. (**Not in release 2026.12.16** applies to the text preference.) `path` prefers the image path. `ctrl_v` bypasses image-path pasting |
 | `shell.program` | `""` | app data | Shell to start (empty: login shell) |
 
 ### Workspaces & tabs
@@ -398,7 +398,7 @@ Set these limits in the config file. Some also appear in Settings, such as the t
 
 ## Process icons
 
-The tile in front of a tab or pane says what runs in it. Which glyph and hue stand for which program is data, not code: the shipped default is `crates/seyal-term/src/process_icons.txt` (one entry per line: a glyph, a `#RRGGBB` colour, then bare program names in lower case), and `ui.process_icons` adds entries in the same form separated by `;`. Your entries are tried first. A program no entry names gets the run glyph on a hue taken from a stable hash of its name, so different unknown tools look different. Lines that start with `@` are not programs:
+The tile in front of a tab or pane says what runs in it. The shipped default in `crates/seyal-term/src/process_icons.txt` defines one entry per line with a glyph, a `#RRGGBB` colour and bare program names in lower case. `ui.process_icons` adds entries in the same format separated by `;`, and Seyal checks those entries first. An unrecognized program gets a run glyph with one of eight colours selected by its name. Names can share a colour. Lines starting with `@` describe other tile types. (**Not in release 2026.12.16** applies to this icon manifest and fallback.)
 
 - `@kind glyph #RRGGBB` sets the tile of something that is not a program: `notice`, `problem`, `action`, `host` and the file status hues `file-m`, `file-a`, `file-d`.
 - `@marker FILE glyph` gives a shell at its prompt the tile of its project (`ui.process_icons_context`). Seyal looks in the shell's folder, then each folder above it, up to the repository root or your home folder (never into it), for a file named `FILE` (`*.tf` matches an ending) and uses the nearest hit; earlier lines win inside one folder. The tile takes the hue of the entries for that glyph. Shipped: `Cargo.toml` build, `package.json` node, `pyproject.toml` `requirements.txt` `setup.py` python, `go.mod` go, `Gemfile` ruby, `pom.xml` `build.gradle` java, `Dockerfile` `compose.yaml` container, `*.tf` cloud, `.git` git; anywhere else the shell tile. Answers are cached per folder and refreshed in the background; nothing is read while drawing.

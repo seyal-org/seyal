@@ -374,18 +374,39 @@ def runtime_checks(box: Sandbox, release: str, docs: Path | None, window: bool) 
 def update_guide_checks(box: Sandbox) -> None:
     """Exercise the update source argument without fetching from an external server."""
     # A supplied HTTP URL reaches the source validator, which rejects it before any request.
-    # Omitting or ignoring the argument would select the built-in HTTPS endpoint instead.
-    done = box.ctl("update.latest", json.dumps({"source": "http://example.invalid/releases/latest"}))
-    error = json.loads(done.stdout).get("error", {})
-    check("guide: update.latest uses the supplied source and rejects HTTP",
+    # Deny network access even if ignoring the argument regresses to the built-in HTTPS endpoint.
+    name = "guide: update.latest uses the supplied source and rejects HTTP"
+    source = json.dumps({"source": "http://example.invalid/releases/latest"})
+    try:
+        done = subprocess.run(
+            ["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)(deny network*)",
+             box.bin, "--ctl", "update.latest", source],
+            env=box.env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20,
+        )
+        error = json.loads(done.stdout or "{}").get("error", {})
+    except (OSError, subprocess.SubprocessError, json.JSONDecodeError) as exc:
+        check(name, False, str(exc))
+        return
+    check(name,
           done.returncode == 2 and error.get("code") == "update_check_failed"
-          and error.get("message") == "update.release_source must be an https address")
+          and error.get("message") == "update.release_source must be an https address",
+          done.stderr.strip())
 
 
 def settings_reset_guide_checks(box: Sandbox) -> None:
     """Replay the bulk reset last, since it resets the shared settings of this fixture."""
-    config = Path(box.call("config.init")["path"])
-    contents = config.read_bytes()
+    config = Path(box.call("config.init")["path"]).resolve()
+    if not config.is_relative_to(box.home.resolve()):
+        raise RuntimeError("refusing to edit a settings-reset fixture outside the sandbox profile")
+    contents = b'version = 1\n\n[term]\ncursor_style = "bar"\n'
+    config.write_bytes(contents)
+
+    def file_setting_applied() -> bool:
+        origin = box.call("config.origin", {"key": "term.cursor_style"})
+        return origin["value"] == "bar" and origin["origin"]["from"] == "config"
+
+    check("guide: the bulk reset fixture loads an active TOML preference",
+          box.call("config.reload")["applied"] and file_setting_applied())
     font = {"key": "term.font_size"}
     cursor = {"key": "term.cursor_blink"}
     font_default = box.call("settings.get", font)["default"]
@@ -400,10 +421,12 @@ def settings_reset_guide_checks(box: Sandbox) -> None:
           and box.call("settings.get", font)["value"] == font_override
           and box.call("settings.get", cursor)["value"] == (not cursor_default))
     box.call("settings.reset", {"all": True, "confirm": True})
-    check("guide: confirmed bulk reset restores shared defaults and preserves the config file",
+    check("guide: confirmed bulk reset restores shared defaults",
           box.call("settings.get", font)["value"] == font_default
-          and box.call("settings.get", cursor)["value"] == cursor_default
-          and config.read_bytes() == contents)
+          and box.call("settings.get", cursor)["value"] == cursor_default)
+    check("guide: confirmed bulk reset preserves an active TOML preference",
+          config.is_file() and config.read_bytes() == contents
+          and box.call("config.reload")["applied"] and file_setting_applied())
 
 
 def worktree_guide_checks(box: Sandbox) -> None:
