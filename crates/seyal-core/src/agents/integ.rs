@@ -487,7 +487,10 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                     let k = k.as_str();
                     let program = km.command.first().or(km.process_names.first());
                     let exe = program.and_then(|p| find_on_path(p));
-                    let version = exe.as_ref().filter(|_| versions).and_then(|e| run_bounded(&[e, "--version"], None, Duration::from_secs(3), 4096)).map(|r| clip(r.out.lines().next().unwrap_or("").trim(), 100));
+                    // Only a kind's own launch command is ever run for its version; a program
+                    // named only by a process-name entry is detection data, so it is never executed.
+                    let launch = exe.as_ref().filter(|_| versions && !km.command.is_empty());
+                    let version = launch.and_then(|e| run_bounded(&[e, "--version"], None, Duration::from_secs(3), 4096)).map(|r| clip(r.out.lines().next().unwrap_or("").trim(), 100));
                     json!({"kind": k, "installed": exe.is_some(), "path": exe, "version": version, "version_source": version.as_ref().map(|_| "observed: --version output"),
                         "resume": !km.resume.is_empty(), "hook_snippet": km.legacy_hooks.is_some() || km.hooks.is_some(),
                         "qualified": false, "structured_state": "only through the report channel if the harness is configured to send it (claimed)"})
