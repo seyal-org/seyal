@@ -943,10 +943,10 @@ impl Default for Store {
 
 /// True when the two entries launch differently.
 fn exec_differs(a: &KindManifest, b: &KindManifest) -> bool {
-    let perms = |k: &KindManifest| -> Vec<(String, Vec<String>)> {
+    let perms = |k: &KindManifest| -> Vec<(String, Vec<String>, bool)> {
         k.permissions
             .iter()
-            .map(|p| (p.name.clone(), p.args.clone()))
+            .map(|p| (p.name.clone(), p.args.clone(), p.weakens))
             .collect()
     };
     a.command != b.command
@@ -955,6 +955,7 @@ fn exec_differs(a: &KindManifest, b: &KindManifest) -> bool {
         || a.effort_args != b.effort_args
         || a.mcp_list != b.mcp_list
         || a.mcp_add != b.mcp_add
+        || a.default_permission != b.default_permission
         || perms(a) != perms(b)
         || a.hooks != b.hooks
         || a.legacy_hooks != b.legacy_hooks

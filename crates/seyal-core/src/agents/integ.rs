@@ -438,6 +438,7 @@ fn toml_install(pp: &Path, install: bool, confirm: bool, state: &str) -> CallRes
             &new,
             TOML_LIMIT,
             ".seyal.bak",
+            None,
         )?;
     }
     Ok(json!({"applied": !unchanged, "changes": changes, "idempotent": true}))
@@ -609,10 +610,8 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                     &proposed,
                     crate::hooks::MAX_FILE,
                     ".seyal.bak",
+                    prepared,
                 )?;
-                if let Err(e) = crate::hooks::HookOwnership::save(prepared) {
-                    result["ownership_error"] = json!(e.message);
-                }
                 result["applied"] = json!(true);
             } else if let Some(parent) = &parent {
                 crate::hooks::HookOwnership::save(ownership.prepare(&state, pp, parent)?)?;

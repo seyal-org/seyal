@@ -92,8 +92,13 @@ pub fn render(method: &str, v: &Value) -> (String, i32) {
         }
         "hooks.install" | "hooks.uninstall" => {
             let mut s = String::new();
-            if let Some(d) = v["diff"].as_str() {
-                s.push_str(d);
+            for change in v["changes"].as_array().into_iter().flatten() {
+                s.push_str(&format!(
+                    "{} {}: {}\n",
+                    change["action"].as_str().unwrap_or(""),
+                    change["event"].as_str().unwrap_or(""),
+                    change["command"].as_str().unwrap_or("")
+                ));
             }
             s.push_str(&format!(
                 "{}{}",

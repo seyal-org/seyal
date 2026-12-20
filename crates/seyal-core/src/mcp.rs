@@ -175,6 +175,7 @@ fn is_wait(msg: &Value) -> bool {
     };
     match action {
         Some("agent.start") => args["wait_ready"] == true,
+        Some("agent.delegate") => args["prompt"].is_string(),
         Some("agent.prompt") => args["wait"] == true,
         Some(action) => seyal_protocol::limits::is_waiting(action),
         None => false,

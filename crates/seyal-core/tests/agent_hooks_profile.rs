@@ -109,7 +109,7 @@ fn a_kind_with_a_hooks_profile_installs_idempotently_and_uninstalls_only_its_own
         (&d["would_change"], &d["applied"]),
         (&json!(true), &json!(false))
     );
-    assert!(d["diff"].as_str().unwrap().contains("+ "), "{d}");
+    assert_eq!(d["changes"][0]["action"], "added", "{d}");
     assert_eq!(std::fs::read_to_string(&file).unwrap(), original);
     assert!(!backup.exists());
 
@@ -494,4 +494,33 @@ fn the_hook_command_forwards_a_manifest_kinds_event_to_the_daemon() {
     // A built-in kind still maps in the hook process itself.
     let (c, out) = hook(&sock, &pane, "claude", "Stop", b"{}");
     assert_eq!(c, 0, "{out}");
+}
+
+#[test]
+fn permission_weakening_and_defaults_require_approve_scope() {
+    use seyal_core::access::{Caller, with_caller};
+    let r = Runtime::new();
+    let original = json!({"version": 1, "kinds": {"zeta": {
+        "command": [GONE],
+        "permissions": [{"name":"default", "args":[]}, {"name":"weak", "args":["--unsafe"], "weakens":true}],
+        "default_permission": "default"
+    }}});
+    ok(
+        &r,
+        "agent.manifest_load",
+        json!({"json":original.to_string()}),
+    );
+    let mut tuner = Caller::full();
+    tuner.scopes.retain(|s| s != "approve");
+    let mut weakening = original.clone();
+    weakening["kinds"]["zeta"]["permissions"][1]["weakens"] = json!(false);
+    let mut default = original;
+    default["kinds"]["zeta"]["default_permission"] = json!("weak");
+    for modified in [weakening, default] {
+        let error = with_caller(Some(tuner.clone()), || {
+            r.call("agent.manifest_load", json!({"json": modified.to_string()}))
+        })
+        .unwrap_err();
+        assert_eq!(error.code, "denied");
+    }
 }

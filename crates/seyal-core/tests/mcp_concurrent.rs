@@ -146,6 +146,51 @@ fn a_quick_call_is_answered_while_a_long_wait_is_still_running() {
 }
 
 #[test]
+fn a_list_is_answered_while_delegation_waits_for_readiness() {
+    let release = Latch::default();
+    let started = Arc::new(AtomicUsize::new(0));
+    let answered = Arc::new(AtomicUsize::new(0));
+    let (out, buf) = Out::new({
+        let (release, answered) = (release.clone(), answered.clone());
+        move |reply| {
+            answered.fetch_add(1, SeqCst);
+            if reply["id"] == 2 {
+                release.release();
+            }
+        }
+    });
+    let mut input = Lockstep {
+        pending: [tool(2, "seyal_agent_list").into_bytes()].into(),
+        cur: format!(
+            "{}\n",
+            json!({"jsonrpc":"2.0","id":1,"method":"tools/call",
+            "params":{"name":"seyal_call","arguments":{"action":"agent.delegate",
+                "params":{"parent":"boss","name":"child","kind":"generic","prompt":"work"}}}})
+        )
+        .into_bytes(),
+        eof: Some((answered, 2)),
+        pos: 0,
+        delivered: 1,
+        answered: started.clone(),
+    };
+    serve_concurrent(&mut input, out, 1, |_| {
+        let (started, release) = (started.clone(), release.clone());
+        Box::new(move |action, _| match action {
+            "agent.delegate" => {
+                started.fetch_add(1, SeqCst);
+                Ok(json!({"released": release.wait()}))
+            }
+            "agent.list" => Ok(json!({"listed": true})),
+            _ => panic!("unexpected action {action}"),
+        })
+    })
+    .unwrap();
+    let r = replies(&buf);
+    assert_eq!(ids(&r), [2, 1], "{r:?}");
+    assert!(text(&r[1]).contains("\"released\": true"), "{r:?}");
+}
+
+#[test]
 fn ping_and_initialize_are_answered_while_every_worker_is_busy() {
     let release = Latch::default();
     let factory = {

@@ -6,7 +6,7 @@
 //! three independent facts and are kept in separate fields.
 
 use crate::sync::LockExt;
-use std::{collections::BTreeMap, sync::Arc};
+use std::{collections::BTreeMap, sync::Arc, time::Instant};
 
 use serde_json::{Value, json};
 
@@ -97,6 +97,7 @@ impl Runtime {
                 sp[k] = p[k].clone();
             }
         }
+        let launch_started = Instant::now();
         let launched = self.ext_call("agent.start", sp)?;
         let child_session = req_str(&launched, "session")?;
         let id = self.x_inner(|i| {
@@ -129,21 +130,37 @@ impl Runtime {
             );
             id
         });
-        // Submitting the prompt is a separate, explicit step inside this action.
-        let submitted = p["prompt"].as_str().map(|text| {
-            self.wait_ready(name, child_session, super::READY_TIMEOUT_MS)["ready"] == true
-                && self
-                    .ext_prompt(
-                        json!({"agent": name, "text": text, "force": true}),
-                        Some(child_session),
-                        true,
-                    )
-                    .is_ok()
-        });
         self.emit(
             "agent.delegated",
             json!({"task": id, "parent": parent, "child": name}),
         );
+        let submitted = if let Some(text) = p["prompt"].as_str() {
+            let ready = self.wait_ready(name, child_session, super::READY_TIMEOUT_MS);
+            if self
+                .get(child_session)?
+                .human_idle()
+                .is_some_and(|idle| idle <= launch_started.elapsed())
+            {
+                return Err(err(
+                    "human_active",
+                    "a person typed in the child session during startup",
+                ));
+            }
+            if ready["ready"] == true {
+                match self.ext_prompt(
+                    json!({"agent": name, "text": text}),
+                    Some(child_session),
+                    true,
+                ) {
+                    Err(e) if e.code == "human_active" => return Err(e),
+                    result => Some(result.is_ok()),
+                }
+            } else {
+                Some(false)
+            }
+        } else {
+            None
+        };
         Ok(
             json!({"task": id, "parent": parent, "child": name, "depth": depth,
             "prompt_submitted": submitted,

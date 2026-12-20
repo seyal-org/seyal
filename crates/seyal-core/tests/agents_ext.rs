@@ -1313,3 +1313,45 @@ fn legacy_work_and_approval_reports_are_ordered_within_one_second() {
     });
     assert_eq!(v["wait"]["kind"], "approval");
 }
+
+#[test]
+fn delegation_refuses_to_submit_over_a_human_draft() {
+    let r = rt();
+    start(&r, "boss", "fake", "sleep 60");
+    let worker = {
+        let r = r.clone();
+        thread::spawn(move || {
+            r.call("agent.delegate", json!({
+            "parent":"boss", "name":"child", "kind":"generic", "prompt":"automated prompt",
+            "argv":["/bin/sh","-c","printf 'esc to interrupt'; sleep 2; printf '\\033[2J\\033[H> '; while read line; do echo GOT:$line; done"]
+        }))
+        })
+    };
+    let session = until("child session", 10, || {
+        r.call("agent.get", json!({"agent":"child"})).ok()?["session"]
+            .as_str()
+            .map(str::to_owned)
+    });
+    until("child startup", 10, || {
+        screen(&r, "child")
+            .contains("esc to interrupt")
+            .then_some(())
+    });
+    ok(
+        &r,
+        "session.type_text",
+        json!({"session":session, "text":"human draft"}),
+    );
+    assert_eq!(worker.join().unwrap().unwrap_err().code, "human_active");
+    ok(
+        &r,
+        "session.type_text",
+        json!({"session":session, "text":"\n"}),
+    );
+    until("draft submitted intact", 10, || {
+        screen(&r, "child")
+            .contains("GOT:human draft")
+            .then_some(())
+    });
+    assert!(!screen(&r, "child").contains("automated prompt"));
+}
