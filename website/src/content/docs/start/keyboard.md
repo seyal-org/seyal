@@ -5,22 +5,22 @@ description: "Find the default shortcuts and inspect your effective bindings."
 
 | Task | macOS default |
 | --- | --- |
-| New workspace | Cmd+N |
+| New workspace | Cmd+Shift+N |
 | New tab | Cmd+T |
 | Split right / down | Cmd+D / Cmd+Shift+D |
 | Pop the focused pane out to float, or back in (not in release 2026.12.16) | Cmd+Option+O |
 | Search terminal scrollback | Cmd+F |
 | Open the action palette | Cmd+Shift+P |
 | Open Settings (Ctrl+, on Linux; not in release 2026.12.16) | Cmd+, |
-| Switch the sidebar between full and rail (not in release 2026.12.16; there it shows or hides the sidebar) | Cmd+Backslash |
+| Switch the sidebar between full and rail (**Not in release 2026.12.16**). In the release this shows or hides the sidebar. | Cmd+Backslash |
 | Show or hide the sidebar (not in release 2026.12.16) | Cmd+Option+Backslash |
 | Open or close the notifications inbox (not in release 2026.12.16) | Cmd+Shift+B |
 | Open or close Connections (not in release 2026.12.16) | Cmd+Shift+K |
-| Open or close Activity (agents and background work) | Cmd+Option+0 |
+| View activity. The development branch opens the right panel’s Activity view (**Not in release 2026.12.16**). | Cmd+Option+0 |
 | Reopen the last closed pane | Cmd+Shift+T |
 | Rename the pane / tab / workspace | Ctrl+Shift+F2 / Ctrl+Shift+F3 / Ctrl+Shift+F4 |
 | Show changes / files | Cmd+Shift+G / Cmd+Shift+O |
-| Jump to a blocked agent, or a pane with a pending request (the request part is not in release 2026.12.16) | Cmd+J |
+| Jump to a blocked agent. Panes with pending requests also count on the development branch (**Not in release 2026.12.16**). | Cmd+J |
 | Inspect effective shortcuts | Cmd+? |
 
 Use the palette for actions such as resizing, moving panes, or choosing a layout. See the [complete keyboard reference](https://github.com/seyal-org/seyal/blob/v2026.12.16/docs/term-keys.md).
@@ -44,10 +44,10 @@ Press **Cmd+Shift+P** and type what you want to do, such as "split", "new tab" o
 - Other commands open a form that asks only what is needed: a choice, a switch, a number, text, or a picker for an agent, pane, tab or workspace, with **Choose...** for a folder. **Esc** goes back to the list, **Tab** moves between fields, **Enter** runs.
 - **Start Agent** (an advanced command; Not in release 2026.12.16) lists the agents Seyal finds on your computer, then asks for a name, folder, what the agent may do without asking, and where to open it (new tab, split right, split below or auto layout). A mode that lets the agent skip approval prompts shows a warning and needs you to turn on its own switch before **Start** works.
 
-Search for **Sidebar**, **Appearance**, **Palette**, or **Pane Headers** to change the corresponding [layout](/terminal/layout/) or [appearance](/configure/configuration/#change-the-theme) setting. Actions that remove something show a confirmation card.
+Search for **Sidebar**, **Appearance**, **Palette**, or **Pane Headers** to change the corresponding [layout](/terminal/layout/) or [appearance](/configure/configuration/#change-the-theme) setting.
 
 The Keymap overlay lists every binding with the same title the palette uses and its keys on the right. Search Panes lists all your panes until you type, then narrows them.
 
 ## Inspect and customize
 
-Press **Cmd+?** for the effective bindings and conflicts. See [configuration](/configure/configuration/) to override a binding and the [full keyboard reference](https://github.com/seyal-org/seyal/blob/v2026.12.16/docs/term-keys.md) for additional defaults and platform differences.
+Press **Cmd+?** to see the effective bindings. On the development branch, choose **Keyboard Shortcut Style…** and the prefix preset to install sequences such as **Ctrl+B**, then **D** (**Not in release 2026.12.16**). See [configuration](/configure/configuration/) to override a binding and the [full keyboard reference](https://github.com/seyal-org/seyal/blob/v2026.12.16/docs/term-keys.md) for additional defaults and platform differences.

@@ -26,11 +26,11 @@ Seyal adds no shortcuts to its menus: none of its items shows or registers one, 
 
 One exception comes from macOS, not Seyal. macOS adds Enter Full Screen (⌃⌘F) to the View menu, and Emoji & Symbols (⌃⌘Space) and Start Dictation to the Edit menu, and the menu receives a key press before Seyal's own key bindings do. By default nothing changes (⌃⌘F is already Seyal's full-screen key and does the same thing), but if you bind ⌃⌘F or ⌃⌘Space to something else in `[keys]`, macOS takes that chord first and your binding will not run. Pick another chord for those. Whether Start Dictation and Emoji & Symbols work with Seyal's text input has not been verified. Your keys are listed in [Keyboard shortcuts](/start/keyboard/).
 
-**Settings…** shows no key in the menu, like every Seyal menu item, but **Cmd+,** (**Ctrl+,** on Linux) opens it. (**Not in release 2026.12.16**) In the release no key opens Settings.
+**Cmd+,** opens **Settings…** even though its menu item has no shortcut label. (**Not in release 2026.12.16**)
 
 ## The menu-bar icon
 
-With **Show Seyal in the menu bar** on (Settings, Agents; on by default), an icon in the menu bar lists your agents and notices so you can reach the terminal while the window is minimised, on another desktop or behind other apps. A number beside the icon counts the agents that need you.
+With **Show Seyal in the menu bar** on (Settings > General, on by default), an icon in the menu bar lists your agents and notices so you can reach the terminal while the window is minimised, on another desktop or behind other apps. A number beside the icon counts the agents that need you. (**Not in release 2026.12.16**)
 
 Its menu shows how many agents need you, the agents with their workspace and state (needs you, working, idle), the latest notices and Show Notifications, Jump to the Agent That Needs You, Mark All as Read, Clear All Notices, Keep Mac Awake, New Workspace, Open Seyal, Settings… and Quit. Choosing an agent brings the window forward and shows its pane.
 

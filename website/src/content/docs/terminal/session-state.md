@@ -8,10 +8,12 @@ description: "Understand when shells stay live and when Seyal opens fresh ones."
 | Action | Result |
 | --- | --- |
 | Close the window | The background service keeps shells running. Reopen Seyal to return to them. |
-| Close a pane and confirm | The pane's shell ends. Reopening that pane starts a fresh shell in its directory. An idle pane closes at once with an **Undo** toast; **Cmd+Shift+T** reopens it for `mux.undo_close_secs` seconds (10 by default). A pane running a program asks first in a dialog centred over the window, with **Cancel** selected and **Close Pane** in red (**Not in release 2026.12.16**). |
+| Close a pane | If its tab stays open, press **Cmd+Shift+T** within `mux.undo_close_secs` seconds (10 by default) to reopen the most recently closed pane with its original shell. Set this to 0 to end the shell immediately. |
 | Choose **Quit Seyal and end all shells** in the palette | The service ends its shells and keeps the saved layout. |
 | Restart the service or Mac | Seyal can restore the layout and working directories with fresh shells. Restart any programs you still need. |
 
+
+An idle pane usually closes immediately. With pop-ups enabled, **Undo** appears if its session can still be reopened. With the default confirmation setting, a pane running a program asks first in a centered dialog with **Cancel** selected. Closing a pane that would also close its workspace asks for confirmation and offers no undo. (**Not in release 2026.12.16**)
 
 ## Separate projects into named runtimes
 

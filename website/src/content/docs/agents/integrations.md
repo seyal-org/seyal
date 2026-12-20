@@ -31,7 +31,11 @@ To remove Seyal entries, preview `seyal --ctl hook uninstall claude` or `seyal -
 
 ## Connect MCP
 
-The desktop attempts to register its MCP server with installed Claude Code and Codex clients at startup, only while both `mcp.grant` and `integrations.auto_register` are on. (**Not in release 2026.12.16**) MCP registration identifies the program to launch as the server. The same `mcp.grant` setting lets a registered client without a token use the shared MCP profile. It is on by default for a fresh installation, so no further approval step is needed there, and an existing installation keeps its earlier choice. To give a client narrower access, issue it a scoped token instead. See [MCP setup and permissions](/reference/mcp/) for manual registration, scoped tokens, and revocation.
+The desktop attempts to register its MCP server with installed Claude Code and Codex clients at startup, only while both `mcp.grant` and `integrations.auto_register` are on. (**Not in release 2026.12.16**)
+
+MCP registration tells the client how to launch the server. A fresh installation enables `mcp.grant` by default, so a local client without a token can use the shared profile as soon as it connects. Actions that require approval still ask. Existing installations keep their earlier choice. (**Not in release 2026.12.16**) In the release the shared profile defaults to off.
+
+For access limited to a specific client, issue a scoped token. See [MCP setup and permissions](/reference/mcp/) for manual registration, scoped tokens, and revocation.
 
 ## Resume a provider conversation
 

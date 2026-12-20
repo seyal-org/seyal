@@ -13,9 +13,9 @@ last good settings. The runtime polls the file every 2 s and applies it only whe
 or with `settings.set`, lasts until the service restarts or the file changes; after either, every entry the file holds is applied again.
 No action opens the file in an editor: `config.path` prints where it is.
 
-The Settings window has ten pages (General, Interface, Themes, Terminal, Workspaces, Shortcuts, Agents & integrations, Notifications, Privacy, Advanced). Some settings are config-file only (`presentation.file_only` in `settings.list`; the list is in the "Config file only" paragraph below): the window lists them under Advanced > "Configuration file only" with a button that copies the TOML line, and search finds them.
+The Settings window has eleven pages (General, Interface, Themes, Terminal, Workspaces, Shortcuts, Agents, Browser, Notifications, Privacy, Advanced). Advanced > **Configuration file only** has copyable TOML for settings such as `term.title_template`.
 
-Where a setting lives: the 54 **portable** settings (`portable: true` in `settings.get`: every `ui.*` setting and the 19 `term.*`
+The **portable** settings (`portable: true` in `settings.get`: every `ui.*` setting and the 19 `term.*`
 settings `font_family`, `font_size`, `font_style`, `font_fallback`, `font_fallbacks`, `font_ligatures`, `line_height`, `theme`,
 `theme_file`, `theme_mode`, `theme_light`, `theme_dark`, `cursor_style`, `cursor_blink`, `copy_on_release`, `reduced_motion`,
 `animations`, `focus_follows_pointer` and `bell`) are saved to the config file by the Settings window and by
@@ -30,13 +30,15 @@ redaction patterns (`privacy.config`), work records and history.
 control kind, option labels, unit, group, `consent`, `readonly` for records the program writes, `file_only`). The whole presented list is about 75 KB and fits one reply; `offset` and `limit` take a page if wanted (no total or cursor: a page shorter than `limit` is the last). The `section` filter matches the key's first part (`ui`, `term`), while `presentation.section` is the window's section; free-text `query` matches labels and help, and colour/color alike. These come from `settings_meta.rs`, so any client draws the same
 settings window. A setting with no entry there appears in Advanced with its registry description as help.
 
-**Config file only.** Settings a person edits as text carry `file_only:true` in `presentation`; the window shows their value in Advanced > "Configuration file only" and copies the TOML line, and search finds them. They are `update.release_source`, `ui.sidebar_row` (not listed in the window), `term.title_template`, `ui.process_icons`, `workspace.name_adjectives`, `workspace.name_nouns`, `mux.column_presets`, `term.font_fallback`, `ui.project_markers`, `agents.wrappers`, `activity.ignore`, `mcp.tools_allow`, `mcp.tools_deny`, `browser.extra_args`, `browser.allowed_schemes`, `term.theme_mode`, `term.theme_light` and `term.theme_dark`. Every other setting, including the size, count and timing limits, is a control in the window (a dropdown of preset sizes, or a slider). All of them remain ordinary settings for `settings.get/set`, the tool server and the file. Core also presents `section_summary`, `section_cluster`, `card` and `choices_from` (a discovered list: shells, sounds, browsers) for clients.
+**Config file only.** Settings marked `file_only:true` in `presentation` appear under Advanced > **Configuration file only** with a **Copy TOML** button. They are `update.release_source`, `ui.sidebar_row` (hidden in the window), `term.title_template`, `ui.process_icons`, `workspace.name_adjectives`, `workspace.name_nouns`, `mux.column_presets`, `term.font_fallback`, `ui.project_markers`, `agents.wrappers`, `activity.ignore`, `mcp.tools_allow`, `mcp.tools_deny`, `browser.extra_args`, `browser.allowed_schemes`, `term.theme_mode`, `term.theme_light` and `term.theme_dark`.
+
+The window also omits settings marked `presentation.hidden`, including `activity.min_age_secs` and several spacing and timing controls. Set them in the config file or with `settings.set`. Core also provides clients with `section_summary`, `section_cluster`, `card` and `choices_from` for discovered shells, sounds and browsers.
 
 `seyal-term --ctl config init | check | print [--changed] | path | reload` (`check` exits 1 on problems; init/check/path
 work with no app running). Actions: `config.init/check/print/path/issues/reload`. Term shows the first problem as a note.
 
 Window appearance and terminal theme palette commands, sidebar resizing, and edits to portable visual
-settings in the Settings palette save to the active TOML file. Back up or Stow that file. If it is a
+settings in the Settings window save to the active TOML file. Back up or Stow that file. If it is a
 symlink, Seyal edits the destination and keeps the link. CLI and MCP clients can opt in with
 `settings.set {key, value, config:true}` for a portable key. The `settings.get` response exposes
 `portable`. An active legacy `config.conf` remains readable. Move its settings to `config.toml` to
@@ -58,11 +60,11 @@ Development = "#439288"
 ```
 
 The colour entry matches the exact workspace name on each machine. Right-click a workspace and choose
-**Change Color…** to save the entry. Clear the field and apply to reset it. A colour set only in local
+a swatch or **Custom Color…** to save the entry. In the custom colour field, clear the value and apply to reset it. A colour set only in local
 layout state through the API takes priority until you change that workspace's colour in the window.
 
 **Keys**: `[keys] split_right = "cmd+d"`, or `"none"` to switch the name's core default off. A name is an action id or one
-of the short names listed in the example file. Sequences use spaces (`"ctrl+b d"`). Precedence: default < file < `keys.bind`.
+of the short names listed in the example file. Sequences use spaces (`"ctrl+b d"`). Choose **Keyboard Shortcut Style…** and the prefix preset to install the shipped sequences. The file’s bindings and runtime overrides take precedence over defaults.
 Limit: Term's fixed leader shortcuts (docs/term-keys.md) are not in the registry, so `"none"` cannot disable them. An action that holds `approve` or `admin`, or that changes settings, approvals or access (`settings.set`, `core.stop`, ...), is reported in `config.issues` as not allowed in the config file and ignored; `keys.bind`, `keys.unbind`, `keys.reset` and `keys.preset` refuse any token.
 
 **Command names**: the palette shows customer titles and descriptions that Core ships as data
@@ -114,7 +116,7 @@ outside the terminal colour import. [Ghostty colour option reference](https://gh
 **Appearance**: `ui.appearance` is `system` (default), `light` or `dark`; Settings does not ask for it (it shows one theme for
 each appearance and marks the one in use). Settings > Themes shows a swatch for each theme. Use `ui.accent`,
 `ui.workspace_colors` and the `ui.status_*` keys to override the supplied colours.
-Right-click a workspace and choose **Change Color…** to set an individual workspace swatch.
+Right-click a workspace to choose a swatch or **Custom Color…**. Its colour appears on the orb in the title bar, in its dropdown and on workspace rows in the sidebar.
 See [workspace navigation](panels.md) for labels, status colours and rename shortcuts.
 `ui.pane_header` selects `minimal`, `compact` or `detailed`. The command palette calls these
 **Pane Headers: Folder**, **Pane Headers: Program** and **Pane Headers: Folder and Program**. Every density is one
@@ -132,9 +134,8 @@ pulses and a light moves along a working pane's top line. The motion runs on the
 second, for at most four panes at once (others show the same marks standing still), and draws no frames when
 no pane is in those states. It is off, leaving the static marks, when `term.reduced_motion` or
 `term.animations = false` applies, when the OS asks for reduced motion, or in high contrast. Either way the
-header status is a ring with a glyph (a dot for working, a solid disc for running) and the status word,
-which is dropped in very small panes, so no state is colour alone, and the focused pane has a brighter neutral
-outline of the same single width.
+header status has a glyph and a word, with the word dropped in narrow panes. In a split tab the focused
+pane has an accent ring around its card.
 `ui.status_item` (default `true`, macOS) shows the Seyal icon in the menu bar: the agents that need you with a
 count, the agents with their workspace and state, the newest notices and the notification centre's actions, Keep
 Mac Awake, New Workspace, Open Seyal, Settings and Quit. It is redrawn only when its content changes (from the
@@ -146,8 +147,8 @@ with Clear), Working (agents at work and background processes) and Done (agents 
 failed). The Needs you head hints the jump key. A list longer than the window scrolls by whole entries (wheel, or the
 keys), and an empty inbox says "You're all caught up". The bell's count is the size of Needs you. Up and Down walk the entries, Left, Right and Tab the buttons of the one
 selected, Enter presses the focused button and Esc closes it. Review opens the request's card, where all of the
-request is shown and Allow is answered; Reject answers no at once. The sidebar has no Agents section: the tab list
-owns the column, and what the section listed is in the inbox.
+request is shown and Allow is answered. Reject answers no at once. The visible sidebar keeps an
+**Agents & processes** section. With tabs in the title bar, that section fills the sidebar.
 `ui.toasts` controls pop-up notices. `important` (default) pops up errors, questions that need a person, agents
 that begin to wait and agents that fail; short feedback for something you just did (the key that finds nothing
 waiting, a copy, a font size) shows briefly, repeats merge into one with a count, and none of it is kept in the inbox
@@ -234,7 +235,7 @@ table or from the website's settings reference, or when a default differs.
 | `term.font_size` | `14` | config file | Font size in points |
 | `ui.pane_header` | `"minimal"` | config file | What the one-row pane header shows after the title: minimal the folder, compact the program, detailed both |
 | `term.animations` | `true` | config file | Enable pane and popover animations |
-| `term.reduced_motion` | `false` | config file | Disable animations (also honors the OS setting) |
+| `term.reduced_motion` | `false` | config file | Disable animations. Seyal also honors system reduced motion and disables animations when macOS Increase Contrast is on at startup. |
 
 ### Terminal
 
@@ -259,9 +260,9 @@ table or from the website's settings reference, or when a default differs.
 | --- | --- | --- | --- |
 | `ui.sidebar` | `"expanded"` | config file | The sidebar: hidden, a rail of tab tiles (`collapsed`, shown as Rail in Settings, about 80 pt), or full rows (`expanded`). Shown, it always lists agents and background processes in a pinned section under the tabs (on the rail, agents are small status tiles). Cmd+\ switches full and rail. Dragging the expanded sidebar narrower than about 210 pt switches it to the rail; dragging the rail out switches it back |
 | `ui.project_markers` | `".git,.hg,.jj,.svn"` | config file | File or folder names (comma separated, each one name, never a path; at most 16) that mark the top of a project. A tab nobody renamed is named after the nearest folder at or above its focused pane's directory that holds one; none found, the pane's own folder. Core finds it for local panes only and never counts the home folder or anything above it |
-| `ui.tabs` | `"sidebar"` | config file | Where the active workspace's tabs are listed (Settings' one Tab placement control, Sidebar, Rail or Title bar, sets this with `ui.sidebar`): in the sidebar, or as capsules in a tray in the title bar (`titlebar`). With `titlebar` the sidebar stays and shows only the agents and processes section, at full height; tabs also move to the title bar whenever the sidebar is hidden or the window is too narrow for it. No row of tabs sits under the title bar in either case |
-| `ui.sidebar_mode` | `"panes"` | config file | What the sidebar lists: the active workspace's tabs (`tabs`), those tabs with the active tab's panes nested under it (`panes`), or every workspace as a group header with its tabs nested under it (`workspaces`). The title-bar workspace dropdown is there at every depth. Applies while `ui.tabs = sidebar`; the rail always lists the active workspace's tabs |
-| `ui.sidebar_width` | `41` | config file | Sidebar width in cells when expanded; one cell is 174/28 pt, so 41 is about 256 pt, and Settings shows points. Double-click the sidebar's edge to return to this width |
+| `ui.tabs` | `"sidebar"` | config file | Where the active workspace's tabs are listed (in **Tab placement**, **Sidebar** and **Rail** set `ui.tabs` and `ui.sidebar`, while **Title bar** sets only `ui.tabs`): in the sidebar, or as capsules in a tray in the title bar (`titlebar`). With `titlebar` the sidebar stays and shows only the agents and processes section, at full height; tabs also move to the title bar whenever the sidebar is hidden or the window is too narrow for it. No row of tabs sits under the title bar in either case |
+| `ui.sidebar_mode` | `"panes"` | config file | What the sidebar lists: the active workspace's tabs (`tabs`), those tabs with the active tab's panes nested under it (`panes`), or every workspace as a group header with its tabs nested under it (`workspaces`). The title-bar workspace dropdown is there at every depth. **Sidebar depth** is shown when `ui.tabs = "sidebar"`. The rail always lists the active workspace’s tabs |
+| `ui.sidebar_width` | `41` | config file | Sidebar width in cells when expanded; one cell is 174/28 pt, so 41 is about 256 pt. Double-click the sidebar’s edge to reset its width |
 | `ui.sidebar_padding` | `14` | config file | Horizontal sidebar padding in logical points |
 | `ui.sidebar_spacing` | `2` | config file | Space between sidebar tab rows in logical points |
 | `ui.agents_height` | `224` | config file | Height in points of the sidebar's Agents & processes section (0 to 4000). Drag the divider above it to change it; it is saved when you let go. The window keeps it within what fits |
@@ -377,11 +378,11 @@ table or from the website's settings reference, or when a default differs.
 
 ### Limits
 
-The Settings window shows these as sliders or dropdowns of preset sizes (Terminal, Workspaces, Notifications, Agents & integrations and Advanced pages).
+Set these limits in the config file. Some also appear in Settings, such as the timeline limits under Advanced.
 
 | Key | Default | Saved by the Settings window to | What it does |
 | --- | --- | --- | --- |
-| `activity.min_age_secs` | `2` | app data | Seconds a program in front of a shell (0 to 60) runs before activity.state lists it as running (`foreground:true`); keeps instant commands from flickering |
+| `activity.min_age_secs` | `2` | app data | Minimum runtime in seconds (0 to 60) before `activity.state` lists a foreground program. Background programs skip this age check. |
 | `activity.max_items` | `100` | app data | Most agents and most background items activity.state reports |
 | `agent.report_ttl_secs` | `120` | app data | How long a reported agent state overrides observation |
 | `agent.wait_max_secs` | `900` | app data | The longest a reported approval or question keeps an agent blocked when no hook reports it answered |

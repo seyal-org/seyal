@@ -9,7 +9,7 @@ Use your usual SSH command in a pane. Closing the Seyal window leaves the local 
 
 ## See your connections (Not in release 2026.12.16)
 
-**Not in release 2026.12.16.** The footer of the sidebar has a host chip: **This Mac · local**, or the host the focused pane runs on, with a state dot. Click it, or press ⌘⇧K (Ctrl+Shift+K), to open **Connections**. It lists this Mac and your saved hosts, live ones first, each with its `user@host · ssh` line and a state:
+Click the host chip at the foot of the visible sidebar or press **Cmd+Shift+K** (**Ctrl+Shift+K** on Linux) to open **Connections**. The chip names this Mac or the focused pane’s host. The popover lists this Mac and your saved hosts, with active connections first. (**Not in release 2026.12.16**)
 
 | State | Meaning | What the row offers |
 |---|---|---|
@@ -20,7 +20,7 @@ Use your usual SSH command in a pane. Closing the Seyal window leaves the local 
 | Failed | Sign-in, network or timeout failure, with the reason | **Retry** |
 | Saved | Saved, not connected | **Open Pane** and **Connect** |
 
-Left and Right choose among a row's actions, Enter runs the chosen one, and typing filters the list. Each row shows a state dot, its name and `user@host · ssh · state`, and one action word at the right. **Add Host…** opens the same form as the palette's Add Remote Host, and **Open SSH Pane Here…** asks for a host and opens an ssh session in a pane beside the focused one (the `remote.session` action). A pane that runs on another host shows its host's name and state beside the title. That state is the saved host's managed connection, not this pane's own ssh process; a pane running a plain `ssh` command is not marked, because Seyal cannot tell where it goes.
+Left and Right choose among a row's actions, Enter runs the chosen one, and typing filters the list. Each row shows a state dot, its name and `user@host · ssh · state`, and one action word at the right. **Add Host…** opens the same form as the palette’s **Add Remote Host**. **Open SSH Pane Here…** asks for a host and opens an SSH session beside the focused pane (`remote.session`). (**Not in release 2026.12.16**) A pane that runs on another host shows its host's name and state beside the title. That state is the saved host's managed connection, not this pane's own ssh process; a pane running a plain `ssh` command is not marked, because Seyal cannot tell where it goes.
 
 **Retry** never trusts a key. It asks again, and the same failure comes back until you have verified the key and added it to `known_hosts` yourself (below).
 

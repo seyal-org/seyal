@@ -11,19 +11,21 @@ seyal --ctl config init
 seyal --ctl config check
 ```
 
-Initialization preserves an existing file. The running service checks for changes. You can also choose **Reload configuration** in the action palette. A TOML syntax error keeps the last good configuration active. Run `config check` for the affected field or line. A few settings only you can change, such as the timeline settings, are held for your approval when the file changes them: see [What Seyal protects](/configure/security/).
+Initialization preserves an existing file. The running service checks for changes. You can also choose **Reload Configuration File** in the action palette (**Not in release 2026.12.16**). A TOML syntax error keeps the last good configuration active. Run `config check` for the affected field or line. Changes in the file to consent settings, such as the timeline settings, are held for your approval (**Not in release 2026.12.16**). See [What Seyal protects](/configure/security/).
 
 ## Change the theme
 
-Press **Cmd+Shift+P** on macOS or **Ctrl+Shift+P** on Linux and type the command you want. On macOS, **Seyal > Settings…** in the menu bar opens the same preferences; the palette entry **Settings…** does so on every platform.
+Press **Cmd+Shift+P** on macOS or **Ctrl+Shift+P** on Linux and type the command you want. On macOS, **Seyal > Settings…** in the menu bar opens the Settings sheet. The palette entry **Settings…** opens it on every platform. (**Not in release 2026.12.16**)
 
 | To change | Search the palette for |
 | --- | --- |
 | App appearance | **Appearance: System**, **Appearance: Light**, or **Appearance: Dark** |
 | Theme | **Palette: Light**, **Palette: Sand**, **Palette: Graphite**, or **Palette: Aurora** |
-| Terminal colors back on the theme | **Terminal Colours: Match the App Theme** |
+| Terminal colors back on the theme | **Terminal Colours: Match the App Theme** (**Not in release 2026.12.16**) |
 
-One theme colors the whole app: the sidebar, tabs, pane cards and the colors inside the terminal. Light (Porcelain) and Sand are the themes for light appearance; Graphite and Aurora are the themes for dark appearance. To keep different terminal colors on purpose, set `term.theme` in the config file (see the [settings reference](/configure/config-reference/)); Settings › Themes then says so and offers **Use theme colours**.
+Light and Sand are the themes for light appearance. Graphite and Aurora are the themes for dark appearance. In release 2026.12.16, terminal colors default to your terminal config or system appearance.
+
+**Not in release 2026.12.16.** The default terminal palette follows the app theme, and the Themes page calls the light theme **Porcelain**. Set `term.theme` to use a different terminal palette. **Settings > Themes** offers **Use theme colours** while an override is active. See the [settings reference](/configure/config-reference/).
 
 ## Keep your Mac awake
 
@@ -44,7 +46,7 @@ Palette preferences, sidebar width, and workspace colors save to the active TOML
 stow --target="$HOME" seyal
 ```
 
-The example below sets a dark app with the Aurora palette, a sidebar that lists every workspace with its tabs, and a separate terminal theme. Its named color applies to each workspace called **Infrastructure**.
+The example below sets a dark app with the Aurora palette, a larger terminal font, and a color for each workspace named **Infrastructure**. With `sidebar_mode = "workspaces"`, release 2026.12.16 lists workspaces only. The development branch nests their tabs underneath (**Not in release 2026.12.16**).
 
 ```toml
 version = 1

@@ -35,7 +35,9 @@ A client launched inside a Seyal pane can inherit `SEYAL_PANE_TOKEN`. Its pane g
 
 ### Shared profile
 
-On fresh installations, untokened local adapters receive the shared `mcp` profile by default (`mcp.grant`, shown in Settings > Agents as **Integrate with installed agents**). Existing installations keep their prior choice: if it was off, it stays off until you turn it on. A person can disable or re-enable the shared profile on the running service.
+In release 2026.12.16, the shared profile is off by default. On the development branch, a fresh installation enables `mcp.grant` by default. Local adapters without a token can use the shared `mcp` profile on connection, and existing installations keep their prior choice. Actions that require approval still ask. The switch is **Settings > Agents > Integrate with installed agents**. (**Not in release 2026.12.16**)
+
+Use the following command to enable the shared profile on the running service.
 
 ```sh
 seyal --ctl settings.set '{"key":"mcp.grant","value":true}'
@@ -51,7 +53,7 @@ Set `SEYAL_MCP_PROFILE=full` in the client environment to list all tools availab
 
 ## Revoke access
 
-Switch off **Integrate with installed agents** in Settings > Agents, or set `mcp.grant` to false, to disable the shared profile.
+Disable the shared profile by setting `mcp.grant` to false. You can also switch off **Integrate with installed agents** in **Settings > Agents** (**Not in release 2026.12.16**).
 
 ```sh
 seyal --ctl settings.set '{"key":"mcp.grant","value":false}'
