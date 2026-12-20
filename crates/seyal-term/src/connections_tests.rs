@@ -135,7 +135,9 @@ fn saved_pane_focus_uses_profile_identity_and_ad_hoc_matching_is_unambiguous() {
          "saved_host":{"id":"h1","label":"old alpha","endpoint":"me@alpha.example"}},
         {"pane":"saved-two","title":"t","host":"me@alpha.example",
          "saved_host":{"id":"h6","label":"alpha alias","endpoint":"me@alpha.example"}},
-        {"pane":"ad-hoc","title":"t","host":"me@alpha.example"}
+        {"pane":"ad-hoc","title":"t","host":"me@alpha.example"},
+        {"pane":"cold-history","title":"t",
+         "saved_host":{"id":"h1","label":"old alpha","endpoint":"me@alpha.example"}}
     ]}));
     app.panels.rows.append(&mut rows);
     let listed = items(&app);

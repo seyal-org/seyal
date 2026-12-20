@@ -251,12 +251,14 @@ fn panes_on(app: &App, host: Option<&HostEntry>) -> Vec<String> {
         .rows
         .iter()
         .filter(|row| {
-            row.saved_host
-                .as_ref()
-                .is_some_and(|saved| saved.id == host.id)
-                || (unambiguous
-                    && row.saved_host.is_none()
-                    && row.host.as_deref() == Some(host.destination.as_str()))
+            row.host.is_some()
+                && (row
+                    .saved_host
+                    .as_ref()
+                    .is_some_and(|saved| saved.id == host.id)
+                    || (unambiguous
+                        && row.saved_host.is_none()
+                        && row.host.as_deref() == Some(host.destination.as_str())))
         })
         .map(|row| row.pane.clone())
         .collect()

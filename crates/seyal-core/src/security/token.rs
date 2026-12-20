@@ -1197,18 +1197,18 @@ mod tests {
             .issue("first", "device", "first", vec!["read".into()], None, 600)
             .unwrap();
         assert_eq!(first, "t1");
-        tokens.items[0].expires = 0;
-        tokens.items[0].revoked = true;
-        tokens.commit().unwrap();
-
         let (second, _) = tokens
             .issue("second", "device", "second", vec!["read".into()], None, 600)
             .unwrap();
         assert_eq!(second, "t2");
-        assert!(tokens.items.iter().all(|grant| grant.id != first));
+        tokens.items[1].expires = 0;
+        tokens.items[1].revoked = true;
+        tokens.retain_history(now());
+        tokens.commit().unwrap();
         let stored: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
         assert_eq!(stored["data"]["next"], 2);
-        assert_eq!(stored["data"]["items"][0]["id"], "t2");
+        assert_eq!(stored["data"]["items"].as_array().unwrap().len(), 1);
+        assert_eq!(stored["data"]["items"][0]["id"], first);
 
         let mut reloaded = Tokens::load(Some(file.clone()));
         assert_eq!(reloaded.next, 2);

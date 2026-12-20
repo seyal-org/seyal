@@ -474,33 +474,31 @@ impl Runtime {
                 return Err(error);
             }
         };
-        // Keep sessions serialized while consent is re-read outside the token lock. If opt-out
-        // races this read, its cleanup removes the reservation before the token lock is reacquired.
-        drop(tokens);
-        if let Err(error) = self.check_session_publication_consent() {
-            let mut tokens = self.tokens();
-            self.rollback_session_publication(&mut tokens, id, newly_reserved);
+        if Self::grant_token().as_deref() == Some(crate::profiles::OPT_IN_TOKEN) {
+            // Shared consent may change without the token lock. Keep sessions serialized while
+            // rechecking it, then reacquire tokens and verify opt-out did not withdraw ownership.
             drop(tokens);
-            drop(m);
-            drop(layout_gate);
-            if incumbent.is_none() {
-                self.cleanup_unpublished_session(id, pane_token.as_deref());
+            if let Err(error) = self.check_session_publication_consent() {
+                let mut rollback_tokens = self.tokens();
+                self.rollback_session_publication(&mut rollback_tokens, id, newly_reserved);
+                drop(rollback_tokens);
+                drop(m);
+                drop(layout_gate);
+                if incumbent.is_none() {
+                    self.cleanup_unpublished_session(id, pane_token.as_deref());
+                }
+                rejected_permit.dispose(s);
+                return Err(error);
             }
-            rejected_permit.dispose(s);
-            return Err(error);
-        }
-        let mut tokens = self.tokens();
-        if let Some(token) = Self::grant_token() {
-            let owner = if token == crate::profiles::OPT_IN_TOKEN {
-                crate::profiles::OPT_IN_TOKEN
-            } else {
-                token.as_str()
-            };
-            let reserved = tokens.owned.get(owner).is_some_and(|entries| {
-                entries
-                    .iter()
-                    .any(|entry| entry.0 == "session" && entry.1 == id)
-            });
+            tokens = self.tokens();
+            let reserved = tokens
+                .owned
+                .get(crate::profiles::OPT_IN_TOKEN)
+                .is_some_and(|entries| {
+                    entries
+                        .iter()
+                        .any(|entry| entry.0 == "session" && entry.1 == id)
+                });
             if !reserved {
                 drop(tokens);
                 drop(m);
