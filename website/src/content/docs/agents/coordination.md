@@ -24,9 +24,13 @@ Seyal records the handover and delivers it when the receiver is ready and a pers
 
 The receiving agent reports with `agent.result` from its own pane identity. Use the handover’s task ID to inspect its record. If the handover is queued or undelivered, check the receiver’s state before resending.
 
+**Not in release 2026.12.16.** An idle report stamped for the current submission or a recognised idle prompt held for `agent.settle_ms` establishes readiness. Unrecognised output remains unknown even when static. Delegation reports `prompt_submitted: false` when its child never becomes ready during startup.
+
 ## Read a child's or parent's reply
 
-**Not in release 2026.12.16.** An agent that reports the end of its turn with `reply` (Claude Code's `Stop` hook sends its last message this way) leaves that reply in its thread, masked and at most 8 KiB. `agent.prompt` with `wait` returns it as `reply`, labelled `reported`, and a parent reads a child's replies with `thread.get {"agent":"child","role":"reply"}`. The child can read back only its direct parent's last reply, with `thread.get {"agent":"parent","role":"reply","limit":1}`, and nothing else of the parent. A reply is what the agent said, not proof the work is correct: check tests and diffs.
+Before the first managed submission, the current pane occupant's hook can record an initial reply in its thread. After a submission, a hook needs the matching stamp to record a reply.
+
+**Not in release 2026.12.16.** An agent that reports the end of the current submitted turn with its original `submission` stamp and a `reply` leaves that reply in its thread, masked and at most 8 KiB. `agent.prompt` with `wait` returns it as `reply`, labelled `reported`, and a parent reads a child's replies with `thread.get {"agent":"child","role":"reply"}`. The child can read back only its direct parent's last reply, with `thread.get {"agent":"parent","role":"reply","limit":1}`, and nothing else of the parent. A reply is what the agent said, not proof the work is correct: check tests and diffs.
 
 ## Read an agent's transcript
 

@@ -131,11 +131,14 @@ impl Runtime {
         });
         // Submitting the prompt is a separate, explicit step inside this action.
         let submitted = p["prompt"].as_str().map(|text| {
-            self.ext_prompt(
-                json!({"agent": name, "text": text, "force": true}),
-                Some(child_session),
-            )
-            .is_ok()
+            self.wait_ready(name, child_session, super::READY_TIMEOUT_MS)["ready"] == true
+                && self
+                    .ext_prompt(
+                        json!({"agent": name, "text": text, "force": true}),
+                        Some(child_session),
+                        true,
+                    )
+                    .is_ok()
         });
         self.emit(
             "agent.delegated",

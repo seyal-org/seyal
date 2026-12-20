@@ -76,7 +76,7 @@ fn token(r: &Arc<Runtime>, name: &str) -> String {
             .map(str::to_string)
     })
 }
-const TOK: &str = "echo TOK=$SEYAL_AGENT_TOKEN; sleep 60";
+const TOK: &str = "echo TOK=$SEYAL_AGENT_TOKEN; echo '> '; sleep 60";
 
 #[test]
 fn every_action_is_registered_with_a_scope() {
@@ -878,7 +878,16 @@ fn discovery_never_trusts_names_and_keeps_identity_when_suspended() {
     });
     assert_eq!(v["identity"]["retained"], true);
     assert_ne!(state(&r, "sp"), "done");
+    assert_eq!(
+        ok(&r, "agent.get", json!({"agent": "sp"}))["lifecycle_state"],
+        "unknown"
+    );
     assert!(v["stopped_since_ms"].is_u64());
+    // A reported completion does not change the suspended process's identity.
+    ok(&r, "agent.report", json!({"agent": "sp", "state": "done"}));
+    let stopped = ok(&r, "agent.discover", json!({"agent": "sp"}));
+    assert_eq!(stopped["process_lifecycle"], "stopped");
+    assert_eq!(stopped["identity"]["retained"], true);
     let pid = v["processes"][0]["pid"].as_i64().unwrap();
     Command::new("kill")
         .args(["-CONT", &pid.to_string()])

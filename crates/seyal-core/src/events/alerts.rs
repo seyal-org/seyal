@@ -551,23 +551,33 @@ mod tests {
             json!({"name": "t", "kind": "standin", "placement": "tab", "argv": ["/bin/sh", "-c", "sleep 60"]}),
         )
         .unwrap();
-        let report = |state: &str| {
-            rt.call("agent.report", json!({"agent": "t", "state": state}))
-                .unwrap();
+        let submit = || {
+            rt.call("agent.prompt", json!({"agent": "t", "text": "work"}))
+                .unwrap()["submission"]
+                .clone()
+        };
+        let report = |state: &str, submission: &Value| {
+            rt.call(
+                "agent.report",
+                json!({"agent": "t", "state": state, "submission": submission}),
+            )
+            .unwrap();
             rt.call("agent.get", json!({"agent": "t"})).unwrap()
         };
-        report("working");
+        let submission = submit();
+        report("working", &submission);
         assert!(alert_kinds(&rt).is_empty(), "work is not news");
-        let idle = report("idle");
+        let idle = report("idle", &submission);
         assert_eq!(idle["state"], "idle", "the agent's state does not change");
         assert_eq!(alert_kinds(&rt), ["turn"]);
         let list = rt.call("alert.list", json!({})).unwrap();
         assert_eq!(list["alerts"][0]["line"], "t finished");
         // Looking again is not new news; another turn is.
-        report("idle");
+        report("idle", &submission);
         assert_eq!(alert_kinds(&rt).len(), 1);
-        report("working");
-        report("idle");
+        let submission = submit();
+        report("working", &submission);
+        report("idle", &submission);
         assert_eq!(alert_kinds(&rt), ["turn", "turn"]);
     }
 

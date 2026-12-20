@@ -25,18 +25,8 @@
 - `agent.state` is emitted when the pair (state, wait kind) changes, so approval turning into a
   question is announced. `state` stays as it was for clients that ignore `wait`.
 - **Not in release 2026.12.16.** Each entry of `agent.wait`'s `agents` says where its state came from: `{agent, state, source}` with `source` `reported` (the agent or its hooks said so) or `observed` (read from the terminal, or the process exit). No reply text is in a wait entry; to read what an agent said, use `thread.get {role:"reply"}` (what its hook reported) or `thread.transcript` (a bounded read of the provider's own transcript file; [design](design/agent-transcript-read.md)).
-- `agent.wait` is unchanged in what it answers: `idle` with background work still counts as settled. It now wakes as soon as the first agent's screen changes instead of at the next 100 ms tick (the tick remains for reports and the settle window), and `agent.read_reply` labels its text `source: screen` and adds the agent's own `reported_message`, bounded to 1000 characters, when a hook or report carried one.
-- A screen that shows no work or prompt text Seyal recognises is not taken for idle at once: a busy
-  agent can draw a spinner or timer made of words Seyal does not know. Such a screen reads
-  `unknown` until it has stood still for `agent.settle_ms` (default 1500, range 200 to 30000),
-  then `idle`. `unknown` is not ready and not finished: `agent.wait` (default targets), prompt
-  delivery and handover wait for it. A screen that keeps changing never settles. A state the agent
-  reports itself (`idle` from a hook) is not delayed by this.
-- `agent.prompt` with `wait` ends on this turn's own evidence. An `idle` or `failed` report that
-  arrives after the prompt was sent, before the turn has shown any work (a `working` or `blocked`
-  report, or work on the screen), may be the previous turn's late `Stop` and is ignored for the
-  wait. Once work is seen, the next idle report or a settled screen ends it. `outcome` still says
-  only what was observed, not that the task succeeded.
+- **Not in release 2026.12.16.** Unrecognised output stays `unknown` even after the screen stops changing. Readiness requires a recognised idle prompt held for `agent.settle_ms` (default 1500, range 200 to 30000) or a correlated `idle` report. Launch readiness, automated prompt delivery and `agent.wait` use that lifecycle state.
+- **Not in release 2026.12.16.** `agent.prompt` stamps each submission with a session and increasing generation. A reporting integration captures the `submission` object from the send response or `agent.get` when it receives the prompt and echoes the same object with its reports. An earlier or unstamped report cannot settle the prompt or publish a reply. Observed work followed by a settled prompt can also finish a prompt wait.
 - Any report expires after the report TTL (120 s by default), so a crashed agent does not show
   "working" for ever. A pending approval or question lasts longer, up to the ceiling
   `agent.wait_max_secs` (default 900, range 60 to 86400), because a person may take minutes to
@@ -95,11 +85,8 @@ a new agent. A failed report lasts past the report TTL, up to the same ceiling a
 approval (`agent.wait_max_secs`, default 900), then the screen decides again; a failure from a
 process exit lasts as long as the session. It does not turn into `working` by itself.
 
-A failed agent whose process is still running is **ready for work**: its prompt is usable (an API
-error ends a turn, not the agent). Handover delivery, queued replies, the mail wake and the
-readiness wait after `agent.start` treat it like `idle` while its screen does not show work, so a
-rate-limit error does not hold them for the ceiling; the next prompt, queued reply or mail wake
-clears the failure. An agent whose process has exited is ended: a
+**Not in release 2026.12.16.** A failed agent can receive automated work once it shows a recognised settled idle prompt or reports correlated idle. A failure report on its own provides status evidence.
+An agent whose process has exited is ended: a
 queued reply to it is refused with "agent has exited" and queued ones are dropped, a delegated
 task to it shows `child_finished_without_result`, and screen detection no longer turns its last
 screen into `blocked`.
@@ -142,7 +129,7 @@ table in `crates/seyal-core/src/hooks.rs` maps it. An event with no row changes 
 | claude | `Stop` with unfinished `background_tasks` | idle, background (count, types) |
 | claude, codex | `Stop` otherwise | idle |
 
-Claude's `Stop` also carries `last_assistant_message`. It is sent as `reply` on `pane.report`/`agent.report` (only with idle, done or failed), masked and cut to 8 KiB, kept as a `reported` `reply` entry of the agent's thread, returned as `reply` by an `agent.prompt` wait that ends on that report. It is the agent's own claim about its turn. A report's `message` is masked and cut to 1000 bytes.
+**Not in release 2026.12.16.** A report for the current submission can carry `reply` with `idle`, `done` or `failed`. Seyal masks it, clips it to 8 KiB, records it in the thread and returns it when the report ends a prompt wait. Built-in hooks currently send unstamped status hints. A report's `message` is masked and cut to 1000 bytes.
 
 | claude, codex | `PostToolUse` (only with `agent.hook_post_tool`) | working |
 | claude, codex | `Interrupt` (the user ends a turn; no `Stop` follows) | idle |

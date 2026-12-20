@@ -2,7 +2,10 @@
 
 use crate::sync::LockExt;
 use std::{
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -11,7 +14,7 @@ use serde_json::{Value, json};
 
 use crate::{
     agent::{
-        Agent, Lifetime, Limits, Report, Source, State, WaitIn, exit_failure, observe, resolve,
+        Agent, Lifetime, Limits, Report, Source, State, WaitIn, exit_failure, lifecycle, observe,
         resolve_at, settle_idle, valid_name, wait_for,
     },
     engine::api::{Key, KeyPress, Mods},
@@ -32,9 +35,11 @@ pub(crate) fn report_ttl() -> Duration {
         Duration::from_secs(secs.clamp(1, 3600))
     })
 }
-/// Automation will not write into a prompt a person touched this recently.
-/// How long a prompt may take to show any sign of work before it counts as not started.
+// Unique across agent records, including successive occupants of the same session.
+static SUBMISSION_GENERATION: AtomicU64 = AtomicU64::new(0);
+/// How long a prompt may take to show a sign of work before it counts as not started.
 const START_WINDOW: Duration = Duration::from_secs(5);
+/// Automation will not write into a prompt a person touched this recently.
 const HUMAN_GRACE: Duration = Duration::from_secs(3);
 /// Largest prompt one `agent.prompt` sends.
 ///
@@ -85,10 +90,11 @@ struct Interrupt {
 /// Longest status message kept from a report, in bytes.
 const REPORT_MESSAGE_MAX: usize = 1000;
 /// Longest turn reply kept from a report, in bytes.
-const REPLY_MAX: usize = 8192;
+pub(crate) const REPLY_MAX: usize = 8192;
 
 #[derive(Deserialize)]
 struct Rep {
+    submission: Option<crate::agent::Submission>,
     agent: String,
     state: State,
     message: Option<String>,
@@ -134,8 +140,29 @@ pub(crate) fn turn_ended(
         && (source == Source::Reported || worked >= REAL_TURN)
 }
 
+struct AgentStateView {
+    state: State,
+    source: Source,
+    text: String,
+    session: String,
+    wait: Option<Value>,
+    report_ended: bool,
+    exited: bool,
+    lifecycle: (State, Source),
+    rule: Option<String>,
+    generation: u64,
+}
+
+struct AgentReports {
+    session: String,
+    kind: String,
+    generation: u64,
+    hint: Option<Report>,
+    correlated: Option<Report>,
+}
+
 impl Runtime {
-    /// How long a screen that matches nothing must stand still before it reads idle
+    /// How long a recognised prompt must stand still before it reads idle
     /// (`agent.settle_ms`).
     pub(crate) fn settle_window(&self) -> Duration {
         Duration::from_millis(self.setting_int("agent.settle_ms").clamp(200, 30_000) as u64)
@@ -153,15 +180,20 @@ impl Runtime {
     /// Marks the agent's report as no longer holding, if it is still the one that was judged
     /// (same time and sequence): a report that arrived meanwhile is never touched.
     fn set_report_aside(&self, name: &str, sid: &str, at: Instant, seq: u64) {
-        if let Some(r) = self
+        if let Some(agent) = self
             .agents
             .locked()
             .get_mut(name)
             .filter(|a| a.session == sid)
-            .and_then(|a| a.report.as_mut())
-            .filter(|r| r.at == at && r.seq == seq)
         {
-            r.set_aside = true;
+            for report in [&mut agent.report, &mut agent.submission_report]
+                .into_iter()
+                .flatten()
+            {
+                if report.at == at && report.seq == seq {
+                    report.set_aside = true;
+                }
+            }
         }
     }
 
@@ -178,53 +210,102 @@ impl Runtime {
         }
     }
 
-    /// Sets a failed report aside (a new prompt was sent). Any other report is left alone.
-    pub(crate) fn clear_failed(&self, name: &str) {
-        if let Some(r) = self
-            .agents
-            .locked()
+    /// Publish the submission record and enqueue input under the occupant lock. Report
+    /// producers can read the stamp once the input has been queued.
+    pub(crate) fn submit_agent_input<T>(
+        &self,
+        name: &str,
+        session: &str,
+        expected_generation: u64,
+        send: impl FnOnce() -> Result<T, crate::proto::ErrorBody>,
+    ) -> Result<(crate::agent::Submission, T), crate::proto::ErrorBody> {
+        let mut agents = self.agents.locked();
+        let agent = agents
             .get_mut(name)
-            .and_then(|a| a.report.as_mut())
-            .filter(|r| r.state == State::Failed)
-        {
-            r.set_aside = true;
+            .ok_or_else(|| err("not_found", "agent disappeared"))?;
+        self.check_agent_session(name, &agent.session, Some(session))?;
+        if agent.submission_generation != expected_generation {
+            return Err(err("not_ready", "another prompt was submitted"));
         }
+        let generation = SUBMISSION_GENERATION
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+            .map_err(|_| err("limit", "submission generation exhausted"))?
+            + 1;
+        let result = send()?;
+        self.x_per(name, session, |per| per.report_done = false);
+        agent.submission_generation = generation;
+        agent.submission_report = None;
+        if let Some(report) = agent.report.as_mut() {
+            report.set_aside = true;
+        }
+        Ok((
+            crate::agent::Submission {
+                session: session.into(),
+                generation,
+            },
+            result,
+        ))
     }
 
-    fn agent_session_report(
+    fn agent_reports(
         &self,
         name: &str,
         expected: Option<&str>,
-    ) -> Result<(String, Option<Report>), crate::proto::ErrorBody> {
-        let (sid, report) = {
+    ) -> Result<AgentReports, crate::proto::ErrorBody> {
+        let reports = {
             let a = self.agents.locked();
             let ag = a
                 .get(name)
                 .ok_or_else(|| err("not_found", format!("no agent {name}")))?;
-            (ag.session.clone(), ag.report.clone())
+            AgentReports {
+                session: ag.session.clone(),
+                kind: ag.kind.clone(),
+                generation: ag.submission_generation,
+                hint: ag.report.clone(),
+                correlated: ag.submission_report.clone(),
+            }
         };
-        self.check_agent_session(name, &sid, expected)?;
-        Ok((sid, report))
+        self.check_agent_session(name, &reports.session, expected)?;
+        Ok(reports)
     }
 
-    /// (state, source, text, session, wait, report_ended, exited) for an agent right now.
+    fn observe_agent_screen(&self, kind: &str, text: &str) -> (State, Option<String>) {
+        let observed = observe(text);
+        if observed == State::Blocked {
+            return (observed, None);
+        }
+        let detection = self.x_inner(|i| i.manifest.active.detect(kind, text));
+        match (detection.state, detection.rule) {
+            ("blocked", Some(rule)) => (State::Blocked, Some(rule.id)),
+            ("working", Some(rule)) => (State::Working, Some(rule.id)),
+            ("idle", Some(rule)) if observed != State::Working => (State::Idle, Some(rule.id)),
+            _ => (observed, None),
+        }
+    }
+
+    /// Current status and actionable lifecycle projection for the same snapshot.
     /// `exited`: whether the process had exited in the snapshot the state was judged from, so a
     /// caller never pairs this state with a later look at the process. `report_ended`:
     /// the agent's report no longer holds because of what the pane shows (see `report_in_force`). `agent.state` is emitted when
     /// the pair (state, wait kind) changes, so a client sees approval turn into a question.
-    #[allow(clippy::type_complexity)]
     fn agent_state(
         &self,
         name: &str,
         expected: Option<&str>,
-    ) -> Result<(State, Source, String, String, Option<Value>, bool, bool), crate::proto::ErrorBody>
-    {
-        let (sid, report) = self.agent_session_report(name, expected)?;
+    ) -> Result<AgentStateView, crate::proto::ErrorBody> {
+        let AgentReports {
+            session: sid,
+            kind,
+            generation,
+            hint: report,
+            correlated: submission_report,
+        } = self.agent_reports(name, expected)?;
         let session = self.get(&sid)?;
         let snap = session.snapshot();
         let text = screen_text(&snap.screen);
         let (now, lim) = (Instant::now(), self.report_limits());
-        let observed = settle_idle(observe(&text), session.quiet_for(), self.settle_window());
+        let (observed, rule) = self.observe_agent_screen(&kind, &text);
+        let observed = settle_idle(observed, session.quiet_for(), self.settle_window());
         let identity = report.as_ref().map(|r| (r.at, r.seq));
         // The program that named a transcript is gone once the shell is back at its prompt.
         if session.shell_at_prompt() {
@@ -240,6 +321,25 @@ impl Runtime {
         if ended && let Some((at, seq)) = identity {
             self.set_report_aside(name, &sid, at, seq);
         }
+        let submission_identity = submission_report.as_ref().map(|r| (r.at, r.seq));
+        let (submission_report, submission_ended) = report_in_force(
+            session.shell_at_prompt(),
+            submission_report,
+            observed,
+            snap.generation,
+            now,
+        );
+        if submission_ended && let Some((at, seq)) = submission_identity {
+            self.set_report_aside(name, &sid, at, seq);
+        }
+        let (action_state, action_source) = lifecycle(
+            submission_report.as_ref(),
+            report.as_ref(),
+            observed,
+            snap.exited,
+            generation != 0,
+            lim,
+        );
         let (st, src) = resolve_at(report.as_ref(), observed, snap.exited, lim, now);
         // An agent process that ended non-zero while it was working or blocked failed. The last
         // state seen decides, and `Failed` counts, so every later look gives the same answer.
@@ -267,6 +367,11 @@ impl Runtime {
         } else {
             (st, src)
         };
+        let (action_state, action_source) = if snap.exited {
+            (st, src)
+        } else {
+            (action_state, action_source)
+        };
         let wait = if snap.exited {
             failed_exit
         } else {
@@ -274,38 +379,50 @@ impl Runtime {
         };
         let kind = wait.as_ref().map(|w| w.kind);
         let mut a = self.agents.locked();
-        let mut since = Duration::ZERO;
-        let mut changed = false;
-        let mut turn_finished = false;
-        if let Some(ag) = a.get_mut(name)
-            && ag.session == sid
-        {
-            if ag.last_state != st {
-                turn_finished = turn_ended(
-                    ag.last_state,
-                    st,
-                    src,
-                    now.saturating_duration_since(ag.state_since),
-                );
-                ag.state_since = now;
-            }
-            if ag.last_state != st || ag.last_wait != kind {
-                ag.last_state = st;
-                ag.last_wait = kind;
-                ag.wait_since = now;
-                changed = true;
-            }
-            since = now.saturating_duration_since(ag.wait_since);
+        let ag = a
+            .get_mut(name)
+            .ok_or_else(|| err("not_found", "agent disappeared"))?;
+        self.check_agent_session(name, &ag.session, Some(&sid))?;
+        if ag.submission_generation != generation {
+            return Err(err("turn_replaced", "another prompt was submitted"));
         }
+        let turn_finished = turn_ended(
+            ag.last_state,
+            action_state,
+            action_source,
+            now.saturating_duration_since(ag.state_since),
+        );
+        if ag.last_state != action_state {
+            ag.last_state = action_state;
+            ag.state_since = now;
+        }
+        let changed = ag.last_display_state != st || ag.last_wait != kind;
+        if changed {
+            ag.last_display_state = st;
+            ag.last_wait = kind;
+            ag.wait_since = now;
+        }
+        let since = now.saturating_duration_since(ag.wait_since);
         drop(a);
         let wait = wait.map(|w| w.to_json(since.as_millis() as u64));
-        if changed {
+        if changed || turn_finished {
             self.emit(
                 "agent.state",
                 json!({"agent": name, "state": st, "wait": wait, "turn_finished": turn_finished}),
             );
         }
-        Ok((st, src, text, sid, wait, ended, snap.exited))
+        Ok(AgentStateView {
+            state: st,
+            source: src,
+            text,
+            session: sid,
+            wait,
+            report_ended: ended,
+            exited: snap.exited,
+            lifecycle: (action_state, action_source),
+            rule,
+            generation,
+        })
     }
 
     /// What the pane header's status reads of each agent in a pane, and nothing else: the
@@ -351,15 +468,41 @@ impl Runtime {
         with_text: bool,
         expected: Option<&str>,
     ) -> CallResult {
-        let (st, src, text, sid, wait, ended, exited) = self.agent_state(name, expected)?;
+        let AgentStateView {
+            state: st,
+            source: src,
+            text,
+            session: sid,
+            wait,
+            report_ended: ended,
+            exited,
+            lifecycle: (action_state, action_source),
+            rule,
+            generation,
+        } = self.agent_state(name, expected)?;
         let a = self.agents.locked();
         let ag = a
             .get(name)
             .ok_or_else(|| err("not_found", format!("no agent {name}")))?;
         self.check_agent_session(name, &ag.session, Some(&sid))?;
+        if ag.submission_generation != generation {
+            return Err(err("turn_replaced", "another prompt was submitted"));
+        }
         let mut v = json!({"agent": ag.name, "kind": ag.kind, "session": sid, "pane": ag.pane, "parent": ag.parent, "role": ag.role,
             "lifetime": ag.lifetime, "state": st, "source": src, "state_secs": ag.state_since.elapsed().as_secs(), "age_secs": ag.created.elapsed().as_secs(),
             "provider_session": ag.provider_session, "reported_message": ag.report.as_ref().map(|r| r.message.clone())});
+        if let Some(rule) = rule.filter(|_| !exited) {
+            v["detection"] = json!({"rule": rule, "inferred": true});
+        }
+        v["lifecycle_state"] = json!(action_state);
+        v["lifecycle_source"] = json!(action_source);
+        v["submission"] =
+            json!(
+                (ag.submission_generation != 0).then(|| crate::agent::Submission {
+                    session: sid.clone(),
+                    generation: ag.submission_generation,
+                })
+            );
         if let Some(pn) = &ag.pane {
             if let Some((ws, tab, tab_name, n)) = self.tab_of_pane_id(pn) {
                 v["workspace"] = json!(ws);
@@ -392,9 +535,29 @@ impl Runtime {
         Ok(v)
     }
 
-    pub(crate) fn prompt_session(self: &Arc<Self>, p: Value, expected: Option<&str>) -> CallResult {
+    pub(crate) fn prompt_session(
+        self: &Arc<Self>,
+        p: Value,
+        expected: Option<&str>,
+        require_ready: bool,
+    ) -> CallResult {
         let a: Prompt = params(p)?;
-        let (_, _, _, sid, ..) = self.agent_state(&a.agent, expected)?;
+        let AgentStateView {
+            session: sid,
+            exited,
+            lifecycle: (state, _),
+            generation: reviewed_generation,
+            ..
+        } = self.agent_state(&a.agent, expected)?;
+        if exited || state == State::Blocked {
+            return Err(err(
+                "blocked",
+                "agent cannot receive a prompt in its current state",
+            ));
+        }
+        if require_ready && state != State::Idle {
+            return Err(err("not_ready", "agent has no settled idle prompt"));
+        }
         let s = self.get(&sid)?;
         if !a.force && s.human_idle().is_some_and(|d| d < HUMAN_GRACE) {
             return Err(err(
@@ -420,36 +583,37 @@ impl Runtime {
                 "prompt contains control characters; use agent.keys for keys",
             ));
         }
-        // A new prompt answers an earlier failure: the failed claim no longer stands.
-        self.clear_failed(&a.agent);
-        // Input echo can change the generation without starting a turn.
+        let (submission, before) =
+            self.submit_agent_input(&a.agent, &sid, reviewed_generation, || {
+                let before = s.snapshot();
+                s.try_submit_prompt(a.text.clone())?;
+                Ok(before)
+            })?;
         if !a.wait {
-            s.paste_and_submit_automated(a.text);
-            return Ok(json!({"sent": true}));
+            return Ok(json!({"sent": true, "submission": submission}));
         }
-        let before = s.snapshot();
-        let before_text = screen_text(&before.screen);
-        let mut previous_observed = observe(&before_text);
-        let mut previous_generation = before.generation;
-        let submitted_at = Instant::now();
-        s.paste_and_submit_automated(a.text.clone());
         // Phase 1: the echo of our own input is not progress. Wait (briefly) for the agent to
         // show work, a blocked prompt, or exit. Phase 2: wait until it settles.
+        let before_text = screen_text(&before.screen);
+        let kind = self.agent_reports(&a.agent, Some(&sid))?.kind;
+        let before_observed = self.observe_agent_screen(&kind, &before_text).0;
+        let mut previous_observed = before_observed;
+        let mut previous_generation = before.generation;
+        let submitted_at = Instant::now();
         let end = submitted_at + crate::pool::wait(a.timeout_ms, 120_000);
         let start_by = end.min(submitted_at + START_WINDOW);
         let mut started = false;
-        // This turn has shown work: a working or blocked report after the submission, or work on
-        // the screen after it. Before that, an idle or failed report may be the previous turn's
-        // late `Stop` and is not this turn's completion.
-        let mut turn_reported = false;
-        let mut work_on_screen = false;
         loop {
             self.poll_report(&a.agent, Some(&sid))?;
-            let (_, report) = self.agent_session_report(&a.agent, Some(&sid))?;
-            let report = report.filter(|r| r.at >= submitted_at);
-            turn_reported |= report
-                .as_ref()
-                .is_some_and(|r| matches!(r.state, State::Working | State::Blocked));
+            let AgentReports {
+                generation,
+                hint,
+                correlated: report,
+                ..
+            } = self.agent_reports(&a.agent, Some(&sid))?;
+            if generation != submission.generation {
+                return Err(err("turn_replaced", "another prompt was submitted"));
+            }
             let snap = s.snapshot();
             let text = screen_text(&snap.screen);
             // A direct PTY echo may itself contain a word from the state detector.
@@ -457,27 +621,24 @@ impl Runtime {
                 .strip_prefix(before_text.trim_end())
                 .is_some_and(|added| added.trim() == a.text.trim())
             {
-                observe(&before_text)
+                before_observed
             } else {
-                observe(&text)
+                self.observe_agent_screen(&kind, &text).0
             };
-            work_on_screen |= snap.generation > before.generation
-                && matches!(observed, State::Working | State::Blocked);
-            let (report, _) = report_in_force(
-                s.shell_at_prompt(),
-                report,
-                observed,
-                snap.generation,
-                Instant::now(),
-            );
-            let report = report.filter(|r| {
-                !matches!(r.state, State::Idle | State::Failed)
-                    || turn_reported
-                    || (work_on_screen && observed != State::Working)
-            });
-            // An unrecognised screen is idle only once it has stood still (agent.settle_ms).
+            let now = Instant::now();
+            let shell_back = s.shell_at_prompt();
+            let (report, _) = report_in_force(shell_back, report, observed, snap.generation, now);
+            let (hint, _) = report_in_force(shell_back, hint, observed, snap.generation, now);
+            let limits = self.report_limits();
             let settled = settle_idle(observed, s.quiet_for(), self.settle_window());
-            let (st, src) = resolve(report.as_ref(), settled, snap.exited, self.report_limits());
+            let (st, src) = lifecycle(
+                report.as_ref(),
+                hint.as_ref(),
+                settled,
+                snap.exited,
+                true,
+                limits,
+            );
             let fresh_observation =
                 snap.generation > previous_generation && observed != previous_observed;
             previous_generation = snap.generation;
@@ -485,11 +646,10 @@ impl Runtime {
             started |= snap.exited
                 || (fresh_observation && matches!(observed, State::Working | State::Blocked))
                 || (src == Source::Reported
-                    && matches!(
-                        st,
-                        State::Working | State::Blocked | State::Done | State::Failed
-                    ));
-            let now = Instant::now();
+                    && st != State::Unknown
+                    && report
+                        .as_ref()
+                        .is_some_and(|r| r.state == st && r.is_fresh(now, limits)));
             let outcome = if snap.exited {
                 Some("exited")
             } else if crate::runtime::lifecycle::cancelled() {
@@ -506,7 +666,17 @@ impl Runtime {
                 None
             };
             if let Some(outcome) = outcome {
-                let mut done = json!({"sent": true, "started": started, "state": st, "source": src,
+                let agents = self.agents.locked();
+                let agent = agents
+                    .get(&a.agent)
+                    .ok_or_else(|| err("not_found", "agent disappeared"))?;
+                if !agent.matches_submission(&submission) {
+                    return Err(err(
+                        "turn_replaced",
+                        "another prompt was submitted or the agent changed",
+                    ));
+                }
+                let mut done = json!({"sent": true, "submission": submission, "started": started, "state": st, "source": src,
                     "timed_out": outcome == "stalled_working", "outcome": outcome, "text": text,
                     "note": "outcome describes observed activity only; it does not say the task succeeded"});
                 // What the agent itself said ended this turn, when the report that ended it
@@ -580,7 +750,16 @@ impl Runtime {
         {
             return Ok(json!({"applied": false, "reason": "pane occupant changed"}));
         }
-        if x.report
+        let correlated = a
+            .submission
+            .as_ref()
+            .is_some_and(|submission| x.matches_submission(submission));
+        let previous = if correlated {
+            &x.submission_report
+        } else {
+            &x.report
+        };
+        if previous
             .as_ref()
             .is_some_and(|r| a.seq != 0 && a.seq <= r.seq)
         {
@@ -608,7 +787,12 @@ impl Runtime {
             }
             x.provider_session = Some(ps);
         }
-        x.report = Some(Report {
+        // A pane's current occupant can report an initial reply before any managed
+        // submission exists. Once a turn is submitted, only its stamp can publish a reply.
+        let initial_pane_reply =
+            occupant.is_some() && x.submission_generation == 0 && a.submission.is_none();
+        let reply = reply.filter(|_| correlated || initial_pane_reply);
+        let report = Report {
             state: a.state,
             message,
             seq: a.seq,
@@ -617,7 +801,11 @@ impl Runtime {
             screen_gen,
             set_aside: false,
             reply: reply.clone(),
-        });
+        };
+        if correlated {
+            x.submission_report = Some(report.clone());
+        }
+        x.report = Some(report);
         if let Some((_, _, _, Some(named))) = occupant
             && x.kind == named.kind
             && x.provider_session
@@ -626,13 +814,20 @@ impl Runtime {
         {
             x.transcript = Some(named);
         }
-        drop(model);
-        drop(ag);
         if let Some(text) = &reply {
             crate::agents::integ::thread_push(self, &a.agent, "reported", "reply", text);
         }
+        drop(model);
         // A turn that starts and ends between two samples still counts.
-        self.note_reported(&a.agent, &sid, a.state);
+        let checkpoint = (correlated
+            || matches!(a.state, State::Working | State::Blocked)
+            || (x.submission_generation == 0 && matches!(a.state, State::Done | State::Failed)))
+        .then(|| self.note_reported(&a.agent, &sid, a.state, correlated))
+        .flatten();
+        drop(ag);
+        if let Some((dir, turn)) = checkpoint {
+            self.queue_checkpoint(&a.agent, a.state.to_string_lower(), dir, turn);
+        }
         Ok(json!({"applied": true}))
     }
 
@@ -694,11 +889,14 @@ impl Runtime {
                         role: a.role,
                         lifetime: a.lifetime,
                         report: None,
+                        submission_generation: 0,
+                        submission_report: None,
                         provider_session: None,
                         transcript: None,
                         created: now,
                         state_since: now,
                         last_state: State::Unknown,
+                        last_display_state: State::Unknown,
                         last_wait: None,
                         wait_since: now,
                     },
@@ -733,7 +931,7 @@ impl Runtime {
                 self.agent_json(&a.agent, true, None)
             }
             "agent.report" => self.apply_agent_report(p, None),
-            "agent.prompt" => self.prompt_session(p, None),
+            "agent.prompt" => self.prompt_session(p, None, false),
             "agent.wait" => {
                 let a: Wait = params(p)?;
                 let until = a.until.unwrap_or_else(|| {
@@ -763,7 +961,8 @@ impl Runtime {
                         });
                     let mut states = vec![];
                     for (name, sid) in &targets {
-                        let (st, src, ..) = self.agent_state(name, Some(sid))?;
+                        self.poll_report(name, Some(sid))?;
+                        let (st, src) = self.agent_state(name, Some(sid))?.lifecycle;
                         states.push(json!({"agent": name, "state": st, "source": src}));
                     }
                     let hit = |v: &Value| until.iter().any(|u| json!(u) == v["state"]);
@@ -801,7 +1000,7 @@ impl Runtime {
             "agent.interrupt" => {
                 // Escape is what coding agents treat as "stop the current turn"; hard=true sends Ctrl-C.
                 let a: Interrupt = params(p)?;
-                let (_, _, _, sid, ..) = self.agent_state(&a.agent, None)?;
+                let sid = self.agent_state(&a.agent, None)?.session;
                 self.interrupt_session(&sid, a.hard)?;
                 Ok(Value::Null)
             }

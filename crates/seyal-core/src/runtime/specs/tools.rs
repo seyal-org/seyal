@@ -37,7 +37,7 @@ pub(super) const SPECS: &[ActionSpec] = &[
         name: "agent.report",
         description: "Agent/hook reports its state (a claim; ignored when stale seq); wait says why it waits: approval or input with blocked, background work with idle, or what went wrong with failed (detail is masked and bounded)",
         scope: "control",
-        params: "{agent, state, message?, seq?, reply?, provider_session?, wait?:{kind:approval|input|background|error, confidence?:high|medium|low, detail?, background?:{count, types}}}",
+        params: "{agent, state, message?, seq?, reply?, submission?:{session, generation}, provider_session?, wait?:{kind:approval|input|background|error, confidence?:high|medium|low, detail?, background?:{count, types}}}",
     },
     ActionSpec {
         name: "agent.close",

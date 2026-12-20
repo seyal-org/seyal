@@ -1,6 +1,4 @@
-//! A prompt's wait ends on this turn's own evidence (#388, #134). A late `Stop` from the previous
-//! turn that arrives after the next prompt was submitted is not the new turn's completion; only
-//! work seen for this turn, followed by idle, is. The agent is a stand-in whose screen shows work.
+//! A prompt wait and the reply thread accept only reports stamped for the submitted turn.
 mod common;
 
 use std::{
@@ -16,9 +14,25 @@ fn ok(r: &Arc<Runtime>, m: &str, p: Value) -> Value {
     r.call(m, p)
         .unwrap_or_else(|e| panic!("{m}: {} {}", e.code, e.message))
 }
-fn report(r: &Arc<Runtime>, agent: &str, state: &str) {
-    ok(r, "agent.report", json!({"agent": agent, "state": state}));
+fn submission(r: &Arc<Runtime>, agent: &str, previous: &Value) -> Value {
+    let mut current = Value::Null;
+    until("the new prompt submission", || {
+        current = ok(r, "agent.get", json!({"agent": agent}))["submission"].clone();
+        !current.is_null() && current != *previous
+    });
+    current
 }
+
+fn report(r: &Arc<Runtime>, state: &str, stamp: &Value, reply: Option<&str>) {
+    ok(
+        r,
+        "agent.report",
+        json!({
+            "agent": "late", "state": state, "submission": stamp, "reply": reply,
+        }),
+    );
+}
+
 fn until(what: &str, mut f: impl FnMut() -> bool) {
     let end = Instant::now() + Duration::from_secs(60);
     while Instant::now() < end {
@@ -41,6 +55,12 @@ fn a_late_stop_from_the_previous_turn_does_not_complete_the_new_one() {
         "agent.start",
         json!({"name": "late", "kind": "generic", "argv": ["/bin/sh", "-c", WORKING]}),
     );
+    let previous = ok(
+        &r,
+        "agent.prompt",
+        json!({"agent": "late", "text": "first task"}),
+    )["submission"]
+        .clone();
     let waiter = {
         let r = r.clone();
         thread::spawn(move || {
@@ -51,22 +71,29 @@ fn a_late_stop_from_the_previous_turn_does_not_complete_the_new_one() {
             )
         })
     };
-    // Give the prompt time to be submitted, then deliver the previous turn's `Stop`.
-    thread::sleep(Duration::from_millis(600));
-    report(&r, "late", "idle");
-    thread::sleep(Duration::from_millis(1500));
+    let current = submission(&r, "late", &previous);
+    assert!(current["generation"].as_u64() > previous["generation"].as_u64());
+    report(&r, "done", &previous, Some("old done"));
+    thread::sleep(Duration::from_millis(250));
     assert!(
         !waiter.is_finished(),
-        "a late idle report ended a turn that had shown no work of its own"
+        "a stale done started and ended the turn"
     );
-    // The new turn starts and ends: work, then idle.
-    report(&r, "late", "working");
-    thread::sleep(Duration::from_millis(300));
-    report(&r, "late", "idle");
+    report(&r, "working", &current, None);
+    thread::sleep(Duration::from_millis(250));
+    report(&r, "idle", &previous, Some("old idle"));
+    report(&r, "idle", &Value::Null, Some("unattributed idle"));
+    thread::sleep(Duration::from_millis(250));
+    assert!(!waiter.is_finished(), "a stale idle ended the new turn");
+    report(&r, "idle", &current, Some("current reply"));
     until("the wait to end", || waiter.is_finished());
     let done = waiter.join().unwrap();
     assert_eq!(done["outcome"], "settled_after_activity", "{done}");
-    assert_eq!(done["source"], "reported", "{done}");
+    assert_eq!(done["reply"]["text"], "current reply", "{done}");
+    let thread = ok(&r, "thread.get", json!({"agent": "late", "role": "reply"}));
+    let replies = thread["entries"].as_array().unwrap();
+    assert_eq!(replies.len(), 1, "{thread}");
+    assert_eq!(replies[0]["text"], "current reply", "{thread}");
 }
 
 #[test]
@@ -87,9 +114,7 @@ fn a_reported_reply_is_masked_bounded_kept_and_returned_by_the_wait() {
             )
         })
     };
-    thread::sleep(Duration::from_millis(600));
-    report(&r, "rep", "working");
-    thread::sleep(Duration::from_millis(300));
+    let stamp = submission(&r, "rep", &Value::Null);
     // A reply belongs to a finished turn: it is refused with working.
     let e = r
         .call(
@@ -103,7 +128,7 @@ fn a_reported_reply_is_masked_bounded_kept_and_returned_by_the_wait() {
     ok(
         &r,
         "agent.report",
-        json!({"agent": "rep", "state": "idle", "reply": long}),
+        json!({"agent": "rep", "state": "idle", "reply": long, "submission": stamp}),
     );
     until("the wait to end", || waiter.is_finished());
     let done = waiter.join().unwrap();
@@ -121,4 +146,43 @@ fn a_reported_reply_is_masked_bounded_kept_and_returned_by_the_wait() {
         .cloned()
         .unwrap_or_else(|| panic!("no reply entries: {thread_view}"));
     assert_eq!(last["source"], "reported", "{last}");
+}
+
+#[test]
+fn an_earlier_done_report_cannot_start_a_later_turn() {
+    let r = Runtime::new();
+    ok(
+        &r,
+        "agent.start",
+        json!({
+            "name": "late", "kind": "generic", "argv": ["/bin/sh", "-c", "sleep 60"],
+        }),
+    );
+    let earlier = ok(
+        &r,
+        "agent.prompt",
+        json!({"agent": "late", "text": "first"}),
+    )["submission"]
+        .clone();
+    let waiter = {
+        let r = r.clone();
+        thread::spawn(move || {
+            ok(
+                &r,
+                "agent.prompt",
+                json!({
+                    "agent": "late", "text": "second", "wait": true, "timeout_ms": 1500,
+                }),
+            )
+        })
+    };
+    submission(&r, "late", &earlier);
+    report(&r, "done", &earlier, Some("earlier reply"));
+    let outcome = waiter.join().unwrap();
+    assert_eq!(
+        outcome["outcome"], "uncertain_no_activity_seen",
+        "{outcome}"
+    );
+    assert_eq!(outcome["started"], false, "{outcome}");
+    assert!(outcome.get("reply").is_none(), "{outcome}");
 }

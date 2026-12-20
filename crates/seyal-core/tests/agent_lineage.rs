@@ -101,10 +101,15 @@ fn a_child_reads_only_its_direct_parents_last_reply_and_a_parent_reads_down() {
 
     // The parent's thread: a long reply holding a configured secret, then a typed prompt.
     let secret = "api_key=sk-abcdefghijklmnopqrstuvwxyz0123456789";
+    let sent = ok(
+        &rt,
+        "agent.prompt",
+        json!({"agent": "root", "text": "produce a reply"}),
+    );
     ok(
         &rt,
         "agent.report",
-        json!({"agent": "root", "state": "idle", "reply": format!("final: {secret} {}", "y".repeat(20_000))}),
+        json!({"agent": "root", "state": "idle", "submission": sent["submission"], "reply": format!("final: {secret} {}", "y".repeat(20_000))}),
     );
     ok(
         &rt,
