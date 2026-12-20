@@ -118,7 +118,7 @@ pub fn handles(m: &str) -> bool {
     SPECS.iter().any(|s| s.name == m)
 }
 
-pub(crate) const MARK: &str = "# seyal-report";
+const MARK: &str = "# seyal-report";
 const MAX_THREAD: usize = 500;
 const CAPS: &[(&str, &str)] = &[
     ("prompt", "agent.prompt"),
@@ -244,7 +244,7 @@ fn find_on_path(exe: &str) -> Option<String> {
     crate::platform::find_on_path(exe).map(|p| p.display().to_string())
 }
 
-fn report_cmd(state: &str) -> String {
+pub(crate) fn report_cmd(state: &str) -> String {
     // A pending approval says so: the event is a permission request, nothing less.
     let wait = if state == "blocked" {
         ",\"wait\":{\"kind\":\"approval\",\"confidence\":\"high\"}"
@@ -267,6 +267,12 @@ fn legacy_hooks(rt: &Arc<Runtime>, kind: &str) -> Option<LegacyHooks> {
 }
 
 /// The state a TOML `notify` entry reports (its manifest data has one row).
+pub(crate) fn is_legacy_command(command: &str) -> bool {
+    ["working", "blocked", "idle"]
+        .iter()
+        .any(|state| report_cmd(state) == command)
+}
+
 fn notify_state(l: &LegacyHooks) -> &str {
     l.events.first().map_or("idle", |(_, s)| s.as_str())
 }
@@ -325,67 +331,48 @@ fn toml_install(pp: &Path, install: bool, confirm: bool, snippet: &str) -> CallR
             "path must be an absolute path to a .toml config file",
         ));
     }
-    let existed = pp.exists();
-    let text = if existed {
-        String::from_utf8(std::fs::read(pp).map_err(|e| err("io", e.to_string()))?)
-            .map_err(|_| err("refused", "the file is not UTF-8; it was not touched"))?
-    } else {
-        String::new()
-    };
-    let (mut outside, mut inside, mut in_block) = (Vec::new(), Vec::new(), false);
-    let (mut begins, mut ends) = (0, 0);
-    for line in text.lines() {
-        match line.trim() {
-            TOML_BEGIN if !in_block => {
-                in_block = true;
-                begins += 1;
-            }
-            TOML_END if in_block => {
-                in_block = false;
-                ends += 1;
-            }
-            _ if in_block => inside.push(line),
-            _ => outside.push(line),
-        }
-    }
-    if in_block || begins != ends || begins > 1 {
-        return Err(err(
+    let original = crate::hooks::read_settings(pp, 1024 * 1024)?;
+    let text = original.as_deref().unwrap_or_default();
+    let parsed = toml_edit::Document::parse(text).map_err(|e| {
+        err(
             "refused",
-            "the managed block is damaged or duplicated; it was not touched",
-        ));
-    }
-    // A notify of the user's own (outside our block) is theirs: refuse rather than shadow it.
-    // TOML forbids a duplicate key, so adding ours next to it would break their config.
-    if install
-        && outside
-            .iter()
-            .any(|l| l.trim_start().starts_with("notify") && l.contains('='))
-    {
-        return Err(err(
-            "refused",
-            "the config already has its own notify entry; it was not touched (combine them by hand using integration.hook_snippet)",
-        ));
-    }
-    let mut rest = outside.join("\n");
-    while rest.starts_with('\n') {
-        rest.remove(0);
-    }
-    let new = if install {
-        format!(
-            "{TOML_BEGIN}\n{snippet}\n{TOML_END}\n{}{rest}{}",
-            if rest.is_empty() { "" } else { "\n" },
-            if rest.is_empty() { "" } else { "\n" }
+            format!("invalid TOML: {e}; the file was not touched"),
         )
-    } else if rest.is_empty() {
-        String::new()
+    })?;
+    let block = format!("{TOML_BEGIN}\n{snippet}\n{TOML_END}\n");
+    let new = if let Some(notify) = parsed.as_table().get("notify") {
+        // The parser's value span ties the exact three lines to the actual root entry.
+        // Identical text inside a multiline string cannot own that entry.
+        let managed = ["\n", "\r\n"].into_iter().find_map(|newline| {
+            let candidate = block.replace('\n', newline);
+            let prefix = TOML_BEGIN.len() + newline.len() + "notify = ".len();
+            let start = notify.span()?.start.checked_sub(prefix)?;
+            let end = start + candidate.len();
+            ((start == 0 || text.as_bytes().get(start - 1) == Some(&b'\n'))
+                && text.get(start..end) == Some(candidate.as_str()))
+            .then_some(start..end)
+        });
+        let range = managed.ok_or_else(|| err(
+            "refused",
+            "the config has its own notify entry or an edited managed notify; the file was not touched",
+        ))?;
+        let mut new = text.to_owned();
+        if !install {
+            new.replace_range(range, "");
+        }
+        new
+    } else if install {
+        block + text
     } else {
-        format!("{rest}\n")
+        text.to_owned()
     };
-    let unchanged = if install {
-        begins == 1 && inside == [snippet] && text == new
-    } else {
-        begins == 0
-    };
+    new.parse::<toml_edit::DocumentMut>().map_err(|e| {
+        err(
+            "refused",
+            format!("the proposed TOML is invalid: {e}; the file was not touched"),
+        )
+    })?;
+    let unchanged = text == new;
     let changes = vec![
         json!({"op": if install { "set" } else { "remove" }, "key": "notify", "event": "agent-turn-complete"}),
     ];
@@ -395,68 +382,39 @@ fn toml_install(pp: &Path, install: bool, confirm: bool, snippet: &str) -> CallR
         );
     }
     if !unchanged {
-        if existed {
-            let mut b = pp.as_os_str().to_owned();
-            b.push(".seyal.bak");
-            if !Path::new(&b).exists() {
-                std::fs::copy(pp, &b).map_err(|e| err("io", e.to_string()))?;
-            }
+        if let Some(original) = original {
+            crate::hooks::backup_settings(pp, ".seyal.bak", &original)?;
         }
         write_durable(pp, new.as_bytes()).map_err(|e| err("io", e.to_string()))?;
     }
     Ok(json!({"applied": !unchanged, "changes": changes, "idempotent": true}))
 }
 
-fn merge_hooks(doc: &mut Value, legacy: &LegacyHooks, install: bool) -> Vec<Value> {
-    let mut changes = vec![];
-    if !doc.is_object() {
-        return changes;
-    }
-    let Some(root) = doc.as_object_mut() else {
-        return changes;
-    };
-    let hooks = root.entry("hooks").or_insert_with(|| json!({}));
-    let Some(hooks) = hooks.as_object_mut() else {
-        return changes;
-    };
-    let is_ours = |e: &Value| {
-        e["hooks"].as_array().is_some_and(|a| {
-            a.iter()
-                .any(|h| h["command"].as_str().is_some_and(|c| c.contains(MARK)))
-        })
-    };
+fn merge_hooks(
+    doc: &mut Value,
+    legacy: &LegacyHooks,
+    install: bool,
+    kind: &str,
+) -> Result<Vec<Value>, crate::proto::ErrorBody> {
     let rows = legacy
         .events
         .iter()
-        .map(|(e, s)| (e.as_str(), Some(s.as_str())))
-        .chain(legacy.remove.iter().map(|e| (e.as_str(), None)));
-    for (event, state) in rows {
-        if state.is_none() && !hooks.contains_key(event) {
-            continue;
-        }
-        let list = hooks.entry(event.to_string()).or_insert_with(|| json!([]));
-        let Some(list) = list.as_array_mut() else {
-            continue;
-        };
-        let before = list.len();
-        let had = list.iter().any(is_ours);
-        list.retain(|e| !is_ours(e));
-        if let (true, Some(state)) = (install, state) {
-            list.push(json!({"hooks": [{"type": "command", "command": report_cmd(state)}]}));
-            changes.push(json!({"event": event, "action": if had { "updated" } else { "added" }}));
-        } else if had {
-            changes.push(json!({"event": event, "action": "removed"}));
-        }
-        let _ = before;
-    }
-    hooks.retain(|_, v| v.as_array().is_none_or(|a| !a.is_empty()));
-    if hooks.is_empty()
-        && !install
-        && let Some(root) = doc.as_object_mut()
-    {
-        root.remove("hooks");
-    }
-    changes
+        .map(|(event, state)| (event.clone(), install.then(|| report_cmd(state))))
+        .chain(
+            legacy
+                .remove
+                .iter()
+                .filter(|event| !legacy.events.iter().any(|(e, _)| e == *event))
+                .map(|event| (event.clone(), None)),
+        );
+    crate::hooks::edit_json_hooks(
+        doc,
+        rows,
+        |_, cmd| is_legacy_command(cmd),
+        |event, cmd| {
+            install && crate::hooks::profile_commands(kind, event).any(|generated| generated == cmd)
+        },
+    )
 }
 
 pub(crate) fn call(rt: &Arc<Runtime>, m: &str, p: Value) -> Option<CallResult> {
@@ -533,30 +491,9 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 ));
             }
             let install = p["op"].as_str().unwrap_or("install") != "uninstall";
-            let existed = pp.exists();
-            let mut doc: Value = if existed {
-                serde_json::from_slice(&std::fs::read(pp).map_err(|e| err("io", e.to_string()))?)
-                    .map_err(|_| err("refused", "the file is not valid JSON; it was not touched"))?
-            } else {
-                json!({})
-            };
-            if !doc.is_object() || doc.get("hooks").is_some_and(|h| !h.is_object()) {
-                return Err(err(
-                    "refused",
-                    "unexpected settings layout; it was not touched",
-                ));
-            }
-            if install
-                && existed
-                && std::fs::read_to_string(pp).is_ok_and(|t| t.contains(crate::hooks::MARK))
-            {
-                return Err(err(
-                    "refused",
-                    "this file already has hooks from `seyal agent hooks`, and a second set would report every event twice; uninstall those first, then install here. The file was not touched",
-                ));
-            }
+            let (original, mut doc) = crate::hooks::read_json_settings(pp)?;
             let before = doc.clone();
-            let changes = merge_hooks(&mut doc, &legacy, install);
+            let changes = merge_hooks(&mut doc, &legacy, install, kind)?;
             let unchanged = doc == before;
             if p["confirm"] != true {
                 return Ok(
@@ -564,12 +501,8 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 );
             }
             if !unchanged {
-                if existed {
-                    let mut b = pp.as_os_str().to_owned();
-                    b.push(".seyal.bak");
-                    if !Path::new(&b).exists() {
-                        std::fs::copy(pp, &b).map_err(|e| err("io", e.to_string()))?;
-                    }
+                if let Some(original) = original {
+                    crate::hooks::backup_settings(pp, ".seyal.bak", &original)?;
                 }
                 write_durable(
                     pp,
@@ -744,8 +677,9 @@ mod hook_tests {
             "Notification": [theirs.clone(), ours("blocked")[0].clone()],
             "Stop": ours("idle"),
         }});
-        let legacy = legacy_of("claude");
-        let changes = merge_hooks(&mut doc, &legacy, true);
+        let kind = "claude";
+        let legacy = legacy_of(kind);
+        let changes = merge_hooks(&mut doc, &legacy, true, kind).unwrap();
         assert!(
             changes.contains(&json!({"event": "Notification", "action": "removed"})),
             "{changes:?}"
@@ -760,17 +694,17 @@ mod hook_tests {
         assert_eq!(doc["model"], "x");
         // Again: the same document.
         let once = doc.clone();
-        merge_hooks(&mut doc, &legacy, true);
+        merge_hooks(&mut doc, &legacy, true, kind).unwrap();
         assert_eq!(doc, once);
         // Uninstall leaves the user's entries and nothing of ours.
-        merge_hooks(&mut doc, &legacy, false);
+        merge_hooks(&mut doc, &legacy, false, kind).unwrap();
         assert_eq!(
             doc,
             json!({"model": "x", "hooks": {"Notification": [theirs]}})
         );
         // A legacy-only entry (nothing else of theirs) goes without leaving an empty list.
         let mut old = json!({"hooks": {"Notification": ours("blocked")}});
-        merge_hooks(&mut old, &legacy, true);
+        merge_hooks(&mut old, &legacy, true, kind).unwrap();
         assert!(old["hooks"].get("Notification").is_none(), "{old}");
     }
 

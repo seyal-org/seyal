@@ -669,12 +669,35 @@ fn hook_install_is_idempotent_confirmed_and_non_destructive() {
     assert!(d.join("settings.json.seyal.bak").exists());
     let mut un = args.clone();
     un["op"] = json!("uninstall");
+    let mut mixed = doc;
+    let owned = snip["content"]["hooks"]["Stop"][0]["hooks"][0].clone();
+    mixed["hooks"]["Stop"] = json!([{"matcher": "mine", "hooks": [
+        owned, {"type":"command", "command":"echo mine # seyal-report"}
+    ]}]);
+    let mixed = mixed.to_string();
+    std::fs::write(&f, &mixed).unwrap();
+    assert_eq!(
+        rt.call("integration.hook_install", args.clone()).unwrap()["applied"],
+        false
+    );
+    assert_eq!(std::fs::read_to_string(&f).unwrap(), mixed);
     rt.call("integration.hook_install", un).unwrap();
     let after: Value = serde_json::from_str(&std::fs::read_to_string(&f).unwrap()).unwrap();
     assert_eq!(
         after,
-        json!({"theme":"dark","hooks":{"Stop":[{"hooks":[{"type":"command","command":"echo mine"}]}]}})
+        json!({"theme":"dark","hooks":{"Stop":[{"matcher":"mine","hooks":[{"type":"command","command":"echo mine # seyal-report"}]}]}})
     );
+    for malformed in [
+        r#"{"hooks":{"Foreign":{}}}"#,
+        r#"{"hooks":{"Foreign":[null]}}"#,
+    ] {
+        std::fs::write(&f, malformed).unwrap();
+        assert_eq!(
+            code(rt.call("integration.hook_install", args.clone())),
+            "refused"
+        );
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), malformed);
+    }
     std::fs::write(&f, "not json").unwrap();
     assert_eq!(code(rt.call("integration.hook_install", args)), "refused");
     assert_eq!(std::fs::read_to_string(&f).unwrap(), "not json");
@@ -2029,15 +2052,13 @@ fn composed_items_keep_their_execution_host() {
 fn toml_hook_install_is_a_managed_block_and_never_shadows_user_notify() {
     let (rt, d) = rt();
     let f = d.join("config.toml");
-    std::fs::write(&f, "model = \"x\"\n\n[tui]\nfoo = 1\n").unwrap();
+    let original = "\r\n\r\nmodel = \"x\"\r\n\r\n[tui]\r\nfoo = 1";
+    std::fs::write(&f, original).unwrap();
     let args = json!({"kind": "codex", "path": f.to_str().unwrap()});
     let dry = rt.call("integration.hook_install", args.clone()).unwrap();
     assert_eq!(dry["applied"], false);
     assert_eq!(dry["would_change"], true);
-    assert_eq!(
-        std::fs::read_to_string(&f).unwrap(),
-        "model = \"x\"\n\n[tui]\nfoo = 1\n"
-    );
+    assert_eq!(std::fs::read_to_string(&f).unwrap(), original);
     let mut go = args.clone();
     go["confirm"] = json!(true);
     rt.call("integration.hook_install", go.clone()).unwrap();
@@ -2046,7 +2067,7 @@ fn toml_hook_install_is_a_managed_block_and_never_shadows_user_notify() {
         once.starts_with("# seyal-managed:begin\nnotify = ["),
         "{once}"
     );
-    assert!(once.contains("model = \"x\"") && once.contains("[tui]\nfoo = 1"));
+    assert!(once.ends_with(original));
     let again = rt.call("integration.hook_install", go.clone()).unwrap();
     assert_eq!(again["applied"], false, "idempotent");
     assert_eq!(once, std::fs::read_to_string(&f).unwrap());
@@ -2054,23 +2075,36 @@ fn toml_hook_install_is_a_managed_block_and_never_shadows_user_notify() {
     let mut un = go.clone();
     un["op"] = json!("uninstall");
     rt.call("integration.hook_install", un.clone()).unwrap();
+    assert_eq!(std::fs::read_to_string(&f).unwrap(), original);
     assert_eq!(
-        std::fs::read_to_string(&f).unwrap(),
-        "model = \"x\"\n\n[tui]\nfoo = 1\n"
-    );
-    assert_eq!(
-        rt.call("integration.hook_install", un).unwrap()["applied"],
+        rt.call("integration.hook_install", un.clone()).unwrap()["applied"],
         false
     );
-    // a notify of the user's own is theirs
-    std::fs::write(&f, "notify = [\"/bin/true\"]\n").unwrap();
+    let embedded = format!(
+        "example = '''\n{}'''\n",
+        once.strip_suffix(original).unwrap()
+    );
+    std::fs::write(&f, &embedded).unwrap();
+    assert_eq!(
+        rt.call("integration.hook_install", un.clone()).unwrap()["applied"],
+        false
+    );
+    assert_eq!(std::fs::read_to_string(&f).unwrap(), embedded);
+
+    let edited = once.replacen("/bin/sh", "/bin/true", 1);
+    std::fs::write(&f, &edited).unwrap();
+    assert_eq!(code(rt.call("integration.hook_install", un)), "refused");
+    assert_eq!(std::fs::read_to_string(&f).unwrap(), edited);
+
+    // A quoted root key is still a notify entry.
+    std::fs::write(&f, "\"notify\" = [\"/bin/true\"]\n").unwrap();
     assert_eq!(
         code(rt.call("integration.hook_install", go.clone())),
         "refused"
     );
     assert_eq!(
         std::fs::read_to_string(&f).unwrap(),
-        "notify = [\"/bin/true\"]\n"
+        "\"notify\" = [\"/bin/true\"]\n"
     );
     // damaged block is refused untouched; wrong extension is invalid
     std::fs::write(&f, "# seyal-managed:begin\nnotify = []\n").unwrap();

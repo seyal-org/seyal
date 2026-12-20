@@ -156,21 +156,32 @@ fn a_kind_with_a_hooks_profile_installs_idempotently_and_uninstalls_only_its_own
 }
 
 #[test]
-fn a_second_installer_is_still_refused_for_a_manifest_kind() {
+fn marker_text_alone_does_not_own_a_profile_command() {
     let r = Runtime::new();
-    let dir = settings_dir("twice");
+    let dir = settings_dir("marker");
     load_zeta(&r, profile(&dir)).unwrap();
     let file = home().join(&dir).join("hooks.json");
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-    // The other installer's entries carry its marker; ours must not stack on top of them.
-    let theirs =
-        r#"{"hooks":{"Done":[{"hooks":[{"type":"command","command":"true # seyal-report"}]}]}}"#;
-    std::fs::write(&file, theirs).unwrap();
-    let e = r
-        .call("hooks.install", json!({"agent": "zeta", "confirm": true}))
-        .unwrap_err();
-    assert_eq!(e.code, "refused", "{}", e.message);
-    assert_eq!(std::fs::read_to_string(&file).unwrap(), theirs);
+    let theirs = json!({"type":"command","command":"echo mine # seyal-report # seyal-hook"});
+    let args = json!({"agent": "zeta", "confirm": true});
+    ok(&r, "hooks.install", args.clone());
+    let mut doc: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    doc["hooks"]["Done"][0]["hooks"]
+        .as_array_mut()
+        .unwrap()
+        .push(theirs.clone());
+    let mixed = doc.to_string();
+    std::fs::write(&file, &mixed).unwrap();
+    assert_eq!(ok(&r, "hooks.install", args.clone())["applied"], false);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), mixed);
+    ok(&r, "hooks.uninstall", args.clone());
+    let after: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    assert_eq!(after, json!({"hooks":{"Done":[{"hooks":[theirs]}]}}));
+
+    let malformed = r#"{"hooks":{"Foreign":false}}"#;
+    std::fs::write(&file, malformed).unwrap();
+    assert_eq!(code(&r, "hooks.install", args), "refused");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), malformed);
 }
 
 #[test]
