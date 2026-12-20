@@ -29,9 +29,9 @@ The first edit to an existing configuration keeps a `.before-seyal` backup. Inst
 
 **Not in release 2026.12.16:** the older `integration.hook_install` action also picks its method from the kind's manifest, in an optional `legacy_hooks` entry (`mechanism` `json` or `toml_notify`, `events` as `[event, state]` rows, and for `json` a `remove` list of old events to clear). A kind without it gets the same "unsupported" answer as before.
 
-**Not in release 2026.12.16.** Both JSON installers refuse invalid JSON and malformed hook event lists or groups. They read regular settings files up to 4 MiB and refuse symlink settings files. When they make an edit, they may reformat the JSON while preserving unrelated values, including other commands in the same group.
+**Not in release 2026.12.16.** Both JSON installers refuse invalid JSON, duplicate keys anywhere in the document, and malformed hook event lists, groups, or command objects. They accept regular files up to 4 MiB, refuse symlinks, and validate the proposed JSON against the same size limit before making a backup or writing. They preserve unrelated bytes, including formatting, other commands, and group metadata such as a matcher.
 
-**Not in release 2026.12.16.** The legacy TOML installer reads regular files up to 1 MiB, refuses symlink settings files, and validates both the original and proposed TOML. It changes only the exact managed root `notify` block and preserves surrounding bytes. It refuses a user-owned root `notify` or an edited managed `notify`.
+**Not in release 2026.12.16.** The legacy TOML installer accepts regular files up to 1 MiB, refuses symlinks, and validates the original and proposed TOML against the same size limit before making a backup or writing. It changes only the exact managed root `notify` block and preserves surrounding bytes. It refuses a user-owned root `notify` or an edited managed `notify`.
 
 ## Add hooks for another agent kind
 

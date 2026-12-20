@@ -26,6 +26,9 @@ use crate::{
 
 /// Ends every profile command we write.
 const MARK: &str = "# seyal-hook";
+mod json_spans;
+pub(crate) use json_spans::Removals;
+
 const MAX_FILE: u64 = 4 * 1024 * 1024;
 
 /// What an installed event runs: `report <state>`, `subagent start|stop`, or `hook`, which maps
@@ -310,15 +313,41 @@ pub(crate) fn read_json_settings(path: &Path) -> Result<(Option<String>, Value),
     Ok((text, doc))
 }
 
+pub(crate) fn check_output_size(text: &str, limit: u64) -> Result<(), ErrorBody> {
+    if text.len() as u64 > limit {
+        return Err(err(
+            "refused",
+            format!("proposed settings exceed the {limit}-byte limit"),
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn rewrite_json_settings(
+    original: Option<&str>,
+    before: &Value,
+    after: &Value,
+    removals: &Removals,
+    final_newline: bool,
+) -> Result<String, ErrorBody> {
+    json_spans::rewrite(
+        original.filter(|text| !text.is_empty()).unwrap_or("{}"),
+        before,
+        after,
+        removals,
+        final_newline,
+    )
+}
+
 fn parse_json_settings(text: Option<&str>) -> Result<Value, ErrorBody> {
     Ok(match text {
-        Some(text) => serde_json::from_str(text).map_err(|e| {
+        Some(text) if !text.is_empty() => serde_json::from_str(text).map_err(|e| {
             err(
                 "refused",
                 format!("invalid JSON: {e}; the file was not touched"),
             )
         })?,
-        None => json!({}),
+        _ => json!({}),
     })
 }
 
@@ -347,6 +376,7 @@ fn hook_command(value: &Value) -> Option<&str> {
 /// an owned command emptied it. Retain the first current command in place on reinstall.
 pub(crate) fn edit_json_hooks(
     doc: &mut Value,
+    removals: &mut Removals,
     rows: impl IntoIterator<Item = (String, Option<String>)>,
     owned: impl Fn(&str, &str) -> bool,
     conflict: impl Fn(&str, &str) -> bool,
@@ -376,6 +406,17 @@ pub(crate) fn edit_json_hooks(
                             format!("hooks.{event} group hooks must be an array"),
                         )
                     })?;
+                    if commands.iter().any(|entry| {
+                        let kind = entry.get("type").and_then(Value::as_str);
+                        kind.is_none()
+                            || ((kind == Some("command") || entry.get("command").is_some())
+                                && hook_command(entry).is_none())
+                    }) {
+                        return Err(err(
+                            "refused",
+                            format!("hooks.{event} has a malformed command object"),
+                        ));
+                    }
                     if commands
                         .iter()
                         .filter_map(hook_command)
@@ -410,12 +451,21 @@ pub(crate) fn edit_json_hooks(
         let mut kept = false;
         let mut had = false;
         let mut removed = false;
+        let mut group_index = 0;
         list.retain_mut(|group| {
+            let index = group_index;
+            group_index += 1;
+            let group_path = vec!["hooks".to_owned(), event.clone()];
+            let metadata = group.as_object().is_some_and(|object| object.len() > 1);
             let Some(commands) = group.get_mut("hooks").and_then(Value::as_array_mut) else {
                 return true;
             };
             let before = commands.len();
+            let mut command_index = 0;
+            let mut removed_indices = Vec::new();
             commands.retain(|entry| {
+                let index = command_index;
+                command_index += 1;
                 let Some(cmd) = hook_command(entry).filter(|cmd| owned(&event, cmd)) else {
                     return true;
                 };
@@ -425,10 +475,20 @@ pub(crate) fn edit_json_hooks(
                     true
                 } else {
                     removed = true;
+                    removed_indices.push(index);
                     false
                 }
             });
-            before == commands.len() || !commands.is_empty()
+            if before != commands.len() && commands.is_empty() && !metadata {
+                removals.entry(group_path).or_default().push(index);
+                return false;
+            }
+            if !removed_indices.is_empty() {
+                let mut command_path = group_path;
+                command_path.extend([index.to_string(), "hooks".to_owned()]);
+                removals.insert(command_path, removed_indices);
+            }
+            true
         });
         if let Some(wanted) = wanted {
             if !kept {
@@ -457,6 +517,24 @@ pub fn merge(
     install: bool,
     post_tool: bool,
 ) -> Result<Value, ErrorBody> {
+    merge_with_spans(
+        doc,
+        agent,
+        profile,
+        install,
+        post_tool,
+        &mut Removals::new(),
+    )
+}
+
+fn merge_with_spans(
+    doc: &Value,
+    agent: &str,
+    profile: &HookProfile,
+    install: bool,
+    post_tool: bool,
+    removals: &mut Removals,
+) -> Result<Value, ErrorBody> {
     let mut out = doc.clone();
     let rows = profile.events.iter().map(|e| {
         let wanted = install && (post_tool || e.event != OPT_IN);
@@ -467,6 +545,7 @@ pub fn merge(
     });
     edit_json_hooks(
         &mut out,
+        removals,
         rows,
         |event, cmd| profile_commands(agent, event).any(|generated| generated == cmd),
         |_, cmd| install && crate::agents::integ::is_legacy_command(cmd),
@@ -590,18 +669,16 @@ fn run(
         Some(dir) => read_settings_at(dir, Path::new(name), MAX_FILE)?,
         None => None,
     };
-    let doc = parse_json_settings(before.as_ref().map(|(text, _)| text.as_str()))?;
+    let original = before.as_ref().map(|(text, _)| text.as_str());
+    let doc = parse_json_settings(original)?;
     let existed = before.is_some();
-    let merged = merge(&doc, &a.agent, profile, install, post_tool)?;
+    let mut removals = Removals::new();
+    let merged = merge_with_spans(&doc, &a.agent, profile, install, post_tool, &mut removals)?;
     let would_change = merged != doc;
-    let after_text = serde_json::to_string_pretty(&merged).unwrap_or_default() + "\n";
-    let shown_before = if existed {
-        serde_json::to_string_pretty(&doc).unwrap_or_default() + "\n"
-    } else {
-        String::new()
-    };
+    let after_text = rewrite_json_settings(original, &doc, &merged, &removals, true)?;
+    let shown_before = original.unwrap_or_default();
     let diff = if would_change {
-        diff(&shown_before, &after_text)
+        diff(shown_before, &after_text)
     } else {
         String::new()
     };

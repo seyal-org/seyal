@@ -332,6 +332,7 @@ fn profile_snippet(rt: &Arc<Runtime>, kind: &str) -> Option<Value> {
     )
 }
 
+const TOML_LIMIT: u64 = 1024 * 1024;
 const TOML_BEGIN: &str = "# seyal-managed:begin";
 const TOML_END: &str = "# seyal-managed:end";
 
@@ -347,7 +348,7 @@ fn toml_install(pp: &Path, install: bool, confirm: bool, state: &str) -> CallRes
             "path must be an absolute path to a .toml config file",
         ));
     }
-    let original = crate::hooks::read_settings(pp, 1024 * 1024)?;
+    let original = crate::hooks::read_settings(pp, TOML_LIMIT)?;
     let text = original.as_deref().unwrap_or_default();
     let parsed = toml_edit::Document::parse(text).map_err(|e| {
         err(
@@ -389,6 +390,7 @@ fn toml_install(pp: &Path, install: bool, confirm: bool, state: &str) -> CallRes
     } else {
         text.to_owned()
     };
+    crate::hooks::check_output_size(&new, TOML_LIMIT)?;
     new.parse::<toml_edit::DocumentMut>().map_err(|e| {
         err(
             "refused",
@@ -415,6 +417,7 @@ fn toml_install(pp: &Path, install: bool, confirm: bool, state: &str) -> CallRes
 
 fn merge_hooks(
     doc: &mut Value,
+    removals: &mut crate::hooks::Removals,
     legacy: &LegacyHooks,
     install: bool,
     kind: &str,
@@ -432,6 +435,7 @@ fn merge_hooks(
         );
     crate::hooks::edit_json_hooks(
         doc,
+        removals,
         rows,
         |_, cmd| is_legacy_command(cmd),
         |event, cmd| {
@@ -515,7 +519,15 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             let install = p["op"].as_str().unwrap_or("install") != "uninstall";
             let (original, mut doc) = crate::hooks::read_json_settings(pp)?;
             let before = doc.clone();
-            let changes = merge_hooks(&mut doc, &legacy, install, kind)?;
+            let mut removals = crate::hooks::Removals::new();
+            let changes = merge_hooks(&mut doc, &mut removals, &legacy, install, kind)?;
+            let proposed = crate::hooks::rewrite_json_settings(
+                original.as_deref(),
+                &before,
+                &doc,
+                &removals,
+                false,
+            )?;
             let unchanged = doc == before;
             if p["confirm"] != true {
                 return Ok(
@@ -526,13 +538,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 if let Some(original) = original {
                     crate::hooks::backup_settings(pp, ".seyal.bak", &original)?;
                 }
-                write_durable(
-                    pp,
-                    serde_json::to_string_pretty(&doc)
-                        .unwrap_or_default()
-                        .as_bytes(),
-                )
-                .map_err(|e| err("io", e.to_string()))?;
+                write_durable(pp, proposed.as_bytes()).map_err(|e| err("io", e.to_string()))?;
             }
             Ok(json!({"applied": !unchanged, "changes": changes, "idempotent": true}))
         }
@@ -701,7 +707,14 @@ mod hook_tests {
         }});
         let kind = "claude";
         let legacy = legacy_of(kind);
-        let changes = merge_hooks(&mut doc, &legacy, true, kind).unwrap();
+        let changes = merge_hooks(
+            &mut doc,
+            &mut crate::hooks::Removals::new(),
+            &legacy,
+            true,
+            kind,
+        )
+        .unwrap();
         assert!(
             changes.contains(&json!({"event": "Notification", "action": "removed"})),
             "{changes:?}"
@@ -716,17 +729,38 @@ mod hook_tests {
         assert_eq!(doc["model"], "x");
         // Again: the same document.
         let once = doc.clone();
-        merge_hooks(&mut doc, &legacy, true, kind).unwrap();
+        merge_hooks(
+            &mut doc,
+            &mut crate::hooks::Removals::new(),
+            &legacy,
+            true,
+            kind,
+        )
+        .unwrap();
         assert_eq!(doc, once);
         // Uninstall leaves the user's entries and nothing of ours.
-        merge_hooks(&mut doc, &legacy, false, kind).unwrap();
+        merge_hooks(
+            &mut doc,
+            &mut crate::hooks::Removals::new(),
+            &legacy,
+            false,
+            kind,
+        )
+        .unwrap();
         assert_eq!(
             doc,
             json!({"model": "x", "hooks": {"Notification": [theirs]}})
         );
         // A legacy-only entry (nothing else of theirs) goes without leaving an empty list.
         let mut old = json!({"hooks": {"Notification": ours("blocked")}});
-        merge_hooks(&mut old, &legacy, true, kind).unwrap();
+        merge_hooks(
+            &mut old,
+            &mut crate::hooks::Removals::new(),
+            &legacy,
+            true,
+            kind,
+        )
+        .unwrap();
         assert!(old["hooks"].get("Notification").is_none(), "{old}");
     }
 
