@@ -489,16 +489,37 @@ impl Session {
         self.send(Msg::Paste(text));
     }
     /// Enqueue a paste with Enter in one PTY operation without waiting for queue capacity.
-    pub(crate) fn try_submit_prompt(&self, text: String) -> Result<(), crate::proto::ErrorBody> {
-        self.try_submit(Msg::PasteAndSubmit(text))
+    pub(crate) fn try_submit_prompt(
+        &self,
+        text: String,
+        expected_screen: Option<u64>,
+    ) -> Result<(), crate::proto::ErrorBody> {
+        self.try_submit(Msg::PasteAndSubmit(text), expected_screen)
     }
 
     /// Enqueue a line as literal input, including the caller's submit bytes.
-    pub(crate) fn try_submit_raw(&self, bytes: Vec<u8>) -> Result<(), crate::proto::ErrorBody> {
-        self.try_submit(Msg::Raw(bytes))
+    pub(crate) fn try_submit_raw(
+        &self,
+        bytes: Vec<u8>,
+        expected_screen: u64,
+    ) -> Result<(), crate::proto::ErrorBody> {
+        self.try_submit(Msg::Raw(bytes), Some(expected_screen))
     }
 
-    fn try_submit(&self, msg: Msg) -> Result<(), crate::proto::ErrorBody> {
+    fn try_submit(
+        &self,
+        msg: Msg,
+        expected_screen: Option<u64>,
+    ) -> Result<(), crate::proto::ErrorBody> {
+        let shared = self.shared.0.locked();
+        if shared.exited
+            || expected_screen.is_some_and(|generation| generation != shared.generation)
+        {
+            return Err(crate::runtime::err(
+                "not_ready",
+                "terminal changed before input was queued",
+            ));
+        }
         self.tx.try_send(msg).map_err(|e| match e {
             mpsc::TrySendError::Full(_) => {
                 crate::runtime::err("busy", "terminal input queue is full")
@@ -643,6 +664,11 @@ impl Session {
 
     pub fn generation(&self) -> u64 {
         self.shared.0.locked().generation
+    }
+
+    pub(crate) fn matches_screen(&self, generation: u64, exited: bool) -> bool {
+        let shared = self.shared.0.locked();
+        shared.generation == generation && shared.exited == exited
     }
 
     /// Clipboard writes a program requested since the last call.

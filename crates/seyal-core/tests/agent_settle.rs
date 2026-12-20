@@ -88,6 +88,51 @@ fn a_waiter_is_not_released_by_a_changing_screen_and_is_by_a_settled_one() {
 }
 
 #[test]
+fn an_idle_prompt_in_scrollback_cannot_establish_automated_readiness() {
+    let r = Runtime::new();
+    let script = "
+        i=0
+        while [ $i -lt 500 ]; do printf '>\n'; i=$((i+1)); done
+        i=0
+        while [ $i -lt 200 ]; do printf 'output\n'; i=$((i+1)); done
+        echo live-end
+        sleep 60
+    ";
+    let agent = ok(
+        &r,
+        "agent.start",
+        json!({
+            "name":"history", "kind":"generic", "argv":["/bin/sh", "-c", script],
+        }),
+    );
+    let get = || ok(&r, "agent.get", json!({"agent":"history"}));
+    until("the latest output to appear", || {
+        get()["text"]
+            .as_str()
+            .is_some_and(|text| text.contains("live-end"))
+            .then_some(())
+    });
+    ok(
+        &r,
+        "session.scroll",
+        json!({"session":agent["session"],"to":"top"}),
+    );
+    let historical = until("scrollback to show the old prompt", || {
+        let view = get();
+        (view["state"] == "idle").then_some(view)
+    });
+    assert_eq!(historical["lifecycle_state"], "unknown");
+    let waited = ok(
+        &r,
+        "agent.wait",
+        json!({
+            "agents":["history"], "until":["idle"], "timeout_ms":250,
+        }),
+    );
+    assert_eq!(waited["satisfied"], false, "{waited}");
+}
+
+#[test]
 fn an_unstamped_idle_hint_cannot_make_a_static_prompt_ready_after_reported_work() {
     let r = Runtime::new();
     let script = "stty -echo; printf '> '; cat >/dev/null";

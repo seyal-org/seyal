@@ -184,7 +184,7 @@ impl Runtime {
         if mode != "idle" {
             return json!({"mode": mode, "woken": false, "reason": if mode == "off" { "off" } else { "hook_event_only" }});
         }
-        let Ok((v, _)) = self.x_state_in_session(to, Some(sid)) else {
+        let Ok((v, _, evidence)) = self.x_state_with_evidence(to, Some(sid)) else {
             return json!({"mode": mode, "woken": false, "reason": "no_state"});
         };
         let human_busy = self
@@ -216,8 +216,7 @@ impl Runtime {
         if let Some(r) = reason {
             return json!({"mode": mode, "woken": false, "reason": r});
         }
-        let generation = v["submission"]["generation"].as_u64().unwrap_or(0);
-        let sent = self.submit_agent_input(to, sid, generation, || {
+        let sent = self.submit_agent_input(to, sid, evidence, || {
             let s = self.get(sid)?;
             self.x_per(to, sid, |per| {
                 if per.holder.is_some()
@@ -229,6 +228,7 @@ impl Runtime {
                 s.try_submit_raw(
                     format!("[seyal] new agent mail #{id}: read it with agent.mail_read\r")
                         .into_bytes(),
+                    evidence.screen_generation,
                 )?;
                 per.wake_budget -= 1;
                 per.last_wake = Some(std::time::Instant::now());
@@ -363,16 +363,28 @@ impl Runtime {
         });
         let mut remaining = false;
         for n in names {
-            let Ok((v, sid)) = self.x_state(&n) else {
-                self.x_inner(|i| {
-                    if let Some(p) = i.per.get_mut(&n) {
-                        p.queue
-                            .iter_mut()
-                            .filter(|q| q.status == "queued")
-                            .for_each(|q| q.status = "dropped");
-                    }
-                });
-                continue;
+            let (v, sid, evidence) = match self.x_state_with_evidence(&n, None) {
+                Ok(result) => result,
+                Err(e)
+                    if matches!(
+                        e.code.as_str(),
+                        "busy" | "report_changed" | "screen_changed" | "turn_replaced"
+                    ) =>
+                {
+                    remaining = true;
+                    continue;
+                }
+                Err(_) => {
+                    self.x_inner(|i| {
+                        if let Some(p) = i.per.get_mut(&n) {
+                            p.queue
+                                .iter_mut()
+                                .filter(|q| q.status == "queued")
+                                .for_each(|q| q.status = "dropped");
+                        }
+                    });
+                    continue;
+                }
             };
             if crate::agents::ended(&v) {
                 self.x_per(&n, &sid, |p| {
@@ -390,8 +402,7 @@ impl Runtime {
             if !ready || human_busy {
                 continue;
             }
-            let generation = v["submission"]["generation"].as_u64().unwrap_or(0);
-            let sent = self.submit_agent_input(&n, &sid, generation, || {
+            let sent = self.submit_agent_input(&n, &sid, evidence, || {
                 self.x_per(&n, &sid, |p| {
                     let q = p
                         .queue
@@ -399,7 +410,10 @@ impl Runtime {
                         .find(|q| q.status == "queued")
                         .filter(|_| p.holder.is_none())
                         .ok_or_else(|| err("not_ready", "queued prompt is no longer eligible"))?;
-                    s.try_submit_raw(format!("{}\r", q.text).into_bytes())?;
+                    s.try_submit_raw(
+                        format!("{}\r", q.text).into_bytes(),
+                        evidence.screen_generation,
+                    )?;
                     q.status = "delivered";
                     q.delivered_ms = Some(now_ms());
                     Ok(q.id)

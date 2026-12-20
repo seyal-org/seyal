@@ -26,6 +26,8 @@ The receiving agent reports with `agent.result` from its own pane identity. Use 
 
 **Not in release 2026.12.16.** An idle report stamped for the current submission or a recognised idle prompt held for `agent.settle_ms` establishes readiness. Unrecognised output remains unknown even when static. Delegation reports `prompt_submitted: false` when its child never becomes ready during startup.
 
+**Not in release 2026.12.16.** A prompt in scrollback cannot establish readiness. Before sending automatic input or recording observed completion, Seyal checks that the agent's report and the terminal evidence still match the readiness check.
+
 **Not in release 2026.12.16.** When a working report expires or an unstamped idle hint replaces it, a prompt already visible during that work cannot establish readiness or finish the turn. Readiness can come from a terminal report stamped for the current submission, or from later output that changes the text to a settled prompt while the view stays on the same live screen.
 
 **Not in release 2026.12.16.** An unstamped working report received after a correlated terminal report starts a new generation and revokes readiness until an idle report carries the new stamp.

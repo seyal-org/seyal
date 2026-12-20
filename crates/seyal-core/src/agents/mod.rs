@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::{
+    agents_api::StateEvidence,
     proto::ErrorBody,
     runtime::{CallResult, Runtime, err},
 };
@@ -416,7 +417,16 @@ impl Runtime {
     }
 
     fn x_view_in_session(self: &Arc<Self>, name: &str, expected: Option<&str>) -> CallResult {
-        let mut v = self.agent_json(name, true, expected)?;
+        self.x_view_with_evidence(name, expected)
+            .map(|(view, _)| view)
+    }
+
+    fn x_view_with_evidence(
+        self: &Arc<Self>,
+        name: &str,
+        expected: Option<&str>,
+    ) -> Result<(Value, StateEvidence), ErrorBody> {
+        let (mut v, evidence) = self.agent_json_with_evidence(name, true, expected)?;
         let turn = self
             .ext
             .inner
@@ -428,7 +438,7 @@ impl Runtime {
         if let Some(t) = turn {
             v["turn"] = json!({"id": t, "source": "reported"});
         }
-        Ok(v)
+        Ok((v, evidence))
     }
 
     /// Runs `f` on the agent's ext state, replacing it when another session now holds the name.
@@ -483,7 +493,16 @@ impl Runtime {
         name: &str,
         expected: Option<&str>,
     ) -> Result<(Value, String), ErrorBody> {
-        let v = self.x_view_in_session(name, expected)?;
+        self.x_state_with_evidence(name, expected)
+            .map(|(view, session, _)| (view, session))
+    }
+
+    fn x_state_with_evidence(
+        self: &Arc<Self>,
+        name: &str,
+        expected: Option<&str>,
+    ) -> Result<(Value, String, StateEvidence), ErrorBody> {
+        let (v, evidence) = self.x_view_with_evidence(name, expected)?;
         let sid = v["session"].as_str().unwrap_or("").to_string();
         let st = v["lifecycle_state"]
             .as_str()
@@ -494,8 +513,16 @@ impl Runtime {
             .get(name)
             .ok_or_else(|| err("not_found", format!("no agent {name}")))?;
         self.check_agent_session(name, &agent.session, Some(&sid))?;
-        if agent.submission_generation != v["submission"]["generation"].as_u64().unwrap_or(0) {
-            return Err(err("turn_replaced", "another prompt was submitted"));
+        evidence.check_agent(agent)?;
+        if st == "idle"
+            && !self
+                .get(&sid)?
+                .matches_screen(evidence.screen_generation, false)
+        {
+            return Err(err(
+                "screen_changed",
+                "terminal changed during state sampling",
+            ));
         }
         let can_finish = v["lifecycle_source"] == "observed"
             || agent.submission_report.as_ref().is_some_and(|report| {
@@ -508,7 +535,7 @@ impl Runtime {
         if let Some((dir, turn)) = checkpoint {
             self.queue_checkpoint(name, &st, dir, turn);
         }
-        Ok((v, sid))
+        Ok((v, sid, evidence))
     }
 
     /// The state last recorded for this agent's session: set as soon as a report arrives (see
