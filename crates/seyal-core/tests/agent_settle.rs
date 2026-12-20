@@ -88,6 +88,54 @@ fn a_waiter_is_not_released_by_a_changing_screen_and_is_by_a_settled_one() {
 }
 
 #[test]
+fn an_unstamped_idle_hint_cannot_make_a_static_prompt_ready_after_reported_work() {
+    let r = Runtime::new();
+    let script = "stty -echo; printf '> '; cat >/dev/null";
+    ok(
+        &r,
+        "agent.start",
+        json!({
+            "name":"static", "kind":"generic", "argv":["/bin/sh", "-c", script],
+        }),
+    );
+    until("the initial prompt to settle", || {
+        (state(&r, "static") == "idle").then_some(())
+    });
+    let stamp =
+        ok(&r, "agent.prompt", json!({"agent":"static","text":"work"}))["submission"].clone();
+    for reported in ["working", "idle"] {
+        ok(
+            &r,
+            "agent.report",
+            json!({"agent":"static","state":reported}),
+        );
+    }
+    // The display still recognizes the same prompt. Automation must wait for evidence of this turn.
+    assert_eq!(state(&r, "static"), "idle");
+    let wait = || {
+        ok(
+            &r,
+            "agent.wait",
+            json!({
+                "agents":["static"], "until":["idle"], "timeout_ms":250,
+            }),
+        )
+    };
+    assert_eq!(wait()["satisfied"], false);
+    assert_eq!(
+        ok(
+            &r,
+            "agent.report",
+            json!({
+                "agent":"static", "state":"idle", "submission":stamp, "seq":1,
+            })
+        )["applied"],
+        true
+    );
+    assert_eq!(wait()["satisfied"], true);
+}
+
+#[test]
 fn the_settle_window_is_a_setting_with_a_bounded_range() {
     let r = Runtime::new();
     let all = ok(&r, "settings.list", json!({}));

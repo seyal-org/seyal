@@ -124,6 +124,8 @@ struct Shared {
     status: std::collections::VecDeque<String>,
     /// When the screen last changed (None: never).
     changed: Option<std::time::Instant>,
+    /// Most recent PTY output reflected in the published screen.
+    output_at: Option<std::time::Instant>,
 }
 
 /// Observer of raw program output (for opt-in capture). Returns false to detach itself.
@@ -152,6 +154,7 @@ pub struct Snapshot {
     /// Shared, immutable: cloning a snapshot copies a pointer, not the grid.
     pub screen: Arc<Screen>,
     pub generation: u64,
+    pub(crate) output_at: Option<std::time::Instant>,
     /// The child has exited and its output is drained.
     pub exited: bool,
     /// The program's output ended. The child may still be running (`exited` is false then).
@@ -606,6 +609,7 @@ impl Session {
         Snapshot {
             screen: Arc::clone(&s.screen),
             generation: s.generation,
+            output_at: s.output_at,
             exited: s.exited,
             output_ended: s.eof,
         }
@@ -801,6 +805,7 @@ fn run(
     let mut pending: Option<Msg> = None;
     let mut last_publish = std::time::Instant::now();
     let mut awaiting_input_echo = false;
+    let mut output_at = None;
     // Since when the program has been mid synchronized update.
     let mut repaint_since: Option<std::time::Instant> = None;
     while !done {
@@ -832,6 +837,7 @@ fn run(
             batch += 1;
             match m {
                 Msg::Output(bytes) => {
+                    output_at = Some(std::time::Instant::now());
                     input_echo |= std::mem::take(&mut awaiting_input_echo);
                     engine.feed(&bytes);
                     let reply = engine.take_replies();
@@ -1041,6 +1047,7 @@ fn run(
             s.shell_phase = engine.shell_phase();
             s.generation += 1;
             s.changed = Some(std::time::Instant::now());
+            s.output_at = output_at;
             s.bell |= bell;
             s.bracketed = bracketed;
             let room = crate::engine::api::MAX_CLIPBOARD_QUEUE.saturating_sub(s.clipboard.len());

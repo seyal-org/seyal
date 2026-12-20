@@ -441,19 +441,13 @@ pub fn resolve_at(
 pub(crate) fn lifecycle(
     report: Option<&Report>,
     hint: Option<&Report>,
-    (observed, screen_gen): (State, u64),
+    observed: State,
     exited: bool,
     submitted: bool,
-    awaiting_reported_idle: bool,
+    awaiting_evidence: bool,
     limits: Limits,
 ) -> (State, Source) {
     let now = Instant::now();
-    // Expiry removes a report's authority over the display, but cannot turn a
-    // prompt that was already visible during reported work into a completion.
-    let waiting_for_screen = [report, hint]
-        .into_iter()
-        .flatten()
-        .any(|r| !r.set_aside && r.state == State::Working && screen_gen <= r.screen_gen);
     let hint = hint
         .filter(|r| r.is_fresh(now, limits))
         .filter(|r| match r.state {
@@ -463,9 +457,7 @@ pub(crate) fn lifecycle(
             State::Idle | State::Unknown => false,
         });
     let report = report.filter(|r| r.is_fresh(now, limits));
-    let observed = if (awaiting_reported_idle || waiting_for_screen)
-        && matches!(observed, State::Idle | State::Unknown)
-    {
+    let observed = if awaiting_evidence && matches!(observed, State::Idle | State::Unknown) {
         State::Working
     } else {
         observed
@@ -536,6 +528,27 @@ pub(crate) struct ReportDetails {
     pub(crate) wait: Option<WaitIn>,
 }
 
+/// A working report remains a readiness barrier even after its display hint expires or is replaced.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ReportedWork {
+    at: Instant,
+    screen: Option<u64>,
+}
+
+impl ReportedWork {
+    pub(crate) fn screen_fingerprint(text: &str) -> u64 {
+        use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
+        BuildHasherDefault::<DefaultHasher>::default().hash_one(text.trim_end())
+    }
+
+    pub(crate) fn awaits_output(self, text: &str, output_at: Option<Instant>) -> bool {
+        !output_at.is_some_and(|t| t > self.at)
+            || !self
+                .screen
+                .is_some_and(|before| before != Self::screen_fingerprint(text))
+    }
+}
+
 // An absent field is optional. An explicitly supplied value must have the
 // expected shape, including when it is JSON null.
 fn deserialize_present<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
@@ -561,6 +574,7 @@ pub struct Agent {
     pub(crate) submission_seq: u64,
     /// A turn started outside managed input after a correlated terminal report.
     pub(crate) awaiting_reported_idle: bool,
+    pub(crate) reported_work: Option<ReportedWork>,
     /// Shared by the observed fallback and correlated report intake for this generation.
     pub(crate) completion_emitted: bool,
     /// The provider's own conversation id, if the agent or its hook reported it.
@@ -597,7 +611,23 @@ pub(crate) fn next_submission_generation() -> Option<u64> {
 
 impl Agent {
     /// Store an accepted report for lifecycle projection.
-    pub(crate) fn record_report(&mut self, report: Report, correlated: bool, unstamped: bool) {
+    pub(crate) fn record_report(
+        &mut self,
+        report: Report,
+        correlated: bool,
+        unstamped: bool,
+        screen: Option<u64>,
+    ) {
+        if report.state == State::Working {
+            self.reported_work = Some(ReportedWork {
+                at: report.at,
+                screen,
+            });
+        } else if (correlated || self.submission_generation == 0)
+            && matches!(report.state, State::Idle | State::Done | State::Failed)
+        {
+            self.reported_work = None;
+        }
         if correlated {
             self.awaiting_reported_idle &= report.state != State::Idle;
             self.submission_seq = self.submission_seq.max(report.seq);
@@ -716,44 +746,59 @@ mod tests {
     }
 
     #[test]
-    fn expired_work_needs_a_new_screen_or_terminal_report_to_settle() {
+    fn reported_work_needs_new_output_and_changed_text_to_settle() {
         let now = Instant::now();
-        let working = Report {
-            screen_gen: 5,
-            ..report(State::Working, None, now - Duration::from_secs(60))
+        let work = ReportedWork {
+            at: now - Duration::from_secs(60),
+            screen: Some(ReportedWork::screen_fingerprint("> ")),
         };
+        let working = report(State::Working, None, work.at);
         let idle = report(State::Idle, None, now);
-        let project = |correlated, hint, observed, generation, exited| {
+        let project = |correlated, hint, observed, text, output_at, exited| {
             lifecycle(
                 correlated,
                 hint,
-                (observed, generation),
+                observed,
                 exited,
                 true,
-                false,
+                work.awaits_output(text, output_at),
                 limits(30),
             )
         };
-        for (correlated, hint) in [(Some(&working), None), (None, Some(&working))] {
+        // The current hint may be expired working or a later unstamped idle.
+        for hint in [Some(&working), Some(&idle)] {
             assert_eq!(
-                project(correlated, hint, State::Idle, 5, false).0,
-                State::Working
+                project(None, hint, State::Idle, "shifted\n> ", Some(work.at), false).0,
+                State::Working,
+                "a client-only change cannot establish readiness"
             );
             assert_eq!(
-                project(correlated, hint, State::Idle, 6, false).0,
+                project(None, hint, State::Idle, "> ", Some(now), false).0,
+                State::Working,
+                "repainting the same prompt cannot establish readiness"
+            );
+            assert_eq!(
+                project(None, hint, State::Idle, "finished\n> ", Some(now), false).0,
                 State::Idle
             );
             assert_eq!(
-                project(correlated, hint, State::Blocked, 5, false).0,
+                project(None, hint, State::Blocked, "> ", Some(work.at), false).0,
                 State::Blocked
             );
             assert_eq!(
-                project(correlated, hint, State::Idle, 5, true).0,
+                project(None, hint, State::Idle, "> ", Some(work.at), true).0,
                 State::Done
             );
         }
         assert_eq!(
-            project(Some(&idle), Some(&working), State::Idle, 5, false),
+            project(
+                Some(&idle),
+                Some(&working),
+                State::Idle,
+                "> ",
+                Some(work.at),
+                false
+            ),
             (State::Idle, Source::Reported)
         );
     }

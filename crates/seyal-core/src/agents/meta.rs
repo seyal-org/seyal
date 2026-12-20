@@ -524,7 +524,6 @@ impl Runtime {
             });
             return;
         };
-        let screen_gen = self.get(sid).map(|s| s.generation()).unwrap_or(0);
         let mut agents = self.agents.locked();
         let Some(agent) = agents.get_mut(name).filter(|a| a.session == sid) else {
             return;
@@ -578,6 +577,7 @@ impl Runtime {
             true
         });
         if accepted {
+            let (screen_gen, work_screen) = self.report_screen(sid, state);
             let msg = v["message"].as_str().map(|m| sanitize(m, 200, false));
             let reply = (correlated && matches!(state, State::Idle | State::Done | State::Failed))
                 .then(|| v["reply"].as_str().or(v["message"].as_str()))
@@ -598,7 +598,7 @@ impl Runtime {
                 set_aside: false,
                 reply,
             };
-            agent.record_report(report, correlated, submission.is_none());
+            agent.record_report(report, correlated, submission.is_none(), work_screen);
             let checkpoint = (correlated
                 || matches!(state, State::Working | State::Blocked)
                 || (terminal_claim && matches!(state, State::Done | State::Failed)))

@@ -26,7 +26,7 @@ The receiving agent reports with `agent.result` from its own pane identity. Use 
 
 **Not in release 2026.12.16.** An idle report stamped for the current submission or a recognised idle prompt held for `agent.settle_ms` establishes readiness. Unrecognised output remains unknown even when static. Delegation reports `prompt_submitted: false` when its child never becomes ready during startup.
 
-**Not in release 2026.12.16.** When a working report expires, a prompt that was already visible during that work cannot establish readiness or finish the turn. A later settled screen or a terminal report stamped for the current submission can establish completion.
+**Not in release 2026.12.16.** When a working report expires or an unstamped idle hint replaces it, a prompt that was already visible during that work cannot establish readiness or finish the turn. Readiness can come from later terminal output that changes the text to a settled prompt, or from a terminal report stamped for the current submission.
 
 **Not in release 2026.12.16.** An unstamped working report received after a correlated terminal report starts a new generation and revokes readiness until an idle report carries the new stamp.
 
