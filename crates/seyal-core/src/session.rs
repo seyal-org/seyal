@@ -929,9 +929,10 @@ fn run(
                     cursor_blink,
                 } => {
                     let _ = engine.set_theme(palette.as_ref());
-                    if cursor_style.is_some() || cursor_blink.is_some() {
-                        let _ = engine
-                            .update_default_cursor(cursor_style, cursor_blink.unwrap_or(true));
+                    if let Some(style) = cursor_style {
+                        let _ = engine.set_default_cursor(style, cursor_blink.unwrap_or(true));
+                    } else if let Some(blink) = cursor_blink {
+                        let _ = engine.set_default_cursor_blink(blink);
                     }
                     dirty = true;
                 }

@@ -694,8 +694,14 @@ pub(super) fn draw_popup(out: &mut Out, sheet: &SettingsSheet, popup: &Popup, pa
             ]);
             let all = sheet.select_options(s);
             let list = super::filtered_options(sheet, s, filter);
+            let fonts = matches!(s.ctl, Ctl::Font | Ctl::Chips);
             // A long list gets a search field: typing narrows it.
-            let searchable = all.len() > 8 || matches!(s.ctl, Ctl::Font | Ctl::Chips);
+            let searchable = all.len() > 8 || fonts;
+            let kind = if fonts {
+                HitKind::FontOption
+            } else {
+                HitKind::Option
+            };
             let shown = list.len().clamp(1, 8);
             let first = highlight
                 .saturating_sub(shown.saturating_sub(1))
@@ -767,15 +773,7 @@ pub(super) fn draw_popup(out: &mut Out, sheet: &SettingsSheet, popup: &Popup, pa
                     13.0,
                     on,
                 );
-                out.hit(
-                    r,
-                    Target::Pick(n),
-                    label,
-                    HitKind::Option,
-                    "",
-                    Some(on),
-                    true,
-                );
+                out.hit(r, Target::Pick(n), label, kind, "", Some(on), true);
             }
         }
         Popup::Files {

@@ -304,12 +304,21 @@ fn imported_extended_colours_apply_to_a_live_pty_without_losing_cells() {
         "settings.set",
         json!({"key": "term.cursor_style", "value": "bar"}),
     );
-    let sid = draw(
+    // Wait for input that Core can send only after it has queued the startup cursor.
+    // Clear any initial echo if that input arrived before stty disabled it.
+    let script = r#"stty -echo
+        IFS= read -r start || exit
+        printf '\033[H\033[2J\033[3 q\033[38;5;196mA\033[48;5;255mB\033[0mC\033[38;2;5;10;15mD'
+        IFS= read -r reset || exit
+        printf '\033[0 q'
+        sleep 60"#;
+    let sid = s(&ok(
         &r,
-        40,
-        4,
-        r"\033[3 q\033[38;5;196mA\033[48;5;255mB\033[0mC\033[38;2;5;10;15mD",
-    );
+        "session.create",
+        json!({"argv": ["/bin/sh", "-c", script], "cols": 40, "rows": 4}),
+    )["session"]);
+    send(&r, &sid, "\r");
+    wait_text(&r, &sid, "ABCD");
     let before = screen(&r, &sid);
     assert_eq!(before["cursor_style"], "underline");
     assert_eq!(before["cursor_blink"], true);
@@ -345,7 +354,13 @@ fn imported_extended_colours_apply_to_a_live_pty_without_losing_cells() {
         let updated = screen(&r, &sid);
         rgb(&updated["rows"][0][0]).0 == 18 && updated["cursor_blink"] == false
     });
-    assert_eq!(screen(&r, &sid)["cursor_style"], "bar");
+    assert_eq!(screen(&r, &sid)["cursor_style"], "underline");
+    // The program can select the session's original default shape with the new blink setting.
+    send(&r, &sid, "\r");
+    until("the session's default cursor restored", || {
+        let updated = screen(&r, &sid);
+        updated["cursor_style"] == "bar" && updated["cursor_blink"] == false
+    });
     assert_eq!(rows_text(&r, &sid)[0], "ABCD");
     let (red, green, blue, ..) = rgb(&cell(&r, &sid, 0, 0));
     assert_eq!((red, green, blue), (18, 52, 86));

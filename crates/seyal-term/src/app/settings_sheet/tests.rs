@@ -556,6 +556,32 @@ fn an_ellipsized_font_choice_has_its_full_accessible_value() {
 }
 
 #[test]
+fn font_picker_options_keep_distinct_sanitized_names() {
+    let mut app = open();
+    goto(&mut app, "Terminal");
+    let suffixes = [" \u{202e}Alpha", " \u{202e}Bravo"];
+    let prefix = "F".repeat(seyal_protocol::limits::SETTING_TEXT_BYTES - suffixes[0].len());
+    let families = suffixes.map(|suffix| format!("{prefix}{suffix}"));
+    let settings = app.settings_sheet.as_mut().unwrap();
+    *settings.fonts.lock().unwrap() = Some(families.to_vec());
+    settings.fonts_started = true;
+
+    let target = Target::Select("term.font_family".into());
+    reveal(&mut app, &target);
+    app.settings_activate(target);
+    let update = app.accessible_tree(&mut AccessibilityIds::default(), &[], &app.geometry());
+    let names: Vec<_> = update
+        .nodes
+        .iter()
+        .filter(|(_, n)| n.role() == accesskit::Role::ListBoxOption)
+        .filter_map(|(_, n)| n.label())
+        .filter(|name| name.starts_with('F'))
+        .collect();
+    let expected = families.map(|family| family.replace('\u{202e}', "<U+202E>"));
+    assert_eq!(names, expected.each_ref().map(String::as_str));
+}
+
+#[test]
 fn a_text_setting_commits_on_enter_and_cancels_on_escape() {
     let mut app = open();
     goto(&mut app, "Terminal");
