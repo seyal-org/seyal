@@ -58,10 +58,10 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 
 | Key | Default | Use |
 | --- | --- | --- |
-| `ui.sidebar` | `"expanded"` | Show the sidebar in full, as a rail of tab tiles (`collapsed`, called Rail in Settings), or hide it. When visible, the development sidebar includes **Agents & processes**. Its rail uses tab tiles (**Not in release 2026.12.16**). |
+| `ui.sidebar` | `"expanded"` | Show the sidebar in full, as a rail (`collapsed`, called Rail in Settings), or hide it. When visible, the development sidebar includes **Agents & processes**. The rail shows tab tiles when `ui.tabs = "sidebar"`. (**Not in release 2026.12.16**) |
 | `ui.project_markers` | `".git,.hg,.jj,.svn"` | Names that mark the top folder of a project, separated by commas. A tab you have not renamed is named after the project its terminal is in, so `cd docs` inside `my-app` keeps the tab called `my-app`. Without a marker the tab uses the folder name. **Not in release 2026.12.16.** |
 | `ui.tabs` | `"sidebar"` | Where the active workspace's tabs are listed: in the sidebar or in the title bar (`titlebar`). In **Tab placement**, **Sidebar** and **Rail** set both `ui.tabs` and `ui.sidebar`. **Title bar** sets only `ui.tabs`. A visible sidebar then shows just **Agents & processes**. **Not in release 2026.12.16.** |
-| `ui.sidebar_mode` | `"panes"` | What the sidebar lists: the active workspace's tabs (`tabs`), those tabs with the active tab's panes under it (`panes`), or every workspace with its tabs nested under it (`workspaces`). In Settings, **Sidebar depth** appears when `ui.tabs = "sidebar"`. The rail always lists tabs of the active workspace. (**Not in release 2026.12.16**) In the release the modes are workspaces only, workspaces and tabs, or workspaces, tabs and panes. |
+| `ui.sidebar_mode` | `"panes"` | What the full sidebar lists: the active workspace’s tabs (`tabs`), those tabs with any multi-pane tab expandable (`panes`), or every workspace with its tabs nested under it (`workspaces`). **Sidebar depth** appears in Settings when `ui.tabs = "sidebar"`. In that placement the rail lists the active workspace’s tab tiles. (**Not in release 2026.12.16**) In the release the modes are workspaces only, workspaces and tabs, or workspaces, tabs and panes. |
 | `ui.sidebar_width` | `41` | Width of the expanded sidebar, in steps of about 6 points (41 is about 256 points). Resize by dragging the sidebar edge. The 41-cell default is **Not in release 2026.12.16**. The release default is 32. |
 | `ui.sidebar_padding` | `14` | Space at the sides of the sidebar rows. (**Not in release 2026.12.16**) The release default is `7`. |
 | `ui.sidebar_spacing` | `2` | Space between sidebar rows. (**Not in release 2026.12.16**) The release default is `7`. |
@@ -93,7 +93,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `confirm.pane` | `true` | In release 2026.12.16, this controls confirmation for idle panes. Running work still prompts. On the development branch, this controls confirmation for panes running a program, and idle panes generally close immediately. Seyal still asks if an agent in the pane has a pending request or the close would also close the workspace. (**Not in release 2026.12.16**) |
 | `confirm.tab` | `true` | Ask before closing an idle tab. |
 | `confirm.workspace` | `true` | Ask before closing an idle workspace. |
-| `quit.behavior` | `"ask"` | What closing the window or quitting does while programs or agents are running. Ask lists them first. Stop still asks if a request is pending or an agent is working, blocked or has unknown state. (Not in release 2026.12.16) |
+| `quit.behavior` | `"ask"` | Controls window close and **Cmd+Q**. With `ask`, Seyal prompts when it lists running programs, agents or jobs. With only idle shells listed, **Cmd+Q** stops the service and closing the window keeps it running. `stop` still asks if a request is pending or an agent is working, blocked or has unknown state. The macOS Quit menu exits the window and keeps the service running. (**Not in release 2026.12.16**) |
 | `term.focus_follows_pointer` | `false` | Focus the pane under the pointer when it moves. |
 
 ### Agents & attention
@@ -173,7 +173,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `mcp.profile` | `"curated"` | Offer agents a short curated set of Seyal's actions, or every action. |
 | `mcp.tools_allow` | `""` | Actions to add to the short list, separated by commas. |
 | `mcp.tools_deny` | `""` | Tools to hide from agents, separated by commas. |
-| `update.release_source` | `""` | The https address Seyal checks for newer releases. Empty uses the project's GitHub releases. Only you can change it: a program needs your approval. |
+| `update.release_source` | `""` | HTTPS address for manual and automatic window update checks. Empty uses the project’s GitHub releases. Pass a `source` argument to use another address with `seyal --ctl update.latest`. Changing the setting requires approval. |
 | `core.restore` | `"on"` | When Seyal's background service starts, recreate the saved layout with fresh shells. |
 
 ### Limits

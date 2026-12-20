@@ -200,11 +200,9 @@ The Codex event names are unverified against a live Codex.
 `timeline.states` (default on), `timeline.snapshots` (default off), `timeline.scope`, `timeline.snapshot_interval_secs`, `timeline.pane_bytes`, `timeline.total_bytes` and `timeline.max_age_mins` control the in-memory [pane timeline](timeline.md); screen snapshots are opt-in.
 
 **Update check** (`[update]`). Seyal sends no telemetry. The check is one plain `GET` of the latest-release document, with
-no identifier beyond the User-Agent `seyal-update-check`, a 10 s limit and a 256 KiB cap, over https only. The release palette entry is **update: check for updates**. On the development branch it is **Check for Updates**. (**Not in release 2026.12.16** applies to the new label.) You can also run `seyal-term --ctl update.latest ['{"source":"https://…"}']`, which
-prints the reply and exits 2 on failure. If you set `update.auto_check = true` (default `false`), the check runs at most once a day
-on start (`update.last_check_status` holds the UTC date; it lives in the settings store, not in `config.toml`). `update.release_source`
-replaces the default `https://api.github.com/repos/seyal-org/seyal/releases/latest`; the `--ctl` form takes its source from
-its own argument, since it starts no runtime. The notice shows only a tag that parsed as a calendar date, and says to run
+no identifier beyond the User-Agent `seyal-update-check`, a 10 s limit and a 256 KiB cap, over https only. The release palette entry is **update: check for updates**. On the development branch it is **Check for Updates**. (**Not in release 2026.12.16** applies to the new label.) `update.release_source` sets the address for manual and automatic window checks. An empty value uses the project’s GitHub latest-release endpoint. If you set `update.auto_check = true` (default `false`), the window checks at most once a day at startup. `update.last_check_status` holds the UTC date in the settings store.
+
+`seyal-term --ctl update.latest` uses the built-in GitHub address unless you supply a `source` argument. For example, `seyal-term --ctl update.latest '{"source":"https://example.com/releases/latest"}'` prints the reply and exits 2 on failure. The notice shows only a tag that parsed as a calendar date, and says to run
 `brew upgrade --cask seyal`: Homebrew stays the installer, nothing is downloaded or installed. A newer release stays on the
 banner line; "up to date" and failures (offline, timeout, rate limit, bad answer) are a short toast for a manual check and
 silent for the automatic one. A build without a release version (a development build) is never told to upgrade. The check
@@ -260,10 +258,10 @@ table or from the website's settings reference, or when a default differs.
 
 | Key | Default | Saved by the Settings window to | What it does |
 | --- | --- | --- | --- |
-| `ui.sidebar` | `"expanded"` | config file | The sidebar: hidden, a rail of tab tiles (`collapsed`, shown as Rail in Settings, about 80 pt), or full rows (`expanded`). Shown, it always lists agents and background processes in a pinned section under the tabs (on the rail, agents are small status tiles). Cmd+\ switches full and rail. Dragging the expanded sidebar narrower than about 210 pt switches it to the rail; dragging the rail out switches it back |
+| `ui.sidebar` | `"expanded"` | config file | Hide the sidebar, show the rail (`collapsed`, about 80 pt), or show full rows (`expanded`). It lists agents and background processes when visible. The rail shows tab tiles when `ui.tabs = "sidebar"`. Cmd+\ switches between full and rail. Drag the edge below about 210 pt to switch to rail, or out to switch back. (**Not in release 2026.12.16** applies to the rail and Agents & processes.) |
 | `ui.project_markers` | `".git,.hg,.jj,.svn"` | config file | File or folder names (comma separated, each one name, never a path; at most 16) that mark the top of a project. A tab nobody renamed is named after the nearest folder at or above its focused pane's directory that holds one; none found, the pane's own folder. Core finds it for local panes only and never counts the home folder or anything above it |
 | `ui.tabs` | `"sidebar"` | config file | Where the active workspace's tabs are listed (in **Tab placement**, **Sidebar** and **Rail** set `ui.tabs` and `ui.sidebar`, while **Title bar** sets only `ui.tabs`): in the sidebar, or as capsules in a tray in the title bar (`titlebar`). With `titlebar` the sidebar stays and shows only the agents and processes section, at full height; tabs also move to the title bar whenever the sidebar is hidden or the window is too narrow for it. No row of tabs sits under the title bar in either case |
-| `ui.sidebar_mode` | `"panes"` | config file | What the sidebar lists: the active workspace's tabs (`tabs`), those tabs with the active tab's panes nested under it (`panes`), or every workspace as a group header with its tabs nested under it (`workspaces`). The title-bar workspace dropdown is there at every depth. **Sidebar depth** is shown when `ui.tabs = "sidebar"`. The rail always lists the active workspace’s tabs |
+| `ui.sidebar_mode` | `"panes"` | config file | The full sidebar lists the active workspace’s tabs (`tabs`), those tabs with any multi-pane tab expandable (`panes`), or every workspace with its tabs nested under it (`workspaces`). The rail shows the active workspace’s tab tiles when `ui.tabs = "sidebar"`. **Sidebar depth** is available in Settings with that placement. (**Not in release 2026.12.16** applies to development sidebar modes and placement.) |
 | `ui.sidebar_width` | `41` | config file | Sidebar width in cells when expanded; one cell is 174/28 pt, so 41 is about 256 pt. Double-click the sidebar’s edge to reset its width |
 | `ui.sidebar_padding` | `14` | config file | Horizontal sidebar padding in logical points |
 | `ui.sidebar_spacing` | `2` | config file | Space between sidebar tab rows in logical points |
@@ -295,7 +293,7 @@ table or from the website's settings reference, or when a default differs.
 | `confirm.pane` | `true` | app data | In release 2026.12.16, controls confirmation for idle panes. Running work still prompts. On the development branch, controls confirmation for panes running a program. A pending request from an agent in the pane or a close that would also close the workspace still asks when this is off. (**Not in release 2026.12.16**) |
 | `confirm.tab` | `true` | app data | Ask before closing a tab that has nothing running (turned off by "Don't ask again") |
 | `confirm.workspace` | `true` | app data | Ask before closing a workspace that has nothing running (turned off by "Don't ask again") |
-| `quit.behavior` | `"ask"` | app data | When closing the window or quitting, ask what to do, keep work running or stop it. Stop still asks if a request is pending or an agent is working, blocked or has unknown state. (**Not in release 2026.12.16**) |
+| `quit.behavior` | `"ask"` | app data | Controls window close and Cmd+Q. With `ask`, Seyal prompts when it lists running programs, agents or jobs. With only idle shells listed, Cmd+Q stops the service and closing the window keeps it running. `stop` still asks if a request is pending or an agent is working, blocked or has unknown state. The macOS Quit menu exits the window and keeps the service running. (**Not in release 2026.12.16**) |
 | `term.focus_follows_pointer` | `false` | config file | Focus the pane under the pointer when it moves |
 
 ### Agents & attention
@@ -375,7 +373,7 @@ table or from the website's settings reference, or when a default differs.
 | `mcp.profile` | `"curated"` | app data | Tools the MCP server offers agents: a short curated set, or every action |
 | `mcp.tools_allow` | `""` | app data | Extra action names (comma separated) to expose as MCP tools in the curated profile |
 | `mcp.tools_deny` | `""` | app data | MCP tool names (comma separated) to hide from agents |
-| `update.release_source` | `""` | app data | https address of the latest-release document the update check reads. Empty uses the project's GitHub releases (see docs/config.md) (needs consent: a person must change it) |
+| `update.release_source` | `""` | app data | HTTPS address for manual and automatic window update checks. Empty uses the project’s GitHub releases. For a CLI override, pass `source` to `update.latest`. Changing the setting requires approval |
 | `core.restore` | `"on"` | app data | Recreate the saved layout with new shells when the daemon starts |
 
 ### Limits

@@ -18,6 +18,7 @@ description: "Find the default shortcuts and inspect your effective bindings."
 | Open or close the [Connections popover](/terminal/connecting-machines/#see-your-connections) (**Not in release 2026.12.16**) | Cmd+Shift+K |
 | View activity. The development branch opens the right panel’s Activity view (**Not in release 2026.12.16**). | Cmd+Option+0 |
 | [Undo a pane close](/terminal/session-state/) | Cmd+Shift+T |
+| [Quit with `quit.behavior`](/terminal/session-state/) (**Not in release 2026.12.16**). With the default `"ask"`, quitting stops the service immediately when Seyal lists only idle shells. | Cmd+Q |
 | Rename the pane / tab / workspace | Ctrl+Shift+F2 / Ctrl+Shift+F3 / Ctrl+Shift+F4 |
 | Show changes / files | Cmd+Shift+G / Cmd+Shift+O |
 | Jump to a blocked agent. Panes with pending requests also count on the development branch (**Not in release 2026.12.16**). | Cmd+J |

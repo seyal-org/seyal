@@ -5,7 +5,15 @@ description: Upgrade your installed app and prepare for runtime changes.
 
 ## Check for a newer release
 
-Run `seyal --ctl update.latest`, or press **Cmd+Shift+P** and search for **update: check for updates** in release 2026.12.16. The development palette calls it **Check for Updates**. (**Not in release 2026.12.16** applies to the new label.) The check sends one request to the GitHub latest-release address and reports whether a newer release exists. It never downloads or installs anything. The notice suggests the Homebrew command. For an archive install, download the new archive. Set `update.release_source` to check another address, or set `update.auto_check` to `true` to check once a day at startup.
+In release 2026.12.16, press **Cmd+Shift+P** and search for **update: check for updates**. The development palette calls it **Check for Updates**. (**Not in release 2026.12.16** applies to the new label.) The window checks the project’s GitHub latest-release address by default. `update.release_source` changes the destination for window checks, including automatic checks when `update.auto_check = true`.
+
+The CLI command `seyal --ctl update.latest` uses the built-in GitHub address by default. To check a different latest-release endpoint from the CLI, pass its HTTPS URL as `source`.
+
+```sh
+seyal --ctl update.latest '{"source":"https://example.com/releases/latest"}'
+```
+
+The check reports whether a newer release exists. Install the update yourself using Homebrew or the archive below.
 
 ## Homebrew
 

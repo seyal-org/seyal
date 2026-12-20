@@ -20,7 +20,8 @@
 | One service per name | exclusive `flock` on `<socket>.lock` before the stale-socket check; a second service exits. The default session also refuses to start beside another live daemon of the same user (old in-window runtime, `seyald`). |
 | Stale socket | a connect that fails means leftover; it is removed on the next start. |
 | Protocol bump | the new window talks to a new socket; the old service keeps its shells until stopped. `seyal-term --stop-all` stops every service. |
-| Quit everything | `app.quit_all {confirm:true}` (the palette prompts for the confirmation; closing the window or Cmd+Q asks in the "Close Seyal?" dialog only when something is running, see `term-keys.md`); the layout is kept. `session.running` lists what is running. |
+| Stop the service and end all shells | Release 2026.12.16 uses `app.quit_all {confirm:true}` from the palette. On the development branch, press **Tab**, choose **Quit Seyal and End All Shells**, and confirm with the button. The palette runs `core.stop` and keeps the saved layout. An explicit `core.stop` request with `discard:true` deletes the saved layout and requires `confirm:"discard"`. |
+| Close or quit the window | On the development branch, with `quit.behavior = "ask"`, closing the window keeps idle shells running and Cmd+Q ends them without a dialog when `session.running` lists no running items. **Quit Seyal** in the macOS menu exits the window and leaves the background service running. See [keyboard bindings](term-keys.md). (**Not in release 2026.12.16**) |
 | Named sessions | `--session NAME`, `session start NAME`, `session list` (running and saved), `--ctl --session NAME ...`. |
 | `--local` | old behaviour: the window hosts its own runtime (shells end with it). Used by tests, `--bench`, `--snapshot`. |
 

@@ -28,6 +28,8 @@ One exception comes from macOS, not Seyal. macOS adds Enter Full Screen (⌃⌘F
 
 **Cmd+,** opens **Settings…** even though its menu item has no shortcut label. (**Not in release 2026.12.16**)
 
+**Quit Seyal** in the Seyal menu or the menu-bar icon exits the window and leaves the background service running. **Cmd+Q** follows `quit.behavior`. With the default `"ask"`, it stops the service without a dialog when Seyal lists only idle shells. See [session state](/terminal/session-state/).
+
 ## The menu-bar icon
 
 With **Show Seyal in the menu bar** on (Settings > General, on by default), an icon in the menu bar lists your agents and notices so you can reach the terminal while the window is minimised, on another desktop or behind other apps. The badge shows the **Needs you** count for blocked agents, pending requests and uncleared problems. (**Not in release 2026.12.16**)

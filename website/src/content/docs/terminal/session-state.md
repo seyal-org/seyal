@@ -8,8 +8,10 @@ description: "Understand when shells stay live and when Seyal opens fresh ones."
 | Action | Result |
 | --- | --- |
 | Close a window connected to the background service | Release 2026.12.16 leaves the service and its shells running. On the development branch, set `quit.behavior = "keep"` or choose **Keep running in background and close** if prompted. (**Not in release 2026.12.16**) |
+| Press **Cmd+Q** | On the development branch, the default `quit.behavior = "ask"` shows a dialog when Seyal lists running programs, agents, or jobs. When it lists only idle shells, **Cmd+Q** stops the service without asking. (**Not in release 2026.12.16**) |
+| Choose **Quit Seyal** from the macOS menu | On the development branch, the menu item exits the window and leaves the background service running. (**Not in release 2026.12.16**) |
 | Close a pane | Press **Cmd+Shift+T** to reopen a retained pane with its shell if its tab is still open and unchanged. Closing a tab’s last pane also removes that tab if another tab remains in the workspace, so undo is unavailable. On the development branch, closing the last pane of a workspace’s only tab closes the workspace if another workspace remains. That also prevents undo. (**Not in release 2026.12.16** applies to closing the workspace.) |
-| Choose **Quit Seyal and end all shells** in the palette | Confirm to end the service’s shells and keep the saved layout. On the development branch, press **Tab** to show advanced commands before choosing **Quit Seyal and End All Shells**, then type `discard` in the confirmation. (**Not in release 2026.12.16** applies to the advanced command and typed confirmation.) |
+| Choose **Quit Seyal and end all shells** in the palette | Confirm the stop to end the service’s shells and keep the saved layout. On the development branch, press **Tab** to show advanced commands before selecting **Quit Seyal and End All Shells**. (**Not in release 2026.12.16** applies to the advanced palette step.) |
 | Restart the service or Mac | Seyal can restore the layout and working directories with fresh shells. Restart any programs you still need. |
 
 
