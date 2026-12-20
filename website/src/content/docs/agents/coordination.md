@@ -26,6 +26,14 @@ The receiving agent reports with `agent.result` from its own pane identity. Use 
 
 **Not in release 2026.12.16.** An idle report stamped for the current submission or a recognised idle prompt held for `agent.settle_ms` establishes readiness. Unrecognised output remains unknown even when static. Delegation reports `prompt_submitted: false` when its child never becomes ready during startup.
 
+**Not in release 2026.12.16.** An unstamped working report received after a correlated terminal report starts a new generation and revokes readiness until an idle report carries the new stamp.
+
+**Not in release 2026.12.16.** Completion emits one `agent.state` event per submission with `turn_finished: true` and the `submission` stamp. A correlated terminal report can trigger it as soon as Seyal accepts the report, even when nobody reads the agent state or waits for the turn.
+
+**Not in release 2026.12.16.** Live fan workers hold their slots, and live children keep the group unsettled, until the lifecycle shows a correlated terminal result. Process exit also settles a worker or child.
+
+**Not in release 2026.12.16.** Reinstall legacy hooks to order work and approval reports by their append positions in the report file. Both reports can be applied in order when the hooks run in the same second.
+
 ## Read an agent’s reply
 
 Before the first managed submission, the current pane occupant's hook can record an initial reply in its thread. After a submission, a hook needs the matching stamp to record a reply.

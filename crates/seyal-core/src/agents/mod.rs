@@ -204,7 +204,9 @@ pub(crate) struct Per {
     pub token: String,
     pub report_path: Option<std::path::PathBuf>,
     pub report_offset: u64,
+    pub report_file_epoch: u64,
     pub report_seq: u64,
+    pub report_append_seq: u64,
     pub report_done: bool,
     pub control_path: Option<std::path::PathBuf>,
     pub control_seq: u64,
@@ -245,7 +247,9 @@ impl Per {
             token: random_token(),
             report_path: None,
             report_offset: 0,
+            report_file_epoch: 0,
             report_seq: 0,
+            report_append_seq: 0,
             report_done: false,
             control_path: None,
             control_seq: 0,
@@ -310,7 +314,6 @@ pub(crate) struct Attempt {
     pub branch: String,
     pub baseline: String,
     pub status: String,
-    pub saw_work: bool,
     pub error: Option<String>,
     /// Last observed verification run (`fan.verify`).
     pub verify: Option<Value>,
@@ -461,6 +464,16 @@ impl Runtime {
     }
 
     /// View plus ext bookkeeping (identity, unread transitions). Returns (view, session).
+    fn lifecycle_settled(view: &Value) -> bool {
+        view["process"]["exited"] == true
+            || (!view["submission"].is_null()
+                && view["lifecycle_source"] == "reported"
+                && matches!(
+                    view["lifecycle_state"].as_str(),
+                    Some("idle" | "done" | "failed")
+                ))
+    }
+
     pub(crate) fn x_state(self: &Arc<Self>, name: &str) -> Result<(Value, String), ErrorBody> {
         self.x_state_in_session(name, None)
     }

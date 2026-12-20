@@ -51,6 +51,14 @@
   again, and are dropped if it has moved on (a quick answer that shows as work on the screen).
   The state and `agent.state` are immediate.
 
+**Not in release 2026.12.16.** An unstamped working report received after a correlated terminal report starts a new generation and revokes readiness until an idle report carries the new stamp.
+
+**Not in release 2026.12.16.** Completion emits one `agent.state` event per submission with `turn_finished: true` and the `submission` stamp. A correlated terminal report can trigger it as soon as Seyal accepts the report, even when nobody reads the agent state or waits for the turn.
+
+**Not in release 2026.12.16.** Live fan workers hold their slots, and live children keep the group unsettled, until the lifecycle shows a correlated terminal result. Process exit also settles a worker or child.
+
+**Not in release 2026.12.16.** Reinstall legacy hooks to order work and approval reports by their append positions in the report file. Both reports can be applied in order when the hooks run in the same second.
+
 ## Failed
 
 `failed` is a terminal state like `done`: something went wrong and the agent is not working on it.

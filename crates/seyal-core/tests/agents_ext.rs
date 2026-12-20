@@ -1285,3 +1285,31 @@ fn mail_is_verified_bounded_granted_and_wake_never_pastes_the_body() {
         "invalid_params"
     );
 }
+
+#[test]
+fn legacy_work_and_approval_reports_are_ordered_within_one_second() {
+    let r = rt();
+    let snippet = ok(&r, "integration.hook_snippet", json!({"kind":"claude"}));
+    let hooks = &snippet["content"]["hooks"];
+    let command = |name: &str| hooks[name][0]["hooks"][0]["command"].as_str().unwrap();
+    let script = format!(
+        "date() {{ printf '123\\n'; }}\n{}\nread proceed\n{}\nsleep 60",
+        command("UserPromptSubmit"),
+        command("PermissionRequest")
+    );
+    start(&r, "legacy-order", "fake", &script);
+    until("legacy work applied", 10, || {
+        let v = ok(&r, "agent.get", json!({"agent":"legacy-order"}));
+        (v["state"] == "working" && v["source"] == "reported").then_some(())
+    });
+    ok(
+        &r,
+        "agent.keys",
+        json!({"agent":"legacy-order","keys":["Enter"]}),
+    );
+    let v = until("legacy approval applied", 10, || {
+        let v = ok(&r, "agent.get", json!({"agent":"legacy-order"}));
+        (v["state"] == "blocked").then_some(v)
+    });
+    assert_eq!(v["wait"]["kind"], "approval");
+}

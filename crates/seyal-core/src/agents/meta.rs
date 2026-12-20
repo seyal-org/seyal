@@ -414,18 +414,22 @@ impl Runtime {
     ) -> Result<(), ErrorBody> {
         let sid = self.x_session(name)?;
         self.check_agent_session(name, &sid, expected)?;
-        let Some((path, saved_offset, token)) = self.x_inner(|i| {
-            i.per
-                .get(name)
-                .filter(|p| p.session == sid)
-                .map(|p| (p.report_path.clone(), p.report_offset, p.token.clone()))
+        let Some((path, mut saved_offset, mut epoch, token)) = self.x_inner(|i| {
+            i.per.get(name).filter(|p| p.session == sid).map(|p| {
+                (
+                    p.report_path.clone(),
+                    p.report_offset,
+                    p.report_file_epoch,
+                    p.token.clone(),
+                )
+            })
         }) else {
             return Ok(());
         };
         // The same channel arrives in-band as OSC 7501; the token still has to match.
         if let Ok(session) = self.get(&sid) {
             for body in session.take_status().iter().take(64) {
-                self.apply_report(name, &sid, &token, body);
+                self.apply_report(name, &sid, &token, body, None);
             }
         }
         let Some(path) = path else { return Ok(()) };
@@ -433,15 +437,31 @@ impl Runtime {
             return Ok(());
         };
         let len = f.metadata().map(|m| m.len()).unwrap_or(0);
-        let off = if len < saved_offset { 0 } else { saved_offset };
-        if len == off {
+        if len < saved_offset {
+            let Some(new_epoch) = self.x_inner(|i| {
+                let p = i.per.get_mut(name).filter(|p| {
+                    p.session == sid
+                        && p.report_offset == saved_offset
+                        && p.report_file_epoch == epoch
+                })?;
+                p.report_file_epoch = p.report_file_epoch.checked_add(1)?;
+                p.report_offset = 0;
+                p.report_append_seq = 0;
+                Some(p.report_file_epoch)
+            }) else {
+                return Ok(());
+            };
+            saved_offset = 0;
+            epoch = new_epoch;
+        }
+        if len == saved_offset {
             return Ok(());
         }
         // Read at most REPORT_READ bytes; a longer backlog is skipped to its tail.
-        let start = if len - off > REPORT_READ {
+        let start = if len - saved_offset > REPORT_READ {
             len - REPORT_READ
         } else {
-            off
+            saved_offset
         };
         let _ = f.seek(SeekFrom::Start(start));
         let mut buf = vec![];
@@ -453,13 +473,21 @@ impl Runtime {
             .map(|i| i + 1)
             .unwrap_or(0);
         let consumed = start + end as u64;
-        let text = String::from_utf8_lossy(&buf[..end]).to_string();
-        for line in text.lines().take(64) {
-            self.apply_report(name, &sid, &token, line);
+        let mut position = start;
+        for line in buf[..end].split_inclusive(|b| *b == b'\n').take(64) {
+            position += line.len() as u64;
+            self.apply_report(
+                name,
+                &sid,
+                &token,
+                &String::from_utf8_lossy(line),
+                Some((epoch, position)),
+            );
         }
         self.x_inner(|i| {
             if let Some(p) = i.per.get_mut(name).filter(|p| p.session == sid)
                 && p.report_offset == saved_offset
+                && p.report_file_epoch == epoch
             {
                 p.report_offset = consumed;
             }
@@ -468,7 +496,14 @@ impl Runtime {
     }
 
     /// Validates one report (a file line or an OSC 7501 body) and applies it.
-    fn apply_report(self: &Arc<Self>, name: &str, sid: &str, token: &str, line: &str) {
+    fn apply_report(
+        self: &Arc<Self>,
+        name: &str,
+        sid: &str,
+        token: &str,
+        line: &str,
+        position: Option<(u64, u64)>,
+    ) {
         // The optional wait is validated and masked before any lock is taken.
         let wait = serde_json::from_str::<Value>(line).ok().and_then(|v| {
             let state = report_state(&v);
@@ -493,6 +528,9 @@ impl Runtime {
         let ok_token = v["token"].as_str() == Some(token);
         let state = report_state(&v);
         let seq = v["seq"].as_u64().unwrap_or(0);
+        // Legacy hooks append to the occupant’s file. Its byte positions order their
+        // reports independently of explicit adapter sequences and wall-clock time.
+        let append_seq = position.filter(|_| v["ordering"] == "append");
         let submission =
             serde_json::from_value::<crate::agent::Submission>(v["submission"].clone()).ok();
         let correlated = submission
@@ -503,17 +541,28 @@ impl Runtime {
             let Some(p) = i.per.get_mut(name).filter(|p| p.session == sid) else {
                 return false;
             };
-            if !ok_token || state == State::Unknown || seq == 0 || seq <= p.report_seq {
+            let ordered = if let Some((epoch, seq)) = append_seq {
+                epoch == p.report_file_epoch && seq > p.report_append_seq
+            } else {
+                seq > p.report_seq
+            };
+            if !ok_token || state == State::Unknown || !ordered {
                 p.reports_rejected += 1;
                 return false;
             }
             // Lifecycle: nothing follows done except done.
-            if p.report_done && state != State::Done {
+            let starts_turn = submission.is_none() && agent.starts_reported_turn(state);
+            if p.report_done && state != State::Done && !starts_turn {
                 p.reports_rejected += 1;
                 return false;
             }
-            p.report_seq = seq;
-            p.report_done |= terminal_claim && state == State::Done;
+            if let Some((_, seq)) = append_seq {
+                p.report_append_seq = seq;
+            } else {
+                p.report_seq = seq;
+            }
+            p.report_done =
+                (p.report_done && !starts_turn) || (terminal_claim && state == State::Done);
             if let Some(t) = v["turn"].as_str() {
                 let t = sanitize(t, 64, false);
                 p.turn = (!t.is_empty()).then_some(t);
@@ -544,16 +593,18 @@ impl Runtime {
                 set_aside: false,
                 reply,
             };
-            if correlated {
-                agent.submission_report = Some(report.clone());
-            }
-            agent.report = Some(report);
+            let completion = agent
+                .record_report(report, correlated, submission.is_none())
+                .then(|| Self::agent_completion(agent, state));
             let checkpoint = (correlated
                 || matches!(state, State::Working | State::Blocked)
                 || (terminal_claim && matches!(state, State::Done | State::Failed)))
             .then(|| self.note_reported(name, sid, state, correlated))
             .flatten();
             drop(agents);
+            if let Some(event) = completion {
+                self.emit("agent.state", event);
+            }
             if let Some((dir, turn)) = checkpoint {
                 self.queue_checkpoint(name, state.to_string_lower(), dir, turn);
             }

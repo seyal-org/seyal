@@ -264,16 +264,16 @@ impl Runtime {
         kids.sort();
         let mut items = vec![];
         let mut states = vec![];
+        let mut all_settled = !kids.is_empty();
         for k in &kids {
             if let Ok((v, _)) = self.x_state(k) {
+                all_settled &= Self::lifecycle_settled(&v);
                 states.push(v["state"].as_str().unwrap_or("unknown").to_string());
                 items.push(json!({"agent": k, "state": v["state"], "source": v["source"]}));
+            } else {
+                all_settled = false;
             }
         }
-        let all_settled = !states.is_empty()
-            && states
-                .iter()
-                .all(|s| matches!(s.as_str(), "idle" | "done" | "failed"));
         // One coalesced event per settle, not one per child.
         let emit = self.x_per(name, &sid, |per| {
             let fire = all_settled && !per.children_settled_emitted;

@@ -1932,3 +1932,34 @@ fn fan_attempts_record_their_own_validated_model_and_options() {
         "each attempt has only its own options"
     );
 }
+
+#[test]
+fn fan_holds_a_live_slot_after_an_uncorrelated_done() {
+    let r = rt();
+    let d = repo("fan-stamp", &[("a.txt", "base\n")]);
+    let fan = ok(
+        &r,
+        "fan.start",
+        json!({"id":"stamps","repo":d,"prompt":"go","max_parallel":1,
+        "attempts":[{"kind":"fake","argv":["sh","-c","sleep 60"]},
+                    {"kind":"fake","argv":["sh","-c","sleep 60"]}]}),
+    );
+    assert_eq!(fan["attempts"][0]["status"], "started");
+    let agent = fan["attempts"][0]["agent"].clone();
+    let stamp = ok(&r, "agent.get", json!({"agent":agent}))["submission"].clone();
+    assert!(!stamp.is_null());
+    ok(
+        &r,
+        "agent.report",
+        json!({"agent":agent,"state":"working","submission":stamp}),
+    );
+    ok(&r, "agent.report", json!({"agent":agent,"state":"done"}));
+    let status = || ok(&r, "fan.compare", json!({"id":"stamps"}))["attempts"][1]["status"].clone();
+    assert_eq!(status(), "pending");
+    ok(
+        &r,
+        "agent.report",
+        json!({"agent":agent,"state":"idle","submission":stamp}),
+    );
+    assert_eq!(status(), "started");
+}

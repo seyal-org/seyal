@@ -245,12 +245,25 @@ fn find_on_path(exe: &str) -> Option<String> {
 }
 
 pub(crate) fn report_cmd(state: &str) -> String {
+    file_report_cmd(state, false)
+}
+
+fn old_report_cmd(state: &str) -> String {
+    file_report_cmd(state, true)
+}
+
+fn file_report_cmd(state: &str, old: bool) -> String {
     // A pending approval says so: the event is a permission request, nothing less.
     let wait = if state == "blocked" {
         ",\"wait\":{\"kind\":\"approval\",\"confidence\":\"high\"}"
     } else {
         ""
     };
+    if !old {
+        return format!(
+            "[ -n \"$SEYAL_AGENT_REPORT\" ] && printf '{{\"token\":\"%s\",\"ordering\":\"append\",\"state\":\"{state}\"{wait}}}\\n' \"$SEYAL_AGENT_TOKEN\" >> \"$SEYAL_AGENT_REPORT\" {MARK}"
+        );
+    }
     format!(
         "[ -n \"$SEYAL_AGENT_REPORT\" ] && printf '{{\"token\":\"%s\",\"seq\":%s,\"state\":\"{state}\"{wait}}}\\n' \"$SEYAL_AGENT_TOKEN\" \"$(date +%s)\" >> \"$SEYAL_AGENT_REPORT\" {MARK}"
     )
@@ -270,7 +283,7 @@ fn legacy_hooks(rt: &Arc<Runtime>, kind: &str) -> Option<LegacyHooks> {
 pub(crate) fn is_legacy_command(command: &str) -> bool {
     ["working", "blocked", "idle"]
         .iter()
-        .any(|state| report_cmd(state) == command)
+        .any(|state| report_cmd(state) == command || old_report_cmd(state) == command)
 }
 
 fn notify_state(l: &LegacyHooks) -> &str {
@@ -324,7 +337,10 @@ const TOML_END: &str = "# seyal-managed:end";
 
 /// The managed block for a TOML config: one top-level `notify` entry between marker lines.
 /// Only that block is ever added or removed; a `notify` the user wrote is never replaced.
-fn toml_install(pp: &Path, install: bool, confirm: bool, snippet: &str) -> CallResult {
+fn toml_install(pp: &Path, install: bool, confirm: bool, state: &str) -> CallResult {
+    let snippet = |command| format!("notify = [\"/bin/sh\", \"-c\", {command:?}]");
+    let snippet_new = snippet(report_cmd(state));
+    let snippet_old = snippet(old_report_cmd(state));
     if !pp.is_absolute() || pp.extension().and_then(|e| e.to_str()) != Some("toml") {
         return Err(err(
             "invalid_params",
@@ -339,27 +355,34 @@ fn toml_install(pp: &Path, install: bool, confirm: bool, snippet: &str) -> CallR
             format!("invalid TOML: {e}; the file was not touched"),
         )
     })?;
-    let block = format!("{TOML_BEGIN}\n{snippet}\n{TOML_END}\n");
+    let block = format!("{TOML_BEGIN}\n{snippet_new}\n{TOML_END}\n");
+    let old_block = format!("{TOML_BEGIN}\n{snippet_old}\n{TOML_END}\n");
     let new = if let Some(notify) = parsed.as_table().get("notify") {
         // The parser's value span ties the exact three lines to the actual root entry.
         // Identical text inside a multiline string cannot own that entry.
-        let managed = ["\n", "\r\n"].into_iter().find_map(|newline| {
-            let candidate = block.replace('\n', newline);
-            let prefix = TOML_BEGIN.len() + newline.len() + "notify = ".len();
-            let start = notify.span()?.start.checked_sub(prefix)?;
-            let end = start + candidate.len();
-            ((start == 0 || text.as_bytes().get(start - 1) == Some(&b'\n'))
-                && text.get(start..end) == Some(candidate.as_str()))
-            .then_some(start..end)
-        });
-        let range = managed.ok_or_else(|| err(
+        let managed = [&block, &old_block]
+            .into_iter()
+            .flat_map(|b| ["\n", "\r\n"].map(|newline| (b, newline)))
+            .find_map(|(b, newline)| {
+                let candidate = b.replace('\n', newline);
+                let prefix = TOML_BEGIN.len() + newline.len() + "notify = ".len();
+                let start = notify.span()?.start.checked_sub(prefix)?;
+                let end = start + candidate.len();
+                ((start == 0 || text.as_bytes().get(start - 1) == Some(&b'\n'))
+                    && text.get(start..end) == Some(candidate.as_str()))
+                .then_some((start..end, newline))
+            });
+        let (range, newline) = managed.ok_or_else(|| err(
             "refused",
             "the config has its own notify entry or an edited managed notify; the file was not touched",
         ))?;
         let mut new = text.to_owned();
-        if !install {
-            new.replace_range(range, "");
-        }
+        let replacement = if install {
+            block.replace('\n', newline)
+        } else {
+            String::new()
+        };
+        new.replace_range(range, &replacement);
         new
     } else if install {
         block + text
@@ -476,12 +499,11 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             let path = str_arg(&p, "path")?;
             let pp = Path::new(path);
             if legacy.mechanism == LegacyMechanism::TomlNotify {
-                let line = snippet(kind, &legacy);
                 return toml_install(
                     pp,
                     p["op"].as_str() != Some("uninstall"),
                     p["confirm"] == true,
-                    line["content"].as_str().unwrap_or_default(),
+                    notify_state(&legacy),
                 );
             }
             if !pp.is_absolute() || pp.extension().and_then(|e| e.to_str()) != Some("json") {
@@ -709,32 +731,12 @@ mod hook_tests {
     }
 
     #[test]
-    fn a_blocked_report_line_says_it_is_an_approval() {
-        let d = crate::test_support::root().join(format!("syinteg-{}", std::process::id()));
-        let _ = crate::test_support::remove_own(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        let file = d.join("report");
-        let run = |state: &str| {
-            let ok = std::process::Command::new("/bin/sh")
-                .arg("-c")
-                .arg(report_cmd(state))
-                .env("SEYAL_AGENT_REPORT", &file)
-                .env("SEYAL_AGENT_TOKEN", "t")
-                .status()
-                .unwrap()
-                .success();
-            assert!(ok);
-        };
-        run("blocked");
-        run("idle");
-        let text = std::fs::read_to_string(&file).unwrap();
-        let lines: Vec<Value> = text
-            .lines()
-            .map(|l| serde_json::from_str(l).unwrap())
-            .collect();
-        assert_eq!(lines[0]["state"], "blocked");
-        assert_eq!(lines[0]["wait"]["kind"], "approval");
-        assert_eq!(lines[1]["state"], "idle");
-        assert!(lines[1].get("wait").is_none());
+    fn legacy_hooks_use_append_order_and_preserve_approval() {
+        assert!(report_cmd("working").contains(r#""ordering":"append""#));
+        assert!(report_cmd("blocked").contains(r#""kind":"approval""#));
+        for state in ["working", "blocked", "idle"] {
+            assert!(is_legacy_command(&old_report_cmd(state)));
+            assert!(is_legacy_command(&report_cmd(state)));
+        }
     }
 }

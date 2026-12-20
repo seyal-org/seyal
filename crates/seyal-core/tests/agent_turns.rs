@@ -186,3 +186,98 @@ fn an_earlier_done_report_cannot_start_a_later_turn() {
     assert_eq!(outcome["started"], false, "{outcome}");
     assert!(outcome.get("reply").is_none(), "{outcome}");
 }
+
+#[test]
+fn correlated_completion_reaches_event_reader_once_without_sampling() {
+    let r = Runtime::new();
+    ok(
+        &r,
+        "agent.start",
+        json!({"name":"late","kind":"generic","argv":["/bin/sh","-c",WORKING]}),
+    );
+    let stamp = ok(&r, "agent.prompt", json!({"agent":"late","text":"go"}))["submission"].clone();
+    let after = r.last_seq();
+    report(&r, "working", &stamp, None);
+    report(&r, "idle", &stamp, None);
+    report(&r, "idle", &stamp, None);
+    let events = ok(&r, "events.poll", json!({"after": after}));
+    let completed: Vec<_> = events
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|event| event["kind"] == "agent.state" && event["data"]["turn_finished"] == true)
+        .collect();
+    assert_eq!(completed.len(), 1, "{events}");
+    assert_eq!(completed[0]["data"]["submission"], stamp);
+}
+
+#[test]
+fn newer_unstamped_work_revokes_idle_readiness_until_correlated_idle() {
+    let r = Runtime::new();
+    ok(
+        &r,
+        "agent.start",
+        json!({"name":"late","kind":"generic","argv":["/bin/sh","-c",WORKING]}),
+    );
+    let stamp = ok(&r, "agent.prompt", json!({"agent":"late","text":"go"}))["submission"].clone();
+    let lifecycle = || ok(&r, "agent.get", json!({"agent":"late"}))["lifecycle_state"].clone();
+    report(&r, "idle", &stamp, None);
+    assert_eq!(lifecycle(), "idle");
+    report(&r, "working", &Value::Null, None);
+    let current = submission(&r, "late", &stamp);
+    report(&r, "idle", &stamp, None);
+    report(&r, "done", &Value::Null, None);
+    assert_eq!(lifecycle(), "working");
+    ok(
+        &r,
+        "agent.mail_policy",
+        json!({"agent":"late","wake":"idle"}),
+    );
+    let wake = || ok(&r, "agent.mail_send", json!({"to":"late","body":"check"}))["wake"].clone();
+    assert_eq!(wake()["reason"], "busy");
+    report(&r, "idle", &current, None);
+    assert_eq!(lifecycle(), "idle");
+    assert_eq!(wake()["woken"], true);
+}
+
+#[test]
+fn children_stay_unsettled_until_all_live_children_report_correlated_terminal_states() {
+    let r = Runtime::new();
+    ok(
+        &r,
+        "agent.start",
+        json!({"name":"parent","kind":"generic","argv":["/bin/sh","-c",WORKING]}),
+    );
+    for name in ["late", "other"] {
+        ok(
+            &r,
+            "agent.start",
+            json!({"name":name,"parent":"parent","kind":"generic","argv":["/bin/sh","-c",WORKING]}),
+        );
+    }
+    let stamp = ok(&r, "agent.prompt", json!({"agent":"late","text":"go"}))["submission"].clone();
+    let other = ok(&r, "agent.prompt", json!({"agent":"other","text":"go"}))["submission"].clone();
+    let after = r.last_seq();
+    let children = || ok(&r, "agent.children", json!({"agent":"parent"}));
+    let events = || {
+        let events = ok(&r, "events.poll", json!({"after":after}));
+        events
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| e["kind"] == "agent.children_settled")
+            .count()
+    };
+    report(&r, "working", &stamp, None);
+    report(&r, "done", &Value::Null, None);
+    ok(
+        &r,
+        "agent.report",
+        json!({"agent":"other","state":"idle","submission":other}),
+    );
+    assert_eq!(children()["all_children_settled"], false);
+    assert_eq!(events(), 0);
+    report(&r, "idle", &stamp, None);
+    assert_eq!(children()["all_children_settled"], true);
+    assert_eq!(events(), 1);
+}
