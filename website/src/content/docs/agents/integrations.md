@@ -33,6 +33,8 @@ The first edit to an existing configuration keeps a `.before-seyal` backup. Inst
 
 **Not in release 2026.12.16.** The legacy TOML installer accepts regular files up to 1 MiB, refuses symlinks, and validates the original and proposed TOML against the same size limit before making a backup or writing. It changes only the exact managed root `notify` block and preserves surrounding bytes. It refuses a user-owned root `notify` or an edited managed `notify`.
 
+**Not in release 2026.12.16.** Profile and legacy installers refuse symlinks anywhere in the settings path. If settings change during a confirmed edit, Seyal reports a conflict. Retry to apply the edit to the latest settings.
+
 ## Add hooks for another agent kind
 
 **Not in release 2026.12.16.** An agent kind with a manifest entry can carry a `hooks` profile, and then `hook install <kind>` works for it with no change to Seyal. Load the manifest with `agent.manifest_load` ([detection manifests](/agents/#detection-manifests-and-labels)). The profile has three parts:
@@ -62,7 +64,9 @@ Open an agent in a Seyal pane. From a second shell, run `seyal --ctl agent.list`
 
 To remove Seyal entries, preview `seyal --ctl hook uninstall claude` or `seyal --ctl hook uninstall codex`, then repeat with `--yes` after reviewing the changes.
 
-**Not in release 2026.12.16.** JSON uninstall removes command objects whose command exactly matches a supported Seyal command. Other commands in the same hook group are preserved.
+**Not in release 2026.12.16.** JSON reinstall and uninstall remove groups only when Seyal's private ownership ledger records the event, exact command, and unchanged group.
+
+**Not in release 2026.12.16.** Seyal reports matching commands it kept as your own entries, including manually copied snippets and commands from older installs without a record. To remove one, open the settings file and delete the reported command from its event by hand.
 
 ## Connect MCP
 

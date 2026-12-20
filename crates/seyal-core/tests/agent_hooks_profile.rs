@@ -196,12 +196,13 @@ fn marker_text_alone_does_not_own_a_profile_command() {
         .unwrap()
         .push(theirs.clone());
     let mixed = doc.to_string();
+    let edited_group = doc["hooks"]["Done"][0].clone();
     std::fs::write(&file, &mixed).unwrap();
     assert_eq!(ok(&r, "hooks.install", args.clone())["applied"], false);
     assert_eq!(std::fs::read_to_string(&file).unwrap(), mixed);
     ok(&r, "hooks.uninstall", args.clone());
     let after: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
-    assert_eq!(after, json!({"hooks":{"Done":[{"hooks":[theirs]}]}}));
+    assert_eq!(after, json!({"hooks":{"Done":[edited_group]}}));
 
     let malformed = r#"{"hooks":{"Foreign":false}}"#;
     std::fs::write(&file, malformed).unwrap();

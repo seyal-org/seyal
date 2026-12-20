@@ -167,6 +167,7 @@ const STORES: &[&str] = &[
     "blobs",
     "ext",
     "shell-integration",
+    "hook-ownership",
     ".seyal-state-version",
     "history",
     "keybindings.json",

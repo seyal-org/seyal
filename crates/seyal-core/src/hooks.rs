@@ -3,8 +3,7 @@
 //! settings file (named by the kind's manifest `hooks` profile; `~/.claude/settings.json` and
 //! `~/.codex/hooks.json` for the built-in ones). Nothing is written without
 //! `confirm`; without it the change is shown as a diff. The first edit keeps a `.before-seyal`
-//! copy, installing twice changes nothing (and an older install of ours is upgraded in place),
-//! and uninstall removes only command objects with an exact generated command.
+//! copy. Reinstall and uninstall remove only groups still matching a private ownership record.
 //!
 //! Events that need the hook's JSON (`$SEYAL_CLI agent hook <kind> <event>`) are mapped by the
 //! kind's `hooks` profile in the agent manifest (`agents::manifest`): which payload value means an
@@ -29,7 +28,7 @@ const MARK: &str = "# seyal-hook";
 mod json_spans;
 pub(crate) use json_spans::Removals;
 
-const MAX_FILE: u64 = 4 * 1024 * 1024;
+pub(crate) const MAX_FILE: u64 = 4 * 1024 * 1024;
 
 /// What an installed event runs: `report <state>`, `subagent start|stop`, or `hook`, which maps
 /// the event's JSON with the profile's rules.
@@ -240,11 +239,7 @@ fn command(agent: &str, event: &str, what: &str) -> String {
 
 /// Open without following a final symlink or blocking on a special file. Bound the read
 /// itself in case the file grows after opening.
-pub(crate) fn read_settings(path: &Path, limit: u64) -> Result<Option<String>, ErrorBody> {
-    Ok(read_settings_at(rustix::fs::CWD, path, limit)?.map(|(text, _)| text))
-}
-
-fn read_settings_at(
+pub(crate) fn read_settings_at(
     dir: impl std::os::fd::AsFd,
     path: &Path,
     limit: u64,
@@ -288,31 +283,6 @@ fn read_settings_at(
         .map_err(|_| err("refused", "the settings file is not UTF-8"))
 }
 
-/// Back up the same bounded snapshot that was validated before editing.
-pub(crate) fn backup_settings(
-    path: &Path,
-    suffix: &str,
-    original: &str,
-) -> Result<Option<PathBuf>, ErrorBody> {
-    let mut name = path.as_os_str().to_owned();
-    name.push(suffix);
-    let backup = PathBuf::from(name);
-    match std::fs::symlink_metadata(&backup) {
-        Ok(_) => return Ok(None),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return Err(err("io", e.to_string())),
-    }
-    crate::private::write_durable(&backup, original.as_bytes())
-        .map_err(|e| err("io", e.to_string()))?;
-    Ok(Some(backup))
-}
-
-pub(crate) fn read_json_settings(path: &Path) -> Result<(Option<String>, Value), ErrorBody> {
-    let text = read_settings(path, MAX_FILE)?;
-    let doc = parse_json_settings(text.as_deref())?;
-    Ok((text, doc))
-}
-
 pub(crate) fn check_output_size(text: &str, limit: u64) -> Result<(), ErrorBody> {
     if text.len() as u64 > limit {
         return Err(err(
@@ -339,7 +309,7 @@ pub(crate) fn rewrite_json_settings(
     )
 }
 
-fn parse_json_settings(text: Option<&str>) -> Result<Value, ErrorBody> {
+pub(crate) fn parse_json_settings(text: Option<&str>) -> Result<Value, ErrorBody> {
     Ok(match text {
         Some(text) if !text.is_empty() => serde_json::from_str(text).map_err(|e| {
             err(
@@ -372,13 +342,110 @@ fn hook_command(value: &Value) -> Option<&str> {
         .flatten()
 }
 
+#[derive(serde::Serialize, Deserialize, PartialEq, Eq)]
+struct OwnedGroup {
+    event: String,
+    command: String,
+    fingerprint: String,
+}
+
+#[derive(Default)]
+pub(crate) struct HookOwnership {
+    groups: Vec<OwnedGroup>,
+    changed: bool,
+    pub(crate) kept_user_entries: Vec<Value>,
+}
+
+impl HookOwnership {
+    fn path(state: &Path, target: &Path, parent: &std::fs::File) -> Result<PathBuf, ErrorBody> {
+        use std::os::unix::fs::MetadataExt;
+        let io = |e: std::io::Error| err("io", format!("hook ownership: {e}"));
+        let canonical = target
+            .parent()
+            .unwrap_or(Path::new("."))
+            .canonicalize()
+            .map_err(io)?;
+        let named = std::fs::metadata(&canonical).map_err(io)?;
+        let verified = parent.metadata().map_err(io)?;
+        if (named.dev(), named.ino()) != (verified.dev(), verified.ino()) {
+            return Err(err(
+                "refused",
+                "hook settings directory changed during the edit",
+            ));
+        }
+        let key = canonical.join(target.file_name().unwrap_or_default());
+        let hash = crate::work::sha256_hex(key.as_os_str().as_encoded_bytes());
+        Ok(state.join("hook-ownership").join(format!("{hash}.json")))
+    }
+
+    pub(crate) fn load(
+        state: &Path,
+        target: &Path,
+        parent: Option<&std::fs::File>,
+    ) -> Result<Self, ErrorBody> {
+        let Some(parent) = parent else {
+            return Ok(Self::default());
+        };
+        let path = Self::path(state, target, parent)?;
+        let groups = match crate::private::read_bounded(&path, MAX_FILE) {
+            Ok(bytes) => serde_json::from_slice(&bytes)
+                .map_err(|e| err("io", format!("invalid hook ownership record: {e}")))?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(e) => return Err(err("io", format!("could not read hook ownership: {e}"))),
+        };
+        Ok(Self {
+            groups,
+            ..Self::default()
+        })
+    }
+
+    pub(crate) fn prepare(
+        &self,
+        state: &Path,
+        target: &Path,
+        parent: &std::fs::File,
+    ) -> Result<Option<(PathBuf, Vec<u8>)>, ErrorBody> {
+        if !self.changed {
+            return Ok(None);
+        }
+        let path = Self::path(state, target, parent)?;
+        let bytes = serde_json::to_vec(&self.groups)
+            .map_err(|e| err("io", format!("could not encode hook ownership: {e}")))?;
+        if bytes.len() as u64 > MAX_FILE {
+            return Err(err("limit", "hook ownership record exceeds size limit"));
+        }
+        Ok(Some((path, bytes)))
+    }
+
+    pub(crate) fn save(prepared: Option<(PathBuf, Vec<u8>)>) -> Result<(), ErrorBody> {
+        if let Some((path, bytes)) = prepared {
+            crate::private::write_durable(&path, &bytes)
+                .map_err(|e| err("io", format!("could not save hook ownership: {e}")))?;
+        }
+        Ok(())
+    }
+
+    fn retain(&mut self, keep: impl FnMut(&OwnedGroup) -> bool) {
+        let count = self.groups.len();
+        self.groups.retain(keep);
+        self.changed |= count != self.groups.len();
+    }
+}
+
+pub(crate) const UNRECORDED_HOOKS_NOTE: &str = "Kept unrecorded hooks as your own entries. This includes hooks installed by older Seyal builds. To remove one, edit the listed event in the settings file and delete its command by hand.";
+
+fn group_fingerprint(group: &Value) -> String {
+    crate::work::sha256_hex(group.to_string().as_bytes())
+}
+
 /// Validate the entire hook layout before editing. Only remove a container when removing
 /// an owned command emptied it. Retain the first current command in place on reinstall.
 pub(crate) fn edit_json_hooks(
     doc: &mut Value,
     removals: &mut Removals,
     rows: impl IntoIterator<Item = (String, Option<String>)>,
-    owned: impl Fn(&str, &str) -> bool,
+    ownership: &mut HookOwnership,
+    known: impl Fn(&str, &str) -> bool,
     conflict: impl Fn(&str, &str) -> bool,
 ) -> Result<Vec<Value>, ErrorBody> {
     let root = doc
@@ -441,6 +508,7 @@ pub(crate) fn edit_json_hooks(
     let mut removed_event = false;
     for (event, wanted) in rows {
         if wanted.is_none() && !hooks.contains_key(&event) {
+            ownership.retain(|record| record.event != event || !known(&event, &record.command));
             continue;
         }
         let list = hooks
@@ -448,53 +516,76 @@ pub(crate) fn edit_json_hooks(
             .or_insert_with(|| json!([]))
             .as_array_mut()
             .ok_or_else(|| err("refused", format!("hooks.{event} must be an array")))?;
+        // Only an unambiguous match can be removed. A user may have copied the entire
+        // group, in which case its fingerprint matches both groups.
+        let fingerprints: Vec<_> = list.iter().map(group_fingerprint).collect();
+        let mut counts = std::collections::HashMap::new();
+        for fingerprint in &fingerprints {
+            *counts.entry(fingerprint).or_insert(0) += 1;
+        }
         let mut kept = false;
-        let mut had = false;
         let mut removed = false;
         let mut group_index = 0;
-        list.retain_mut(|group| {
+        list.retain(|group| {
             let index = group_index;
             group_index += 1;
-            let group_path = vec!["hooks".to_owned(), event.clone()];
-            let metadata = group.as_object().is_some_and(|object| object.len() > 1);
-            let Some(commands) = group.get_mut("hooks").and_then(Value::as_array_mut) else {
+            let fingerprint = &fingerprints[index];
+            let Some(commands) = group.get("hooks").and_then(Value::as_array) else {
                 return true;
             };
-            let before = commands.len();
-            let mut command_index = 0;
-            let mut removed_indices = Vec::new();
-            commands.retain(|entry| {
-                let index = command_index;
-                command_index += 1;
-                let Some(cmd) = hook_command(entry).filter(|cmd| owned(&event, cmd)) else {
-                    return true;
-                };
-                had = true;
-                if !kept && wanted.as_deref() == Some(cmd) {
-                    kept = true;
-                    true
+            let mut remove = false;
+            for cmd in commands
+                .iter()
+                .filter_map(hook_command)
+                .filter(|cmd| known(&event, cmd))
+            {
+                let recorded = counts[fingerprint] == 1
+                    && ownership.groups.iter().any(|record| {
+                        record.event == event
+                            && record.command == cmd
+                            && record.fingerprint == *fingerprint
+                    });
+                if recorded && wanted.as_deref() != Some(cmd) {
+                    remove = true;
                 } else {
-                    removed = true;
-                    removed_indices.push(index);
-                    false
+                    kept |= wanted.as_deref() == Some(cmd);
+                    if !recorded {
+                        let entry = json!({"event": event, "command": cmd});
+                        if !ownership.kept_user_entries.contains(&entry) {
+                            ownership.kept_user_entries.push(entry);
+                        }
+                    }
                 }
-            });
-            if before != commands.len() && commands.is_empty() && !metadata {
-                removals.entry(group_path).or_default().push(index);
-                return false;
             }
-            if !removed_indices.is_empty() {
-                let mut command_path = group_path;
-                command_path.extend([index.to_string(), "hooks".to_owned()]);
-                removals.insert(command_path, removed_indices);
+            if remove {
+                // Inserted groups contain only the single recorded command. The matching
+                // fingerprint therefore also verifies that no group metadata will be lost.
+                removals
+                    .entry(vec!["hooks".to_owned(), event.clone()])
+                    .or_default()
+                    .push(index);
+                removed = true;
             }
-            true
+            !remove
+        });
+        ownership.retain(|record| {
+            record.event != event
+                || !known(&event, &record.command)
+                || (wanted.as_deref() == Some(&record.command)
+                    && counts.get(&record.fingerprint) == Some(&1))
         });
         if let Some(wanted) = wanted {
             if !kept {
-                list.push(json!({"hooks": [{"type": "command", "command": wanted}]}));
+                let group = json!({"hooks": [{"type": "command", "command": wanted}]});
+                ownership.changed = true;
+                ownership.groups.push(OwnedGroup {
+                    event: event.clone(),
+                    command: wanted,
+                    fingerprint: group_fingerprint(&group),
+                });
+                list.push(group);
             }
-            changes.push(json!({"event": event, "action": if had { "updated" } else { "added" }}));
+            changes.push(json!({"event": event, "action": if removed { "updated" } else if kept { "kept" } else { "added" }}));
         } else if removed {
             changes.push(json!({"event": event, "action": "removed"}));
             if list.is_empty() {
@@ -524,6 +615,7 @@ pub fn merge(
         install,
         post_tool,
         &mut Removals::new(),
+        &mut HookOwnership::default(),
     )
 }
 
@@ -534,6 +626,7 @@ fn merge_with_spans(
     install: bool,
     post_tool: bool,
     removals: &mut Removals,
+    ownership: &mut HookOwnership,
 ) -> Result<Value, ErrorBody> {
     let mut out = doc.clone();
     let rows = profile.events.iter().map(|e| {
@@ -547,6 +640,7 @@ fn merge_with_spans(
         &mut out,
         removals,
         rows,
+        ownership,
         |event, cmd| profile_commands(agent, event).any(|generated| generated == cmd),
         |_, cmd| install && crate::agents::integ::is_legacy_command(cmd),
     )?;
@@ -630,6 +724,7 @@ fn home() -> Result<PathBuf, ErrorBody> {
 
 fn run(
     home: &Path,
+    state: &Path,
     profile: Option<&HookProfile>,
     a: &A,
     install: bool,
@@ -665,15 +760,28 @@ fn run(
         .ok_or_else(|| err("io", "hook settings home directory does not exist"))?;
     let directories = directories.iter().map(std::ffi::OsStr::new);
     let parent = settings_parent(&home, directories.clone(), false)?;
+    let _lock = if a.confirm {
+        parent.as_ref().map(lock_settings).transpose()?
+    } else {
+        None
+    };
     let before = match &parent {
         Some(dir) => read_settings_at(dir, Path::new(name), MAX_FILE)?,
         None => None,
     };
     let original = before.as_ref().map(|(text, _)| text.as_str());
     let doc = parse_json_settings(original)?;
-    let existed = before.is_some();
     let mut removals = Removals::new();
-    let merged = merge_with_spans(&doc, &a.agent, profile, install, post_tool, &mut removals)?;
+    let mut ownership = HookOwnership::load(state, &file, parent.as_ref())?;
+    let merged = merge_with_spans(
+        &doc,
+        &a.agent,
+        profile,
+        install,
+        post_tool,
+        &mut removals,
+        &mut ownership,
+    )?;
     let would_change = merged != doc;
     let after_text = rewrite_json_settings(original, &doc, &merged, &removals, true)?;
     let shown_before = original.unwrap_or_default();
@@ -684,8 +792,15 @@ fn run(
     };
     let mut r = json!({"agent": a.agent, "file": file.display().to_string(), "would_change": would_change,
         "applied": false, "diff": diff});
+    if !ownership.kept_user_entries.is_empty() {
+        r["kept_user_entries"] = json!(ownership.kept_user_entries);
+        r["ownership_note"] = json!(UNRECORDED_HOOKS_NOTE);
+    }
     if !a.confirm || !would_change {
         if a.confirm {
+            if let Some(parent) = &parent {
+                HookOwnership::save(ownership.prepare(state, &file, parent)?)?;
+            }
             r["note"] = json!("already up to date");
         } else {
             r["note"] = json!("dry run: nothing written; repeat with confirm:true to apply");
@@ -697,20 +812,28 @@ fn run(
         None => settings_parent(&home, directories, true)?
             .ok_or_else(|| err("io", "could not create settings directory"))?,
     };
-    let mode = if let Some((original, mode)) = before {
-        let backup = format!("{name}.before-seyal");
-        if write_settings_at(&parent, &backup, original.as_bytes(), 0o600, false)? {
-            r["backup"] = json!(file.with_file_name(backup).display().to_string());
-        }
-        mode
+    let _new_lock = if _lock.is_none() {
+        Some(lock_settings(&parent)?)
     } else {
-        0o600
+        None
     };
-    if !write_settings_at(&parent, name, after_text.as_bytes(), mode, existed)? {
-        return Err(err(
-            "conflict",
-            "hook settings appeared during installation; retry",
-        ));
+    let prepared = ownership.prepare(state, &file, &parent)?;
+    if commit_locked_settings(
+        &parent,
+        &file,
+        before.as_ref(),
+        &after_text,
+        MAX_FILE,
+        ".before-seyal",
+    )? {
+        r["backup"] = json!(
+            file.with_file_name(format!("{name}.before-seyal"))
+                .display()
+                .to_string()
+        );
+    }
+    if let Err(e) = HookOwnership::save(prepared) {
+        r["ownership_error"] = json!(e.message);
     }
     r["applied"] = json!(true);
     Ok(r)
@@ -757,12 +880,112 @@ fn settings_parent<'a>(
     Ok(Some(dir))
 }
 
+pub(crate) fn open_settings_parent(
+    path: &Path,
+    create: bool,
+) -> Result<Option<std::fs::File>, ErrorBody> {
+    use std::path::Component;
+    let anchor = rustix::fs::open(
+        if path.is_absolute() { "/" } else { "." },
+        settings_directory_flags(),
+        rustix::fs::Mode::empty(),
+    )
+    .map(std::fs::File::from)
+    .map_err(settings_dir_error)?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| err("invalid_params", "missing settings parent"))?;
+    let mut directories = Vec::new();
+    for component in parent.components() {
+        match component {
+            Component::RootDir | Component::CurDir => {}
+            Component::Normal(name) => directories.push(name),
+            _ => return Err(err("refused", "invalid settings parent path")),
+        }
+    }
+    settings_parent(&anchor, directories, create)
+}
+
+pub(crate) fn lock_settings(dir: &std::fs::File) -> Result<std::os::fd::OwnedFd, ErrorBody> {
+    use rustix::fs::{FlockOperation, Mode, OFlags, flock, fstat, openat};
+    let io = |e: rustix::io::Errno| err("io", e.to_string());
+    let fd = openat(
+        dir,
+        ".seyal-settings.lock",
+        OFlags::RDWR | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::from_raw_mode(0o600),
+    )
+    .map_err(io)?;
+    let stat = fstat(&fd).map_err(io)?;
+    if rustix::fs::FileType::from_raw_mode(stat.st_mode) != rustix::fs::FileType::RegularFile {
+        return Err(err("refused", "settings lock is not a regular file"));
+    }
+    flock(&fd, FlockOperation::LockExclusive).map_err(io)?;
+    Ok(fd)
+}
+
+pub(crate) fn commit_locked_settings(
+    dir: &std::fs::File,
+    path: &Path,
+    snapshot: Option<&(String, u32)>,
+    proposed: &str,
+    limit: u64,
+    suffix: &str,
+) -> Result<bool, ErrorBody> {
+    use std::os::unix::fs::MetadataExt;
+    let name = path
+        .file_name()
+        .ok_or_else(|| err("invalid_params", "missing settings filename"))?;
+    check_output_size(proposed, limit)?;
+    let hash = |snapshot: Option<&(String, u32)>| {
+        snapshot.map(|(text, _)| crate::work::sha256_hex(text.as_bytes()))
+    };
+    let expected = hash(snapshot);
+    let conflict = || {
+        err(
+            "conflict",
+            "settings changed during the edit; nothing was written",
+        )
+    };
+    let check = || {
+        let current_parent = open_settings_parent(path, false)?.ok_or_else(conflict)?;
+        let metadata = |file: &std::fs::File| file.metadata().map_err(|e| err("io", e.to_string()));
+        let original_dir = metadata(dir)?;
+        let current_dir = metadata(&current_parent)?;
+        if (original_dir.dev(), original_dir.ino()) != (current_dir.dev(), current_dir.ino()) {
+            return Err(conflict());
+        }
+        let current = read_settings_at(dir, Path::new(name), limit).map_err(|_| conflict())?;
+        if hash(current.as_ref()) != expected {
+            return Err(conflict());
+        }
+        Ok(())
+    };
+    if !write_settings_at(
+        dir,
+        name,
+        proposed.as_bytes(),
+        snapshot.map_or(0o600, |(_, mode)| *mode),
+        snapshot.is_some(),
+        check,
+    )? {
+        return Err(conflict());
+    }
+    let Some((original, _)) = snapshot else {
+        return Ok(false);
+    };
+    let mut backup = name.to_owned();
+    backup.push(suffix);
+    write_settings_at(dir, &backup, original.as_bytes(), 0o600, false, || Ok(()))
+}
+
 fn write_settings_at(
     dir: &std::fs::File,
-    name: &str,
+    name: &std::ffi::OsStr,
     bytes: &[u8],
     mode: u32,
     replace: bool,
+    check: impl FnOnce() -> Result<(), ErrorBody>,
 ) -> Result<bool, ErrorBody> {
     use rustix::fs::{AtFlags, Mode, OFlags, fchmod, linkat, openat, renameat, unlinkat};
     use rustix::io::Errno;
@@ -781,26 +1004,31 @@ fn write_settings_at(
     .map_err(|e| io_error(e.into()))?;
     let mut file = std::fs::File::from(fd);
     let result = (|| {
-        file.write_all(bytes)?;
-        fchmod(&file, Mode::from_raw_mode(mode as _))?;
-        file.sync_all()?;
+        file.write_all(bytes).map_err(io_error)?;
+        fchmod(&file, Mode::from_raw_mode(mode as _)).map_err(|e| io_error(e.into()))?;
+        file.sync_all().map_err(io_error)?;
+        check()?;
         if replace {
-            renameat(dir, temp.as_str(), dir, name)?;
+            renameat(dir, temp.as_str(), dir, name).map_err(|e| io_error(e.into()))?;
         } else {
             match linkat(dir, temp.as_str(), dir, name, AtFlags::empty()) {
                 Ok(()) => {}
                 Err(Errno::EXIST) => return Ok(false),
-                Err(e) => return Err(e.into()),
+                Err(e) => return Err(io_error(e.into())),
             }
         }
-        dir.sync_all()?;
+        dir.sync_all().map_err(io_error)?;
         Ok(true)
     })();
     let _ = unlinkat(dir, temp.as_str(), AtFlags::empty());
-    result.map_err(io_error)
+    result
 }
 
 impl Runtime {
+    pub(crate) fn hook_ownership_state(&self) -> PathBuf {
+        self.st.dir.clone().unwrap_or_else(Self::default_state_dir)
+    }
+
     pub(crate) fn hooks_call(&self, m: &str, p: Value) -> CallResult {
         let a: A = params(p)?;
         let post_tool = self
@@ -816,7 +1044,8 @@ impl Runtime {
                 .and_then(|k| k.hooks.clone())
         });
         let install = m == "hooks.install";
-        let mut result = run(&home()?, profile.as_ref(), &a, install, post_tool)?;
+        let state = self.hook_ownership_state();
+        let mut result = run(&home()?, &state, profile.as_ref(), &a, install, post_tool)?;
         if let Some(warning) =
             install_warning(install, crate::platform::process::cli_path().as_deref())
         {
@@ -830,7 +1059,7 @@ impl Runtime {
 mod tests {
     use super::*;
 
-    fn tmp(name: &str) -> PathBuf {
+    pub(super) fn tmp(name: &str) -> PathBuf {
         let d = crate::test_support::root().join(format!("syhook-{}-{name}", std::process::id()));
         let _ = crate::test_support::remove_own(&d);
         std::fs::create_dir_all(&d).unwrap();
@@ -848,6 +1077,7 @@ mod tests {
     fn call(home: &Path, agent: &str, confirm: bool, install: bool, post: bool) -> CallResult {
         run(
             home,
+            &home.join("state"),
             prof(agent).as_ref(),
             &A {
                 agent: agent.into(),
@@ -1271,48 +1501,34 @@ mod tests {
     }
 
     #[test]
-    fn reinstalling_upgrades_an_old_install_in_place_and_uninstall_stays_clean() {
+    fn older_unrecorded_profile_hooks_survive_reinstall_and_uninstall() {
         for agent in ["claude", "codex"] {
             let h = tmp(&format!("up-{agent}"));
             let f = target(&prof(agent).unwrap(), &h);
             std::fs::create_dir_all(f.parent().unwrap()).unwrap();
-            let mut old = old_install(agent);
-            old["hooks"]["Stop"].as_array_mut().unwrap().insert(
-                0,
-                json!({"hooks": [{"type": "command", "command": "afplay done.aiff"}]}),
-            );
-            std::fs::write(&f, serde_json::to_string(&old).unwrap()).unwrap();
+            let old = old_install(agent);
+            std::fs::write(&f, old.to_string()).unwrap();
             let r = go(&h, agent, true, true);
             assert_eq!(r["applied"], true, "{agent}");
+            assert!(!r["kept_user_entries"].as_array().unwrap().is_empty());
             let doc: Value = serde_json::from_slice(&std::fs::read(&f).unwrap()).unwrap();
-            let text = doc.to_string();
-            assert!(!text.contains("agent report blocked"), "{agent}: {text}");
-            assert!(!text.contains("agent report idle"), "{agent}: {text}");
+            assert_eq!(doc["hooks"]["Stop"][0], old["hooks"]["Stop"][0]);
             assert!(
-                text.contains(&format!("agent hook {agent} Stop")),
-                "{agent}"
+                doc["hooks"]["Stop"][1]
+                    .to_string()
+                    .contains(&format!("agent hook {agent} Stop"))
             );
-            assert!(text.contains(&format!("agent hook {agent} PermissionRequest")));
-            // One entry of ours per event, the user's own entry untouched and first.
-            assert_eq!(doc["hooks"]["Stop"].as_array().unwrap().len(), 2);
-            assert_eq!(
-                doc["hooks"]["Stop"][0]["hooks"][0]["command"],
-                "afplay done.aiff"
-            );
-            assert_eq!(
-                doc["hooks"]["UserPromptSubmit"].as_array().unwrap().len(),
-                1
-            );
-            // Again: nothing to do.
             assert_eq!(go(&h, agent, true, true)["would_change"], false, "{agent}");
-            // Uninstall leaves only the user's entry.
-            go(&h, agent, false, true);
-            let back: Value = serde_json::from_slice(&std::fs::read(&f).unwrap()).unwrap();
-            assert_eq!(
-                back,
-                json!({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "afplay done.aiff"}]}]}}),
-                "{agent}"
+            let removed = go(&h, agent, false, true);
+            assert_eq!(removed["applied"], true);
+            assert!(
+                removed["ownership_note"]
+                    .as_str()
+                    .unwrap()
+                    .contains("by hand")
             );
+            let back: Value = serde_json::from_slice(&std::fs::read(&f).unwrap()).unwrap();
+            assert_eq!(back, old);
         }
     }
 
@@ -1376,5 +1592,82 @@ mod tests {
             go(&h, agent, false, true);
             assert_eq!(mode(&f), preset);
         }
+    }
+}
+
+#[cfg(test)]
+mod settings_transaction_tests {
+    use super::*;
+
+    #[test]
+    fn legacy_commit_refuses_a_swapped_parent_for_json_and_toml() {
+        let root = super::tests::tmp("transaction-parent")
+            .canonicalize()
+            .unwrap();
+        let parent = root.join("settings");
+        let moved = root.join("moved");
+        let other = root.join("other");
+        for dir in [&parent, &other] {
+            std::fs::create_dir(dir).unwrap();
+            std::fs::write(dir.join("settings.json"), "{}").unwrap();
+            std::fs::write(dir.join("settings.toml"), "value = 1").unwrap();
+        }
+        let dir = open_settings_parent(&parent.join("settings.json"), false)
+            .unwrap()
+            .unwrap();
+        let _lock = lock_settings(&dir).unwrap();
+        let files = [("settings.json", "{}"), ("settings.toml", "value = 1")];
+        let snapshots =
+            files.map(|(name, _)| read_settings_at(&dir, Path::new(name), MAX_FILE).unwrap());
+        std::fs::rename(&parent, &moved).unwrap();
+        std::os::unix::fs::symlink(&other, &parent).unwrap();
+        for ((name, contents), snapshot) in files.into_iter().zip(snapshots) {
+            let error = commit_locked_settings(
+                &dir,
+                &parent.join(name),
+                snapshot.as_ref(),
+                "changed",
+                MAX_FILE,
+                ".seyal.bak",
+            )
+            .unwrap_err();
+            assert_eq!(error.code, "refused");
+            for directory in [&moved, &other] {
+                assert_eq!(
+                    std::fs::read_to_string(directory.join(name)).unwrap(),
+                    contents
+                );
+                assert!(!directory.join(format!("{name}.seyal.bak")).exists());
+            }
+        }
+    }
+
+    #[test]
+    fn commit_preserves_an_external_edit_after_the_snapshot() {
+        let root = super::tests::tmp("transaction-update")
+            .canonicalize()
+            .unwrap();
+        let path = root.join("settings.json");
+        std::fs::write(&path, "{}").unwrap();
+        let dir = open_settings_parent(&path, false).unwrap().unwrap();
+        let _lock = lock_settings(&dir).unwrap();
+        let snapshot = read_settings_at(&dir, Path::new("settings.json"), MAX_FILE).unwrap();
+        let provider_edit = r#"{"preference":true}"#;
+        std::fs::write(&path, provider_edit).unwrap();
+        let error = commit_locked_settings(
+            &dir,
+            &path,
+            snapshot.as_ref(),
+            r#"{"hooks":{}}"#,
+            MAX_FILE,
+            ".before-seyal",
+        )
+        .unwrap_err();
+        assert_eq!(
+            error.message,
+            "settings changed during the edit; nothing was written"
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), provider_edit);
+        assert!(!path.with_file_name("settings.json.before-seyal").exists());
     }
 }

@@ -252,12 +252,17 @@ impl Runtime {
 
     /// Where the standard runtime keeps its layout (settings and other state sit beside it).
     pub fn default_state_file() -> std::path::PathBuf {
-        // SEYAL_STATE_DIR points tests and tools at a private directory; the user's real state is
-        // never touched by them.
+        let dir = Self::default_state_dir();
+        let _ = crate::private::create_dir(&dir);
+        if std::env::var_os("SEYAL_STATE_DIR").is_none() {
+            let _ = crate::private::tighten_dir(&dir);
+        }
+        dir.join("terminal-runtime.json")
+    }
+
+    pub(crate) fn default_state_dir() -> std::path::PathBuf {
         if let Some(dir) = std::env::var_os("SEYAL_STATE_DIR") {
-            let dir = std::path::PathBuf::from(dir);
-            let _ = std::fs::create_dir_all(&dir);
-            return dir.join("terminal-runtime.json");
+            return dir.into();
         }
         let base = std::env::var_os("XDG_STATE_HOME")
             .map(std::path::PathBuf::from)
@@ -266,10 +271,7 @@ impl Runtime {
                     .map(|home| std::path::PathBuf::from(home).join(".local/state"))
             })
             .unwrap_or_else(std::env::temp_dir);
-        let dir = base.join("seyal-next");
-        let _ = crate::private::create_dir(&dir);
-        let _ = crate::private::tighten_dir(&dir);
-        dir.join("terminal-runtime.json")
+        base.join("seyal-next")
     }
 
     /// Use the runtime's standard state directory for layout and settings persistence. Takes no

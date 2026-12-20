@@ -683,24 +683,28 @@ fn hook_install_is_idempotent_confirmed_and_non_destructive() {
     ]}]);
     let mixed = mixed.to_string();
     std::fs::write(&f, &mixed).unwrap();
-    assert_eq!(
-        rt.call("integration.hook_install", args.clone()).unwrap()["applied"],
-        false
-    );
+    let user_entry = json!({"event":"Stop", "command":owned["command"]});
+    let reinstall = rt.call("integration.hook_install", args.clone()).unwrap();
+    assert_eq!(reinstall["applied"], false);
+    assert_eq!(reinstall["kept_user_entries"], json!([user_entry]));
     assert_eq!(std::fs::read_to_string(&f).unwrap(), mixed);
-    rt.call("integration.hook_install", un.clone()).unwrap();
+    let uninstall = rt.call("integration.hook_install", un.clone()).unwrap();
+    assert_eq!(uninstall["applied"], true);
+    assert_eq!(uninstall["kept_user_entries"], json!([user_entry]));
     let after: Value = serde_json::from_str(&std::fs::read_to_string(&f).unwrap()).unwrap();
     assert_eq!(
         after,
-        json!({"theme":"dark","hooks":{"Stop":[{"matcher":"mine","hooks":[{"type":"command","command":"echo mine # seyal-report"}]}]}})
+        json!({"theme":"dark","hooks":{"Stop":[{"matcher":"mine","hooks":[
+            owned.clone(), {"type":"command","command":"echo mine # seyal-report"}
+        ]}]}})
     );
-    let metadata = format!(r#"{{"hooks":{{"Stop":[{{"matcher" : "mine","hooks":[{owned}]}}]}}}}"#);
-    std::fs::write(&f, &metadata).unwrap();
-    rt.call("integration.hook_install", un).unwrap();
-    assert_eq!(
-        std::fs::read_to_string(&f).unwrap(),
-        r#"{"hooks":{"Stop":[{"matcher" : "mine","hooks":[]}]}}"#
-    );
+    // A later plain copy of the exact group does not inherit the retired record.
+    let plain_copy = json!({"hooks":{"Stop":[{"hooks":[owned.clone()]}]}}).to_string();
+    std::fs::write(&f, &plain_copy).unwrap();
+    let uninstall = rt.call("integration.hook_install", un).unwrap();
+    assert_eq!(uninstall["applied"], false);
+    assert_eq!(uninstall["kept_user_entries"], json!([user_entry]));
+    assert_eq!(std::fs::read_to_string(&f).unwrap(), plain_copy);
     for malformed in [
         r#"{"theme":"dark","theme":"light"}"#,
         r#"{"other":[{"key":0,"\u006bey":1}]}"#,
