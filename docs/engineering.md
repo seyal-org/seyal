@@ -98,7 +98,7 @@ The build also fetches Ghostty's source at the commit `libghostty-vt-sys` pins (
 **Documentation is part of acceptance.** A change is not done until the docs match it. In the same PR, either update the pages under `website/` or say why no user-visible behavior changed. User-visible means: an action, setting, key binding, CLI flag or exit code, a default, an install, upgrade or uninstall step, an error message people will search for, a limit, or a security, privacy or data-handling fact.
 
 - Show the changed behavior with a command or screenshot taken from the candidate build (a built app, or the offscreen scene runner with synthetic content), not from memory or code reading. Copy only output you ran.
-- Mark behavior that is not in the latest release as **Not in release X**, on the same line or table row as the action, setting or command it marks (the verification script exempts only that line). Never describe unreleased behavior as available.
+- Mark behavior that is not in the latest release as **Not in release X**, on the same line or table row as the action, setting or command it marks (the verification script exempts only that line). For copyable commands, put the marker in a separate cell of the same table row. Never describe unreleased behavior as available.
 - Add or update the replay in `scripts/verify-release-quickstart.py` when a guide's commands change, and keep `make docs-check` passing.
 - Published screenshots come from the release itself or the offscreen scene runner with synthetic content, and the caption says which.
 - An issue's acceptance criteria name the docs it changes. Review checks them like any other criterion.

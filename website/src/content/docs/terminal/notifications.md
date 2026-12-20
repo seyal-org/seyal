@@ -10,7 +10,7 @@ In release 2026.12.16, clicking the bell opens a pending request when one is ava
 On the development branch, click the bell or press **Cmd+Shift+B** (**Ctrl+Shift+B** on Linux and Windows) to open the inbox. The number on the bell counts the entries under **Needs you**. The inbox has three groups (**Not in release 2026.12.16**).
 
 - **Needs you** lists requests, agents waiting for input and problems. An approval has **Review** to open the full request and **Reject** to answer no at once. A question has **Answer**, and a blocked agent row has **Show**. (**Not in release 2026.12.16**)
-- **Working** lists agents at work, detected terminal programs and running jobs. The sidebar’s **Agents & processes** and the right panel’s **Activity** also show program activity. `activity.ignore` filters matching foreground and background programs from these views. (**Not in release 2026.12.16**)
+- **Working** lists agents marked as working and background processes associated with an agent. Use the sidebar’s **Agents & processes** or the right panel’s **Activity** for other terminal programs and running jobs. (**Not in release 2026.12.16**)
 - **Done** lists agents that finished a turn, finished or failed. A finished-turn entry follows a report that the agent went idle after working, or the end of at least three seconds of observed work. (**Not in release 2026.12.16**)
 
 A long list scrolls by whole entries. An empty inbox says “You're all caught up”. (**Not in release 2026.12.16**)

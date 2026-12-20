@@ -32,10 +32,12 @@ Every target prints `fuzz <target>: seed=0x... iters=N`. Under `make test` the l
 
 ## Longer campaigns (not per-commit)
 
+`make fuzz` defaults to `FUZZ_SCALE=40` with overflow checks enabled and can take minutes. The last example runs a single test binary with an absolute case count.
+
 ```sh
-make fuzz                         # FUZZ_SCALE=40, overflow checks on; minutes
+make fuzz
 FUZZ_SEED=0x1234 FUZZ_SCALE=400 make fuzz
-FUZZ_ITERS=200000 scripts/fuzz.sh fuzz_protocol      # one binary, absolute count
+FUZZ_ITERS=200000 scripts/fuzz.sh fuzz_protocol
 ```
 
 `scripts/fuzz.sh` turns on `overflow-checks` for the release build, so arithmetic that silently wraps in a release binary (the job spool expiry bug) is found. Run campaigns before a release and after changes to a decoder, loader or the VT path; nothing runs unbounded in the required path.

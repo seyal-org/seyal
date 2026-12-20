@@ -21,9 +21,9 @@ Ask the running Seyal, never a remembered list. Settings differ between versions
 
 2. Ask for the presentation to learn the label, the control and whether a person must decide (**Not in release 2026.12.16**):
 
-   ```sh
-   seyal --ctl settings.get '{"key":"term.cursor_style","presentation":true}' # Not in release 2026.12.16
-   ```
+   | Command | Availability |
+   | --- | --- |
+   | `seyal --ctl settings.get '{"key":"term.cursor_style","presentation":true}'` | **Not in release 2026.12.16** |
 
    `presentation` holds `label` ("Cursor shape"), `control` (`segmented`), `section`, `help`, `consent` and `readonly`.
 

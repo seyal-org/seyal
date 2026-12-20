@@ -153,12 +153,17 @@ def claims_in_docs(docs: Path) -> tuple[str, str] | None:
     return (release.group(1), digest.group(0)) if release and digest else None
 
 
+def marked_unreleased(line: str) -> bool:
+    lower = line.lower()
+    return any(marker in lower for marker in UNRELEASED_MARKERS)
+
+
 def names_in_docs(docs: Path) -> dict[str, list[str]]:
     """Dotted action/setting names in code spans, excluding lines marked as not in the release."""
     found: dict[str, list[str]] = {}
     for path in doc_files(docs):
         for line in path.read_text().splitlines():
-            if any(marker in line.lower() for marker in UNRELEASED_MARKERS):
+            if marked_unreleased(line):
                 continue
             for name in re.findall(r"`([a-z_]+(?:\.[a-z_0-9]+)+)`", line):
                 if name.startswith(("params.", "result.")) or name == "service.log":
@@ -173,7 +178,7 @@ def fenced_commands(text: str) -> Iterator[tuple[int, str]]:
         line = line.strip()
         if line.startswith("```"):
             in_block = not in_block
-        elif in_block and line.split(maxsplit=1)[:1] == ["seyal"]:
+        elif in_block and not marked_unreleased(line) and line.split(maxsplit=1)[:1] == ["seyal"]:
             yield index, line
 
 
@@ -691,6 +696,15 @@ def invalid_update_port(params: dict) -> dict:
     return {**params, "source": url._replace(netloc=f"{authority}:abc").geturl()}
 
 
+def static_failures(docs: Path, release: str, sha256: str) -> list[str]:
+    before = len(RESULTS)
+    with contextlib.redirect_stdout(io.StringIO()):
+        static_checks(release, docs, sha256)
+    failures = [r["check"] for r in RESULTS[before:] if r["status"] == "FAIL"]
+    del RESULTS[before:]
+    return failures
+
+
 def self_test(docs: Path, release: str, sha256: str) -> int:
     """Prove the static checks fail on broken documentation, using a throwaway copy."""
     work = Path(tempfile.mkdtemp(prefix="sq-self-"))
@@ -717,25 +731,27 @@ def self_test(docs: Path, release: str, sha256: str) -> int:
             label: (PARAMETERIZED_GUIDES[action], partial(mutate_guide_example, action=action, change=change))
             for label, (action, change) in argument_mutations.items()
         })
-        broken = 0
-        before = len(RESULTS)
-        with contextlib.redirect_stdout(io.StringIO()):
-            static_checks(release, copy, sha256)
-        clean = not any(r["status"] == "FAIL" for r in RESULTS[before:])
-        del RESULTS[before:]
+        clean = not static_failures(copy, release, sha256)
         record("self-test: the unmodified pages pass", "PASS" if clean else "FAIL")
         if not clean:
             return 1
+        # Exercise the fence filter with both examples present, including during the rejection tests.
+        settings_guide = copy / PARAMETERIZED_GUIDES["settings.list"]
+        settings_guide.write_text(
+            settings_guide.read_text()
+            + f"\n```sh\nseyal --ctl settings.list '{{\"query\":\"font\",\"limit\":3}}' # Not in release {release}\n```\n"
+        )
+        paired = not static_failures(copy, release, sha256)
+        record("self-test: a marked development example can accompany the release example", "PASS" if paired else "FAIL")
+        if not paired:
+            return 1
+        broken = 0
         for label, (page, change) in mutations.items():
             expect = EXPECTED[label]
             target = copy / page
             original = target.read_text()
             target.write_text(change(original))
-            before = len(RESULTS)
-            with contextlib.redirect_stdout(io.StringIO()):
-                static_checks(release, copy, sha256)
-            caught = any(r["status"] == "FAIL" and expect in r["check"] for r in RESULTS[before:])
-            del RESULTS[before:]
+            caught = any(expect in failure for failure in static_failures(copy, release, sha256))
             target.write_text(original)
             record(f"self-test: the checks reject {label}", "PASS" if caught else "FAIL")
             broken += not caught

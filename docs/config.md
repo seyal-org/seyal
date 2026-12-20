@@ -148,8 +148,8 @@ In release 2026.12.16, the bell opens an eligible pending request or lists waiti
 
 On the development branch, the bell in the title bar opens the inbox (Cmd+Shift+B, Ctrl+Shift+B elsewhere, or Notifications > Show
 Notifications). It has three groups: Needs you (requests with Review and Reject, agents waiting with Show, problems
-with Clear), Working (agents at work and background processes) and Done (agents that finished a turn, finished or
-failed). The Needs you head hints the jump key. A list longer than the window scrolls by whole entries (wheel, or the
+with Clear), Working (agents marked as working and agent-associated background processes) and Done (agents that finished a turn, finished or
+failed). For other terminal programs and running jobs, use **Agents & processes** or **Activity**. The Needs you head hints the jump key. A list longer than the window scrolls by whole entries (wheel, or the
 keys), and an empty inbox says "You're all caught up". The bell's count is the size of Needs you. Up and Down walk the entries, Left, Right and Tab the buttons of the one
 selected, Enter presses the focused button and Esc closes it. Review opens the request's card, where all of the
 request is shown and Allow is answered. Reject answers no at once. The visible sidebar keeps an
@@ -371,7 +371,7 @@ See [consent hardening](design/consent-hardening.md), [security](security.md) an
 | `term.theme_dark` | `"dark"` | config file | Theme (built-in or saved name) for a dark appearance in auto mode |
 | `agents.wrappers` | `""` | app data | Wrapper process names (comma-separated or JSON array) to merge with manifest defaults for automatic agent detection |
 | `agent.hook_post_tool` | `false` | app data | Install an agent hook that runs after every tool call, so an answered approval ends at once (one process per tool call; any finished tool ends a pending approval; reinstall hooks after changing it). (**Not in release 2026.12.16**) |
-| `activity.ignore` | `""` | app data | Filter terminal programs by name. Use comma-separated names or a JSON array. Release 2026.12.16 filters background programs from the activity list. Development filters foreground and background programs in the sidebar, **Activity**, and the inbox’s **Working** group. Its quit and pane-close checks apply the filter only to background programs. (**Not in release 2026.12.16** applies to those development views and checks.) |
+| `activity.ignore` | `""` | app data | Filter terminal programs by name. Use comma-separated names or a JSON array. Release 2026.12.16 filters background programs from the activity list. Development filters foreground and background programs in **Agents & processes** and **Activity**. In the inbox’s **Working** group, the filter applies to agent-associated background processes. Quit and pane-close checks filter background programs only. (**Not in release 2026.12.16** applies to those development views and checks.) |
 | `activity.show_args` | `false` | app data | Show a background process's full command line (credentials masked) instead of only its program name |
 | `browser.executable` | `""` | app data | Browser the agent browser runs: a program name on PATH or a full path to any Chromium-family browser. Empty finds one (see docs/config.md) |
 | `browser.headed` | `false` | app data | Open agent browsers as visible windows by default (browser.open headed:true does it for one) |
