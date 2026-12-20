@@ -706,6 +706,8 @@ fn a_page_fade_asks_for_a_rebuild_every_frame_and_one_more_when_it_ends() {
 #[test]
 fn the_page_data_is_read_off_the_click_path_and_pages_say_loading_until_it_lands() {
     let mut app = open();
+    let bindings = sheet(&app).bindings.clone();
+    assert!(!bindings.is_empty());
     {
         let sheet = app.settings_sheet.as_mut().unwrap();
         sheet.bindings.clear();
@@ -724,13 +726,19 @@ fn the_page_data_is_read_off_the_click_path_and_pages_say_loading_until_it_lands
             .iter()
             .any(|t| t.contains("Looking for agent programs"))
     );
+    app.settings_page_data();
+    assert!(!sheet(&app).page_loading);
+    assert_eq!(sheet(&app).bindings, bindings);
+
     let load_inventory = |app: &mut App, harnesses: Value| {
         let raw = super::super::fetch_page_data(|method, _| match method {
             "actions.search" => Ok(json!({"results": []})),
             "integration.inventory" => Ok(json!({"harnesses": harnesses})),
             _ => panic!("unexpected page data request {method}"),
         });
-        *sheet(app).page_slot.lock().unwrap() = Some(raw);
+        let sheet = app.settings_sheet.as_mut().unwrap();
+        sheet.page_loading = true;
+        *sheet.page_slot.lock().unwrap() = Some(raw);
         app.settings_poll();
     };
     let path = "/opt/test-agents/bin/codex";

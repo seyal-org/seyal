@@ -507,19 +507,23 @@ fn controls_have_names_roles_and_states_for_assistive_technology() {
 fn an_ellipsized_font_choice_has_its_full_accessible_value() {
     let mut app = open();
     goto(&mut app, "Terminal");
-    let family =
-        "Regression Font Family With An Exceptionally Long Common Prefix And A Distinct Ending";
-    let setting = app
-        .settings_sheet
-        .as_mut()
-        .unwrap()
-        .model
-        .settings
-        .iter_mut()
-        .find(|s| s.key == "term.font_family")
+    let suffix = " \u{202e}Distinct Ending";
+    let mut prefix = "Long Font Family ".repeat(64);
+    prefix.truncate(seyal_protocol::limits::SETTING_TEXT_BYTES - suffix.len());
+    let family = prefix + suffix;
+    app.rt
+        .call(
+            "settings.set",
+            json!({"key": "term.font_family", "value": family}),
+        )
         .unwrap();
-    setting.value = json!(family);
-    let label = setting.label.clone();
+    app.settings_reload();
+    let label = sheet(&app)
+        .model
+        .get("term.font_family")
+        .unwrap()
+        .label
+        .clone();
     reveal(&mut app, &Target::Select("term.font_family".into()));
     assert!(texts(&app).iter().any(|t| {
         t.strip_suffix('…')
@@ -547,7 +551,34 @@ fn an_ellipsized_font_choice_has_its_full_accessible_value() {
         .iter()
         .find(|(_, n)| n.role() == accesskit::Role::ComboBox && n.label() == Some(label.as_str()))
         .expect("font choice in the accessibility tree");
-    assert_eq!(node.value(), Some(family));
+    let spoken = family.replace('\u{202e}', "<U+202E>");
+    assert_eq!(node.value(), Some(spoken.as_str()));
+}
+
+#[test]
+fn font_picker_options_keep_distinct_sanitized_names() {
+    let mut app = open();
+    goto(&mut app, "Terminal");
+    let suffixes = [" \u{202e}Alpha", " \u{202e}Bravo"];
+    let prefix = "F".repeat(seyal_protocol::limits::SETTING_TEXT_BYTES - suffixes[0].len());
+    let families = suffixes.map(|suffix| format!("{prefix}{suffix}"));
+    let settings = app.settings_sheet.as_mut().unwrap();
+    *settings.fonts.lock().unwrap() = Some(families.to_vec());
+    settings.fonts_started = true;
+
+    let target = Target::Select("term.font_family".into());
+    reveal(&mut app, &target);
+    app.settings_activate(target);
+    let update = app.accessible_tree(&mut AccessibilityIds::default(), &[], &app.geometry());
+    let names: Vec<_> = update
+        .nodes
+        .iter()
+        .filter(|(_, n)| n.role() == accesskit::Role::ListBoxOption)
+        .filter_map(|(_, n)| n.label())
+        .filter(|name| name.starts_with('F'))
+        .collect();
+    let expected = families.map(|family| family.replace('\u{202e}', "<U+202E>"));
+    assert_eq!(names, expected.each_ref().map(String::as_str));
 }
 
 #[test]

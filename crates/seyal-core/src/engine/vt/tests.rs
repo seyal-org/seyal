@@ -506,6 +506,23 @@ fn the_cursor_is_configured_and_programs_may_change_it() {
 }
 
 #[test]
+fn a_blink_only_theme_update_preserves_a_split_colour_sequence() {
+    let mut e = VtEngine::new(10, 2).unwrap();
+    e.set_default_cursor(ApiCursorStyle::Bar, true).unwrap();
+    e.feed(b"\x1b[3");
+    let theme = Theme::seyal_dark();
+    e.set_theme(Some(&theme)).unwrap();
+    e.set_default_cursor_blink(false).unwrap();
+    e.feed(b"1mX");
+
+    let screen = e.screen().unwrap();
+    assert_eq!(text(&screen, 0), "X");
+    assert_eq!(screen.rows[0][0].fg, theme.ansi[1]);
+    assert_eq!(screen.cursor_style, ApiCursorStyle::Bar);
+    assert!(!screen.cursor_blink);
+}
+
+#[test]
 fn kitty_images_are_placed_and_their_pixels_readable() {
     let mut e = VtEngine::new(20, 5).unwrap();
     e.set_cell_size(8, 16).unwrap();
