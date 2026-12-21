@@ -604,6 +604,25 @@ fn the_adapter_recovers_when_the_user_opts_in_after_a_refusal() {
         !err,
         "after opting in the same adapter works without a restart: {text}"
     );
+    // Off and on again, with a call in between and without one: refused once, then it asks again.
+    let grant = |on: bool| {
+        rt.call("settings.set", json!({"key": "mcp.grant", "value": on}))
+            .unwrap();
+    };
+    grant(false);
+    for id in [4, 5] {
+        let (err, text) = ask(id);
+        assert!(err && text.contains("mcp profile is off"), "{id}: {text}");
+    }
+    grant(true);
+    let (err, text) = ask(6);
+    assert!(!err, "{text}");
+    grant(false);
+    grant(true);
+    let (err, text) = ask(7);
+    assert!(err && text.contains("off and on again"), "{text}");
+    let (err, text) = ask(8);
+    assert!(!err, "still locked out after opting in again: {text}");
     drop(input);
     let _ = child.wait();
 }
@@ -985,6 +1004,63 @@ fn setup_prints_the_opt_in_note_and_registering_changes_nothing_for_an_unknown_a
         .output()
         .unwrap();
     assert!(!String::from_utf8_lossy(&dry.stdout).contains("opt in"));
+}
+
+/// Older builds stored such work under one fixed marker, with a consent record that names no opt-in
+/// or, before there was a record, none at all. It goes on until the setting is turned off.
+#[test]
+fn work_stored_under_the_opt_in_by_an_older_build_survives_the_upgrade() {
+    for no_record in [false, true] {
+        let dir = common::unique_dir("opt-in-upgrade");
+        let state = dir.join("layout.json");
+        let set = |rt: &Arc<Runtime>, on: bool| {
+            rt.call("settings.set", json!({"key": "mcp.grant", "value": on}))
+                .unwrap();
+        };
+        let rt = Runtime::with_state(Some(state.clone()));
+        set(&rt, true);
+        let mut d = Client::connect(&serve(rt.clone())).unwrap();
+        d.call("core.restrict", json!({"profile": "mcp"})).unwrap();
+        let p = json!({"name": "t", "action": "session.list", "every_ms": 1000});
+        let next = d.call("schedule.add", p).unwrap()["next_ms"]
+            .as_u64()
+            .unwrap();
+        drop(d);
+        rt.shutdown(std::time::Duration::from_secs(5));
+        drop(rt);
+
+        let read = |f: &std::path::Path| std::fs::read_to_string(f).unwrap_or_default();
+        let settings = dir.join("settings.json");
+        let mut store: Value = serde_json::from_str(&read(&settings)).unwrap();
+        let id = store["data"]["_consent"]["opt_in"].as_str().unwrap();
+        let id = id.to_owned();
+        let (mut stored, mut left) = (0, vec![dir.clone()]);
+        while let Some(f) = left.pop() {
+            if f.is_dir() {
+                left.extend(std::fs::read_dir(&f).unwrap().map(|f| f.unwrap().path()));
+            } else if f != settings && read(&f).contains(&id) {
+                std::fs::write(&f, read(&f).replace(&id, "@mcp-opt-in")).unwrap();
+                stored += 1;
+            }
+        }
+        assert!(stored > 0, "the schedule was not stored under the opt-in");
+        let data = store["data"].as_object_mut().unwrap();
+        if no_record {
+            data.remove("_consent");
+        } else {
+            data["_consent"].as_object_mut().unwrap().remove("opt_in");
+        }
+        std::fs::write(&settings, store.to_string()).unwrap();
+
+        let rt = Runtime::with_state(Some(state));
+        let ran = seyal_core::events::sched::tick(&rt, next, true);
+        assert_eq!(ran["ran"][0]["outcome"]["ok"], true, "{no_record}: {ran}");
+        set(&rt, false);
+        set(&rt, true);
+        let ran = seyal_core::events::sched::tick(&rt, next + 1000, true);
+        let why = ran["ran"][0]["outcome"].to_string();
+        assert!(why.contains("was turned off"), "{no_record}: {ran}");
+    }
 }
 
 #[test]

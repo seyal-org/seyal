@@ -280,7 +280,10 @@ pub fn mcp_stdio(app: Option<std::path::PathBuf>) -> anyhow::Result<()> {
             Some(c) => c.call(action, params).map_err(|e| e.to_string()),
             None => Err("not connected to seyald".to_string()),
         };
-        if r.as_ref().is_err_and(|e| e.contains("daemon closed")) {
+        // Either way the next call connects and asks for the profile again.
+        if r.as_ref()
+            .is_err_and(|e| e.contains("daemon closed") || server::opt_in_ended(e))
+        {
             client = None;
             restricted = false;
         }

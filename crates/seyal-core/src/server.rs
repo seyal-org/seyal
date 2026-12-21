@@ -831,6 +831,17 @@ fn handle_inner(
     }
 }
 
+const OPT_IN_RENEWED: &str = "mcp.grant was turned off and on again since this connection got the mcp profile, so it no longer holds it; the adapter asks again on its next call";
+const OPT_IN_OFF: &str = "the mcp profile is off (mcp.grant is now false), so this connection no longer holds it; a person can turn it on in Settings > Agents or with seyalctl, and the adapter re-checks on its next call";
+
+/// Whether `error` says that the opt-in a connection held has ended, so that only a new connection
+/// can hold the next one. The code alone does not say it: a remote login that fails has the same.
+pub(crate) fn opt_in_ended(error: &str) -> bool {
+    [OPT_IN_RENEWED, OPT_IN_OFF]
+        .iter()
+        .any(|why| error.contains(why))
+}
+
 /// The grant this connection acts under (its token, or the opt-in that gave it the mcp profile),
 /// when it has ended, and what to tell the client. An opt-in turned off and on again is a new one,
 /// which this connection has not asked for.
@@ -839,9 +850,9 @@ fn ended_grant(rt: &Runtime, acc: &Access) -> Option<(String, &'static str)> {
     let why = if !acc.mcp_opt_in {
         "token expired or revoked; this connection is closed to further requests"
     } else if rt.mcp_grant_enabled() {
-        "mcp.grant was turned off and on again since this connection got the mcp profile, so it no longer holds it; the adapter asks again on its next call"
+        OPT_IN_RENEWED
     } else {
-        "the mcp profile is off (mcp.grant is now false), so this connection no longer holds it; a person can turn it on in Settings > Agents or with seyalctl, and the adapter re-checks on its next call"
+        OPT_IN_OFF
     };
     Some((grant, why))
 }

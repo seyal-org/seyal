@@ -116,6 +116,9 @@ impl Consent {
         Consent {
             initialised: true,
             approved,
+            // As in `from_store`: what the older build stored under its opt-in keeps running.
+            // `renew_opt_in` clears this while `mcp.grant` is off.
+            opt_in: had_store.then(|| OPT_IN_TOKEN.to_owned()),
             unsaved: true,
             ..Default::default()
         }
