@@ -69,8 +69,11 @@ pub struct State {
     pub(crate) config_keys: crate::lockrank::Ranked<BTreeMap<String, (String, usize)>>,
     /// Name-based workspace swatches from the active TOML.
     pub(crate) workspace_colors: Mutex<BTreeMap<String, String>>,
-    /// (path, mtime ns, length, inode) of the config file last read by `config.reload_if_changed`.
+    /// (path, mtime ns, length, inode) of the config file last processed by a reload.
     pub(crate) config_stamp: Mutex<Option<(String, u128, u64, u64)>>,
+    /// A managed reload applied settings from this file but left its key layer for the person or
+    /// service watcher to apply.
+    pub(crate) config_keys_pending: Mutex<bool>,
     /// Problems found by the latest config reload (`config.issues`).
     pub(crate) config_issues: Mutex<Vec<Value>>,
     pub(crate) started: Instant,
@@ -101,6 +104,7 @@ impl State {
             ),
             workspace_colors: Mutex::default(),
             config_stamp: Mutex::default(),
+            config_keys_pending: Mutex::default(),
             config_issues: Mutex::default(),
             started: Instant::now(),
             shutdown: Mutex::default(),

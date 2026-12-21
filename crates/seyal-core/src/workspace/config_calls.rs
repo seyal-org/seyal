@@ -305,6 +305,11 @@ impl Runtime {
                 let _gate = crate::userconfig_edit::gate();
                 let watched = m == "config.reload_if_changed";
                 let from_file = watched || !p["text"].is_string();
+                // A key binding runs with the window's authority, not its writer's. Managed
+                // callers may reload permitted settings, but may not install, replace or clear
+                // the config-file key layer.
+                let apply_keys =
+                    crate::access::ambient().is_none_or(|caller| caller.token.is_none());
                 let stamp = if from_file {
                     let (wanted, default) = self.config_path(p)?;
                     let path = if default || !wanted.exists() {
@@ -316,15 +321,29 @@ impl Runtime {
                 } else {
                     None
                 };
-                if watched && *self.sx.config_stamp.locked() == stamp {
+                let keys_pending = *self.sx.config_keys_pending.locked();
+                if watched
+                    && *self.sx.config_stamp.locked() == stamp
+                    && (!apply_keys || !keys_pending)
+                {
                     return Ok(
-                        json!({"changed": false, "applied": false, "missing": stamp.is_none()}),
+                        json!({"changed": false, "applied": false, "missing": stamp.is_none(),
+                        "keys_applied": false}),
                     );
                 }
-                let mut result = self.reload_config(p)?;
-                if from_file {
-                    // A concurrent external edit after this stat is seen on the next check.
+                let mut result = self.reload_config(p, apply_keys)?;
+                if from_file && apply_keys {
+                    // The person or watcher applied both layers. A concurrent external edit after
+                    // this stat is seen on the next check.
                     *self.sx.config_stamp.locked() = stamp;
+                    *self.sx.config_keys_pending.locked() = false;
+                } else if from_file {
+                    // Remember the settings reload to avoid repeating it, but leave the key layer
+                    // pending for the person or service watcher. Fatal input changes nothing.
+                    *self.sx.config_stamp.locked() = stamp;
+                    *self.sx.config_keys_pending.locked() =
+                        result["applied"].as_bool().unwrap_or(false)
+                            || result["missing"].as_bool().unwrap_or(false);
                 }
                 if watched {
                     result["changed"] = json!(true);
@@ -354,7 +373,7 @@ impl Runtime {
         }
     }
 
-    fn reload_config(self: &Arc<Self>, p: &Value) -> CallResult {
+    fn reload_config(self: &Arc<Self>, p: &Value, apply_keys: bool) -> CallResult {
         let input = self.config_text(p)?;
         let (src, parsed) = match input {
             Some((text, src, true)) => (src, crate::userconfig::parse(&text)),
@@ -365,6 +384,7 @@ impl Runtime {
         let errors: Vec<Value> = parsed.problems.iter().map(|x| x.json()).collect();
         if parsed.fatal {
             return Ok(json!({"applied": false, "source": src, "errors": errors,
+                "keys_applied": false,
                 "note": "nothing changed; last good settings are still active"}));
         }
         let mut changed = Vec::new();
@@ -395,17 +415,21 @@ impl Runtime {
             self.sx.config_keys.locked().remove(&key);
             changed.push(key);
         }
-        let key_entries: Vec<_> = parsed
-            .keys
-            .into_iter()
-            .map(|key| (key.chord, key.action, key.params))
-            .collect();
-        self.st
-            .keys
-            .locked()
-            .set_config(&key_entries, &self.key_prefixes());
+        if apply_keys {
+            let key_entries: Vec<_> = parsed
+                .keys
+                .into_iter()
+                .map(|key| (key.chord, key.action, key.params))
+                .collect();
+            self.st
+                .keys
+                .locked()
+                .set_config(&key_entries, &self.key_prefixes());
+        }
         self.apply_workspace_colors(parsed.workspace_colors);
-        self.emit("keys.changed", json!({"action": "config.reload"}));
+        if apply_keys {
+            self.emit("keys.changed", json!({"action": "config.reload"}));
+        }
         self.emit(
             "config.reloaded",
             json!({"source": src, "changed": changed, "issues": errors.len()}),
@@ -413,10 +437,14 @@ impl Runtime {
         if src.is_empty() {
             return Ok(
                 json!({"applied": false, "missing": true, "changed": changed,
+                "keys_applied": apply_keys,
                 "note": "no config file; defaults apply"}),
             );
         }
-        Ok(json!({"applied": true, "source": src, "changed": changed, "errors": errors}))
+        Ok(
+            json!({"applied": true, "source": src, "changed": changed, "errors": errors,
+            "keys_applied": apply_keys}),
+        )
     }
 
     // ---- run, clear, reset -----------------------------------------------------------------
