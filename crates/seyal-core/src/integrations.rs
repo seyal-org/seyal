@@ -487,7 +487,11 @@ fn adapter_call(
             };
             // Typed until the decision: a refusal, a lost reply and an unsent request differ.
             let r = c.call(action, params.clone());
+            // The opt-in this connection held has ended, so nothing was run and this connection
+            // stays refused. The next call connects and asks for the profile again.
+            let ended = matches!(&r, Err(crate::client::ClientError::Service(e)) if crate::server::opt_in_ended(e));
             match action {
+                _ if ended => {}
                 "core.restrict" => narrowed
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
@@ -505,7 +509,7 @@ fn adapter_call(
                 }
                 _ => {}
             }
-            if r.as_ref().is_err_and(crate::client::ClientError::is_link) {
+            if ended || r.as_ref().is_err_and(crate::client::ClientError::is_link) {
                 client = None;
                 restricted = false;
             }

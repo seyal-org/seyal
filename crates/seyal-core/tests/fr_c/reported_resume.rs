@@ -12,7 +12,7 @@ fn reported_and_detected_resume_run_only_in_restored_panes_with_identity_and_exp
     std::fs::write(
         &prog,
         format!(
-            "#!/bin/sh\necho \"ARGS:$* CWD:$(pwd -P)\" >> {}\nsleep 6031\n",
+            "#!/bin/sh\necho \"ARGS:$* CWD:$(pwd -P) PID:$$\" >> {}\nsleep 6031\n",
             record.display()
         ),
     )
@@ -145,6 +145,20 @@ fn reported_and_detected_resume_run_only_in_restored_panes_with_identity_and_exp
         )
         .is_err()
     );
+    // What it started goes on until `session.close`, as its policy says.
+    let policy = seyal_core::policy::of_name("resume.run").unwrap();
+    assert_eq!(policy.cancellation.name(), "cancellable");
+    let pid = ran.trim().rsplit("PID:").next().unwrap().to_string();
+    let alive = || {
+        Command::new("kill")
+            .args(["-0", &pid])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    };
+    assert!(alive(), "the resumed program is not running: {ran}");
+    c.call("session.close", json!({"session": sess})).unwrap();
+    wait_for("session.close to end the resumed program", 20, || !alive());
     let _ = c.call("core.stop", json!({"restore": false}));
     let _ = d.wait();
     let _ = Command::new("pkill").args(["-f", "sleep 6031"]).status();

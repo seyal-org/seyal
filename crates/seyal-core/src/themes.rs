@@ -469,6 +469,7 @@ impl Runtime {
                             .into_owned(),
                     )
                 };
+                let before = self.theme_settings();
                 self.call("settings.set", json!({"key": key, "value": value}))?;
                 if key == "term.theme" {
                     self.call("settings.reset", json!({"key": other}))?;
@@ -480,7 +481,7 @@ impl Runtime {
                         )?;
                     }
                 }
-                *self.st.preview.locked() = None;
+                self.end_preview(before == self.theme_settings());
                 Ok(json!({"applied": name, "theme": self.effective_theme(None)?}))
             }
             "theme.resolve" => {
@@ -503,6 +504,20 @@ impl Runtime {
         }
     }
 
+    /// What `theme.apply` writes.
+    fn theme_settings(&self) -> [String; 3] {
+        ["term.theme", "term.theme_file", "term.theme_mode"].map(|k| self.setting_str(k))
+    }
+
+    /// Drops the preview. When applying changed no setting (`same`), nothing else tells the clients
+    /// that the stored colours are back.
+    fn end_preview(&self, same: bool) {
+        let was = self.st.preview.locked().take().is_some();
+        if was && same {
+            self.emit("theme.reverted", json!({}));
+        }
+    }
+
     fn apply_portable_theme(&self, name: &str) -> CallResult {
         let name = explicit_name(name);
         if !TERM_THEMES.contains(&name) {
@@ -521,6 +536,7 @@ impl Runtime {
                 ("theme_mode", Some(toml_edit::value("fixed"))),
             ],
         )?;
+        let before = self.theme_settings();
         let seq = {
             let mut settings = self.settings.locked();
             crate::runtime::refuse_if_handed_off(&settings.store.frozen)?;
@@ -531,9 +547,12 @@ impl Runtime {
                 .insert("term.theme_mode".into(), json!("fixed"));
             settings.save()
         };
-        *self.st.preview.locked() = None;
+        let same = before == self.theme_settings();
+        self.end_preview(same);
         self.acknowledge_settings(seq)?;
-        self.emit("settings.changed", json!({"key":"term.theme", "value":name, "scope":"client", "keys":["term.theme","term.theme_file","term.theme_mode"]}));
+        if !same {
+            self.emit("settings.changed", json!({"key":"term.theme", "value":name, "scope":"client", "keys":["term.theme","term.theme_file","term.theme_mode"]}));
+        }
         Ok(json!({"applied": name, "theme": self.effective_theme(None)?}))
     }
 

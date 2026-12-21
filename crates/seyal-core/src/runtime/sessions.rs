@@ -474,7 +474,7 @@ impl Runtime {
                 return Err(error);
             }
         };
-        if Self::grant_token().as_deref() == Some(crate::profiles::OPT_IN_TOKEN) {
+        if let Some(opt_in) = Self::grant_token().filter(|t| crate::profiles::is_opt_in(t)) {
             // Shared consent may change without the token lock. Keep sessions serialized while
             // rechecking it, then reacquire tokens and verify opt-out did not withdraw ownership.
             drop(tokens);
@@ -491,14 +491,11 @@ impl Runtime {
                 return Err(error);
             }
             tokens = self.tokens();
-            let reserved = tokens
-                .owned
-                .get(crate::profiles::OPT_IN_TOKEN)
-                .is_some_and(|entries| {
-                    entries
-                        .iter()
-                        .any(|entry| entry.0 == "session" && entry.1 == id)
-                });
+            let reserved = tokens.owned.get(&opt_in).is_some_and(|entries| {
+                entries
+                    .iter()
+                    .any(|entry| entry.0 == "session" && entry.1 == id)
+            });
             if !reserved {
                 drop(tokens);
                 drop(m);

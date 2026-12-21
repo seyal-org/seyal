@@ -71,16 +71,23 @@ impl Runtime {
         if task_text.trim().is_empty() {
             return Err(err("invalid_params", "task must not be empty"));
         }
+        let me = self.caller_agent();
         let from = match p["from"].as_str() {
             Some(f) => f.to_string(),
-            None => self.caller_agent().map(|c| c.0).ok_or_else(|| {
+            None => me.as_ref().map(|c| c.name.clone()).ok_or_else(|| {
                 err(
                     "invalid_params",
                     "from is required (or call from an agent pane)",
                 )
             })?,
         };
-        let (_, from_session) = self.x_guard(&from, p["holder"].as_str())?;
+        // The agent in the caller's own pane may have no record yet; it gets one once everything
+        // that can refuse the handover has passed.
+        let unrecorded = me.filter(|c| c.name == from && !self.agents.locked().contains_key(&from));
+        let from_session = match &unrecorded {
+            Some(c) => c.session.clone(),
+            None => self.x_guard(&from, p["holder"].as_str())?.1,
+        };
         let depth = self.depth_of(&from) + 1;
         if depth > MAX_DEPTH {
             return Err(err(
@@ -147,6 +154,9 @@ impl Runtime {
                 ));
             }
         };
+        if let Some(c) = &unrecorded {
+            self.register_pane_agent(&c.pane, &c.session);
+        }
         // The pack is the handover's own payload (notes the caller supplied, paths under the
         // authorized roots), assembled for the handover the caller was authorized to make.
         let packed = crate::access::as_embedding(|| {
@@ -236,7 +246,8 @@ impl Runtime {
     }
 
     /// Writes `text` to `agent` once it is idle and no person is typing there. Gives up after
-    /// `secs`. With a task, the task records what happened.
+    /// `secs`, or when the grant that asked for it has ended. With a task, the task records what
+    /// happened.
     pub(crate) fn deliver_when_ready(
         self: &Arc<Self>,
         agent: &str,
@@ -246,6 +257,7 @@ impl Runtime {
         secs: u64,
     ) {
         let weak = Arc::downgrade(self);
+        let grant = Self::grant_token();
         let (agent, session, text) = (agent.to_string(), session.to_string(), text.to_string());
         self.life.spawn("seyal-handover", move |life| {
             let end = std::time::Instant::now() + Duration::from_secs(secs);
@@ -265,6 +277,10 @@ impl Runtime {
             };
             loop {
                 let Some(rt) = weak.upgrade() else { return };
+                if grant.as_ref().is_some_and(|g| !rt.grant_alive(g)) {
+                    mark(&rt, "undelivered", "refused");
+                    return;
+                }
                 let idle = match rt.x_state_in_session(&agent, Some(&session)) {
                     Ok((view, _)) => crate::agents::ready(&view),
                     Err(ref e) if super::transient_state_error(e) => false,
@@ -279,8 +295,12 @@ impl Runtime {
                     .and_then(|s| s.human_idle())
                     .is_some_and(|d| d < HUMAN_GRACE);
                 if idle && !human_busy {
-                    match rt.ext_prompt(json!({"agent": agent, "text": text}), Some(&session), true)
-                    {
+                    match rt.ext_prompt(
+                        json!({"agent": agent, "text": text}),
+                        Some(&session),
+                        true,
+                        grant.as_deref(),
+                    ) {
                         Ok(_) => {
                             mark(&rt, "running", "delivered");
                             rt.emit(
@@ -362,7 +382,7 @@ impl Runtime {
                     .map(|t| (t.child.clone(), t.child_session.clone()))
             })
             .ok_or_else(|| err("not_found", format!("no task {id}")))?;
-        let me = self.caller_agent().map(|c| c.0);
+        let me = self.caller_agent().map(|c| c.name);
         let token = match (&me, p["token"].as_str()) {
             (Some(m), _) if *m == child => {
                 let sid = self.x_session(&child)?;

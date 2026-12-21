@@ -37,6 +37,66 @@ pub(crate) enum PaneRef<'a> {
     Resume,
 }
 
+/// The name of the agent on `session`, else a free one for its pane; and whether it exists.
+pub(crate) fn pane_agent(
+    agents: &std::collections::HashMap<String, crate::agent::Agent>,
+    pane: &str,
+    session: &str,
+) -> (String, bool) {
+    if let Some(agent) = agents.values().find(|a| a.session == session) {
+        return (agent.name.clone(), true);
+    }
+    let mut name = format!("pane-{pane}");
+    while agents.contains_key(&name) {
+        name.push('_');
+    }
+    (name, false)
+}
+
+/// The name of the agent on `session`, which gets a record when it has none.
+pub(crate) fn add_pane_agent(
+    agents: &mut std::collections::HashMap<String, crate::agent::Agent>,
+    pane: &str,
+    session: &str,
+) -> String {
+    let (name, exists) = pane_agent(agents, pane, session);
+    if exists {
+        return name;
+    }
+    let now = std::time::Instant::now();
+    agents.insert(
+        name.clone(),
+        crate::agent::Agent {
+            name: name.clone(),
+            kind: "reported".into(),
+            pane: Some(pane.to_string()),
+            session: session.to_string(),
+            parent: None,
+            role: None,
+            lifetime: crate::agent::Lifetime::Persistent,
+            report: None,
+            submission_generation: 0,
+            submission_report: None,
+            submission_seq: 0,
+            awaiting_reported_idle: false,
+            reported_work: None,
+            completion_emitted: false,
+            provider_session: None,
+            transcript: None,
+            created: now,
+            state_since: now,
+            observed_work_ended: None,
+            last_state: crate::agent::State::Unknown,
+            last_display_state: crate::agent::State::Unknown,
+            last_wait: None,
+            wait_since: now,
+            turn_record: Default::default(),
+            conversation: Default::default(),
+        },
+    );
+    name
+}
+
 pub(crate) type PaneReportOccupant<'a> = (
     &'a str,
     &'a str,
@@ -45,47 +105,13 @@ pub(crate) type PaneReportOccupant<'a> = (
 );
 
 impl Runtime {
+    /// The agent on this pane, or the name its record would get. Creates nothing.
+    pub(crate) fn pane_agent_name(&self, pane: &str, session: &str) -> String {
+        pane_agent(&self.agents.locked(), pane, session).0
+    }
+
     pub(crate) fn register_pane_agent(&self, pane: &str, session: &str) -> String {
-        let mut agents = self.agents.locked();
-        if let Some(agent) = agents.values().find(|a| a.session == session) {
-            return agent.name.clone();
-        }
-        let mut name = format!("pane-{pane}");
-        while agents.contains_key(&name) {
-            name.push('_');
-        }
-        let now = std::time::Instant::now();
-        agents.insert(
-            name.clone(),
-            crate::agent::Agent {
-                name: name.to_string(),
-                kind: "reported".into(),
-                pane: Some(pane.to_string()),
-                session: session.to_string(),
-                parent: None,
-                role: None,
-                lifetime: crate::agent::Lifetime::Persistent,
-                report: None,
-                submission_generation: 0,
-                submission_report: None,
-                submission_seq: 0,
-                awaiting_reported_idle: false,
-                reported_work: None,
-                completion_emitted: false,
-                provider_session: None,
-                transcript: None,
-                created: now,
-                state_since: now,
-                observed_work_ended: None,
-                last_state: crate::agent::State::Unknown,
-                last_display_state: crate::agent::State::Unknown,
-                last_wait: None,
-                wait_since: now,
-                turn_record: Default::default(),
-                conversation: Default::default(),
-            },
-        );
-        name
+        add_pane_agent(&mut self.agents.locked(), pane, session)
     }
 
     /// Environment for a session's child that says where it is, and the login-shell

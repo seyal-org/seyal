@@ -283,7 +283,8 @@ pub fn write(file: &Path, model: &Model, revision: u64) -> std::io::Result<()> {
 
 /// [`write`] with the fault seam. The file being replaced is first kept as the last good
 /// snapshot (`.prev`, itself written atomically, and only when it parses, so a damaged file never
-/// replaces a good snapshot); then the new file is written durably.
+/// replaces a good snapshot, nor does a save of what is already there); then the new file is written
+/// durably.
 pub fn write_with(
     file: &Path,
     model: &Model,
@@ -296,6 +297,7 @@ pub fn write_with(
     )
     .map_err(std::io::Error::other)?;
     if let Ok(old) = crate::private::read_bounded(file, crate::private::MAX_STATE_BYTES)
+        && old != body
         && serde_json::from_slice::<Value>(&old).is_ok()
     {
         // Best effort: a failed rotation keeps the previous snapshot; the new write goes ahead.

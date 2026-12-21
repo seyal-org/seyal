@@ -141,6 +141,7 @@ impl Runtime {
         let submitted = if let Some(text) = p["prompt"].as_str() {
             let end = Instant::now() + Duration::from_millis(super::READY_TIMEOUT_MS);
             let session = self.get(child_session)?;
+            let grant = Self::grant_token();
             loop {
                 let left = end.saturating_duration_since(Instant::now());
                 if left.is_zero() {
@@ -164,6 +165,7 @@ impl Runtime {
                     json!({"agent": name, "text": text}),
                     Some(child_session),
                     true,
+                    grant.as_deref(),
                 ) {
                     Err(e) if e.code == "human_active" => return Err(e),
                     Err(e) if e.code == "not_ready" || super::transient_state_error(&e) => {

@@ -36,7 +36,7 @@ After negotiation, you can call an action such as `session.list`.
 {"id":2,"method":"session.list","params":{}}
 ```
 
-Use `actions.list` for action names and scopes and `api.schema` for the machine-readable schema. Control requests have a 64 KiB body limit. Reply limits vary by action, including up to 512 KiB for metadata and 4 MiB for screen data. Use bounded reads and the service's pagination or chunking support when available.
+Use `actions.list` for action names and scopes and `api.schema` for the machine-readable schema. The schema types the inputs; every result is declared as plain JSON, so check the fields you read. Control requests have a 64 KiB body limit. Reply limits vary by action, including up to 512 KiB for metadata and 4 MiB for screen data. Use bounded reads and the service's pagination or chunking support when available.
 
 ## Limit the caller
 

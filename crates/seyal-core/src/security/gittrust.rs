@@ -105,8 +105,9 @@ fn trust(rt: &Arc<Runtime>, p: &Value) -> CallResult {
     }
     let (path, f) = repo(rt, p)?;
     let want = p["trusted"].as_bool().unwrap_or(true);
-    {
+    let changed = {
         let mut g = rt.more.d.locked();
+        let before = g.gittrust.trusted.get(&path).cloned();
         if want {
             if !g.gittrust.trusted.contains_key(&path) && g.gittrust.trusted.len() >= MAX_TRUSTED {
                 return Err(err("busy", "too many trusted repositories"));
@@ -117,9 +118,12 @@ fn trust(rt: &Arc<Runtime>, p: &Value) -> CallResult {
         } else {
             g.gittrust.trusted.remove(&path);
         }
-    }
+        g.gittrust.trusted.get(&path) != before.as_ref()
+    };
     rt.more.save();
-    rt.emit("git.trust", json!({"path": path, "trusted": want}));
+    if changed {
+        rt.emit("git.trust", json!({"path": path, "trusted": want}));
+    }
     Ok(view(rt, &path, &f))
 }
 

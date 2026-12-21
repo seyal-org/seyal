@@ -245,6 +245,7 @@ fn method(a: &ActionSpec) -> Value {
         "params": a.params, "inputs": parse_inputs(a.params),
         "target": {"class": access::target_class(a.name), "params": targets},
         "mutating": a.scope != "read",
+        // The contract, by decision (docs/security.md, #27): results are not typed per action.
         "result": {"type": "json"},
     })
 }

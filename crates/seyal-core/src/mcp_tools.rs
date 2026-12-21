@@ -419,10 +419,15 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "seyal_actions_search",
         how: How::Direct("actions.search"),
-        description: "Find other Seyal actions by keyword (there are hundreds beyond these tools): returns names, descriptions and parameters. Then run one with seyal_call.",
+        description: "Find other Seyal actions by keyword (there are hundreds beyond these tools): returns names, descriptions, parameters and whether your grant lets you run each one (`available`, with `unavailable_reason` when not). Name what you mean to act on in `context` to have it judged for that target. Then run an available one with seyal_call.",
         schema: || {
             obj(
-                json!({"query": s("What you want to do, e.g. \"git worktree\" or \"settings\"."), "limit": i("Maximum results (default 10).")}),
+                json!({"query": s("What you want to do, e.g. \"git worktree\" or \"settings\"."), "limit": i("Maximum results (default 10)."),
+                    "available": b("true lists only what you may run."),
+                    "context": {"type": "object", "additionalProperties": false,
+                        "description": "What you mean to act on: the answer is then for these targets, as the call itself would be judged.",
+                        "properties": {"pane": s("Pane id."), "tab": s("Tab id."), "session": s("Session id."), "workspace": s("Workspace id."),
+                            "agent": s("Agent name."), "agents": strs("Agent names (agent.wait)."), "to": s("The agent a handover goes to."), "task": s("Task id.")}}}),
                 &[],
             )
         },

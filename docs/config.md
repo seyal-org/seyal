@@ -29,7 +29,7 @@ file action can read or write) and can still be set in the file. `[keys]`, `[act
 are file tables, not registry settings. Stored elsewhere and never in this file: layout, sessions, tokens, saved themes,
 redaction patterns (`privacy.config`), work records and history.
 
-**Consent settings.** On the development branch, the ten consent keys (`mcp.grant`, `update.auto_check`, `update.release_source`, `timeline.*`) keep the last approved value when the file asks for another. Core raises a request and lists the change in `config.issues`. The `config.check` action previews it under `held`. Answer in the window or with `request.answer`. A decline is remembered until the file asks for a different value. Core asks again at most once per 10 minutes per key. See the [upgrade notes](upgrade.md) for values previously set only in the file. (**Not in release 2026.12.16**)
+**Consent settings.** On the development branch, the ten consent keys (`mcp.grant`, `update.auto_check`, `update.release_source`, `timeline.*`) keep the last approved value when the file asks for another. Core raises a request and lists the change in `config.issues`. The `config.check` action previews it under `held`, and the `config check` command line prints the setting, the file value, the value kept and the state, without counting it as a problem. Answer in the window or with `request.answer`. A decline is remembered until the file asks for a different value. Core asks again at most once per 10 minutes per key. See the [upgrade notes](upgrade.md) for values previously set only in the file. (**Not in release 2026.12.16**)
 
 On the development branch, removing a previously applied consent key from the file requests its default if that differs from the approved value. A shared `settings.reset` that includes `mcp.grant` directly approves its default and enables shared MCP access. (**Not in release 2026.12.16**) In release 2026.12.16, the same reset turns off shared access and can immediately stop tracked work under that grant. Use a single-key reset for an unrelated preference.
 
@@ -100,8 +100,9 @@ to ask even when the current pane could fill them), `preset` (values filled in) 
 
 `actions.list` and `actions.search` return this as an additive `presentation` object (the row's `id` stays the
 automation name scripts use). `actions.search` also returns `shortcuts` from the live key table, `unavailable_code` with a reason
-(`needs_scope`, `needs_context`, `nothing_to_reopen`, `only_one_tab`, `only_one_pane`) and accepts
-`visibility` to filter by an array of visibility levels. (**Not in release 2026.12.16**)
+(`not_granted`, `needs_scope`, `outside_targets`, `needs_context`, `nothing_to_reopen`, `only_one_tab`, `only_one_pane`) and accepts
+`visibility` to filter by an array of visibility levels. `available` is for the caller that asks: an action its grant refuses is
+`false` with `not_granted`, `needs_scope` or `outside_targets`. (**Not in release 2026.12.16**)
 
 **Theme**: one theme colours the whole app. `ui.light_palette` (`light`, shown as Porcelain, or `sand`) is the theme for light
 appearance and `ui.dark_palette` (`graphite` or `aurora`) the theme for dark appearance; the one for the appearance in force

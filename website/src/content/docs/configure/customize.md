@@ -97,7 +97,7 @@ Shared changes made with `settings.set` persist in app data. Overrides sent with
 seyal --ctl config check
 ```
 
-It prints the file path and `ok`, or one line per problem as `path:line: setting: message`, and exits 1 when there are problems. `seyal --ctl config print --changed` omits settings whose source is the built-in default.
+It prints the file path and `ok`, or one line per problem as `path:line: setting: message`, and exits 1 when there are problems. With no file it says so. `seyal --ctl config print --changed` omits settings whose source is the built-in default.
 
 ## Reset
 

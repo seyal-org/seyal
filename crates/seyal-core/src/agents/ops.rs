@@ -123,7 +123,7 @@ impl Runtime {
                 return Err(err(
                     "denied",
                     format!(
-                        "rolling back stops {} reading some prompts as blocked; that needs the approve scope",
+                        "rolling back changes how prompts of {} are recognised as blocked or answered; that needs the approve scope",
                         weakened.join(", ")
                     ),
                 ));
@@ -303,7 +303,9 @@ impl Runtime {
             (Some(h), Some(x)) if h != x => Err(err("denied", format!("held by {h}"))),
             _ => Ok(per.holder.take()),
         })?;
-        self.emit("agent.released", json!({"agent": name, "was": freed}));
+        if freed.is_some() {
+            self.emit("agent.released", json!({"agent": name, "was": freed}));
+        }
         Ok(json!({"agent": name, "released": freed.is_some(), "was": freed}))
     }
 
@@ -319,8 +321,10 @@ impl Runtime {
         // The agent was named by an authorized agent.focus; focusing its pane is that action.
         crate::access::as_embedding(|| self.call("pane.focus", json!({"pane": pane})))?;
         let by = p["client"].as_str().unwrap_or("client").to_string();
-        self.x_per(name, &sid, |per| per.unread = false);
-        self.emit("agent.seen", json!({"agent": name, "by": by}));
+        let unread = self.x_per(name, &sid, |per| std::mem::take(&mut per.unread));
+        if unread {
+            self.emit("agent.seen", json!({"agent": name, "by": by}));
+        }
         Ok(
             json!({"agent": name, "focused": true, "pane": pane, "marked_seen": true, "by": by,
             "policy": "focus marks the agent seen (clears unread); it never settles it"}),
@@ -504,7 +508,7 @@ impl Runtime {
                 return Err(err(
                     "denied",
                     format!(
-                        "this manifest stops {} reading some prompts as blocked; that needs the approve scope",
+                        "this manifest changes how prompts of {} are recognised as blocked or answered; that needs the approve scope",
                         weakened.join(", ")
                     ),
                 ));

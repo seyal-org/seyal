@@ -693,11 +693,14 @@ impl Runtime {
         }
     }
 
+    /// With a `grant`, the text is handed to the terminal only while that grant stands: a prompt
+    /// can wait, and the check at the start of the call is then old.
     pub(crate) fn prompt_session(
         self: &Arc<Self>,
         p: Value,
         expected: Option<&str>,
         require_ready: bool,
+        grant: Option<&str>,
     ) -> CallResult {
         let a: Prompt = params(p)?;
         let sid = self.x_session(&a.agent)?;
@@ -771,7 +774,13 @@ impl Runtime {
                             "{} is controlled by {current}; automation is refused until it is released", a.agent
                         )));
                     }
-                    s.try_submit_prompt(a.text.clone(), evidence.screen_generation, !a.force)
+                    self.while_granted(grant, || {
+                        s.try_submit_prompt(a.text.clone(), evidence.screen_generation, !a.force)
+                    })
+                    .unwrap_or_else(|| Err(err(
+                        "denied",
+                        "the grant this prompt was sent under has ended",
+                    )))
                 })
             });
             match result {
@@ -1125,7 +1134,13 @@ impl Runtime {
                 if self.agents.locked().contains_key(&a.name) {
                     return Err(err("conflict", format!("agent {} already exists", a.name)));
                 }
+                // The agent in the caller's own pane may have no record yet: it gets one below,
+                // once something started.
+                let own = self
+                    .caller_agent()
+                    .filter(|c| a.parent.as_ref() == Some(&c.name));
                 if let Some(parent) = &a.parent
+                    && own.is_none()
                     && !self.agents.locked().contains_key(parent)
                 {
                     return Err(err("not_found", format!("no parent agent {parent}")));
@@ -1153,6 +1168,14 @@ impl Runtime {
                     }
                     return Err(err("conflict", format!("agent {} already exists", a.name)));
                 }
+                let parent = match &own {
+                    Some(c) => Some(crate::pane_env::add_pane_agent(
+                        &mut agents,
+                        &c.pane,
+                        &c.session,
+                    )),
+                    None => a.parent,
+                };
                 let replaced = detected
                     .filter(|n| agents.get(n).is_some_and(|x| x.session == sid))
                     .inspect(|n| {
@@ -1165,7 +1188,7 @@ impl Runtime {
                         kind: a.kind,
                         pane,
                         session: sid.clone(),
-                        parent: a.parent,
+                        parent,
                         role: a.role,
                         lifetime: a.lifetime,
                         report: None,
@@ -1218,7 +1241,7 @@ impl Runtime {
                 self.agent_json(&a.agent, true, None)
             }
             "agent.report" => self.apply_agent_report(p, None),
-            "agent.prompt" => self.prompt_session(p, None, false),
+            "agent.prompt" => self.prompt_session(p, None, false, Self::grant_token().as_deref()),
             "agent.wait" => {
                 let a: Wait = params(p)?;
                 let until = a.until.unwrap_or_else(|| {

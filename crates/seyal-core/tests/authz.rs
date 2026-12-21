@@ -132,9 +132,13 @@ fn effects_cannot_contradict_scopes() {
         if a.scope == "read" && !access::OPEN.contains(&a.name) {
             assert_eq!(p.effect, Effect::Observe, "{}", a.name);
         }
+        // An observation is safe to repeat, or one of the two that ask for or leave more each time.
+        let once = matches!(a.name, "browser.pick" | "browser.screenshot");
         assert_eq!(
-            p.effect == Effect::Observe,
-            p.idempotency == policy::Idempotency::Safe
+            p.effect == Effect::Observe && !once,
+            p.idempotency == policy::Idempotency::Safe,
+            "{}",
+            a.name
         );
         // Delegation: what an approval or a schedule may carry never includes privilege.
         if matches!(a.scope, "admin" | "approve") {
@@ -628,6 +632,32 @@ fn the_api_schema_publishes_every_actions_policy_and_the_policy_revision() {
         assert!(m["policy"]["idempotency"].is_string());
         assert!(m["policy"]["targets"].is_array());
     }
+}
+
+/// Decision on #27 (docs/security.md): a result is plain JSON for every action. `revision` does not
+/// cover results, so a typed one must not appear without changing that decision, this test and the
+/// hash together.
+#[test]
+fn every_result_is_declared_as_plain_json_and_nothing_more() {
+    let rt = Runtime::new();
+    rt.register_untargeted_action(
+        ActionSpec {
+            name: "app.echo",
+            description: "an application action",
+            scope: "read",
+            params: "{}",
+        },
+        Ok,
+    )
+    .unwrap();
+    let s = rt.call("api.schema", json!({})).unwrap();
+    let methods = s["methods"].as_array().unwrap();
+    assert_eq!(methods.len(), ACTIONS.len() + 1);
+    assert!(methods.iter().any(|m| m["name"] == "app.echo"));
+    for m in methods {
+        assert_eq!(m["result"], json!({"type": "json"}), "{}", m["name"]);
+    }
+    assert_eq!(s["envelope"]["response"]["result"], "json");
 }
 
 // ---- embedded and daemon boundaries apply the same classification ----

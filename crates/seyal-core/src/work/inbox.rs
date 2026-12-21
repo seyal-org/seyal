@@ -171,7 +171,11 @@ impl Store {
         if until_ms.is_some_and(|u| u <= now) {
             return fail("invalid_params", "snooze must end in the future");
         }
-        if self.hidden.len() >= MAX_DISMISSALS {
+        let before = self.hidden.get(key);
+        if until_ms.is_none() && before.is_some_and(|h| h.until_ms.is_none()) {
+            return Ok(()); // Already dismissed: a resent call changes nothing.
+        }
+        if before.is_none() && self.hidden.len() >= MAX_DISMISSALS {
             // Drop the oldest hidden entry; the audit log keeps the record.
             if let Some(k) = self
                 .hidden

@@ -150,6 +150,12 @@ impl Runtime {
         };
         let owner = crate::access::ambient()
             .and_then(|c| c.token)
+            // One owner for every opt-in, also after it was renewed: a key that already ran on the
+            // host must still be found, or a retry would run it again.
+            .map(|t| match crate::profiles::is_opt_in(&t) {
+                true => crate::profiles::OPT_IN_TOKEN.into(),
+                false => t,
+            })
             .unwrap_or_else(|| "local".into());
         let id = (owner, host.to_string(), key.clone());
         let retry = p["retry_uncertain"].as_bool().unwrap_or(false);

@@ -15,6 +15,7 @@ use std::{collections::BTreeMap, sync::Arc};
 use serde_json::{Value, json};
 
 use crate::{
+    profiles::{OPT_IN_TOKEN, is_opt_in},
     requests::Status,
     runtime::Runtime,
     settings::{CONSENT_KEYS, DEFS, is_consent_key},
@@ -55,6 +56,10 @@ pub(crate) struct Consent {
     no_at: BTreeMap<String, std::time::Instant>,
     /// The record was made at start and is not on disk yet.
     pub(crate) unsaved: bool,
+    /// Which `mcp.grant` opt-in this is, while it is on: work made under it carries this id, so
+    /// turning it off ends that work for good and a later opt-in does not bring it back. Stored,
+    /// because schedules outlive a restart.
+    pub(crate) opt_in: Option<String>,
 }
 
 impl Consent {
@@ -76,9 +81,15 @@ impl Consent {
         if had_store && !approved.get("mcp.grant").is_some_and(Value::is_boolean) {
             approved.insert("mcp.grant".into(), json!(false));
         }
+        // A record from before opt-ins had ids: stored work names its opt-in by the bare marker.
+        let opt_in = match v.get("opt_in") {
+            None => Some(OPT_IN_TOKEN.to_owned()),
+            Some(id) => id.as_str().filter(|id| is_opt_in(id)).map(str::to_owned),
+        };
         Consent {
             initialised: true,
             approved,
+            opt_in,
             denied: pick("denied"),
             ..Default::default()
         }
@@ -105,13 +116,16 @@ impl Consent {
         Consent {
             initialised: true,
             approved,
+            // As in `from_store`: what the older build stored under its opt-in keeps running.
+            // `renew_opt_in` clears this while `mcp.grant` is off.
+            opt_in: had_store.then(|| OPT_IN_TOKEN.to_owned()),
             unsaved: true,
             ..Default::default()
         }
     }
 
     pub(crate) fn to_store(&self) -> Value {
-        json!({"approved": self.approved, "denied": self.denied})
+        json!({"approved": self.approved, "denied": self.denied, "opt_in": self.opt_in})
     }
 
     /// A person set `key` to `value` (or reset it): that is the approved value now. A held file
@@ -129,7 +143,28 @@ impl Consent {
     }
 }
 
-fn shown(v: &Value) -> String {
+impl crate::settings::Settings {
+    /// Called under the lock by everything that may change `mcp.grant`: an opt-in that is off has
+    /// no id, and one that was just turned on gets an id nothing stored can hold.
+    pub(crate) fn renew_opt_in(&mut self) {
+        let on = self.get("mcp.grant").and_then(|v| v.as_bool()) == Some(true);
+        if !on {
+            self.consent.opt_in = None;
+        } else if self.consent.opt_in.is_none() {
+            // Without randomness there is no id, so nothing is granted.
+            self.consent.opt_in = crate::private::random_hex(8)
+                .ok()
+                .map(|r| format!("{OPT_IN_TOKEN}:{r}"));
+        }
+    }
+
+    /// The id of the opt-in in force, `None` while `mcp.grant` is off.
+    pub(crate) fn opt_in(&self) -> Option<&str> {
+        self.consent.opt_in.as_deref()
+    }
+}
+
+pub(crate) fn shown(v: &Value) -> String {
     let t = match v {
         Value::Bool(true) => "on".to_owned(),
         Value::Bool(false) => "off".to_owned(),
@@ -185,7 +220,7 @@ impl Runtime {
                     s.consent
                         .pending
                         .get(k)
-                        .map(|p| (p.value.clone(), p.request.clone())),
+                        .map(|p| (p.value.clone(), p.request.clone(), p.reset)),
                 )
             };
             let Some((_, value, line, reset)) = want else {
@@ -208,7 +243,15 @@ impl Runtime {
             if self.settings.locked().consent.denied.get(k) == Some(value) {
                 continue;
             }
-            if pending_req.as_ref().is_some_and(|p| &p.0 == value) {
+            if pending_req
+                .as_ref()
+                .is_some_and(|p| &p.0 == value && p.2 == *reset)
+            {
+                // The same ask, perhaps from another file or line by now.
+                if let Some(p) = self.settings.locked().consent.pending.get_mut(k) {
+                    p.source = src.to_owned();
+                    p.line = *line;
+                }
                 continue;
             }
             self.consent_drop(k, pending_req.map(|p| p.1), false);
@@ -346,6 +389,7 @@ impl Runtime {
             s.consent.approved.insert(key.to_owned(), now);
             s.consent.denied.remove(key);
             s.consent.pending.remove(key);
+            s.renew_opt_in();
             s.save()
         };
         let _ = self.acknowledge_settings(seq);
@@ -475,27 +519,55 @@ impl Runtime {
         out
     }
 
-    /// For `config.check`: the consent keys in `values` that differ from the approved value.
-    pub(crate) fn consent_preview(&self, values: &BTreeMap<String, (Value, usize)>) -> Vec<Value> {
+    /// For `config.check`: what a reload of the file `src` with `values` would ask of the consent
+    /// keys, and how far that is. A key `src` used to set and no longer does asks for its default;
+    /// `src` is empty when the config file is gone, which then sets nothing.
+    /// "Held" is said only of the very change that waits: same file, same value.
+    pub(crate) fn consent_preview(
+        &self,
+        src: &str,
+        values: &BTreeMap<String, (Value, usize)>,
+    ) -> Vec<Value> {
+        let supplied = self.sx.config_keys.locked().clone();
         let s = self.settings.locked();
+        if !s.consent.initialised {
+            return vec![];
+        }
         let mut out = vec![];
         for k in CONSENT_KEYS {
-            let Some((v, line)) = values.get(k) else {
-                continue;
+            let (value, line, reset) = match (values.get(k), def(k)) {
+                (Some((v, line)), _) => (v.clone(), *line, false),
+                (None, Some(d))
+                    if supplied
+                        .get(k)
+                        .is_some_and(|(from, _)| src.is_empty() || from == src) =>
+                {
+                    ((d.default)(), 0, true)
+                }
+                _ => continue,
             };
             let current = s.consent.approved.get(k).cloned().or_else(|| s.get(k));
-            if s.consent.initialised && current.as_ref() != Some(v) {
-                let state = if s.consent.pending.contains_key(k) {
-                    "held for approval"
-                } else if s.consent.denied.get(k) == Some(v) {
-                    "declined"
-                } else {
-                    "would be held for approval"
-                };
-                out.push(
-                    json!({"key": k, "value": v, "line": line, "current": current, "state": state}),
-                );
+            if current.as_ref() == Some(&value) {
+                continue;
             }
+            let held = s
+                .consent
+                .pending
+                .get(k)
+                .is_some_and(|p| p.value == value && p.reset == reset && p.source == src);
+            let state = if held {
+                "held for approval"
+            } else if s.consent.denied.get(k) == Some(&value) {
+                "declined"
+            } else {
+                "would be held for approval"
+            };
+            let mut row =
+                json!({"key": k, "value": value, "line": line, "current": current, "state": state});
+            if reset {
+                row["removed"] = json!(true);
+            }
+            out.push(row);
         }
         out
     }

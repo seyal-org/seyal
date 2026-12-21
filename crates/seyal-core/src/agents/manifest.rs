@@ -1016,8 +1016,32 @@ fn merge_rules(active: &[Rule], incoming: &[Rule], drop: &[String]) -> Vec<Rule>
     out
 }
 
+/// Whether `after` answers prompts of `kind` in a way `before` does not: with other keys, or the
+/// same keys on another screen or ahead of a rule that came first. A person who picks deny would
+/// send whatever the first matching rule holds.
+fn answers_differ(before: &Manifest, after: &Manifest, kind: &str) -> bool {
+    let answering = |m: &Manifest| -> Vec<Rule> {
+        m.rules_for(kind)
+            .filter(|(_, r)| !(r.approve_keys.is_empty() && r.deny_keys.is_empty()))
+            .map(|(_, r)| r.clone())
+            .collect()
+    };
+    let mut old = answering(before).into_iter();
+    answering(after).iter().any(|new| {
+        !old.any(|r| {
+            r.state == new.state
+                && r.contains == new.contains
+                && r.last_line == new.last_line
+                && r.tail == new.tail
+                && r.approve_keys == new.approve_keys
+                && r.deny_keys == new.deny_keys
+        })
+    })
+}
+
 /// Losing an effective blocked rule can let automation type into an approval prompt. Compare both
-/// manifests' kinds because removing an entry can also remove its own blocked rules.
+/// manifests' kinds because removing an entry can also remove its own blocked rules. A change of
+/// what an answer types counts as well.
 fn weakened_blocking(before: &Manifest, after: &Manifest) -> Vec<String> {
     let mut kinds: Vec<_> = before.kinds.keys().chain(after.kinds.keys()).collect();
     kinds.sort_unstable();
@@ -1025,6 +1049,9 @@ fn weakened_blocking(before: &Manifest, after: &Manifest) -> Vec<String> {
     kinds
         .into_iter()
         .filter(|kind| {
+            if answers_differ(before, after, kind) {
+                return true;
+            }
             let next: Vec<_> = after
                 .rules_for(kind)
                 .filter(|(_, rule)| rule.state == "blocked")

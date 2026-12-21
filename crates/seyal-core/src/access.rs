@@ -428,6 +428,17 @@ impl Caller {
     }
 }
 
+/// Actions that change a key binding. A binding runs with the window's own authority when its key is
+/// pressed, so only a person (no token: the window, or the command line from a terminal) sets one
+/// up. A token, even one with `control`, could otherwise run actions its own limits forbid. The gate
+/// refuses them, so a bridged or stored call is refused too.
+const KEY_CHANGES: &[&str] = &["keys.bind", "keys.unbind", "keys.reset", "keys.preset"];
+
+/// Whether `method` is refused to `caller` whatever it names, because only a person may do it.
+pub(crate) fn person_only(caller: &Caller, method: &str) -> bool {
+    caller.token.is_some() && KEY_CHANGES.contains(&method)
+}
+
 impl Runtime {
     /// Scope of an action, including application and active plugin actions.
     pub(crate) fn action_scope(&self, method: &str) -> Option<String> {
@@ -470,6 +481,12 @@ impl Runtime {
             return Err(err(
                 "denied",
                 format!("{method} is not among the actions this grant allows"),
+            ));
+        }
+        if person_only(caller, method) {
+            return Err(err(
+                "denied",
+                "key bindings run with your own authority when you press the key, so they can only be changed by you, not by a token or an agent: change them in the Seyal window, or run seyalctl from a terminal outside Seyal",
             ));
         }
         if let Some(decision) = self.pane_spawn_gate(caller, method, params) {

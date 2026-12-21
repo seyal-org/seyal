@@ -54,6 +54,7 @@ pub const UNTARGETED: &[&str] = &[
     "agent.keys",
     "agent.label",
     "agent.list",
+    "agent.mail_ack",
     "agent.mail_grant",
     "agent.mail_policy",
     "agent.mail_read",

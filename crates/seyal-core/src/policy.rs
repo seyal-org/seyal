@@ -3,24 +3,27 @@
 //! `ActionSpec` names an action and its scope and parameters; this module adds the rest of the
 //! contract the gate and the clients rely on: effect, sensitivity, idempotency, cancellation,
 //! target declaration and whether an approval or a schedule may carry the action. The data lives in
-//! `policy_table.rs`; everything else (the gate, `api.schema`, approvals, schedules, the
+//! `policy_table.rs` and `policy_retry.rs`; everything else (the gate, `api.schema`, approvals, schedules, the
 //! compatibility snapshot) reads it through [`Policy`], so there is one place to look.
 //!
 //! Fail closed: an action with no effect row has no policy, and [`Runtime::gate`] denies it (see
 //! `access.rs`). Actions registered at run time (application extensions, plugin actions) get
 //! [`Policy::dynamic`], which is as conservative as their scope allows and is never delegable.
 
-use std::{collections::BTreeMap, collections::HashMap, sync::LazyLock};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    sync::LazyLock,
+};
 
 use serde::Serialize;
 
-use crate::{access, policy_table, runtime::ActionSpec};
+use crate::{access, policy_retry, policy_table, runtime::ActionSpec};
 
 /// Bumped by hand on every security-relevant registry change (an action added, removed or changed
 /// in scope, targets, effect, sensitivity, idempotency, cancellation or delegation). A test compares
 /// the registry with `tests/fixtures/policy-snapshot.json` and fails on a change that did not bump
 /// it, so clients can rely on `api.schema.policy_revision` to detect such changes.
-pub const POLICY_REVISION: u32 = 10;
+pub const POLICY_REVISION: u32 = 11;
 
 /// What an action does to the world, coarsest first. A caller's scope bounds the effect it may
 /// request; the effect also says what an approval or schedule would be authorizing.
@@ -81,7 +84,9 @@ impl Sensitivity {
 pub enum Idempotency {
     /// Changes nothing.
     Safe,
-    /// Sets a state; repeating it sets the same state.
+    /// Sets a state; repeating it leaves the same state and announces nothing, so it may be sent
+    /// again after a lost reply. The state is what repeats, not the answer: when the first call did
+    /// its work, the second may say there was nothing left to do (`not_found`, `conflict`).
     Repeatable,
     /// Each call may repeat its effect: a client must not retry it blindly after an uncertain outcome.
     Once,
@@ -103,9 +108,9 @@ impl Idempotency {
 pub enum Cancellation {
     /// Runs to completion once admitted.
     None,
-    /// Bounded by its own `timeout_ms`.
+    /// The call, its wait or the delivery it arranges ends at its own time limit parameter.
     Deadline,
-    /// Starts work that a later request, or its owner going away, stops.
+    /// Leaves work running that a named later action stops (`policy_retry::STOPPED_BY`).
     Cancellable,
 }
 
@@ -222,8 +227,16 @@ fn invert<T: Copy>(table: &[(T, &[&'static str])]) -> HashMap<&'static str, T> {
 
 static DECLARED: LazyLock<HashMap<&'static str, Declared>> = LazyLock::new(|| {
     let sens = invert(policy_table::SENSITIVITY);
-    let idem = invert(policy_table::IDEMPOTENCY);
-    let canc = invert(policy_table::CANCELLATION);
+    let idem = invert(policy_retry::IDEMPOTENCY);
+    let mut canc = HashMap::new();
+    canc.extend(
+        policy_retry::DEADLINE
+            .iter()
+            .map(|n| (*n, Cancellation::Deadline)),
+    );
+    for (_, started) in policy_retry::STOPPED_BY {
+        canc.extend(started.iter().map(|n| (*n, Cancellation::Cancellable)));
+    }
     invert(policy_table::EFFECTS)
         .into_iter()
         .map(|(name, effect)| {
@@ -282,6 +295,31 @@ const TARGET_NAMES: &[&str] = &["session", "pane", "host", "host_id"];
 /// hostname field (the target is `host_id`). Reviewed exceptions, each with its reason.
 const NOT_TARGETS: &[(&str, &str)] = &[("host.edit", "host")];
 
+/// A parameter that bounds how long a call or its wait takes.
+fn is_time_limit(param: &str) -> bool {
+    param == "wait_ms" || param.ends_with("timeout_ms") || param.ends_with("timeout_secs")
+}
+
+static IDEMPOTENCY_LISTED: LazyLock<HashSet<&'static str>> = LazyLock::new(|| {
+    policy_retry::IDEMPOTENCY
+        .iter()
+        .flat_map(|(_, n)| n.iter().copied())
+        .collect()
+});
+
+static CANCELLATION_LISTED: LazyLock<HashSet<&'static str>> =
+    LazyLock::new(|| cancellation_rows().into_iter().collect());
+
+fn cancellation_rows() -> Vec<&'static str> {
+    policy_retry::STOPPED_BY
+        .iter()
+        .flat_map(|(_, n)| n.iter())
+        .chain(policy_retry::DEADLINE)
+        .chain(policy_retry::RUNS_TO_END)
+        .copied()
+        .collect()
+}
+
 /// Everything wrong with the registry; empty when it is consistent. Run by CI (`tests/authz.rs`)
 /// and at the first `Runtime::new`, which refuses to start on a non-empty result.
 pub fn problems(specs: &[ActionSpec]) -> Vec<String> {
@@ -317,6 +355,9 @@ pub fn problems(specs: &[ActionSpec]) -> Vec<String> {
                 "{n}: must be exactly one of open, targeted, untargeted (is {listed:?})"
             ));
         }
+        if !IDEMPOTENCY_LISTED.contains(n) {
+            out.push(format!("{n}: no idempotency declared in policy_retry.rs"));
+        }
         let Some(p) = of(s) else {
             out.push(format!("{n}: no effect declared in policy_table.rs"));
             continue;
@@ -331,11 +372,33 @@ pub fn problems(specs: &[ActionSpec]) -> Vec<String> {
             (_, Effect::Observe) => {} // reading something only a higher scope may see
             _ => {}
         }
-        if p.effect == Effect::Observe && p.idempotency != Idempotency::Safe {
-            out.push(format!("{n}: an observation must be idempotency safe"));
+        let once = p.effect == Effect::Observe && p.idempotency == Idempotency::Once;
+        if once != policy_retry::OBSERVES_ONCE.contains(&n)
+            || (p.effect == Effect::Observe && p.idempotency == Idempotency::Repeatable)
+        {
+            out.push(format!(
+                "{n}: an observation is idempotency safe, or once with its reason in OBSERVES_ONCE"
+            ));
         }
         if p.effect != Effect::Observe && p.idempotency == Idempotency::Safe {
             out.push(format!("{n}: only an observation may be idempotency safe"));
+        }
+        if p.effect != Effect::Observe && !CANCELLATION_LISTED.contains(n) {
+            out.push(format!("{n}: no cancellation declared in policy_retry.rs"));
+        }
+        let limited = crate::schema::parse(s.params)
+            .iter()
+            .any(|a| is_time_limit(&a.name));
+        if limited
+            && p.cancellation == Cancellation::None
+            && !policy_retry::STORED_LIMIT.contains(&n)
+        {
+            out.push(format!(
+                "{n}: takes a time limit but declares no deadline or stop action"
+            ));
+        }
+        if !limited && p.cancellation == Cancellation::Deadline {
+            out.push(format!("{n}: declares a deadline but takes no time limit"));
         }
         if open && p.effect == Effect::Execute {
             out.push(format!("{n}: an open action cannot execute"));
@@ -363,8 +426,8 @@ pub fn problems(specs: &[ActionSpec]) -> Vec<String> {
             }
         }
     }
-    let known: std::collections::HashSet<&str> = specs.iter().map(|s| s.name).collect();
-    let tables: [(&str, Vec<&str>); 4] = [
+    let known: HashSet<&str> = specs.iter().map(|s| s.name).collect();
+    let tables: [(&str, Vec<&str>); 7] = [
         (
             "effect",
             policy_table::EFFECTS
@@ -381,21 +444,21 @@ pub fn problems(specs: &[ActionSpec]) -> Vec<String> {
         ),
         (
             "idempotency",
-            policy_table::IDEMPOTENCY
+            policy_retry::IDEMPOTENCY
                 .iter()
                 .flat_map(|(_, n)| n.iter().copied())
                 .collect(),
         ),
+        ("cancellation", cancellation_rows()),
         (
-            "cancellation",
-            policy_table::CANCELLATION
-                .iter()
-                .flat_map(|(_, n)| n.iter().copied())
-                .collect(),
+            "stop action",
+            policy_retry::STOPPED_BY.iter().map(|(s, _)| *s).collect(),
         ),
+        ("stored limit", policy_retry::STORED_LIMIT.to_vec()),
+        ("once observation", policy_retry::OBSERVES_ONCE.to_vec()),
     ];
     for (table, names) in tables {
-        let mut once = std::collections::HashSet::new();
+        let mut once = HashSet::new();
         for n in names {
             if !known.contains(n) {
                 out.push(format!(

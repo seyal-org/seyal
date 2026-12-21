@@ -305,18 +305,24 @@ impl Runtime {
                 }
                 let a: Rename = params(p)?;
                 self.get(&a.session)?;
-                self.model
-                    .locked()
-                    .rename_session(&a.session, &a.name)
-                    .map_err(|e| match e {
-                        LayoutError::NotFound(m) => err("not_found", m),
-                        LayoutError::Invalid(m) => err("invalid_params", m),
-                    })?;
+                let changed = {
+                    let mut model = self.model.locked();
+                    let before = model.session_names.get(&a.session).cloned();
+                    model
+                        .rename_session(&a.session, &a.name)
+                        .map_err(|e| match e {
+                            LayoutError::NotFound(m) => err("not_found", m),
+                            LayoutError::Invalid(m) => err("invalid_params", m),
+                        })?;
+                    model.session_names.get(&a.session) != before.as_ref()
+                };
                 self.save_layout();
-                self.emit(
-                    "session.renamed",
-                    json!({"session":a.session,"name":a.name}),
-                );
+                if changed {
+                    self.emit(
+                        "session.renamed",
+                        json!({"session":a.session,"name":a.name}),
+                    );
+                }
                 Ok(Value::Null)
             }
             "session.close" => {

@@ -27,7 +27,7 @@ Ask the running Seyal, never a remembered list. Settings differ between versions
 
    `presentation` holds `label` ("Cursor shape"), `control` (`segmented`), `section`, `help`, `consent` and `readonly`.
 
-3. For the exact shape of an action, use `api.schema` with the action name. It returns the inputs, the scope the caller needs and whether the action changes anything.
+3. For the exact shape of an action, use `api.schema` with the action name. It returns the inputs, the scope the caller needs and whether the action changes anything. The result is always listed as `json`: its fields are not declared, so check that a field is there before you use it.
 
    ```sh
    seyal --ctl api.schema '{"action":"config.validate"}'
@@ -35,7 +35,7 @@ Ask the running Seyal, never a remembered list. Settings differ between versions
 
    The run reported scope `read`, inputs `text` and `path`, and `mutating: false`. `api.schema` describes actions, not setting values: valid values for a setting are in its row's `type` (a number range or the list of choices).
 
-4. To find an action by what it does, use `actions.search` with a `query`. `brief:true` returns short rows without the long technical text (**Not in release 2026.12.16**).
+4. To find an action by what it does, use `actions.search` with a `query`. `brief:true` returns short rows without the long technical text (**Not in release 2026.12.16**). Each row says whether you can run it: `available` is `false`, with `unavailable_reason`, when your grant refuses the action; add `available:true` to list only the ones you can run. (The check against your grant is **Not in release 2026.12.16**.)
 
 A row with `portable:true` can be saved to the config file with `"config":true` and the `approve` scope. On the development branch, the Settings window also saves portable settings there when it can write the file. Other settings save in app data. (**Not in release 2026.12.16** applies to the Settings window.) Any setting can be written in the config file by hand.
 
@@ -73,7 +73,7 @@ When you edit the file yourself, follow this order:
 5. Write the validated text to a temporary file in the target’s directory, preserve the existing file permissions, and rename it over the target. The symlink stays in place. Seyal applies it within a couple of seconds, or at once with `seyal --ctl config reload`.
 6. Confirm with `seyal --ctl config.origin '{"key":"term.cursor_style"}'`. The run returned `"from":"config"` with the file and line. `seyal --ctl config print --changed` omits settings whose source is the built-in default.
 
-Keep the file valid TOML starting with `version = 1` and at most 64 KiB. A syntax error keeps the last good settings active. An invalid value is reported and skipped. If the file had previously applied that ordinary setting, reload resets it to its default. On the development branch, `config.issues` lists consent changes held for approval. The `config.validate` and `config.check` actions preview them under `held`. The `config check` CLI command reports protected bindings that the file cannot set. (**Not in release 2026.12.16**)
+Keep the file valid TOML starting with `version = 1` and at most 64 KiB. A syntax error keeps the last good settings active. An invalid value is reported and skipped. If the file had previously applied that ordinary setting, reload resets it to its default. On the development branch, `config.issues` lists consent changes held for approval. The `config.validate` and `config.check` actions preview them under `held`. The `config check` CLI command prints them without failing, and reports protected bindings that the file cannot set. (**Not in release 2026.12.16**)
 
 ## What an agent must not decide alone
 
@@ -95,4 +95,4 @@ Seyal's own stores in the state folder (settings, layout, tokens, key bindings, 
 
 ## If something fails
 
-Exit status 2 is invalid parameters, 4 permission denied, 5 not found. `config check` exits 1 when the file has problems. After any failed write, read the state back (`config print`) before trying again.
+Exit status 2 is invalid parameters, 4 permission denied, 5 not found. `config check` exits 1 when the file has problems; a change held for approval alone exits 0 (**Not in release 2026.12.16**). After any failed write, read the state back (`config print`) before trying again.

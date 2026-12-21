@@ -28,8 +28,9 @@ const PICK_BINDING: &str = "__seyalPick";
 const PICK_WORLD: &str = "seyal_pick";
 /// Requests remembered for naming failures; cleared past this.
 const MAX_TRACKED_REQUESTS: usize = 2000;
-/// Refs remembered per page before the oldest generation is dropped.
-const MAX_REFS: usize = 20_000;
+/// Refs given out per page. Past this, new elements get none: one already given is never taken back,
+/// so it names the same element until the page navigates.
+const MAX_REFS: usize = 100_000;
 /// Largest `eval` result returned.
 const MAX_EVAL: usize = 64 << 10;
 /// Event kinds also published as Core events (the rest stay in the browser's own feed).
@@ -205,12 +206,40 @@ fn remote_text(v: &Value) -> String {
     }
 }
 
+/// The elements of the current document that were named to the caller.
 #[derive(Default)]
 struct Refs {
     by_ref: HashMap<String, i64>,
     by_node: HashMap<i64, String>,
     next: u64,
     nav: u64,
+}
+
+impl Refs {
+    /// The ref of `backend`, a new one if it has none. `None` once `cap` are given out.
+    fn name(&mut self, backend: i64, cap: usize) -> Option<String> {
+        if let Some(r) = self.by_node.get(&backend) {
+            return Some(r.clone());
+        }
+        if self.by_node.len() >= cap {
+            return None;
+        }
+        self.next += 1;
+        let name = format!("e{}", self.next);
+        self.by_node.insert(backend, name.clone());
+        self.by_ref.insert(name.clone(), backend);
+        Some(name)
+    }
+
+    /// Forgets every ref when the page has moved to document `nav`. Numbering continues, so an old
+    /// ref can never name a new element.
+    fn enter(&mut self, nav: u64) {
+        if self.nav != nav {
+            self.by_ref.clear();
+            self.by_node.clear();
+            self.nav = nav;
+        }
+    }
 }
 
 pub struct Spec<'a> {
@@ -502,31 +531,9 @@ impl Browser {
         Ok(self.consequence(before, nav))
     }
 
-    fn ref_name(&self, refs: &mut Refs, backend: i64) -> String {
-        if let Some(r) = refs.by_node.get(&backend) {
-            return r.clone();
-        }
-        if refs.by_node.len() >= MAX_REFS {
-            refs.by_node.clear();
-            refs.by_ref.clear();
-        }
-        refs.next += 1;
-        let name = format!("e{}", refs.next);
-        refs.by_node.insert(backend, name.clone());
-        refs.by_ref.insert(name.clone(), backend);
-        name
-    }
-
     fn refs(&self) -> std::sync::MutexGuard<'_, Refs> {
         let mut r = self.refs.locked();
-        let nav = self.shared.nav.load(Ordering::SeqCst);
-        if r.nav != nav {
-            // A new document: every old node is gone. Numbering continues so an old ref can never
-            // name a new element.
-            r.by_ref.clear();
-            r.by_node.clear();
-            r.nav = nav;
-        }
+        r.enter(self.shared.nav.load(Ordering::SeqCst));
         r
     }
 
@@ -539,16 +546,26 @@ impl Browser {
             interactive_only,
             max_lines,
         };
-        let rendered = {
+        let (rendered, out_of_refs) = {
             let mut refs = self.refs();
-            snapshot::render(&nodes, &opts, |backend| self.ref_name(&mut refs, backend))
+            let mut out_of_refs = false;
+            let rendered = snapshot::render(&nodes, &opts, |backend| {
+                let name = refs.name(backend, MAX_REFS);
+                out_of_refs |= name.is_none();
+                name
+            });
+            (rendered, out_of_refs)
         };
         let (url, title) = self.location();
         Ok(
             json!({"url": url, "title": title, "snapshot": rendered.text, "lines": rendered.lines,
             "refs": rendered.refs, "truncated": rendered.truncated, "untrusted": true,
             "seq": self.shared.feed.seq(),
-            "hint": "act with browser.click/fill {ref}; refs stay valid until the page navigates"}),
+            "hint": if out_of_refs {
+                "act with browser.click/fill {ref}; refs stay valid until the page navigates. This page has had as many refs as it gets, so newer elements have none: load it again with browser.navigate for fresh ones"
+            } else {
+                "act with browser.click/fill {ref}; refs stay valid until the page navigates"
+            }}),
         )
     }
 
@@ -807,7 +824,7 @@ impl Browser {
                 .map_err(proto)?;
             if let Some(backend) = node["node"]["backendNodeId"].as_i64() {
                 let mut refs = self.refs();
-                picked["ref"] = json!(self.ref_name(&mut refs, backend));
+                picked["ref"] = json!(refs.name(backend, MAX_REFS));
             }
         }
         picked["untrusted"] = json!(true);
@@ -889,3 +906,24 @@ const FOCUS_FOR_FILL: &str = r#"function(text) {
   const a = document.activeElement;
   return a === this || this.contains(a) ? {ok: true} : {ok: false, reason: 'could not focus'};
 }"#;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `browser.snapshot` may be taken again at will because it never takes a ref back.
+    #[test]
+    fn a_full_set_of_refs_keeps_every_ref_it_gave() {
+        let mut refs = Refs::default();
+        let given: Vec<_> = (0..3).map(|n| refs.name(n, 3).unwrap()).collect();
+        assert_eq!(refs.name(9, 3), None, "a new element gets none");
+        for (n, r) in given.iter().enumerate() {
+            assert_eq!(refs.name(n as i64, 3).as_ref(), Some(r));
+            assert_eq!(refs.by_ref.get(r), Some(&(n as i64)));
+        }
+        // Only a new document forgets them, and it never reuses a name.
+        refs.enter(1);
+        assert!(refs.by_ref.is_empty());
+        assert!(!given.contains(&refs.name(9, 3).unwrap()));
+    }
+}

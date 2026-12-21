@@ -90,6 +90,7 @@ pub(crate) const NAMES: &[&str] = &[
     "agent.queue_list",
     "agent.mail_send",
     "agent.mail_read",
+    "agent.mail_ack",
     "agent.mail_policy",
     "agent.mail_grant",
     "fan.start",
@@ -185,6 +186,8 @@ pub(crate) struct Meta {
 
 pub(crate) struct Queued {
     pub id: u64,
+    /// The grant it was queued under, checked again at delivery.
+    pub grant: Option<String>,
     pub text: String,
     pub queued_ms: u64,
     pub delivered_ms: Option<u64>,
@@ -464,6 +467,18 @@ impl Runtime {
         f(p)
     }
 
+    /// Like [`Self::x_per`] for a caller that looked the session up earlier: does nothing when
+    /// `name` has another occupant by now, whose record `x_per` would replace.
+    pub(crate) fn x_per_of<T>(
+        &self,
+        name: &str,
+        session: &str,
+        f: impl FnOnce(&mut Per) -> T,
+    ) -> Option<T> {
+        let mut g = self.ext.inner.locked();
+        g.per.get_mut(name).filter(|p| p.session == session).map(f)
+    }
+
     /// Per agent with unread mail: (agent, unread count, newest unread id, newest unread time).
     /// Counts only; bodies are untrusted and never leave the mailbox through this.
     pub(crate) fn mail_unread(&self) -> Vec<(String, usize, u64, u64)> {
@@ -501,7 +516,7 @@ impl Runtime {
             .map(|(view, session, _)| (view, session))
     }
 
-    fn x_state_with_evidence(
+    pub(crate) fn x_state_with_evidence(
         self: &Arc<Self>,
         name: &str,
         expected: Option<&str>,
@@ -803,7 +818,11 @@ impl Runtime {
                 self.poll_reports();
                 return self.agent_call(m, p);
             }
-            "agent.prompt" => return self.ext_prompt(p, None, false),
+            // It may wait for the screen to settle first: the caller's grant is checked again when
+            // the text is handed over.
+            "agent.prompt" => {
+                return self.ext_prompt(p, None, false, Self::grant_token().as_deref());
+            }
             "agent.interrupt" => {
                 let holder = p["holder"].as_str().map(String::from);
                 self.x_guard(p["agent"].as_str().unwrap_or(""), holder.as_deref())?;
@@ -979,11 +998,13 @@ impl Runtime {
         }
     }
 
-    fn ext_prompt(
+    /// `grant`: the grant the prompt was asked under (see `prompt_session`).
+    pub(crate) fn ext_prompt(
         self: &Arc<Self>,
         p: Value,
         expected: Option<&str>,
         require_ready: bool,
+        grant: Option<&str>,
     ) -> CallResult {
         let name = p["agent"].as_str().unwrap_or("").to_string();
         self.poll_reports();
@@ -997,7 +1018,7 @@ impl Runtime {
                 .filter(|per| per.session == sid)
                 .and_then(|per| per.turn.clone())
         });
-        let mut r = self.prompt_session(p, Some(&sid), require_ready)?;
+        let mut r = self.prompt_session(p, Some(&sid), require_ready, grant)?;
         if let Ok(v) = self.x_view_in_session(&name, Some(&sid))
             && let Some(turn) = v["turn"]["id"].as_str()
             && Some(turn) != turn_before.as_deref()

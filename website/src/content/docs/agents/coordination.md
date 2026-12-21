@@ -44,6 +44,22 @@ The receiving agent reports with `agent.result` from its own pane identity. Use 
 
 **Not in release 2026.12.16.** Reinstall legacy hooks to order work and approval reports by their append positions in the report file. Both reports can be applied in order when the hooks run in the same second.
 
+## Read agent mail
+
+Agents can leave each other messages with `agent.mail_send`. Read an agent's mailbox, then mark the messages you received as seen by their IDs:
+
+```sh
+seyal --ctl agent.mail_read '{"agent":"review","unread_only":true}'
+seyal --ctl agent.mail_ack '{"agent":"review","ids":[1,2]}'
+```
+
+Use the `id` of each message in the first reply. Until you acknowledge a message it counts as unread, so if a reply is lost you can read the same messages again. `agent.mail_ack` needs the `input` scope.
+
+(**Not in release 2026.12.16**: there, `agent.mail_read` marks what it returns as seen, and `agent.mail_ack` does not exist.) If you have a script or agent that relies on reading to clear its mail, change it before you upgrade past that release:
+
+- Call `agent.mail_ack` with the IDs you received after each read. Otherwise the same mail stays unread.
+- Remove `"mark_seen":true`. It is refused with `invalid_params`. `"mark_seen":false` still works but is no longer needed.
+
 ## Read an agent’s reply
 
 **Not in release 2026.12.16.** Before the first managed submission, the current pane occupant's hook can record an initial reply in its thread. After a managed prompt, built-in hooks send unstamped status hints. Those hints cannot provide correlated completion or publish reply text for the submitted turn.

@@ -512,12 +512,17 @@ impl Runtime {
                 format!("layout is at revision {now}, not {e}; re-read layout.get and retry"),
             ));
         }
+        let before = self.layout_before(m);
         let out = self.call_core(m, p)?;
-        let rev = self
-            .st
-            .revision
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
-            + 1;
+        // The same edit sent again is none: a client's `expected_revision` stays good.
+        let rev = if self.layout_changed(&before) {
+            self.st
+                .revision
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                + 1
+        } else {
+            now
+        };
         self.save_layout();
         // A handoff that landed between the edit and its write: the edit is in memory only and
         // must not be acknowledged (its ids may be issued again by the successor).

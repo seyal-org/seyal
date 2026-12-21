@@ -46,9 +46,10 @@ impl Runtime {
     /// Records an ssh failure on the host: auth failures stop further automatic attempts.
     pub(crate) fn note_fail(&self, id: &str, f: Fail, msg: &str) {
         let mut h = self.rx.hosts.locked();
-        let attempts = match h.conns.get(id) {
-            Some(Conn::Failed { attempts, .. }) => attempts + 1,
-            _ => 1,
+        // The same failure again is no news: a check may be repeated without announcing it twice.
+        let (attempts, known) = match h.conns.get(id) {
+            Some(Conn::Failed { attempts, fail, .. }) => (attempts + 1, *fail == f),
+            _ => (1, false),
         };
         h.conns.insert(
             id.into(),
@@ -59,6 +60,9 @@ impl Runtime {
             },
         );
         drop(h);
+        if known {
+            return;
+        }
         self.emit("host.state", json!({"host_id": id, "state": Self::state_name(&Conn::Failed{fail:f,message:String::new(),attempts})}));
     }
 

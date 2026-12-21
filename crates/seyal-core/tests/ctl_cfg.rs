@@ -39,10 +39,7 @@ fn config_init_check_print_path_work_without_a_daemon_and_check_exits_1_on_probl
     let file = d.join("seyal/config.toml");
     let (c, out, _) = ctl(&d, &["config", "path"]);
     assert_eq!((c, out.trim()), (0, file.to_str().unwrap()));
-    assert_eq!(
-        ctl(&d, &["config", "check"]).1.trim(),
-        "no config file; every default applies"
-    );
+    assert_eq!(ctl(&d, &["config", "check"]).1.trim(), "no config file");
     assert_eq!(ctl(&d, &["config", "init"]).0, 0);
     assert!(
         std::fs::read_to_string(&file)

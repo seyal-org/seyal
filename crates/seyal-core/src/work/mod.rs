@@ -359,7 +359,7 @@ pub struct Draft {
 }
 
 /// Human-set policy for stage changes.
-#[derive(Serialize, Deserialize, Clone, Default, Debug)]
+#[derive(Serialize, Deserialize, Clone, Default, Debug, PartialEq)]
 #[serde(default)]
 pub struct Policy {
     /// `shipped` and `finish` need an approved review that still matches the tree.
@@ -389,7 +389,7 @@ impl Task {
     }
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct VerifyConfig {
     pub argv: Vec<String>,
     pub timeout_ms: u64,

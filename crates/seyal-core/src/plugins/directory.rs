@@ -1011,9 +1011,11 @@ impl Runtime {
                     .iter_mut()
                     .find(|s| s.manifest.name == name)
                     .ok_or_else(|| err("not_found", format!("no plugin {name}")))?;
-                s.active = false;
+                let was = std::mem::take(&mut s.active);
                 drop(pl);
-                self.emit("plugin.disabled", json!({"name": name}));
+                if was {
+                    self.emit("plugin.disabled", json!({"name": name}));
+                }
                 Ok(Value::Null)
             }
             "plugin.info" => {
