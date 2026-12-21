@@ -45,17 +45,17 @@ jobs:
 
           channel, tag = sys.argv[1:]
           if channel == "alpha":
-              if not re.fullmatch(r"v[0-9]{4}\\.[0-9]{2}\\.[0-9]{2}", tag):
+              if not re.fullmatch(r"v[0-9]{4}\.[0-9]{2}\.[0-9]{2}", tag):
                   sys.exit("Alpha tags must use vYYYY.MM.DD")
               try:
                   date.fromisoformat(tag[1:].replace(".", "-"))
               except ValueError:
                   sys.exit("Alpha tag must contain a valid calendar date")
           elif channel == "beta":
-              if not re.fullmatch(r"v(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)-beta\\.(0|[1-9][0-9]*)", tag):
+              if not re.fullmatch(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-beta\.(0|[1-9][0-9]*)", tag):
                   sys.exit("Beta tags must use vMAJOR.MINOR.PATCH-beta.N SemVer")
           elif channel == "stable":
-              if not re.fullmatch(r"v(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)", tag):
+              if not re.fullmatch(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", tag):
                   sys.exit("Stable tags must use vMAJOR.MINOR.PATCH SemVer")
           else:
               sys.exit("Unknown release channel")
@@ -124,10 +124,10 @@ jobs:
           RELEASE_CHANNEL: ${{ inputs.channel }}
           RELEASE_COMMIT: ${{ github.sha }}
         run: |
-          tag_object=$(gh api --method POST "repos/$GH_REPO/git/tags" \\
-            -f tag="$RELEASE_TAG" -f message="Seyal ${RELEASE_TAG#v}" \\
+          tag_object=$(gh api --method POST "repos/$GH_REPO/git/tags" \
+            -f tag="$RELEASE_TAG" -f message="Seyal ${RELEASE_TAG#v}" \
             -f object="$RELEASE_COMMIT" -f type=commit --jq .sha)
-          gh api --method POST "repos/$GH_REPO/git/refs" \\
+          gh api --method POST "repos/$GH_REPO/git/refs" \
             -f ref="refs/tags/$RELEASE_TAG" -f sha="$tag_object" >/dev/null
           release_args=(--verify-tag --generate-notes --title "Seyal ${RELEASE_TAG#v}")
           if [ "$RELEASE_CHANNEL" = "alpha" ] || [ "$RELEASE_CHANNEL" = "beta" ]; then
@@ -145,7 +145,7 @@ jobs:
       - name: Update the channel Homebrew tap
         if: ${{ inputs.channel != 'alpha' }}
         env:
-          GH_TOKEN: ${{ inputs.channel == 'alpha' && secrets.HOMEBREW_ALPHA_TAP_TOKEN || secrets.HOMEBREW_TAP_TOKEN }}
+          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
           RELEASE_CHANNEL: ${{ inputs.channel }}
           RELEASE_VERSION: ${{ inputs.tag }}
         run: |
@@ -161,13 +161,13 @@ jobs:
           fi
           tap_sha=$(gh api "repos/$tap_repo/contents/$cask_path" --jq .sha 2>/dev/null || true)
           if [ -n "$tap_sha" ]; then
-            gh api --method PUT "repos/$tap_repo/contents/$cask_path" \\
-              -f message="Update Seyal $RELEASE_CHANNEL cask to ${RELEASE_VERSION#v}" \\
-              -f content="$(base64 < dist/seyal.rb | tr -d '\n')" \\
+            gh api --method PUT "repos/$tap_repo/contents/$cask_path" \
+              -f message="Update Seyal $RELEASE_CHANNEL cask to ${RELEASE_VERSION#v}" \
+              -f content="$(base64 < dist/seyal.rb | tr -d '\n')" \
               -f branch=main -f sha="$tap_sha"
           else
-            gh api --method PUT "repos/$tap_repo/contents/$cask_path" \\
-              -f message="Add Seyal $RELEASE_CHANNEL cask ${RELEASE_VERSION#v}" \\
-              -f content="$(base64 < dist/seyal.rb | tr -d '\n')" \\
+            gh api --method PUT "repos/$tap_repo/contents/$cask_path" \
+              -f message="Add Seyal $RELEASE_CHANNEL cask ${RELEASE_VERSION#v}" \
+              -f content="$(base64 < dist/seyal.rb | tr -d '\n')" \
               -f branch=main
           fi
