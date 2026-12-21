@@ -17,57 +17,38 @@ use serde_json::{Value, json};
 use seyal_core::runtime::Runtime;
 
 const AGENTS: usize = 20;
-/// How long a recognised prompt must hold still before it reads as idle; short so a screen that
-/// settles right after its report stays inside the latency bounds.
-const SETTLE_MS: u64 = 200;
-
-/// Where each agent's "finished" flag lives; one directory per test process.
-fn flags() -> &'static std::path::Path {
-    static DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
-    DIR.get_or_init(|| {
-        let d = std::env::temp_dir().join(format!("syscale-{}", std::process::id()));
-        std::fs::create_dir_all(&d).unwrap();
-        d
-    })
-}
-
-/// The screen shows work until the agent's flag appears, then a prompt: a report alone cannot end
-/// a wait while the screen still shows work.
-fn working(name: &str) -> String {
-    let flag = flags().join(name);
-    format!(
-        "echo 'esc to interrupt'; while [ ! -e '{}' ]; do sleep 0.05; done; clear; printf '> '; sleep 600",
-        flag.display()
-    )
-}
-
-/// The agent's turn is over: let its screen show the prompt.
-fn finish_screen(name: &str) {
-    std::fs::write(flags().join(name), b"").unwrap();
-}
-
-fn settle_fast(r: &Arc<Runtime>) {
-    ok(
-        r,
-        "settings.set",
-        json!({"key": "agent.settle_ms", "value": SETTLE_MS}),
-    );
-}
+/// The screen shows work the whole time, so only a report can end a wait.
+const WORKING: &str = "echo 'esc to interrupt'; while :; do sleep 1; done";
 
 fn ok(r: &Arc<Runtime>, m: &str, p: Value) -> Value {
     r.call(m, p)
         .unwrap_or_else(|e| panic!("{m}: {} {}", e.code, e.message))
 }
 
+/// Submits a turn to `agent` and returns its stamp: only a stamped report can finish a turn or
+/// publish a reply, whatever the screen shows.
+fn submit(r: &Arc<Runtime>, agent: &str) -> Value {
+    ok(r, "agent.prompt", json!({"agent": agent, "text": "go"}))["submission"].clone()
+}
+
+/// A stamped report of `state` with increasing sequence numbers (working 1, then terminal 2).
+fn stamped(r: &Arc<Runtime>, agent: &str, stamp: &Value, state: &str, reply: Option<String>) {
+    let seq = if state == "working" { 1 } else { 2 };
+    let mut p = json!({"agent": agent, "state": state, "submission": stamp, "seq": seq});
+    if let Some(reply) = reply {
+        p["reply"] = json!(reply);
+    }
+    ok(r, "agent.report", p);
+}
+
 #[test]
 fn twenty_waiters_each_return_on_their_own_completion_and_the_runtime_stays_responsive() {
     let r = Runtime::new();
-    settle_fast(&r);
     for i in 0..AGENTS {
         ok(
             &r,
             "agent.start",
-            json!({"name": format!("a{i}"), "kind": "generic", "argv": ["/bin/sh", "-c", working(&format!("a{i}"))]}),
+            json!({"name": format!("a{i}"), "kind": "generic", "argv": ["/bin/sh", "-c", WORKING]}),
         );
     }
     let begun = Instant::now();
@@ -94,19 +75,12 @@ fn twenty_waiters_each_return_on_their_own_completion_and_the_runtime_stays_resp
         slowest = slowest.max(t.elapsed());
         thread::sleep(Duration::from_millis(40));
         // Which agents have finished is known, so a waiter returning early is visible.
-        ok(
-            &r,
-            "agent.report",
-            json!({"agent": format!("a{i}"), "state": "working"}),
-        );
+        let name = format!("a{i}");
+        let stamp = submit(&r, &name);
+        stamped(&r, &name, &stamp, "working", None);
         // Taken before the report, so no waiter can return earlier than this and be right.
         reported_at.push(Instant::now());
-        ok(
-            &r,
-            "agent.report",
-            json!({"agent": format!("a{i}"), "state": "idle", "reply": format!("done {i}")}),
-        );
-        finish_screen(&format!("a{i}"));
+        stamped(&r, &name, &stamp, "idle", Some(format!("done {i}")));
     }
     let mut worst = Duration::ZERO;
     for (i, w) in waiters.into_iter().enumerate() {
@@ -131,6 +105,58 @@ fn twenty_waiters_each_return_on_their_own_completion_and_the_runtime_stays_resp
         worst < Duration::from_millis(1500),
         "a waiter lagged {worst:?}"
     );
+}
+
+/// No report at all: each agent's screen shows work, then a recognised prompt once its flag file
+/// appears, and every waiter returns on the observed idle (the settle window set short).
+#[test]
+fn observed_only_agents_complete_without_any_report() {
+    const N: usize = 5;
+    let dir = std::env::temp_dir().join(format!("syobs-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let r = Runtime::new();
+    ok(
+        &r,
+        "settings.set",
+        json!({"key": "agent.settle_ms", "value": 200}),
+    );
+    for i in 0..N {
+        let flag = dir.join(format!("o{i}"));
+        let script = format!(
+            "echo 'esc to interrupt'; while [ ! -e '{}' ]; do sleep 0.05; done; clear; printf '> '; sleep 600",
+            flag.display()
+        );
+        ok(
+            &r,
+            "agent.start",
+            json!({"name": format!("o{i}"), "kind": "generic", "argv": ["/bin/sh", "-c", script]}),
+        );
+    }
+    let waiters: Vec<_> = (0..N)
+        .map(|i| {
+            let r = r.clone();
+            thread::spawn(move || {
+                let v = ok(
+                    &r,
+                    "agent.wait",
+                    json!({"agents": [format!("o{i}")], "until": ["idle"], "timeout_ms": 30_000}),
+                );
+                (Instant::now(), v)
+            })
+        })
+        .collect();
+    thread::sleep(Duration::from_millis(300));
+    let mut finished_at = vec![];
+    for i in 0..N {
+        finished_at.push(Instant::now());
+        std::fs::write(dir.join(format!("o{i}")), b"").unwrap();
+    }
+    for (i, w) in waiters.into_iter().enumerate() {
+        let (returned, v) = w.join().unwrap();
+        assert_eq!(v["satisfied"], true, "o{i}: {v}");
+        assert_eq!(v["agents"][0]["source"], "observed", "o{i}: {v}");
+        assert!(returned >= finished_at[i], "o{i} returned before finishing");
+    }
 }
 
 /// Agents the scale gate starts when `SEYAL_SCALE_AGENTS` is not set.
@@ -177,7 +203,7 @@ fn start_working(r: &Arc<Runtime>, name: &str) {
     ok(
         r,
         "agent.start",
-        json!({"name": name, "kind": "generic", "placement": "tab", "argv": ["/bin/sh", "-c", working(name)]}),
+        json!({"name": name, "kind": "generic", "placement": "tab", "argv": ["/bin/sh", "-c", WORKING]}),
     );
 }
 
@@ -244,7 +270,6 @@ fn list_len(r: &Arc<Runtime>) -> usize {
 fn scale_gate_n_agents_with_outstanding_waits_stay_live_and_responsive() {
     let n = gate_agents();
     let r = Runtime::new();
-    settle_fast(&r);
     let names: Vec<String> = (0..n).map(|i| format!("s{i}")).collect();
 
     // 1. Every start succeeds and the list shows them all.
@@ -312,19 +337,11 @@ fn scale_gate_n_agents_with_outstanding_waits_stay_live_and_responsive() {
     let mut reported_at = vec![Instant::now(); n];
     let mut reported_done = vec![Instant::now(); n];
     for i in (0..n).rev() {
-        ok(
-            &r,
-            "agent.report",
-            json!({"agent": names[i], "state": "working"}),
-        );
+        let stamp = submit(&r, &names[i]);
+        stamped(&r, &names[i], &stamp, "working", None);
         // Taken before the report, so no waiter can return earlier than this and be right.
         reported_at[i] = Instant::now();
-        ok(
-            &r,
-            "agent.report",
-            json!({"agent": names[i], "state": "idle", "reply": format!("done {i}")}),
-        );
-        finish_screen(&names[i]);
+        stamped(&r, &names[i], &stamp, "idle", Some(format!("done {i}")));
         reported_done[i] = Instant::now();
         thread::sleep(Duration::from_millis(10));
     }

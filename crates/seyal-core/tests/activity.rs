@@ -192,6 +192,38 @@ fn reading_never_marks_seen_and_an_observed_turn_between_reads_counts() {
 }
 
 #[test]
+fn a_stamped_turn_between_reads_counts_and_reading_never_marks_it_seen() {
+    let rt = Runtime::new();
+    let a = agent(&rt, "stamped");
+    let pane = a["pane"].as_str().unwrap().to_owned();
+    let stamp = rt
+        .call("agent.prompt", json!({"agent":"stamped","text":"go"}))
+        .unwrap()["submission"]
+        .clone();
+    for (state, seq) in [("working", 1), ("idle", 2)] {
+        rt.call(
+            "agent.report",
+            json!({"agent":"stamped","state":state,"submission":stamp,"seq":seq}),
+        )
+        .unwrap();
+    }
+    // The pane is focused (just created), yet no amount of reading clears the mark.
+    for _ in 0..3 {
+        let s = rt
+            .call("activity.state", json!({"processes":false}))
+            .unwrap();
+        assert_eq!(s["agents"][0]["unseen"], true, "{s}");
+        assert_eq!(s["counts"]["unseen"], 1);
+    }
+    let r = rt.call("activity.seen", json!({"pane":pane})).unwrap();
+    assert_eq!(r["cleared"], true, "{r}");
+    let s = rt
+        .call("activity.state", json!({"processes":false}))
+        .unwrap();
+    assert_eq!(s["agents"][0]["unseen"], false, "{s}");
+}
+
+#[test]
 fn rejected_and_unmatched_events_change_nothing() {
     let rt = Runtime::new();
     let a = agent(&rt, "host");
