@@ -1,68 +1,60 @@
-# Homebrew release
+# Seyal release channels
 
-The `seyal` cask installs `Seyal.app` and links its bundled executable as `seyal`.
-The release targets Apple Silicon macOS. Linux build and test coverage is
-tracked in the [platform matrix](platforms.md).
+Seyal distributes the app as an app-only ZIP for people who prefer direct downloads. Homebrew is available for public beta and stable releases.
 
-## Build and publish
+## Alpha: contributors
 
-The first release tag is `v2026.12.15`. Release tags use the UTC calendar date
-in `vYYYY.MM.DD` format. The workflow uses the date for the app bundle, GitHub
-release assets, and cask version. Cargo package versions follow their own
-release schedule.
+Alpha is a contributor-only draft release. It is not published to a Homebrew tap. Contributors with write access to `seyal-org/seyal` can download the app ZIP and checksum from the draft release page.
 
-After merging the workflow, dispatch it from the default branch with a new
-date-based tag. For a contributor-only alpha, set both `prerelease` and
-`alpha` to true. The workflow creates the tag on the selected default-branch
-commit, builds the app, and creates a draft pre-release. Draft releases are
-visible only to people with repository write access; they are not public
-downloads and do not update the stable Homebrew cask.
+1. Download `Seyal-YYYY.MM.DD-darwin-arm64.app.zip` and `SHA256SUMS`.
+2. Verify the archive with `shasum -a 256 -c SHA256SUMS`.
+3. Extract `Seyal.app` and move it to `/Applications`.
+
+Alpha tags use `vYYYY.MM.DD`. Dispatch from `main` with `channel=alpha`.
 
 ```sh
-gh workflow run release.yml --ref main -f tag=v2026.12.21 -f prerelease=true -f alpha=true
+gh workflow run release.yml --ref main -f channel=alpha -f tag=v2026.12.21
 ```
 
-Set the repository secret `HOMEBREW_TAP_TOKEN` to a token that can update
-`seyal-org/homebrew-tap`. The workflow refuses an existing tag, creates a new
-tag for the selected `main` commit after the build passes, and verifies the
-release archive before publishing. The GitHub release includes
-`Seyal-YYYY.MM.DD-darwin-arm64.app.zip`, `SHA256SUMS`, and `seyal.rb`.
-The zip contains only `Seyal.app`; it includes the app's executable and
-resources, with no source checkout or repository files. People who do not use
-Homebrew can download the zip from the release page, verify it with
-`shasum -a 256 -c SHA256SUMS`, then extract `Seyal.app` to Applications.
-Contributor alpha drafts are not public downloads and do not update the stable
-Homebrew cask. Keep tags and published archives fixed after release.
+## Beta: public testers
 
-The workflow builds the bundle with `SEYAL_BUNDLE_VERSION` set to the date, and
-`scripts/bundle-mac.sh` passes it to the compiler as `SEYAL_RELEASE`. The binary's
-update check compares itself with the latest release by that date, so a bundle
-built without it never offers an upgrade.
+Beta releases are public GitHub prereleases and update only the `seyal@beta` cask. Download the app-only ZIP from the prerelease, or install with:
 
-## Publish the cask
+```sh
+brew install --cask seyal-org/tap/seyal@beta
+```
 
-The workflow copies the generated `seyal.rb` into `Casks/seyal.rb` in the
-`seyal-org/homebrew-tap` repository using `HOMEBREW_TAP_TOKEN`. The tap name is
-`seyal-org/tap`.
-For a published stable release, users can install through either command.
+To upgrade:
+
+```sh
+brew upgrade --cask seyal-org/tap/seyal@beta
+```
+
+Beta tags use SemVer prereleases such as `v0.1.0-beta.1`. Dispatch from `main` with `channel=beta`.
+
+```sh
+gh workflow run release.yml --ref main -f channel=beta -f tag=v0.1.0-beta.1
+```
+
+## Stable: production
+
+Stable releases and bug fixes are public GitHub releases and update only the `seyal` cask. Bug fixes increment the SemVer patch version, for example `v0.1.1`.
 
 ```sh
 brew install --cask seyal-org/tap/seyal
+brew upgrade --cask seyal-org/tap/seyal
 ```
 
-If `seyal-org/tap` is already tapped, use the shorter command.
+Stable tags use SemVer without a prerelease suffix, such as `v0.1.0`. Dispatch from `main` with `channel=stable`.
 
 ```sh
-brew install --cask seyal
+gh workflow run release.yml --ref main -f channel=stable -f tag=v0.1.0
 ```
 
-This release uses an ad-hoc signature and ships without Apple notarization.
-Homebrew verifies the archive checksum. If macOS blocks the first launch,
-open **System Settings → Privacy & Security** and choose **Open Anyway** for
-Seyal after verifying that the cask points to the intended release.
+## Release artifacts
 
-Open the app with `open -a Seyal`, open a terminal pane, and verify that a
-shell command prints its output. Run `seyal --ctl actions.list` and verify the
-list. End the test session before uninstalling and confirm that Homebrew
-removed the app and CLI symlink. For later releases, replace the cask with the
-one from the new tag and verify `brew upgrade --cask seyal-org/tap/seyal`.
+Each release ZIP contains only `Seyal.app`, with no source checkout or repository files. Every release includes `SHA256SUMS`. The beta and stable releases also include the generated cask file. The workflow updates the public tap cask only after the release is created. Alpha releases contain only the ZIP and checksum and do not update a tap.
+
+The release workflow builds the Apple Silicon app. Linux build and test coverage is tracked in the [platform matrix](platforms.md).
+
+Public beta and stable publication remain subject to the signing, provenance, SBOM, notarization, and verification gates in issue #26.
