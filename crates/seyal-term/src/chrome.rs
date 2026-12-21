@@ -122,6 +122,7 @@ pub(super) enum Icon {
 /// A down chevron turned by `turn` (0 is down, 1 is up) about `center`, for a disclosure that
 /// rotates as it opens.
 pub(super) fn chevron_turned(scene: &mut UiScene, center: Point, turn: f32, color: UiColor) {
+    let start = scene.len();
     let (sin, cos) = (turn * std::f32::consts::PI).sin_cos();
     let at = |dx: f32, dy: f32| {
         [
@@ -131,9 +132,11 @@ pub(super) fn chevron_turned(scene: &mut UiScene, center: Point, turn: f32, colo
     };
     scene.shape(UiShape::stroke(at(-4.0, -2.0), at(0.0, 2.0), 1.5, color));
     scene.shape(UiShape::stroke(at(0.0, 2.0), at(4.0, -2.0), 1.5, color));
+    scene.transform_from(start, center, 0.0, super::icon_metrics::LINE_SCALE);
 }
 
 pub(super) fn icon(scene: &mut UiScene, center: Point, kind: Icon, color: UiColor) {
+    let start = scene.len();
     let [x, y] = center;
     let frame = |scene: &mut UiScene, w: f32, h: f32| {
         scene.shape(UiShape {
@@ -185,7 +188,7 @@ pub(super) fn icon(scene: &mut UiScene, center: Point, kind: Icon, color: UiColo
                 _ => bar(scene, [-6.0, -0.6, 12.0, 1.25]),
             }
         }
-        // Chevrons are thin (1.5 pt): they are disclosure marks, not controls.
+        // Chevrons are drawn at 1.5 pt, then scaled 0.9 about the centre (1.35 pt).
         Icon::ChevronRight => {
             diagonal_wide(scene, 1.5, -2.0, -4.0, 2.0, 0.0);
             diagonal_wide(scene, 1.5, 2.0, 0.0, -2.0, 4.0);
@@ -280,13 +283,14 @@ pub(super) fn icon(scene: &mut UiScene, center: Point, kind: Icon, color: UiColo
                 });
             }
         }
-        // A light 11 pt cross (1.4 pt stroke): a dismiss mark, not a control, so it never reads
-        // bolder than the text beside it.
+        // A light 11 pt cross (1.4 pt stroke), then scaled 0.9 about the centre: a dismiss mark,
+        // not a control, so it never reads bolder than the text beside it.
         Icon::Close => {
             diagonal_wide(scene, 1.4, -3.2, -3.2, 3.2, 3.2);
             diagonal_wide(scene, 1.4, 3.2, -3.2, -3.2, 3.2);
         }
     }
+    scene.transform_from(start, center, 0.0, super::icon_metrics::LINE_SCALE);
 }
 
 #[path = "chrome/toolbar.rs"]
@@ -575,7 +579,7 @@ pub(super) fn status_pill(
 /// Header text size and the process tile beside it (`docs/design/design-system.md` §3, §4).
 const HEADER_TITLE_SIZE: f32 = 12.5;
 const HEADER_PATH_SIZE: f32 = 12.0;
-const HEADER_TILE: f32 = 20.0;
+const HEADER_TILE: f32 = super::icon_metrics::TILE_ROW;
 
 /// The pane header's grab handle: its leading tile, with a little room around it. `None` when
 /// the header is too narrow to carry a tile (it then has no handle either).
@@ -729,7 +733,7 @@ pub(super) fn header(
             );
             scene.fade_from(glyph, grab);
         }
-        title_x = tile_x + HEADER_TILE + 10.0;
+        title_x = tile_x + HEADER_TILE + super::icon_metrics::TILE_LABEL_GAP;
     }
     let process = process
         .filter(|_| appearance.show_process)

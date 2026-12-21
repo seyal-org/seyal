@@ -526,7 +526,7 @@ pub(super) fn draw_chip(
         chrome::shape(scene, rect, 9.0, tokens::hover(colors.dark), [0; 4]);
     }
     if rail {
-        let size = 32.0_f32.min(w).min(h);
+        let size = crate::app::icon_metrics::TILE_RAIL.min(w).min(h);
         kit::glyph_tile(
             scene,
             [x + (w - size) * 0.5, y + (h - size) * 0.5],
@@ -1046,6 +1046,7 @@ fn draw_row(
             .or_else(|| actions.first().map(|(_, action)| *action))
             .map(Action::label)
     };
+    // Connection rows lead with an 8 pt status dot in the 22 pt slot `menu_row` reserves.
     let text_left = rect[0] + 12.0 + 22.0;
     let title = fit(
         &item.label,

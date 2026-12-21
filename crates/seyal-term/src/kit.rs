@@ -252,11 +252,12 @@ pub(super) const ROW_TWO_LINE: f32 = 46.0;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Leading<'a> {
     None,
-    /// A 14 pt chrome icon in the secondary text colour.
+    /// A chrome icon drawn at 14 pt and scaled 0.9 about its centre, in the secondary text colour.
     Icon(Icon),
-    /// A 14 pt line glyph from the menu set (pen, folder, copy, trash, title bar).
+    /// A line glyph from the menu set (pen, folder, copy, trash, title bar), drawn at 14 pt and
+    /// scaled 0.9 about its centre.
     Glyph(super::menu_glyphs::Glyph),
-    /// A glyph tile: 22 pt, or 24 pt on a two-line row.
+    /// A glyph tile: 18 pt, or 20 pt on a two-line row.
     Tile(TileKind<'a>),
     /// A status dot, 8 pt: filled in the colour, or a hollow ring when `hollow` (nothing is up).
     Dot {
@@ -422,7 +423,11 @@ pub(super) fn menu_row(
             left += 10.0 + 12.0;
         }
         Leading::Tile(kind) => {
-            let size = if two_line { 24.0 } else { 22.0 };
+            let size = if two_line {
+                super::icon_metrics::TILE_TWO_LINE
+            } else {
+                super::icon_metrics::TILE_ROW
+            };
             glyph_tile(
                 scene,
                 [left, mid - size * 0.5],
@@ -432,7 +437,7 @@ pub(super) fn menu_row(
                 surface_fill(colors),
                 colors,
             );
-            left += size + 10.0;
+            left += size + super::icon_metrics::TILE_LABEL_GAP;
         }
     }
     let mut right = x + w - 12.0;
@@ -1141,7 +1146,8 @@ pub(super) fn segmented(
 pub(super) enum HeaderStyle {
     /// A list group head (inbox): title, count, trailing hint. Padding 8 10 4.
     Group,
-    /// A menu caption: small tertiary title with an optional 14 pt icon. Padding 7 12 4.
+    /// A menu caption: small tertiary title with an optional icon drawn at 14 pt and scaled 0.9.
+    /// Padding 7 12 4.
     Caption(Option<Icon>),
 }
 
@@ -1307,7 +1313,7 @@ pub(super) fn scroll_affordance(
 // ---------------------------------------------------------------------------------------------
 
 /// The empty state's neutral tile size.
-pub(super) const EMPTY_TILE: f32 = 30.0;
+pub(super) const EMPTY_TILE: f32 = super::icon_metrics::TILE_PROMINENT;
 
 /// The wrapped detail lines of an empty state and the y of its tile, centred in `rect`.
 fn empty_metrics(rect: UiRect, detail: &str, has_action: bool) -> (Vec<String>, f32) {
@@ -1334,7 +1340,7 @@ pub(super) fn empty_state_button(rect: UiRect, detail: &str, label: &str) -> UiR
     [rect[0] + (rect[2] - bw) * 0.5, at + 12.0, bw, BUTTON_HEIGHT]
 }
 
-/// Draws a centred empty state in `rect`: a 30 pt tile, a 13 pt semibold title, up to two lines of
+/// Draws a centred empty state in `rect`: a 26 pt tile, a 13 pt semibold title, up to two lines of
 /// 12 pt detail and an optional Secondary button. Returns the button's rect when there is one.
 pub(super) fn empty_state(
     scene: &mut UiScene,
@@ -1403,7 +1409,7 @@ pub(super) const TOAST_WIDTH: f32 = 330.0;
 pub(super) const TOAST_EDGE: f32 = 22.0;
 const TOAST_PAD: f32 = 13.0;
 const TOAST_GAP: f32 = 8.0;
-const TOAST_TILE: f32 = 30.0;
+const TOAST_TILE: f32 = super::icon_metrics::TILE_PROMINENT;
 const TOAST_CLOSE: f32 = 22.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

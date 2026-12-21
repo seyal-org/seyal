@@ -19,7 +19,7 @@ const INBOX_W: f32 = 380.0;
 const ROW_H: f32 = 50.0;
 const ROW_BUTTONS_H: f32 = 34.0;
 const PAD: f32 = 6.0;
-const TILE: f32 = 30.0;
+const TILE: f32 = crate::app::icon_metrics::TILE_PROMINENT;
 /// The empty state's room: tile, title and two lines of detail.
 const EMPTY_H: f32 = 132.0;
 /// The inbox is never taller than the window less this, and never shorter than `MIN_HEIGHT`.

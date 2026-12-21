@@ -16,6 +16,7 @@ pub(super) enum Glyph {
 }
 
 pub(super) fn draw(scene: &mut UiScene, [x, y]: [f32; 2], glyph: Glyph, color: UiColor) {
+    let start = scene.len();
     let stroke = |scene: &mut UiScene, a: [f32; 2], b: [f32; 2]| {
         scene.shape(UiShape::stroke(
             [x + a[0], y + a[1]],
@@ -62,4 +63,5 @@ pub(super) fn draw(scene: &mut UiScene, [x, y]: [f32; 2], glyph: Glyph, color: U
             stroke(scene, [-7.0, -2.0], [7.0, -2.0]);
         }
     }
+    scene.transform_from(start, [x, y], 0.0, super::icon_metrics::LINE_SCALE);
 }
