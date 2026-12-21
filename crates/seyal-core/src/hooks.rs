@@ -4,7 +4,8 @@
 //! `~/.codex/hooks.json` for the built-in ones). Nothing is written without
 //! `confirm`; without it the change is shown as a diff. The first edit keeps a `.before-seyal`
 //! copy. Reinstall and uninstall remove only groups still matching a private ownership record of
-//! the same agent kind.
+//! the same agent kind. A handler two kinds install identically in one file is shared: each kind
+//! records its own claim, and the handler goes with the last claim.
 //!
 //! Events that need the hook's JSON (`$SEYAL_CLI agent hook <kind> <event>`) are mapped by the
 //! kind's `hooks` profile in the agent manifest (`agents::manifest`): which payload value means an
@@ -381,6 +382,8 @@ fn hook_command(value: &Value) -> Option<&str> {
         .flatten()
 }
 
+/// One kind's claim on one group it installed. A group two kinds install identically has one
+/// record per kind (the same event, command and fingerprint); it is removed only with the last.
 #[derive(serde::Serialize, Deserialize, PartialEq, Eq)]
 struct OwnedGroup {
     event: String,
@@ -735,6 +738,7 @@ pub(crate) fn edit_json_hooks_for(
         }
         let mut kept = false;
         let mut removed = false;
+        let mut claims: Vec<OwnedGroup> = Vec::new();
         let mut group_index = 0;
         list.retain(|group| {
             let index = group_index;
@@ -760,16 +764,49 @@ pub(crate) fn edit_json_hooks_for(
                         .iter()
                         .filter(matching)
                         .any(|record| record.owned_by(owner));
-                // Another kind's recorded entry is neither ours nor the user's.
+                // Another kind's recorded entry is neither ours nor the user's. A handler both
+                // kinds want is shared: each records its own claim, and the group goes only with
+                // the last one.
                 let theirs = ownership
                     .groups
                     .iter()
                     .filter(matching)
                     .any(|record| record.kind.is_some() && !record.owned_by(owner));
-                if recorded && wanted.as_deref() != Some(cmd) {
+                let wants = wanted.as_deref() == Some(cmd);
+                if recorded && !wants && !theirs {
                     remove = true;
                 } else {
-                    kept |= wanted.as_deref() == Some(cmd);
+                    kept |= wants;
+                    if recorded && !wants {
+                        changes.push(
+                            json!({"event": event, "command": cmd, "action": "released"}),
+                        );
+                    } else if wants
+                        && !recorded
+                        && theirs
+                        && counts[fingerprint] == 1
+                        && let Some(kind) = owner.kind()
+                    {
+                        // The claim inherits whether the event list and `hooks` were created by
+                        // Seyal, so the last owner removes what the first one created.
+                        claims.push(OwnedGroup {
+                            event: event.clone(),
+                            command: cmd.to_owned(),
+                            fingerprint: fingerprint.clone(),
+                            created_event: ownership
+                                .groups
+                                .iter()
+                                .filter(matching)
+                                .any(|record| record.created_event),
+                            created_hooks: ownership
+                                .groups
+                                .iter()
+                                .filter(matching)
+                                .any(|record| record.created_hooks),
+                            kind: Some(kind.to_owned()),
+                        });
+                        changes.push(json!({"event": event, "command": cmd, "action": "shared"}));
+                    }
                     if !recorded && !theirs {
                         let entry = json!({"event": event, "command": cmd});
                         if !ownership.kept_user_entries.contains(&entry) {
@@ -790,6 +827,8 @@ pub(crate) fn edit_json_hooks_for(
             }
             !remove
         });
+        ownership.changed |= !claims.is_empty();
+        ownership.groups.extend(claims);
         ownership.retain(|record| {
             record.event != event
                 || !known(&event, &record.command)
@@ -980,6 +1019,9 @@ fn run(
         &mut ownership,
     )?;
     let would_change = merged != doc;
+    // A claim on a handler another kind installed, a release of one it still uses, or a kind
+    // written into an older record changes only Seyal's private ledger.
+    let would_record = !would_change && ownership.changed && parent.is_some();
     let after_text = rewrite_json_settings(original, &doc, &merged, &removals, true)?;
     let mut r = json!({"agent": a.agent, "file": file.display().to_string(), "would_change": would_change,
         "applied": false, "changes": changes});
@@ -992,7 +1034,17 @@ fn run(
             if let Some(parent) = &parent {
                 HookOwnership::save(ownership.prepare(state, &file, parent)?)?;
             }
-            r["note"] = json!("already up to date");
+            if would_record {
+                r["recorded"] = json!(true);
+                r["note"] = json!("settings already up to date; ownership recorded");
+            } else {
+                r["note"] = json!("already up to date");
+            }
+        } else if would_record {
+            r["would_record"] = json!(true);
+            r["note"] = json!(
+                "dry run: the settings file would not change, but Seyal's record of which kinds use its hooks would; repeat with confirm:true to record it"
+            );
         } else {
             r["note"] = json!("dry run: nothing written; repeat with confirm:true to apply");
         }

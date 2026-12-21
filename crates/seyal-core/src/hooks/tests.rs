@@ -1023,6 +1023,170 @@ fn ledger_kinds(home: &Path) -> Vec<Value> {
         .collect()
 }
 
+/// The kinds the ledger records a claim for on `event`, sorted.
+fn ledger_owners(home: &Path, event: &str) -> Vec<String> {
+    let mut owners: Vec<String> = std::fs::read_dir(home.join("state/hook-ownership"))
+        .unwrap()
+        .flat_map(|entry| {
+            serde_json::from_slice::<Vec<Value>>(&std::fs::read(entry.unwrap().path()).unwrap())
+                .unwrap()
+        })
+        .filter(|record| record["event"] == event)
+        .filter_map(|record| record["kind"].as_str().map(str::to_owned))
+        .collect();
+    owners.sort();
+    owners
+}
+
+/// The `(event, action)` of each change an edit reports.
+fn actions(result: &Value) -> Vec<(String, String)> {
+    result["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| {
+            (
+                c["event"].as_str().unwrap().to_owned(),
+                c["action"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect()
+}
+
+/// Two kinds whose profiles name one settings file and install the same `report done` handler
+/// for the same event, each with one event of its own.
+fn overlapping_kinds() -> [(&'static str, HookProfile); 2] {
+    [
+        (
+            "alpha",
+            shared_profile(&[("Begin", "working"), ("Stop", "done")]),
+        ),
+        (
+            "beta",
+            shared_profile(&[("Stop", "done"), ("AskB", "hook")]),
+        ),
+    ]
+}
+
+#[test]
+fn an_identical_handler_two_kinds_install_stays_until_the_last_of_them_uninstalls() {
+    for first_out in ["alpha", "beta"] {
+        let h = tmp(&format!("overlap-{first_out}"));
+        let [(alpha, a), (beta, b)] = overlapping_kinds();
+        let f = target(&a, &h);
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        let theirs = json!({"model": "x"});
+        std::fs::write(&f, theirs.to_string()).unwrap();
+        let read = || serde_json::from_slice::<Value>(&std::fs::read(&f).unwrap()).unwrap();
+        edit(&h, alpha, &a, true, true);
+        let second = edit(&h, beta, &b, true, true);
+        assert!(second.get("kept_user_entries").is_none(), "{second}");
+        assert!(
+            actions(&second).contains(&("Stop".into(), "shared".into())),
+            "{second}"
+        );
+        let both = read();
+        assert_eq!(
+            both["hooks"]["Stop"].as_array().unwrap().len(),
+            1,
+            "one handler serves both: {both}"
+        );
+        assert_eq!(ledger_owners(&h, "Stop"), [alpha, beta]);
+        for (kind, profile) in [(alpha, &a), (beta, &b)] {
+            let again = edit(&h, kind, profile, true, true);
+            assert_eq!(again["would_change"], false, "{again}");
+            assert!(actions(&again).is_empty(), "{again}");
+        }
+        assert_eq!(read(), both);
+        let (last, last_profile, out_profile) = if first_out == alpha {
+            (beta, &b, &a)
+        } else {
+            (alpha, &a, &b)
+        };
+        let out = edit(&h, first_out, out_profile, false, true);
+        assert!(out.get("kept_user_entries").is_none(), "{out}");
+        assert!(
+            actions(&out).contains(&("Stop".into(), "released".into())),
+            "{out}"
+        );
+        let after = read();
+        assert_eq!(
+            after["hooks"]["Stop"], both["hooks"]["Stop"],
+            "{last} still uses it: {after}"
+        );
+        assert_eq!(ledger_owners(&h, "Stop"), [last]);
+        assert_eq!(
+            edit(&h, last, last_profile, true, true)["would_change"],
+            false
+        );
+        let gone = edit(&h, last, last_profile, false, true);
+        assert!(
+            actions(&gone).contains(&("Stop".into(), "removed".into())),
+            "{gone}"
+        );
+        assert_eq!(read(), theirs);
+        assert!(ledger_owners(&h, "Stop").is_empty());
+    }
+}
+
+#[test]
+fn a_claim_that_changes_only_the_ledger_is_previewed_and_recorded() {
+    let h = tmp("shared-claim-only");
+    let alpha = shared_profile(&[("Stop", "done")]);
+    let beta = shared_profile(&[("Stop", "done")]);
+    let f = target(&alpha, &h);
+    let read = || serde_json::from_slice::<Value>(&std::fs::read(&f).unwrap()).unwrap();
+    edit(&h, "alpha", &alpha, true, true);
+    let installed = read();
+    let preview = run(
+        &h,
+        &h.join("state"),
+        Some(&beta),
+        &A {
+            agent: "beta".into(),
+            confirm: false,
+        },
+        true,
+        false,
+        true,
+    )
+    .unwrap();
+    assert_eq!(
+        (
+            preview["would_change"].as_bool(),
+            preview["would_record"].as_bool()
+        ),
+        (Some(false), Some(true)),
+        "{preview}"
+    );
+    assert_eq!(
+        ledger_owners(&h, "Stop"),
+        ["alpha"],
+        "a dry run records nothing"
+    );
+    let claimed = edit(&h, "beta", &beta, true, true);
+    assert_eq!(claimed["recorded"], true, "{claimed}");
+    assert_eq!(read(), installed);
+    assert_eq!(ledger_owners(&h, "Stop"), ["alpha", "beta"]);
+    assert!(
+        edit(&h, "beta", &beta, true, true)
+            .get("recorded")
+            .is_none()
+    );
+    let released = edit(&h, "alpha", &alpha, false, true);
+    assert_eq!(
+        (
+            released["would_change"].as_bool(),
+            released["recorded"].as_bool()
+        ),
+        (Some(false), Some(true)),
+        "{released}"
+    );
+    assert_eq!(read(), installed, "beta still uses it");
+    edit(&h, "beta", &beta, false, true);
+    assert!(read().get("hooks").is_none(), "{}", read());
+}
+
 #[test]
 fn kinds_sharing_a_settings_file_keep_each_others_hooks_through_reinstall_and_uninstall() {
     let h = tmp("shared-kinds");

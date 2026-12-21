@@ -105,8 +105,10 @@ pub fn render(method: &str, v: &Value) -> (String, i32) {
                 v["file"].as_str().unwrap_or(""),
                 if v["applied"] == true {
                     ": written"
-                } else if v["would_change"] == true {
+                } else if v["would_change"] == true || v["would_record"] == true {
                     ": not written; repeat with --yes to apply"
+                } else if v["recorded"] == true {
+                    ": already up to date; ownership recorded"
                 } else {
                     ": already up to date"
                 }
@@ -135,5 +137,29 @@ pub fn render(method: &str, v: &Value) -> (String, i32) {
             (s, 0)
         }
         _ => (serde_json::to_string_pretty(v).unwrap_or_default(), 0),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_hook_change_to_the_ownership_record_alone_asks_for_confirmation() {
+        let change = json!([{"action": "shared", "event": "Stop", "command": "c"}]);
+        let (preview, _) = render(
+            "hooks.install",
+            &json!({"file": "f", "applied": false, "would_change": false, "would_record": true, "changes": change}),
+        );
+        assert!(preview.contains("shared Stop: c"), "{preview}");
+        assert!(preview.contains("repeat with --yes"), "{preview}");
+        let (done, _) = render(
+            "hooks.install",
+            &json!({"file": "f", "applied": false, "would_change": false, "recorded": true, "changes": []}),
+        );
+        assert!(
+            done.ends_with("f: already up to date; ownership recorded"),
+            "{done}"
+        );
     }
 }

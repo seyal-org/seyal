@@ -216,6 +216,56 @@ fn two_kinds_sharing_a_settings_file_keep_each_others_hooks() {
 }
 
 #[test]
+fn two_kinds_installing_the_same_handler_share_it_until_the_last_uninstalls() {
+    for (round, first_out) in ["zeta", "eta"].into_iter().enumerate() {
+        let r = Runtime::new();
+        let dir = settings_dir(&format!("overlap{round}"));
+        // Both report `working` on `Begin`: the same command for the same event.
+        let eta = json!({
+            "settings": [dir, "hooks.json"],
+            "events": [{"event": "Begin", "report": "working"}, {"event": "Tell", "report": "hook"}],
+        });
+        let m = json!({"version": 1, "kinds": {
+            "zeta": {"command": [GONE], "hooks": profile(&dir)},
+            "eta": {"command": [GONE], "hooks": eta},
+        }});
+        ok(&r, "agent.manifest_load", json!({"json": m.to_string()}));
+        let file = home().join(&dir).join("hooks.json");
+        let read = || serde_json::from_slice::<Value>(&std::fs::read(&file).unwrap()).unwrap();
+        let edit =
+            |kind: &str, action: &str| ok(&r, action, json!({"agent": kind, "confirm": true}));
+        let has = |v: &Value, event: &str, action: &str| {
+            v["changes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|c| c["event"] == event && c["action"] == action)
+        };
+        edit("zeta", "hooks.install");
+        let second = edit("eta", "hooks.install");
+        assert!(has(&second, "Begin", "shared"), "{second}");
+        assert!(second.get("kept_user_entries").is_none(), "{second}");
+        let both = read();
+        assert_eq!(
+            both["hooks"]["Begin"].as_array().unwrap().len(),
+            1,
+            "{both}"
+        );
+        let last = if first_out == "zeta" { "eta" } else { "zeta" };
+        let out = edit(first_out, "hooks.uninstall");
+        assert!(has(&out, "Begin", "released"), "{out}");
+        assert_eq!(
+            read()["hooks"]["Begin"],
+            both["hooks"]["Begin"],
+            "{first_out} uninstalled; {last} still uses it"
+        );
+        assert_eq!(edit(last, "hooks.install")["would_change"], false);
+        edit(last, "hooks.uninstall");
+        assert_eq!(read(), json!({}));
+    }
+}
+
+#[test]
 fn profile_hook_install_checks_the_proposed_json_byte_limit() {
     let r = Runtime::new();
     let dir = settings_dir("output-limit");
