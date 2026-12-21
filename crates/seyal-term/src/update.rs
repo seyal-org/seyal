@@ -1,7 +1,7 @@
 //! Tells the user when a newer release exists (issue #139). Seyal has no telemetry: the check is a
 //! single plain GET of the public release document, only when the user asks or has turned the
 //! automatic check on. The request carries no identifier, only a generic User-Agent. Nothing the
-//! server sends is shown except a version that parsed as a calendar date, so a hostile or broken
+//! server sends is shown except a version that parsed as a supported release version, so a hostile or broken
 //! response cannot put text on screen.
 
 use std::fmt;
@@ -136,7 +136,7 @@ pub(super) enum Error {
     /// The server answered with a status other than success (rate limit, not found).
     Status(u16),
     TooLarge,
-    /// The answer was not a release document with a valid date tag.
+    /// The answer was not a release document with a valid release tag.
     Malformed,
     /// `update.release_source` is not an https address.
     BadSource,
