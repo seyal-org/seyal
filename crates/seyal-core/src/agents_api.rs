@@ -455,13 +455,16 @@ impl Runtime {
             report.set_aside = true;
             evidence.correlated = Some(report_identity(report));
         }
-        let submission_settled = generation != 0
-            && snap.screen.scroll.offset == 0
-            && ag
-                .submission_report
-                .as_ref()
-                .is_some_and(|r| matches!(r.state, State::Idle | State::Done | State::Failed))
-            && !matches!(action_state, State::Working | State::Blocked);
+        // The stamped end counts once a live sample bears it out, and stops counting for the
+        // rest of the submission when work or a question is recognised after it.
+        let live = snap.screen.scroll.offset == 0;
+        let busy = matches!(action_state, State::Working | State::Blocked);
+        let report_fresh = ag
+            .submission_report
+            .as_ref()
+            .is_some_and(|r| r.is_fresh(now, lim));
+        ag.turn_record.observe_acceptance(busy, live, report_fresh);
+        let submission_settled = generation != 0 && live && !busy && ag.turn_record.settled();
         let correlated_terminal = ag
             .submission_report
             .as_ref()

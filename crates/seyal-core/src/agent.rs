@@ -661,8 +661,8 @@ where
 }
 
 /// What Core has established about the current submission, shared by every reader of the
-/// agent: the completion event and the prompt waiter decide from this one record. Replaced
-/// with each new submission or reported turn.
+/// agent: the completion event, the prompt waiter and worker settlement decide from this one
+/// record. Replaced with each new submission or reported turn.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct TurnRecord {
     /// The screen the text was submitted into and the typed text, as the terminal echoes them.
@@ -670,6 +670,22 @@ pub(crate) struct TurnRecord {
     /// Recognised work or a question was seen for this submission, by any reader, or a stamped
     /// working or blocked report was accepted for it.
     activity: bool,
+    acceptance: Acceptance,
+}
+
+/// A stamped terminal report for the current submission, as the live view has borne it out.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Acceptance {
+    /// No stamped end accepted for this submission.
+    #[default]
+    Open,
+    /// Accepted; no sample has yet shown the worker without work or a question.
+    Pending,
+    /// A sample showed the accepted end with no work or question: the worker is settled.
+    Settled,
+    /// Work or a question was recognised after the end counted (or, while it was pending, once
+    /// its report was no longer fresh). Only a newer stamped end accepts the turn again.
+    Revoked,
 }
 
 /// The pre-submit screen (trimmed) and the typed text (trimmed), as fingerprints.
@@ -713,9 +729,29 @@ impl TurnRecord {
 
     /// An accepted stamped report for this submission.
     fn note_stamped(&mut self, state: State) {
-        if matches!(state, State::Working | State::Blocked) {
-            self.activity = true;
+        match state {
+            State::Idle | State::Done | State::Failed => self.acceptance = Acceptance::Pending,
+            State::Working | State::Blocked => {
+                self.activity = true;
+                self.acceptance = Acceptance::Open;
+            }
+            State::Unknown => {}
         }
+    }
+
+    /// One lifecycle sample of the live worker: `busy` is a working or blocked projection,
+    /// `live` an unscrolled view, `report_fresh` whether the stamped end still decides it.
+    pub(crate) fn observe_acceptance(&mut self, busy: bool, live: bool, report_fresh: bool) {
+        self.acceptance = match self.acceptance {
+            Acceptance::Settled if busy => Acceptance::Revoked,
+            Acceptance::Pending if busy && !report_fresh => Acceptance::Revoked,
+            Acceptance::Pending if !busy && live => Acceptance::Settled,
+            other => other,
+        };
+    }
+
+    pub(crate) fn settled(&self) -> bool {
+        self.acceptance == Acceptance::Settled
     }
 }
 
@@ -745,8 +781,8 @@ pub struct Agent {
     pub(crate) reported_work: Option<ReportedWork>,
     /// Shared by the observed fallback and correlated report intake for this generation.
     pub(crate) completion_emitted: bool,
-    /// What the current submission has shown: shared work evidence (finding 4). Replaced with
-    /// every submission or reported turn.
+    /// What the current submission has shown: shared work evidence and the acceptance of its
+    /// stamped end. Replaced with every submission or reported turn.
     pub(crate) turn_record: TurnRecord,
     /// This record's conversation for `thread.*` and `context.*`.
     pub(crate) conversation: Conversation,
@@ -893,6 +929,43 @@ mod tests {
         assert!(!t.is_echo("other\n> What does (y/n) mean?"));
         assert!(!t.is_echo("rea"));
         assert!(!TurnRecord::submitted("ready", None).is_echo("ready"));
+    }
+
+    #[test]
+    fn a_settled_end_is_withdrawn_for_good_by_later_work() {
+        let mut t = TurnRecord::default();
+        t.note_stamped(State::Idle);
+        // A question still on screen when the end is accepted keeps it pending, not revoked.
+        t.observe_acceptance(true, true, true);
+        assert!(!t.settled());
+        // A scrolled view decides nothing.
+        t.observe_acceptance(false, false, true);
+        assert!(!t.settled());
+        t.observe_acceptance(false, true, true);
+        assert!(t.settled());
+        // Later work withdraws it; quiet or idle screens afterwards do not restore it.
+        t.observe_acceptance(true, true, false);
+        for _ in 0..2 {
+            t.observe_acceptance(false, true, false);
+            assert!(!t.settled());
+        }
+        // A newer stamped end accepts the turn again.
+        t.note_stamped(State::Done);
+        t.observe_acceptance(false, true, true);
+        assert!(t.settled());
+        // Pending past the report's freshness: work then withdraws it too.
+        let mut t = TurnRecord::default();
+        t.note_stamped(State::Idle);
+        t.observe_acceptance(true, true, false);
+        t.observe_acceptance(false, true, false);
+        assert!(!t.settled());
+        // A stamped working report reopens the turn and counts as activity.
+        let mut t = TurnRecord::default();
+        t.note_stamped(State::Idle);
+        t.observe_acceptance(false, true, true);
+        t.note_stamped(State::Working);
+        assert!(!t.settled());
+        assert!(t.activity());
     }
 
     #[test]

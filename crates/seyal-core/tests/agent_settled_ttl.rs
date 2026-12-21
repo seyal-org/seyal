@@ -59,14 +59,17 @@ fn start(r: &Arc<Runtime>, name: &str, parent: Option<&str>, script: &str) {
     ok(r, "agent.start", p);
 }
 fn complete(r: &Arc<Runtime>, agent: &str) {
+    stamp_end(r, agent, 1);
+}
+fn stamp_end(r: &Arc<Runtime>, agent: &str, seq: u64) {
     let stamp = ok(r, "agent.get", json!({"agent": agent}))["submission"].clone();
     assert!(!stamp.is_null());
     let applied = ok(
         r,
         "agent.report",
-        json!({"agent": agent, "state": "idle", "submission": stamp, "seq": 1}),
+        json!({"agent": agent, "state": "idle", "submission": stamp, "seq": seq}),
     );
-    assert_eq!(applied["applied"], true);
+    assert_eq!(applied["applied"], true, "{applied}");
 }
 fn expire_report(r: &Arc<Runtime>, agent: &str) {
     until("the report to expire", || {
@@ -98,6 +101,7 @@ fn a_stamped_completion_outlives_its_report_for_children_and_fan_slots() {
     }
     staggered_children();
     work_shown_again_unsettles_a_child();
+    later_work_withdraws_an_expired_settlement_until_a_new_stamp();
     delayed_fan_refill();
 }
 
@@ -179,4 +183,62 @@ fn delayed_fan_refill() {
     expire_report(&r, &agent);
     let status = ok(&r, "fan.status", json!({"id": "ttl"}));
     assert_eq!(status["attempts"][1]["status"], "started", "{status}");
+}
+
+fn later_work_withdraws_an_expired_settlement_until_a_new_stamp() {
+    let r = Runtime::new();
+    ok(
+        &r,
+        "settings.set",
+        json!({"key": "agent.settle_ms", "value": 300}),
+    );
+    start(&r, "parent", None, "sleep 60");
+    start(
+        &r,
+        "child",
+        Some("parent"),
+        "stty -echo; printf '> '; cat >/dev/null",
+    );
+    let get = || ok(&r, "agent.get", json!({"agent": "child"}));
+    until("the child's prompt to settle", || get()["state"] == "idle");
+    ok(&r, "agent.prompt", json!({"agent": "child", "text": "go"}));
+    let sid = get()["session"].as_str().unwrap().to_owned();
+    let session = r.session(&sid).unwrap();
+    let settled =
+        || ok(&r, "agent.children", json!({"agent": "parent"}))["all_children_settled"].clone();
+    complete(&r, "child");
+    assert_eq!(settled(), true);
+    expire_report(&r, "child");
+    assert_eq!(
+        settled(),
+        true,
+        "an expired stamp still settles a quiet child"
+    );
+    session.inject_output(b"\x1b[2J\x1b[Hesc to interrupt".to_vec());
+    until("the work to be sampled", || {
+        get()["text"]
+            .as_str()
+            .is_some_and(|t| t.contains("esc to interrupt"))
+    });
+    assert_eq!(settled(), false, "work after the ttl unsettles the child");
+    session.inject_output(b"\x1b[2J\x1b[Hplain output".to_vec());
+    until("the unknown screen", || {
+        get()["text"]
+            .as_str()
+            .is_some_and(|t| t.contains("plain output"))
+    });
+    assert_eq!(
+        settled(),
+        false,
+        "an unknown screen does not restore the old stamp"
+    );
+    session.inject_output(b"\x1b[2J\x1b[H> ".to_vec());
+    until("the prompt to settle again", || get()["state"] == "idle");
+    assert_eq!(
+        settled(),
+        false,
+        "an idle prompt does not restore the old stamp"
+    );
+    stamp_end(&r, "child", 2);
+    assert_eq!(settled(), true, "a newer stamped end settles it again");
 }
