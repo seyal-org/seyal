@@ -321,7 +321,11 @@ impl Runtime {
                 } else {
                     None
                 };
-                if watched && *self.sx.config_stamp.locked() == stamp {
+                let keys_pending = *self.sx.config_keys_pending.locked();
+                if watched
+                    && *self.sx.config_stamp.locked() == stamp
+                    && (!apply_keys || !keys_pending)
+                {
                     return Ok(
                         json!({"changed": false, "applied": false, "missing": stamp.is_none(),
                         "keys_applied": false}),
@@ -329,8 +333,17 @@ impl Runtime {
                 }
                 let mut result = self.reload_config(p, apply_keys)?;
                 if from_file && apply_keys {
-                    // A concurrent external edit after this stat is seen on the next check.
+                    // The person or watcher applied both layers. A concurrent external edit after
+                    // this stat is seen on the next check.
                     *self.sx.config_stamp.locked() = stamp;
+                    *self.sx.config_keys_pending.locked() = false;
+                } else if from_file {
+                    // Remember the settings reload to avoid repeating it, but leave the key layer
+                    // pending for the person or service watcher. Fatal input changes nothing.
+                    *self.sx.config_stamp.locked() = stamp;
+                    *self.sx.config_keys_pending.locked() =
+                        result["applied"].as_bool().unwrap_or(false)
+                            || result["missing"].as_bool().unwrap_or(false);
                 }
                 if watched {
                     result["changed"] = json!(true);

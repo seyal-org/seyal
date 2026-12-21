@@ -73,7 +73,7 @@ fn token_reload_paths_preserve_bindings_while_applying_settings() {
         .call("core.auth", json!({"token": grant["token"]}))
         .unwrap();
 
-    // The watcher-style action reads an authorized file and updates unrelated settings, but must
+    // The watcher-style action reads the default config and updates unrelated settings, but must
     // not replace the already-loaded key layer.
     std::fs::write(&file, config("ctrl+alt+shift+l", 17)).unwrap();
     let watched = client.call("config.reload_if_changed", json!({})).unwrap();
@@ -86,6 +86,9 @@ fn token_reload_paths_preserve_bindings_while_applying_settings() {
             .unwrap()["value"],
         17
     );
+    let repeated = client.call("config.reload_if_changed", json!({})).unwrap();
+    assert_eq!(repeated["changed"], false);
+    assert_eq!(repeated["keys_applied"], false);
     // An explicit reload also cannot replace the key layer, while its unrelated setting change
     // remains available to the authorized caller.
     std::fs::write(&file, config("ctrl+alt+shift+cmd+l", 18)).unwrap();
@@ -99,8 +102,8 @@ fn token_reload_paths_preserve_bindings_while_applying_settings() {
         18
     );
 
-    // The managed reload did not mark the default file fully consumed. The actual config
-    // watcher still sees the edit and applies the key layer.
+    // The managed reload remembered the settings stamp but left the key layer pending. The actual
+    // config watcher still applies that layer.
     rt.start_config_watcher(Duration::from_millis(50));
     let expected = [("ctrl+alt+shift+cmd+l".into(), "pane.close".into())];
     let deadline = Instant::now() + Duration::from_secs(5);
