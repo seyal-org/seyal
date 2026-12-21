@@ -125,7 +125,8 @@ jobs:
           if [ "$RELEASE_CHANNEL" = "beta" ]; then
             cask_path='Casks/seyal@beta.rb'
           fi
-          tap_sha=$(gh api "repos/seyal-org/homebrew-tap/contents/$cask_path" --jq .sha 2>/dev/null || true)
+          cask_listing=$(gh api repos/seyal-org/homebrew-tap/contents/Casks)
+          tap_sha=$(printf '%s' "$cask_listing" | jq -r --arg path "$cask_path" '.[] | select(.path == $path) | .sha' | head -n 1)
           if [ -n "$tap_sha" ]; then
             current=$(gh api "repos/seyal-org/homebrew-tap/contents/$cask_path" --jq .content | base64 -d)
             current_version=$(printf '%s\n' "$current" | sed -n 's/^  version "\([^"]*\)"$/\1/p')
@@ -161,11 +162,14 @@ jobs:
           RELEASE_COMMIT: ${{github.sha}}
           RELEASE_VERSION: ${{steps.tag.outputs.version}}
         run: |
-          existing_tag=$(gh api "repos/$GH_REPO/git/ref/tags/$RELEASE_TAG" --jq '.object.sha + " " + .object.type' 2>/dev/null || true)
-          if [ -n "$existing_tag" ]; then
-            read -r object_sha object_type <<EOF
-          $existing_tag
-          EOF
+          set +e
+          git ls-remote --exit-code --tags origin "refs/tags/$RELEASE_TAG" > "$RUNNER_TEMP/tag-ref"
+          tag_status=$?
+          set -e
+          if [ "$tag_status" -eq 0 ]; then
+            existing_tag=$(gh api "repos/$GH_REPO/git/ref/tags/$RELEASE_TAG")
+            object_sha=$(printf '%s' "$existing_tag" | jq -r .object.sha)
+            object_type=$(printf '%s' "$existing_tag" | jq -r .object.type)
             if [ "$object_type" = "tag" ]; then
               existing_commit=$(gh api "repos/$GH_REPO/git/tags/$object_sha" --jq .object.sha)
             else
@@ -175,19 +179,22 @@ jobs:
               echo "::error::The existing tag points to a different commit."
               exit 1
             }
-          else
+          elif [ "$tag_status" -eq 2 ]; then
             tag_object=$(gh api --method POST "repos/$GH_REPO/git/tags" \
               -f tag="$RELEASE_TAG" -f message="Seyal $RELEASE_VERSION" \
               -f object="$RELEASE_COMMIT" -f type=commit --jq .sha)
             gh api --method POST "repos/$GH_REPO/git/refs" \
               -f ref="refs/tags/$RELEASE_TAG" -f sha="$tag_object" >/dev/null
+          else
+            echo "::error::Could not check whether the release tag already exists."
+            exit 1
           fi
 
-          existing_release=$(gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" 2>/dev/null || true)
+          existing_release=$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" \
+            --jq '.[] | select(.tag_name == env.RELEASE_TAG) | [.draft, .prerelease] | @tsv')
           if [ -n "$existing_release" ]; then
-            release_state=$(printf '%s' "$existing_release" | jq -r '[.draft, .prerelease] | join(" ")')
-            case "$RELEASE_CHANNEL:$release_state" in
-              alpha:"true true" | beta:"false true" | stable:"false false") ;;
+            case "$RELEASE_CHANNEL:$existing_release" in
+              alpha:$'true\ttrue' | beta:$'false\ttrue' | stable:$'false\tfalse') ;;
               *) echo "::error::The existing release visibility does not match its channel."; exit 1 ;;
             esac
             release_dir=$(mktemp -d)
