@@ -2,7 +2,6 @@
 """Render a beta or stable Homebrew cask from a macOS release archive."""
 
 import argparse
-from datetime import date
 import hashlib
 import plistlib
 import re
@@ -17,26 +16,16 @@ def main():
     args = parser.parse_args()
     archive = args.archive
     match = re.fullmatch(
-        r"Seyal-([0-9]{4}\\.[0-9]{2}\\.[0-9]{2}|"
-        r"(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)"
-        r"(?:-beta\\.(?:0|[1-9][0-9]*))?)-darwin-arm64\\.app\\.zip",
+        r"Seyal-((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-beta\.(?:0|[1-9][0-9]*))?)-darwin-arm64\.app\.zip",
         archive.name,
     )
     if not match:
-        parser.error("expected a date or SemVer app archive")
+        parser.error("expected a SemVer app archive")
     version = match[1]
     if args.channel == "beta" and "-beta." not in version:
         parser.error("beta archive version must use the beta prerelease suffix")
-    if args.channel == "stable" and ("-" in version or version.count(".") != 2):
-        parser.error("stable archive version must use MAJOR.MINOR.PATCH SemVer")
-    if version.count(".") == 2 and "-beta." not in version:
-        parts = version.split(".")
-        if not all(part.isdigit() for part in parts):
-            parser.error("invalid SemVer version")
-    if args.channel == "beta" and version.count(".") != 2:
-        parser.error("beta archive version must use MAJOR.MINOR.PATCH-beta.N SemVer")
-    if args.channel == "stable" and version.count(".") != 2:
-        parser.error("stable archive version must use MAJOR.MINOR.PATCH SemVer")
+    if args.channel == "stable" and "-beta." in version:
+        parser.error("stable archive version must not be a beta prerelease")
 
     try:
         with ZipFile(archive) as bundle:
