@@ -24,7 +24,7 @@ Set the repository secret `HOMEBREW_TAP_TOKEN` to a token that can update
 `seyal-org/homebrew-tap`. The workflow refuses an existing tag, creates a new
 tag for the selected `main` commit after the build passes, and verifies the
 release archive before publishing. The GitHub release contains
-`Seyal-2026.12.15-darwin-arm64.app.zip` and `seyal.rb`, which pins the archive
+`Seyal-YYYY.MM.DD-darwin-arm64.app.zip` and `seyal.rb`, which pins the archive
 by tag and SHA-256. Keep tags and published archives fixed after release.
 
 The workflow builds the bundle with `SEYAL_BUNDLE_VERSION` set to the date, and
@@ -37,7 +37,7 @@ built without it never offers an upgrade.
 The workflow copies the generated `seyal.rb` into `Casks/seyal.rb` in the
 `seyal-org/homebrew-tap` repository using `HOMEBREW_TAP_TOKEN`. The tap name is
 `seyal-org/tap`.
-After merging, testers can use either command.
+Testers can use either command.
 
 ```sh
 brew install --cask seyal-org/tap/seyal
