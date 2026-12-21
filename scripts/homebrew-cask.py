@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render a Homebrew cask from the final macOS release archive."""
+"""Render the Homebrew cask from the final macOS release archive."""
 
 import argparse
 from datetime import date
@@ -13,15 +13,9 @@ from zipfile import BadZipFile, ZipFile
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path, help="final macOS app zip")
-    parser.add_argument(
-        "--cask-name",
-        default="seyal",
-        choices=("seyal", "seyal@beta"),
-        help="Homebrew cask token for the release channel",
-    )
     args = parser.parse_args()
     archive = args.archive
-    match = re.fullmatch(r"Seyal-([0-9]{4}\\.[0-9]{2}\\.[0-9]{2})-darwin-arm64\\.app\\.zip", archive.name)
+    match = re.fullmatch(r"Seyal-([0-9]{4}\.[0-9]{2}\.[0-9]{2})-darwin-arm64\.app\.zip", archive.name)
     if not match:
         parser.error("expected Seyal-YYYY.MM.DD-darwin-arm64.app.zip")
     version = match[1]
@@ -44,7 +38,7 @@ def main():
     except (OSError, BadZipFile, KeyError, plistlib.InvalidFileException) as error:
         parser.error(str(error))
 
-    print(f'''cask "{args.cask_name}" do
+    print(f'''cask "seyal" do
   version "{version}"
   sha256 "{checksum}"
 
