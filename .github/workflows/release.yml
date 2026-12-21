@@ -125,8 +125,9 @@ jobs:
           if [ "$RELEASE_CHANNEL" = "beta" ]; then
             cask_path='Casks/seyal@beta.rb'
           fi
-          cask_listing=$(gh api repos/seyal-org/homebrew-tap/contents/Casks)
-          tap_sha=$(printf '%s' "$cask_listing" | jq -r --arg path "$cask_path" '.[] | select(.path == $path) | .sha' | head -n 1)
+          cask_tree=$(gh api "repos/seyal-org/homebrew-tap/git/trees/main?recursive=1")
+          printf '%s' "$cask_tree" | jq -e '.truncated == false' >/dev/null
+          tap_sha=$(printf '%s' "$cask_tree" | jq -r --arg path "$cask_path" '.tree[] | select(.path == $path and .type == "blob") | .sha' | head -n 1)
           if [ -n "$tap_sha" ]; then
             current=$(gh api "repos/seyal-org/homebrew-tap/contents/$cask_path" --jq .content | base64 -d)
             current_version=$(printf '%s\n' "$current" | sed -n 's/^  version "\([^"]*\)"$/\1/p')
