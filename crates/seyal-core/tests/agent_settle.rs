@@ -761,3 +761,46 @@ fn a_queued_reply_echoed_with_a_work_word_is_not_work() {
     session.inject_output(PROMPT_FRAME.to_vec());
     assert_echo_was_not_work(&r, "queued", after);
 }
+
+/// Work, then a plain prompt, with nobody having submitted anything: the observed turn's end is
+/// news only when the work itself lasted a few seconds, and the prompt's settle window is not
+/// counted as work nor does it hide the end.
+fn unmanaged_turn_events(work_secs: u32) -> usize {
+    let r = Runtime::new();
+    ok(
+        &r,
+        "settings.set",
+        json!({"key": "agent.settle_ms", "value": 200}),
+    );
+    let script =
+        format!("echo 'esc to interrupt'; sleep {work_secs}; clear; printf '> '; sleep 300");
+    ok(
+        &r,
+        "agent.start",
+        json!({"name": "obs", "kind": "generic", "argv": ["/bin/sh", "-c", script]}),
+    );
+    let after = r.last_seq();
+    until("work to be seen", || {
+        (ok(&r, "agent.get", json!({"agent": "obs"}))["lifecycle_state"] == "working").then_some(())
+    });
+    until("the prompt to settle", || {
+        (state(&r, "obs") == "idle").then_some(())
+    });
+    ok(&r, "agent.get", json!({"agent": "obs"}));
+    ok(&r, "events.poll", json!({"after": after}))
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["kind"] == "agent.state" && e["data"]["turn_finished"] == true)
+        .count()
+}
+
+#[test]
+fn an_unmanaged_turn_of_real_work_is_news_when_the_prompt_settles() {
+    assert_eq!(unmanaged_turn_events(4), 1);
+}
+
+#[test]
+fn an_unmanaged_blip_of_work_is_not_news() {
+    assert_eq!(unmanaged_turn_events(1), 0);
+}

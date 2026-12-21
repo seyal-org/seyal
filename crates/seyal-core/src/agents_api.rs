@@ -348,7 +348,8 @@ impl Runtime {
         let text = screen_text(&snap.screen);
         let (now, lim) = (Instant::now(), self.report_limits());
         let (observed, rule) = self.observe_agent_screen(&kind, &text);
-        let observed = settle_idle(observed, session.quiet_for(), self.settle_window());
+        let settle_window = self.settle_window();
+        let observed = settle_idle(observed, session.quiet_for(), settle_window);
         let live_observed = if snap.screen.scroll.offset == 0 {
             observed
         } else {
@@ -479,11 +480,13 @@ impl Runtime {
         } else if correlated_terminal {
             matches!(action_state, State::Idle | State::Done | State::Failed)
         } else if generation == 0 {
+            // The prompt's settle window is not work: the turn lasted until it began.
             turn_ended(
                 ag.last_state,
                 action_state,
                 action_source,
-                now.saturating_duration_since(ag.state_since),
+                now.saturating_duration_since(ag.state_since)
+                    .saturating_sub(settle_window),
             )
         } else {
             // A submitted turn reads observed idle only after fresh evidence and a settled
@@ -497,7 +500,10 @@ impl Runtime {
             session: sid.clone(),
             generation,
         });
-        if ag.last_state != action_state {
+        // A recognised prompt that has not settled reads Unknown for a moment after work; that
+        // is not the end of the work, and it must not hide the turn's end behind it.
+        let settling = action_state == State::Unknown && ag.last_state == State::Working;
+        if ag.last_state != action_state && !settling {
             ag.last_state = action_state;
             ag.state_since = now;
         }
