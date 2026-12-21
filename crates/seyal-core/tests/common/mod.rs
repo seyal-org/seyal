@@ -290,6 +290,10 @@ fn isolate(root: &Path, adopted: bool) {
     set("XDG_DATA_HOME", root.join("data"));
     set("XDG_STATE_HOME", root.join("state"));
     set("XDG_CONFIG_HOME", root.join("cfg"));
+    set(
+        "SEYAL_CONFIG",
+        root.join("cfg").join("seyal").join("config.toml"),
+    );
     // The user's own git config (identity, includes, helpers) neither helps nor hurts a test.
     set("GIT_CONFIG_GLOBAL", PathBuf::from("/dev/null"));
     set("GIT_CONFIG_NOSYSTEM", PathBuf::from("1"));

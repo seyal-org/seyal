@@ -42,12 +42,10 @@ fn config(chord: &str, font_size: u32) -> String {
 #[test]
 fn token_reload_paths_preserve_bindings_while_applying_settings() {
     let dir = common::unique_dir("config-reload-authority");
-    let file = dir.join("config.toml");
+    let file = PathBuf::from(std::env::var_os("SEYAL_CONFIG").expect("common sets SEYAL_CONFIG"));
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     let state = dir.join("state");
     std::fs::create_dir_all(&state).unwrap();
-    // SAFETY: this is the only test in this binary; set the config path before constructing the
-    // runtime, socket server or watcher threads, and this test process is isolated.
-    unsafe { std::env::set_var("SEYAL_CONFIG", &file) };
     let rt = Runtime::with_state(Some(state.join("layout.json")));
     std::fs::write(&file, config("ctrl+alt+k", 16)).unwrap();
     let initial = rt.call("config.reload", json!({})).unwrap();
