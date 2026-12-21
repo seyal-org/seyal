@@ -63,7 +63,10 @@ impl Version {
                 1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
                 4 | 6 | 9 | 11 => 30,
                 2 if year.is_multiple_of(4)
-                    && (!year.is_multiple_of(100) || year.is_multiple_of(400)) => 29,
+                    && (!year.is_multiple_of(100) || year.is_multiple_of(400)) =>
+                {
+                    29
+                }
                 2 => 28,
                 _ => return None,
             };
@@ -215,7 +218,9 @@ impl Notice {
     /// A newer release exists. A build newer than the latest release, or one with no release
     /// version, is never told to upgrade.
     pub(super) fn newer(&self) -> bool {
-        self.running.as_ref().is_some_and(|running| self.latest.cmp(running).is_gt())
+        self.running
+            .as_ref()
+            .is_some_and(|running| self.latest.cmp(running).is_gt())
     }
 
     /// The line to show: the upgrade offer, or that nothing newer exists.
@@ -423,8 +428,14 @@ mod tests {
         assert!(v("0.1.0") > v("0.1.0-beta.2"));
         assert!(v("0.2.0") > v("0.1.0"));
         assert!(v("0.1.0-beta.1") > v("2026.12.21"));
-        assert_eq!(v("26.12.16"), Version::SemVer(semver::Version::new(26, 12, 16)));
-        assert_eq!(v("2026.2.3"), Version::SemVer(semver::Version::new(2026, 2, 3)));
+        assert_eq!(
+            v("26.12.16"),
+            Version::SemVer(semver::Version::new(26, 12, 16))
+        );
+        assert_eq!(
+            v("2026.2.3"),
+            Version::SemVer(semver::Version::new(2026, 2, 3))
+        );
     }
 
     #[test]
