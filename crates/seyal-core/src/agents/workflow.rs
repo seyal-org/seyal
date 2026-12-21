@@ -216,7 +216,8 @@ impl Runtime {
         if let Some(r) = reason {
             return json!({"mode": mode, "woken": false, "reason": r});
         }
-        let sent = self.submit_agent_input(to, sid, evidence, || {
+        let wake_text = format!("[seyal] new agent mail #{id}: read it with agent.mail_read");
+        let sent = self.submit_agent_input(to, sid, evidence, Some(&wake_text), || {
             let s = self.get(sid)?;
             self.x_per(to, sid, |per| {
                 if per.wake != "idle"
@@ -227,8 +228,7 @@ impl Runtime {
                     return Err(err("not_ready", "mail wake is no longer eligible"));
                 }
                 s.try_submit_raw(
-                    format!("[seyal] new agent mail #{id}: read it with agent.mail_read\r")
-                        .into_bytes(),
+                    format!("{wake_text}\r").into_bytes(),
                     evidence.screen_generation,
                 )?;
                 per.wake_budget -= 1;
@@ -390,7 +390,7 @@ impl Runtime {
                 }
             };
             let Ok(s) = self.get(&sid) else { continue };
-            let sent = self.submit_agent_input(&n, &sid, evidence, || {
+            let sent = self.submit_agent_input(&n, &sid, evidence, None, || {
                 self.x_per(&n, &sid, |p| {
                     let q = p
                         .queue

@@ -549,9 +549,10 @@ pub(crate) struct ReportedWork {
     at: Instant,
     screen: Option<u64>,
     deferred: bool,
-    /// Recognised work or a question was sampled on a live screen this barrier accepts as
-    /// fresh, so a redraw of the screen the turn started on can still settle it.
-    work_seen: bool,
+    /// The output instant of a live screen that showed recognised work or a question this
+    /// barrier accepted as fresh. It stands in for the comparison with the screen the barrier
+    /// started on, and for nothing else (see `awaits_after_work`).
+    work_seen: Option<Instant>,
 }
 
 impl ReportedWork {
@@ -560,7 +561,7 @@ impl ReportedWork {
             at,
             screen,
             deferred: false,
-            work_seen: false,
+            work_seen: None,
         }
     }
 
@@ -569,29 +570,34 @@ impl ReportedWork {
             at,
             screen: None,
             deferred: true,
-            work_seen: false,
+            work_seen: None,
         }
     }
 
-    pub(crate) fn with_work_seen(self) -> Self {
+    pub(crate) fn with_work_seen(self, output_at: Instant) -> Self {
         Self {
-            work_seen: true,
+            work_seen: Some(output_at),
             ..self
         }
     }
 
-    /// Whether this sample shows fresh work for this barrier: recognised work or a question on
-    /// the live view, after newer output, on a screen unlike the one the barrier started on.
-    pub(crate) fn shows_work(
+    /// The output instant of this sample when it shows fresh work for this barrier: recognised
+    /// work or a question on the live view, after newer output, on a screen unlike the one the
+    /// barrier started on. `None` once work was seen, or when the sample shows none.
+    pub(crate) fn fresh_output(
         self,
         observed: State,
         text: &str,
         snap: &crate::session::Snapshot,
-    ) -> bool {
-        !self.work_seen
-            && matches!(observed, State::Working | State::Blocked)
-            && snap.screen.scroll.offset == 0
-            && !self.awaits_live_output(text, snap)
+    ) -> Option<Instant> {
+        if self.work_seen.is_some()
+            || !matches!(observed, State::Working | State::Blocked)
+            || snap.screen.scroll.offset != 0
+            || self.awaits_live_output(text, snap)
+        {
+            return None;
+        }
+        snap.output_at
     }
 
     fn awaits_output(
@@ -611,8 +617,8 @@ impl ReportedWork {
         if snap.screen.scroll.offset != 0 {
             return true;
         }
-        if self.work_seen {
-            return false;
+        if let Some(work_output) = self.work_seen {
+            return awaits_after_work(work_output, text, snap.output_at, snap.viewport_baseline);
         }
         let baseline = if self.deferred {
             let Some((at, screen)) = snap.work_baseline(self.at) else {
@@ -626,6 +632,24 @@ impl ReportedWork {
     }
 }
 
+/// Whether a barrier that saw work in output at `work_output` still waits. Seen work replaces
+/// only the comparison with the screen the turn started on: the screen must come from output
+/// newer than the work frame, and a viewport change since then needs newer output that changed
+/// the screen, as for any barrier.
+fn awaits_after_work(
+    work_output: Instant,
+    text: &str,
+    output_at: Option<Instant>,
+    viewport_baseline: Option<(Instant, u64)>,
+) -> bool {
+    match viewport_baseline.filter(|(at, _)| *at > work_output) {
+        Some((at, before)) => {
+            !output_at.is_some_and(|t| t > at) || before == crate::session::screen_fingerprint(text)
+        }
+        None => !output_at.is_some_and(|t| t > work_output),
+    }
+}
+
 // An absent field is optional. An explicitly supplied value must have the
 // expected shape, including when it is JSON null.
 fn deserialize_present<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
@@ -634,6 +658,65 @@ where
     T: Deserialize<'de>,
 {
     T::deserialize(deserializer).map(Some)
+}
+
+/// What Core has established about the current submission, shared by every reader of the
+/// agent: the completion event and the prompt waiter decide from this one record. Replaced
+/// with each new submission or reported turn.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct TurnRecord {
+    /// The screen the text was submitted into and the typed text, as the terminal echoes them.
+    echo: Option<Echo>,
+    /// Recognised work or a question was seen for this submission, by any reader, or a stamped
+    /// working or blocked report was accepted for it.
+    activity: bool,
+}
+
+/// The pre-submit screen (trimmed) and the typed text (trimmed), as fingerprints.
+#[derive(Clone, Copy)]
+struct Echo {
+    prefix_len: usize,
+    prefix: u64,
+    typed: u64,
+}
+
+impl TurnRecord {
+    /// The record of a submission typed into `before`; `typed` is the text as sent, when the
+    /// caller knows it.
+    pub(crate) fn submitted(before: &str, typed: Option<&str>) -> Self {
+        let before = before.trim_end();
+        Self {
+            echo: typed.map(|typed| Echo {
+                prefix_len: before.len(),
+                prefix: crate::session::screen_fingerprint(before),
+                typed: crate::session::screen_fingerprint(typed.trim()),
+            }),
+            ..Self::default()
+        }
+    }
+
+    /// Whether `text` is the pre-submit screen with only the submitted text added: the
+    /// terminal's echo of the input, not the agent's work.
+    pub(crate) fn is_echo(&self, text: &str) -> bool {
+        self.echo.is_some_and(|echo| {
+            text.get(..echo.prefix_len)
+                .is_some_and(|p| crate::session::screen_fingerprint(p) == echo.prefix)
+                && text.get(echo.prefix_len..).is_some_and(|added| {
+                    crate::session::screen_fingerprint(added.trim()) == echo.typed
+                })
+        })
+    }
+
+    pub(crate) fn activity(&self) -> bool {
+        self.activity
+    }
+
+    /// An accepted stamped report for this submission.
+    fn note_stamped(&mut self, state: State) {
+        if matches!(state, State::Working | State::Blocked) {
+            self.activity = true;
+        }
+    }
 }
 
 /// What an agent record keeps of its conversation for `thread.*` and `context.*`: in memory
@@ -662,6 +745,9 @@ pub struct Agent {
     pub(crate) reported_work: Option<ReportedWork>,
     /// Shared by the observed fallback and correlated report intake for this generation.
     pub(crate) completion_emitted: bool,
+    /// What the current submission has shown: shared work evidence (finding 4). Replaced with
+    /// every submission or reported turn.
+    pub(crate) turn_record: TurnRecord,
     /// This record's conversation for `thread.*` and `context.*`.
     pub(crate) conversation: Conversation,
     /// The provider's own conversation id, if the agent or its hook reported it.
@@ -713,6 +799,7 @@ impl Agent {
         if correlated {
             self.awaiting_reported_idle &= report.state != State::Idle;
             self.submission_seq = self.submission_seq.max(report.seq);
+            self.turn_record.note_stamped(report.state);
             self.submission_report = Some(report.clone());
         } else if unstamped && self.starts_reported_turn(report.state) {
             self.awaiting_reported_idle = true;
@@ -721,9 +808,20 @@ impl Agent {
                 self.submission_seq = 0;
                 self.completion_emitted = false;
             }
+            self.turn_record = TurnRecord::default();
             self.submission_report = None;
         }
         self.report = Some(report);
+    }
+
+    /// Record work a live sample showed against `work`, the barrier that sample read, with the
+    /// output instant of that screen. Every reader goes through here, so the completion event
+    /// and the prompt waiter see the same evidence.
+    pub(crate) fn note_fresh_work(&mut self, work: ReportedWork, output_at: Instant) {
+        if self.reported_work == Some(work) {
+            self.reported_work = Some(work.with_work_seen(output_at));
+            self.turn_record.activity = true;
+        }
     }
 
     pub(crate) fn starts_reported_turn(&self, state: State) -> bool {
@@ -743,6 +841,59 @@ impl Agent {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn seen_work_relaxes_only_the_turns_first_screen() {
+        let t0 = Instant::now();
+        let work = t0 + Duration::from_millis(10);
+        let resize = work + Duration::from_millis(5);
+        let later = work + Duration::from_millis(10);
+        let fp = crate::session::screen_fingerprint;
+        // The same prompt drawn again by output after the work frame no longer waits.
+        assert!(!awaits_after_work(work, "> ", Some(later), None));
+        // Only the work frame's own output, or none: still waits.
+        assert!(awaits_after_work(work, "> ", Some(work), None));
+        assert!(awaits_after_work(work, "> ", None, None));
+        // A resize after the work frame hid its marker and nothing was printed: still waits.
+        assert!(awaits_after_work(
+            work,
+            "> ",
+            Some(work),
+            Some((resize, fp("> ")))
+        ));
+        // Output after the resize that left the resized screen as it was: still waits.
+        assert!(awaits_after_work(
+            work,
+            "> ",
+            Some(later),
+            Some((resize, fp("> ")))
+        ));
+        // Output after the resize that changed the screen settles.
+        assert!(!awaits_after_work(
+            work,
+            "done\n> ",
+            Some(later),
+            Some((resize, fp("> ")))
+        ));
+        // A resize before the work frame was already answered by the work frame's output.
+        assert!(!awaits_after_work(
+            work,
+            "> ",
+            Some(later),
+            Some((t0, fp("> ")))
+        ));
+    }
+
+    #[test]
+    fn the_echo_of_the_submitted_text_is_not_work() {
+        let t = TurnRecord::submitted("ready\n> \n\n", Some("What does (y/n) mean?"));
+        assert!(t.is_echo("ready\n> What does (y/n) mean?"));
+        assert!(t.is_echo("ready\n> What does (y/n) mean?\n\n"));
+        assert!(!t.is_echo("ready\n> What does (y/n) mean?\nDo you want to proceed? (y/n)"));
+        assert!(!t.is_echo("other\n> What does (y/n) mean?"));
+        assert!(!t.is_echo("rea"));
+        assert!(!TurnRecord::submitted("ready", None).is_echo("ready"));
+    }
 
     #[test]
     fn observation_is_conservative() {

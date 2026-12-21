@@ -38,7 +38,7 @@ fn a_same_turn_approval_revokes_a_sample_before_input_or_checkpointing() {
         panic!("stale readiness allowed automatic input");
     };
     let denied = rt
-        .submit_agent_input("review", &ready.session, ready.evidence, send)
+        .submit_agent_input("review", &ready.session, ready.evidence, None, send)
         .unwrap_err();
     assert_eq!(denied.code, "not_ready");
     let current = rt.agent_state("review", Some(&ready.session)).unwrap();
@@ -391,4 +391,65 @@ fn unreadable_report_file_preserves_a_known_backlog_until_recovery() {
         )
         .unwrap();
     assert_eq!(result["satisfied"], true);
+}
+
+#[test]
+fn a_prompt_wait_counts_work_that_only_another_reader_sampled() {
+    let rt = Runtime::new();
+    rt.call("settings.set", json!({"key":"agent.settle_ms","value":300}))
+        .unwrap();
+    let started = rt
+        .call(
+            "agent.start",
+            json!({"name":"tracked","kind":"generic",
+                "argv":["/bin/sh","-c","stty -echo; printf '> '; cat >/dev/null"]}),
+        )
+        .unwrap();
+    let sid = started["session"].as_str().unwrap().to_owned();
+    let session = rt.get(&sid).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !rt
+        .agent_state("tracked", Some(&sid))
+        .is_ok_and(|view| view.lifecycle.0 == State::Idle)
+    {
+        assert!(Instant::now() < deadline, "initial prompt did not settle");
+        session.wait_change(session.generation(), Duration::from_millis(50));
+    }
+    let before = PreSubmit::of(&session.snapshot());
+    let stamp = rt
+        .call("agent.prompt", json!({"agent":"tracked","text":"work"}))
+        .unwrap()["submission"]
+        .clone();
+    let submission: crate::agent::Submission = serde_json::from_value(stamp.clone()).unwrap();
+    let after = rt.last_seq();
+    // Only the tracker samples the work frame; no waiter is running yet.
+    session.inject_output(b"\x1b[2J\x1b[Hesc to interrupt".to_vec());
+    while !rt
+        .agent_state("tracked", Some(&sid))
+        .is_ok_and(|view| view.text.contains("esc to interrupt"))
+    {
+        assert!(Instant::now() < deadline, "the work frame was not sampled");
+        session.wait_change(session.generation(), Duration::from_millis(50));
+    }
+    session.inject_output(b"\x1b[2J\x1b[H> ".to_vec());
+    while screen_text(&session.snapshot().screen).contains("esc") {
+        assert!(Instant::now() < deadline, "the prompt was not drawn again");
+        session.wait_change(session.generation(), Duration::from_millis(50));
+    }
+    // The wait starts after the work is gone: it can know of it only from the shared record.
+    let done = rt
+        .await_submission("tracked", "work", &submission, &before, Some(10_000))
+        .unwrap();
+    assert_eq!(done["outcome"], "settled_after_activity", "{done}");
+    assert_eq!(done["started"], true, "{done}");
+    rt.agent_state("tracked", Some(&sid)).unwrap();
+    let events = rt.call("events.poll", json!({"after":after})).unwrap();
+    let finished: Vec<_> = events
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|event| event["kind"] == "agent.state" && event["data"]["turn_finished"] == true)
+        .collect();
+    assert_eq!(finished.len(), 1, "{events}");
+    assert_eq!(finished[0]["data"]["submission"], stamp);
 }

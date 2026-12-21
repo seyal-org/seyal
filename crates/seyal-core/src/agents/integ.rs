@@ -916,6 +916,7 @@ mod occupant_tests {
             last_display_state: crate::agent::State::Unknown,
             last_wait: None,
             wait_since: now,
+            turn_record: Default::default(),
             conversation: Default::default(),
         }
     }

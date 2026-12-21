@@ -550,3 +550,120 @@ fn a_working_report_after_seen_work_needs_its_own_fresh_output() {
     );
     assert_eq!(wait["satisfied"], false, "{wait}");
 }
+
+/// Draws through the program's own output on request: `work` shows the marker on the top row
+/// and the prompt on the bottom row, `done` a finished screen.
+const DRAWS: &str = "stty -echo; printf '> '; while IFS= read -r l; do case $l in work) printf '\\033[2J\\033[Hesc to interrupt\\033[999;1H> ';; done) printf '\\033[2J\\033[Hdone\\r\\n> ';; esac; done";
+
+#[test]
+fn a_resize_that_hides_seen_work_needs_new_output_to_finish_the_turn() {
+    let r = Runtime::new();
+    ok(
+        &r,
+        "settings.set",
+        json!({"key": "agent.settle_ms", "value": 300}),
+    );
+    let sid = ok(
+        &r,
+        "agent.start",
+        json!({"name": "resized", "kind": "generic", "argv": ["/bin/sh", "-c", DRAWS]}),
+    )["session"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let session = r.session(&sid).unwrap();
+    let cols = until("the terminal to report its size", || {
+        let cols = ok(&r, "session.read", json!({"session": sid}))["cols"].as_u64()?;
+        (cols > 0).then_some(cols as u16)
+    });
+    // Twenty rows keep the top-row marker inside the lines the detector reads.
+    session.resize(cols, 20).unwrap();
+    until("the prompt to settle at twenty rows", || {
+        let rows = ok(&r, "session.read", json!({"session": sid}))["rows"].clone();
+        (rows == 20 && state(&r, "resized") == "idle").then_some(())
+    });
+    let stamp = ok(
+        &r,
+        "agent.prompt",
+        json!({"agent": "resized", "text": "go"}),
+    )["submission"]
+        .clone();
+    let after = r.last_seq();
+    session.write_raw(b"work\n".to_vec());
+    let seen = sample_work(&r, "resized");
+    assert_eq!(seen["lifecycle_state"], "working", "{seen}");
+    // Fewer rows push the marker into scrollback; the prompt stays and the program is silent.
+    session.resize(cols, 4).unwrap();
+    until("the resize to hide the work marker", || {
+        let v = ok(&r, "agent.get", json!({"agent": "resized"}));
+        let text = v["text"].as_str().unwrap_or_default();
+        (!text.contains("esc to interrupt") && text.contains('>')).then_some(())
+    });
+    let quiet = ok(
+        &r,
+        "agent.wait",
+        json!({"agents": ["resized"], "until": ["idle"], "timeout_ms": 1500}),
+    );
+    assert_eq!(quiet["satisfied"], false, "{quiet}");
+    assert_eq!(
+        ok(&r, "agent.get", json!({"agent": "resized"}))["lifecycle_state"],
+        "working"
+    );
+    assert!(finished_turns(&r, after).is_empty());
+    // Real output from the program after the resize ends the turn.
+    session.write_raw(b"done\n".to_vec());
+    let wait = ok(
+        &r,
+        "agent.wait",
+        json!({"agents": ["resized"], "until": ["idle"], "timeout_ms": 10_000}),
+    );
+    assert_eq!(wait["satisfied"], true, "{wait}");
+    ok(&r, "agent.get", json!({"agent": "resized"}));
+    let finished = finished_turns(&r, after);
+    assert_eq!(finished.len(), 1, "{finished:?}");
+    assert_eq!(finished[0]["data"]["submission"], stamp);
+}
+
+#[test]
+fn a_status_line_redrawn_beside_the_prompt_does_not_finish_the_turn() {
+    let r = Runtime::new();
+    let sid = start_no_echo(&r, "status", 300);
+    let session = r.session(&sid).unwrap();
+    until("the initial prompt to settle", || {
+        (state(&r, "status") == "idle").then_some(())
+    });
+    session.inject_output(b"\x1b[2J\x1b[Hstatus 1\r\n> ".to_vec());
+    until("the first status to settle", || {
+        let v = ok(&r, "agent.get", json!({"agent": "status"}));
+        (v["state"] == "idle" && v["text"].as_str().is_some_and(|t| t.contains("status 1")))
+            .then_some(())
+    });
+    let after = r.last_seq();
+    let waiter = {
+        let r = r.clone();
+        thread::spawn(move || {
+            ok(
+                &r,
+                "agent.prompt",
+                json!({"agent": "status", "text": "work", "wait": true, "timeout_ms": 15_000}),
+            )
+        })
+    };
+    until("the submission", || {
+        (!ok(&r, "agent.get", json!({"agent": "status"}))["submission"].is_null()).then_some(())
+    });
+    session.inject_output(b"\x1b[2J\x1b[Hstatus 2\r\n> ".to_vec());
+    // The changed screen still makes the agent ready, as before.
+    let wait = ok(
+        &r,
+        "agent.wait",
+        json!({"agents": ["status"], "until": ["idle"], "timeout_ms": 10_000}),
+    );
+    assert_eq!(wait["satisfied"], true, "{wait}");
+    let done = waiter.join().unwrap();
+    assert_eq!(done["outcome"], "uncertain_no_activity_seen", "{done}");
+    assert_eq!(done["started"], false, "{done}");
+    ok(&r, "agent.get", json!({"agent": "status"}));
+    let finished = finished_turns(&r, after);
+    assert!(finished.is_empty(), "{finished:?}");
+}

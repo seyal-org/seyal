@@ -65,6 +65,21 @@ pub(super) fn capture_report_screen(
     (generation, Some(work))
 }
 
+/// The screen a prompt was typed into: its text, and whether it was the live view.
+pub(super) struct PreSubmit {
+    pub(super) text: String,
+    pub(super) live: bool,
+}
+
+impl PreSubmit {
+    pub(super) fn of(snap: &crate::session::Snapshot) -> Self {
+        Self {
+            text: screen_text(&snap.screen),
+            live: snap.screen.scroll.offset == 0,
+        }
+    }
+}
+
 impl Runtime {
     /// Reserve a stamped completion against the screen publication captured at
     /// report intake. The caller holds the agent lock so a newer report cannot
@@ -120,23 +135,24 @@ impl Runtime {
         }))
     }
 
-    /// Record fresh work sampled for the current barrier. Returns the barrier now in force.
+    /// Record fresh work the prompt waiter sampled for the current barrier. Returns the
+    /// barrier now in force and whether the submission has shown activity.
     pub(super) fn retain_seen_work(
         &self,
         name: &str,
         submission: &crate::agent::Submission,
         work: ReportedWork,
-    ) -> Option<ReportedWork> {
+        output_at: Instant,
+    ) -> (Option<ReportedWork>, bool) {
         let mut agents = self.agents.locked();
         let Some(agent) = agents
             .get_mut(name)
             .filter(|agent| agent.matches_submission(submission))
         else {
-            return Some(work);
+            // The next loop pass sees the new generation and ends the wait.
+            return (Some(work), false);
         };
-        if agent.reported_work == Some(work) {
-            agent.reported_work = Some(work.with_work_seen());
-        }
-        agent.reported_work
+        agent.note_fresh_work(work, output_at);
+        (agent.reported_work, agent.turn_record.activity())
     }
 }
