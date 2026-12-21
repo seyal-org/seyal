@@ -10,7 +10,7 @@ cd "$(dirname "$0")/.."
 app=${1:-target/Seyal.app}
 ver=${SEYAL_BUNDLE_VERSION:-$(sed -n 's/^version = "\(.*\)"/\1/p' crates/seyal-term/Cargo.toml | head -1)}
 # A tagged release tells the binary which release it is (the update check compares against it).
-# CFBundleVersion must remain numeric for SemVer prereleases, so beta suffixes are omitted there.
+# Apple bundle version fields remain numeric for SemVer prereleases, so beta suffixes are omitted there.
 bundle_ver=${ver%%-*}
 case "${SEYAL_BUNDLE_VERSION:-}" in
     [0-9][0-9][0-9][0-9].[0-9][0-9].[0-9][0-9]|[0-9]*.[0-9]*.[0-9]*|[0-9]*.[0-9]*.[0-9]*-beta.[0-9]*) export SEYAL_RELEASE="$SEYAL_BUNDLE_VERSION" ;;
@@ -51,7 +51,7 @@ cat <<PLIST
     <key>CFBundleExecutable</key><string>seyal-term</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>$bundle_ver</string>
-    <key>CFBundleVersion</key><string>${ver%%-*}</string>
+    <key>CFBundleVersion</key><string>$bundle_ver</string>
     <key>LSMinimumSystemVersion</key><string>12.0</string>
     <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
     <key>LSUIElement</key><false/>
