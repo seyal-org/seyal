@@ -62,10 +62,6 @@ jobs:
           else:
               sys.exit("Unknown release channel")
           PY
-          if git ls-remote --exit-code --tags origin "refs/tags/$RELEASE_TAG" >/dev/null; then
-            echo "The release tag already exists; choose a new tag."
-            exit 1
-          fi
           echo "version=$RELEASE_TAG" | sed 's/^version=v/version=/' >> "$GITHUB_OUTPUT"
 
       - name: Build the Apple Silicon app
@@ -152,7 +148,7 @@ jobs:
           old_key = tuple(int(old.group(i)) for i in (1, 2, 3)) + ((int(old.group(4)),) if old.group(4) else ())
           new_key = tuple(int(new.group(i)) for i in (1, 2, 3)) + ((int(new.group(4)),) if new.group(4) else ())
           if new_key < old_key:
-              sys.exit("Refusing to move the cask to an older or equal version.")
+              sys.exit("Refusing to move the cask to an older version.")
           PY
           fi
           echo "tap_path=$cask_path" >> "$GITHUB_OUTPUT"
