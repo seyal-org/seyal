@@ -286,7 +286,6 @@ fn a_repeatable_action_announces_and_records_itself_once() {
 
     let cases = [
         ("agent.focus", json!({"agent": "a"}), "agent.seen"),
-        ("agent.release", json!({"agent": "a"}), "agent.released"),
         (
             "attachment.link",
             json!({"task": task, "sha256": sha}),
@@ -416,10 +415,14 @@ fn applying_the_stored_theme_ends_a_preview() {
     assert_eq!(kinds, ["theme.reverted"]);
 }
 
-/// What erases, asks a person, writes a file or announces each time is not for a client to resend.
+/// What erases, asks a person, writes a file or can resolve to newer state on retry is not for a
+/// client to resend blindly.
 #[test]
-fn actions_that_do_something_more_each_time_are_once() {
+fn actions_that_are_unsafe_to_retry_are_once() {
     for a in [
+        "agent.close",
+        "agent.release",
+        "attachment.gc",
         "browser.pick",
         "browser.screenshot",
         "config.reload",

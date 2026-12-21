@@ -13,7 +13,9 @@ use super::policy::Idempotency;
 /// who acted and when: the repeat writes a new time over the first. The second call also
 /// announces nothing: an event goes out when something changed, not when it was asked for again.
 /// An action that erases is `Once` when what came since the first call would go too
-/// (`session.clear`, `privacy.delete`).
+/// (`session.clear`, `privacy.delete`). So is one that resolves a mutable name or unlinked
+/// resource again on retry: it may now act on a different agent, holder or attachment
+/// (`agent.close`, `agent.release`, `attachment.gc`).
 pub(super) const IDEMPOTENCY: &[(Idempotency, &[&str])] = &[
     (
         Idempotency::Safe,
@@ -220,11 +222,9 @@ pub(super) const IDEMPOTENCY: &[(Idempotency, &[&str])] = &[
         Idempotency::Repeatable,
         &[
             "activity.seen",
-            "agent.close",
             "agent.focus",
             "agent.label",
             "agent.mail_ack",
-            "agent.release",
             "agent.rename",
             "agents.mode",
             "alert.ack",
@@ -232,7 +232,6 @@ pub(super) const IDEMPOTENCY: &[(Idempotency, &[&str])] = &[
             "alert.mute",
             "artifact.prune",
             "artifact.remove",
-            "attachment.gc",
             "attachment.link",
             "buffer.delete",
             "capture.prune",
@@ -336,6 +335,7 @@ pub(super) const IDEMPOTENCY: &[(Idempotency, &[&str])] = &[
             "agent.answer",
             "agent.attach",
             "agent.cancel",
+            "agent.close",
             "agent.delegate",
             "agent.delegation_result",
             "agent.handover",
@@ -351,6 +351,7 @@ pub(super) const IDEMPOTENCY: &[(Idempotency, &[&str])] = &[
             "agent.prompt",
             "agent.queue_reply",
             "agent.report",
+            "agent.release",
             "agent.result",
             "agent.settle",
             "agent.snooze",
@@ -362,6 +363,7 @@ pub(super) const IDEMPOTENCY: &[(Idempotency, &[&str])] = &[
             "approval.run",
             "artifact.register",
             "artifact.retain",
+            "attachment.gc",
             "attachment.put",
             "attention.jump",
             "attribution.lease",
