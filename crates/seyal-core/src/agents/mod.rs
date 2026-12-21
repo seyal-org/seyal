@@ -996,10 +996,10 @@ impl Runtime {
         {
             r["turn"] = v["turn"].clone();
         }
-        let agents = self.agents.locked();
-        if agents.get(&name).is_some_and(|agent| agent.session == sid) {
+        let mut agents = self.agents.locked();
+        if let Some(agent) = agents.get_mut(&name).filter(|agent| agent.session == sid) {
             // What was sent through the terminal is on the thread, labelled as typed input.
-            crate::agents::integ::thread_push(self, &name, "typed", "prompt", &text);
+            crate::agents::integ::thread_push(self, agent, "typed", "prompt", &text);
         }
         Ok(r)
     }
@@ -1018,9 +1018,6 @@ impl Runtime {
             }
         }
         g.mail.remove(name);
-        drop(g);
-        crate::agents::integ::thread_drop(self, name);
-        let mut g = self.ext.inner.locked();
         for t in g.tasks.values_mut() {
             if t.child_session == session && t.status == "running" {
                 t.status = "closed".into();

@@ -643,6 +643,7 @@ fn agent_named(name: &str, pane: &str, session: &str) -> crate::agent::Agent {
         last_display_state: crate::agent::State::Unknown,
         last_wait: None,
         wait_since: now,
+        conversation: Default::default(),
     }
 }
 

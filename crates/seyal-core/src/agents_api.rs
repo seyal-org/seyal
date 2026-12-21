@@ -1053,7 +1053,7 @@ impl Runtime {
             x.transcript = Some(named);
         }
         if let Some(text) = &reply {
-            crate::agents::integ::thread_push(self, &a.agent, "reported", "reply", text);
+            crate::agents::integ::thread_push(self, x, "reported", "reply", text);
         }
         drop(model);
         let completion = if correlated {
@@ -1157,6 +1157,7 @@ impl Runtime {
                         last_display_state: State::Unknown,
                         last_wait: None,
                         wait_since: now,
+                        conversation: Default::default(),
                     },
                 );
                 drop(agents); // agent_json takes the same lock

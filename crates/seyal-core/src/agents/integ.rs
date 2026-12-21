@@ -194,8 +194,6 @@ pub(crate) fn saved_view(rt: &Runtime, view: &str) -> Option<Value> {
 #[derive(Default)]
 pub struct Live {
     pub adapters: BTreeMap<String, Value>,
-    pub threads: BTreeMap<String, Vec<Value>>,
-    pub context: BTreeMap<String, Value>,
     /// Worktree directory -> the one agent it was made for (provenance for attribution).
     pub leases: BTreeMap<String, String>,
 }
@@ -215,29 +213,24 @@ pub fn intercept(rt: &Arc<Runtime>, m: &str) -> Option<CallResult> {
         .then(|| Err(err("disabled", "agent features are disabled (agents.mode {enabled:true}); terminals and jobs still work")))
 }
 
-/// Appends one scrubbed, bounded entry to an agent's conversation thread; returns its length.
-/// Used by `thread.append` and by the actions that see a prompt or a report go by.
+/// Appends one scrubbed, bounded entry to the thread of `occupant`; returns its length. The
+/// caller holds the agents lock and has checked that `occupant` is the record it means. Used by
+/// `thread.append` and by the actions that see a prompt or a report go by.
 pub(crate) fn thread_push(
-    rt: &Arc<Runtime>,
-    agent: &str,
+    rt: &Runtime,
+    occupant: &mut crate::agent::Agent,
     source: &str,
     role: &str,
     text: &str,
 ) -> usize {
     let literals = rt.redactions();
     let text = scrub(&clip(text, 8192), &literals);
-    let mut g = rt.more.live.locked();
-    let t = g.threads.entry(agent.to_string()).or_default();
+    let t = &mut occupant.conversation.thread;
     t.push(json!({"at_ms": now_ms(), "source": source, "role": role, "text": text}));
     if t.len() > MAX_THREAD {
         t.remove(0);
     }
     t.len()
-}
-
-/// Forgets an agent's thread (its name is free again).
-pub(crate) fn thread_drop(rt: &Runtime, agent: &str) {
-    rt.more.live.locked().threads.remove(agent);
 }
 
 fn find_on_path(exe: &str) -> Option<String> {
@@ -737,7 +730,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             Ok(json!({"enabled": !rt.more.d.locked().integ.disabled}))
         }
         "thread.append" => {
-            let agent = str_arg(&p, "agent")?.to_string();
+            let agent = str_arg(&p, "agent")?;
             let (source, role) = (str_arg(&p, "source")?, str_arg(&p, "role")?);
             if !matches!(source, "reported" | "observed" | "typed")
                 || !matches!(role, "prompt" | "reply" | "edit" | "command")
@@ -747,27 +740,43 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                     "source: reported|observed|typed; role: prompt|reply|edit|command",
                 ));
             }
-            rt.call("agent.get", json!({"agent": agent}))?;
-            Ok(json!({"entries": thread_push(rt, &agent, source, role, str_arg(&p, "text")?)}))
+            let text = str_arg(&p, "text")?;
+            let occupant = rt
+                .reachable_occupant(agent)?
+                .ok_or_else(|| err("not_found", format!("no agent {agent}")))?;
+            let entries =
+                rt.with_occupant(agent, &occupant, |a| thread_push(rt, a, source, role, text))?;
+            Ok(json!({"entries": entries}))
         }
         "thread.get" => {
             let a = str_arg(&p, "agent")?;
             let lim = p["limit"].as_u64().unwrap_or(100).min(MAX_THREAD as u64) as usize;
-            let g = rt.more.live.locked();
-            let mut t = g.threads.get(a).cloned().unwrap_or_default();
-            if let Some(role) = p["role"].as_str() {
-                if !matches!(role, "prompt" | "reply" | "edit" | "command") {
-                    return Err(err(
-                        "invalid_params",
-                        "role is prompt, reply, edit or command",
-                    ));
-                }
-                t.retain(|e| e["role"] == role);
+            let role = p["role"].as_str();
+            if role.is_some_and(|r| !matches!(r, "prompt" | "reply" | "edit" | "command")) {
+                return Err(err(
+                    "invalid_params",
+                    "role is prompt, reply, edit or command",
+                ));
             }
-            let skip = t.len().saturating_sub(lim);
+            let pick = |thread: &[Value]| {
+                let matching: Vec<&Value> = thread
+                    .iter()
+                    .filter(|e| role.is_none_or(|r| e["role"] == r))
+                    .collect();
+                let skip = matching.len().saturating_sub(lim);
+                let entries: Vec<Value> = matching.into_iter().skip(skip).cloned().collect();
+                (!thread.is_empty(), entries)
+            };
+            // An unknown name keeps its old answer: an empty, unstructured thread.
+            let (structured, entries) = match rt.reachable_occupant(a)? {
+                Some(occupant) => {
+                    rt.with_occupant(a, &occupant, |agent| pick(&agent.conversation.thread))?
+                }
+                None => (false, Vec::new()),
+            };
             Ok(
-                json!({"agent": a, "entries": t.into_iter().skip(skip).collect::<Vec<_>>(), "raw_session": "unchanged; read it with agent.read or attach",
-                "structured": !g.threads.get(a).is_none_or(|t| t.is_empty())}),
+                json!({"agent": a, "entries": entries, "raw_session": "unchanged; read it with agent.read or attach",
+                "structured": structured}),
             )
         }
         "thread.transcript" => crate::agents::transcript::thread_transcript(rt, &p),
@@ -780,7 +789,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             )
         }
         "context.report" => {
-            let agent = str_arg(&p, "agent")?.to_string();
+            let agent = str_arg(&p, "agent")?;
             let (used, limit) = (p["used"].as_u64(), p["limit"].as_u64());
             let (Some(used), Some(limit)) = (used, limit) else {
                 return Err(err(
@@ -794,14 +803,24 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                     "limit must be positive and used must not exceed it",
                 ));
             }
-            rt.call("agent.get", json!({"agent": agent}))?;
+            let occupant = rt
+                .reachable_occupant(agent)?
+                .ok_or_else(|| err("not_found", format!("no agent {agent}")))?;
             let v = json!({"agent": agent, "known": true, "used": used, "limit": limit, "source": "reported", "at_ms": now_ms()});
-            rt.more.live.locked().context.insert(agent, v.clone());
+            rt.with_occupant(agent, &occupant, |a| {
+                a.conversation.context = Some(v.clone());
+            })?;
             Ok(v)
         }
         "context.get" => {
             let a = str_arg(&p, "agent")?;
-            Ok(rt.more.live.locked().context.get(a).cloned().unwrap_or(json!({"agent": a, "known": false, "note": "unknown: no adapter has reported it; it is never estimated"})))
+            let context = match rt.reachable_occupant(a)? {
+                Some(occupant) => {
+                    rt.with_occupant(a, &occupant, |agent| agent.conversation.context.clone())?
+                }
+                None => None,
+            };
+            Ok(context.unwrap_or(json!({"agent": a, "known": false, "note": "unknown: no adapter has reported it; it is never estimated"})))
         }
         other => Err(err("unknown_method", other.to_string())),
     }
@@ -864,5 +883,110 @@ mod hook_tests {
             assert!(is_legacy_command(&old_report_cmd(state)));
             assert!(is_legacy_command(&report_cmd(state)));
         }
+    }
+}
+
+#[cfg(test)]
+mod occupant_tests {
+    use super::*;
+    use crate::access::{self, Caller, SPAWN_SCOPE};
+
+    fn record(name: &str, session: &str) -> crate::agent::Agent {
+        let now = std::time::Instant::now();
+        crate::agent::Agent {
+            name: name.into(),
+            kind: "x".into(),
+            pane: None,
+            session: session.into(),
+            parent: None,
+            role: None,
+            lifetime: Default::default(),
+            report: None,
+            submission_generation: 0,
+            submission_report: None,
+            submission_seq: 0,
+            awaiting_reported_idle: false,
+            reported_work: None,
+            completion_emitted: false,
+            provider_session: None,
+            transcript: None,
+            created: now,
+            state_since: now,
+            last_state: crate::agent::State::Unknown,
+            last_display_state: crate::agent::State::Unknown,
+            last_wait: None,
+            wait_since: now,
+            conversation: Default::default(),
+        }
+    }
+
+    /// A pane token's caller for `session`.
+    fn pane(session: &str) -> Caller {
+        let mut c = Caller::full();
+        c.scopes = vec!["read".into(), "input".into(), SPAWN_SCOPE.into()];
+        c.panes = Some(vec![format!("p-{session}")]);
+        c.sessions = Some(vec![session.into()]);
+        c
+    }
+
+    #[test]
+    fn a_pane_read_is_decided_for_the_record_it_returns() {
+        let rt = Runtime::new();
+        {
+            let mut agents = rt.agents.locked();
+            for (name, session, text) in [("me", "s-me", "mine"), ("other", "s-other", "theirs")] {
+                let mut a = record(name, session);
+                thread_push(&rt, &mut a, "typed", "reply", text);
+                a.conversation.context = Some(json!({"known": true, "tag": text}));
+                agents.insert(name.into(), a);
+            }
+        }
+        // The handler alone, with no gate: what a gate decision for an earlier holder of the
+        // name would leave behind.
+        let as_me = |m: &str, name: &str| {
+            access::with_caller(Some(pane("s-me")), || {
+                call(&rt, m, json!({"agent": name})).unwrap()
+            })
+        };
+        assert_eq!(
+            as_me("thread.get", "me").unwrap()["entries"][0]["text"],
+            "mine"
+        );
+        for m in ["thread.get", "thread.transcript"] {
+            assert_eq!(as_me(m, "other").unwrap_err().code, "denied", "{m}");
+        }
+        // The name moves to the other record, as a rename and reuse between gate and read would.
+        rt.call("agent.rename", json!({"agent": "me", "to": "moved"}))
+            .unwrap();
+        rt.call("agent.rename", json!({"agent": "other", "to": "me"}))
+            .unwrap();
+        for m in ["thread.get", "thread.transcript"] {
+            assert_eq!(as_me(m, "me").unwrap_err().code, "denied", "{m}");
+        }
+        // Thread and context moved with their record, in the same step as the name.
+        assert_eq!(
+            as_me("thread.get", "moved").unwrap()["entries"][0]["text"],
+            "mine"
+        );
+        assert_eq!(
+            rt.call("context.get", json!({"agent": "moved"})).unwrap()["tag"],
+            "mine"
+        );
+        assert_eq!(
+            rt.call("thread.get", json!({"agent": "me"})).unwrap()["entries"][0]["text"],
+            "theirs"
+        );
+        // A record that goes takes its conversation with it; the next one under the name is empty.
+        rt.agents.locked().remove("moved");
+        rt.agents
+            .locked()
+            .insert("moved".into(), record("moved", "s-new"));
+        let fresh = rt.call("thread.get", json!({"agent": "moved"})).unwrap();
+        assert_eq!(fresh["entries"].as_array().unwrap().len(), 0, "{fresh}");
+        assert_eq!(fresh["structured"], false);
+        assert_eq!(
+            rt.call("context.get", json!({"agent": "moved"})).unwrap()["known"],
+            false
+        );
     }
 }

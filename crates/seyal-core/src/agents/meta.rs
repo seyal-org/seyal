@@ -154,16 +154,6 @@ impl Runtime {
                 }
             }
         }
-        // The agent keeps its own thread and context; the freed name starts empty.
-        {
-            let mut live = self.more.live.locked();
-            if let Some(thread) = live.threads.remove(from) {
-                live.threads.insert(to.to_string(), thread);
-            }
-            if let Some(context) = live.context.remove(from) {
-                live.context.insert(to.to_string(), context);
-            }
-        }
         self.x_inner(|i| {
             if let Some(v) = i.per.remove(from) {
                 i.per.insert(to.to_string(), v);
@@ -649,7 +639,7 @@ impl Runtime {
                 .map(|s| crate::platform::clip(&self.scrub_text(s), crate::agents_api::REPLY_MAX))
                 .filter(|s| !s.trim().is_empty());
             if let Some(text) = &reply {
-                crate::agents::integ::thread_push(self, name, "reported", "reply", text);
+                crate::agents::integ::thread_push(self, agent, "reported", "reply", text);
             }
             // The file/OSC sequence is validated separately from agent.report's sequence.
             let report = Report {

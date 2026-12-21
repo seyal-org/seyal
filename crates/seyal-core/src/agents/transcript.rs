@@ -24,7 +24,6 @@ use crate::{
     platform::clip,
     redact::scrub,
     runtime::{CallResult, Runtime, err},
-    sync::LockExt,
 };
 
 /// The tail of the file that is read, and the longest line that is parsed.
@@ -262,8 +261,9 @@ fn unavailable(agent: &str, reason: &str) -> CallResult {
     Ok(json!({"agent": agent, "available": false, "reason": reason}))
 }
 
-/// The `thread.transcript` action. Authority (which caller may name which agent) is decided
-/// before this runs, by the lineage gate.
+/// The `thread.transcript` action. The lineage gate decides for the name before this runs; the
+/// rule is decided again for the record the name resolves to, and the path is read from that
+/// same record, so a rename or a reused name in between cannot redirect the read.
 pub(crate) fn thread_transcript(rt: &Arc<Runtime>, p: &Value) -> CallResult {
     let agent = crate::runtime::str_arg(p, "agent")?;
     let limit = match &p["limit"] {
@@ -273,12 +273,10 @@ pub(crate) fn thread_transcript(rt: &Arc<Runtime>, p: &Value) -> CallResult {
             .ok_or_else(|| err("invalid_params", "limit is a whole number of messages"))?
             .clamp(1, MAX_MESSAGES),
     } as usize;
-    let named = rt
-        .agents
-        .locked()
-        .get(agent)
-        .map(|a| a.transcript.clone())
+    let occupant = rt
+        .reachable_occupant(agent)?
         .ok_or_else(|| err("not_found", format!("no agent {agent}")))?;
+    let named = rt.with_occupant(agent, &occupant, |a| a.transcript.clone())?;
     let Some(named) = named else {
         return unavailable(agent, "no transcript has been reported for this agent");
     };

@@ -3,7 +3,10 @@ mod common;
 
 use std::{
     path::PathBuf,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -418,4 +421,80 @@ fn transcript_reads_follow_lineage_downward() {
         "thread.transcript",
         json!({"agent": "sib", "limit": 1}),
     );
+}
+
+#[test]
+fn reads_follow_the_agent_record_through_concurrent_renames_and_reuse() {
+    let rt = Runtime::new();
+    let sock = tmp_sock(rt.clone());
+    let standin = json!(["/bin/sh", "-c", STANDIN]);
+    for n in ["root", "loner"] {
+        ok(
+            &rt,
+            "agent.start",
+            json!({"name": n, "kind": "claude", "argv": standin, "placement": "tab"}),
+        );
+    }
+    let mut root = connect(&sock, &token_of(&rt, "root"));
+    root.call("agent.start", json!({"name": "kid", "kind": "claude", "argv": standin, "placement": "tab", "parent": "root", "focus": false}))
+        .unwrap();
+    for n in ["kid", "loner"] {
+        name_transcript(&rt, n, &write_transcript(n));
+        ok(
+            &rt,
+            "thread.append",
+            json!({"agent": n, "source": "reported", "role": "reply", "text": format!("{n}-private")}),
+        );
+    }
+    let stop = Arc::new(AtomicBool::new(false));
+    let renamer = {
+        let (rt, stop) = (rt.clone(), stop.clone());
+        thread::spawn(move || {
+            let mv = |from: &str, to: &str| {
+                ok(&rt, "agent.rename", json!({"agent": from, "to": to}));
+            };
+            let mut cycles = 0u64;
+            while !stop.load(Ordering::SeqCst) {
+                // Between the second and third step, `kid` names the unrelated agent.
+                mv("kid", "kid-away");
+                mv("loner", "kid");
+                mv("kid", "loner");
+                mv("kid-away", "kid");
+                cycles += 1;
+            }
+            cycles
+        })
+    };
+    let (mut reads, mut answered) = (0u32, 0u32);
+    let end = Instant::now() + Duration::from_secs(20);
+    while (reads < 400 || answered < 20) && Instant::now() < end {
+        reads += 1;
+        for (m, p) in [
+            ("thread.get", json!({"agent": "kid", "role": "reply"})),
+            ("thread.transcript", json!({"agent": "kid", "limit": 2})),
+        ] {
+            match root.call(m, p) {
+                Ok(v) => {
+                    assert!(
+                        !v.to_string().contains("loner"),
+                        "{m} returned the unrelated agent's data: {v}"
+                    );
+                    answered += 1;
+                }
+                Err(e) => {
+                    let e = e.to_string();
+                    assert!(
+                        ["denied", "agent_replaced", "not_found"]
+                            .iter()
+                            .any(|code| e.starts_with(code)),
+                        "{m}: {e}"
+                    );
+                }
+            }
+        }
+    }
+    stop.store(true, Ordering::SeqCst);
+    let cycles = renamer.join().unwrap();
+    assert!(cycles > 0, "the renames never ran");
+    assert!(answered > 0, "no read was answered in {reads} rounds");
 }

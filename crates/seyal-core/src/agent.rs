@@ -636,6 +636,14 @@ where
     T::deserialize(deserializer).map(Some)
 }
 
+/// What an agent record keeps of its conversation for `thread.*` and `context.*`: in memory
+/// only and owned by the record, so it moves with a rename and ends with the occupant.
+#[derive(Default)]
+pub(crate) struct Conversation {
+    pub(crate) thread: Vec<serde_json::Value>,
+    pub(crate) context: Option<serde_json::Value>,
+}
+
 pub struct Agent {
     pub name: String,
     pub kind: String,
@@ -654,6 +662,8 @@ pub struct Agent {
     pub(crate) reported_work: Option<ReportedWork>,
     /// Shared by the observed fallback and correlated report intake for this generation.
     pub(crate) completion_emitted: bool,
+    /// This record's conversation for `thread.*` and `context.*`.
+    pub(crate) conversation: Conversation,
     /// The provider's own conversation id, if the agent or its hook reported it.
     pub provider_session: Option<String>,
     /// The transcript file this occupant's own hook named, private to Core: never serialized,

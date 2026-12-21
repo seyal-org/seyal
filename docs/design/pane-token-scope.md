@@ -43,6 +43,6 @@ exact one-use approvals, scope narrowing, and unrelated targets.
 
 ## Lineage reads (#388)
 
-**Not in release 2026.12.16.** A pane token may call `thread.get` (scope `read`) on its own agent and descendants, as it may call `agent.get` and `agent.read` there. The live pane spawn tree determines descendants. The spawn gate denies reads of ancestors, siblings and unrelated agents. Delegation tasks and handovers grant no additional read authority.
+**Not in release 2026.12.16.** A pane token may call `thread.get` (scope `read`) on its own agent and descendants, as it may call `agent.get` and `agent.read` there. The live pane spawn tree determines descendants. The spawn gate denies reads of ancestors, siblings and unrelated agents. Delegation tasks and handovers grant no additional read authority. The handler decides the rule again for the agent record whose thread it returns. A thread and the reported context belong to that record: they move with a rename and end when the record closes. A name moved or reused between the gate and the read cannot expose another agent's data; such a read fails with `agent_replaced` and can be retried.
 
 **Not in release 2026.12.16.** `thread.transcript` uses the same lineage rule. See [reading an agent's transcript](agent-transcript-read.md).
