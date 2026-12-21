@@ -20,7 +20,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release:
+  publish:
     if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: macos-15
     timeout-minutes: 90
@@ -105,10 +105,11 @@ jobs:
       - name: Check public release gate and tap access
         if: ${{inputs.channel != 'alpha'}}
         env:
-          GH_TOKEN: ${{secrets.HOMEBREW_TAP_TOKEN}}
+          GH_TOKEN: ${{github.token}}
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
           RELEASE_VERSION: ${{steps.tag.outputs.version}}
         run: |
-          if [ -z "$GH_TOKEN" ]; then
+          if [ -z "$HOMEBREW_TAP_TOKEN" ]; then
             echo "::error::HOMEBREW_TAP_TOKEN is required for beta and stable releases."
             exit 1
           fi
@@ -117,14 +118,14 @@ jobs:
             echo "::error::Public releases are blocked until issue #26 is closed."
             exit 1
           fi
-          gh api repos/seyal-org/homebrew-tap --jq .permissions.push | grep -qx true
+          GH_TOKEN="$HOMEBREW_TAP_TOKEN" gh api repos/seyal-org/homebrew-tap --jq .permissions.push | grep -qx true
           cask_path=Casks/seyal.rb
           if [ "$RELEASE_CHANNEL" = "beta" ]; then
             cask_path='Casks/seyal@beta.rb'
           fi
-          tap_sha=$(gh api "repos/seyal-org/homebrew-tap/contents/$cask_path" --jq .sha 2>/dev/null || true)
+          tap_sha=$(GH_TOKEN="$HOMEBREW_TAP_TOKEN" gh api "repos/seyal-org/homebrew-tap/contents/$cask_path" --jq .sha 2>/dev/null || true)
           if [ -n "$tap_sha" ]; then
-            current=$(gh api "repos/seyal-org/homebrew-tap/contents/$cask_path" --jq .content | base64 -d)
+            current=$(GH_TOKEN="$HOMEBREW_TAP_TOKEN" gh api "repos/seyal-org/homebrew-tap/contents/$cask_path" --jq .content | base64 -d)
             current_version=$(printf '%s\n' "$current" | sed -n 's/^  version "\([^"]*\)"$/\1/p')
             python3 -I - "$RELEASE_CHANNEL" "$current_version" "$RELEASE_VERSION" <<'PY'
           import re
