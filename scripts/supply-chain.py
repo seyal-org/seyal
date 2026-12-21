@@ -121,7 +121,7 @@ def check_workflow(name, text):
             name == "release.yml"
             and l.strip() == "GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}"
         )
-        if re.search(r"\\bsecrets\\b(?!\\.GITHUB_TOKEN\\b)", l) and not tap_secret:
+        if re.search(r"\bsecrets\b(?!\.GITHUB_TOKEN\b)", l) and not tap_secret:
             bad.append(f"{name}:{i + 1}: secrets other than GITHUB_TOKEN; this repository's CI needs none: {l.strip()}")
         m = USES.match(lines[i]) if not lines[i].lstrip().startswith("#") else None
         if m and not m.group(1).startswith("./"):
