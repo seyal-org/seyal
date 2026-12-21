@@ -37,6 +37,7 @@ fn a_hook_report_is_always_one_control_frame_and_keeps_what_the_rule_reads() {
     let huge = json!({"a": "x".repeat(30_000), "b": "y".repeat(30_000), "c": "z".repeat(30_000)});
     let report = hook_report("p1", CLAUDE, "Stop", &huge, || {
         Some(Needs {
+            revision: None,
             fields: vec!["a".into(), "b".into(), "c".into()],
             matched: Some(Vec::new()),
             exact: Vec::new(),
@@ -487,6 +488,7 @@ fn an_event_that_cannot_be_cut_without_changing_its_meaning_is_not_reported() {
     );
     let needs = || {
         Some(Needs {
+            revision: None,
             fields: names.clone(),
             matched: Some(names.clone()),
             exact: Vec::new(),
@@ -509,4 +511,64 @@ fn an_event_that_cannot_be_cut_without_changing_its_meaning_is_not_reported() {
         ),
         (1, 1, 2)
     );
+}
+
+#[test]
+fn a_fitted_report_names_the_profile_it_was_fitted_against_and_a_whole_one_does_not() {
+    let profile = prof(CLAUDE).unwrap();
+    let needs = needs_of(&profile, "Stop").unwrap();
+    assert_eq!(needs.revision.as_deref(), Some(profile_revision(&profile).as_str()));
+    let huge = json!({"last_assistant_message": "r".repeat(8000),
+        "pad": "x".repeat(70_000), "notification_type": "n"});
+    let report = hook_report("p1", CLAUDE, "Stop", &huge, || needs_of(&profile, "Stop")).unwrap();
+    assert!(report_fits(&report));
+    assert_eq!(report["hook"]["revision"], json!(profile_revision(&profile)));
+    let small = json!({"message": "hi"});
+    let whole = hook_report("p1", CLAUDE, "Stop", &small, || panic!("asked")).unwrap();
+    assert!(whole["hook"].get("revision").is_none());
+    // Equal profiles share a revision; any change to the rules gives another.
+    let mut other = profile.clone();
+    assert_eq!(profile_revision(&other), profile_revision(&profile));
+    other.rules.pop();
+    assert_ne!(profile_revision(&other), profile_revision(&profile));
+}
+
+#[test]
+fn a_report_refused_for_a_changed_profile_is_fitted_again_within_its_bounds() {
+    use crate::{client::ClientError, proto::ErrorBody};
+    let profile = prof(CLAUDE).unwrap();
+    let huge = json!({"last_assistant_message": "r".repeat(8000), "pad": "x".repeat(70_000)});
+    let run = |refusals: usize, more_time: bool| {
+        let (mut probes, mut sent) = (0usize, Vec::new());
+        let result = {
+            let mut call = |req: Value| -> Result<Value, ClientError> {
+                if req["hook"]["needs"] == true {
+                    probes += 1;
+                    let mut a = needs_answer(&profile, "Stop");
+                    a["revision"] = json!(format!("r{probes}"));
+                    return Ok(a);
+                }
+                sent.push(req["hook"]["revision"].clone());
+                if sent.len() <= refusals {
+                    Err(ClientError::Service(ErrorBody::new(PROFILE_CHANGED, "changed")))
+                } else {
+                    Ok(json!({"applied": true}))
+                }
+            };
+            send_hook_report("p1", CLAUDE, "Stop", &huge, &mut call, &|| more_time)
+        };
+        (result, probes, sent)
+    };
+    // Refused once: fitted again against the new answer, and delivered.
+    let (r, probes, sent) = run(1, true);
+    assert!(r.is_ok());
+    assert_eq!((probes, sent), (2, vec![json!("r1"), json!("r2")]));
+    // Always refused: gives up after PROFILE_ATTEMPTS with the refusal.
+    let (r, probes, _) = run(usize::MAX, true);
+    assert!(matches!(r, Err(SendFailure::Call(ClientError::Service(ref e))) if e.code == PROFILE_CHANGED));
+    assert_eq!(probes, PROFILE_ATTEMPTS);
+    // Out of time: no second attempt.
+    let (r, probes, _) = run(1, false);
+    assert!(r.is_err());
+    assert_eq!(probes, 1);
 }

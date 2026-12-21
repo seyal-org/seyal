@@ -431,24 +431,27 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
             // event's rules read, and how, only the daemon knows, so it is asked only then. An
             // event that cannot be cut so is not reported (exit 1); the installed command
             // discards the status and the message, so the agent never sees them.
-            let report = crate::hooks::hook_report(&pane, kind, event, &payload, || {
-                let probe = serde_json::json!({"pane": pane, "hook": {"kind": kind, "event": event, "needs": true}});
+            // If the kind's profile is reloaded between the probe and the report, Seyal refuses
+            // the fitted report and it is fitted again, within the same deadline.
+            let mut call = |request: serde_json::Value| {
                 let _ = c.set_reply_timeout(Some(left()));
-                c.call("pane.report", probe)
-                    .ok()
-                    .and_then(|v| serde_json::from_value(v).ok())
-            });
-            let report = match report {
-                Ok(report) => report,
-                Err(not_reported) => {
+                c.call("pane.report", request)
+            };
+            let sent = crate::hooks::send_hook_report(
+                &pane,
+                kind,
+                event,
+                &payload,
+                &mut call,
+                &|| begun.elapsed() < HOOK_DEADLINE,
+            );
+            return match sent {
+                Ok(_) => Ok(()),
+                Err(crate::hooks::SendFailure::NotReported(not_reported)) => {
                     eprintln!("{}", not_reported.message());
                     std::process::exit(not_reported.exit_code());
                 }
-            };
-            let _ = c.set_reply_timeout(Some(left()));
-            return match c.call("pane.report", report) {
-                Ok(_) => Ok(()),
-                Err(e) => {
+                Err(crate::hooks::SendFailure::Call(e)) => {
                     let msg = e.to_string();
                     eprintln!("{msg}");
                     std::process::exit(code_for(&msg));

@@ -269,7 +269,7 @@ impl Runtime {
                 correlated: ag.submission_report.clone(),
                 awaiting_reported_idle: ag.awaiting_reported_idle,
                 reported_work: ag.reported_work,
-                turn: ag.turn_record,
+                turn: ag.turn_record.clone(),
             }
         };
         self.check_agent_session(name, &reports.session, expected)?;
@@ -347,21 +347,24 @@ impl Runtime {
         let snap = session.snapshot();
         let text = screen_text(&snap.screen);
         let (now, lim) = (Instant::now(), self.report_limits());
-        let (observed, rule) = self.observe_agent_screen(&kind, &text);
+        let input_echo = turn.is_echo(&text);
+        let (raw_observed, rule) = if input_echo {
+            (State::Unknown, None)
+        } else {
+            self.observe_agent_screen(&kind, &text)
+        };
         let settle_window = self.settle_window();
-        let observed = settle_idle(observed, session.quiet_for(), settle_window);
+        let observed = settle_idle(raw_observed, session.quiet_for(), settle_window);
         let live_observed = if snap.screen.scroll.offset == 0 {
             observed
         } else {
             State::Unknown
         };
         // The echo of the submitted text is not work, whoever samples it.
-        let fresh_work = reported_work
-            .filter(|_| !turn.is_echo(&text))
-            .and_then(|work| {
-                work.fresh_output(live_observed, &text, &snap)
-                    .map(|at| (work, at))
-            });
+        let fresh_work = reported_work.and_then(|work| {
+            work.fresh_output(live_observed, &text, &snap)
+                .map(|at| (work, at))
+        });
         let mut evidence = StateEvidence {
             generation,
             hint: report.as_ref().map(report_identity),
@@ -385,7 +388,7 @@ impl Runtime {
             (live_observed, snap.screen.scroll.offset == 0),
             snap.exited,
             generation != 0,
-            awaiting_reported_idle
+            input_echo || awaiting_reported_idle
                 || (!shell_back
                     && reported_work.is_some_and(|work| work.awaits_live_output(&text, &snap))),
             lim,
@@ -475,18 +478,29 @@ impl Runtime {
             .submission_report
             .as_ref()
             .is_some_and(|r| matches!(r.state, State::Idle | State::Done | State::Failed));
+        let idle_prompt = live && raw_observed == State::Idle;
+        let settling = idle_prompt && observed == State::Unknown
+            && action_state == State::Unknown && ag.last_state == State::Working;
+        let work_ended = if idle_prompt && ag.last_state == State::Working
+            && (settling || action_state == State::Idle)
+        {
+            *ag.observed_work_ended.get_or_insert(snap.output_at.unwrap_or(now))
+        } else {
+            ag.observed_work_ended = None;
+            now
+        };
         let turn_finished = if generation != 0 && ag.completion_emitted {
             false
         } else if correlated_terminal {
             matches!(action_state, State::Idle | State::Done | State::Failed)
         } else if generation == 0 {
-            // The prompt's settle window is not work: the turn lasted until it began.
+            // The output that drew the idle prompt ended the work, even when the first idle
+            // sample comes much later.
             turn_ended(
                 ag.last_state,
                 action_state,
                 action_source,
-                now.saturating_duration_since(ag.state_since)
-                    .saturating_sub(settle_window),
+                work_ended.saturating_duration_since(ag.state_since),
             )
         } else {
             // A submitted turn reads observed idle only after fresh evidence and a settled
@@ -502,7 +516,6 @@ impl Runtime {
         });
         // A recognised prompt that has not settled reads Unknown for a moment after work; that
         // is not the end of the work, and it must not hide the turn's end behind it.
-        let settling = action_state == State::Unknown && ag.last_state == State::Working;
         if ag.last_state != action_state && !settling {
             ag.last_state = action_state;
             ag.state_since = now;
@@ -813,7 +826,7 @@ impl Runtime {
         if !a.wait {
             return Ok(json!({"sent": true, "submission": submission}));
         }
-        self.await_submission(&a.agent, &a.text, &submission, &before, a.timeout_ms)
+        self.await_submission(&a.agent, &submission, &before, a.timeout_ms)
     }
 
     /// Waits for the outcome of `submission`. Phase 1: the echo of the typed text is not
@@ -824,7 +837,6 @@ impl Runtime {
     fn await_submission(
         self: &Arc<Self>,
         name: &str,
-        typed: &str,
         submission: &crate::agent::Submission,
         before: &PreSubmit,
         timeout_ms: Option<u64>,
@@ -864,16 +876,17 @@ impl Runtime {
             let reports_pending = reports_pending || snap.reports_pending;
             let text = screen_text(&snap.screen);
             // A direct PTY echo may itself contain a word from the state detector.
+            let input_echo = turn.is_echo(&text);
             let observed = if snap.screen.scroll.offset != 0 {
                 State::Unknown
-            } else if crate::agent::is_input_echo(before_text, typed, &text) {
+            } else if input_echo {
                 before_observed
             } else {
                 self.observe_agent_screen(&kind, &text).0
             };
             // Work counts once for the submission, whichever reader sampled it.
             let fresh = reported_work
-                .filter(|_| !turn.is_echo(&text))
+                .filter(|_| !input_echo)
                 .and_then(|work| {
                     work.fresh_output(observed, &text, &snap)
                         .map(|at| (work, at))
@@ -1193,6 +1206,7 @@ impl Runtime {
                         transcript: None,
                         created: now,
                         state_since: now,
+                        observed_work_ended: None,
                         last_state: State::Unknown,
                         last_display_state: State::Unknown,
                         last_wait: None,

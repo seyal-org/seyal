@@ -45,10 +45,7 @@ Same-user processes are not isolated from each other on this machine (see [secur
 
 ## Where the path comes from
 
-Only a hook field named by the manifest key `hooks.transcript_field` of the agent kind (built in: `transcript_path` for `claude` and `codex`), delivered through the pane-token-authenticated `pane.report` for that agent's pane:
-
-- a kind with a hooks profile that Core maps itself sends the whole bounded hook payload (`pane.report {hook:{kind, event, fields}}`); Core reads the named field of it;
-- a built-in kind mapped by `seyalctl agent hook` sends `transcript:{kind, path}` beside the state, and Core keeps it only when the active manifest's kind names a `transcript_field`.
+Only a hook field named by the agent kind's `hooks.transcript_field` (built in: `transcript_path` for `claude` and `codex`) supplies a path. It arrives in the bounded `pane.report {hook:{kind, event, fields}}` payload through the pane's authenticated report channel. `pane.report` rejects a top-level `transcript` parameter.
 
 **Not in release 2026.12.16.** The path is stored privately only when `pane.report` applies to the current occupant, the hook kind matches the occupant's registered kind, and the filename identifies the provider session already associated by an unscoped control caller using `agent.report {agent, state, provider_session}`. The filename stem must match the session ID, with a dated rollout prefix allowed for UUID session IDs. Stale, unmapped and rejected reports leave the path alone. It is cleared when the occupant leaves, the record is replaced or removed, or the provider session changes.
 

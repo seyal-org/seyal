@@ -76,6 +76,7 @@ impl Runtime {
                 transcript: None,
                 created: now,
                 state_since: now,
+                observed_work_ended: None,
                 last_state: crate::agent::State::Unknown,
                 last_display_state: crate::agent::State::Unknown,
                 last_wait: None,
@@ -286,6 +287,7 @@ impl Runtime {
             /// Asks which payload fields the profile reads for this event; nothing is applied.
             #[serde(default)]
             needs: bool,
+            revision: Option<String>,
         }
         #[derive(Deserialize)]
         struct Rep {
@@ -299,31 +301,13 @@ impl Runtime {
             #[serde(flatten)]
             details: crate::agent::ReportDetails,
             hook: Option<Hook>,
-            /// A built-in kind's hook, mapped by `seyalctl agent hook`, names its transcript here.
-            transcript: Option<HookTranscript>,
-        }
-        #[derive(Deserialize)]
-        struct HookTranscript {
-            kind: String,
-            path: String,
         }
         let mut a: Rep = params(p)?;
         let supplied_wait = a.details.wait.take();
         let mut mapped_wait = None;
-        // The transcript path this report names, if its hook carries one; kept only through
-        // this pane-authenticated call (never `agent.report`), and only for a kind whose
-        // `hooks.transcript_field` is set in the active manifest.
-        let mut transcript: Option<(String, String)> = a.transcript.take().and_then(|t| {
-            let named = self.x_inner(|i| {
-                i.manifest
-                    .active
-                    .kind(&t.kind)
-                    .and_then(|k| k.hooks.as_ref())
-                    .is_some_and(|h| h.transcript_field.is_some())
-            });
-            (named && t.path.len() <= 4096 && !t.path.chars().any(|c| c.is_control()))
-                .then_some((t.kind, t.path))
-        });
+        // The transcript path this report names: only the field the kind's hook profile names
+        // (`hooks.transcript_field`) in the hook payload, through this pane-authenticated call.
+        let mut transcript: Option<(String, String)> = None;
         if let Some(h) = a.hook.take() {
             let profile = self
                 .x_inner(|i| {
@@ -333,6 +317,9 @@ impl Runtime {
                         .and_then(|k| k.hooks.clone())
                 })
                 .ok_or_else(|| {
+                    if h.revision.is_some() {
+                        return err("hook_profile_changed", "the fitted hook profile was removed");
+                    }
                     err(
                         "invalid_params",
                         format!(
@@ -341,6 +328,19 @@ impl Runtime {
                         ),
                     )
                 })?;
+            // A report cut to the fields one profile reads is mapped only by that profile: a
+            // reload since the probe may make a field it left out decide the outcome.
+            if let Some(fitted) = &h.revision
+                && *fitted != crate::hooks::profile_revision(&profile)
+            {
+                return Err(err(
+                    "hook_profile_changed",
+                    format!(
+                        "the hook profile of agent kind {} changed after this report was fitted; ask which fields it reads again (needs:true) and send it again",
+                        h.kind
+                    ),
+                ));
+            }
             if h.needs {
                 return Ok(crate::hooks::needs_answer(&profile, &h.event));
             }

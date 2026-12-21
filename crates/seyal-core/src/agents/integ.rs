@@ -926,6 +926,7 @@ mod occupant_tests {
             transcript: None,
             created: now,
             state_since: now,
+            observed_work_ended: None,
             last_state: crate::agent::State::Unknown,
             last_display_state: crate::agent::State::Unknown,
             last_wait: None,

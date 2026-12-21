@@ -438,7 +438,7 @@ fn a_prompt_wait_counts_work_that_only_another_reader_sampled() {
     }
     // The wait starts after the work is gone: it can know of it only from the shared record.
     let done = rt
-        .await_submission("tracked", "work", &submission, &before, Some(10_000))
+        .await_submission("tracked", &submission, &before, Some(10_000))
         .unwrap();
     assert_eq!(done["outcome"], "settled_after_activity", "{done}");
     assert_eq!(done["started"], true, "{done}");

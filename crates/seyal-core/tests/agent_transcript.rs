@@ -158,25 +158,26 @@ fn only_the_agents_own_hook_can_name_a_transcript() {
     assert_eq!(refused.code, "invalid_params");
     let got = ok(&r, "thread.transcript", json!({"agent": agent}));
     assert_eq!(got["available"], false, "{got}");
-    // A hook for a kind with no `transcript_field` (a launch-only kind) names nothing; a built-in
-    // kind's mapped form needs the field too.
+    // A hook for a kind with no `transcript_field` (a launch-only kind) names nothing.
     let _ = r.call(
         "pane.report",
         json!({"pane": pane, "hook": {"kind": "gemini", "event": "Stop",
             "fields": {"transcript_path": path}}}),
     );
-    ok(
-        &r,
-        "pane.report",
-        json!({"pane": pane, "state": "idle", "transcript": {"kind": "gemini", "path": path}}),
-    );
     none(&r);
-    // The built-in kind's form (what `seyalctl agent hook` sends) does.
-    ok(
-        &r,
-        "pane.report",
-        json!({"pane": pane, "state": "idle", "transcript": {"kind": "claude", "path": path}}),
-    );
+    // A path beside the state is no parameter of `pane.report` at all, for any kind.
+    for kind in ["gemini", "claude"] {
+        let refused = r
+            .call(
+                "pane.report",
+                json!({"pane": pane, "state": "idle", "transcript": {"kind": kind, "path": path}}),
+            )
+            .expect_err("a top-level transcript");
+        assert_eq!(refused.code, "invalid_params", "{kind}");
+    }
+    none(&r);
+    // Only the agent's own hook payload names it.
+    assert_eq!(stop_hook(&r, &pane, &path), agent);
     let got = ok(&r, "thread.transcript", json!({"agent": agent}));
     assert_eq!(got["entries"], json!([{"text": "mine"}]), "{got}");
 }

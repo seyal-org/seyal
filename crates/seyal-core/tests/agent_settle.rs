@@ -723,6 +723,61 @@ fn a_soft_wrapped_echo_with_a_work_word_is_not_work() {
 }
 
 #[test]
+fn a_partial_echo_scrolling_a_full_viewport_does_not_finish_the_turn() {
+    let r = Runtime::new();
+    let sid = start_no_echo(&r, "scroll-echo", 200);
+    let session = r.session(&sid).unwrap();
+    until("the initial prompt to settle", || {
+        (state(&r, "scroll-echo") == "idle").then_some(())
+    });
+    let dimensions = ok(&r, "session.read", json!({"session": sid}));
+    let cols = dimensions["cols"].as_u64().unwrap() as usize;
+    let rows = dimensions["rows"].as_u64().unwrap() as usize;
+    assert!(cols > 20 && rows > 2, "{dimensions}");
+    let screen = format!(
+        "\x1b[2J\x1b[Hfirst row\r\n{}> ",
+        "earlier output\r\n".repeat(rows - 2)
+    );
+    session.inject_output(screen.into_bytes());
+    until("the full viewport to settle", || {
+        let v = ok(&r, "agent.get", json!({"agent": "scroll-echo"}));
+        (v["lifecycle_state"] == "idle" && v["text"].as_str()?.starts_with("first row"))
+            .then_some(())
+    });
+    // Fill the prompt row so the second chunk wraps and scrolls the viewport.
+    let prefix = "x".repeat(cols - 2);
+    let text = format!("{prefix}esc to interrupt (y/n) in my question");
+    ok(
+        &r,
+        "agent.prompt",
+        json!({"agent": "scroll-echo", "text": text}),
+    );
+    let after = r.last_seq();
+    session.inject_output(prefix.into_bytes());
+    session.inject_output(b"esc to interrupt (y/n)".to_vec());
+    let partial = sample_work(&r, "scroll-echo");
+    assert!(
+        !partial["text"].as_str().unwrap().contains("first row"),
+        "{partial}"
+    );
+    session.inject_output(PROMPT_FRAME.to_vec());
+    assert_ne!(partial["lifecycle_state"], "blocked", "{partial}");
+    until("the changed idle screen to settle", || {
+        (state(&r, "scroll-echo") == "idle").then_some(())
+    });
+    assert!(finished_turns(&r, after).is_empty());
+
+    // A genuine frame with the same marker now establishes activity and finishes exactly once.
+    session.inject_output(WORK_FRAME.to_vec());
+    sample_work(&r, "scroll-echo");
+    session.inject_output(PROMPT_FRAME.to_vec());
+    until("the genuine turn to settle", || {
+        (state(&r, "scroll-echo") == "idle").then_some(())
+    });
+    assert_eq!(finished_turns(&r, after).len(), 1);
+}
+
+#[test]
 fn a_queued_reply_echoed_with_a_work_word_is_not_work() {
     let r = Runtime::new();
     ok(
@@ -765,15 +820,16 @@ fn a_queued_reply_echoed_with_a_work_word_is_not_work() {
 /// Work, then a plain prompt, with nobody having submitted anything: the observed turn's end is
 /// news only when the work itself lasted a few seconds, and the prompt's settle window is not
 /// counted as work nor does it hide the end.
-fn unmanaged_turn_events(work_secs: u32) -> usize {
+fn unmanaged_turn_events(work_secs: u32, unknown_secs: u32) -> usize {
     let r = Runtime::new();
     ok(
         &r,
         "settings.set",
         json!({"key": "agent.settle_ms", "value": 200}),
     );
-    let script =
-        format!("echo 'esc to interrupt'; sleep {work_secs}; clear; printf '> '; sleep 300");
+    let script = format!(
+        "echo 'esc to interrupt'; sleep {work_secs}; clear; printf 'unclassified output'; sleep {unknown_secs}; clear; printf '> '; sleep 300"
+    );
     ok(
         &r,
         "agent.start",
@@ -783,6 +839,11 @@ fn unmanaged_turn_events(work_secs: u32) -> usize {
     until("work to be seen", || {
         (ok(&r, "agent.get", json!({"agent": "obs"}))["lifecycle_state"] == "working").then_some(())
     });
+    if unknown_secs > 0 {
+        until("unclassified output to be seen", || {
+            (state(&r, "obs") == "unknown").then_some(())
+        });
+    }
     until("the prompt to settle", || {
         (state(&r, "obs") == "idle").then_some(())
     });
@@ -797,10 +858,15 @@ fn unmanaged_turn_events(work_secs: u32) -> usize {
 
 #[test]
 fn an_unmanaged_turn_of_real_work_is_news_when_the_prompt_settles() {
-    assert_eq!(unmanaged_turn_events(4), 1);
+    assert_eq!(unmanaged_turn_events(4, 0), 1);
 }
 
 #[test]
 fn an_unmanaged_blip_of_work_is_not_news() {
-    assert_eq!(unmanaged_turn_events(1), 0);
+    assert_eq!(unmanaged_turn_events(1, 0), 0);
+}
+
+#[test]
+fn unclassified_output_does_not_extend_an_unmanaged_blip_of_work() {
+    assert_eq!(unmanaged_turn_events(1, 4), 0);
 }

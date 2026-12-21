@@ -17,6 +17,7 @@ use crate::{
 pub const ERROR_CODES: &[&str] = &[
     "not_ready",
     "report_changed",
+    "hook_profile_changed",
     "screen_changed",
     "turn_replaced",
     "duplicate_chunk",

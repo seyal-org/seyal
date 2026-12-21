@@ -16,8 +16,31 @@ const FLOOR: usize = 64;
 /// event (64 rules, each with a `when` field and up to 8 `failed` fields, and the transcript field).
 const MAX_NEEDED: usize = 1024;
 
-fn request(pane: &str, kind: &str, event: &str, fields: &Map<String, Value>) -> Value {
-    json!({"pane": pane, "hook": {"kind": kind, "event": event, "fields": fields}})
+fn request(
+    pane: &str,
+    kind: &str,
+    event: &str,
+    fields: &Map<String, Value>,
+    revision: Option<&str>,
+) -> Value {
+    let mut hook = json!({"kind": kind, "event": event, "fields": fields});
+    if let Some(revision) = revision {
+        hook["revision"] = json!(revision);
+    }
+    json!({"pane": pane, "hook": hook})
+}
+
+/// The error a report fitted against a hook profile that has since been replaced gets; the sender
+/// asks for the fields again and fits the report anew.
+pub const PROFILE_CHANGED: &str = "hook_profile_changed";
+
+/// Most attempts `send_hook_report` makes while the profile keeps changing under it.
+pub const PROFILE_ATTEMPTS: usize = 3;
+
+/// Identifies `profile` as a fitted report depends on it: equal profiles, equal revisions.
+pub fn profile_revision(profile: &HookProfile) -> String {
+    let text = serde_json::to_string(profile).unwrap_or_default();
+    crate::work::sha256_hex(text.as_bytes())[..16].to_string()
 }
 
 fn fits(report: &Value) -> bool {
@@ -59,6 +82,7 @@ pub fn needs_answer(profile: &HookProfile, event: &str) -> Value {
     }
     json!({
         "applied": false,
+        "revision": profile_revision(profile),
         "needs": fields_read(profile, event),
         "match": matched,
         "exact": profile.transcript_field.iter().collect::<Vec<_>>(),
@@ -78,6 +102,10 @@ pub struct Needs {
     /// Fields sent whole or not at all (the transcript path).
     #[serde(default)]
     pub exact: Vec<String>,
+    /// The revision of the profile this answer comes from; a report fitted with it carries it, so
+    /// Seyal can refuse it if the profile changed before it arrived. `None` from an older daemon.
+    #[serde(default)]
+    pub revision: Option<String>,
 }
 
 /// Why a hook event was not reported. Nothing is sent rather than a report whose cut fields could
@@ -246,18 +274,19 @@ pub fn hook_report(
 ) -> Result<Value, NotReported> {
     let (all, complete) = super::bounded(payload);
     if complete {
-        let whole = request(pane, kind, event, &all);
+        let whole = request(pane, kind, event, &all, None);
         if fits(&whole) {
             return Ok(whole);
         }
     }
-    if !fits(&request(pane, kind, event, &Map::new())) {
+    if !fits(&request(pane, kind, event, &Map::new(), None)) {
         return Err(NotReported::NameTooLong);
     }
     let mut needs = needed().ok_or(NotReported::NeedsUnknown)?;
     needs.fields.truncate(MAX_NEEDED);
+    let revision = needs.revision.as_deref().filter(|r| r.len() <= 64);
     let mut kept = super::bound_named(payload, &needs.fields);
-    if !fit(&mut kept, &needs, |m| fits(&request(pane, kind, event, m))) {
+    if !fit(&mut kept, &needs, |m| fits(&request(pane, kind, event, m, revision))) {
         return Err(NotReported::Oversize);
     }
     // The daemon reads only the needed fields; a needed field cut or left out above is never put
@@ -269,11 +298,48 @@ pub fn hook_report(
     rest.sort_by_key(|(name, v)| (v.to_string().len(), (*name).clone()));
     for (name, value) in rest {
         kept.insert(name.clone(), value.clone());
-        if !fits(&request(pane, kind, event, &kept)) {
+        if !fits(&request(pane, kind, event, &kept, revision)) {
             kept.remove(name);
         }
     }
-    Ok(request(pane, kind, event, &kept))
+    Ok(request(pane, kind, event, &kept, revision))
+}
+
+/// Why `send_hook_report` did not deliver a report.
+#[derive(Debug)]
+pub enum SendFailure {
+    NotReported(NotReported),
+    Call(crate::client::ClientError),
+}
+
+/// Builds the report for `event` (see `hook_report`) and sends it with `call`. A fitted report
+/// refused because the kind's hook profile changed after the probe is fitted again with a fresh
+/// probe, at most `PROFILE_ATTEMPTS` times in all and only while `more_time` holds.
+pub fn send_hook_report(
+    pane: &str,
+    kind: &str,
+    event: &str,
+    payload: &Value,
+    call: &mut dyn FnMut(Value) -> Result<Value, crate::client::ClientError>,
+    more_time: &dyn Fn() -> bool,
+) -> Result<Value, SendFailure> {
+    use crate::client::ClientError;
+    let mut attempt = 0;
+    loop {
+        attempt += 1;
+        let report = hook_report(pane, kind, event, payload, || {
+            call(json!({"pane": pane, "hook": {"kind": kind, "event": event, "needs": true}}))
+                .ok()
+                .and_then(|v| serde_json::from_value(v).ok())
+        })
+        .map_err(SendFailure::NotReported)?;
+        match call(report) {
+            Err(ClientError::Service(e))
+                if e.code == PROFILE_CHANGED && attempt < PROFILE_ATTEMPTS && more_time() => {}
+            Err(e) => return Err(SendFailure::Call(e)),
+            Ok(v) => return Ok(v),
+        }
+    }
 }
 
 #[cfg(test)]

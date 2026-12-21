@@ -959,3 +959,70 @@ fn asking_what_an_event_needs_lists_the_fields_and_applies_nothing() {
         "invalid_params"
     );
 }
+
+#[test]
+fn a_fitted_report_from_a_replaced_hook_profile_is_refused_before_it_changes_anything() {
+    let r = Runtime::new();
+    let dir = settings_dir("rev");
+    load_zeta(&r, profile(&dir)).unwrap();
+    let pane = new_pane(&r);
+    let probe = |r: &Arc<Runtime>| {
+        ok(
+            r,
+            "pane.report",
+            json!({"pane": pane, "hook": {"kind": "zeta", "event": "Ask", "needs": true}}),
+        )["revision"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let first = probe(&r);
+    // Another kind's load leaves zeta's revision alone.
+    ok(
+        &r,
+        "agent.manifest_load",
+        json!({"json": json!({"version": 1,
+        "kinds": {"eta": {"process_names": ["eta"]}}}).to_string()}),
+    );
+    assert_eq!(probe(&r), first);
+    // Zeta's rules change: a question now waits for an approval.
+    let mut changed = profile(&dir);
+    changed["rules"][1]["out"] = json!({"state": "blocked", "wait": "approval"});
+    load_zeta(&r, changed).unwrap();
+    let second = probe(&r);
+    assert_ne!(first, second);
+    let fitted = |revision: &str| {
+        json!({"pane": pane, "hook": {"kind": "zeta", "event": "Ask",
+        "fields": {"ask_type": "question"}, "revision": revision}})
+    };
+    let e = r.call("pane.report", fitted(&first)).unwrap_err();
+    assert_eq!(e.code, "hook_profile_changed", "{}", e.message);
+    // Refused before anything changed: no agent was registered for the pane.
+    let agents = ok(&r, "agent.list", json!({}));
+    let listed = agents["items"]
+        .as_array()
+        .or_else(|| agents.as_array())
+        .unwrap();
+    assert!(!listed.iter().any(|a| a["pane"] == pane), "{agents}");
+    // Fitted against the profile in effect: applied with the new rule.
+    let name = ok(&r, "pane.report", fitted(&second))["agent"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        ok(&r, "agent.get", json!({"agent": name}))["wait"]["kind"],
+        "approval"
+    );
+    // A report sent whole carries no revision and maps as before.
+    hook_report(
+        &r,
+        &pane,
+        "zeta",
+        "Ask",
+        json!({"ask_type": "permission", "tool": "X"}),
+    );
+    assert_eq!(
+        ok(&r, "agent.get", json!({"agent": name}))["wait"]["detail"],
+        "X"
+    );
+}

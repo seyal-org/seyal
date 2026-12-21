@@ -663,10 +663,10 @@ where
 /// What Core has established about the current submission, shared by every reader of the
 /// agent: the completion event, the prompt waiter and worker settlement decide from this one
 /// record. Replaced with each new submission or reported turn.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 pub(crate) struct TurnRecord {
     /// The screen the text was submitted into and the typed text, as the terminal echoes them.
-    echo: Option<Echo>,
+    echo: Option<std::sync::Arc<Echo>>,
     /// Recognised work or a question was seen for this submission, by any reader, or a stamped
     /// working or blocked report was accepted for it.
     activity: bool,
@@ -688,12 +688,11 @@ enum Acceptance {
     Revoked,
 }
 
-/// The pre-submit screen and the typed text, as fingerprints of their echo keys.
-#[derive(Clone, Copy)]
+/// The pre-submit screen and its row boundaries, in the same form as the typed text.
 struct Echo {
-    prefix_len: usize,
-    prefix: u64,
-    typed: u64,
+    before: String,
+    rows: Vec<usize>,
+    typed: String,
 }
 
 /// `text` without any whitespace: a soft wrap (a row break inside the typed text), a trimmed row
@@ -703,37 +702,39 @@ fn echo_key(text: &str) -> String {
     text.chars().filter(|c| !c.is_whitespace()).collect()
 }
 
-/// Whether `text` is `before` with only `typed` added, as the terminal echoes input, wrapped or
-/// not. The prompt waiter and the turn record decide with this one rule.
-pub(crate) fn is_input_echo(before: &str, typed: &str, text: &str) -> bool {
-    TurnRecord::submitted(before, Some(typed)).is_echo(text)
-}
-
 impl TurnRecord {
-    /// The record of a submission typed into `before`; `typed` is the text as sent, when the
-    /// caller knows it.
+    /// The record of a submission typed into the live screen.
     pub(crate) fn submitted(before: &str, typed: Option<&str>) -> Self {
-        let before = echo_key(before);
         Self {
-            echo: typed.map(|typed| Echo {
-                prefix_len: before.len(),
-                prefix: crate::session::screen_fingerprint(&before),
-                typed: crate::session::screen_fingerprint(&echo_key(typed)),
+            echo: typed.map(|typed| {
+                let mut key = String::new();
+                let mut rows = Vec::new();
+                for row in before.split('\n') {
+                    rows.push(key.len());
+                    key.extend(row.chars().filter(|c| !c.is_whitespace()));
+                }
+                rows.dedup();
+                rows.retain(|offset| *offset < key.len() || *offset == 0);
+                std::sync::Arc::new(Echo {
+                    before: key,
+                    rows,
+                    typed: echo_key(typed),
+                })
             }),
             ..Self::default()
         }
     }
 
-    /// Whether `text` is the pre-submit screen with only the submitted text added: the
-    /// terminal's echo of the input, not the agent's work. Wrapping does not matter.
+    /// A scrolling viewport can lose whole rows of the previous screen, and the PTY can echo
+    /// only part of the input before a sample. Anchor against the longest visible screen suffix
+    /// so that another copy of a work marker appended after the echo does not match.
     pub(crate) fn is_echo(&self, text: &str) -> bool {
-        self.echo.is_some_and(|echo| {
+        self.echo.as_ref().is_some_and(|echo| {
             let text = echo_key(text);
-            text.get(..echo.prefix_len)
-                .is_some_and(|p| crate::session::screen_fingerprint(p) == echo.prefix)
-                && text
-                    .get(echo.prefix_len..)
-                    .is_some_and(|added| crate::session::screen_fingerprint(added) == echo.typed)
+            echo.rows
+                .iter()
+                .find_map(|offset| text.strip_prefix(&echo.before[*offset..]))
+                .is_some_and(|added| !added.is_empty() && echo.typed.starts_with(added))
         })
     }
 
@@ -816,6 +817,8 @@ pub struct Agent {
     pub transcript: Option<TranscriptRef>,
     pub created: Instant,
     pub state_since: Instant,
+    /// First recognized idle frame while the prompt settles after observed work.
+    pub(crate) observed_work_ended: Option<Instant>,
     pub last_state: State,
     pub last_display_state: State,
     /// The wait kind last announced with `last_state`, and since when.
@@ -963,13 +966,20 @@ mod tests {
         assert!(t.is_echo("> word word wo\nrd esc to interrupt"));
         // Anything the agent draws besides the input is not the echo.
         assert!(!t.is_echo("> word word word\nesc to interrupt\nthinking"));
-        assert!(!t.is_echo("> word word word"));
-        assert!(is_input_echo(
-            "> ",
-            typed,
-            "> word word\nword esc to interrupt"
-        ));
-        assert!(!is_input_echo("> ", typed, "esc to interrupt"));
+        assert!(t.is_echo("> word word word"));
+        assert!(!t.is_echo("esc to interrupt"));
+    }
+
+    #[test]
+    fn scrolling_and_split_echoes_are_not_work() {
+        let echo = TurnRecord::submitted(
+            "first row\nsecond row\nthird row\n> ",
+            Some("esc to interrupt (y/n) in my question"),
+        );
+        assert!(echo.is_echo("second row\nthird row\n> esc to\ninterrupt"));
+        assert!(echo.is_echo("third row\n> esc to\ninterrupt (y/n)\nin my"));
+        assert!(echo.is_echo("third row\n> esc to\ninterrupt (y/n)\nin my question"));
+        assert!(!echo.is_echo("> esc to\ninterrupt (y/n)\nin my question\nesc to interrupt"));
     }
 
     #[test]
