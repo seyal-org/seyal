@@ -235,6 +235,10 @@ impl Runtime {
                     for s in &sessions {
                         self.end_session(s);
                     }
+                } else {
+                    for s in &sessions {
+                        self.prune_session_meta(s);
+                    }
                 }
                 json!({"closed_panes": panes, "kept_sessions": if a.keep_sessions { sessions } else { Vec::new() }})
             }
@@ -325,6 +329,9 @@ impl Runtime {
                 self.undo_closed
                     .locked()
                     .retain(|c| !sessions.contains(&c.pane.session));
+                for id in &sessions {
+                    self.prune_session_meta(id);
+                }
                 json!({"closed_panes":panes})
             }
             "tab.close" => {
@@ -378,6 +385,10 @@ impl Runtime {
                 }
                 let mut q = self.undo_closed.locked();
                 q.retain(|c| !sessions.contains(&c.pane.session));
+                drop(q);
+                for id in &sessions {
+                    self.prune_session_meta(id);
+                }
                 json!({"closed_panes":ids,"kept_empty_tab":kept_empty})
             }
             other => return Err(err("unknown_method", format!("no action {other}"))),

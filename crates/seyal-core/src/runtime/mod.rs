@@ -38,6 +38,7 @@ pub(crate) mod lifecycle;
 pub mod scripting;
 mod scripting_specs;
 mod sessions;
+pub(crate) use sessions::SavedHostPlacement;
 mod shutdown;
 mod specs;
 pub mod state;
@@ -82,7 +83,7 @@ pub(crate) const POISONED: &str =
     "poisoned lock: a failed operation may have half-changed this store";
 
 /// Live sessions allowed at once.
-const MAX_SESSIONS: usize = 256;
+pub(crate) const MAX_SESSIONS: usize = 256;
 /// Bounded event history for resume.
 /// Freeze reason of the stores of a runtime that gave the state directory to a successor.
 pub(crate) const HANDED_OFF: &str = "handed off to a successor";
@@ -108,6 +109,15 @@ pub struct Runtime {
     pub(crate) requests: Mutex<crate::requests::Requests>,
     pub(crate) pane_tree: crate::lockrank::Ranked<crate::pane_spawn::Tree>,
     pub(crate) pane_spawn_serial: Mutex<()>,
+    /// Serializes saved-host PTY publication against the live-handoff snapshot and transfer.
+    pub(crate) saved_host_handoff: Mutex<()>,
+    /// Serializes replacements of an existing session id while its next process is prepared.
+    #[cfg(test)]
+    pub(crate) session_start_checkpoint: Mutex<Option<SessionStartHook>>,
+    #[cfg(test)]
+    pub(crate) test_session_quota: std::sync::atomic::AtomicUsize,
+    #[cfg(test)]
+    pub(crate) test_rejected_cleanup_saturated: std::sync::atomic::AtomicBool,
     /// Programs being started that are not yet recorded (`pane_peer::Starting`).
     pub(crate) starting: crate::pane_peer::Starting,
     pub(crate) approvals: Mutex<crate::approvals::Approvals>,
@@ -159,6 +169,17 @@ pub struct Runtime {
     detect_names: Mutex<HashMap<String, (i32, String, String)>>,
     pub(crate) observed_agents: Mutex<std::collections::HashMap<String, String>>,
     pub(crate) timeline: Mutex<crate::timeline::Recorder>,
+}
+
+#[cfg(test)]
+pub(crate) type SessionStartHook =
+    Arc<dyn Fn(&Runtime, SessionStartCheckpoint, Option<i32>) + Send + Sync>;
+
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SessionStartCheckpoint {
+    ProcessStarted,
+    ConsentChecked,
 }
 
 #[derive(Clone)]
@@ -411,6 +432,13 @@ impl Runtime {
                 "pane_tree",
             ),
             pane_spawn_serial: Mutex::default(),
+            saved_host_handoff: Mutex::default(),
+            #[cfg(test)]
+            session_start_checkpoint: Mutex::new(None),
+            #[cfg(test)]
+            test_session_quota: std::sync::atomic::AtomicUsize::new(0),
+            #[cfg(test)]
+            test_rejected_cleanup_saturated: std::sync::atomic::AtomicBool::new(false),
             starting: Default::default(),
             approvals: Mutex::new(Default::default()),
             request_cv: std::sync::Condvar::new(),
@@ -593,14 +621,22 @@ impl Runtime {
         DispatchDeferral { rt: self, outer }
     }
 
+    #[cfg(test)]
+    pub(crate) fn checkpoint_session_start(&self, point: SessionStartCheckpoint, pid: Option<i32>) {
+        let hook = self
+            .session_start_checkpoint
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        if let Some(hook) = hook {
+            hook(self, point, pid);
+        }
+    }
+
     /// The token table, validated first if a panic poisoned its lock (see `Tokens::revalidate`).
     /// Every use that decides access goes through here, so a poisoned table is never served as is.
-    pub(crate) fn tokens(&self) -> std::sync::MutexGuard<'_, crate::security::token::Tokens> {
-        let mut g = self
-            .rx
-            .tokens
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+    pub(crate) fn tokens(&self) -> crate::lockrank::RankGuard<'_, crate::security::token::Tokens> {
+        let mut g = self.rx.tokens.locked();
         if self.rx.tokens.is_poisoned() {
             g.revalidate();
             self.rx.tokens.clear_poison();

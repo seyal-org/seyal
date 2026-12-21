@@ -129,7 +129,7 @@ fn a_two_line_row_carries_a_tile_a_detail_line_and_a_check_column() {
         RowState::Normal,
         colors,
     );
-    assert_eq!(scene.shapes()[0].rect[2], 24.0, "a 24 pt tile on two lines");
+    assert_eq!(scene.shapes()[0].rect[2], 20.0, "a 20 pt tile on two lines");
     assert_eq!(scene.texts().len(), 2);
 }
 

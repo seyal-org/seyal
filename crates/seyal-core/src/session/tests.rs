@@ -16,6 +16,74 @@ fn text(s: &Screen) -> String {
         .join("\n")
 }
 
+#[test]
+fn rejected_cleanup_waits_for_blocked_writer_and_reclaims_its_own_slot() {
+    let cleaner = IsolatedRejectedCleaner::new();
+    let permit = cleaner
+        .reserve()
+        .expect("cleanup capacity available before fork");
+    let mut session = Session::spawn(
+        &["/bin/sh".into(), "-c".into(), "sleep 30".into()],
+        80,
+        24,
+        || {},
+    )
+    .unwrap();
+    let parent = i32::try_from(session.pids().0.unwrap()).unwrap();
+    let (started_tx, started_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    session.writer_thread = Some(std::thread::spawn(move || {
+        started_tx.send(()).unwrap();
+        release_rx.recv().unwrap();
+    }));
+    started_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+    permit.dispose(session);
+    let until = Instant::now() + Duration::from_secs(3);
+    while crate::platform::sys::exists(parent) {
+        assert!(
+            Instant::now() < until,
+            "direct rejected child was not reaped while slave stayed open"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(
+        cleaner.reserved(),
+        1,
+        "the rejected slot stays occupied while its writer is gated"
+    );
+    release_tx.send(()).unwrap();
+    let until = Instant::now() + Duration::from_secs(3);
+    while cleaner.reserved() != 0 {
+        std::thread::sleep(Duration::from_millis(10));
+        assert!(
+            Instant::now() < until,
+            "the rejected slot was not reclaimed after the gated writer ended"
+        );
+    }
+}
+
+#[test]
+fn rejected_cleanup_reservation_is_fixed_capacity_and_recovers() {
+    let cleaner = IsolatedRejectedCleaner::new();
+    let mut permits = Vec::new();
+    while let Some(permit) = cleaner.reserve() {
+        permits.push(permit);
+    }
+    assert!(!permits.is_empty());
+    assert!(cleaner.reserve().is_none());
+    permits.clear();
+    let until = Instant::now() + Duration::from_secs(3);
+    loop {
+        if let Some(permit) = cleaner.reserve() {
+            drop(permit);
+            break;
+        }
+        assert!(Instant::now() < until, "cleanup capacity did not recover");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 fn wait_for(s: &Session, needle: &str) -> bool {
     let end = Instant::now() + Duration::from_secs(120); // a failure deadline only
     while Instant::now() < end {

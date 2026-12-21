@@ -920,7 +920,10 @@ pub(super) fn build_with(
         if !selected && out.hovered(r) && base {
             out.shape(r, tokens::hover(c.dark), [0; 4], 8.0, 0.0);
         }
-        let icon = if narrow { 16.0 } else { 10.0 };
+        // Keep the previous 20 pt icon centre. The 18 pt icon then sits 1 pt in from the old
+        // left edge, and the label keeps the previous 9 pt gap.
+        let previous_left = if narrow { 10.0 } else { 7.0 };
+        let icon_left = previous_left + (20.0 - crate::app::icon_metrics::SETTINGS_NAV) * 0.5;
         let ink = if selected {
             c.text
         } else {
@@ -928,13 +931,19 @@ pub(super) fn build_with(
         };
         super::draw_extra::section_icon(
             &mut out,
-            [r[0] + icon * 0.5 + 2.0, r[1] + 5.0, 20.0, 20.0],
+            [
+                r[0] + icon_left,
+                r[1] + (NAV_ROW - crate::app::icon_metrics::SETTINGS_NAV) * 0.5,
+                crate::app::icon_metrics::SETTINGS_NAV,
+                crate::app::icon_metrics::SETTINGS_NAV,
+            ],
             &sec.id,
             ink,
         );
         if !narrow {
+            let label_x = icon_left + crate::app::icon_metrics::SETTINGS_NAV + 9.0;
             out.text(
-                [r[0] + 36.0, r[1], r[2] - 40.0, r[3]],
+                [r[0] + label_x, r[1], r[2] - label_x - 4.0, r[3]],
                 &sec.label,
                 if selected {
                     c.text

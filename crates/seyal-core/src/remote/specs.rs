@@ -42,6 +42,12 @@ pub const SPECS: &[ActionSpec] = &[
         "{}",
     ),
     spec(
+        "remote.open_session",
+        "Open a pane using a saved host profile and an explicit pane anchor",
+        "control",
+        "{host_id, pane, placement:'split'|'new_tab', dir?:'right'|'down'}",
+    ),
+    spec(
         "host.connect",
         "Open the host's private ssh connection. Auth failures are not retried; force:true retries after you fixed credentials",
         "control",
@@ -141,7 +147,7 @@ pub const SPECS: &[ActionSpec] = &[
         "token.issue",
         "Issue a scoped, expiring device/agent token (secret shown once, stored hashed). With profile (mcp|agent_hook|plugin) the grant is limited to the profile's resolved actions, and without confirm:true only previews them",
         "approve",
-        "{label, kind:'device'|'agent', subject, scopes?:[read|input|task|control], sessions?:[id], panes?:[id], hosts?:[id], ttl_secs, profile?:mcp|agent_hook|plugin, single_use?:bool, confirm?:bool, digest?, clipboard?:[read|write]}",
+        "{label, kind:'device'|'agent', subject, scopes?:[read|input|task|control], sessions?:[id], panes?:[id], hosts?:[id], ttl_secs, profile?:mcp|agent_hook|plugin, actions?:[remote.open_session], single_use?:bool, confirm?:bool, digest?, clipboard?:[read|write]}",
     ),
     spec("token.list", "Tokens (no secrets)", "approve", "{}"),
     spec("token.revoke", "Revoke a token", "approve", "{token_id}"),

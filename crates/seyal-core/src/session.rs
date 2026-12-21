@@ -216,11 +216,17 @@ pub struct Session {
     /// When a human last typed or pasted (automated `write_raw` does not count).
     human: Mutex<Option<std::time::Instant>>,
     child: Arc<Mutex<Box<dyn Child + Send + Sync>>>,
+    /// Termination is owned once under `child`; ChildKiller may signal a cached PID after wait.
+    child_termination_owned: std::sync::atomic::AtomicBool,
+    /// A rejected session is cleaned by the poller, whose Drop must never signal a reaped PID.
+    rejected_drop_disarmed: std::sync::atomic::AtomicBool,
     /// Set on drop so the post-EOF reap loop ends.
     closing: Arc<std::sync::atomic::AtomicBool>,
     /// Tells the engine thread to stop even when its queue is full (a `Stop` message would not fit).
     stop: Arc<std::sync::atomic::AtomicBool>,
     threads: Vec<JoinHandle<()>>,
+    /// Only rejected cleanup waits for this writer; ordinary session drop detaches it.
+    writer_thread: Option<JoinHandle<()>>,
     /// The child is the user's login shell (started with no argv), which sends prompt marks;
     /// any other child may print marks of its own, and that says nothing about a shell.
     login_shell: bool,
@@ -435,7 +441,7 @@ impl Session {
                     }
                 })?;
 
-        let mut writer = crate::pty_input::spawn_input_writer(spawned.writer)?;
+        let (mut writer, writer_thread) = crate::pty_input::spawn_input_writer(spawned.writer)?;
         let state = shared.clone();
         // The engine is not `Send`: it is created, used and dropped on its own thread.
         let (ready_tx, ready) = mpsc::channel::<Result<(), String>>();
@@ -469,9 +475,12 @@ impl Session {
             pty: Mutex::new(spawned.pty),
             human: Mutex::new(None),
             child,
+            child_termination_owned: std::sync::atomic::AtomicBool::new(false),
+            rejected_drop_disarmed: std::sync::atomic::AtomicBool::new(false),
             closing,
             stop,
             threads: vec![reader_thread, engine_thread],
+            writer_thread: Some(writer_thread),
             login_shell,
         })
     }
@@ -989,8 +998,63 @@ impl Session {
     /// (a second call, or one after exit, does nothing) and the engine is told to stop. The
     /// threads are joined when the last reference is dropped.
     pub fn terminate(&self) {
-        let _ = self.child.locked().kill();
+        if !self
+            .child_termination_owned
+            .swap(true, std::sync::atomic::Ordering::AcqRel)
+        {
+            let mut child = self.child.locked();
+            // `ChildKiller::kill` may signal a cached PID after it was reaped. Check and take
+            // the one signal attempt under the same child mutex.
+            if !matches!(child.try_wait(), Ok(Some(_))) {
+                let _ = child.kill();
+            }
+        }
         self.stop_engine();
+    }
+
+    fn prepare_rejected(&self) {
+        // Disarm Drop before ownership reaches the worker. Signal the still-owned group and
+        // leader together: descendants may hold the PTY slave after the shell exits.
+        self.rejected_drop_disarmed
+            .store(true, std::sync::atomic::Ordering::Release);
+        if !self
+            .child_termination_owned
+            .swap(true, std::sync::atomic::Ordering::AcqRel)
+        {
+            let mut child = self.child.locked();
+            if matches!(child.try_wait(), Ok(None)) {
+                if let Some(pid) = child.process_id().and_then(|pid| i32::try_from(pid).ok()) {
+                    let _ = crate::platform::sys::signal_group(pid, rustix::process::Signal::KILL);
+                }
+                let _ = child.kill();
+            }
+        }
+        self.stop_engine();
+        self.pty.locked().close_master();
+    }
+
+    fn rejected_child_reaped(&self) -> bool {
+        self.child.locked().try_wait().ok().flatten().is_some()
+    }
+
+    fn join_finished_threads(&mut self) -> bool {
+        let mut pending = Vec::new();
+        for thread in self.threads.drain(..) {
+            if thread.is_finished() {
+                let _ = thread.join();
+            } else {
+                pending.push(thread);
+            }
+        }
+        self.threads = pending;
+        let writer_finished = self
+            .writer_thread
+            .as_ref()
+            .is_none_or(JoinHandle::is_finished);
+        if writer_finished && let Some(writer) = self.writer_thread.take() {
+            let _ = writer.join();
+        }
+        self.threads.is_empty() && self.writer_thread.is_none()
     }
 
     /// Stops the engine thread without blocking. The flag is what cannot be lost: while a program
@@ -1010,11 +1074,170 @@ impl Drop for Session {
     fn drop(&mut self) {
         self.closing
             .store(true, std::sync::atomic::Ordering::Relaxed);
-        let _ = self.child.locked().kill();
-        self.stop_engine();
+        if !self
+            .rejected_drop_disarmed
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            self.terminate();
+        } else {
+            self.stop_engine();
+        }
         // Closing the PTY ends the reader; the engine thread stops on Stop or channel close.
         for t in self.threads.drain(..) {
             let _ = t.join();
+        }
+    }
+}
+
+/// Fixed capacity for rejected unpublished sessions. Reserving before fork guarantees that
+/// admission never has to join a PTY synchronously and cleanup cannot create an unbounded thread
+/// per rejection. The runtime's published-session limit is the same bound.
+const REJECTED_CAPACITY: usize = 256;
+
+struct RejectedCleaner {
+    tx: std::sync::mpsc::SyncSender<Session>,
+    reserved: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+static REJECTED_CLEANER: std::sync::OnceLock<std::sync::Arc<RejectedCleaner>> =
+    std::sync::OnceLock::new();
+
+pub(crate) struct RejectedPermit {
+    cleaner: std::sync::Arc<RejectedCleaner>,
+    handed_off: bool,
+}
+
+impl RejectedPermit {
+    /// Atomically reserves one bounded cleanup slot before child creation.
+    pub(crate) fn reserve() -> Option<Self> {
+        let cleaner = REJECTED_CLEANER.get_or_init(|| {
+            let (cleaner, _) = RejectedCleaner::spawn("seyal-rejected-pty-cleaner");
+            cleaner
+        });
+        Self::reserve_from(std::sync::Arc::clone(cleaner))
+    }
+
+    fn reserve_from(cleaner: std::sync::Arc<RejectedCleaner>) -> Option<Self> {
+        let mut count = cleaner.reserved.load(std::sync::atomic::Ordering::Acquire);
+        loop {
+            if count >= REJECTED_CAPACITY {
+                return None;
+            }
+            match cleaner.reserved.compare_exchange_weak(
+                count,
+                count + 1,
+                std::sync::atomic::Ordering::AcqRel,
+                std::sync::atomic::Ordering::Acquire,
+            ) {
+                Ok(_) => {
+                    return Some(Self {
+                        cleaner: std::sync::Arc::clone(&cleaner),
+                        handed_off: false,
+                    });
+                }
+                Err(current) => count = current,
+            }
+        }
+    }
+
+    /// Transfers the already-reserved PTY to the single polling owner after signalling it.
+    pub(crate) fn dispose(mut self, session: Session) {
+        session.prepare_rejected();
+        match self.cleaner.tx.send(session) {
+            Ok(()) => self.handed_off = true,
+            Err(error) => {
+                // The static owner cannot normally disconnect. If it does, avoid running the
+                // potentially unbounded Session destructor on the rejecting caller.
+                std::mem::forget(error.0);
+                self.handed_off = true;
+            }
+        }
+    }
+}
+
+impl Drop for RejectedPermit {
+    fn drop(&mut self) {
+        if !self.handed_off {
+            self.cleaner
+                .reserved
+                .fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) struct IsolatedRejectedCleaner {
+    cleaner: std::sync::Arc<RejectedCleaner>,
+}
+
+#[cfg(test)]
+impl IsolatedRejectedCleaner {
+    pub(crate) fn new() -> Self {
+        let (cleaner, _) = RejectedCleaner::spawn("seyal-test-rejected-pty-cleaner");
+        Self { cleaner }
+    }
+
+    pub(crate) fn reserve(&self) -> Option<RejectedPermit> {
+        RejectedPermit::reserve_from(std::sync::Arc::clone(&self.cleaner))
+    }
+
+    pub(crate) fn reserved(&self) -> usize {
+        self.cleaner
+            .reserved
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+}
+
+impl RejectedCleaner {
+    fn spawn(name: &str) -> (std::sync::Arc<Self>, Option<JoinHandle<()>>) {
+        let (tx, rx) = std::sync::mpsc::sync_channel(REJECTED_CAPACITY);
+        let reserved = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let cleaner = std::sync::Arc::new(Self {
+            tx,
+            reserved: std::sync::Arc::clone(&reserved),
+        });
+        match std::thread::Builder::new()
+            .name(name.into())
+            .spawn(move || rejected_cleanup_loop(rx, reserved))
+        {
+            Ok(thread) => (cleaner, Some(thread)),
+            Err(_) => {
+                cleaner
+                    .reserved
+                    .store(REJECTED_CAPACITY, std::sync::atomic::Ordering::Release);
+                (cleaner, None)
+            }
+        }
+    }
+}
+
+fn rejected_cleanup_loop(
+    rx: std::sync::mpsc::Receiver<Session>,
+    reserved: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+) {
+    let mut sessions = Vec::<Session>::with_capacity(REJECTED_CAPACITY);
+    loop {
+        let incoming = if sessions.is_empty() {
+            rx.recv().ok()
+        } else {
+            rx.recv_timeout(std::time::Duration::from_millis(10)).ok()
+        };
+        if let Some(message) = incoming {
+            sessions.push(message);
+            while let Ok(message) = rx.try_recv() {
+                sessions.push(message);
+            }
+        } else if sessions.is_empty() {
+            return;
+        }
+        let mut i = 0;
+        while i < sessions.len() {
+            if sessions[i].rejected_child_reaped() && sessions[i].join_finished_threads() {
+                sessions.swap_remove(i);
+                reserved.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+            } else {
+                i += 1;
+            }
         }
     }
 }

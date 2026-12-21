@@ -109,12 +109,22 @@ fn restore_can_be_turned_off() {
 fn resume_needs_an_explicit_argv_and_never_reads_terminal_output() {
     let dir = tmp("resume");
     let state = dir.join("layout.json");
-    let session;
+    let (session, pane);
     {
         let rt = Runtime::with_state(Some(state.clone()));
-        let (_, _, s) = one_tab(&rt, &["/bin/sh", "-c", "echo 'rm -rf /precious'; sleep 30"]);
+        let (_, p, s) = one_tab(
+            &rt,
+            &[
+                "/bin/sh",
+                "-c",
+                "printf 'synthetic-resume-marker'; sleep 30",
+            ],
+        );
+        pane = p;
         session = s;
-        wait_for("banner", 5, || text(&rt, &session).contains("precious"));
+        wait_for("banner", 5, || {
+            text(&rt, &session).contains("synthetic-resume-marker")
+        });
     }
     let rt = Runtime::with_state(Some(state));
     rt.cold_restore();
@@ -130,13 +140,19 @@ fn resume_needs_an_explicit_argv_and_never_reads_terminal_output() {
     );
     assert!(e(json!({"session": "s999", "argv": ["x"]})).starts_with("not_resumable"));
     // Nothing was started by any of the refusals.
-    assert!(!text(&rt, &session).contains("precious"));
-    let ok = rt
-        .call(
-            "session.resume",
-            json!({"session": session, "argv": ["/bin/sh","-c","echo requested-run; sleep 5"]}),
-        )
+    assert!(!text(&rt, &session).contains("synthetic-resume-marker"));
+    // Retain the restored session for undo, then resume it without an attached pane. A
+    // session-targeted caller gets only control and cannot pass a new pane credential through.
+    rt.call("pane.close", json!({"pane":pane,"confirm":true}))
         .unwrap();
+    let mut caller = seyal_core::access::Caller::full();
+    caller.scopes = vec!["control".into()];
+    caller.sessions = Some(vec![session.clone()]);
+    caller.actions = Some(vec!["session.resume".into()]);
+    let ok = seyal_core::access::with_caller(Some(caller), || rt.call(
+        "session.resume",
+        json!({"session": session, "argv": ["/bin/sh","-c","echo RESUME-SESSION:$SEYAL_SESSION; if [ -n \"$SEYAL_CLI\" ]; then echo RESUME-CLI-SET; else echo RESUME-CLI-OPTIONAL; fi; if env | grep -Eq '^(SEYAL_TOKEN|SEYAL_PANE_TOKEN|SEYAL_PANE|SEYAL_SOCKET)='; then echo HAS_STALE_CONTEXT; else echo NO_STALE_CONTEXT; fi; echo requested-run; sleep 5"]}),
+    )).unwrap();
     assert_eq!(
         (ok["origin"].as_str(), ok["requested"].as_bool()),
         (Some("resumed"), Some(true))
@@ -144,6 +160,24 @@ fn resume_needs_an_explicit_argv_and_never_reads_terminal_output() {
     wait_for("resumed run", 5, || {
         text(&rt, &session).contains("requested-run")
     });
+    let resumed_text = text(&rt, &session);
+    assert!(
+        resumed_text.contains(&format!("RESUME-SESSION:{session}")),
+        "{resumed_text}"
+    );
+    let inherited_cli_resolves = std::env::var_os("SEYAL_CLI").is_some_and(|path| {
+        let path = PathBuf::from(path);
+        path.is_absolute() && path.is_file()
+    });
+    if inherited_cli_resolves {
+        assert!(resumed_text.contains("RESUME-CLI-SET"), "{resumed_text}");
+    } else {
+        assert!(
+            resumed_text.contains("RESUME-CLI-SET") || resumed_text.contains("RESUME-CLI-OPTIONAL"),
+            "{resumed_text}"
+        );
+    }
+    assert!(resumed_text.contains("NO_STALE_CONTEXT"), "{resumed_text}");
     assert_eq!(
         rt.call("session.list", json!({})).unwrap()[0]["origin"],
         "resumed"

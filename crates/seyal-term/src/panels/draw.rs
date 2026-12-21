@@ -2,7 +2,7 @@ use super::*;
 use crate::app::chrome::{Icon, icon};
 
 /// Tab-row metrics (`docs/design/design-system.md` §3, §4).
-const TILE_SIZE: f32 = 22.0;
+const TILE_SIZE: f32 = crate::app::icon_metrics::TILE_ROW;
 const TITLE_SIZE: f32 = 13.0;
 const SUBTITLE_SIZE: f32 = 11.0;
 
@@ -83,13 +83,18 @@ pub(super) fn tab_subtitle(
 /// read the same geometry, so a badge placed over the tile never reaches the text.
 pub(in crate::app) fn tab_row_tile([x, y, _, h]: Rect) -> Rect {
     let size = TILE_SIZE.min(h - 8.0);
-    [x + 10.0, y + (h - size) * 0.5, size, size]
+    [
+        x + crate::app::icon_metrics::SIDEBAR_TILE_INSET,
+        y + (h - size) * 0.5,
+        size,
+        size,
+    ]
 }
 
 /// The x where a tab row's title and subtitle begin.
 pub(in crate::app) fn tab_row_text_x(row: Rect) -> f32 {
     let tile = tab_row_tile(row);
-    tile[0] + tile[2] + 10.0
+    tile[0] + tile[2] + crate::app::icon_metrics::TILE_LABEL_GAP
 }
 
 /// `own_lens` is false when the caller draws one gliding lens under every row.
@@ -113,7 +118,7 @@ pub(super) fn draw_tab_row_with(
     }
     highlight(scene, r, false, keyed, pointer, colors, colors.surface);
     let tile_size = TILE_SIZE.min(h - 8.0);
-    let tile_x = x + 10.0;
+    let tile_x = x + crate::app::icon_metrics::SIDEBAR_TILE_INSET;
     let surface = if tab.active && !tab.expanded {
         crate::app::tokens::raised(colors.dark).0
     } else {
@@ -197,7 +202,7 @@ fn draw_pane_row(
         lens(scene, r, colors);
     }
     highlight(scene, r, false, keyed, pointer, colors, colors.surface);
-    let tile_size = 18.0_f32.min(h - 6.0);
+    let tile_size = crate::app::icon_metrics::TILE_COMPACT.min(h - 6.0);
     let surface = if pane.focused {
         crate::app::tokens::raised(colors.dark).0
     } else {
@@ -205,7 +210,10 @@ fn draw_pane_row(
     };
     tile(
         scene,
-        [x + 8.0, mid - tile_size * 0.5],
+        [
+            x + crate::app::icon_metrics::NESTED_TILE_INSET,
+            mid - tile_size * 0.5,
+        ],
         tile_size,
         pane.tile.as_deref().or(pane.process.as_deref()),
         None,
@@ -348,11 +356,12 @@ fn draw_rail_item(
     } else {
         colors.sidebar
     };
-    let top = y + (h - 32.0 - 5.0 - 13.0) * 0.5;
+    let rail = crate::app::icon_metrics::TILE_RAIL;
+    let top = y + (h - rail - 5.0 - 13.0) * 0.5;
     tile(
         scene,
-        [x + (w - 32.0) * 0.5, top],
-        32.0,
+        [x + (w - rail) * 0.5, top],
+        rail,
         tab.tile.as_deref().or(tab.process.as_deref()),
         tab.status,
         surface,
@@ -360,7 +369,7 @@ fn draw_rail_item(
         appearance,
     );
     scene.text(UiText {
-        rect: [x + 3.0, top + 32.0 + 5.0, w - 6.0, 13.0],
+        rect: [x + 3.0, top + rail + 5.0, w - 6.0, 13.0],
         text: tab.title.clone(),
         color: if tab.active {
             colors.sidebar_text
@@ -625,19 +634,25 @@ pub(in crate::app) fn draw_workspace_menu(
         let on = selected == index;
         if let SidebarMenuAction::Color(n) = action {
             let orb = swatch_color(n, colors);
+            let draw = crate::app::icon_metrics::ORB_SWATCH;
+            let drawn = [
+                rect[0] + (rect[2] - draw) * 0.5,
+                rect[1] + (rect[3] - draw) * 0.5,
+                draw,
+                draw,
+            ];
             crate::app::workspaces::orb(
                 scene,
                 [rect[0] + rect[2] * 0.5, rect[1] + rect[3] * 0.5],
-                rect[2],
+                draw,
                 orb,
             );
-            // The workspace's own colour is ringed; the row under the pointer or the keyboard
-            // gets the accent ring.
+            // Rings follow the drawn 18 pt circle. The 22 pt hit rect stays on `rect`.
             if menu.current_color == Some(n) {
                 shape(
                     scene,
-                    grow(rect, 3.0),
-                    (rect[2] + 6.0) * 0.5,
+                    grow(drawn, 3.0),
+                    (draw + 6.0) * 0.5,
                     NONE,
                     colors.text,
                 );
@@ -645,8 +660,8 @@ pub(in crate::app) fn draw_workspace_menu(
             if on {
                 shape(
                     scene,
-                    grow(rect, 5.0),
-                    (rect[2] + 10.0) * 0.5,
+                    grow(drawn, 5.0),
+                    (draw + 10.0) * 0.5,
                     NONE,
                     colors.accent,
                 );

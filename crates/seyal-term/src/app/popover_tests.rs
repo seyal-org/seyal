@@ -583,11 +583,15 @@ fn palette_rows_are_forty_points_tall_and_lead_with_a_tile() {
     assert_eq!(layout.rows.len(), 3);
     assert!(layout.rows.iter().all(|(_, r)| (r[3] - 40.0).abs() < 0.01));
     let scene = palette_scene(&app);
-    // A 22 pt tile per row, left of the title.
+    // An 18 pt tile per row, left of the title. Keycaps are 18 pt tall but not square tiles.
     let tiles = scene
         .shapes()
         .iter()
-        .filter(|s| (s.rect[2] - 22.0).abs() < 0.01 && (s.rect[3] - 22.0).abs() < 0.01)
+        .filter(|s| {
+            s.fill_end.is_some()
+                && (s.rect[2] - 18.0).abs() < 0.01
+                && (s.rect[3] - 18.0).abs() < 0.01
+        })
         .count();
     assert_eq!(tiles, 3);
     // 54 pt header, 18 pt panel radius.

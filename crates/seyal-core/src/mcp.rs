@@ -595,6 +595,8 @@ pub fn handle(
             if let Ok(info) = call("core.info", json!({})) {
                 let grant = &info["caller"];
                 tools.retain(|t| tool_permitted(grant, t["name"].as_str().unwrap_or_default()));
+            } else {
+                tools.retain(|t| t["name"] != "seyal_remote_open_session");
             }
             reply(json!({"tools": tools}))
         }

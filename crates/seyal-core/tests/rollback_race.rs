@@ -36,7 +36,6 @@ fn saves_racing_a_rollback_never_overwrite_the_restored_file() {
         let dir = common::unique_dir("rbrace");
         let files: Vec<(&str, PathBuf)> = vec![
             ("settings", dir.join("settings.json")),
-            ("tokens", dir.join("ext/tokens.json")),
             ("work", dir.join("work/work.json")),
             ("more", dir.join("more/more.json")),
         ];
@@ -51,11 +50,6 @@ fn saves_racing_a_rollback_never_overwrite_the_restored_file() {
                 .unwrap();
             rt.call("resume.rules", json!({"enabled": true, "rules": []}))
                 .unwrap();
-            rt.call(
-                "token.issue",
-                json!({"label":"d","kind":"device","subject":"pixel","scopes":["read"],"ttl_secs":600}),
-            )
-            .unwrap();
         }
         let legacy: Vec<Vec<u8>> = files.iter().map(|(_, f)| make_legacy(f)).collect();
         // The layout has its own backup naming; any older-build bytes will do for the restore.
@@ -72,9 +66,8 @@ fn saves_racing_a_rollback_never_overwrite_the_restored_file() {
                     let mut n = 0;
                     while !stop.load(Ordering::SeqCst) {
                         n += 1;
-                        let _ = match i % 5 {
-                            3 => rt.call("token.issue", json!({"label": format!("t{n}"), "kind": "device", "subject": "pixel", "scopes": ["read"], "ttl_secs": 600})),
-                            4 => rt.call("workspace.create", json!({"name": format!("w{n}")})),
+                        let _ = match i % 4 {
+                            3 => rt.call("workspace.create", json!({"name": format!("w{n}")})),
                             0 => rt.call("settings.set", json!({"key": "core.restore", "value": if n % 2 == 0 { "on" } else { "off" }})),
                             1 => rt.call("work.create", json!({"objective": format!("w{n}"), "owner": "me"})),
                             _ => rt.call("resume.rules", json!({"enabled": n % 2 == 0, "rules": []})),
@@ -108,7 +101,7 @@ fn saves_racing_a_rollback_never_overwrite_the_restored_file() {
         for f in health["frozen_stores"].as_array().unwrap() {
             assert_eq!(f["reason"], "rolled_back", "a fixed code, never text: {f}");
         }
-        for want in ["layout", "settings", "tokens", "work", "more"] {
+        for want in ["layout", "settings", "work", "more"] {
             assert!(
                 frozen.contains(&want),
                 "core.health reports {want} as frozen: {frozen:?}"
@@ -122,6 +115,37 @@ fn saves_racing_a_rollback_never_overwrite_the_restored_file() {
             );
         }
     }
+}
+
+#[test]
+fn token_rollback_is_unsupported_and_preserves_schema_two_and_legacy_backup() {
+    let dir = common::unique_dir("token-rollback-fence");
+    let rt = rt_in(&dir);
+    rt.call(
+        "token.issue",
+        json!({"label":"current","kind":"device","subject":"current","scopes":["read"],"ttl_secs":600}),
+    )
+    .unwrap();
+    let file = dir.join("ext/tokens.json");
+    let current = std::fs::read(&file).unwrap();
+    let envelope: Value = serde_json::from_slice(&current).unwrap();
+    assert_eq!(envelope["store_schema"], 2);
+    let backup = PathBuf::from(format!("{}.v0.bak", file.display()));
+    let legacy = serde_json::to_vec(&envelope["data"]).unwrap();
+    std::fs::write(&backup, &legacy).unwrap();
+
+    let error = rt
+        .call("state.rollback", json!({"store":"tokens"}))
+        .unwrap_err();
+    assert_eq!(error.code, "unsupported");
+    assert_eq!(std::fs::read(&file).unwrap(), current);
+    assert_eq!(std::fs::read(&backup).unwrap(), legacy);
+    assert!(rt
+        .call(
+            "token.issue",
+            json!({"label":"after refusal","kind":"device","subject":"after-refusal","scopes":["read"],"ttl_secs":600}),
+        )
+        .is_ok());
 }
 
 /// `core.health` is readable by every caller: a frozen store's reason is a fixed code, never the
