@@ -115,7 +115,13 @@ def check_workflow(name, text):
                     continue
                 if re.match(r"^\s*[\w-]+:\s*(?!read\b|none\b)\S", code[k]):
                     bad.append(f"{name}:{k + 1}: only read or none permissions allowed: {code[k].strip()}")
-        if re.search(r"\bsecrets\b(?!\.GITHUB_TOKEN\b)", l):
+        # Issue #182's release-only tap update has one narrowly scoped cross-repository token.
+        # Keep every other custom secret rejected; this exact binding is stable-release-only.
+        tap_secret = (
+            name == "release.yml"
+            and l.strip() == "GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}"
+        )
+        if re.search(r"\bsecrets\b(?!\.GITHUB_TOKEN\b)", l) and not tap_secret:
             bad.append(f"{name}:{i + 1}: secrets other than GITHUB_TOKEN; this repository's CI needs none: {l.strip()}")
         m = USES.match(lines[i]) if not lines[i].lstrip().startswith("#") else None
         if m and not m.group(1).startswith("./"):

@@ -3,9 +3,14 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing release tag in vYYYY.MM.DD format
+        description: New release tag in vYYYY.MM.DD format
         required: true
         type: string
+      prerelease:
+        description: Mark this GitHub release as a pre-release
+        required: true
+        default: false
+        type: boolean
 
 concurrency:
   group: release-${{ inputs.tag }}
@@ -16,8 +21,6 @@ jobs:
     if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: macos-15
     timeout-minutes: 90
-    outputs:
-      tag_sha: ${{ steps.tag.outputs.sha }}
     permissions:
       contents: read
     env:
@@ -28,7 +31,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      - name: Check out the tagged release commit
+      - name: Validate release tag
         id: tag
         run: |
           python3 -I - "$RELEASE_TAG" <<'PY'
@@ -44,13 +47,10 @@ jobs:
           except ValueError:
               sys.exit("Expected a valid calendar date in the release tag")
           PY
-          commit=$(git rev-parse --verify "refs/tags/$RELEASE_TAG^{commit}")
-          git merge-base --is-ancestor "$commit" HEAD || {
-            echo "The tag must point to a commit on the default branch."
+          if git ls-remote --exit-code --tags origin "refs/tags/$RELEASE_TAG" >/dev/null; then
+            echo "The release tag already exists; choose a new tag."
             exit 1
-          }
-          git checkout --detach "$commit"
-          printf 'sha=%s\n' "$(git rev-parse "refs/tags/$RELEASE_TAG")" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Build the Apple Silicon app
         run: |
@@ -73,6 +73,11 @@ jobs:
           ditto -x -k "$archive" "$work"
           codesign --verify --strict "$work/Seyal.app"
           test -x "$work/Seyal.app/Contents/MacOS/seyalctl"
+          if unzip -Z1 "$archive" | grep -v '^Seyal[.]app/'; then
+            echo "The direct-download archive must contain only Seyal.app."
+            exit 1
+          fi
+          (cd dist && shasum -a 256 "Seyal-${RELEASE_TAG#v}-darwin-arm64.app.zip" > SHA256SUMS)
           python3 -I scripts/homebrew-cask.py "$archive" > dist/seyal.rb
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -95,14 +100,35 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          EXPECTED_TAG_SHA: ${{ needs.build.outputs.tag_sha }}
+          RELEASE_TAG: ${{ inputs.tag }}
+          PRERELEASE: ${{ inputs.prerelease }}
+          RELEASE_COMMIT: ${{ github.sha }}
+        run: |
+          tag_object=$(gh api --method POST "repos/$GH_REPO/git/tags" \
+            -f tag="$RELEASE_TAG" -f message="Seyal ${RELEASE_TAG#v}" \
+            -f object="$RELEASE_COMMIT" -f type=commit --jq .sha)
+          gh api --method POST "repos/$GH_REPO/git/refs" \
+            -f ref="refs/tags/$RELEASE_TAG" -f sha="$tag_object" >/dev/null
+          release_args=(--verify-tag --generate-notes --title "Seyal ${RELEASE_TAG#v}")
+          if [ "$PRERELEASE" = "true" ]; then
+            release_args+=(--prerelease)
+          fi
+          gh release create "$RELEASE_TAG" "${release_args[@]}" \
+            "dist/Seyal-${RELEASE_TAG#v}-darwin-arm64.app.zip" dist/SHA256SUMS dist/seyal.rb
+
+      - name: Update the Homebrew tap
+        if: ${{ !inputs.prerelease }}
+        env:
+          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
           RELEASE_TAG: ${{ inputs.tag }}
         run: |
-          tag_sha=$(gh api "repos/$GH_REPO/git/ref/tags/$RELEASE_TAG" --jq .object.sha)
-          test "$tag_sha" = "$EXPECTED_TAG_SHA" || {
-            echo "The release tag changed after the build."
-            exit 1
-          }
-          gh release create "$RELEASE_TAG" --verify-tag --generate-notes \
-            --title "Seyal ${RELEASE_TAG#v}" \
-            "dist/Seyal-${RELEASE_TAG#v}-darwin-arm64.app.zip" dist/seyal.rb
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::notice::HOMEBREW_TAP_TOKEN is not configured; update Casks/seyal.rb manually."
+            exit 0
+          fi
+          tap_sha=$(gh api repos/seyal-org/homebrew-tap/contents/Casks/seyal.rb --jq .sha)
+          gh api --method PUT repos/seyal-org/homebrew-tap/contents/Casks/seyal.rb \
+            -f message="Update Seyal cask to ${RELEASE_TAG#v}" \
+            -f content="$(base64 < dist/seyal.rb | tr -d '\n')" \
+            -f branch=main \
+            -f sha="$tap_sha"

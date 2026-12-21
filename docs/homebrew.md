@@ -11,19 +11,26 @@ in `vYYYY.MM.DD` format. The workflow uses the date for the app bundle, GitHub
 release assets, and cask version. Cargo package versions follow their own
 release schedule.
 
-After merging the workflow, a maintainer tags the intended commit on the
-default branch and dispatches the workflow from that branch.
+After merging the workflow, dispatch it from the default branch with a new
+date-based tag. Select **Pre-release** for a tester build. The workflow creates
+the tag on the selected default-branch commit, builds and publishes the app,
+and updates `Casks/seyal.rb` in `seyal-org/homebrew-tap`.
 
 ```sh
-git tag -a v2026.12.15 -m 'Seyal 2026.12.15' RELEASE_COMMIT_SHA
-git push origin refs/tags/v2026.12.15
-gh workflow run release.yml --ref main -f tag=v2026.12.15
+gh workflow run release.yml --ref main -f tag=v2026.12.21 -f prerelease=true
 ```
 
-The workflow builds the tagged commit with an ad-hoc signature and verifies
-the extracted release archive before publishing. The GitHub release contains
-`Seyal-2026.12.15-darwin-arm64.app.zip` and `seyal.rb`, which pins the archive
-by tag and SHA-256. Keep tags and published archives fixed after release.
+Set the repository secret `HOMEBREW_TAP_TOKEN` to a token that can update
+`seyal-org/homebrew-tap`. The workflow refuses an existing tag, creates a new
+tag for the selected `main` commit after the build passes, and verifies the
+release archive before publishing. The GitHub release includes
+`Seyal-YYYY.MM.DD-darwin-arm64.app.zip`, `SHA256SUMS`, and `seyal.rb`.
+The zip contains only `Seyal.app`; it includes the app's executable and
+resources, with no source checkout or repository files. People who do not use
+Homebrew can download the zip from the release page, verify it with
+`shasum -a 256 -c SHA256SUMS`, then extract `Seyal.app` to Applications.
+Pre-releases are available as direct downloads and do not update the stable
+Homebrew cask. Keep tags and published archives fixed after release.
 
 The workflow builds the bundle with `SEYAL_BUNDLE_VERSION` set to the date, and
 `scripts/bundle-mac.sh` passes it to the compiler as `SEYAL_RELEASE`. The binary's
@@ -32,10 +39,10 @@ built without it never offers an upgrade.
 
 ## Publish the cask
 
-Copy the release's `seyal.rb` to `Casks/seyal.rb` in the
-`seyal-org/homebrew-tap` repository. The tap name is `seyal-org/tap`.
-Test the cask from a tap checkout on Apple Silicon macOS before merging.
-After merging, testers can use either command.
+The workflow copies the generated `seyal.rb` into `Casks/seyal.rb` in the
+`seyal-org/homebrew-tap` repository using `HOMEBREW_TAP_TOKEN`. The tap name is
+`seyal-org/tap`.
+Testers can use either command.
 
 ```sh
 brew install --cask seyal-org/tap/seyal
