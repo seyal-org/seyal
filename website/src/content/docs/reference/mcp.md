@@ -63,6 +63,10 @@ Set `SEYAL_MCP_PROFILE=full` in the client environment to list all tools availab
 
 **Not in release 2026.12.16.** To cancel a wait, send a `notifications/cancelled` notification with the wait's original JSON-RPC ID in `params.requestId`. The matching wait ends with error `-32800` on its original ID. Other waits continue.
 
+**Not in release 2026.12.16.** When the client narrows the adapter with `core.restrict`, the adapter applies the same restriction to the connection of every later wait. It keeps up to 32 distinct restrictions for each adapter process. Repeating a restriction it already applied always works. A new one past that limit is refused with `too many distinct restrictions in one session` and is not sent. Restart the adapter to start over.
+
+**Not in release 2026.12.16.** If Seyal refuses a restriction, the connection that asked holds no access. If the connection fails after the restriction was sent, the adapter cannot tell whether it applied. In both cases the adapter refuses later waits and reconnections with an error that ends `restart the adapter`, so no connection holds more than you asked for. A restriction that could not be sent at all changes nothing: retry it. Losing the daemon between calls is not a refusal: the adapter reconnects on the next call and applies the restrictions again.
+
 ## Revoke access
 
 Set `mcp.grant` to `false` to disable the shared profile. Seyal immediately invokes cleanup for jobs, agents and sessions tracked under that grant. It refuses each shared-profile connection's next call. You can also switch off **Integrate with installed agents** in **Settings > Agents** (**Not in release 2026.12.16**).

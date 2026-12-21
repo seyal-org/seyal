@@ -224,8 +224,10 @@ pub fn ensure_running(
 
 /// What the MCP client narrowed itself to with `core.restrict`, so the connections that carry its
 /// waits hold no more than the routine one. Bounded: repeats are not stored and the number of
-/// distinct restrictions is capped. A refused restriction may have left the routine connection
-/// with less than before, so later connections stay closed rather than hold more.
+/// distinct restrictions is capped. A restriction that was refused, or sent with no trustworthy
+/// reply, may have left the routine connection with less than before (a refusal clears its
+/// grant), so later connections stay closed rather than hold more. Only a request that was
+/// provably never run leaves the record as it was.
 #[derive(Default)]
 struct Narrowing {
     applied: Vec<serde_json::Value>,
@@ -234,7 +236,7 @@ struct Narrowing {
 
 impl Narrowing {
     const MAX: usize = 32;
-    const CLOSED: &str = "a restriction was refused earlier in this session; restart the adapter";
+    const CLOSED: &str = "a restriction was refused or may not have applied earlier in this session; restart the adapter";
 
     const FULL: &str = "too many distinct restrictions in one session";
 
@@ -243,12 +245,20 @@ impl Narrowing {
         self.applied.contains(params) || self.applied.len() < Self::MAX
     }
 
-    fn record(&mut self, params: serde_json::Value, result: &Result<serde_json::Value, String>) {
+    fn record(
+        &mut self,
+        params: serde_json::Value,
+        result: &Result<serde_json::Value, crate::client::ClientError>,
+    ) {
+        use crate::client::ClientError;
         match result {
             Ok(_) if !self.applied.contains(&params) => self.applied.push(params),
             Ok(_) => {}
-            // The daemon went away: nothing was decided, and the next connection starts over.
-            Err(e) if e.contains("daemon closed") => {}
+            // Never run: no connection, or the frame was not written whole (a service never runs
+            // an incomplete frame). The grant is as it was; the caller was told it failed.
+            Err(ClientError::Connect(_) | ClientError::Link(_)) => {}
+            // Refused (the daemon then clears the connection's grant), or sent whole with no
+            // trustworthy reply: the daemon may hold less than this record says.
             Err(_) => self.failed = true,
         }
     }
@@ -348,21 +358,22 @@ fn adapter_call(
             {
                 return Err(Narrowing::FULL.into());
             }
-            let r = match client.as_mut() {
-                Some(c) => c.call(action, params.clone()).map_err(|e| e.to_string()),
-                None => Err("not connected to seyald".to_string()),
+            let Some(c) = client.as_mut() else {
+                return Err("not connected to seyald".to_string());
             };
+            // Typed until the decision: a refusal, a lost reply and an unsent request differ.
+            let r = c.call(action, params.clone());
             if action == "core.restrict" {
                 narrowed
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .record(params, &r);
             }
-            if r.as_ref().is_err_and(|e| e.contains("daemon closed")) {
+            if r.as_ref().is_err_and(crate::client::ClientError::is_link) {
                 client = None;
                 restricted = false;
             }
-            r
+            r.map_err(|e| e.to_string())
         },
     )
 }
@@ -409,11 +420,34 @@ mod narrowing_tests {
     }
 
     #[test]
-    fn a_refused_restriction_closes_later_connections_but_a_lost_daemon_does_not() {
-        let mut n = Narrowing::default();
-        n.record(json!({}), &Err("daemon closed the connection".into()));
-        assert!(!n.failed);
-        n.record(json!({"profile": "nope"}), &Err("no profile nope".into()));
-        assert!(n.failed);
+    fn only_a_restriction_never_sent_leaves_later_connections_open() {
+        use crate::{client::ClientError, proto::ErrorBody, proto::FrameError};
+        let unsent = [
+            ClientError::Link("broken pipe".into()),
+            ClientError::Connect(std::io::Error::other("connection refused")),
+        ];
+        for e in unsent {
+            let mut n = Narrowing::default();
+            n.record(json!({"scopes": ["read"]}), &Err(e));
+            assert!(!n.failed);
+            assert!(n.applied.is_empty());
+        }
+        // A refusal whose text reads like a lost daemon, a reply lost after sending, and a broken
+        // reply stream all close later connections.
+        let closing = [
+            ClientError::Service(ErrorBody::new(
+                "invalid_params",
+                "no profile daemon closed the connection",
+            )),
+            ClientError::OutcomeUnknown("daemon closed the connection before replying".into()),
+            ClientError::Frame(FrameError::Truncated),
+        ];
+        for e in closing {
+            let label = e.to_string();
+            let mut n = Narrowing::default();
+            n.record(json!({"profile": "daemon closed"}), &Err(e));
+            assert!(n.failed, "{label}");
+            assert!(n.applied.is_empty(), "{label}");
+        }
     }
 }

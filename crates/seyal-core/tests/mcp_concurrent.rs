@@ -1,6 +1,6 @@
 //! The MCP stdio adapter does not let one request hold up the ones behind it (#134): a long
 //! `agent.wait` runs on its own daemon connection, so a quick call on the same stdio stream is
-//! answered while it is still waiting. Dispatch tests use scripted calls, and the EOF regression uses a real daemon.
+//! answered while it is still waiting. Dispatch tests use scripted calls; the EOF, refused-restriction and lost-daemon regressions use a real daemon and the real adapter.
 //!
 //! Nothing here depends on timing: a blocked call is released by something the test observes (a
 //! reply line, another call), and a lost wake-up would show as a failed assertion, not a hang
@@ -105,6 +105,50 @@ fn text(r: &Value) -> String {
         .as_str()
         .unwrap()
         .to_string()
+}
+
+/// The real stdio adapter on `socket`, with no inherited token or scopes.
+fn real_adapter(
+    socket: &std::path::Path,
+) -> (
+    std::process::Child,
+    std::process::ChildStdin,
+    std::io::BufReader<std::process::ChildStdout>,
+) {
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_seyal-mcp"))
+        .env("SEYAL_SOCKET", socket)
+        .env_remove("SEYAL_TOKEN")
+        .env_remove("SEYAL_PANE_TOKEN")
+        .env_remove("SEYAL_SCOPES")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let input = child.stdin.take().unwrap();
+    let output = std::io::BufReader::new(child.stdout.take().unwrap());
+    (child, input, output)
+}
+
+/// Sends one `seyal_call` and returns its reply line.
+fn call_action(
+    input: &mut impl Write,
+    output: &mut impl BufRead,
+    id: u64,
+    action: &str,
+    params: Value,
+) -> Value {
+    let msg = json!({"jsonrpc":"2.0","id":id,"method":"tools/call",
+        "params":{"name":"seyal_call","arguments":{"action":action,"params":params}}});
+    writeln!(input, "{msg}").unwrap();
+    let mut line = String::new();
+    output.read_line(&mut line).unwrap();
+    let reply: Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(reply["id"], id, "{reply}");
+    reply
+}
+
+fn is_error(reply: &Value) -> bool {
+    reply["result"]["isError"] == true
 }
 
 #[test]
@@ -654,4 +698,132 @@ fn eof_cancels_an_active_daemon_wait_and_releases_its_slot() {
     drop(input);
     assert!(bridge.wait().unwrap().success());
     rt.shutdown(Duration::from_secs(5));
+}
+
+#[test]
+fn a_refused_restriction_that_reads_like_a_lost_daemon_keeps_later_waits_closed() {
+    use seyal_core::{limits::Gauges, runtime::Runtime, server};
+
+    let rt = Runtime::new();
+    let session = rt
+        .call(
+            "session.create",
+            json!({"argv": ["/bin/sh", "-c", "sleep 120"]}),
+        )
+        .unwrap()["session"]
+        .clone();
+    let socket = common::unique_socket("mcp-refused");
+    let gauges = Arc::new(Gauges::default());
+    std::thread::spawn({
+        let (rt, socket, gauges) = (rt.clone(), socket.clone(), gauges.clone());
+        move || server::serve_new_with(rt, &socket, gauges, || {}).unwrap()
+    });
+    common::wait_ready(&socket);
+    let (mut adapter, mut input, mut output) = real_adapter(&socket);
+
+    // The daemon refuses the unknown profile and names it in its reply.
+    let refused = call_action(
+        &mut input,
+        &mut output,
+        1,
+        "core.restrict",
+        json!({"profile": "daemon closed"}),
+    );
+    assert!(is_error(&refused), "{refused}");
+    assert!(
+        text(&refused).contains("no profile daemon closed"),
+        "the refusal must read like a lost daemon for this test to mean anything: {refused}"
+    );
+    // A wait runs on a new connection: it must not get the grant the refusal took away.
+    let wait = call_action(
+        &mut input,
+        &mut output,
+        2,
+        "session.wait",
+        json!({"session": session, "contains": "never", "timeout_ms": 100}),
+    );
+    assert!(is_error(&wait), "{wait}");
+    assert!(text(&wait).contains("restart the adapter"), "{wait}");
+    assert!(!text(&wait).contains("timed_out"), "the wait ran: {wait}");
+    // The refused routine connection holds nothing either.
+    let list = call_action(&mut input, &mut output, 3, "session.list", json!({}));
+    assert!(is_error(&list), "{list}");
+
+    drop(input);
+    assert!(adapter.wait().unwrap().success());
+    rt.shutdown(Duration::from_secs(5));
+}
+
+#[test]
+fn a_lost_daemon_is_not_a_refusal_and_reconnects_keep_the_restriction() {
+    use seyal_core::client::Client;
+    use std::process::{Child, Command, Stdio};
+
+    let dir = common::unique_dir("mcp-lost");
+    let socket = dir.join("core.sock");
+    let start = || -> Child {
+        Command::new(env!("CARGO_BIN_EXE_seyald"))
+            .arg(&socket)
+            .env("SEYAL_STATE_DIR", &dir)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap()
+    };
+    let scopes = |reply: &Value| -> Value {
+        serde_json::from_str::<Value>(&text(reply)).unwrap()["caller"]["scopes"].clone()
+    };
+    let mut daemon = start();
+    common::wait_ready(&socket);
+    let (mut adapter, mut input, mut output) = real_adapter(&socket);
+
+    let narrowed = call_action(
+        &mut input,
+        &mut output,
+        1,
+        "core.restrict",
+        json!({"scopes": ["read"]}),
+    );
+    assert!(!is_error(&narrowed), "{narrowed}");
+    let info = call_action(&mut input, &mut output, 2, "core.info", json!({}));
+    assert_eq!(scopes(&info), json!(["read"]), "{info}");
+
+    // The daemon dies between calls and a new one serves the same socket.
+    daemon.kill().unwrap();
+    daemon.wait().unwrap();
+    let mut daemon = start();
+    common::wait_ready(&socket);
+
+    // The routine connection's next call fails on the dead link; that is not a refusal.
+    let lost = call_action(&mut input, &mut output, 3, "session.list", json!({}));
+    assert!(is_error(&lost), "{lost}");
+    assert!(!text(&lost).contains("restart the adapter"), "{lost}");
+    // The next call reconnects and the earlier restriction is applied again.
+    let info = call_action(&mut input, &mut output, 4, "core.info", json!({}));
+    assert!(!is_error(&info), "{info}");
+    assert_eq!(scopes(&info), json!(["read"]), "{info}");
+    // A wait on its own new connection is open and runs.
+    let mut setup = Client::connect(&socket).unwrap();
+    let session = setup
+        .call(
+            "session.create",
+            json!({"argv": ["/bin/sh", "-c", "sleep 120"]}),
+        )
+        .unwrap()["session"]
+        .clone();
+    let wait = call_action(
+        &mut input,
+        &mut output,
+        5,
+        "session.wait",
+        json!({"session": session, "contains": "never", "timeout_ms": 100}),
+    );
+    assert!(text(&wait).contains("timed_out"), "{wait}");
+    assert!(!text(&wait).contains("restart the adapter"), "{wait}");
+
+    drop(input);
+    assert!(adapter.wait().unwrap().success());
+    setup.call("core.stop", json!({})).ok();
+    let _ = daemon.wait();
 }
