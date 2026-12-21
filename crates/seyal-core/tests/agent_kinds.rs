@@ -7,7 +7,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 use serde_json::json;
-use seyal_core::agents::manifest::Manifest;
+use seyal_core::agents::manifest::{Manifest, Store};
 use seyal_core::integrations::{Outcome, register_in, registrable};
 
 /// Lines naming a built-in kind as a string literal.
@@ -233,4 +233,85 @@ fn setup_previews_the_active_profile_without_running_it_and_requires_consent() {
     assert!(String::from_utf8_lossy(&denied.stderr).contains("requires consent"));
     assert!(!marker.exists());
     rt.shutdown(Duration::from_secs(5));
+}
+
+const CAPABILITIES: [&str; 6] = [
+    "resume",
+    "mcp_list",
+    "mcp_add",
+    "hooks",
+    "legacy_hooks",
+    "transcript",
+];
+
+/// A stock kind's entry as an override written before the capability fields existed: everything
+/// the entry had then, nothing of what came later.
+fn old_override(kind: &str) -> serde_json::Value {
+    let mut entry = serde_json::to_value(&Manifest::builtin().kinds[kind]).unwrap();
+    for field in CAPABILITIES {
+        entry.as_object_mut().unwrap().remove(field);
+    }
+    entry
+}
+
+#[test]
+fn an_older_override_of_a_stock_kind_keeps_the_capabilities_it_never_named() {
+    let stock = Manifest::builtin();
+    let kind = "claude";
+    let text = json!({"version": 1, "kinds": {kind: old_override(kind)}}).to_string();
+    let mut store = Store::default();
+    // Nothing it executes differs from what is active, so no approval is asked for it.
+    assert!(store.exec_changes(&text).is_empty());
+    store.load(&text, "inline", None).unwrap();
+    let (got, want) = (&store.active.manifest.kinds[kind], &stock.kinds[kind]);
+    assert!(!want.resume.is_empty() && want.hooks.is_some() && want.transcript.is_some());
+    assert_eq!(got.resume, want.resume);
+    assert_eq!(got.mcp_list, want.mcp_list);
+    assert_eq!(got.mcp_add, want.mcp_add);
+    assert_eq!(got.hooks, want.hooks);
+    assert_eq!(got.legacy_hooks, want.legacy_hooks);
+    assert_eq!(got.transcript, want.transcript);
+    // Loading it again changes nothing either.
+    store.load(&text, "inline", None).unwrap();
+    assert_eq!(store.active.manifest.kinds[kind].hooks, want.hooks);
+}
+
+#[test]
+fn a_capability_an_override_names_is_taken_as_written_even_when_emptied() {
+    let stock = Manifest::builtin();
+    let kind = "claude";
+    let mut entry = old_override(kind);
+    entry["resume"] = json!([]);
+    entry["hooks"] = json!(null);
+    let text = json!({"version": 1, "kinds": {kind: entry}}).to_string();
+    let mut store = Store::default();
+    // Removing a capability changes what the kind does: that still needs approval.
+    assert_eq!(store.exec_changes(&text), [kind]);
+    store.load(&text, "inline", None).unwrap();
+    let got = &store.active.manifest.kinds[kind];
+    assert!(got.resume.is_empty() && got.hooks.is_none());
+    assert_eq!(got.transcript, stock.kinds[kind].transcript);
+    assert_eq!(got.mcp_add, stock.kinds[kind].mcp_add);
+    // A later entry that leaves them out keeps the removal.
+    let text = json!({"version": 1, "kinds": {kind: old_override(kind)}}).to_string();
+    store.load(&text, "inline", None).unwrap();
+    assert!(store.active.manifest.kinds[kind].hooks.is_none());
+}
+
+#[test]
+fn a_changed_command_in_an_older_override_still_needs_approval_and_custom_kinds_inherit_nothing() {
+    let mut store = Store::default();
+    let mut entry = old_override("claude");
+    entry["command"] = json!(["other-claude"]);
+    let text = json!({"version": 1, "kinds": {"claude": entry}}).to_string();
+    assert_eq!(store.exec_changes(&text), ["claude"]);
+    // A rule-only entry has no launch command: it cannot take the stock MCP registration.
+    let rules = json!({"version": 1, "kinds": {"claude": {"rules": []}}}).to_string();
+    store.load(&rules, "inline", None).unwrap();
+    assert!(store.active.manifest.kinds["claude"].mcp_add.is_empty());
+    assert!(store.active.manifest.kinds["claude"].hooks.is_some());
+    // A kind that is not a stock one is taken whole, as before.
+    let custom = json!({"version": 1, "kinds": {"zeta": {"command": ["zeta"]}}}).to_string();
+    store.load(&custom, "inline", None).unwrap();
+    assert!(store.active.manifest.kinds["zeta"].hooks.is_none());
 }

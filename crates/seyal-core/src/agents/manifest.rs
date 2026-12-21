@@ -962,7 +962,64 @@ fn exec_differs(a: &KindManifest, b: &KindManifest) -> bool {
         || a.transcript != b.transcript
 }
 
+/// The capability fields added after the first manifest release. An entry that omits one keeps
+/// what the kind already has; an entry that names it (an empty list, `null`) replaces it.
+const CAPABILITY_FIELDS: [&str; 6] = [
+    "resume",
+    "mcp_list",
+    "mcp_add",
+    "hooks",
+    "legacy_hooks",
+    "transcript",
+];
+
 impl Store {
+    /// Parses `text` and, for each built-in kind it overrides, keeps the active entry's capability
+    /// fields (resume, MCP registration, hook profiles, transcript) that the text leaves out. A
+    /// manifest written before they existed would otherwise replace the whole record and silently
+    /// drop them after an upgrade. A field the text does name, even emptied, is taken as written.
+    /// MCP registration is kept only for an entry that has a launch command, which it needs.
+    fn parse_incoming(&self, text: &str) -> Result<Manifest, String> {
+        let mut incoming: Manifest =
+            serde_json::from_str(text).map_err(|e| format!("malformed manifest: {e}"))?;
+        let raw: Value =
+            serde_json::from_str(text).map_err(|e| format!("malformed manifest: {e}"))?;
+        let stock = Manifest::builtin();
+        for (name, kind) in incoming.kinds.iter_mut() {
+            let Some(active) = stock
+                .kinds
+                .contains_key(name)
+                .then(|| self.active.manifest.kinds.get(name))
+                .flatten()
+            else {
+                continue;
+            };
+            let named = |field: &str| raw["kinds"][name.as_str()].get(field).is_some();
+            let [resume, mcp_list, mcp_add, hooks, legacy_hooks, transcript] = CAPABILITY_FIELDS;
+            if !named(resume) {
+                kind.resume = active.resume.clone();
+            }
+            if !kind.command.is_empty() {
+                if !named(mcp_list) {
+                    kind.mcp_list = active.mcp_list.clone();
+                }
+                if !named(mcp_add) {
+                    kind.mcp_add = active.mcp_add.clone();
+                }
+            }
+            if !named(hooks) {
+                kind.hooks = active.hooks.clone();
+            }
+            if !named(legacy_hooks) {
+                kind.legacy_hooks = active.legacy_hooks.clone();
+            }
+            if !named(transcript) {
+                kind.transcript = active.transcript.clone();
+            }
+        }
+        Ok(incoming)
+    }
+
     /// Kinds already in the active manifest whose incoming entry would change what a launch
     /// executes (command, resume form, model/effort/permission arguments) or which file a hook
     /// installer edits and what it runs (the `hooks` profile), or which files `thread.transcript`
@@ -970,7 +1027,7 @@ impl Store {
     /// they only affect how a screen is read. A manifest that does not parse yields no names
     /// here; `load` reports that error itself.
     pub fn exec_changes(&self, text: &str) -> Vec<String> {
-        let Ok(incoming) = serde_json::from_str::<Manifest>(text) else {
+        let Ok(incoming) = self.parse_incoming(text) else {
             return Vec::new();
         };
         let mut out: Vec<String> = incoming
@@ -1006,8 +1063,7 @@ impl Store {
         if text.len() > 256 * 1024 {
             return Err("manifest too large".into());
         }
-        let incoming: Manifest =
-            serde_json::from_str(text).map_err(|e| format!("malformed manifest: {e}"))?;
+        let incoming = self.parse_incoming(text)?;
         incoming.validate()?;
         let mut merged = self.active.manifest.clone();
         for (k, v) in incoming.kinds {

@@ -43,6 +43,8 @@ If you expect a prompt but see no blocked state, inspect the pane directly. A ne
 
 Detection manifests describe process names and terminal patterns for particular agent kinds. Inspect the active manifest with `agent.manifest`. If you maintain custom rules, use `agent.manifest_load` to merge a local manifest, and `agent.manifest_rollback` to restore the previous one. Invalid manifests leave the active rules in place. A load that changes what an existing agent kind launches (its command, resume form, or model, effort and permission arguments) or which hooks it installs (its `hooks` profile, see [agent integrations](/agents/integrations/)) needs the `approve` scope, so a token or MCP grant can tune detection rules but cannot swap the program a kind runs. **Not in release 2026.12.16**
 
+**Not in release 2026.12.16.** An entry for a built-in kind that leaves out `resume`, `mcp_list`, `mcp_add`, `hooks`, `legacy_hooks` or `transcript` (as every manifest written before they existed does) keeps what the kind already has for them. An entry that names one replaces it, and an empty list or `null` removes it; removing one needs the `approve` scope, like any change to what a kind runs. MCP registration is kept only for an entry that has a launch `command`.
+
 Use a descriptive name when [starting a tracked agent](/agents/automation/). To add a display alias or labels to an existing agent, run `agent.label` with its registered name. For example, after finding an agent named `review` with `agent.list`:
 
 ```sh
