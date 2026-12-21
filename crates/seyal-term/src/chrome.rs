@@ -188,7 +188,7 @@ pub(super) fn icon(scene: &mut UiScene, center: Point, kind: Icon, color: UiColo
                 _ => bar(scene, [-6.0, -0.6, 12.0, 1.25]),
             }
         }
-        // Chevrons are thin (1.5 pt): they are disclosure marks, not controls.
+        // Chevrons are drawn at 1.5 pt, then scaled 0.9 about the centre (1.35 pt).
         Icon::ChevronRight => {
             diagonal_wide(scene, 1.5, -2.0, -4.0, 2.0, 0.0);
             diagonal_wide(scene, 1.5, 2.0, 0.0, -2.0, 4.0);
@@ -283,8 +283,8 @@ pub(super) fn icon(scene: &mut UiScene, center: Point, kind: Icon, color: UiColo
                 });
             }
         }
-        // A light 11 pt cross (1.4 pt stroke): a dismiss mark, not a control, so it never reads
-        // bolder than the text beside it.
+        // A light 11 pt cross (1.4 pt stroke), then scaled 0.9 about the centre: a dismiss mark,
+        // not a control, so it never reads bolder than the text beside it.
         Icon::Close => {
             diagonal_wide(scene, 1.4, -3.2, -3.2, 3.2, 3.2);
             diagonal_wide(scene, 1.4, 3.2, -3.2, -3.2, 3.2);

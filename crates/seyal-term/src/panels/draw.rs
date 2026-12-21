@@ -634,19 +634,25 @@ pub(in crate::app) fn draw_workspace_menu(
         let on = selected == index;
         if let SidebarMenuAction::Color(n) = action {
             let orb = swatch_color(n, colors);
+            let draw = crate::app::icon_metrics::ORB_SWATCH;
+            let drawn = [
+                rect[0] + (rect[2] - draw) * 0.5,
+                rect[1] + (rect[3] - draw) * 0.5,
+                draw,
+                draw,
+            ];
             crate::app::workspaces::orb(
                 scene,
                 [rect[0] + rect[2] * 0.5, rect[1] + rect[3] * 0.5],
-                crate::app::icon_metrics::ORB_SWATCH,
+                draw,
                 orb,
             );
-            // The workspace's own colour is ringed; the row under the pointer or the keyboard
-            // gets the accent ring.
+            // Rings follow the drawn 18 pt circle. The 22 pt hit rect stays on `rect`.
             if menu.current_color == Some(n) {
                 shape(
                     scene,
-                    grow(rect, 3.0),
-                    (rect[2] + 6.0) * 0.5,
+                    grow(drawn, 3.0),
+                    (draw + 6.0) * 0.5,
                     NONE,
                     colors.text,
                 );
@@ -654,8 +660,8 @@ pub(in crate::app) fn draw_workspace_menu(
             if on {
                 shape(
                     scene,
-                    grow(rect, 5.0),
-                    (rect[2] + 10.0) * 0.5,
+                    grow(drawn, 5.0),
+                    (draw + 10.0) * 0.5,
                     NONE,
                     colors.accent,
                 );

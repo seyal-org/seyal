@@ -252,9 +252,10 @@ pub(super) const ROW_TWO_LINE: f32 = 46.0;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Leading<'a> {
     None,
-    /// A 14 pt chrome icon in the secondary text colour.
+    /// A chrome icon drawn at 14 pt and scaled 0.9 about its centre, in the secondary text colour.
     Icon(Icon),
-    /// A 14 pt line glyph from the menu set (pen, folder, copy, trash, title bar).
+    /// A line glyph from the menu set (pen, folder, copy, trash, title bar), drawn at 14 pt and
+    /// scaled 0.9 about its centre.
     Glyph(super::menu_glyphs::Glyph),
     /// A glyph tile: 18 pt, or 20 pt on a two-line row.
     Tile(TileKind<'a>),
@@ -1145,7 +1146,8 @@ pub(super) fn segmented(
 pub(super) enum HeaderStyle {
     /// A list group head (inbox): title, count, trailing hint. Padding 8 10 4.
     Group,
-    /// A menu caption: small tertiary title with an optional 14 pt icon. Padding 7 12 4.
+    /// A menu caption: small tertiary title with an optional icon drawn at 14 pt and scaled 0.9.
+    /// Padding 7 12 4.
     Caption(Option<Icon>),
 }
 

@@ -578,6 +578,58 @@ fn a_tab_menu_offers_to_move_the_tabs_and_the_workspace_menu_has_a_swatch_row() 
         app.panels.workspace_menu.as_ref().unwrap().current_color,
         Some(3)
     );
+    let menu = app.panels.workspace_menu.as_ref().unwrap();
+    let selected = menu
+        .actions
+        .iter()
+        .position(|a| *a == Color(3))
+        .expect("the current colour swatch");
+    let mut scene = crate::app::gpu::UiScene::default();
+    crate::app::panels::draw_workspace_menu(
+        &mut scene,
+        menu,
+        1200.0,
+        720.0,
+        selected,
+        app.chrome_colors(),
+    );
+    let swatches: Vec<_> = scene
+        .shapes()
+        .into_iter()
+        .filter(|s| s.radial.is_some())
+        .collect();
+    assert!(
+        swatches.iter().all(|s| (s.rect[2] - 18.0).abs() < 0.01),
+        "colour-menu swatches draw at 18 pt"
+    );
+    let rings: Vec<_> = scene
+        .shapes()
+        .into_iter()
+        .filter(|s| {
+            s.radial.is_none()
+                && s.fill[3] == 0
+                && (s.rect[2] - s.rect[3]).abs() < 0.01
+                && (s.rect[2] - 24.0).abs() < 0.01
+        })
+        .collect();
+    assert!(
+        !rings.is_empty(),
+        "the current-colour ring is 24 pt around the 18 pt swatch"
+    );
+    let selected_rings: Vec<_> = scene
+        .shapes()
+        .into_iter()
+        .filter(|s| {
+            s.radial.is_none()
+                && s.fill[3] == 0
+                && (s.rect[2] - s.rect[3]).abs() < 0.01
+                && (s.rect[2] - 28.0).abs() < 0.01
+        })
+        .collect();
+    assert!(
+        !selected_rings.is_empty(),
+        "the selected ring is 28 pt around the 18 pt swatch"
+    );
 }
 
 #[test]

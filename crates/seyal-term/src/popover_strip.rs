@@ -8,7 +8,7 @@ use crate::app::kit::{
     text_width,
 };
 use crate::app::motion::{self, Curve};
-use crate::app::pane_close::{Focus, Layout, ToastLayout};
+use crate::app::pane_close::{Focus, Layout, TOAST_TEXT_X, TOAST_TILE, ToastLayout};
 use crate::app::process_tile::TileKind;
 use crate::app::scene::Geometry;
 use std::time::Instant;
@@ -155,15 +155,16 @@ fn draw_toast(app: &App, scene: &mut UiScene, geometry: &Geometry, colors: &Colo
     kit::glyph_tile(
         scene,
         [r[0] + 13.0, r[1] + 13.0],
-        30.0,
+        TOAST_TILE,
         TileKind::Notice,
         None,
         colors.surface,
         colors.chrome,
     );
+    let text_w = (r[2] - TOAST_TEXT_X - 14.0).max(0.0);
     text(
         scene,
-        [r[0] + 54.0, r[1] + 11.0, r[2] - 68.0, 18.0],
+        [r[0] + TOAST_TEXT_X, r[1] + 11.0, text_w, 18.0],
         &t.toast.title,
         colors.primary,
         13.0,
@@ -173,9 +174,9 @@ fn draw_toast(app: &App, scene: &mut UiScene, geometry: &Geometry, colors: &Colo
         text(
             scene,
             [
-                r[0] + 54.0,
+                r[0] + TOAST_TEXT_X,
                 r[1] + 30.0 + i as f32 * 16.0,
-                r[2] - 68.0,
+                text_w,
                 16.0,
             ],
             line,

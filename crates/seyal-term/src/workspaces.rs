@@ -579,7 +579,6 @@ mod tests {
 
     #[test]
     fn the_title_bar_workspace_orb_matches_the_row_tile() {
-        assert_eq!(ORB, crate::app::icon_metrics::TILE_ROW);
         assert_eq!(BUTTON_HEIGHT, 40.0);
         let app = app();
         let colors = app.chrome_colors();
@@ -587,12 +586,24 @@ mod tests {
         assert_eq!(rect[3], 40.0);
         let mut scene = crate::app::gpu::UiScene::default();
         draw_button(&mut scene, &app, rect, colors);
-        let shapes = scene.shapes();
-        let orb = shapes
-            .iter()
-            .find(|s| (s.rect[2] - ORB).abs() < 0.01 && (s.rect[3] - ORB).abs() < 0.01)
-            .expect("the title-bar workspace orb");
+        let orbs: Vec<_> = scene
+            .shapes()
+            .into_iter()
+            .filter(|s| s.radial.is_some())
+            .collect();
+        assert_eq!(
+            orbs.len(),
+            1,
+            "the title-bar button draws one workspace orb"
+        );
+        let orb = orbs[0];
+        assert!(
+            (orb.rect[2] - crate::app::icon_metrics::TILE_ROW).abs() < 0.01
+                && (orb.rect[3] - crate::app::icon_metrics::TILE_ROW).abs() < 0.01,
+            "the drawn orb is the 18 pt row tile, not another 18 pt shape"
+        );
         let mid = rect[1] + rect[3] * 0.5;
         assert!((orb.rect[1] + orb.rect[3] * 0.5 - mid).abs() < 0.01);
+        assert!((orb.rect[0] - (rect[0] + 8.0)).abs() < 0.01);
     }
 }

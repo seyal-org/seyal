@@ -969,7 +969,8 @@ fn draw_row(
             .or_else(|| actions.first().map(|(_, action)| *action))
             .map(Action::label)
     };
-    let text_left = rect[0] + 12.0 + crate::app::icon_metrics::TILE_ROW;
+    // Connection rows lead with an 8 pt status dot in the 22 pt slot `menu_row` reserves.
+    let text_left = rect[0] + 12.0 + 22.0;
     let title = fit(
         &item.label,
         13.0,
