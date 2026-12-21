@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use super::ReportIdentity;
 use crate::{
-    agent::{ReportedWork, Source, State, Report, exit_failure},
+    agent::{Report, ReportedWork, Source, State, exit_failure},
     runtime::screen_text,
 };
 
@@ -24,7 +24,6 @@ pub(crate) fn turn_ended(
         && now_state == State::Idle
         && (source == Source::Reported || worked >= REAL_TURN)
 }
-
 
 pub(super) fn report_identity(report: &Report) -> ReportIdentity {
     (report.at, report.seq, report.set_aside)

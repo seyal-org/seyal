@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 
 use crate::{
     agent::{
-        Agent, Lifetime, Limits, Report, ReportDetails, ReportedWork, Source, State,
-        lifecycle, observe, resolve_at, settle_idle, valid_name, wait_for,
+        Agent, Lifetime, Limits, Report, ReportDetails, ReportedWork, Source, State, lifecycle,
+        observe, resolve_at, settle_idle, valid_name, wait_for,
     },
     engine::api::{Key, KeyPress, Mods},
     runtime::{CallResult, Runtime, err, params, screen_text},
@@ -178,7 +178,9 @@ struct AgentReports {
 
 mod state_evidence;
 pub(crate) use state_evidence::turn_ended;
-use state_evidence::{capture_report_screen, live_screen_fingerprint, report_identity, session_exit_failure};
+use state_evidence::{
+    capture_report_screen, live_screen_fingerprint, report_identity, session_exit_failure,
+};
 
 impl Runtime {
     pub(crate) fn report_screen(&self, sid: &str, state: State) -> (u64, Option<ReportedWork>) {
