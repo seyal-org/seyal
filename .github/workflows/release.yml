@@ -73,7 +73,7 @@ jobs:
           ditto -x -k "$archive" "$work"
           codesign --verify --strict "$work/Seyal.app"
           test -x "$work/Seyal.app/Contents/MacOS/seyalctl"
-          if unzip -Z1 "$archive" | grep -v '^Seyal\\.app/'; then
+          if unzip -Z1 "$archive" | grep -v '^Seyal[.]app/'; then
             echo "The direct-download archive must contain only Seyal.app."
             exit 1
           fi
