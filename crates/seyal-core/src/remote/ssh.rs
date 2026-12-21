@@ -36,6 +36,8 @@ pub fn pane_argv(p: &Profile) -> Vec<String> {
     if let Some(jump) = &p.proxy_jump {
         argv.extend(["-J".into(), jump.clone()]);
     }
+    // The saved profile is the explicit forwarding choice for this pane, so it wins over
+    // ForwardAgent in the user's SSH config. Other applicable SSH config remains in effect.
     argv.push(if p.forward_agent { "-A" } else { "-a" }.into());
     if let Some(keepalive) = p.keepalive_secs {
         argv.extend(["-o".into(), format!("ServerAliveInterval={keepalive}")]);
@@ -325,6 +327,11 @@ pub(crate) mod tests {
             !a.iter()
                 .any(|x| x == "BatchMode=yes" || x.contains("StrictHostKeyChecking"))
         );
+
+        p.forward_agent = false;
+        let a = pane_argv(&p);
+        assert!(a.contains(&"-a".into()));
+        assert!(!a.contains(&"-A".into()));
     }
 
     #[test]

@@ -151,7 +151,7 @@ fn resume_needs_an_explicit_argv_and_never_reads_terminal_output() {
     caller.actions = Some(vec!["session.resume".into()]);
     let ok = seyal_core::access::with_caller(Some(caller), || rt.call(
         "session.resume",
-        json!({"session": session, "argv": ["/bin/sh","-c","if env | grep -Eq '^(SEYAL_TOKEN|SEYAL_PANE_TOKEN)='; then echo HAS_SEYAL_CREDENTIAL; else echo NO_SEYAL_CREDENTIAL; fi; echo requested-run; sleep 5"]}),
+        json!({"session": session, "argv": ["/bin/sh","-c","echo RESUME-SESSION:$SEYAL_SESSION; if [ -n \"$SEYAL_CLI\" ]; then echo RESUME-CLI-SET; else echo RESUME-CLI-OPTIONAL; fi; if env | grep -Eq '^(SEYAL_TOKEN|SEYAL_PANE_TOKEN|SEYAL_PANE|SEYAL_SOCKET)='; then echo HAS_STALE_CONTEXT; else echo NO_STALE_CONTEXT; fi; echo requested-run; sleep 5"]}),
     )).unwrap();
     assert_eq!(
         (ok["origin"].as_str(), ok["requested"].as_bool()),
@@ -160,7 +160,24 @@ fn resume_needs_an_explicit_argv_and_never_reads_terminal_output() {
     wait_for("resumed run", 5, || {
         text(&rt, &session).contains("requested-run")
     });
-    assert!(text(&rt, &session).contains("NO_SEYAL_CREDENTIAL"));
+    let resumed_text = text(&rt, &session);
+    assert!(
+        resumed_text.contains(&format!("RESUME-SESSION:{session}")),
+        "{resumed_text}"
+    );
+    let inherited_cli_resolves = std::env::var_os("SEYAL_CLI").is_some_and(|path| {
+        let path = PathBuf::from(path);
+        path.is_absolute() && path.is_file()
+    });
+    if inherited_cli_resolves {
+        assert!(resumed_text.contains("RESUME-CLI-SET"), "{resumed_text}");
+    } else {
+        assert!(
+            resumed_text.contains("RESUME-CLI-SET") || resumed_text.contains("RESUME-CLI-OPTIONAL"),
+            "{resumed_text}"
+        );
+    }
+    assert!(resumed_text.contains("NO_STALE_CONTEXT"), "{resumed_text}");
     assert_eq!(
         rt.call("session.list", json!({})).unwrap()[0]["origin"],
         "resumed"

@@ -243,7 +243,7 @@ pub struct SessMeta {
     pub resize_owner: Option<String>,
     /// The host a session runs on when it was opened with `remote.session` (absent: this machine).
     pub host: Option<String>,
-    /// Saved profile identity, present only while a saved-host ssh child is live.
+    /// Saved profile identity, retained while a session, pane or undo entry can present it.
     pub saved_host_id: Option<String>,
     pub saved_host_label: Option<String>,
     /// Broadcast grouping identity: profile ID plus the saved launch route, including port.

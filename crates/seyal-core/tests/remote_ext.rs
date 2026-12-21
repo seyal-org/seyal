@@ -41,7 +41,7 @@ case "$host" in
   down.example) echo "ssh: connect to host down.example port 22: Connection refused" >&2; exit 255;;
 esac
 if [ "$interactive" = 1 ] && [ $# -eq 0 ]; then
-  printf 'ENV host=%s token_present=%s pane_present=%s\n' "$host" "${SEYAL_TOKEN+x}" "${SEYAL_PANE_TOKEN+x}" >> "$D/env-log"
+  printf 'ENV host=%s token_present=%s pane_present=%s session_present=%s cli_present=%s\n' "$host" "${SEYAL_TOKEN+x}" "${SEYAL_PANE_TOKEN+x}" "${SEYAL_SESSION+x}" "${SEYAL_CLI+x}" >> "$D/env-log"
   exec cat
 fi
 if [ -n "$op" ]; then

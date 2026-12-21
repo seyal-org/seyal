@@ -532,7 +532,7 @@ impl Runtime {
                     None,
                     None,
                     &[],
-                    crate::pane_env::PaneRef::Uncredentialed,
+                    crate::pane_env::PaneRef::Resume,
                     SessMeta {
                         origin: Some("resumed"),
                         note: Some(note.clone()),

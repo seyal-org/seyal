@@ -219,8 +219,8 @@ impl Item {
             Link::Connected if self.panes.is_empty() => vec![Action::OpenPane],
             Link::Connected => vec![Action::Focus, Action::OpenPane],
             Link::Connecting => vec![Action::OpenPane],
-            Link::Lost => vec![Action::OpenPane, Action::Reconnect],
-            Link::KeyRejected | Link::Failed => vec![Action::OpenPane, Action::Retry],
+            Link::Lost => vec![Action::Reconnect, Action::OpenPane],
+            Link::KeyRejected | Link::Failed => vec![Action::Retry, Action::OpenPane],
             Link::Saved => vec![Action::OpenPane, Action::Connect],
         }
     }

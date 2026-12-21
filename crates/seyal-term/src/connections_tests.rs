@@ -76,7 +76,7 @@ fn a_lost_transport_offers_reconnect_without_force() {
         .into_iter()
         .find(|i| i.link == Link::Lost)
         .unwrap();
-    assert_eq!(lost.actions(), [Action::OpenPane, Action::Reconnect]);
+    assert_eq!(lost.actions(), [Action::Reconnect, Action::OpenPane]);
     let (name, params) = host_call(&lost, Action::Reconnect).unwrap();
     assert_eq!(name, "host.connect");
     assert_eq!(
@@ -100,7 +100,7 @@ fn a_rejected_host_key_shows_its_reason_and_only_an_explicit_retry_forces() {
         item.subtitle
     );
     // Open Pane remains available; Retry is the only managed recovery action and trusts nothing.
-    assert_eq!(item.actions(), [Action::OpenPane, Action::Retry]);
+    assert_eq!(item.actions(), [Action::Retry, Action::OpenPane]);
     let (_, params) = host_call(&item, Action::Retry).unwrap();
     assert_eq!(params["force"], true);
     assert!(host_call(&item, Action::Connect).is_some_and(|(_, p)| p.get("force").is_none()));
@@ -194,7 +194,7 @@ fn open_pane_is_available_independently_of_every_saved_host_transport_state() {
         .unwrap();
     assert!(item.actions().contains(&Action::Connect));
     let failed = items(&app).into_iter().find(|i| i.label == "eps").unwrap();
-    assert!(failed.actions().contains(&Action::Retry));
+    assert_eq!(failed.actions(), [Action::Retry, Action::OpenPane]);
 }
 
 #[test]
@@ -322,16 +322,8 @@ fn the_popover_opens_selects_and_runs_with_the_keyboard() {
     assert_eq!(app.overlay, Overlay::Connections);
     let count = app.connection_row_count();
     assert_eq!(count, 8, "this Mac, five hosts, Add Host and Open SSH Pane");
-    // Open Pane remains first while the managed transport is lost.
+    // Enter keeps the managed recovery action as the default, and Right–Enter opens a pane.
     app.selected = 2;
-    assert_eq!(
-        app.selected_connection_target(),
-        Some(Target::Run {
-            id: Some("h2".into()),
-            action: Action::OpenPane
-        })
-    );
-    app.conn.action = 1;
     assert_eq!(
         app.selected_connection_target(),
         Some(Target::Run {
@@ -339,6 +331,23 @@ fn the_popover_opens_selects_and_runs_with_the_keyboard() {
             action: Action::Reconnect
         })
     );
+    app.conn.action = 0;
+    app.connections_key(
+        &winit::keyboard::Key::Named(winit::keyboard::NamedKey::ArrowRight),
+        None,
+    );
+    assert_eq!(
+        app.selected_connection_target(),
+        Some(Target::Run {
+            id: Some("h2".into()),
+            action: Action::OpenPane
+        })
+    );
+    app.connections_key(
+        &winit::keyboard::Key::Named(winit::keyboard::NamedKey::Enter),
+        None,
+    );
+    assert_eq!(app.overlay, Overlay::None, "Open Pane was dispatched");
     app.selected = 6;
     assert_eq!(app.selected_connection_target(), Some(Target::AddHost));
     app.selected = 7;

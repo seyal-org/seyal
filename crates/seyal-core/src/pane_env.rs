@@ -30,9 +30,11 @@ pub(crate) enum PaneRef<'a> {
     New,
     /// A pane that exists and gets a new session.
     Existing(&'a str),
-    /// A restored session being explicitly resumed. Keep existing placement, but do not change
-    /// pane-tree state or issue pane environment or credentials to the replacement program.
+    /// An SSH child without Seyal runtime context or credentials.
     Uncredentialed,
+    /// A restored session being explicitly resumed. Keep existing placement and no pane
+    /// credentials, but give it the current session identity and CLI path.
+    Resume,
 }
 
 impl Runtime {
@@ -126,12 +128,13 @@ impl Runtime {
                 env.extend(plan_env);
             }
         }
-        let uncredentialed = matches!(pane, PaneRef::Uncredentialed);
+        let uncredentialed = matches!(pane, PaneRef::Uncredentialed | PaneRef::Resume);
+        let has_session_context = !matches!(pane, PaneRef::Uncredentialed);
         let pane_id = match pane {
             PaneRef::None => None,
             PaneRef::New => Some(self.model.locked().reserve_pane(session)),
             PaneRef::Existing(p) => Some(p.to_string()),
-            PaneRef::Uncredentialed => None,
+            PaneRef::Uncredentialed | PaneRef::Resume => None,
         };
         if !uncredentialed {
             self.pane_tree.locked().record(session, pane_id.clone());
@@ -147,7 +150,8 @@ impl Runtime {
                         | "SEYAL_CLI"
                 )
             });
-        } else {
+        }
+        if has_session_context {
             env.push(("SEYAL_SESSION".into(), session.into()));
             if let Some(cli) = crate::platform::process::cli_path() {
                 env.push(("SEYAL_CLI".into(), cli));

@@ -138,8 +138,8 @@ fn saved_host_open_commits_route_location_and_events_with_placement() {
     assert!(
         env_log
             .lines()
-            .any(|line| line == "ENV host=saved-open.example token_present= pane_present="),
-        "the saved-host child inherited neither Seyal credential variable: {env_log:?}"
+            .any(|line| line == "ENV host=saved-open.example token_present= pane_present= session_present= cli_present="),
+        "the saved-host child inherited no Seyal runtime context: {env_log:?}"
     );
     let events = ok(&r, "events.poll", json!({})).as_array().unwrap().clone();
     let created_at = events
