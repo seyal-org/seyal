@@ -32,10 +32,10 @@ fn request(
 
 /// The error a report fitted against a hook profile that has since been replaced gets; the sender
 /// asks for the fields again and fits the report anew.
-pub const PROFILE_CHANGED: &str = "hook_profile_changed";
+const PROFILE_CHANGED: &str = "hook_profile_changed";
 
 /// Most attempts `send_hook_report` makes while the profile keeps changing under it.
-pub const PROFILE_ATTEMPTS: usize = 3;
+const PROFILE_ATTEMPTS: usize = 3;
 
 /// Identifies `profile` as a fitted report depends on it: equal profiles, equal revisions.
 pub fn profile_revision(profile: &HookProfile) -> String {
