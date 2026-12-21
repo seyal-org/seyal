@@ -733,7 +733,15 @@ fn broadcast_across_hosts_needs_explicit_confirmation() {
             .iter()
             .any(|x| x == "multi_host")
     );
-    assert_eq!(w["hosts"], json!(["local", "user@seyal-test.invalid"]));
+    // The host list is ordered by its internal key, so compare the set, not the order.
+    let mut hosts: Vec<&str> = w["hosts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|h| h.as_str().unwrap())
+        .collect();
+    hosts.sort_unstable();
+    assert_eq!(hosts, ["local", "user@seyal-test.invalid"]);
     let sent = ok(
         &r,
         "pane.broadcast_text",
