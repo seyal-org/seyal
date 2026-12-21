@@ -26,6 +26,7 @@ fn call(home: &Path, agent: &str, confirm: bool, install: bool, post: bool) -> C
         },
         install,
         post,
+        false,
     )
 }
 
@@ -711,6 +712,7 @@ fn uninstall_removes_a_recorded_hook_whose_event_the_profile_no_longer_lists() {
             },
             install,
             false,
+            false,
         )
         .unwrap()
     };
@@ -750,6 +752,7 @@ fn a_reinstall_under_a_smaller_profile_drops_the_event_it_no_longer_lists() {
                 confirm: true,
             },
             install,
+            false,
             false,
         )
         .unwrap()
@@ -944,5 +947,178 @@ fn the_fields_a_profile_reads_for_an_event_are_listed_once() {
     assert_eq!(
         fields_read(&profile, "NoSuchEvent"),
         vec!["transcript_path".to_string()]
+    );
+}
+
+fn shared_profile(events: &[(&str, &str)]) -> HookProfile {
+    HookProfile {
+        settings: vec![".shared-agents".into(), "hooks.json".into()],
+        events: events
+            .iter()
+            .map(|(event, report)| crate::agents::manifest::HookEvent {
+                event: (*event).into(),
+                report: (*report).into(),
+            })
+            .collect(),
+        rules: Vec::new(),
+        transcript_field: None,
+    }
+}
+
+/// Two kinds whose profiles name one settings file with disjoint events. Both report `working`
+/// on an event, whose command is the same text for every kind.
+fn two_kinds() -> [(&'static str, HookProfile); 2] {
+    [
+        (
+            "alpha",
+            shared_profile(&[("Begin", "working"), ("AskA", "hook")]),
+        ),
+        (
+            "beta",
+            shared_profile(&[("Start", "working"), ("AskB", "hook")]),
+        ),
+    ]
+}
+
+fn edit(home: &Path, kind: &str, profile: &HookProfile, install: bool, shared: bool) -> Value {
+    run(
+        home,
+        &home.join("state"),
+        Some(profile),
+        &A {
+            agent: kind.into(),
+            confirm: true,
+        },
+        install,
+        false,
+        shared,
+    )
+    .unwrap()
+}
+
+/// Drops the kind from every ownership record, as a ledger written before kinds were recorded.
+fn forget_ledger_kinds(home: &Path) {
+    for entry in std::fs::read_dir(home.join("state/hook-ownership")).unwrap() {
+        let path = entry.unwrap().path();
+        let mut records: Vec<Value> =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        for record in &mut records {
+            assert!(
+                record.as_object_mut().unwrap().remove("kind").is_some(),
+                "{record}"
+            );
+        }
+        std::fs::write(&path, serde_json::to_vec(&records).unwrap()).unwrap();
+    }
+}
+
+fn ledger_kinds(home: &Path) -> Vec<Value> {
+    std::fs::read_dir(home.join("state/hook-ownership"))
+        .unwrap()
+        .flat_map(|entry| {
+            serde_json::from_slice::<Vec<Value>>(&std::fs::read(entry.unwrap().path()).unwrap())
+                .unwrap()
+        })
+        .map(|record| record["kind"].clone())
+        .collect()
+}
+
+#[test]
+fn kinds_sharing_a_settings_file_keep_each_others_hooks_through_reinstall_and_uninstall() {
+    let h = tmp("shared-kinds");
+    let [(alpha, a), (beta, b)] = two_kinds();
+    let f = target(&a, &h);
+    std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+    let theirs =
+        json!({"hooks": {"Start": [{"hooks": [{"type": "command", "command": "echo mine"}]}]}});
+    std::fs::write(&f, theirs.to_string()).unwrap();
+    let read = || serde_json::from_slice::<Value>(&std::fs::read(&f).unwrap()).unwrap();
+    edit(&h, alpha, &a, true, true);
+    edit(&h, beta, &b, true, true);
+    let both = read();
+    assert!(both["hooks"]["Begin"].is_array(), "{both}");
+    assert_eq!(
+        both["hooks"]["Start"].as_array().unwrap().len(),
+        2,
+        "{both}"
+    );
+    let beta_part = |d: &Value| (d["hooks"]["Start"].clone(), d["hooks"]["AskB"].clone());
+    // Reinstalling alpha leaves beta's `report working` alone, though the command is the same.
+    assert_eq!(edit(&h, alpha, &a, true, true)["would_change"], false);
+    assert_eq!(read(), both);
+    let removed = edit(&h, alpha, &a, false, true);
+    assert_eq!(removed["applied"], true, "{removed}");
+    assert!(removed.get("kept_user_entries").is_none(), "{removed}");
+    let after = read();
+    assert_eq!(beta_part(&after), beta_part(&both));
+    assert!(
+        after["hooks"].get("Begin").is_none() && after["hooks"].get("AskA").is_none(),
+        "{after}"
+    );
+    assert_eq!(edit(&h, beta, &b, true, true)["would_change"], false);
+    edit(&h, beta, &b, false, true);
+    assert_eq!(read(), theirs);
+}
+
+#[test]
+fn an_older_ledger_without_kinds_is_kept_where_another_kind_shares_the_file() {
+    let h = tmp("shared-old-ledger");
+    let [(alpha, a), (beta, b)] = two_kinds();
+    let f = target(&a, &h);
+    let read = || serde_json::from_slice::<Value>(&std::fs::read(&f).unwrap()).unwrap();
+    edit(&h, alpha, &a, true, true);
+    edit(&h, beta, &b, true, true);
+    forget_ledger_kinds(&h);
+    let both = read();
+    // Alpha's mapped-event record names alpha and is taken back; its `report working` record
+    // could be either kind's, so it stays as found. Nothing of beta's is touched.
+    let again = edit(&h, alpha, &a, true, true);
+    assert_eq!(again["would_change"], false, "{again}");
+    assert_eq!(read(), both);
+    let kept = again["kept_user_entries"].as_array().unwrap();
+    assert!(
+        !kept.is_empty() && kept.iter().all(|e| e["event"] == "Begin"),
+        "{again}"
+    );
+    let removed = edit(&h, alpha, &a, false, true);
+    assert!(
+        removed["ownership_note"]
+            .as_str()
+            .unwrap()
+            .contains("by hand")
+    );
+    let after = read();
+    assert!(after["hooks"].get("AskA").is_none(), "{after}");
+    assert_eq!(
+        after["hooks"]["Begin"], both["hooks"]["Begin"],
+        "ambiguous: left in place"
+    );
+    assert_eq!(
+        (&after["hooks"]["Start"], &after["hooks"]["AskB"]),
+        (&both["hooks"]["Start"], &both["hooks"]["AskB"])
+    );
+}
+
+#[test]
+fn an_older_ledger_without_kinds_is_adopted_where_one_kind_uses_the_file() {
+    let h = tmp("old-ledger");
+    let profile = prof(CLAUDE).unwrap();
+    let f = target(&profile, &h);
+    std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+    let theirs = json!({"model": "x"});
+    std::fs::write(&f, theirs.to_string()).unwrap();
+    edit(&h, CLAUDE, &profile, true, false);
+    forget_ledger_kinds(&h);
+    let again = edit(&h, CLAUDE, &profile, true, false);
+    assert_eq!(again["would_change"], false, "{again}");
+    assert!(again.get("kept_user_entries").is_none(), "{again}");
+    assert!(
+        ledger_kinds(&h).iter().all(|k| *k == CLAUDE),
+        "the kind is recorded on first use"
+    );
+    edit(&h, CLAUDE, &profile, false, false);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&std::fs::read(&f).unwrap()).unwrap(),
+        theirs
     );
 }

@@ -3,7 +3,8 @@
 //! settings file (named by the kind's manifest `hooks` profile; `~/.claude/settings.json` and
 //! `~/.codex/hooks.json` for the built-in ones). Nothing is written without
 //! `confirm`; without it the change is shown as a diff. The first edit keeps a `.before-seyal`
-//! copy. Reinstall and uninstall remove only groups still matching a private ownership record.
+//! copy. Reinstall and uninstall remove only groups still matching a private ownership record of
+//! the same agent kind.
 //!
 //! Events that need the hook's JSON (`$SEYAL_CLI agent hook <kind> <event>`) are mapped by the
 //! kind's `hooks` profile in the agent manifest (`agents::manifest`): which payload value means an
@@ -389,6 +390,45 @@ struct OwnedGroup {
     created_event: bool,
     #[serde(default)]
     created_hooks: bool,
+    /// The agent kind whose profile installed the group. Absent for the older installer, whose
+    /// commands name no kind, and in records written before kinds were recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    kind: Option<String>,
+}
+
+/// Whose ownership records an edit of a JSON settings file acts on.
+#[derive(Clone, Copy)]
+pub(crate) enum Owner<'a> {
+    /// The older installer (`integration.hook_install`): its commands name no kind.
+    Legacy,
+    /// The profile installer of kind `name`. `shared` says another kind's profile in the active
+    /// manifest names the same settings file.
+    Kind { name: &'a str, shared: bool },
+}
+
+impl<'a> Owner<'a> {
+    fn kind(self) -> Option<&'a str> {
+        match self {
+            Owner::Legacy => None,
+            Owner::Kind { name, .. } => Some(name),
+        }
+    }
+}
+
+impl OwnedGroup {
+    /// Whether `owner` may act on this record. A record names its kind. An older one without a
+    /// kind is a kind's only when that is established apart from command text other kinds share:
+    /// its command names the kind (a mapped `hook` event), or no other kind's profile uses the
+    /// file. The older installer's records never carry a kind.
+    fn owned_by(&self, owner: Owner<'_>) -> bool {
+        match (owner, self.kind.as_deref()) {
+            (Owner::Legacy, kind) => kind.is_none(),
+            (Owner::Kind { name, .. }, Some(kind)) => kind == name,
+            (Owner::Kind { name, shared }, None) => {
+                !shared || self.command == command(name, &self.event, HOOK)
+            }
+        }
+    }
 }
 
 #[derive(Default)]
@@ -415,17 +455,25 @@ impl HookOwnership {
                 fingerprint: crate::work::sha256_hex(block.as_bytes()),
                 created_event: false,
                 created_hooks: false,
+                kind: None,
             });
             self.changed = true;
         }
     }
 
-    /// The events this ledger records a handler for that `known` says a profile of the kind could
-    /// have generated (a `$SEYAL_CLI` hook command naming that event), in recorded order.
-    fn recorded_events(&self, known: impl Fn(&str, &str) -> bool) -> Vec<String> {
+    /// The events this ledger records a handler of kind `agent` for that `known` says its profile
+    /// could have generated, in recorded order. An older record without a kind counts only when
+    /// its command names the kind (a mapped `hook` event): a `report` or `subagent` command is the
+    /// same text for every kind, so such a record is left alone rather than guessed.
+    fn recorded_events(&self, agent: &str, known: impl Fn(&str, &str) -> bool) -> Vec<String> {
         let mut events: Vec<String> = Vec::new();
         for record in &self.groups {
+            let named = match &record.kind {
+                Some(kind) => kind == agent,
+                None => record.command == command(agent, &record.event, HOOK),
+            };
             if record.event != "toml_notify"
+                && named
                 && known(&record.event, &record.command)
                 && !events.contains(&record.event)
             {
@@ -433,6 +481,24 @@ impl HookOwnership {
             }
         }
         events
+    }
+
+    /// Writes the kind into an older record (none recorded) that `owner` has just kept as its own
+    /// for `event`, so later edits need not establish it again.
+    fn adopt(&mut self, event: &str, owner: Owner<'_>, known: impl Fn(&str, &str) -> bool) {
+        let Owner::Kind { name, .. } = owner else {
+            return;
+        };
+        for record in &mut self.groups {
+            if record.kind.is_none()
+                && record.event == event
+                && known(event, &record.command)
+                && record.owned_by(owner)
+            {
+                record.kind = Some(name.to_owned());
+                self.changed = true;
+            }
+        }
     }
 
     fn path(state: &Path, target: &Path, parent: &std::fs::File) -> Result<PathBuf, ErrorBody> {
@@ -582,13 +648,35 @@ fn validate_json_hooks(doc: &Value) -> Result<(), ErrorBody> {
     Ok(())
 }
 
-/// Validate the entire hook layout before editing. Only remove a container when removing
-/// an owned command emptied it. Retain the first current command in place on reinstall.
+/// `edit_json_hooks_for` as the older installer (`Owner::Legacy`).
 pub(crate) fn edit_json_hooks(
     doc: &mut Value,
     removals: &mut Removals,
     rows: impl IntoIterator<Item = (String, Option<String>)>,
     ownership: &mut HookOwnership,
+    known: impl Fn(&str, &str) -> bool,
+    conflict: impl Fn(&str, &str) -> bool,
+) -> Result<Vec<Value>, ErrorBody> {
+    edit_json_hooks_for(
+        doc,
+        removals,
+        rows,
+        ownership,
+        Owner::Legacy,
+        known,
+        conflict,
+    )
+}
+
+/// Validate the entire hook layout before editing. Only remove a container when removing
+/// an owned command emptied it. Retain the first current command in place on reinstall.
+/// `owner` decides which ownership records this edit may act on (see `OwnedGroup::owned_by`).
+pub(crate) fn edit_json_hooks_for(
+    doc: &mut Value,
+    removals: &mut Removals,
+    rows: impl IntoIterator<Item = (String, Option<String>)>,
+    ownership: &mut HookOwnership,
+    owner: Owner<'_>,
     known: impl Fn(&str, &str) -> bool,
     conflict: impl Fn(&str, &str) -> bool,
 ) -> Result<Vec<Value>, ErrorBody> {
@@ -624,14 +712,15 @@ pub(crate) fn edit_json_hooks(
     let owned_hooks = created || ownership.groups.iter().any(|record| record.created_hooks);
     for (event, wanted) in rows {
         if wanted.is_none() && !hooks.contains_key(&event) {
-            ownership.retain(|record| record.event != event || !known(&event, &record.command));
+            ownership.retain(|record| {
+                record.event != event || !known(&event, &record.command) || !record.owned_by(owner)
+            });
             continue;
         }
         let owned_event = !hooks.contains_key(&event)
-            || ownership
-                .groups
-                .iter()
-                .any(|record| record.event == event && record.created_event);
+            || ownership.groups.iter().any(|record| {
+                record.event == event && record.created_event && record.owned_by(owner)
+            });
         let list = hooks
             .entry(event.clone())
             .or_insert_with(|| json!([]))
@@ -660,17 +749,28 @@ pub(crate) fn edit_json_hooks(
                 .filter_map(hook_command)
                 .filter(|cmd| known(&event, cmd))
             {
+                let matching = |record: &&OwnedGroup| {
+                    record.event == event
+                        && record.command == cmd
+                        && record.fingerprint == *fingerprint
+                };
                 let recorded = counts[fingerprint] == 1
-                    && ownership.groups.iter().any(|record| {
-                        record.event == event
-                            && record.command == cmd
-                            && record.fingerprint == *fingerprint
-                    });
+                    && ownership
+                        .groups
+                        .iter()
+                        .filter(matching)
+                        .any(|record| record.owned_by(owner));
+                // Another kind's recorded entry is neither ours nor the user's.
+                let theirs = ownership
+                    .groups
+                    .iter()
+                    .filter(matching)
+                    .any(|record| record.kind.is_some() && !record.owned_by(owner));
                 if recorded && wanted.as_deref() != Some(cmd) {
                     remove = true;
                 } else {
                     kept |= wanted.as_deref() == Some(cmd);
-                    if !recorded {
+                    if !recorded && !theirs {
                         let entry = json!({"event": event, "command": cmd});
                         if !ownership.kept_user_entries.contains(&entry) {
                             ownership.kept_user_entries.push(entry);
@@ -693,9 +793,11 @@ pub(crate) fn edit_json_hooks(
         ownership.retain(|record| {
             record.event != event
                 || !known(&event, &record.command)
+                || !record.owned_by(owner)
                 || (wanted.as_deref() == Some(&record.command)
                     && counts.get(&record.fingerprint) == Some(&1))
         });
+        ownership.adopt(&event, owner, &known);
         if let Some(wanted) = wanted {
             if !kept {
                 let group = json!({"hooks": [{"type": "command", "command": wanted}]});
@@ -706,6 +808,7 @@ pub(crate) fn edit_json_hooks(
                     created_event: owned_event,
                     created_hooks: owned_hooks,
                     fingerprint: group_fingerprint(&group),
+                    kind: owner.kind().map(str::to_owned),
                 });
                 list.push(group);
                 changes.push(json!({"event": event, "command": wanted, "action": "added"}));
@@ -734,18 +837,22 @@ pub fn merge(
         profile,
         install,
         post_tool,
+        false,
         &mut Removals::new(),
         &mut HookOwnership::default(),
     )
     .map(|(doc, _)| doc)
 }
 
+/// `shared`: another kind's profile names the same settings file (see `Owner::Kind`).
+#[allow(clippy::too_many_arguments, reason = "one edit, every input named")]
 fn merge_with_spans(
     doc: &Value,
     agent: &str,
     profile: &HookProfile,
     install: bool,
     post_tool: bool,
+    shared: bool,
     removals: &mut Removals,
     ownership: &mut HookOwnership,
 ) -> Result<(Value, Vec<Value>), ErrorBody> {
@@ -762,16 +869,27 @@ fn merge_with_spans(
             )
         })
         .collect();
-    // An event an earlier profile installed and this one dropped still has its recorded handler
-    // in the file: it stays on the list so that handler is removed, never left running.
-    for event in ownership.recorded_events(known) {
+    // An event an earlier profile of this kind installed and this one dropped still has its
+    // recorded handler in the file: it stays on the list so that handler is removed, never left
+    // running. Another kind's records sharing the file are not this kind's to remove.
+    for event in ownership.recorded_events(agent, known) {
         if !rows.iter().any(|(e, _)| *e == event) {
             rows.push((event, None));
         }
     }
-    let changes = edit_json_hooks(&mut out, removals, rows, ownership, known, |_, cmd| {
-        install && crate::agents::integ::is_legacy_command(cmd)
-    })?;
+    let owner = Owner::Kind {
+        name: agent,
+        shared,
+    };
+    let changes = edit_json_hooks_for(
+        &mut out,
+        removals,
+        rows,
+        ownership,
+        owner,
+        known,
+        |_, cmd| install && crate::agents::integ::is_legacy_command(cmd),
+    )?;
     Ok((out, changes))
 }
 
@@ -806,6 +924,7 @@ fn run(
     a: &A,
     install: bool,
     post_tool: bool,
+    shared: bool,
 ) -> CallResult {
     let profile = profile.ok_or_else(|| {
         err(
@@ -856,6 +975,7 @@ fn run(
         profile,
         install,
         post_tool,
+        shared,
         &mut removals,
         &mut ownership,
     )?;
@@ -1175,15 +1295,29 @@ impl Runtime {
             .get("agent.hook_post_tool")
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
-        let profile = self.x_inner(|i| {
-            i.manifest
-                .active
-                .kind(&a.agent)
-                .and_then(|k| k.hooks.clone())
+        let (profile, shared) = self.x_inner(|i| {
+            let kinds = &i.manifest.active.manifest.kinds;
+            let profile = kinds.get(&a.agent).and_then(|k| k.hooks.clone());
+            // Another kind's profile writes the same file: the commands both generate cannot tell
+            // an older ownership record without a kind apart.
+            let shared = profile.as_ref().is_some_and(|p| {
+                kinds.iter().any(|(name, k)| {
+                    *name != a.agent && k.hooks.as_ref().is_some_and(|o| o.settings == p.settings)
+                })
+            });
+            (profile, shared)
         });
         let install = m == "hooks.install";
         let state = self.hook_ownership_state();
-        let mut result = run(&home()?, &state, profile.as_ref(), &a, install, post_tool)?;
+        let mut result = run(
+            &home()?,
+            &state,
+            profile.as_ref(),
+            &a,
+            install,
+            post_tool,
+            shared,
+        )?;
         if let Some(warning) =
             install_warning(install, crate::platform::process::cli_path().as_deref())
         {

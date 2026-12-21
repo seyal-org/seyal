@@ -167,6 +167,55 @@ fn a_kind_with_a_hooks_profile_installs_idempotently_and_uninstalls_only_its_own
 }
 
 #[test]
+fn two_kinds_sharing_a_settings_file_keep_each_others_hooks() {
+    let r = Runtime::new();
+    let dir = settings_dir("shared");
+    let eta = json!({
+        "settings": [dir, "hooks.json"],
+        "events": [{"event": "Start", "report": "working"}, {"event": "Tell", "report": "hook"}],
+    });
+    let m = json!({"version": 1, "kinds": {
+        "zeta": {"command": [GONE], "hooks": profile(&dir)},
+        "eta": {"command": [GONE], "hooks": eta},
+    }});
+    ok(&r, "agent.manifest_load", json!({"json": m.to_string()}));
+    let file = home().join(&dir).join("hooks.json");
+    let read = || serde_json::from_slice::<Value>(&std::fs::read(&file).unwrap()).unwrap();
+    let edit = |kind: &str, install: bool| {
+        let action = if install {
+            "hooks.install"
+        } else {
+            "hooks.uninstall"
+        };
+        ok(&r, action, json!({"agent": kind, "confirm": true}))
+    };
+    edit("zeta", true);
+    edit("eta", true);
+    let both = read();
+    assert!(both["hooks"]["Begin"].is_array(), "{both}");
+    let eta_part = |d: &Value| (d["hooks"]["Start"].clone(), d["hooks"]["Tell"].clone());
+    assert!(
+        eta_part(&both)
+            .0
+            .to_string()
+            .contains("agent report working"),
+        "{both}"
+    );
+    // Both report `working` with the same command text, on different events.
+    assert_eq!(edit("zeta", true)["would_change"], false);
+    assert_eq!(read(), both);
+    assert_eq!(edit("zeta", false)["applied"], true);
+    let after = read();
+    assert_eq!(eta_part(&after), eta_part(&both));
+    for event in ["Begin", "Ask", "Done", "Sub"] {
+        assert!(after["hooks"].get(event).is_none(), "{event}: {after}");
+    }
+    assert_eq!(edit("eta", true)["would_change"], false);
+    edit("eta", false);
+    assert_eq!(read(), json!({}));
+}
+
+#[test]
 fn profile_hook_install_checks_the_proposed_json_byte_limit() {
     let r = Runtime::new();
     let dir = settings_dir("output-limit");
