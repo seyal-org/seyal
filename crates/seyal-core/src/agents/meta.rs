@@ -154,6 +154,16 @@ impl Runtime {
                 }
             }
         }
+        // The agent keeps its own thread and context; the freed name starts empty.
+        {
+            let mut live = self.more.live.locked();
+            if let Some(thread) = live.threads.remove(from) {
+                live.threads.insert(to.to_string(), thread);
+            }
+            if let Some(context) = live.context.remove(from) {
+                live.context.insert(to.to_string(), context);
+            }
+        }
         self.x_inner(|i| {
             if let Some(v) = i.per.remove(from) {
                 i.per.insert(to.to_string(), v);

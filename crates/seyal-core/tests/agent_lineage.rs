@@ -244,6 +244,32 @@ fn a_closed_parents_name_taken_by_another_agent_gives_no_read() {
     );
 }
 
+#[test]
+fn a_renamed_agent_keeps_its_thread_and_the_freed_name_starts_empty() {
+    let rt = Runtime::new();
+    let standin = json!(["/bin/sh", "-c", STANDIN]);
+    ok(
+        &rt,
+        "agent.start",
+        json!({"name": "old", "kind": "standin", "argv": standin, "placement": "tab"}),
+    );
+    ok(
+        &rt,
+        "thread.append",
+        json!({"agent": "old", "source": "reported", "role": "reply", "text": "private"}),
+    );
+    ok(&rt, "agent.rename", json!({"agent": "old", "to": "new"}));
+    ok(
+        &rt,
+        "agent.start",
+        json!({"name": "old", "kind": "standin", "argv": standin, "placement": "tab"}),
+    );
+    let reused = ok(&rt, "thread.get", json!({"agent": "old", "role": "reply"}));
+    assert_eq!(reused["entries"].as_array().unwrap().len(), 0, "{reused}");
+    let moved = ok(&rt, "thread.get", json!({"agent": "new", "role": "reply"}));
+    assert_eq!(moved["entries"][0]["text"], "private", "{moved}");
+}
+
 /// A claude-like transcript of two assistant messages, `<name> one` and `<name> two`, under the
 /// test HOME's `~/.claude/projects` (a root of the built-in claude profile).
 fn write_transcript(name: &str) -> String {
