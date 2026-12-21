@@ -19,8 +19,6 @@ pub(super) const ACTION: &str = "update.latest";
 /// Where the latest release is read from unless `update.release_source` says otherwise.
 pub(super) const DEFAULT_SOURCE: &str =
     "https://api.github.com/repos/seyal-org/seyal/releases/latest";
-/// The install command the notice points to: Homebrew stays the installer.
-pub(super) const UPGRADE_COMMAND: &str = "brew upgrade --cask seyal";
 /// The most of the answer that is read; the release document is a few kilobytes.
 const BODY_LIMIT: u64 = 256 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(10);
@@ -224,7 +222,7 @@ impl Notice {
     pub(super) fn text(&self) -> String {
         match self.running.as_ref() {
             Some(running) if self.latest.cmp(running).is_gt() => format!(
-                "Seyal {} is available (you have {running}) · run: {UPGRADE_COMMAND}",
+                "Seyal {} is available (you have {running}) · download: https://github.com/seyal-org/seyal/releases",
                 self.latest
             ),
             Some(running) => format!("Seyal {running} is up to date"),
@@ -425,6 +423,8 @@ mod tests {
         assert!(v("0.1.0") > v("0.1.0-beta.2"));
         assert!(v("0.2.0") > v("0.1.0"));
         assert!(v("0.1.0-beta.1") > v("2026.12.21"));
+        assert_eq!(v("26.12.16"), Version::SemVer(semver::Version::new(26, 12, 16)));
+        assert_eq!(v("2026.2.3"), Version::SemVer(semver::Version::new(2026, 2, 3)));
     }
 
     #[test]
@@ -434,8 +434,6 @@ mod tests {
             "v",
             "2026.12",
             "2026.12.16.1",
-            "26.12.16",
-            "2026.2.3",
             "2026.13.01",
             "2026.00.10",
             "2026.12.00",
@@ -469,14 +467,14 @@ mod tests {
     }
 
     #[test]
-    fn a_newer_release_names_both_versions_and_the_brew_command() {
+    fn a_newer_release_points_to_downloads_for_all_install_methods() {
         let fake =
             Fake::answering(r#"{"tag_name":"v2026.12.20","html_url":"https://example.test"}"#);
         let notice = check(&fake, DEFAULT_SOURCE, Some(v("2026.12.16"))).unwrap();
         assert!(notice.newer());
         assert_eq!(
             notice.text(),
-            "Seyal 2026.12.20 is available (you have 2026.12.16) · run: brew upgrade --cask seyal"
+            "Seyal 2026.12.20 is available (you have 2026.12.16) · download: https://github.com/seyal-org/seyal/releases"
         );
         assert_eq!(*fake.1.borrow(), [DEFAULT_SOURCE]);
     }
