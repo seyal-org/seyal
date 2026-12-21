@@ -1,7 +1,7 @@
 //! Tells the user when a newer release exists (issue #139). Seyal has no telemetry: the check is a
 //! single plain GET of the public release document, only when the user asks or has turned the
 //! automatic check on. The request carries no identifier, only a generic User-Agent. Nothing the
-//! server sends is shown except a version that parsed as a calendar date, so a hostile or broken
+//! server sends is shown except a version that parsed as a supported release version, so a hostile or broken
 //! response cannot put text on screen.
 
 use std::fmt;
@@ -19,57 +19,76 @@ pub(super) const ACTION: &str = "update.latest";
 /// Where the latest release is read from unless `update.release_source` says otherwise.
 pub(super) const DEFAULT_SOURCE: &str =
     "https://api.github.com/repos/seyal-org/seyal/releases/latest";
-/// The install command the notice points to: Homebrew stays the installer.
-pub(super) const UPGRADE_COMMAND: &str = "brew upgrade --cask seyal";
 /// The most of the answer that is read; the release document is a few kilobytes.
 const BODY_LIMIT: u64 = 256 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(10);
 
-/// A release version: the UTC calendar date of its tag (`vYYYY.MM.DD`). Dates order correctly.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct Version {
-    year: u16,
-    month: u8,
-    day: u8,
+/// A release version: alpha calendar dates and beta/stable SemVer releases.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Version {
+    Date { year: u16, month: u8, day: u8 },
+    SemVer(semver::Version),
 }
 
 impl fmt::Display for Version {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{:04}.{:02}.{:02}", self.year, self.month, self.day)
+        match self {
+            Self::Date { year, month, day } => write!(f, "{year:04}.{month:02}.{day:02}"),
+            Self::SemVer(version) => write!(f, "{version}"),
+        }
     }
 }
 
 impl Version {
-    /// `v2026.12.16` or `2026.12.16`; anything that is not a real calendar date is refused.
+    /// Accept alpha date tags, stable SemVer tags and beta.N prereleases.
     pub(super) fn parse(text: &str) -> Option<Self> {
         let text = text.strip_prefix('v').unwrap_or(text);
         let mut parts = text.split('.');
         let (year, month, day) = (parts.next()?, parts.next()?, parts.next()?);
-        if parts.next().is_some()
-            || year.len() != 4
-            || month.len() != 2
-            || day.len() != 2
-            || !text.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+        if parts.next().is_none()
+            && year.len() == 4
+            && month.len() == 2
+            && day.len() == 2
+            && text.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+        {
+            let version = Self::Date {
+                year: year.parse().ok()?,
+                month: month.parse().ok()?,
+                day: day.parse().ok()?,
+            };
+            let Self::Date { year, month, day } = version else {
+                unreachable!()
+            };
+            let days = match month {
+                1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+                4 | 6 | 9 | 11 => 30,
+                2 if year.is_multiple_of(4)
+                    && (!year.is_multiple_of(100) || year.is_multiple_of(400)) =>
+                {
+                    29
+                }
+                2 => 28,
+                _ => return None,
+            };
+            return (day >= 1 && day <= days).then_some(Self::Date { year, month, day });
+        }
+
+        let version = semver::Version::parse(text).ok()?;
+        if !version.build.is_empty()
+            || (!version.pre.is_empty()
+                && !version
+                    .pre
+                    .as_str()
+                    .strip_prefix("beta.")
+                    .is_some_and(|number| {
+                        !number.is_empty()
+                            && number.bytes().all(|byte| byte.is_ascii_digit())
+                            && (number == "0" || !number.starts_with('0'))
+                    }))
         {
             return None;
         }
-        let version = Self {
-            year: year.parse().ok()?,
-            month: month.parse().ok()?,
-            day: day.parse().ok()?,
-        };
-        let days = match version.month {
-            1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-            4 | 6 | 9 | 11 => 30,
-            2 if version.year.is_multiple_of(4)
-                && (!version.year.is_multiple_of(100) || version.year.is_multiple_of(400)) =>
-            {
-                29
-            }
-            2 => 28,
-            _ => return None,
-        };
-        (version.day >= 1 && version.day <= days).then_some(version)
+        Some(Self::SemVer(version))
     }
 
     /// The UTC calendar date of a Unix time (days since 1970-01-01, civil-from-days).
@@ -88,7 +107,7 @@ impl Version {
             shifted_month - 9
         };
         let year = year_of_era + era * 400 + i64::from(month <= 2);
-        Some(Self {
+        Some(Self::Date {
             year: u16::try_from(year).ok()?,
             month: u8::try_from(month).ok()?,
             day: u8::try_from(day).ok()?,
@@ -103,8 +122,7 @@ impl Version {
         Self::from_unix(now.as_secs())
     }
 
-    /// The release this binary was built as, from `SEYAL_RELEASE` at build time. A development
-    /// build has none, and then no comparison is made.
+    /// The release this binary was built as. A development build has none.
     pub(super) fn running() -> Option<Self> {
         option_env!("SEYAL_RELEASE").and_then(Self::parse)
     }
@@ -119,7 +137,7 @@ pub(super) enum Error {
     /// The server answered with a status other than success (rate limit, not found).
     Status(u16),
     TooLarge,
-    /// The answer was not a release document with a valid date tag.
+    /// The answer was not a release document with a valid release tag.
     Malformed,
     /// `update.release_source` is not an https address.
     BadSource,
@@ -200,14 +218,16 @@ impl Notice {
     /// A newer release exists. A build newer than the latest release, or one with no release
     /// version, is never told to upgrade.
     pub(super) fn newer(&self) -> bool {
-        self.running.is_some_and(|running| self.latest > running)
+        self.running
+            .as_ref()
+            .is_some_and(|running| self.latest.cmp(running).is_gt())
     }
 
     /// The line to show: the upgrade offer, or that nothing newer exists.
     pub(super) fn text(&self) -> String {
-        match self.running {
-            Some(running) if self.latest > running => format!(
-                "Seyal {} is available (you have {running}) · run: {UPGRADE_COMMAND}",
+        match self.running.as_ref() {
+            Some(running) if self.latest.cmp(running).is_gt() => format!(
+                "Seyal {} is available (you have {running}) · download: https://github.com/seyal-org/seyal/releases",
                 self.latest
             ),
             Some(running) => format!("Seyal {running} is up to date"),
@@ -239,8 +259,8 @@ pub(super) fn check(
 
 /// Whether the automatic check has not run today. An unreadable or future date counts as not run,
 /// so a bad stored value never switches the check off for good.
-pub(super) fn due(last_check: &str, today: Version) -> bool {
-    Version::parse(last_check) != Some(today)
+pub(super) fn due(last_check: &str, today: &Version) -> bool {
+    Version::parse(last_check).as_ref() != Some(today)
 }
 
 /// The reply of a finished check, in the shape the window and `--ctl` read.
@@ -302,7 +322,7 @@ impl App {
             setting(self, "update.last_check_status")
                 .as_str()
                 .unwrap_or(""),
-            today,
+            &today,
         ) {
             return;
         }
@@ -398,12 +418,24 @@ mod tests {
     }
 
     #[test]
-    fn versions_parse_with_or_without_the_v_and_order_by_date() {
+    fn versions_parse_with_or_without_the_v_and_order_by_release() {
         assert_eq!(v("v2026.12.16"), v("2026.12.16"));
         assert!(v("2026.12.16") > v("2026.12.15"));
         assert!(v("2027.01.01") > v("2026.12.31"));
         assert!(v("2026.02.28") < v("2026.10.01"));
         assert_eq!(v("v2026.01.05").to_string(), "2026.01.05");
+        assert!(v("0.1.0-beta.2") > v("0.1.0-beta.1"));
+        assert!(v("0.1.0") > v("0.1.0-beta.2"));
+        assert!(v("0.2.0") > v("0.1.0"));
+        assert!(v("0.1.0-beta.1") > v("2026.12.21"));
+        assert_eq!(
+            v("26.12.16"),
+            Version::SemVer(semver::Version::new(26, 12, 16))
+        );
+        assert_eq!(
+            v("2026.2.3"),
+            Version::SemVer(semver::Version::new(2026, 2, 3))
+        );
     }
 
     #[test]
@@ -413,8 +445,6 @@ mod tests {
             "v",
             "2026.12",
             "2026.12.16.1",
-            "26.12.16",
-            "2026.2.3",
             "2026.13.01",
             "2026.00.10",
             "2026.12.00",
@@ -423,6 +453,15 @@ mod tests {
             "2025.02.29",
             "latest",
             "v2026.12.16-rc1",
+            "0.1.0-rc.1",
+            "0.1.0-beta.01",
+            "0.1.0+build.1",
+            "0.1.0-rc.1",
+            "0.1.0-beta.01",
+            "0.1.0+build.1",
+            "0.1.0-rc.1",
+            "0.1.0-beta.01",
+            "0.1.0+build.1",
             "2026.12.1a",
             " 2026.12.16",
             "v v2026.12.16",
@@ -439,14 +478,14 @@ mod tests {
     }
 
     #[test]
-    fn a_newer_release_names_both_versions_and_the_brew_command() {
+    fn a_newer_release_points_to_downloads_for_all_install_methods() {
         let fake =
             Fake::answering(r#"{"tag_name":"v2026.12.20","html_url":"https://example.test"}"#);
         let notice = check(&fake, DEFAULT_SOURCE, Some(v("2026.12.16"))).unwrap();
         assert!(notice.newer());
         assert_eq!(
             notice.text(),
-            "Seyal 2026.12.20 is available (you have 2026.12.16) · run: brew upgrade --cask seyal"
+            "Seyal 2026.12.20 is available (you have 2026.12.16) · download: https://github.com/seyal-org/seyal/releases"
         );
         assert_eq!(*fake.1.borrow(), [DEFAULT_SOURCE]);
     }
@@ -528,14 +567,14 @@ mod tests {
     #[test]
     fn the_automatic_check_is_due_once_a_day_and_survives_a_bad_stored_date() {
         let today = v("2026.12.16");
-        assert!(due("", today));
-        assert!(due("garbage", today));
-        assert!(due("2026.12.15", today));
+        assert!(due("", &today));
+        assert!(due("garbage", &today));
+        assert!(due("2026.12.15", &today));
         assert!(
-            due("2027.01.01", today),
+            due("2027.01.01", &today),
             "a date in the future is not 'ran today'"
         );
-        assert!(!due("2026.12.16", today));
+        assert!(!due("2026.12.16", &today));
     }
 
     #[test]

@@ -2896,6 +2896,7 @@ dependencies = [
 name = "seyal-term"
 version = "0.1.0"
 dependencies = [
+ "semver",
  "accesskit",
  "accesskit_winit",
  "arboard",

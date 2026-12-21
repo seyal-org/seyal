@@ -2,34 +2,35 @@ name: Release Seyal
 on:
   workflow_dispatch:
     inputs:
+      channel:
+        description: Release channel
+        required: true
+        type: choice
+        options:
+          - alpha
+          - beta
+          - stable
       tag:
-        description: New release tag in vYYYY.MM.DD format
+        description: Alpha vYYYY.MM.DD or beta/stable SemVer tag
         required: true
         type: string
-      prerelease:
-        description: Mark this GitHub release as a pre-release
-        required: true
-        default: false
-        type: boolean
-      alpha:
-        description: Keep this alpha as a draft for repository contributors
-        required: true
-        default: false
-        type: boolean
 
 concurrency:
-  group: release-${{ inputs.tag }}
+  group: release-${{inputs.channel}}
   cancel-in-progress: false
 
 jobs:
-  build:
+  publish:
     if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: macos-15
     timeout-minutes: 90
     permissions:
-      contents: read
+      contents: write
+      issues: read
     env:
-      RELEASE_TAG: ${{ inputs.tag }}
+      RELEASE_TAG: ${{inputs.tag}}
+      RELEASE_CHANNEL: ${{inputs.channel}}
+      GH_REPO: ${{github.repository}}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -39,41 +40,51 @@ jobs:
       - name: Validate release tag
         id: tag
         run: |
-          python3 -I - "$RELEASE_TAG" <<'PY'
+          python3 -I - "$RELEASE_CHANNEL" "$RELEASE_TAG" <<'PY'
           import re
           import sys
           from datetime import date
 
-          tag = sys.argv[1]
-          if not re.fullmatch(r"v[0-9]{4}\.[0-9]{2}\.[0-9]{2}", tag):
-              sys.exit("Expected a tag in vYYYY.MM.DD format")
-          try:
-              date.fromisoformat(tag[1:].replace(".", "-"))
-          except ValueError:
-              sys.exit("Expected a valid calendar date in the release tag")
+          channel, tag = sys.argv[1:]
+          if channel == "alpha":
+              if not re.fullmatch(r"v[0-9]{4}\.[0-9]{2}\.[0-9]{2}", tag):
+                  sys.exit("Alpha tags must use vYYYY.MM.DD")
+              try:
+                  date.fromisoformat(tag[1:].replace(".", "-"))
+              except ValueError:
+                  sys.exit("Alpha tag must contain a valid calendar date")
+          elif channel == "beta":
+              if not re.fullmatch(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-beta\.(0|[1-9][0-9]*)", tag):
+                  sys.exit("Beta tags must use vMAJOR.MINOR.PATCH-beta.N SemVer")
+          elif channel == "stable":
+              if not re.fullmatch(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", tag):
+                  sys.exit("Stable tags must use vMAJOR.MINOR.PATCH SemVer")
+          else:
+              sys.exit("Unknown release channel")
           PY
-          if git ls-remote --exit-code --tags origin "refs/tags/$RELEASE_TAG" >/dev/null; then
-            echo "The release tag already exists; choose a new tag."
-            exit 1
-          fi
+          echo "version=$RELEASE_TAG" | sed 's/^version=v/version=/' >> "$GITHUB_OUTPUT"
 
       - name: Build the Apple Silicon app
+        env:
+          RELEASE_VERSION: ${{steps.tag.outputs.version}}
         run: |
           test "$(uname -m)" = arm64
           export DEVELOPER_DIR=/Applications/Xcode_16.4.app/Contents/Developer
           xcrun --show-sdk-version
-          SEYAL_BUNDLE_VERSION="${RELEASE_TAG#v}" make bundle
+          SEYAL_BUNDLE_VERSION="$RELEASE_VERSION" make bundle
           test "$(lipo -archs target/Seyal.app/Contents/MacOS/seyal-term)" = arm64
-          # Agent hooks run seyalctl from beside the app binary: a bundle without it never reports.
           test -x target/Seyal.app/Contents/MacOS/seyalctl
           test "$(lipo -archs target/Seyal.app/Contents/MacOS/seyalctl)" = arm64
 
       - name: Package and verify the app
+        env:
+          RELEASE_VERSION: ${{steps.tag.outputs.version}}
+          CASK_CHANNEL: ${{inputs.channel}}
         run: |
           work=$(mktemp -d)
           trap 'rm -rf "$work"' EXIT
           mkdir -p dist
-          archive="dist/Seyal-${RELEASE_TAG#v}-darwin-arm64.app.zip"
+          archive="dist/Seyal-$RELEASE_VERSION-darwin-arm64.app.zip"
           ditto -c -k --keepParent target/Seyal.app "$archive"
           ditto -x -k "$archive" "$work"
           codesign --verify --strict "$work/Seyal.app"
@@ -82,66 +93,160 @@ jobs:
             echo "The direct-download archive must contain only Seyal.app."
             exit 1
           fi
-          (cd dist && shasum -a 256 "Seyal-${RELEASE_TAG#v}-darwin-arm64.app.zip" > SHA256SUMS)
-          python3 -I scripts/homebrew-cask.py "$archive" > dist/seyal.rb
+          (cd dist && shasum -a 256 "Seyal-$RELEASE_VERSION-darwin-arm64.app.zip" > SHA256SUMS)
+          if [ "$CASK_CHANNEL" != "alpha" ]; then
+            python3 -I scripts/homebrew-cask.py "$archive" --channel "$CASK_CHANNEL" > dist/seyal.rb
+          fi
 
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: seyal-macos
-          path: dist/
-          if-no-files-found: error
-
-  publish:
-    needs: build
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: seyal-macos
-          path: dist
-      - name: Publish the tagged GitHub release
+      - name: Check public release gate
+        if: ${{inputs.channel != 'alpha'}}
         env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ inputs.tag }}
-          PRERELEASE: ${{ inputs.prerelease }}
-          ALPHA: ${{ inputs.alpha }}
-          RELEASE_COMMIT: ${{ github.sha }}
+          GH_TOKEN: ${{github.token}}
         run: |
-          if [ "$ALPHA" = "true" ] && [ "$PRERELEASE" != "true" ]; then
-            echo "Contributor alpha releases must also be marked as pre-releases."
+          gate_state=$(gh api "repos/$GH_REPO/issues/26" --jq .state)
+          if [ "$gate_state" != "closed" ]; then
+            echo "::error::Public releases are blocked until issue #26 is closed."
             exit 1
           fi
-          tag_object=$(gh api --method POST "repos/$GH_REPO/git/tags" \
-            -f tag="$RELEASE_TAG" -f message="Seyal ${RELEASE_TAG#v}" \
-            -f object="$RELEASE_COMMIT" -f type=commit --jq .sha)
-          gh api --method POST "repos/$GH_REPO/git/refs" \
-            -f ref="refs/tags/$RELEASE_TAG" -f sha="$tag_object" >/dev/null
-          release_args=(--verify-tag --generate-notes --title "Seyal ${RELEASE_TAG#v}")
-          if [ "$PRERELEASE" = "true" ]; then
-            release_args+=(--prerelease)
-          fi
-          if [ "$ALPHA" = "true" ]; then
-            release_args+=(--draft)
-          fi
-          gh release create "$RELEASE_TAG" "${release_args[@]}" \
-            "dist/Seyal-${RELEASE_TAG#v}-darwin-arm64.app.zip" dist/SHA256SUMS dist/seyal.rb
 
-      - name: Update the Homebrew tap
-        if: ${{ !inputs.prerelease }}
+      - name: Check tap access and cask version
+        id: tap
+        if: ${{inputs.channel != 'alpha'}}
         env:
           GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
-          RELEASE_TAG: ${{ inputs.tag }}
+          RELEASE_VERSION: ${{steps.tag.outputs.version}}
         run: |
           if [ -z "$GH_TOKEN" ]; then
-            echo "::notice::HOMEBREW_TAP_TOKEN is not configured; update Casks/seyal.rb manually."
-            exit 0
+            echo "::error::HOMEBREW_TAP_TOKEN is required for beta and stable releases."
+            exit 1
           fi
-          tap_sha=$(gh api repos/seyal-org/homebrew-tap/contents/Casks/seyal.rb --jq .sha)
-          gh api --method PUT repos/seyal-org/homebrew-tap/contents/Casks/seyal.rb \
-            -f message="Update Seyal cask to ${RELEASE_TAG#v}" \
-            -f content="$(base64 < dist/seyal.rb | tr -d '\n')" \
-            -f branch=main \
-            -f sha="$tap_sha"
+          gh api repos/seyal-org/homebrew-tap --jq .permissions.push | grep -qx true
+          cask_path=Casks/seyal.rb
+          if [ "$RELEASE_CHANNEL" = "beta" ]; then
+            cask_path='Casks/seyal@beta.rb'
+          fi
+          cask_tree=$(gh api "repos/seyal-org/homebrew-tap/git/trees/main?recursive=1")
+          printf '%s' "$cask_tree" | jq -e '.truncated == false' >/dev/null
+          tap_sha=$(printf '%s' "$cask_tree" | jq -r --arg path "$cask_path" '.tree[] | select(.path == $path and .type == "blob") | .sha' | head -n 1)
+          if [ -n "$tap_sha" ]; then
+            current=$(gh api "repos/seyal-org/homebrew-tap/contents/$cask_path" --jq .content | base64 -d)
+            current_version=$(printf '%s\n' "$current" | sed -n 's/^  version "\([^"]*\)"$/\1/p')
+            python3 -I - "$RELEASE_CHANNEL" "$current_version" "$RELEASE_VERSION" <<'PY'
+          import re
+          import sys
+
+          channel, current, incoming = sys.argv[1:]
+          if not current:
+              sys.exit("The existing cask has no version.")
+          pattern = r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-beta\.(0|[1-9][0-9]*))?"
+          old, new = re.fullmatch(pattern, current), re.fullmatch(pattern, incoming)
+          if not old or not new:
+              sys.exit("The existing or incoming cask version is not valid SemVer.")
+          if channel == "beta":
+              if old.group(4) is None or new.group(4) is None:
+                  sys.exit("The beta cask must contain beta prerelease versions.")
+          elif old.group(4) is not None or new.group(4) is not None:
+              sys.exit("The stable cask must contain stable SemVer versions.")
+          old_key = tuple(int(old.group(i)) for i in (1, 2, 3)) + ((int(old.group(4)),) if old.group(4) else ())
+          new_key = tuple(int(new.group(i)) for i in (1, 2, 3)) + ((int(new.group(4)),) if new.group(4) else ())
+          if new_key < old_key:
+              sys.exit("Refusing to move the cask to an older version.")
+          PY
+          fi
+          echo "tap_path=$cask_path" >> "$GITHUB_OUTPUT"
+          echo "tap_sha=$tap_sha" >> "$GITHUB_OUTPUT"
+
+      - name: Publish the tagged GitHub release
+        id: release
+        env:
+          GH_TOKEN: ${{github.token}}
+          RELEASE_COMMIT: ${{github.sha}}
+          RELEASE_VERSION: ${{steps.tag.outputs.version}}
+        run: |
+          set +e
+          git ls-remote --exit-code --tags origin "refs/tags/$RELEASE_TAG" > "$RUNNER_TEMP/tag-ref"
+          tag_status=$?
+          set -e
+          if [ "$tag_status" -eq 0 ]; then
+            existing_tag=$(gh api "repos/$GH_REPO/git/ref/tags/$RELEASE_TAG")
+            object_sha=$(printf '%s' "$existing_tag" | jq -r .object.sha)
+            object_type=$(printf '%s' "$existing_tag" | jq -r .object.type)
+            if [ "$object_type" = "tag" ]; then
+              existing_commit=$(gh api "repos/$GH_REPO/git/tags/$object_sha" --jq .object.sha)
+            else
+              existing_commit=$object_sha
+            fi
+            test "$existing_commit" = "$RELEASE_COMMIT" || {
+              echo "::error::The existing tag points to a different commit."
+              exit 1
+            }
+          elif [ "$tag_status" -eq 2 ]; then
+            tag_object=$(gh api --method POST "repos/$GH_REPO/git/tags" \
+              -f tag="$RELEASE_TAG" -f message="Seyal $RELEASE_VERSION" \
+              -f object="$RELEASE_COMMIT" -f type=commit --jq .sha)
+            gh api --method POST "repos/$GH_REPO/git/refs" \
+              -f ref="refs/tags/$RELEASE_TAG" -f sha="$tag_object" >/dev/null
+          else
+            echo "::error::Could not check whether the release tag already exists."
+            exit 1
+          fi
+
+          existing_release=$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" \
+            --jq '.[] | select(.tag_name == env.RELEASE_TAG) | [.draft, .prerelease] | map(tostring) | join(" ")')
+          if [ -n "$existing_release" ]; then
+            case "$RELEASE_CHANNEL:$existing_release" in
+              "alpha:true true" | "beta:false true" | "stable:false false") ;;
+              *) echo "::error::The existing release visibility does not match its channel."; exit 1 ;;
+            esac
+            release_dir=$(mktemp -d)
+            trap 'rm -rf "$release_dir"' EXIT
+            patterns=(--pattern "Seyal-$RELEASE_VERSION-darwin-arm64.app.zip" --pattern SHA256SUMS)
+            if [ "$RELEASE_CHANNEL" != "alpha" ]; then
+              patterns+=(--pattern seyal.rb)
+            fi
+            gh release download "$RELEASE_TAG" --dir "$release_dir" "${patterns[@]}"
+            (cd "$release_dir" && shasum -a 256 -c SHA256SUMS)
+            if [ "$RELEASE_CHANNEL" != "alpha" ]; then
+              python3 -I scripts/homebrew-cask.py \
+                "$release_dir/Seyal-$RELEASE_VERSION-darwin-arm64.app.zip" \
+                --channel "$RELEASE_CHANNEL" > "$release_dir/expected-seyal.rb"
+              cmp "$release_dir/expected-seyal.rb" "$release_dir/seyal.rb"
+              cp "$release_dir/seyal.rb" dist/seyal.rb
+            fi
+            echo "reused=true" >> "$GITHUB_OUTPUT"
+          else
+            release_args=(--verify-tag --generate-notes --title "Seyal $RELEASE_VERSION")
+            if [ "$RELEASE_CHANNEL" = "alpha" ] || [ "$RELEASE_CHANNEL" = "beta" ]; then
+              release_args+=(--prerelease)
+            fi
+            if [ "$RELEASE_CHANNEL" = "alpha" ]; then
+              release_args+=(--draft)
+            fi
+            release_assets=("dist/Seyal-$RELEASE_VERSION-darwin-arm64.app.zip" dist/SHA256SUMS)
+            if [ "$RELEASE_CHANNEL" != "alpha" ]; then
+              release_assets+=(dist/seyal.rb)
+            fi
+            gh release create "$RELEASE_TAG" "${release_args[@]}" "${release_assets[@]}"
+            echo "reused=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Update the public Homebrew cask
+        if: ${{inputs.channel != 'alpha'}}
+        env:
+          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          RELEASE_CHANNEL: ${{inputs.channel}}
+          RELEASE_VERSION: ${{steps.tag.outputs.version}}
+          CASK_PATH: ${{steps.tap.outputs.tap_path}}
+          CASK_SHA: ${{steps.tap.outputs.tap_sha}}
+        run: |
+          if [ -n "$CASK_SHA" ]; then
+            gh api --method PUT "repos/seyal-org/homebrew-tap/contents/$CASK_PATH" \
+              -f message="Update Seyal $RELEASE_CHANNEL cask to $RELEASE_VERSION" \
+              -f content="$(base64 < dist/seyal.rb | tr -d '\n')" \
+              -f branch=main -f sha="$CASK_SHA"
+          else
+            gh api --method PUT "repos/seyal-org/homebrew-tap/contents/$CASK_PATH" \
+              -f message="Add Seyal $RELEASE_CHANNEL cask $RELEASE_VERSION" \
+              -f content="$(base64 < dist/seyal.rb | tr -d '\n')" \
+              -f branch=main
+          fi
