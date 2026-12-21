@@ -30,7 +30,7 @@ The receiving agent reports with `agent.result` from its own pane identity. Use 
 
 **Not in release 2026.12.16.** A direct `agent.prompt` can send to a working agent. It checks the current live screen before enqueueing and retries briefly if the screen changes. A pending approval or question stops the submission. If terminal output is already queued when a working report arrives, the first caught-up screen is the baseline for later observed completion.
 
-**Not in release 2026.12.16.** When a working report expires or an unstamped idle hint replaces it, a prompt already visible during that work cannot establish readiness or finish the turn. Readiness can come from a terminal report stamped for the current submission, or from later output that changes the live view to a settled prompt. After a resize or scroll, Seyal waits for output after the updated view.
+**Not in release 2026.12.16.** When a working report expires or an unstamped idle hint replaces it, a prompt already visible during that work cannot establish readiness or finish the turn. Readiness can come from a terminal report stamped for the current submission, or from later output that changes the live view to a settled prompt. After a resize or scroll, Seyal waits for output after the updated view. Recognised work or a question shown on the live view after the submission also counts, so a settled prompt drawn again exactly as before finishes the turn. The first settled prompt emits the completion once, even if the state read unknown while it settled.
 
 **Not in release 2026.12.16.** An unstamped working report received after a correlated terminal report starts a new generation and revokes readiness until an idle report carries the new stamp.
 

@@ -341,3 +341,212 @@ fn a_static_tool_display_stays_unknown_and_receives_no_delegated_prompt() {
     assert_eq!(wait["timed_out"], true, "{wait}");
     assert_eq!(wait["agents"][0]["state"], "unknown", "{wait}");
 }
+
+fn finished_turns(r: &Arc<Runtime>, after: u64) -> Vec<Value> {
+    ok(r, "events.poll", json!({"after": after}))
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["kind"] == "agent.state" && e["data"]["turn_finished"] == true)
+        .cloned()
+        .collect()
+}
+
+/// Keeps its prompt in place when input arrives; the test draws every later screen.
+const NO_ECHO: &str = "stty -echo; printf '> '; cat >/dev/null";
+const WORK_FRAME: &[u8] = b"\x1b[2J\x1b[Hesc to interrupt";
+const PROMPT_FRAME: &[u8] = b"\x1b[2J\x1b[H> ";
+
+fn start_no_echo(r: &Arc<Runtime>, name: &str, settle_ms: u64) -> String {
+    ok(
+        r,
+        "settings.set",
+        json!({"key": "agent.settle_ms", "value": settle_ms}),
+    );
+    let agent = ok(
+        r,
+        "agent.start",
+        json!({"name": name, "kind": "generic", "argv": ["/bin/sh", "-c", NO_ECHO]}),
+    );
+    agent["session"].as_str().unwrap().to_owned()
+}
+
+fn sample_work(r: &Arc<Runtime>, name: &str) -> Value {
+    until("the work to be sampled", || {
+        let v = ok(r, "agent.get", json!({"agent": name}));
+        v["text"]
+            .as_str()
+            .is_some_and(|t| t.contains("esc to interrupt"))
+            .then_some(v)
+    })
+}
+
+#[test]
+fn the_same_prompt_drawn_again_after_seen_work_settles_the_turn_once() {
+    let r = Runtime::new();
+    let sid = start_no_echo(&r, "redraw", 300);
+    let session = r.session(&sid).unwrap();
+    until("the initial prompt to settle", || {
+        (state(&r, "redraw") == "idle").then_some(())
+    });
+    let stamp = ok(
+        &r,
+        "agent.prompt",
+        json!({"agent": "redraw", "text": "work"}),
+    )["submission"]
+        .clone();
+    let after = r.last_seq();
+    session.inject_output(WORK_FRAME.to_vec());
+    let seen = sample_work(&r, "redraw");
+    assert_eq!(seen["lifecycle_state"], "working", "{seen}");
+    session.inject_output(PROMPT_FRAME.to_vec());
+    let wait = ok(
+        &r,
+        "agent.wait",
+        json!({"agents": ["redraw"], "until": ["idle"], "timeout_ms": 10_000}),
+    );
+    assert_eq!(wait["satisfied"], true, "{wait}");
+    ok(&r, "agent.get", json!({"agent": "redraw"}));
+    ok(&r, "agent.get", json!({"agent": "redraw"}));
+    let finished = finished_turns(&r, after);
+    assert_eq!(finished.len(), 1, "{finished:?}");
+    assert_eq!(finished[0]["data"]["submission"], stamp);
+    assert_eq!(finished[0]["data"]["state"], "idle");
+}
+
+#[test]
+fn a_prompt_redrawn_without_work_still_cannot_settle_the_turn() {
+    let r = Runtime::new();
+    let sid = start_no_echo(&r, "stale", 300);
+    let session = r.session(&sid).unwrap();
+    until("the initial prompt to settle", || {
+        (state(&r, "stale") == "idle").then_some(())
+    });
+    ok(
+        &r,
+        "agent.prompt",
+        json!({"agent": "stale", "text": "work"}),
+    );
+    let after = r.last_seq();
+    session.inject_output(PROMPT_FRAME.to_vec());
+    let wait = ok(
+        &r,
+        "agent.wait",
+        json!({"agents": ["stale"], "until": ["idle"], "timeout_ms": 1500}),
+    );
+    assert_eq!(wait["satisfied"], false, "{wait}");
+    assert_eq!(
+        ok(&r, "agent.get", json!({"agent": "stale"}))["lifecycle_state"],
+        "working"
+    );
+    assert!(finished_turns(&r, after).is_empty());
+}
+
+#[test]
+fn a_settling_prompt_keeps_the_seen_work_for_the_turns_completion() {
+    let r = Runtime::new();
+    let sid = start_no_echo(&r, "settling", 3000);
+    let session = r.session(&sid).unwrap();
+    let get = || ok(&r, "agent.get", json!({"agent": "settling"}));
+    until("the prompt to be drawn", || {
+        get()["text"]
+            .as_str()
+            .is_some_and(|t| t.contains('>'))
+            .then_some(())
+    });
+    let stamp = ok(
+        &r,
+        "agent.prompt",
+        json!({"agent": "settling", "text": "work"}),
+    )["submission"]
+        .clone();
+    let after = r.last_seq();
+    session.inject_output(WORK_FRAME.to_vec());
+    sample_work(&r, "settling");
+    session.inject_output(b"\x1b[2J\x1b[Hdone\r\n> ".to_vec());
+    let settling = until("the new prompt to be sampled", || {
+        let v = get();
+        v["text"]
+            .as_str()
+            .is_some_and(|t| t.contains("done"))
+            .then_some(v)
+    });
+    assert_eq!(settling["lifecycle_state"], "unknown", "{settling}");
+    assert!(finished_turns(&r, after).is_empty());
+    let wait = ok(
+        &r,
+        "agent.wait",
+        json!({"agents": ["settling"], "until": ["idle"], "timeout_ms": 10_000}),
+    );
+    assert_eq!(wait["satisfied"], true, "{wait}");
+    get();
+    let finished = finished_turns(&r, after);
+    assert_eq!(finished.len(), 1, "{finished:?}");
+    assert_eq!(finished[0]["data"]["submission"], stamp);
+}
+
+#[test]
+fn a_prompt_wait_ends_when_the_same_prompt_returns_after_work() {
+    let r = Runtime::new();
+    let sid = start_no_echo(&r, "again", 300);
+    let session = r.session(&sid).unwrap();
+    until("the initial prompt to settle", || {
+        (state(&r, "again") == "idle").then_some(())
+    });
+    let waiter = {
+        let r = r.clone();
+        thread::spawn(move || {
+            ok(
+                &r,
+                "agent.prompt",
+                json!({"agent": "again", "text": "work", "wait": true, "timeout_ms": 15_000}),
+            )
+        })
+    };
+    until("the submission", || {
+        (!ok(&r, "agent.get", json!({"agent": "again"}))["submission"].is_null()).then_some(())
+    });
+    session.inject_output(WORK_FRAME.to_vec());
+    sample_work(&r, "again");
+    // The wait wakes on every new screen; leave the work frame up across several of its ticks.
+    thread::sleep(Duration::from_millis(500));
+    session.inject_output(PROMPT_FRAME.to_vec());
+    let done = waiter.join().unwrap();
+    assert_eq!(done["outcome"], "settled_after_activity", "{done}");
+    assert_eq!(done["started"], true, "{done}");
+}
+
+#[test]
+fn a_working_report_after_seen_work_needs_its_own_fresh_output() {
+    let r = Runtime::new();
+    let sid = start_no_echo(&r, "rearm", 300);
+    let session = r.session(&sid).unwrap();
+    until("the initial prompt to settle", || {
+        (state(&r, "rearm") == "idle").then_some(())
+    });
+    ok(
+        &r,
+        "agent.prompt",
+        json!({"agent": "rearm", "text": "work"}),
+    );
+    session.inject_output(WORK_FRAME.to_vec());
+    sample_work(&r, "rearm");
+    session.inject_output(PROMPT_FRAME.to_vec());
+    until("the prompt to be drawn again", || {
+        let v = ok(&r, "agent.get", json!({"agent": "rearm"}));
+        (!v["text"].as_str().unwrap().contains("esc")).then_some(())
+    });
+    for reported in ["working", "idle"] {
+        ok(
+            &r,
+            "agent.report",
+            json!({"agent": "rearm", "state": reported}),
+        );
+    }
+    let wait = ok(
+        &r,
+        "agent.wait",
+        json!({"agents": ["rearm"], "until": ["idle"], "timeout_ms": 1500}),
+    );
+    assert_eq!(wait["satisfied"], false, "{wait}");
+}

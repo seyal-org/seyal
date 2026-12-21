@@ -241,6 +241,26 @@ impl Runtime {
         }))
     }
 
+    /// Record fresh work sampled for the current barrier. Returns the barrier now in force.
+    fn retain_seen_work(
+        &self,
+        name: &str,
+        submission: &crate::agent::Submission,
+        work: ReportedWork,
+    ) -> Option<ReportedWork> {
+        let mut agents = self.agents.locked();
+        let Some(agent) = agents
+            .get_mut(name)
+            .filter(|agent| agent.matches_submission(submission))
+        else {
+            return Some(work);
+        };
+        if agent.reported_work == Some(work) {
+            agent.reported_work = Some(work.with_work_seen());
+        }
+        agent.reported_work
+    }
+
     /// How long a recognised prompt must stand still before it reads idle
     /// (`agent.settle_ms`).
     pub(crate) fn settle_window(&self) -> Duration {
@@ -398,6 +418,7 @@ impl Runtime {
         } else {
             State::Unknown
         };
+        let fresh_work = reported_work.filter(|work| work.shows_work(live_observed, &text, &snap));
         let mut evidence = StateEvidence {
             generation,
             hint: report.as_ref().map(report_identity),
@@ -476,6 +497,11 @@ impl Runtime {
                 "terminal changed during state sampling",
             ));
         }
+        if let Some(work) = fresh_work
+            && ag.reported_work == Some(work)
+        {
+            ag.reported_work = Some(work.with_work_seen());
+        }
         // Clear the binding only for the occupant and reports that were sampled.
         if shell_back {
             ag.transcript = None;
@@ -493,18 +519,22 @@ impl Runtime {
             .submission_report
             .as_ref()
             .is_some_and(|r| matches!(r.state, State::Idle | State::Done | State::Failed));
-        let turn_finished = (generation == 0 || !ag.completion_emitted)
-            && if correlated_terminal {
-                matches!(action_state, State::Idle | State::Done | State::Failed)
-            } else {
-                (generation == 0 || action_source == Source::Observed)
-                    && turn_ended(
-                        ag.last_state,
-                        action_state,
-                        action_source,
-                        now.saturating_duration_since(ag.state_since),
-                    )
-            };
+        let turn_finished = if generation != 0 && ag.completion_emitted {
+            false
+        } else if correlated_terminal {
+            matches!(action_state, State::Idle | State::Done | State::Failed)
+        } else if generation == 0 {
+            turn_ended(
+                ag.last_state,
+                action_state,
+                action_source,
+                now.saturating_duration_since(ag.state_since),
+            )
+        } else {
+            // A submitted turn reads observed idle only after fresh evidence and a settled
+            // prompt, so the first such sample ends it whatever the settle window showed.
+            (action_state, action_source) == (State::Idle, Source::Observed)
+        };
         ag.completion_emitted |= turn_finished && generation != 0;
         let submission = (turn_finished && generation != 0).then(|| crate::agent::Submission {
             session: sid.clone(),
@@ -862,6 +892,12 @@ impl Runtime {
                 before_observed
             } else {
                 self.observe_agent_screen(&kind, &text).0
+            };
+            let reported_work = match reported_work {
+                Some(work) if work.shows_work(observed, &text, &snap) => {
+                    self.retain_seen_work(&a.agent, &submission, work)
+                }
+                other => other,
             };
             let now = Instant::now();
             let shell_back = s.shell_at_prompt();

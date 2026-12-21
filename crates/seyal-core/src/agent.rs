@@ -549,6 +549,9 @@ pub(crate) struct ReportedWork {
     at: Instant,
     screen: Option<u64>,
     deferred: bool,
+    /// Recognised work or a question was sampled on a live screen this barrier accepts as
+    /// fresh, so a redraw of the screen the turn started on can still settle it.
+    work_seen: bool,
 }
 
 impl ReportedWork {
@@ -557,6 +560,7 @@ impl ReportedWork {
             at,
             screen,
             deferred: false,
+            work_seen: false,
         }
     }
 
@@ -565,8 +569,31 @@ impl ReportedWork {
             at,
             screen: None,
             deferred: true,
+            work_seen: false,
         }
     }
+
+    pub(crate) fn with_work_seen(self) -> Self {
+        Self {
+            work_seen: true,
+            ..self
+        }
+    }
+
+    /// Whether this sample shows fresh work for this barrier: recognised work or a question on
+    /// the live view, after newer output, on a screen unlike the one the barrier started on.
+    pub(crate) fn shows_work(
+        self,
+        observed: State,
+        text: &str,
+        snap: &crate::session::Snapshot,
+    ) -> bool {
+        !self.work_seen
+            && matches!(observed, State::Working | State::Blocked)
+            && snap.screen.scroll.offset == 0
+            && !self.awaits_live_output(text, snap)
+    }
+
     fn awaits_output(
         self,
         text: &str,
@@ -583,6 +610,9 @@ impl ReportedWork {
     pub(crate) fn awaits_live_output(self, text: &str, snap: &crate::session::Snapshot) -> bool {
         if snap.screen.scroll.offset != 0 {
             return true;
+        }
+        if self.work_seen {
+            return false;
         }
         let baseline = if self.deferred {
             let Some((at, screen)) = snap.work_baseline(self.at) else {
