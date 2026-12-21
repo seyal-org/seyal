@@ -23,9 +23,14 @@ gh workflow run release.yml --ref main -f tag=v2026.12.21 -f prerelease=true
 Set the repository secret `HOMEBREW_TAP_TOKEN` to a token that can update
 `seyal-org/homebrew-tap`. The workflow refuses an existing tag, creates a new
 tag for the selected `main` commit after the build passes, and verifies the
-release archive before publishing. The GitHub release contains
-`Seyal-YYYY.MM.DD-darwin-arm64.app.zip` and `seyal.rb`, which pins the archive
-by tag and SHA-256. Keep tags and published archives fixed after release.
+release archive before publishing. The GitHub release includes
+`Seyal-YYYY.MM.DD-darwin-arm64.app.zip`, `SHA256SUMS`, and `seyal.rb`.
+The zip contains only `Seyal.app`; it includes the app's executable and
+resources, with no source checkout or repository files. People who do not use
+Homebrew can download the zip from the release page, verify it with
+`shasum -a 256 -c SHA256SUMS`, then extract `Seyal.app` to Applications.
+Pre-releases are available as direct downloads and do not update the stable
+Homebrew cask. Keep tags and published archives fixed after release.
 
 The workflow builds the bundle with `SEYAL_BUNDLE_VERSION` set to the date, and
 `scripts/bundle-mac.sh` passes it to the compiler as `SEYAL_RELEASE`. The binary's
