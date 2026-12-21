@@ -2,7 +2,12 @@
 //! window's authority.
 mod common;
 
-use std::{path::PathBuf, sync::Arc, thread};
+use std::{
+    path::PathBuf,
+    sync::Arc,
+    thread,
+    time::{Duration, Instant},
+};
 
 use serde_json::json;
 use seyal_core::{client::Client, runtime::Runtime, server};
@@ -37,12 +42,15 @@ fn config(chord: &str, font_size: u32) -> String {
 #[test]
 fn token_reload_paths_preserve_bindings_while_applying_settings() {
     let dir = common::unique_dir("config-reload-authority");
-    let rt = Runtime::with_state(Some(dir.join("layout.json")));
-    rt.call("files.roots", json!({"set": [dir.to_str().unwrap()]}))
-        .unwrap();
     let file = dir.join("config.toml");
+    let state = dir.join("state");
+    std::fs::create_dir_all(&state).unwrap();
+    // SAFETY: this is the only test in this binary; set the config path before constructing the
+    // runtime, socket server or watcher threads, and this test process is isolated.
+    unsafe { std::env::set_var("SEYAL_CONFIG", &file) };
+    let rt = Runtime::with_state(Some(state.join("layout.json")));
     std::fs::write(&file, config("ctrl+alt+k", 16)).unwrap();
-    let initial = rt.call("config.reload", json!({"path": file})).unwrap();
+    let initial = rt.call("config.reload", json!({})).unwrap();
     assert_eq!(initial["keys_applied"], true);
     let before = configured_bindings(&rt);
     assert_eq!(before, [("ctrl+alt+k".into(), "pane.close".into())]);
@@ -68,9 +76,7 @@ fn token_reload_paths_preserve_bindings_while_applying_settings() {
     // The watcher-style action reads an authorized file and updates unrelated settings, but must
     // not replace the already-loaded key layer.
     std::fs::write(&file, config("ctrl+alt+shift+l", 17)).unwrap();
-    let watched = client
-        .call("config.reload_if_changed", json!({"path": file}))
-        .unwrap();
+    let watched = client.call("config.reload_if_changed", json!({})).unwrap();
     assert_eq!(watched["changed"], true);
     assert_eq!(watched["keys_applied"], false);
     assert_eq!(configured_bindings(&rt), before);
@@ -83,7 +89,7 @@ fn token_reload_paths_preserve_bindings_while_applying_settings() {
     // An explicit reload also cannot replace the key layer, while its unrelated setting change
     // remains available to the authorized caller.
     std::fs::write(&file, config("ctrl+alt+shift+cmd+l", 18)).unwrap();
-    let direct = client.call("config.reload", json!({"path": file})).unwrap();
+    let direct = client.call("config.reload", json!({})).unwrap();
     assert_eq!(direct["keys_applied"], false);
     assert_eq!(configured_bindings(&rt), before);
     assert_eq!(
@@ -93,20 +99,19 @@ fn token_reload_paths_preserve_bindings_while_applying_settings() {
         18
     );
 
-    // The managed reload did not mark the file fully consumed: the normal person/service watcher
-    // still sees the edit and applies the key layer.
-    let person = rt
-        .call("config.reload_if_changed", json!({"path": file}))
-        .unwrap();
-    assert_eq!(person["changed"], true);
-    assert_eq!(person["keys_applied"], true);
-    assert_eq!(
-        configured_bindings(&rt),
-        [("ctrl+alt+shift+cmd+l".into(), "pane.close".into())]
-    );
-    let unchanged = rt
-        .call("config.reload_if_changed", json!({"path": file}))
-        .unwrap();
+    // The managed reload did not mark the default file fully consumed. The actual config
+    // watcher still sees the edit and applies the key layer.
+    rt.start_config_watcher(Duration::from_millis(50));
+    let expected = [("ctrl+alt+shift+cmd+l".into(), "pane.close".into())];
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while configured_bindings(&rt) != expected {
+        assert!(
+            Instant::now() < deadline,
+            "the config watcher did not apply the pending key binding"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+    let unchanged = rt.call("config.reload_if_changed", json!({})).unwrap();
     assert_eq!(unchanged["changed"], false);
     assert_eq!(unchanged["keys_applied"], false);
 }
