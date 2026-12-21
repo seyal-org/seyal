@@ -774,7 +774,16 @@ impl TurnRecord {
 #[derive(Default)]
 pub(crate) struct Conversation {
     pub(crate) thread: Vec<serde_json::Value>,
-    pub(crate) context: Option<serde_json::Value>,
+    pub(crate) context: Option<ContextUsage>,
+}
+
+/// The context window use an adapter last reported (`context.report`). It carries no agent name:
+/// `context.get` names the record's holder at the time of the read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ContextUsage {
+    pub(crate) used: u64,
+    pub(crate) limit: u64,
+    pub(crate) at_ms: u64,
 }
 
 pub struct Agent {

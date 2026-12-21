@@ -213,6 +213,13 @@ pub fn intercept(rt: &Arc<Runtime>, m: &str) -> Option<CallResult> {
         .then(|| Err(err("disabled", "agent features are disabled (agents.mode {enabled:true}); terminals and jobs still work")))
 }
 
+/// `context.*`'s answer for `usage`, named `name`: the current name of the record it was read
+/// from, never the name it was reported under.
+fn context_json(name: &str, usage: crate::agent::ContextUsage) -> Value {
+    json!({"agent": name, "known": true, "used": usage.used, "limit": usage.limit,
+        "source": "reported", "at_ms": usage.at_ms})
+}
+
 /// Appends one scrubbed, bounded entry to the thread of `occupant`; returns its length. The
 /// caller holds the agents lock and has checked that `occupant` is the record it means. Used by
 /// `thread.append` and by the actions that see a prompt or a report go by.
@@ -806,18 +813,25 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             let occupant = rt
                 .reachable_occupant(agent)?
                 .ok_or_else(|| err("not_found", format!("no agent {agent}")))?;
-            let v = json!({"agent": agent, "known": true, "used": used, "limit": limit, "source": "reported", "at_ms": now_ms()});
+            let usage = crate::agent::ContextUsage {
+                used,
+                limit,
+                at_ms: now_ms(),
+            };
             rt.with_occupant(agent, &occupant, |a| {
-                a.conversation.context = Some(v.clone());
-            })?;
-            Ok(v)
+                a.conversation.context = Some(usage);
+                context_json(&a.name, usage)
+            })
         }
         "context.get" => {
             let a = str_arg(&p, "agent")?;
             let context = match rt.reachable_occupant(a)? {
-                Some(occupant) => {
-                    rt.with_occupant(a, &occupant, |agent| agent.conversation.context.clone())?
-                }
+                Some(occupant) => rt.with_occupant(a, &occupant, |agent| {
+                    agent
+                        .conversation
+                        .context
+                        .map(|usage| context_json(&agent.name, usage))
+                })?,
                 None => None,
             };
             Ok(context.unwrap_or(json!({"agent": a, "known": false, "note": "unknown: no adapter has reported it; it is never estimated"})))
@@ -938,7 +952,11 @@ mod occupant_tests {
             for (name, session, text) in [("me", "s-me", "mine"), ("other", "s-other", "theirs")] {
                 let mut a = record(name, session);
                 thread_push(&rt, &mut a, "typed", "reply", text);
-                a.conversation.context = Some(json!({"known": true, "tag": text}));
+                a.conversation.context = Some(crate::agent::ContextUsage {
+                    used: if text == "mine" { 1 } else { 2 },
+                    limit: 10,
+                    at_ms: 0,
+                });
                 agents.insert(name.into(), a);
             }
         }
@@ -969,9 +987,18 @@ mod occupant_tests {
             as_me("thread.get", "moved").unwrap()["entries"][0]["text"],
             "mine"
         );
+        // Context answers name the record's holder now, not the name it was reported under.
+        let moved = rt.call("context.get", json!({"agent": "moved"})).unwrap();
         assert_eq!(
-            rt.call("context.get", json!({"agent": "moved"})).unwrap()["tag"],
-            "mine"
+            (moved["agent"].as_str(), moved["used"].as_u64()),
+            (Some("moved"), Some(1)),
+            "{moved}"
+        );
+        let reused = rt.call("context.get", json!({"agent": "me"})).unwrap();
+        assert_eq!(
+            (reused["agent"].as_str(), reused["used"].as_u64()),
+            (Some("me"), Some(2)),
+            "{reused}"
         );
         assert_eq!(
             rt.call("thread.get", json!({"agent": "me"})).unwrap()["entries"][0]["text"],

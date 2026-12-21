@@ -498,3 +498,71 @@ fn reads_follow_the_agent_record_through_concurrent_renames_and_reuse() {
     assert!(cycles > 0, "the renames never ran");
     assert!(answered > 0, "no read was answered in {reads} rounds");
 }
+
+#[test]
+fn reported_context_names_the_agent_that_holds_it_now() {
+    let rt = Runtime::new();
+    let standin = json!(["/bin/sh", "-c", STANDIN]);
+    for n in ["first", "second"] {
+        ok(
+            &rt,
+            "agent.start",
+            json!({"name": n, "kind": "claude", "argv": standin, "placement": "tab"}),
+        );
+    }
+    let reported = ok(
+        &rt,
+        "context.report",
+        json!({"agent": "first", "used": 3, "limit": 9}),
+    );
+    assert_eq!(reported["agent"], "first");
+    ok(
+        &rt,
+        "agent.rename",
+        json!({"agent": "first", "to": "moved"}),
+    );
+    // The old name now belongs to another agent, which has reported nothing.
+    ok(
+        &rt,
+        "agent.rename",
+        json!({"agent": "second", "to": "first"}),
+    );
+    let moved = ok(&rt, "context.get", json!({"agent": "moved"}));
+    assert_eq!(
+        (
+            moved["agent"].as_str(),
+            moved["known"].as_bool(),
+            moved["used"].as_u64()
+        ),
+        (Some("moved"), Some(true), Some(3)),
+        "{moved}"
+    );
+    let reused = ok(&rt, "context.get", json!({"agent": "first"}));
+    assert_eq!(
+        (reused["agent"].as_str(), reused["known"].as_bool()),
+        (Some("first"), Some(false)),
+        "{reused}"
+    );
+    ok(
+        &rt,
+        "context.report",
+        json!({"agent": "first", "used": 5, "limit": 9}),
+    );
+    let reused = ok(&rt, "context.get", json!({"agent": "first"}));
+    assert_eq!(
+        (reused["agent"].as_str(), reused["used"].as_u64()),
+        (Some("first"), Some(5)),
+        "{reused}"
+    );
+    ok(
+        &rt,
+        "agent.rename",
+        json!({"agent": "moved", "to": "third"}),
+    );
+    let third = ok(&rt, "context.get", json!({"agent": "third"}));
+    assert_eq!(
+        (third["agent"].as_str(), third["used"].as_u64()),
+        (Some("third"), Some(3)),
+        "{third}"
+    );
+}
