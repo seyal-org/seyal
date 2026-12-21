@@ -396,7 +396,7 @@ fn a_newer_release_stays_on_the_banner_and_an_up_to_date_check_clears_it() {
     );
     app.after_action(update::ACTION, &newer);
     let notice = app.update_notice.clone().expect("a banner notice");
-    assert!(notice.contains("2026.12.20") && notice.contains("brew upgrade --cask seyal"));
+    assert!(notice.contains("2026.12.20") && notice.contains("github.com/seyal-org/seyal/releases"));
     assert_eq!(toast_text(&app), notice);
 
     let current = update::reply(
