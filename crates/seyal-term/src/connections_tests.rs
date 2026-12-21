@@ -315,7 +315,17 @@ fn cold_restored_saved_location_is_historical_and_does_not_become_a_route() {
 
 #[test]
 fn the_popover_opens_selects_and_runs_with_the_keyboard() {
-    let mut app = app();
+    let mut app = App::with_runtime(None, super::super::Runtime::new());
+    let workspace = app.call("workspace.create", json!({"name":"Connections test"}))["workspace"]
+        .as_str()
+        .expect("workspace")
+        .to_owned();
+    let tab = app.call(
+        "tab.create",
+        json!({"workspace":workspace,"name":"anchor","argv":["/bin/cat"]}),
+    );
+    app.focused = tab["pane"].as_str().expect("focused pane").to_owned();
+    app.reduced_motion = true;
     app.viewport_size = (1180, 740);
     app.toggle_connections();
     app.conn.hosts = parse_hosts(&fixture());
@@ -348,6 +358,13 @@ fn the_popover_opens_selects_and_runs_with_the_keyboard() {
         None,
     );
     assert_eq!(app.overlay, Overlay::None, "Open Pane was dispatched");
+    assert_eq!(app.notices.recent().count(), 1);
+    assert_eq!(
+        app.notices
+            .latest()
+            .and_then(|notice| notice.detail.as_deref()),
+        Some("Error code: not_found")
+    );
     app.selected = 6;
     assert_eq!(app.selected_connection_target(), Some(Target::AddHost));
     app.selected = 7;

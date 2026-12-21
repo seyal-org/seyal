@@ -70,14 +70,16 @@ pub fn spawn(
     if let Some(cwd) = cwd {
         command.cwd(cwd);
     }
-    // Credentials are never inherited from the daemon's own environment. The runtime may
-    // explicitly add this PTY's pane token below after clearing the inherited value.
-    command.env_remove("SEYAL_TOKEN");
-    command.env_remove("SEYAL_PANE_TOKEN");
-    if env.iter().any(|(name, _)| *name == "SEYAL_PANE_TOKEN") {
-        // The runtime supplies this PTY's identity. A daemon launched inside another
-        // terminal could otherwise pass down its own pane id.
-        command.env_remove("SEYAL_PANE");
+    // Runtime context must come only from this child's explicit environment, not the daemon.
+    // This also prevents a resumed or saved-host child inheriting its parent's stale context.
+    for name in [
+        "SEYAL_TOKEN",
+        "SEYAL_PANE_TOKEN",
+        "SEYAL_PANE",
+        "SEYAL_SESSION",
+        "SEYAL_CLI",
+    ] {
+        command.env_remove(name);
     }
     for (name, value) in env {
         command.env(name, value);
