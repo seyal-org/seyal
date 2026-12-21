@@ -103,15 +103,15 @@ pub const SPECS: &[ActionSpec] = &[
     ),
     spec(
         "hooks.install",
-        "Add Seyal's state-report hooks to an agent's own settings (~/.claude/settings.json or ~/.codex/hooks.json). Without confirm:true it only shows the diff; backs up on first edit; idempotent",
+        "Add Seyal's state-report hooks to an agent kind's own settings file, the one the hooks profile of its manifest entry names (agent: an agent kind name, built in or loaded with agent.manifest_load). Without confirm:true it only shows the diff; backs up on first edit; idempotent",
         "admin",
-        "{agent:claude|codex, confirm?}",
+        "{agent, confirm?}",
     ),
     spec(
         "hooks.uninstall",
-        "Remove only Seyal's report hooks from an agent's settings. Without confirm:true it only shows the diff",
+        "Remove only Seyal's report hooks from an agent kind's settings file (agent: an agent kind name). Without confirm:true it only shows the diff",
         "admin",
-        "{agent:claude|codex, confirm?}",
+        "{agent, confirm?}",
     ),
     spec(
         "config.defaults",

@@ -1,222 +1,54 @@
 //! Agent hook installer: `hooks.install` / `hooks.uninstall` add or remove the hooks that make
 //! an agent CLI report its state to Seyal (`$SEYAL_CLI agent report <state>`), in the agent's own
-//! settings file (`~/.claude/settings.json`, `~/.codex/hooks.json`). Nothing is written without
+//! settings file (named by the kind's manifest `hooks` profile; `~/.claude/settings.json` and
+//! `~/.codex/hooks.json` for the built-in ones). Nothing is written without
 //! `confirm`; without it the change is shown as a diff. The first edit keeps a `.before-seyal`
-//! copy, installing twice changes nothing (and an older install of ours is upgraded in place),
-//! and uninstall removes only entries carrying our marker.
+//! copy. Reinstall and uninstall remove only groups still matching a private ownership record of
+//! the same agent kind. A handler two kinds install identically in one file is shared: each kind
+//! records its own claim, and the handler goes with the last claim.
 //!
 //! Events that need the hook's JSON (`$SEYAL_CLI agent hook <kind> <event>`) are mapped by the
-//! `RULES` table below: which payload value means an approval, a question or background work.
-//! Only what the agent's own event says is claimed; an event with no row changes nothing.
+//! kind's `hooks` profile in the agent manifest (`agents::manifest`): which payload value means an
+//! approval, a question or background work. Only what the agent's own event says is claimed; an
+//! event with no rule changes nothing. Where each agent's settings file is and which events get a
+//! hook is the same profile, so a kind with a manifest entry needs no Rust here.
 
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::{
     agent::{State, WaitKind},
+    agents::manifest::{HookOut, HookProfile, HookWait},
     proto::ErrorBody,
     runtime::{CallResult, Runtime, err, params},
 };
 
-/// Ends every command we write; how an entry is recognised as ours.
+/// Ends every profile command we write.
 const MARK: &str = "# seyal-hook";
-const MAX_FILE: u64 = 4 * 1024 * 1024;
+mod json_spans;
+mod report;
+pub(crate) use json_spans::Removals;
+pub use report::{
+    Needs, NotReported, SendFailure, fields_read, hook_report, needs_answer, profile_revision,
+    send_hook_report,
+};
+
+pub(crate) const MAX_FILE: u64 = 4 * 1024 * 1024;
 
 /// What an installed event runs: `report <state>`, `subagent start|stop`, or `hook`, which maps
-/// the event's JSON with `RULES`.
+/// the event's JSON with the profile's rules.
 const HOOK: &str = "hook";
-
-/// The event installed only when `agent.hook_post_tool` is on: it runs a process after every tool
-/// call, so it is opt-in. It is the precise signal that a permission request was answered.
-const OPT_IN: &str = "PostToolUse";
-
-/// One agent kind's hook data: its settings file under the home directory and the events that
-/// report (event name, what to report: a state, `subagent start|stop`, or `hook`). Supporting
-/// another agent kind is a row here, not new code.
-struct Kind {
-    agent: &'static str,
-    settings: &'static [&'static str],
-    events: &'static [(&'static str, &'static str)],
-}
-
-const KINDS: &[Kind] = &[
-    Kind {
-        agent: "claude",
-        settings: &[".claude", "settings.json"],
-        events: &[
-            ("UserPromptSubmit", "working"),
-            ("Notification", HOOK),
-            ("PermissionRequest", HOOK),
-            ("Stop", HOOK),
-            ("Interrupt", HOOK),
-            ("SessionEnd", HOOK),
-            ("PostToolUse", HOOK),
-            ("StopFailure", HOOK),
-            ("PermissionDenied", HOOK),
-            ("SubagentStart", "subagent start"),
-            ("SubagentStop", "subagent stop"),
-        ],
-    },
-    Kind {
-        agent: "codex",
-        settings: &[".codex", "hooks.json"],
-        events: &[
-            ("UserPromptSubmit", "working"),
-            ("PermissionRequest", HOOK),
-            ("Stop", HOOK),
-            ("Interrupt", HOOK),
-            ("SessionEnd", HOOK),
-            ("PostToolUse", HOOK),
-        ],
-    },
-];
-
-/// What a rule makes of the pane's agent.
-#[derive(Clone, Copy)]
-enum Out {
-    /// Blocked, waiting for this kind of answer. `detail` names the payload field to show.
-    Blocked(WaitKind, Option<&'static str>),
-    /// The agent is working again (a question was answered).
-    Working,
-    /// The turn ended in an error. The first of these payload fields that holds text is the
-    /// `detail` (masked and cut to the usual bound when the report is validated).
-    Failed(&'static [&'static str]),
-    /// The turn is over. With `background`, the payload field listing tasks that may still run.
-    Idle { background: Option<&'static str> },
-}
-
-/// One row of the event table: the agent kind, its hook event, optionally the payload field and
-/// the values of it that select this row, and the outcome. Adding an agent's event is a row.
-/// Codex has no question or background event, so it has no such rows and never claims them.
-struct Rule {
-    agent: &'static str,
-    event: &'static str,
-    when: Option<(&'static str, &'static [&'static str])>,
-    out: Out,
-}
-
-const RULES: &[Rule] = &[
-    Rule {
-        agent: "claude",
-        event: "Notification",
-        when: Some(("notification_type", &["permission_prompt"])),
-        out: Out::Blocked(WaitKind::Approval, None),
-    },
-    Rule {
-        agent: "claude",
-        event: "Notification",
-        when: Some((
-            "notification_type",
-            &["elicitation_dialog", "elicitation_url_dialog"],
-        )),
-        out: Out::Blocked(WaitKind::Input, None),
-    },
-    // A dialog was answered or dismissed: the agent carries on.
-    Rule {
-        agent: "claude",
-        event: "Notification",
-        when: Some((
-            "notification_type",
-            &["elicitation_response", "elicitation_complete"],
-        )),
-        out: Out::Working,
-    },
-    // The turn is over and the agent waits for the next prompt.
-    Rule {
-        agent: "claude",
-        event: "Notification",
-        when: Some(("notification_type", &["idle_prompt"])),
-        out: Out::Idle { background: None },
-    },
-    Rule {
-        agent: "claude",
-        event: "PermissionRequest",
-        when: None,
-        out: Out::Blocked(WaitKind::Approval, Some("tool_name")),
-    },
-    Rule {
-        agent: "claude",
-        event: "Stop",
-        when: None,
-        out: Out::Idle {
-            background: Some("background_tasks"),
-        },
-    },
-    // Opt-in (`OPT_IN`): a tool ran, so any approval for it was answered and the agent works.
-    Rule {
-        agent: "claude",
-        event: "PostToolUse",
-        when: None,
-        out: Out::Working,
-    },
-    Rule {
-        agent: "codex",
-        event: "PostToolUse",
-        when: None,
-        out: Out::Working,
-    },
-    // Claude only: a turn that ends on an API error sends no `Stop` (it is a failure, with the
-    // error as its detail), and an auto-mode denial means
-    // no dialog is coming: the agent carries on with the refusal.
-    Rule {
-        agent: "claude",
-        event: "StopFailure",
-        when: None,
-        out: Out::Failed(&["error_details", "error"]),
-    },
-    Rule {
-        agent: "claude",
-        event: "PermissionDenied",
-        when: None,
-        out: Out::Working,
-    },
-    // A user interrupt ends the turn without a Stop, and the session ending leaves the pane at
-    // its shell: either way nothing is pending any more.
-    Rule {
-        agent: "claude",
-        event: "Interrupt",
-        when: None,
-        out: Out::Idle { background: None },
-    },
-    Rule {
-        agent: "claude",
-        event: "SessionEnd",
-        when: None,
-        out: Out::Idle { background: None },
-    },
-    Rule {
-        agent: "codex",
-        event: "Interrupt",
-        when: None,
-        out: Out::Idle { background: None },
-    },
-    Rule {
-        agent: "codex",
-        event: "SessionEnd",
-        when: None,
-        out: Out::Idle { background: None },
-    },
-    Rule {
-        agent: "codex",
-        event: "PermissionRequest",
-        when: None,
-        out: Out::Blocked(WaitKind::Approval, Some("tool_name")),
-    },
-    Rule {
-        agent: "codex",
-        event: "Stop",
-        when: None,
-        out: Out::Idle { background: None },
-    },
-];
 
 /// The state a hook event reports, with its wait (the `wait` of `pane.report`).
 #[derive(Debug, PartialEq)]
 pub struct Mapped {
     pub state: State,
     pub wait: Option<Value>,
+    /// What the agent said ended its turn, when the event carries it: cut to 8 KiB here (the
+    /// daemon masks it).
+    pub reply: Option<String>,
 }
 
 /// Task statuses that mean the task is over, so it is not background work.
@@ -235,44 +67,53 @@ const TERMINAL: &[&str] = &[
     "finished",
 ];
 
-/// What the event `event` of `agent` with this JSON `payload` reports; `None` when no row
+/// What the event `event` with this JSON `payload` reports under `profile`; `None` when no row
 /// matches (the event is not one we know, or a notification type that says nothing about state).
-pub fn map_event(agent: &str, event: &str, payload: &Value) -> Option<Mapped> {
-    let rule = RULES.iter().find(|r| {
-        r.agent == agent
-            && r.event == event
-            && r.when.is_none_or(|(field, values)| {
-                payload[field].as_str().is_some_and(|v| values.contains(&v))
+pub fn map_event(profile: &HookProfile, event: &str, payload: &Value) -> Option<Mapped> {
+    let rule = profile.rules.iter().find(|r| {
+        r.event == event
+            && r.when.as_ref().is_none_or(|w| {
+                payload[w.field.as_str()]
+                    .as_str()
+                    .is_some_and(|v| w.values.iter().any(|x| x == v))
             })
     })?;
-    Some(match rule.out {
-        Out::Working => Mapped {
+    let field = |f: &str| payload[f].as_str();
+    Some(match &rule.out {
+        HookOut::Working => Mapped {
             state: State::Working,
             wait: None,
+            reply: None,
         },
-        Out::Blocked(kind, detail) => Mapped {
+        HookOut::Blocked { wait, detail } => Mapped {
             state: State::Blocked,
             wait: Some(wait_json(
-                kind,
-                detail.and_then(|f| payload[f].as_str()),
+                match wait {
+                    HookWait::Approval => WaitKind::Approval,
+                    HookWait::Input => WaitKind::Input,
+                },
+                detail.as_deref().and_then(field),
                 None,
             )),
+            reply: None,
         },
-        Out::Failed(fields) => {
+        HookOut::Failed { fields } => {
             // A payload can be large and the report is one bounded frame: cut it here (the
             // daemon masks and cuts it to the shown bound when it validates the report).
             let text: Option<String> = fields
                 .iter()
-                .filter_map(|f| payload[*f].as_str())
+                .filter_map(|f| field(f))
                 .find(|t| !t.trim().is_empty())
                 .map(|t| t.chars().take(1024).collect());
             Mapped {
                 state: State::Failed,
                 wait: Some(wait_json(WaitKind::Error, text.as_deref(), None)),
+                reply: None,
             }
         }
-        Out::Idle { background } => {
+        HookOut::Idle { background, reply } => {
             let tasks: Vec<&Value> = background
+                .as_deref()
                 .and_then(|f| payload[f].as_array())
                 .into_iter()
                 .flatten()
@@ -298,9 +139,108 @@ pub fn map_event(agent: &str, event: &str, payload: &Value) -> Option<Mapped> {
                         Some(json!({"count": tasks.len(), "types": types})),
                     )
                 }),
+                reply: reply
+                    .as_deref()
+                    .and_then(field)
+                    .filter(|t| !t.trim().is_empty())
+                    .map(|t| crate::platform::clip(t, 8192)),
             }
         }
     })
+}
+
+/// The most payload fields, listed tasks, and text a hook's JSON is cut to before it is sent on.
+const MAX_FIELDS: usize = 32;
+const MAX_TASKS: usize = 32;
+const MAX_TEXT: usize = 8192;
+const MAX_TASK_TEXT: usize = 256;
+
+/// A payload value a profile can read, bounded: a string cut to 8 KiB, or a list of tasks (see
+/// `bound_tasks`). `None` for any other value, which no rule reads.
+fn bound_value(value: &Value) -> Option<Value> {
+    match value {
+        Value::String(t) => Some(json!(crate::platform::clip(t, MAX_TEXT))),
+        Value::Array(list) => Some(bound_tasks(list)),
+        _ => None,
+    }
+}
+
+/// A list of tasks, bounded. Finished ones (a `TERMINAL` status) are left out first, so the cap
+/// never hides running work listed after them; then at most 32 objects, each keeping only its
+/// short `type`, `status`, `description` and `summary` strings.
+fn bound_tasks(list: &[Value]) -> Value {
+    let keep = ["type", "status", "description", "summary"];
+    Value::Array(
+        list.iter()
+            .filter_map(Value::as_object)
+            .filter(|o| {
+                !o.get("status")
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| TERMINAL.contains(&s))
+            })
+            .take(MAX_TASKS)
+            .map(|o| {
+                Value::Object(
+                    keep.iter()
+                        .filter_map(|f| {
+                            let t = o.get(*f)?.as_str()?;
+                            Some((
+                                f.to_string(),
+                                json!(crate::platform::clip(t, MAX_TASK_TEXT)),
+                            ))
+                        })
+                        .collect(),
+                )
+            })
+            .collect(),
+    )
+}
+
+/// The part of a hook's JSON a profile can read, bounded: top-level string fields (cut to 8 KiB)
+/// and lists of tasks (unfinished ones only, at most 32, keeping only their short `type`,
+/// `status`, `description` and `summary` strings), at most 32 fields. Nothing else of a payload
+/// (tool input, transcript contents) is carried on; a transcript's path is a string field like
+/// any other.
+pub fn bound_fields(payload: &Value) -> Value {
+    Value::Object(bounded(payload).0)
+}
+
+/// `bound_fields` as a map, and whether it holds every field a profile could name: `false` when
+/// string or list fields were left out past the 32nd.
+fn bounded(payload: &Value) -> (Map<String, Value>, bool) {
+    let mut out = Map::new();
+    for (k, v) in payload.as_object().into_iter().flatten() {
+        if k.len() > 64 || !matches!(v, Value::String(_) | Value::Array(_)) {
+            continue;
+        }
+        if out.len() >= MAX_FIELDS {
+            return (out, false);
+        }
+        if let Some(b) = bound_value(v) {
+            out.insert(k.clone(), b);
+        }
+    }
+    (out, true)
+}
+
+/// The fields `names` of a hook payload, bounded like `bound_fields` but with no field cap: what
+/// the rules of one event read (`fields_read`), wherever they are in the payload. The daemon maps
+/// an event from these alone, and the hook process keeps them first when it must cut.
+pub fn bound_named(payload: &Value, names: &[String]) -> Map<String, Value> {
+    names
+        .iter()
+        .filter_map(|name| Some((name.clone(), bound_value(payload.get(name.as_str())?)?)))
+        .collect()
+}
+
+/// The transcript path a hook payload names, when the profile's `transcript_field` says which
+/// field holds it: a string of a sane length with no control character. Only a hook the agent's
+/// own pane sends through `pane.report` is ever read for it; nothing validates the path here (the
+/// read re-checks it every time against the kind's `transcript.roots`).
+pub fn transcript_field_value(profile: &HookProfile, payload: &Value) -> Option<String> {
+    let field = profile.transcript_field.as_deref()?;
+    let v = payload.get(field)?.as_str()?;
+    (!v.is_empty() && v.len() <= 4096 && !v.chars().any(|c| c.is_control())).then(|| v.to_string())
 }
 
 /// A hook event is a precise statement of what happened, so its confidence is high.
@@ -315,19 +255,12 @@ fn wait_json(kind: WaitKind, detail: Option<&str>, background: Option<Value>) ->
     w
 }
 
-fn events(agent: &str) -> Option<&'static [(&'static str, &'static str)]> {
-    KINDS.iter().find(|k| k.agent == agent).map(|k| k.events)
-}
-
-/// Whether `agent` is a kind with hook data here.
-pub fn is_kind(agent: &str) -> bool {
-    KINDS.iter().any(|k| k.agent == agent)
-}
-
 /// The settings file of an agent under `home`.
-pub fn target(agent: &str, home: &Path) -> Option<PathBuf> {
-    let k = KINDS.iter().find(|k| k.agent == agent)?;
-    Some(k.settings.iter().fold(home.to_path_buf(), |p, s| p.join(s)))
+pub fn target(profile: &HookProfile, home: &Path) -> PathBuf {
+    profile
+        .settings
+        .iter()
+        .fold(home.to_path_buf(), |p, s| p.join(s))
 }
 
 /// `what` is a reported state, `subagent start|stop` (the hook's JSON on stdin names it) or
@@ -343,119 +276,659 @@ fn command(agent: &str, event: &str, what: &str) -> String {
     format!("[ -z \"$SEYAL_CLI\" ] || \"$SEYAL_CLI\" agent {verb} >/dev/null 2>&1 || true {MARK}")
 }
 
-fn is_ours(entry: &Value) -> bool {
-    entry["hooks"].as_array().is_some_and(|a| {
-        a.iter()
-            .any(|h| h["command"].as_str().is_some_and(|c| c.ends_with(MARK)))
+/// Open without following a final symlink or blocking on a special file. Bound the read
+/// itself in case the file grows after opening.
+pub(crate) fn read_settings_at(
+    dir: impl std::os::fd::AsFd,
+    path: &Path,
+    limit: u64,
+) -> Result<Option<(String, u32)>, ErrorBody> {
+    use rustix::fs::{Mode, OFlags, openat};
+    use rustix::io::Errno;
+    use std::{io::Read, os::unix::fs::PermissionsExt};
+
+    let file = match openat(
+        dir,
+        path,
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+    ) {
+        Ok(fd) => std::fs::File::from(fd),
+        Err(Errno::NOENT) => return Ok(None),
+        Err(Errno::LOOP) => {
+            return Err(err(
+                "refused",
+                "the settings file is a symlink; it was not touched",
+            ));
+        }
+        Err(e) => return Err(err("io", e.to_string())),
+    };
+    let metadata = file.metadata().map_err(|e| err("io", e.to_string()))?;
+    if !metadata.is_file() {
+        return Err(err("refused", "the settings file is not a regular file"));
+    }
+    if metadata.len() > limit {
+        return Err(err("refused", "the settings file is too large"));
+    }
+    let mut bytes = Vec::new();
+    file.take(limit + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| err("io", e.to_string()))?;
+    if bytes.len() as u64 > limit {
+        return Err(err("refused", "the settings file is too large"));
+    }
+    String::from_utf8(bytes)
+        .map(|text| Some((text, metadata.permissions().mode() & 0o777)))
+        .map_err(|_| err("refused", "the settings file is not UTF-8"))
+}
+
+pub(crate) fn check_output_size(text: &str, limit: u64) -> Result<(), ErrorBody> {
+    if text.len() as u64 > limit {
+        return Err(err(
+            "refused",
+            format!("proposed settings exceed the {limit}-byte limit"),
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn rewrite_json_settings(
+    original: Option<&str>,
+    before: &Value,
+    after: &Value,
+    removals: &Removals,
+    final_newline: bool,
+) -> Result<String, ErrorBody> {
+    json_spans::rewrite(
+        original.filter(|text| !text.is_empty()).unwrap_or("{}"),
+        before,
+        after,
+        removals,
+        final_newline,
+    )
+}
+
+pub(crate) fn parse_json_settings(text: Option<&str>) -> Result<Value, ErrorBody> {
+    Ok(match text {
+        Some(text) => serde_json::from_str(text).map_err(|e| {
+            err(
+                "refused",
+                format!("invalid JSON: {e}; the file was not touched"),
+            )
+        })?,
+        _ => json!({}),
     })
 }
 
-/// The document after installing or removing our entries. Entries of other tools are untouched
-/// and stay where they are.
-///
-/// `post_tool` says whether the opt-in `PostToolUse` entry is wanted: installing without it
-/// removes one that an earlier install with it left.
-pub fn merge(doc: &Value, agent: &str, install: bool, post_tool: bool) -> Result<Value, String> {
-    let evs = events(agent).ok_or("agent is claude or codex")?;
-    let mut out = doc.clone();
-    let Some(root) = out.as_object_mut() else {
-        return Err("the file is not a JSON object".into());
+pub(crate) fn profile_commands(agent: &str, event: &str) -> impl Iterator<Item = String> {
+    [
+        "working",
+        "idle",
+        "blocked",
+        "done",
+        "failed",
+        "subagent start",
+        "subagent stop",
+        HOOK,
+    ]
+    .into_iter()
+    .map(move |report| command(agent, event, report))
+}
+
+fn hook_command(value: &Value) -> Option<&str> {
+    (value.get("type")?.as_str()? == "command")
+        .then(|| value.get("command")?.as_str())
+        .flatten()
+}
+
+/// One kind's claim on one group it installed. A group two kinds install identically has one
+/// record per kind (the same event, command and fingerprint); it is removed only with the last.
+#[derive(serde::Serialize, Deserialize, PartialEq, Eq)]
+struct OwnedGroup {
+    event: String,
+    command: String,
+    fingerprint: String,
+    #[serde(default)]
+    created_event: bool,
+    #[serde(default)]
+    created_hooks: bool,
+    /// The agent kind whose profile installed the group. Absent for the older installer, whose
+    /// commands name no kind, and in records written before kinds were recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    kind: Option<String>,
+}
+
+/// Whose ownership records an edit of a JSON settings file acts on.
+#[derive(Clone, Copy)]
+pub(crate) enum Owner<'a> {
+    /// The older installer (`integration.hook_install`): its commands name no kind.
+    Legacy,
+    /// The profile installer of kind `name`. `shared` says another kind's profile in the active
+    /// manifest names the same settings file.
+    Kind { name: &'a str, shared: bool },
+}
+
+impl<'a> Owner<'a> {
+    fn kind(self) -> Option<&'a str> {
+        match self {
+            Owner::Legacy => None,
+            Owner::Kind { name, .. } => Some(name),
+        }
+    }
+}
+
+impl OwnedGroup {
+    /// Whether `owner` may act on this record. A record names its kind. An older one without a
+    /// kind is a kind's only when that is established apart from command text other kinds share:
+    /// its command names the kind (a mapped `hook` event), or no other kind's profile uses the
+    /// file. The older installer's records never carry a kind.
+    fn owned_by(&self, owner: Owner<'_>) -> bool {
+        match (owner, self.kind.as_deref()) {
+            (Owner::Legacy, kind) => kind.is_none(),
+            (Owner::Kind { name, .. }, Some(kind)) => kind == name,
+            (Owner::Kind { name, shared }, None) => {
+                !shared || self.command == command(name, &self.event, HOOK)
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct HookOwnership {
+    groups: Vec<OwnedGroup>,
+    changed: bool,
+    pub(crate) kept_user_entries: Vec<Value>,
+}
+
+impl HookOwnership {
+    pub(crate) fn owns_notify(&self, block: &str) -> bool {
+        let fingerprint = crate::work::sha256_hex(block.as_bytes());
+        self.groups
+            .iter()
+            .any(|record| record.event == "toml_notify" && record.fingerprint == fingerprint)
+    }
+
+    pub(crate) fn set_notify(&mut self, block: Option<&str>) {
+        self.retain(|record| record.event != "toml_notify");
+        if let Some(block) = block {
+            self.groups.push(OwnedGroup {
+                event: "toml_notify".into(),
+                command: "notify".into(),
+                fingerprint: crate::work::sha256_hex(block.as_bytes()),
+                created_event: false,
+                created_hooks: false,
+                kind: None,
+            });
+            self.changed = true;
+        }
+    }
+
+    /// The events this ledger records a handler of kind `agent` for that `known` says its profile
+    /// could have generated, in recorded order. An older record without a kind counts only when
+    /// its command names the kind (a mapped `hook` event): a `report` or `subagent` command is the
+    /// same text for every kind, so such a record is left alone rather than guessed.
+    fn recorded_events(&self, agent: &str, known: impl Fn(&str, &str) -> bool) -> Vec<String> {
+        let mut events: Vec<String> = Vec::new();
+        for record in &self.groups {
+            let named = match &record.kind {
+                Some(kind) => kind == agent,
+                None => record.command == command(agent, &record.event, HOOK),
+            };
+            if record.event != "toml_notify"
+                && named
+                && known(&record.event, &record.command)
+                && !events.contains(&record.event)
+            {
+                events.push(record.event.clone());
+            }
+        }
+        events
+    }
+
+    /// Writes the kind into an older record (none recorded) that `owner` has just kept as its own
+    /// for `event`, so later edits need not establish it again.
+    fn adopt(&mut self, event: &str, owner: Owner<'_>, known: impl Fn(&str, &str) -> bool) {
+        let Owner::Kind { name, .. } = owner else {
+            return;
+        };
+        for record in &mut self.groups {
+            if record.kind.is_none()
+                && record.event == event
+                && known(event, &record.command)
+                && record.owned_by(owner)
+            {
+                record.kind = Some(name.to_owned());
+                self.changed = true;
+            }
+        }
+    }
+
+    fn path(state: &Path, target: &Path, parent: &std::fs::File) -> Result<PathBuf, ErrorBody> {
+        use std::os::unix::fs::MetadataExt;
+        let io = |e: std::io::Error| err("io", format!("hook ownership: {e}"));
+        let canonical = target
+            .parent()
+            .unwrap_or(Path::new("."))
+            .canonicalize()
+            .map_err(io)?;
+        let named = std::fs::metadata(&canonical).map_err(io)?;
+        let verified = parent.metadata().map_err(io)?;
+        if (named.dev(), named.ino()) != (verified.dev(), verified.ino()) {
+            return Err(err(
+                "refused",
+                "hook settings directory changed during the edit",
+            ));
+        }
+        let key = canonical.join(target.file_name().unwrap_or_default());
+        let hash = crate::work::sha256_hex(key.as_os_str().as_encoded_bytes());
+        Ok(state.join("hook-ownership").join(format!("{hash}.json")))
+    }
+
+    pub(crate) fn load(
+        state: &Path,
+        target: &Path,
+        parent: Option<&std::fs::File>,
+    ) -> Result<Self, ErrorBody> {
+        let Some(parent) = parent else {
+            return Ok(Self::default());
+        };
+        let path = Self::path(state, target, parent)?;
+        let groups = match crate::private::read_bounded(&path, MAX_FILE) {
+            Ok(bytes) => serde_json::from_slice(&bytes)
+                .map_err(|e| err("io", format!("invalid hook ownership record: {e}")))?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(e) => return Err(err("io", format!("could not read hook ownership: {e}"))),
+        };
+        Ok(Self {
+            groups,
+            ..Self::default()
+        })
+    }
+
+    pub(crate) fn prepare(
+        &self,
+        state: &Path,
+        target: &Path,
+        parent: &std::fs::File,
+    ) -> Result<Option<(PathBuf, Vec<u8>)>, ErrorBody> {
+        if !self.changed {
+            return Ok(None);
+        }
+        let path = Self::path(state, target, parent)?;
+        let bytes = serde_json::to_vec(&self.groups)
+            .map_err(|e| err("io", format!("could not encode hook ownership: {e}")))?;
+        if bytes.len() as u64 > MAX_FILE {
+            return Err(err("limit", "hook ownership record exceeds size limit"));
+        }
+        Ok(Some((path, bytes)))
+    }
+
+    pub(crate) fn save(prepared: Option<(PathBuf, Vec<u8>)>) -> Result<(), ErrorBody> {
+        if let Some((path, bytes)) = prepared {
+            crate::private::write_durable(&path, &bytes)
+                .map_err(|e| err("io", format!("could not save hook ownership: {e}")))?;
+        }
+        Ok(())
+    }
+
+    fn retain(&mut self, keep: impl FnMut(&OwnedGroup) -> bool) {
+        let count = self.groups.len();
+        self.groups.retain(keep);
+        self.changed |= count != self.groups.len();
+    }
+}
+
+pub(crate) const UNRECORDED_HOOKS_NOTE: &str = "Kept unrecorded hooks as your own entries. This includes hooks installed by older Seyal builds. To remove one, edit the listed event in the settings file and delete its command by hand.";
+
+fn group_fingerprint(group: &Value) -> String {
+    crate::work::sha256_hex(group.to_string().as_bytes())
+}
+
+fn validate_json_hooks(doc: &Value) -> Result<(), ErrorBody> {
+    let root = doc
+        .as_object()
+        .ok_or_else(|| err("refused", "settings must be a JSON object"))?;
+    let Some(hooks) = root.get("hooks") else {
+        return Ok(());
     };
-    if root.get("hooks").is_some_and(|h| !h.is_object()) {
-        return Err("\"hooks\" is not an object".into());
+    let hooks = hooks
+        .as_object()
+        .ok_or_else(|| err("refused", "hooks must be an object"))?;
+    for (event, list) in hooks {
+        let list = list
+            .as_array()
+            .ok_or_else(|| err("refused", format!("hooks.{event} must be an array")))?;
+        for (group_index, group) in list.iter().enumerate() {
+            let group = group.as_object().ok_or_else(|| {
+                err(
+                    "refused",
+                    format!("hooks.{event}[{group_index}] must be an object"),
+                )
+            })?;
+            let commands = group
+                .get("hooks")
+                .and_then(Value::as_array)
+                .ok_or_else(|| {
+                    err(
+                        "refused",
+                        format!("hooks.{event}[{group_index}].hooks must be an array"),
+                    )
+                })?;
+            for (command_index, command) in commands.iter().enumerate() {
+                // Only a command handler is read here. Others (http, prompt, agent, whatever the
+                // agent adds next) keep their own fields and pass through untouched.
+                let handler = command.as_object().ok_or_else(|| {
+                    err(
+                        "refused",
+                        format!(
+                            "hooks.{event}[{group_index}].hooks[{command_index}] must be an object"
+                        ),
+                    )
+                })?;
+                let kind = handler.get("type").map(Value::as_str);
+                let runs_command = match kind {
+                    Some(Some(kind)) => kind == "command",
+                    Some(None) => false,
+                    None => handler.contains_key("command"),
+                };
+                // A handler that names a command must also say it is one; one with neither a
+                // type nor a command is some other agent's own entry and passes through.
+                if kind == Some(None)
+                    || runs_command && kind.is_none()
+                    || runs_command && !handler.get("command").is_some_and(Value::is_string)
+                {
+                    return Err(err(
+                        "refused",
+                        format!(
+                            "hooks.{event}[{group_index}].hooks[{command_index}] must have a string type, and a string command when it runs a command"
+                        ),
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `edit_json_hooks_for` as the older installer (`Owner::Legacy`).
+pub(crate) fn edit_json_hooks(
+    doc: &mut Value,
+    removals: &mut Removals,
+    rows: impl IntoIterator<Item = (String, Option<String>)>,
+    ownership: &mut HookOwnership,
+    known: impl Fn(&str, &str) -> bool,
+    conflict: impl Fn(&str, &str) -> bool,
+) -> Result<Vec<Value>, ErrorBody> {
+    edit_json_hooks_for(
+        doc,
+        removals,
+        rows,
+        ownership,
+        Owner::Legacy,
+        known,
+        conflict,
+    )
+}
+
+/// Validate the entire hook layout before editing. Only remove a container when removing
+/// an owned command emptied it. Retain the first current command in place on reinstall.
+/// `owner` decides which ownership records this edit may act on (see `OwnedGroup::owned_by`).
+pub(crate) fn edit_json_hooks_for(
+    doc: &mut Value,
+    removals: &mut Removals,
+    rows: impl IntoIterator<Item = (String, Option<String>)>,
+    ownership: &mut HookOwnership,
+    owner: Owner<'_>,
+    known: impl Fn(&str, &str) -> bool,
+    conflict: impl Fn(&str, &str) -> bool,
+) -> Result<Vec<Value>, ErrorBody> {
+    validate_json_hooks(doc)?;
+    let root = doc
+        .as_object_mut()
+        .ok_or_else(|| err("refused", "settings must be a JSON object"))?;
+    if let Some(hooks) = root.get("hooks").and_then(Value::as_object) {
+        for (event, groups) in hooks {
+            let commands = groups
+                .as_array()
+                .into_iter()
+                .flatten()
+                .flat_map(|group| group["hooks"].as_array().into_iter().flatten());
+            if commands
+                .filter_map(hook_command)
+                .any(|cmd| conflict(event, cmd))
+            {
+                return Err(err(
+                    "refused",
+                    "the other installer already configured report hooks; uninstall those first",
+                ));
+            }
+        }
     }
     let created = !root.contains_key("hooks");
     let hooks = root
         .entry("hooks")
         .or_insert_with(|| json!({}))
         .as_object_mut()
-        .ok_or_else(|| "\"hooks\" is not an object".to_string())?;
-    for (event, what) in evs {
-        if hooks.get(*event).is_some_and(|l| !l.is_array()) {
-            return Err(format!("hooks.{event} is not a list"));
+        .ok_or_else(|| err("refused", "hooks must be an object"))?;
+    let mut changes = Vec::new();
+    let owned_hooks = created || ownership.groups.iter().any(|record| record.created_hooks);
+    for (event, wanted) in rows {
+        if wanted.is_none() && !hooks.contains_key(&event) {
+            ownership.retain(|record| {
+                record.event != event || !known(&event, &record.command) || !record.owned_by(owner)
+            });
+            continue;
         }
+        let owned_event = !hooks.contains_key(&event)
+            || ownership.groups.iter().any(|record| {
+                record.event == event && record.created_event && record.owned_by(owner)
+            });
         let list = hooks
-            .entry(event.to_string())
+            .entry(event.clone())
             .or_insert_with(|| json!([]))
             .as_array_mut()
-            .ok_or_else(|| format!("hooks.{event} is not a list"))?;
-        let ours = json!({"hooks": [{"type": "command", "command": command(agent, event, what)}]});
-        let at = list.iter().position(is_ours);
-        let wanted = install && (post_tool || *event != OPT_IN);
-        match (wanted, at) {
-            (true, Some(i)) => list[i] = ours,
-            (true, None) => list.push(ours),
-            (false, Some(i)) => {
-                list.remove(i);
+            .ok_or_else(|| err("refused", format!("hooks.{event} must be an array")))?;
+        // Only an unambiguous match can be removed. A user may have copied the entire
+        // group, in which case its fingerprint matches both groups.
+        let fingerprints: Vec<_> = list.iter().map(group_fingerprint).collect();
+        let mut counts = std::collections::HashMap::new();
+        for fingerprint in &fingerprints {
+            *counts.entry(fingerprint).or_insert(0) += 1;
+        }
+        let mut kept = false;
+        let mut removed = false;
+        let mut claims: Vec<OwnedGroup> = Vec::new();
+        let mut group_index = 0;
+        list.retain(|group| {
+            let index = group_index;
+            group_index += 1;
+            let fingerprint = &fingerprints[index];
+            let Some(commands) = group.get("hooks").and_then(Value::as_array) else {
+                return true;
+            };
+            let mut remove = false;
+            for cmd in commands
+                .iter()
+                .filter_map(hook_command)
+                .filter(|cmd| known(&event, cmd))
+            {
+                let matching = |record: &&OwnedGroup| {
+                    record.event == event
+                        && record.command == cmd
+                        && record.fingerprint == *fingerprint
+                };
+                let recorded = counts[fingerprint] == 1
+                    && ownership
+                        .groups
+                        .iter()
+                        .filter(matching)
+                        .any(|record| record.owned_by(owner));
+                // Another kind's recorded entry is neither ours nor the user's. A handler both
+                // kinds want is shared: each records its own claim, and the group goes only with
+                // the last one.
+                let theirs = ownership
+                    .groups
+                    .iter()
+                    .filter(matching)
+                    .any(|record| record.kind.is_some() && !record.owned_by(owner));
+                let wants = wanted.as_deref() == Some(cmd);
+                if recorded && !wants && !theirs {
+                    remove = true;
+                } else {
+                    kept |= wants;
+                    if recorded && !wants {
+                        changes.push(
+                            json!({"event": event, "command": cmd, "action": "released"}),
+                        );
+                    } else if wants
+                        && !recorded
+                        && theirs
+                        && counts[fingerprint] == 1
+                        && let Some(kind) = owner.kind()
+                    {
+                        // The claim inherits whether the event list and `hooks` were created by
+                        // Seyal, so the last owner removes what the first one created.
+                        claims.push(OwnedGroup {
+                            event: event.clone(),
+                            command: cmd.to_owned(),
+                            fingerprint: fingerprint.clone(),
+                            created_event: ownership
+                                .groups
+                                .iter()
+                                .filter(matching)
+                                .any(|record| record.created_event),
+                            created_hooks: ownership
+                                .groups
+                                .iter()
+                                .filter(matching)
+                                .any(|record| record.created_hooks),
+                            kind: Some(kind.to_owned()),
+                        });
+                        changes.push(json!({"event": event, "command": cmd, "action": "shared"}));
+                    }
+                    if !recorded && !theirs {
+                        let entry = json!({"event": event, "command": cmd});
+                        if !ownership.kept_user_entries.contains(&entry) {
+                            ownership.kept_user_entries.push(entry);
+                        }
+                    }
+                }
             }
-            (false, None) => {}
-        }
-        // A second copy of ours (hand-edited) goes with the first when it is not wanted.
-        if !wanted {
-            list.retain(|e| !is_ours(e));
-        }
-        if list.is_empty() && !wanted {
-            hooks.remove(*event);
+            if remove {
+                // Inserted groups contain only the single recorded command. The matching
+                // fingerprint therefore also verifies that no group metadata will be lost.
+                removals
+                    .entry(vec!["hooks".to_owned(), event.clone()])
+                    .or_default()
+                    .push(index);
+                removed = true;
+                changes.push(json!({"event": event, "command": group["hooks"][0]["command"], "action": "removed"}));
+            }
+            !remove
+        });
+        ownership.changed |= !claims.is_empty();
+        ownership.groups.extend(claims);
+        ownership.retain(|record| {
+            record.event != event
+                || !known(&event, &record.command)
+                || !record.owned_by(owner)
+                || (wanted.as_deref() == Some(&record.command)
+                    && counts.get(&record.fingerprint) == Some(&1))
+        });
+        ownership.adopt(&event, owner, &known);
+        if let Some(wanted) = wanted {
+            if !kept {
+                let group = json!({"hooks": [{"type": "command", "command": wanted}]});
+                ownership.changed = true;
+                ownership.groups.push(OwnedGroup {
+                    event: event.clone(),
+                    command: wanted.clone(),
+                    created_event: owned_event,
+                    created_hooks: owned_hooks,
+                    fingerprint: group_fingerprint(&group),
+                    kind: owner.kind().map(str::to_owned),
+                });
+                list.push(group);
+                changes.push(json!({"event": event, "command": wanted, "action": "added"}));
+            }
+        } else if owned_event && removed && list.is_empty() {
+            hooks.remove(&event);
         }
     }
-    if hooks.is_empty()
-        && (created || !install)
-        && !doc["hooks"].as_object().is_some_and(|h| h.is_empty())
-    {
+    if hooks.is_empty() && owned_hooks {
         root.remove("hooks");
     }
-    Ok(out)
+    Ok(changes)
 }
 
-/// Line diff of two texts (`-`, `+`, ` ` prefixed, unchanged context trimmed to 2 lines).
-pub fn diff(a: &str, b: &str) -> String {
-    let (x, y): (Vec<&str>, Vec<&str>) = (a.lines().collect(), b.lines().collect());
-    if x.len().saturating_mul(y.len()) > 4_000_000 {
-        return format!(
-            "(diff too large to show: {} -> {} lines)\n",
-            x.len(),
-            y.len()
-        );
-    }
-    let mut t = vec![vec![0u32; y.len() + 1]; x.len() + 1];
-    for i in (0..x.len()).rev() {
-        for j in (0..y.len()).rev() {
-            t[i][j] = if x[i] == y[j] {
-                t[i + 1][j + 1] + 1
-            } else {
-                t[i + 1][j].max(t[i][j + 1])
-            };
+/// Installing without the opt-in event removes any previously installed copy of it.
+pub fn merge(
+    doc: &Value,
+    agent: &str,
+    profile: &HookProfile,
+    install: bool,
+    post_tool: bool,
+) -> Result<Value, ErrorBody> {
+    merge_with_spans(
+        doc,
+        agent,
+        profile,
+        install,
+        post_tool,
+        false,
+        &mut Removals::new(),
+        &mut HookOwnership::default(),
+    )
+    .map(|(doc, _)| doc)
+}
+
+/// `shared`: another kind's profile names the same settings file (see `Owner::Kind`).
+#[allow(clippy::too_many_arguments, reason = "one edit, every input named")]
+fn merge_with_spans(
+    doc: &Value,
+    agent: &str,
+    profile: &HookProfile,
+    install: bool,
+    post_tool: bool,
+    shared: bool,
+    removals: &mut Removals,
+    ownership: &mut HookOwnership,
+) -> Result<(Value, Vec<Value>), ErrorBody> {
+    let mut out = doc.clone();
+    let known = |event: &str, cmd: &str| profile_commands(agent, event).any(|c| c == cmd);
+    let mut rows: Vec<(String, Option<String>)> = profile
+        .events
+        .iter()
+        .map(|e| {
+            let wanted = install && (post_tool || !profile.opt_in(&e.event));
+            (
+                e.event.clone(),
+                wanted.then(|| command(agent, &e.event, &e.report)),
+            )
+        })
+        .collect();
+    // An event an earlier profile of this kind installed and this one dropped still has its
+    // recorded handler in the file: it stays on the list so that handler is removed, never left
+    // running. Another kind's records sharing the file are not this kind's to remove.
+    for event in ownership.recorded_events(agent, known) {
+        if !rows.iter().any(|(e, _)| *e == event) {
+            rows.push((event, None));
         }
     }
-    let mut lines: Vec<(char, &str)> = vec![];
-    let (mut i, mut j) = (0, 0);
-    while i < x.len() || j < y.len() {
-        if i < x.len() && j < y.len() && x[i] == y[j] {
-            lines.push((' ', x[i]));
-            i += 1;
-            j += 1;
-        } else if j < y.len() && (i == x.len() || t[i][j + 1] >= t[i + 1][j]) {
-            lines.push(('+', y[j]));
-            j += 1;
-        } else {
-            lines.push(('-', x[i]));
-            i += 1;
-        }
-    }
-    let near =
-        |k: usize| (k.saturating_sub(2)..(k + 3).min(lines.len())).any(|n| lines[n].0 != ' ');
-    let mut out = String::new();
-    let mut skipped = false;
-    for (k, (c, l)) in lines.iter().enumerate() {
-        if *c != ' ' || near(k) {
-            out.push_str(&format!("{c} {l}\n"));
-            skipped = false;
-        } else if !skipped {
-            out.push_str("  ...\n");
-            skipped = true;
-        }
-    }
-    out
+    let owner = Owner::Kind {
+        name: agent,
+        shared,
+    };
+    let changes = edit_json_hooks_for(
+        &mut out,
+        removals,
+        rows,
+        ownership,
+        owner,
+        known,
+        |_, cmd| install && crate::agents::integ::is_legacy_command(cmd),
+    )?;
+    Ok((out, changes))
 }
 
 #[derive(Deserialize)]
@@ -482,86 +955,389 @@ fn home() -> Result<PathBuf, ErrorBody> {
         .ok_or_else(|| err("invalid_state", "HOME is not set"))
 }
 
-fn run(home: &Path, a: &A, install: bool, post_tool: bool) -> CallResult {
-    let file =
-        target(&a.agent, home).ok_or_else(|| err("invalid_params", "agent is claude or codex"))?;
-    let existed = file.exists();
-    let before_text = if existed {
-        if std::fs::metadata(&file)
-            .map_err(|e| err("io", e.to_string()))?
-            .len()
-            > MAX_FILE
-        {
-            return Err(err("refused", "the file is too large; it was not touched"));
+fn run(
+    home: &Path,
+    state: &Path,
+    profile: Option<&HookProfile>,
+    a: &A,
+    install: bool,
+    post_tool: bool,
+    shared: bool,
+) -> CallResult {
+    let profile = profile.ok_or_else(|| {
+        err(
+            "invalid_params",
+            "that agent kind has no hook profile; add `hooks` to its manifest entry",
+        )
+    })?;
+    let file = target(profile, home);
+    let (name, directories) = profile
+        .settings
+        .split_last()
+        .ok_or_else(|| err("invalid_params", "missing hook settings filename"))?;
+    let anchor = rustix::fs::open(
+        if home.is_absolute() { "/" } else { "." },
+        settings_directory_flags(),
+        rustix::fs::Mode::empty(),
+    )
+    .map(std::fs::File::from)
+    .map_err(settings_dir_error)?;
+    let mut components = Vec::new();
+    for component in home.components() {
+        match component {
+            std::path::Component::RootDir | std::path::Component::CurDir => {}
+            std::path::Component::Normal(name) => components.push(name),
+            _ => return Err(err("refused", "invalid hook settings home path")),
         }
-        std::fs::read_to_string(&file).map_err(|_| {
-            err(
-                "refused",
-                "the file is not readable UTF-8; it was not touched",
-            )
-        })?
+    }
+    let home = settings_parent(&anchor, components, false)?
+        .ok_or_else(|| err("io", "hook settings home directory does not exist"))?;
+    let directories = directories.iter().map(std::ffi::OsStr::new);
+    let parent = settings_parent(&home, directories.clone(), false)?;
+    let _lock = if a.confirm {
+        parent.as_ref().map(lock_settings).transpose()?
     } else {
-        String::new()
+        None
     };
-    let doc: Value = if before_text.trim().is_empty() {
-        json!({})
-    } else {
-        serde_json::from_str(&before_text).map_err(|e| {
-            err(
-                "refused",
-                format!("the file is not valid JSON ({e}); it was not touched"),
-            )
-        })?
+    let before = match &parent {
+        Some(dir) => read_settings_at(dir, Path::new(name), MAX_FILE)?,
+        None => None,
     };
-    let merged = merge(&doc, &a.agent, install, post_tool)
-        .map_err(|m| err("refused", format!("{m}; the file was not touched")))?;
+    let original = before.as_ref().map(|(text, _)| text.as_str());
+    let doc = parse_json_settings(original)?;
+    let mut removals = Removals::new();
+    let mut ownership = HookOwnership::load(state, &file, parent.as_ref())?;
+    let (merged, changes) = merge_with_spans(
+        &doc,
+        &a.agent,
+        profile,
+        install,
+        post_tool,
+        shared,
+        &mut removals,
+        &mut ownership,
+    )?;
     let would_change = merged != doc;
-    let after_text = serde_json::to_string_pretty(&merged).unwrap_or_default() + "\n";
-    let shown_before = if existed {
-        serde_json::to_string_pretty(&doc).unwrap_or_default() + "\n"
-    } else {
-        String::new()
-    };
-    let diff = if would_change {
-        diff(&shown_before, &after_text)
-    } else {
-        String::new()
-    };
+    // A claim on a handler another kind installed, a release of one it still uses, or a kind
+    // written into an older record changes only Seyal's private ledger.
+    let would_record = !would_change && ownership.changed && parent.is_some();
+    let after_text = rewrite_json_settings(original, &doc, &merged, &removals, true)?;
     let mut r = json!({"agent": a.agent, "file": file.display().to_string(), "would_change": would_change,
-        "applied": false, "diff": diff});
+        "applied": false, "changes": changes});
+    if !ownership.kept_user_entries.is_empty() {
+        r["kept_user_entries"] = json!(ownership.kept_user_entries);
+        r["ownership_note"] = json!(UNRECORDED_HOOKS_NOTE);
+    }
     if !a.confirm || !would_change {
         if a.confirm {
-            r["note"] = json!("already up to date");
+            if let Some(parent) = &parent {
+                HookOwnership::save(ownership.prepare(state, &file, parent)?)?;
+            }
+            if would_record {
+                r["recorded"] = json!(true);
+                r["note"] = json!("settings already up to date; ownership recorded");
+            } else {
+                r["note"] = json!("already up to date");
+            }
+        } else if would_record {
+            r["would_record"] = json!(true);
+            r["note"] = json!(
+                "dry run: the settings file would not change, but Seyal's record of which kinds use its hooks would; repeat with confirm:true to record it"
+            );
         } else {
             r["note"] = json!("dry run: nothing written; repeat with confirm:true to apply");
         }
         return Ok(r);
     }
-    if existed {
-        let mut b = file.as_os_str().to_owned();
-        b.push(".before-seyal");
-        let b = PathBuf::from(b);
-        if !b.exists() {
-            std::fs::copy(&file, &b).map_err(|e| err("io", e.to_string()))?;
-            r["backup"] = json!(b.display().to_string());
-        }
+    let parent = match parent {
+        Some(dir) => dir,
+        None => settings_parent(&home, directories, true)?
+            .ok_or_else(|| err("io", "could not create settings directory"))?,
+    };
+    let _new_lock = if _lock.is_none() {
+        Some(lock_settings(&parent)?)
+    } else {
+        None
+    };
+    let prepared = ownership.prepare(state, &file, &parent)?;
+    if commit_locked_settings(
+        &parent,
+        &file,
+        before.as_ref(),
+        &after_text,
+        MAX_FILE,
+        ".before-seyal",
+        prepared,
+    )? {
+        r["backup"] = json!(
+            file.with_file_name(format!("{name}.before-seyal"))
+                .display()
+                .to_string()
+        );
     }
-    write_keeping_mode(&file, after_text.as_bytes()).map_err(|e| err("io", e.to_string()))?;
     r["applied"] = json!(true);
     Ok(r)
 }
 
-fn write_keeping_mode(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    let dir = path.parent().unwrap_or(Path::new("."));
-    std::fs::create_dir_all(dir)?;
-    let mode = std::fs::metadata(path)
-        .map(|m| m.permissions().mode() & 0o777)
-        .unwrap_or(0o600);
-    crate::private::write_durable_mode(path, bytes, mode)
+fn settings_directory_flags() -> rustix::fs::OFlags {
+    use rustix::fs::OFlags;
+    OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC
+}
+
+fn settings_dir_error(e: rustix::io::Errno) -> ErrorBody {
+    use rustix::io::Errno;
+    let code = if matches!(e, Errno::LOOP | Errno::NOTDIR) {
+        "refused"
+    } else {
+        "io"
+    };
+    err(code, format!("could not open hook settings directory: {e}"))
+}
+
+fn settings_parent<'a>(
+    home: &std::fs::File,
+    directories: impl IntoIterator<Item = &'a std::ffi::OsStr>,
+    create: bool,
+) -> Result<Option<std::fs::File>, ErrorBody> {
+    use rustix::fs::{Mode, mkdirat, openat};
+    use rustix::io::Errno;
+    let mut dir = home.try_clone().map_err(|e| err("io", e.to_string()))?;
+    for name in directories {
+        let open = || openat(&dir, name, settings_directory_flags(), Mode::empty());
+        let fd = match open() {
+            Err(Errno::NOENT) if !create => return Ok(None),
+            Err(Errno::NOENT) => {
+                match mkdirat(&dir, name, Mode::from_raw_mode(0o700)) {
+                    Ok(()) | Err(Errno::EXIST) => {}
+                    Err(e) => return Err(settings_dir_error(e)),
+                }
+                open()
+            }
+            result => result,
+        };
+        dir = std::fs::File::from(fd.map_err(settings_dir_error)?);
+    }
+    Ok(Some(dir))
+}
+
+pub(crate) fn open_settings_parent(
+    path: &Path,
+    create: bool,
+) -> Result<Option<std::fs::File>, ErrorBody> {
+    use std::path::Component;
+    let anchor = rustix::fs::open(
+        if path.is_absolute() { "/" } else { "." },
+        settings_directory_flags(),
+        rustix::fs::Mode::empty(),
+    )
+    .map(std::fs::File::from)
+    .map_err(settings_dir_error)?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| err("invalid_params", "missing settings parent"))?;
+    let mut directories = Vec::new();
+    for component in parent.components() {
+        match component {
+            Component::RootDir | Component::CurDir => {}
+            Component::Normal(name) => directories.push(name),
+            _ => return Err(err("refused", "invalid settings parent path")),
+        }
+    }
+    settings_parent(&anchor, directories, create)
+}
+
+pub(crate) fn lock_settings(dir: &std::fs::File) -> Result<std::os::fd::OwnedFd, ErrorBody> {
+    use rustix::fs::{FlockOperation, Mode, OFlags, flock, fstat, openat};
+    let io = |e: rustix::io::Errno| err("io", e.to_string());
+    let fd = openat(
+        dir,
+        ".seyal-settings.lock",
+        OFlags::RDWR | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::from_raw_mode(0o600),
+    )
+    .map_err(io)?;
+    let stat = fstat(&fd).map_err(io)?;
+    if rustix::fs::FileType::from_raw_mode(stat.st_mode) != rustix::fs::FileType::RegularFile {
+        return Err(err("refused", "settings lock is not a regular file"));
+    }
+    use std::time::{Duration, Instant};
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        match flock(&fd, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => return Ok(fd),
+            Err(rustix::io::Errno::WOULDBLOCK | rustix::io::Errno::INTR) => {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    return Err(err("busy", "hook settings are locked by another action"));
+                }
+                std::thread::sleep(remaining.min(Duration::from_millis(50)));
+            }
+            Err(e) => return Err(io(e)),
+        }
+    }
+}
+
+pub(crate) fn commit_locked_settings(
+    dir: &std::fs::File,
+    path: &Path,
+    snapshot: Option<&(String, u32)>,
+    proposed: &str,
+    limit: u64,
+    suffix: &str,
+    ownership: Option<(PathBuf, Vec<u8>)>,
+) -> Result<bool, ErrorBody> {
+    use std::os::unix::fs::MetadataExt;
+    let name = path
+        .file_name()
+        .ok_or_else(|| err("invalid_params", "missing settings filename"))?;
+    check_output_size(proposed, limit)?;
+    let hash = |snapshot: Option<&(String, u32)>| {
+        snapshot.map(|(text, _)| crate::work::sha256_hex(text.as_bytes()))
+    };
+    let expected = hash(snapshot);
+    let conflict = || {
+        err(
+            "conflict",
+            "settings changed during the edit; nothing was written",
+        )
+    };
+    let check = || {
+        let current_parent = open_settings_parent(path, false)?.ok_or_else(conflict)?;
+        let metadata = |file: &std::fs::File| file.metadata().map_err(|e| err("io", e.to_string()));
+        let original_dir = metadata(dir)?;
+        let current_dir = metadata(&current_parent)?;
+        if (original_dir.dev(), original_dir.ino()) != (current_dir.dev(), current_dir.ino()) {
+            return Err(conflict());
+        }
+        let current = read_settings_at(dir, Path::new(name), limit).map_err(|_| conflict())?;
+        if hash(current.as_ref()) != expected {
+            return Err(conflict());
+        }
+        Ok(())
+    };
+    check()?;
+    let previous = ownership
+        .as_ref()
+        .map(
+            |(path, _)| match crate::private::read_bounded(path, MAX_FILE) {
+                Ok(bytes) => Ok(Some(bytes)),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                Err(e) => Err(err("io", format!("could not read hook ownership: {e}"))),
+            },
+        )
+        .transpose()?;
+    let mut backup = name.to_owned();
+    backup.push(suffix);
+    let backed_up = if let Some((original, _)) = snapshot {
+        let created =
+            write_settings_at(dir, &backup, original.as_bytes(), 0o600, false, || Ok(()))?;
+        if created {
+            if let Err(e) = dir.sync_all() {
+                let _ = rustix::fs::unlinkat(dir, &backup, rustix::fs::AtFlags::empty());
+                return Err(err("io", e.to_string()));
+            }
+        } else {
+            read_settings_at(dir, Path::new(&backup), limit)?.ok_or_else(conflict)?;
+        }
+        created
+    } else {
+        false
+    };
+    let result = (|| {
+        HookOwnership::save(ownership.clone())?;
+        if !write_settings_at(
+            dir,
+            name,
+            proposed.as_bytes(),
+            snapshot.map_or(0o600, |(_, mode)| *mode),
+            snapshot.is_some(),
+            check,
+        )? {
+            return Err(conflict());
+        }
+        Ok(())
+    })();
+    if let Err(error) = result {
+        let backup_rollback = if backed_up {
+            rustix::fs::unlinkat(dir, &backup, rustix::fs::AtFlags::empty())
+        } else {
+            Ok(())
+        };
+        if let (Some((path, bytes)), Some(previous)) = (ownership, previous)
+            && crate::private::read_bounded(&path, MAX_FILE).is_ok_and(|current| current == bytes)
+        {
+            let rollback = match previous {
+                Some(old) => crate::private::write_durable(&path, &old),
+                None => std::fs::remove_file(&path),
+            };
+            rollback.map_err(|e| {
+                err(
+                    "io",
+                    format!("{}; ownership rollback failed: {e}", error.message),
+                )
+            })?;
+        }
+        backup_rollback.map_err(|e| {
+            err(
+                "io",
+                format!("{}; backup rollback failed: {e}", error.message),
+            )
+        })?;
+        return Err(error);
+    }
+    dir.sync_all().map_err(|e| err("io", e.to_string()))?;
+    Ok(backed_up)
+}
+
+fn write_settings_at(
+    dir: &std::fs::File,
+    name: &std::ffi::OsStr,
+    bytes: &[u8],
+    mode: u32,
+    replace: bool,
+    check: impl FnOnce() -> Result<(), ErrorBody>,
+) -> Result<bool, ErrorBody> {
+    use rustix::fs::{AtFlags, Mode, OFlags, fchmod, linkat, openat, renameat, unlinkat};
+    use rustix::io::Errno;
+    use std::io::Write;
+    let io_error = |e: std::io::Error| err("io", e.to_string());
+    let temp = format!(
+        ".seyal-hooks-{}",
+        crate::private::random_hex(16).map_err(io_error)?
+    );
+    let fd = openat(
+        dir,
+        temp.as_str(),
+        OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+        Mode::from_raw_mode(0o600),
+    )
+    .map_err(|e| io_error(e.into()))?;
+    let mut file = std::fs::File::from(fd);
+    let result = (|| {
+        file.write_all(bytes).map_err(io_error)?;
+        fchmod(&file, Mode::from_raw_mode(mode as _)).map_err(|e| io_error(e.into()))?;
+        file.sync_all().map_err(io_error)?;
+        check()?;
+        if replace {
+            renameat(dir, temp.as_str(), dir, name).map_err(|e| io_error(e.into()))?;
+        } else {
+            match linkat(dir, temp.as_str(), dir, name, AtFlags::empty()) {
+                Ok(()) => {}
+                Err(Errno::EXIST) => return Ok(false),
+                Err(e) => return Err(io_error(e.into())),
+            }
+        }
+        Ok(true)
+    })();
+    let _ = unlinkat(dir, temp.as_str(), AtFlags::empty());
+    result
 }
 
 impl Runtime {
+    pub(crate) fn hook_ownership_state(&self) -> PathBuf {
+        self.st.dir.clone().unwrap_or_else(Self::default_state_dir)
+    }
+
     pub(crate) fn hooks_call(&self, m: &str, p: Value) -> CallResult {
         let a: A = params(p)?;
         let post_tool = self
@@ -570,8 +1346,29 @@ impl Runtime {
             .get("agent.hook_post_tool")
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
+        let (profile, shared) = self.x_inner(|i| {
+            let kinds = &i.manifest.active.manifest.kinds;
+            let profile = kinds.get(&a.agent).and_then(|k| k.hooks.clone());
+            // Another kind's profile writes the same file: the commands both generate cannot tell
+            // an older ownership record without a kind apart.
+            let shared = profile.as_ref().is_some_and(|p| {
+                kinds.iter().any(|(name, k)| {
+                    *name != a.agent && k.hooks.as_ref().is_some_and(|o| o.settings == p.settings)
+                })
+            });
+            (profile, shared)
+        });
         let install = m == "hooks.install";
-        let mut result = run(&home()?, &a, install, post_tool)?;
+        let state = self.hook_ownership_state();
+        let mut result = run(
+            &home()?,
+            &state,
+            profile.as_ref(),
+            &a,
+            install,
+            post_tool,
+            shared,
+        )?;
         if let Some(warning) =
             install_warning(install, crate::platform::process::cli_path().as_deref())
         {
@@ -582,467 +1379,83 @@ impl Runtime {
 }
 
 #[cfg(test)]
-mod tests {
+mod tests;
+
+#[cfg(test)]
+mod settings_transaction_tests {
     use super::*;
 
-    fn tmp(name: &str) -> PathBuf {
-        let d = crate::test_support::root().join(format!("syhook-{}-{name}", std::process::id()));
-        let _ = crate::test_support::remove_own(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        d
-    }
-
-    fn go(home: &Path, agent: &str, install: bool, confirm: bool) -> Value {
-        go_with(home, agent, install, confirm, false)
-    }
-
-    fn go_with(home: &Path, agent: &str, install: bool, confirm: bool, post_tool: bool) -> Value {
-        run(
-            home,
-            &A {
-                agent: agent.into(),
-                confirm,
-            },
-            install,
-            post_tool,
-        )
-        .unwrap()
-    }
-
-    fn map(agent: &str, event: &str, payload: Value) -> Option<(State, Option<Value>)> {
-        map_event(agent, event, &payload).map(|m| (m.state, m.wait))
-    }
-
     #[test]
-    fn an_install_with_no_cli_to_run_warns_and_one_with_a_cli_does_not() {
-        assert_eq!(install_warning(true, None), Some(NO_CLI_WARNING));
-        assert_eq!(install_warning(true, Some("/app/seyalctl")), None);
-        assert_eq!(install_warning(false, None), None, "removing needs none");
-        assert!(NO_CLI_WARNING.contains("seyalctl") && NO_CLI_WARNING.contains("SEYAL_CLI"));
-    }
-
-    #[test]
-    fn the_notification_hook_does_not_report_every_notification_as_blocked() {
-        let doc = merge(&json!({}), "claude", true, false).unwrap();
-        let cmd = doc["hooks"]["Notification"][0]["hooks"][0]["command"]
-            .as_str()
+    fn legacy_commit_refuses_a_swapped_parent_for_json_and_toml() {
+        let root = super::tests::tmp("transaction-parent")
+            .canonicalize()
             .unwrap();
-        assert!(!cmd.contains("report blocked"), "{cmd}");
-        assert!(cmd.contains("agent hook claude Notification"), "{cmd}");
-        assert!(doc["hooks"]["PermissionRequest"].is_array());
-    }
-
-    #[test]
-    fn each_notification_type_maps_to_its_own_state() {
-        let note = |ty: &str| {
-            map(
-                "claude",
-                "Notification",
-                json!({"notification_type": ty, "message": "m"}),
-            )
-        };
-        let (st, wait) = note("permission_prompt").unwrap();
-        assert_eq!(st, State::Blocked);
-        assert_eq!(wait.unwrap()["kind"], "approval");
-        for ty in ["elicitation_dialog", "elicitation_url_dialog"] {
-            let (st, wait) = note(ty).unwrap();
-            assert_eq!(st, State::Blocked, "{ty}");
-            assert_eq!(wait.unwrap()["kind"], "input", "{ty}");
+        let parent = root.join("settings");
+        let moved = root.join("moved");
+        let other = root.join("other");
+        for dir in [&parent, &other] {
+            std::fs::create_dir(dir).unwrap();
+            std::fs::write(dir.join("settings.json"), "{}").unwrap();
+            std::fs::write(dir.join("settings.toml"), "value = 1").unwrap();
         }
-        // The turn is over: idle, with no wait.
-        assert_eq!(note("idle_prompt"), Some((State::Idle, None)));
-        // A dialog that was answered or dismissed: the agent is working again.
-        for ty in ["elicitation_response", "elicitation_complete"] {
-            assert_eq!(note(ty), Some((State::Working, None)), "{ty}");
-        }
-        // Everything else says nothing about state.
-        for ty in ["auth_success", "something_new", ""] {
-            assert_eq!(note(ty), None, "{ty}");
-        }
-        assert_eq!(map("claude", "Notification", json!({})), None);
-        assert_eq!(
-            map("claude", "Notification", json!({"notification_type": 5})),
-            None
-        );
-        assert_eq!(map("claude", "Notification", Value::Null), None);
-    }
-
-    #[test]
-    fn a_permission_request_is_an_approval_naming_the_tool() {
-        for agent in ["claude", "codex"] {
-            let (st, wait) = map(
-                agent,
-                "PermissionRequest",
-                json!({"tool_name": "Bash", "tool_input": {"command": "ls"}}),
-            )
+        let dir = open_settings_parent(&parent.join("settings.json"), false)
+            .unwrap()
             .unwrap();
-            let wait = wait.unwrap();
-            assert_eq!(
-                (st, &wait["kind"], &wait["detail"], &wait["confidence"]),
-                (
-                    State::Blocked,
-                    &json!("approval"),
-                    &json!("Bash"),
-                    &json!("high")
-                ),
-                "{agent}"
-            );
-            assert!(wait.get("background").is_none());
-            // The tool input is never carried.
-            assert!(!wait.to_string().contains("ls"));
+        let _lock = lock_settings(&dir).unwrap();
+        let files = [("settings.json", "{}"), ("settings.toml", "value = 1")];
+        let snapshots =
+            files.map(|(name, _)| read_settings_at(&dir, Path::new(name), MAX_FILE).unwrap());
+        std::fs::rename(&parent, &moved).unwrap();
+        std::os::unix::fs::symlink(&other, &parent).unwrap();
+        for ((name, contents), snapshot) in files.into_iter().zip(snapshots) {
+            let error = commit_locked_settings(
+                &dir,
+                &parent.join(name),
+                snapshot.as_ref(),
+                "changed",
+                MAX_FILE,
+                ".seyal.bak",
+                None,
+            )
+            .unwrap_err();
+            assert_eq!(error.code, "refused");
+            for directory in [&moved, &other] {
+                assert_eq!(
+                    std::fs::read_to_string(directory.join(name)).unwrap(),
+                    contents
+                );
+                assert!(!directory.join(format!("{name}.seyal.bak")).exists());
+            }
         }
-        let (_, wait) = map("claude", "PermissionRequest", json!({})).unwrap();
-        assert!(wait.unwrap().get("detail").is_none());
     }
 
     #[test]
-    fn stop_with_live_background_tasks_is_idle_with_background_work() {
-        let tasks = json!({"background_tasks": [
-            {"type": "bash", "status": "running", "description": "npm run dev"},
-            {"type": "subagent", "status": "running"},
-            {"type": "bash", "status": "pending"},
-            {"type": "bash", "status": "completed", "description": "done long ago"},
-            {"type": "monitor", "status": "failed"},
-        ]});
-        let (st, wait) = map("claude", "Stop", tasks).unwrap();
-        let w = wait.unwrap();
-        assert_eq!(st, State::Idle);
-        assert_eq!(w["kind"], "background");
-        assert_eq!(
-            w["background"],
-            json!({"count": 3, "types": ["bash", "subagent"]})
-        );
-        assert_eq!(w["detail"], "npm run dev");
-        // Absent, empty, all finished or malformed: plain idle.
-        for p in [
-            json!({}),
-            json!({"background_tasks": []}),
-            json!({"background_tasks": [{"type": "bash", "status": "completed"}, {"status": "killed"}]}),
-            json!({"background_tasks": "none"}),
-        ] {
-            assert_eq!(
-                map("claude", "Stop", p.clone()),
-                Some((State::Idle, None)),
-                "{p}"
-            );
-        }
-        // An entry with no status is not known to be finished, so it counts.
-        let (_, wait) = map(
-            "claude",
-            "Stop",
-            json!({"background_tasks": [{"type": "bash"}]}),
-        )
-        .unwrap();
-        assert_eq!(wait.unwrap()["background"]["count"], 1);
-    }
-
-    #[test]
-    fn codex_never_claims_input_or_background() {
-        let tasks = json!({"background_tasks": [{"type": "bash", "status": "running"}],
-            "notification_type": "elicitation_dialog"});
-        assert_eq!(
-            map("codex", "Stop", tasks.clone()),
-            Some((State::Idle, None))
-        );
-        assert_eq!(map("codex", "Notification", tasks), None);
-        assert!(
-            RULES
-                .iter()
-                .filter(|r| r.agent == "codex")
-                .all(|r| matches!(
-                    r.out,
-                    Out::Blocked(WaitKind::Approval, _)
-                        | Out::Idle { background: None }
-                        | Out::Working
-                ))
-        );
-        // Claude-only events: rows for claude, none for codex.
-        assert_eq!(
-            map("claude", "StopFailure", json!({})),
-            Some((
-                State::Failed,
-                Some(json!({"kind": "error", "confidence": "high"}))
-            ))
-        );
-        assert_eq!(
-            map("claude", "PermissionDenied", json!({})),
-            Some((State::Working, None))
-        );
-        assert_eq!(map("codex", "StopFailure", json!({})), None);
-        assert_eq!(map("codex", "PermissionDenied", json!({})), None);
-        assert_eq!(map("vim", "Stop", json!({})), None);
-        assert_eq!(map("claude", "SessionStart", json!({})), None);
-    }
-
-    #[test]
-    fn a_stop_failure_carries_its_error_text_bounded() {
-        let detail = |p: Value| {
-            map_event("claude", "StopFailure", &p)
-                .and_then(|m| m.wait)
-                .and_then(|w| w["detail"].as_str().map(String::from))
-        };
-        assert_eq!(
-            detail(json!({"error": "rate_limit", "error_details": "429 too many"})).as_deref(),
-            Some("429 too many")
-        );
-        assert_eq!(
-            detail(json!({"error": "rate_limit"})).as_deref(),
-            Some("rate_limit")
-        );
-        assert_eq!(detail(json!({"error_details": "  "})), None);
-        assert_eq!(detail(json!({"error_details": 7})), None);
-        let long = detail(json!({"error_details": "x".repeat(60_000)})).unwrap();
-        assert_eq!(long.len(), 1024);
-    }
-
-    #[test]
-    fn dry_run_shows_a_diff_and_writes_nothing() {
-        let h = tmp("dry");
-        let r = go(&h, "claude", true, false);
-        assert_eq!(r["would_change"], true);
-        assert_eq!(r["applied"], false);
-        assert!(r["diff"].as_str().unwrap().contains("+ "));
-        assert!(!h.join(".claude").exists());
-    }
-
-    #[test]
-    fn install_is_idempotent_keeps_others_and_backs_up_once() {
-        let h = tmp("inst");
-        let f = h.join(".claude/settings.json");
-        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
-        let theirs = json!({"model": "x", "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "afplay done.aiff"}]}],
-            "PreToolUse": [{"matcher": "Bash", "hooks": []}]}});
-        std::fs::write(&f, serde_json::to_string(&theirs).unwrap()).unwrap();
-        let a = go(&h, "claude", true, true);
-        assert_eq!(a["applied"], true);
-        let backup = h.join(".claude/settings.json.before-seyal");
-        assert_eq!(
-            std::fs::read_to_string(&backup).unwrap(),
-            serde_json::to_string(&theirs).unwrap()
-        );
-        let doc: Value = serde_json::from_slice(&std::fs::read(&f).unwrap()).unwrap();
-        assert_eq!(doc["model"], "x");
-        assert_eq!(doc["hooks"]["Stop"].as_array().unwrap().len(), 2);
-        assert_eq!(
-            doc["hooks"]["Stop"][0]["hooks"][0]["command"],
-            "afplay done.aiff"
-        );
-        assert!(
-            doc["hooks"]["Notification"][0]["hooks"][0]["command"]
-                .as_str()
-                .unwrap()
-                .contains("agent hook claude Notification")
-        );
-        // Again: nothing changes, the backup is the original still.
-        let b = go(&h, "claude", true, true);
-        assert_eq!(
-            (b["would_change"].clone(), b["applied"].clone()),
-            (json!(false), json!(false))
-        );
-        assert_eq!(
-            serde_json::from_slice::<Value>(&std::fs::read(&f).unwrap()).unwrap(),
-            doc
-        );
-        assert_eq!(
-            std::fs::read_to_string(&backup).unwrap(),
-            serde_json::to_string(&theirs).unwrap()
-        );
-        // Uninstall removes only ours and restores the user's content.
-        let c = go(&h, "claude", false, true);
-        assert_eq!(c["applied"], true);
-        let back: Value = serde_json::from_slice(&std::fs::read(&f).unwrap()).unwrap();
-        assert_eq!(back, theirs);
-        assert_eq!(go(&h, "claude", false, true)["would_change"], false);
-    }
-
-    #[test]
-    fn a_missing_file_is_created_and_removed_cleanly_for_codex() {
-        let h = tmp("codex");
-        let f = h.join(".codex/hooks.json");
-        go(&h, "codex", true, true);
-        let doc: Value = serde_json::from_slice(&std::fs::read(&f).unwrap()).unwrap();
-        assert!(doc["hooks"]["PermissionRequest"].is_array());
-        assert!(
-            !h.join(".codex/hooks.json.before-seyal").exists(),
-            "nothing to back up"
-        );
-        go(&h, "codex", false, true);
-        let doc: Value = serde_json::from_slice(&std::fs::read(&f).unwrap()).unwrap();
-        assert_eq!(doc, json!({}));
-    }
-
-    #[test]
-    fn damaged_files_and_unknown_agents_are_refused_untouched() {
-        let h = tmp("bad");
-        let f = h.join(".claude/settings.json");
-        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
-        std::fs::write(&f, "{ not json").unwrap();
-        let e = run(
-            &h,
-            &A {
-                agent: "claude".into(),
-                confirm: true,
-            },
-            true,
-            false,
+    fn commit_preserves_an_external_edit_after_the_snapshot() {
+        let root = super::tests::tmp("transaction-update")
+            .canonicalize()
+            .unwrap();
+        let path = root.join("settings.json");
+        std::fs::write(&path, "{}").unwrap();
+        let dir = open_settings_parent(&path, false).unwrap().unwrap();
+        let _lock = lock_settings(&dir).unwrap();
+        let snapshot = read_settings_at(&dir, Path::new("settings.json"), MAX_FILE).unwrap();
+        let provider_edit = r#"{"preference":true}"#;
+        std::fs::write(&path, provider_edit).unwrap();
+        let error = commit_locked_settings(
+            &dir,
+            &path,
+            snapshot.as_ref(),
+            r#"{"hooks":{}}"#,
+            MAX_FILE,
+            ".before-seyal",
+            None,
         )
         .unwrap_err();
-        assert_eq!(e.code, "refused");
-        assert_eq!(std::fs::read_to_string(&f).unwrap(), "{ not json");
-        std::fs::write(&f, r#"{"hooks": {"Stop": "oops"}}"#).unwrap();
         assert_eq!(
-            run(
-                &h,
-                &A {
-                    agent: "claude".into(),
-                    confirm: true
-                },
-                true,
-                false
-            )
-            .unwrap_err()
-            .code,
-            "refused"
+            error.message,
+            "settings changed during the edit; nothing was written"
         );
-        assert_eq!(
-            run(
-                &h,
-                &A {
-                    agent: "vim".into(),
-                    confirm: true
-                },
-                true,
-                false
-            )
-            .unwrap_err()
-            .code,
-            "invalid_params"
-        );
-    }
-
-    #[test]
-    fn the_post_tool_hook_is_installed_only_on_request_and_follows_the_setting() {
-        for agent in ["claude", "codex"] {
-            let h = tmp(&format!("pt-{agent}"));
-            let f = target(agent, &h).unwrap();
-            let read = || serde_json::from_slice::<Value>(&std::fs::read(&f).unwrap()).unwrap();
-            let mine = |d: &Value| {
-                d["hooks"]["PostToolUse"][0]["hooks"][0]["command"]
-                    .as_str()
-                    .map(String::from)
-            };
-            go_with(&h, agent, true, true, false);
-            assert!(
-                read()["hooks"].get("PostToolUse").is_none(),
-                "{agent}: off by default"
-            );
-            // Turning it on adds it; the entry maps to working and runs the hook command.
-            go_with(&h, agent, true, true, true);
-            let cmd = mine(&read()).unwrap();
-            assert!(
-                cmd.contains(&format!("agent hook {agent} PostToolUse")),
-                "{cmd}"
-            );
-            assert_eq!(go_with(&h, agent, true, true, true)["would_change"], false);
-            // Turning it off again removes only that entry, and uninstall removes it too.
-            go_with(&h, agent, true, true, false);
-            assert!(read()["hooks"].get("PostToolUse").is_none());
-            assert!(read()["hooks"]["Stop"].is_array());
-            go_with(&h, agent, true, true, true);
-            go_with(&h, agent, false, true, false);
-            assert_eq!(read(), json!({}), "{agent}");
-        }
-        assert_eq!(
-            map("claude", "PostToolUse", json!({"tool_name": "Bash"})),
-            Some((State::Working, None))
-        );
-        assert_eq!(
-            map("codex", "PostToolUse", json!({})),
-            Some((State::Working, None))
-        );
-    }
-
-    /// What a pre-wait install of ours looked like.
-    fn old_install(agent: &str) -> Value {
-        let cmd = |what: &str| {
-            json!([{"hooks": [{"type": "command",
-            "command": format!("[ -z \"$SEYAL_CLI\" ] || \"$SEYAL_CLI\" agent report {what} >/dev/null 2>&1 || true {MARK}")}]}])
-        };
-        let mut hooks = json!({"UserPromptSubmit": cmd("working"), "Stop": cmd("idle")});
-        hooks[if agent == "claude" {
-            "Notification"
-        } else {
-            "PermissionRequest"
-        }] = cmd("blocked");
-        json!({"hooks": hooks})
-    }
-
-    #[test]
-    fn reinstalling_upgrades_an_old_install_in_place_and_uninstall_stays_clean() {
-        for agent in ["claude", "codex"] {
-            let h = tmp(&format!("up-{agent}"));
-            let f = target(agent, &h).unwrap();
-            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
-            let mut old = old_install(agent);
-            old["hooks"]["Stop"].as_array_mut().unwrap().insert(
-                0,
-                json!({"hooks": [{"type": "command", "command": "afplay done.aiff"}]}),
-            );
-            std::fs::write(&f, serde_json::to_string(&old).unwrap()).unwrap();
-            let r = go(&h, agent, true, true);
-            assert_eq!(r["applied"], true, "{agent}");
-            let doc: Value = serde_json::from_slice(&std::fs::read(&f).unwrap()).unwrap();
-            let text = doc.to_string();
-            assert!(!text.contains("agent report blocked"), "{agent}: {text}");
-            assert!(!text.contains("agent report idle"), "{agent}: {text}");
-            assert!(
-                text.contains(&format!("agent hook {agent} Stop")),
-                "{agent}"
-            );
-            assert!(text.contains(&format!("agent hook {agent} PermissionRequest")));
-            // One entry of ours per event, the user's own entry untouched and first.
-            assert_eq!(doc["hooks"]["Stop"].as_array().unwrap().len(), 2);
-            assert_eq!(
-                doc["hooks"]["Stop"][0]["hooks"][0]["command"],
-                "afplay done.aiff"
-            );
-            assert_eq!(
-                doc["hooks"]["UserPromptSubmit"].as_array().unwrap().len(),
-                1
-            );
-            // Again: nothing to do.
-            assert_eq!(go(&h, agent, true, true)["would_change"], false, "{agent}");
-            // Uninstall leaves only the user's entry.
-            go(&h, agent, false, true);
-            let back: Value = serde_json::from_slice(&std::fs::read(&f).unwrap()).unwrap();
-            assert_eq!(
-                back,
-                json!({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "afplay done.aiff"}]}]}}),
-                "{agent}"
-            );
-        }
-    }
-
-    #[test]
-    fn installed_files_are_owner_only_and_an_existing_mode_is_kept() {
-        use std::os::unix::fs::PermissionsExt;
-        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
-        let h = tmp("mode");
-        go(&h, "claude", true, true);
-        assert_eq!(mode(&h.join(".claude/settings.json")) & 0o077, 0);
-        // An existing file keeps the owner's own choice, whatever it is.
-        for (file, agent, preset) in [
-            (".codex/hooks.json", "codex", 0o644),
-            (".codex/hooks.json", "codex", 0o600),
-        ] {
-            let f = h.join(file);
-            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
-            std::fs::write(&f, "{}").unwrap();
-            std::fs::set_permissions(&f, std::fs::Permissions::from_mode(preset)).unwrap();
-            go(&h, agent, true, true);
-            assert_eq!(mode(&f), preset);
-            go(&h, agent, false, true);
-            assert_eq!(mode(&f), preset);
-        }
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), provider_edit);
+        assert!(!path.with_file_name("settings.json.before-seyal").exists());
     }
 }

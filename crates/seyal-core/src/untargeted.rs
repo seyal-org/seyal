@@ -386,6 +386,7 @@ pub const UNTARGETED: &[&str] = &[
     "task.verify",
     "thread.append",
     "thread.get",
+    "thread.transcript",
     "thread.recap",
     "token.issue",
     "token.list",

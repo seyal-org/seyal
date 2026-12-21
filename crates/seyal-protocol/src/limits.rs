@@ -199,6 +199,7 @@ const SCREEN_METHODS: &[&str] = &[
     "history.get",
     "pane.snapshot_at",
     "thread.get",
+    "thread.transcript",
     "handoff.snapshot",
     "review.summary",
     "ship.preview",

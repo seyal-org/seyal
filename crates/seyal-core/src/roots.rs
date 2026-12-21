@@ -167,6 +167,9 @@ const STORES: &[&str] = &[
     "blobs",
     "ext",
     "shell-integration",
+    "hook-ownership",
+    // Agent report and control files: a token and claimed states for each running agent.
+    "agent-reports",
     ".seyal-state-version",
     "history",
     "keybindings.json",
@@ -336,7 +339,10 @@ impl Runtime {
                 if !overwrite {
                     return Err(err("conflict", "the destination already exists"));
                 }
-                self.refuse_writable_inode((dst.st_dev as u64, dst.st_ino))?;
+                // `st_dev` is `u64` on Linux and `i32` on macOS: the cast is needed on one.
+                #[allow(clippy::unnecessary_cast)]
+                let dev = dst.st_dev as u64;
+                self.refuse_writable_inode((dev, dst.st_ino))?;
             }
             Err(e) if std::io::Error::from(e).kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(err("denied", e.to_string())),
@@ -712,7 +718,10 @@ impl Runtime {
         use rustix::fs::{AtFlags, FileType, statat};
         match statat(&held, b, AtFlags::SYMLINK_NOFOLLOW) {
             Ok(st) if FileType::from_raw_mode(st.st_mode) == FileType::RegularFile => {
-                self.refuse_writable_inode((st.st_dev as u64, st.st_ino))?;
+                // `st_dev` is `u64` on Linux and `i32` on macOS: the cast is needed on one.
+                #[allow(clippy::unnecessary_cast)]
+                let dev = st.st_dev as u64;
+                self.refuse_writable_inode((dev, st.st_ino))?;
             }
             Ok(_) => return Err(denied_race()),
             Err(e) if std::io::Error::from(e).kind() == std::io::ErrorKind::NotFound => {}

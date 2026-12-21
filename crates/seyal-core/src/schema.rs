@@ -343,6 +343,9 @@ const BY_ACTION: [(&str, &str, &str); 13] = [
 /// What a string argument refers to, by its name, so a client can offer the right control: a
 /// live pane, tab, workspace or session to choose from, or a folder to pick. `None` is plain text.
 pub fn reference_kind(action: &str, name: &str) -> Option<&'static str> {
+    if name == "agent" && matches!(action, "hooks.install" | "hooks.uninstall") {
+        return None;
+    }
     if matches!(name, "from" | "to" | "parent" | "target") {
         return BY_ACTION
             .iter()
@@ -373,8 +376,7 @@ pub fn describe(spec: &ActionSpec, origin: &str) -> Value {
             "kind": arg_kind(spec.name, a)})).collect::<Vec<_>>()})
 }
 
-/// The `kind` of one argument: what it refers to, unless it lists its own choices (an `agent`
-/// that is `claude|codex` is a choice, not a running agent).
+/// What an argument without explicit choices refers to.
 fn arg_kind(action: &str, arg: &Arg) -> Option<&'static str> {
     if !arg.choices.is_empty() {
         return None;
@@ -460,8 +462,9 @@ mod tests {
                 .unwrap()["kind"]
                 .clone()
         };
-        // hooks.install {agent:claude|codex}: a choice, not a running agent.
+        // A hook installer takes a manifest kind as plain text.
         assert!(kind("hooks.install", "agent").is_null());
+        assert!(kind("hooks.uninstall", "agent").is_null());
         // The only actions with both `host` and `cwd` accept the local host alone, so their folder
         // is a local one and keeps the folder picker. A new one fails here: decide whether its
         // folder is on another host (then it needs no local picker) before adding it.

@@ -212,11 +212,13 @@ fn live_extension_is_discoverable_and_callable_over_cli_and_mcp() {
     drop(input);
     let out = mcp.wait_with_output().unwrap();
     assert!(out.status.success(), "{:?}", out);
-    let replies: Vec<Value> = String::from_utf8(out.stdout)
+    let mut replies: Vec<Value> = String::from_utf8(out.stdout)
         .unwrap()
         .lines()
         .map(|line| serde_json::from_str(line).unwrap())
         .collect();
+    // Requests run side by side, so replies may arrive in any order: match them by id.
+    replies.sort_by_key(|reply| reply["id"].as_u64());
     assert!(
         replies[0]["result"]["tools"]
             .as_array()

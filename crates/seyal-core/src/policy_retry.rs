@@ -198,6 +198,7 @@ pub(super) const IDEMPOTENCY: &[(Idempotency, &[&str])] = &[
             "theme.list",
             "theme.resolve",
             "thread.get",
+            "thread.transcript",
             "thread.recap",
             "token.list",
             "tool.list",

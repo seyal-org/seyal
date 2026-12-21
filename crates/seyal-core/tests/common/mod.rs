@@ -235,7 +235,10 @@ extern "C" fn cleanup() {
 /// name exists, so a run can neither reuse nor delete another run's directory. The name carries
 /// the pid, the start time and a counter.
 fn create_root() -> PathBuf {
-    let base = std::env::temp_dir();
+    // Transcript fixtures need a physical path even when the system temp path uses an alias.
+    let base = std::env::temp_dir()
+        .canonicalize()
+        .expect("the temp directory exists");
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());

@@ -84,15 +84,56 @@ impl Runtime {
             "agent.focus" => self.x_focus(p),
             "agent.cancel" => self.x_cancel(p),
             "agent.explain" => self.x_explain(p),
-            "agent.manifest" => Ok(self.x_inner(|i| i.manifest.active_info())),
+            "agent.manifest" => {
+                Ok(self.x_inner(|i| {
+                    let mut info = i.manifest.active_info();
+                    if p["registration"] == true {
+                        let manifest = &i.manifest.active.manifest;
+                        let kinds: serde_json::Map<String, Value> = manifest.kinds.iter()
+                        .filter(|(_, k)| !k.mcp_add.is_empty())
+                        .map(|(name, k)| (name.clone(), json!({
+                            "command": k.command.first().into_iter().collect::<Vec<_>>(),
+                            "mcp_list": k.mcp_list,
+                            "mcp_add": k.mcp_add,
+                            "order": k.order,
+                        })))
+                        .collect();
+                        info["registration"] = json!({"version": manifest.version, "kinds": kinds});
+                    }
+                    info
+                }))
+            }
             "agent.manifest_load" => self.x_manifest_load(p),
             "agent.manifest_rollback" => self
-                .x_inner(|i| i.manifest.rollback())
-                .map(|_| {
+                .x_inner(|i| {
+                    // Going back is a change too: restoring what a person approved away needs
+                    // approval again. Checked and applied under one lock.
+                    let changed = i.manifest.rollback_exec_changes();
+                    if !changed.is_empty() && !crate::access::current().has("approve") {
+                        return Err(err(
+                            "denied",
+                            format!(
+                                "rolling back changes what {} run, install or read; that needs the approve scope",
+                                changed.join(", ")
+                            ),
+                        ));
+                    }
+            let weakened = i.manifest.rollback_weakened_blocking();
+            if !weakened.is_empty() && !crate::access::current().has("approve") {
+                return Err(err(
+                    "denied",
+                    format!(
+                        "rolling back stops {} reading some prompts as blocked; that needs the approve scope",
+                        weakened.join(", ")
+                    ),
+                ));
+            }
+                    i.manifest.rollback().map_err(|e| err("conflict", e))
+                })
+                .map(|()| {
                     self.emit("agent.manifest", json!({"rolled_back": true}));
                     self.x_inner(|i| i.manifest.active_info())
-                })
-                .map_err(|e| err("conflict", e)),
+                }),
             _ => return None,
         })
     }
@@ -316,10 +357,22 @@ impl Runtime {
         let method = if let Some((path, seq, turn)) = control {
             use std::io::Write;
             let line = json!({"op": "cancel", "id": seq, "turn": turn}).to_string();
+            use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+            // Never through a link, never blocking on a FIFO, and only into a private file.
             std::fs::OpenOptions::new()
                 .append(true)
                 .create(true)
+                .mode(0o600)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY)
                 .open(&path)
+                .and_then(|f| {
+                    let m = f.metadata()?;
+                    if m.is_file() && m.nlink() == 1 && m.uid() == crate::platform::sys::uid() {
+                        Ok(f)
+                    } else {
+                        Err(std::io::Error::other("not a private regular file"))
+                    }
+                })
                 .and_then(|mut f| writeln!(f, "{line}"))
                 .map_err(|e| err("io", format!("control channel: {e}")))?;
             "adapter"
@@ -395,8 +448,14 @@ impl Runtime {
                 }
                 // An update source must be pinned: the digest is the provenance, so a hostile or
                 // compromised server can only make the load fail.
-                // The action's `approve` scope also keeps a token from aiming the daemon's own
-                // request at a local service (SEC-F19-03).
+                // The daemon would make the request itself: a token or grant (no `approve` scope)
+                // cannot aim it at a local service (SEC-F19-03). A person or the app can.
+                if !crate::access::current().has("approve") {
+                    return Err(err(
+                        "denied",
+                        "loading a manifest from a url needs the approve scope; use path or json",
+                    ));
+                }
                 let sha = p["sha256"]
                     .as_str()
                     .filter(|s| s.len() == 64)
@@ -430,9 +489,34 @@ impl Runtime {
             _ => return Err(err("invalid_params", "give exactly one of path or json")),
         };
         let expect = p["sha256"].as_str();
-        // A rejected manifest leaves the active one untouched (fallback).
-        self.x_inner(|i| i.manifest.load(&text, &source, expect))
-            .map_err(|e| err("invalid_manifest", e))?;
+        // Adding or changing what a kind runs, installs or reads is a change of authority: only a
+        // person or the app (`approve` scope) may do it; a token may still tune screen rules and
+        // add detection-only kinds.
+        self.x_inner(|i| {
+            let changed = i.manifest.exec_changes(&text);
+            if !changed.is_empty() && !crate::access::current().has("approve") {
+                return Err(err(
+                    "denied",
+                    format!(
+                        "this manifest adds or changes what {} run, install or read; that needs the approve scope",
+                        changed.join(", ")
+                    ),
+                ));
+            }
+            let weakened = i.manifest.weakened_blocking(&text);
+            if !weakened.is_empty() && !crate::access::current().has("approve") {
+                return Err(err(
+                    "denied",
+                    format!(
+                        "this manifest stops {} reading some prompts as blocked; that needs the approve scope",
+                        weakened.join(", ")
+                    ),
+                ));
+            }
+            i.manifest
+                .load(&text, &source, expect)
+                .map_err(|e| err("invalid_manifest", e))
+        })?;
         self.emit("agent.manifest", json!({"loaded": source}));
         Ok(self.x_inner(|i| i.manifest.active_info()))
     }

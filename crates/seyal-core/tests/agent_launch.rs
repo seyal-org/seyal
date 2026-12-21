@@ -1,0 +1,299 @@
+//! One launch/resume resolver (#388): every path that starts an agent resolves its program from
+//! the active manifest, and a request that cannot be resolved or run fails before anything is
+//! spawned. Kinds are data: a fictional kind is added with a manifest and no Rust change.
+mod common;
+
+use std::sync::Arc;
+
+use serde_json::{Value, json};
+use seyal_core::runtime::Runtime;
+
+const GONE: &str = "seyal-test-no-such-program-zeta";
+
+fn rt() -> Arc<Runtime> {
+    Runtime::new()
+}
+fn ok(r: &Arc<Runtime>, m: &str, p: Value) -> Value {
+    r.call(m, p)
+        .unwrap_or_else(|e| panic!("{m}: {} {}", e.code, e.message))
+}
+fn code(r: &Arc<Runtime>, m: &str, p: Value) -> String {
+    r.call(m, p).expect_err(m).code
+}
+fn load_zeta(r: &Arc<Runtime>) {
+    let m = json!({"version": 1, "kinds": {"zeta": {
+        "command": [GONE],
+        "resume": [GONE, "--continue"],
+        "models": ["m1"], "model_args": ["--model", "{}"],
+    }}});
+    ok(r, "agent.manifest_load", json!({"json": m.to_string()}));
+}
+fn no_agents(r: &Arc<Runtime>) {
+    let list = ok(r, "agent.list", json!({}));
+    assert_eq!(
+        list.as_array().map(Vec::len),
+        Some(0),
+        "nothing was started: {list}"
+    );
+}
+
+#[test]
+fn a_kind_declared_only_in_data_resolves_and_fails_before_spawning() {
+    let r = rt();
+    load_zeta(&r);
+    // Default launch, resume and preset all resolve to the declared program, find it missing,
+    // and start nothing.
+    for p in [
+        json!({"name": "z1", "kind": "zeta"}),
+        json!({"name": "z2", "kind": "zeta", "resume": "abc-123"}),
+        json!({"name": "z3", "kind": "zeta", "argv": [GONE, "--x"]}),
+    ] {
+        assert_eq!(code(&r, "agent.start", p.clone()), "not_installed", "{p}");
+    }
+    assert_eq!(
+        code(
+            &r,
+            "agent.start_preset",
+            json!({"name": "z4", "kind": "zeta", "model": "m1"})
+        ),
+        "not_installed"
+    );
+    no_agents(&r);
+}
+
+#[test]
+fn resume_is_never_guessed_or_combined_with_an_explicit_argv() {
+    let r = rt();
+    load_zeta(&r);
+    for (p, want) in [
+        // Hostile or malformed ids are not accepted as one argument.
+        (
+            json!({"name": "a", "kind": "zeta", "resume": "--evil"}),
+            "unsupported",
+        ),
+        (
+            json!({"name": "a", "kind": "zeta", "resume": "a b"}),
+            "unsupported",
+        ),
+        // A built-in without a resume form never gets one invented.
+        (
+            json!({"name": "a", "kind": "pi", "resume": "abc"}),
+            "unsupported",
+        ),
+        (
+            json!({"name": "a", "kind": "no-such-kind", "resume": "abc"}),
+            "unsupported",
+        ),
+        // Asking for both would silently drop one of them.
+        (
+            json!({"name": "a", "kind": "zeta", "resume": "abc", "argv": ["true"]}),
+            "invalid_params",
+        ),
+        // An unknown kind without an argv is a usage error, as before.
+        (
+            json!({"name": "a", "kind": "no-such-kind"}),
+            "invalid_params",
+        ),
+    ] {
+        assert_eq!(code(&r, "agent.start", p.clone()), want, "{p}");
+    }
+    no_agents(&r);
+}
+
+#[test]
+fn built_in_launch_commands_and_resume_forms_are_data_with_the_recorded_values() {
+    let r = rt();
+    let inv = ok(&r, "integration.inventory", json!({}));
+    let kinds: Vec<&str> = inv["harnesses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|h| h["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            "claude", "codex", "gemini", "opencode", "amp", "pi", "droid", "copilot"
+        ]
+    );
+    let resume: Vec<(&str, bool)> = inv["harnesses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|h| (h["kind"].as_str().unwrap(), h["resume"].as_bool().unwrap()))
+        .collect();
+    assert_eq!(
+        resume
+            .iter()
+            .filter(|(_, r)| *r)
+            .map(|(k, _)| *k)
+            .collect::<Vec<_>>(),
+        ["claude", "codex"]
+    );
+    // Launch-only kinds do not become preset kinds.
+    let presets = ok(&r, "agent.presets", json!({"verify": false}));
+    let names: Vec<&str> = presets
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|k| k["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["claude", "codex"]);
+}
+
+#[test]
+fn a_user_kind_with_a_command_is_listed_and_offered_as_a_preset() {
+    let r = rt();
+    load_zeta(&r);
+    let inv = ok(&r, "integration.inventory", json!({}));
+    let zeta = inv["harnesses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|h| h["kind"] == "zeta")
+        .expect("zeta is in the inventory");
+    assert_eq!(zeta["resume"], true);
+    assert_eq!(zeta["installed"], false);
+    let presets = ok(&r, "agent.presets", json!({"verify": false}));
+    assert!(
+        presets
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|k| k["kind"] == "zeta")
+    );
+}
+
+#[test]
+fn an_invalid_resume_declaration_is_rejected_and_the_active_manifest_is_kept() {
+    let r = rt();
+    let before = ok(&r, "agent.manifest", json!({}))["sha256"].clone();
+    for bad in [
+        json!({"zeta": {"resume": ["x", "{}"]}}),
+        json!({"zeta": {"resume": (0..40).map(|i| i.to_string()).collect::<Vec<_>>()}}),
+        json!({"zeta": {"resume": ["bad\u{7}"]}}),
+    ] {
+        let m = json!({"version": 1, "kinds": bad});
+        assert_eq!(
+            code(&r, "agent.manifest_load", json!({"json": m.to_string()})),
+            "invalid_manifest",
+            "{m}"
+        );
+    }
+    assert_eq!(ok(&r, "agent.manifest", json!({}))["sha256"], before);
+}
+
+#[test]
+fn only_an_approver_may_change_what_an_existing_kind_launches() {
+    use seyal_core::access::{Caller, with_caller};
+    let r = rt();
+    let mut tuner = Caller::full();
+    tuner.scopes.retain(|s| s != "approve");
+    let load = |m: Value| {
+        with_caller(Some(tuner.clone()), || {
+            r.call("agent.manifest_load", json!({"json": m.to_string()}))
+        })
+    };
+    let before = ok(&r, "agent.manifest", json!({}))["sha256"].clone();
+    // A different program for a built-in kind needs approval, and nothing changes.
+    let swap = json!({"version": 1, "kinds": {"claude": {"command": [GONE]}}});
+    assert_eq!(load(swap.clone()).unwrap_err().code, "denied");
+    let args = json!({"version": 1, "kinds": {"codex": {"model_args": ["--x", "{}"]}}});
+    assert_eq!(load(args).unwrap_err().code, "denied");
+    assert_eq!(ok(&r, "agent.manifest", json!({}))["sha256"], before);
+    // Reading rules differently, or adding a kind Seyal only detects, stays a control action.
+    let rules = json!({"version": 1, "kinds": {"generic": {"rules": []}}});
+    assert!(load(rules).is_ok());
+    let detected = json!({"version": 1, "kinds": {"eta": {"process_names": ["eta"]}}});
+    assert!(load(detected).is_ok());
+    // A new kind that runs, installs or reads anything needs approval like a changed one.
+    for fresh in [
+        json!({"zeta": {"command": [GONE]}}),
+        json!({"zeta": {"resume": [GONE, "--continue"]}}),
+        json!({"zeta": {"permissions": [{"name": "w", "args": ["--unsafe"], "weakens": true}]}}),
+    ] {
+        let m = json!({"version": 1, "kinds": fresh});
+        assert_eq!(load(m.clone()).unwrap_err().code, "denied", "{m}");
+    }
+    // The approver can do the first.
+    ok(&r, "agent.manifest_load", json!({"json": swap.to_string()}));
+}
+
+#[test]
+fn only_an_approver_may_roll_back_what_a_kind_runs() {
+    use seyal_core::access::{Caller, with_caller};
+    let r = rt();
+    let mut tuner = Caller::full();
+    tuner.scopes.retain(|s| s != "approve");
+    let as_tuner = |m: &str, p: Value| with_caller(Some(tuner.clone()), || r.call(m, p));
+    let zeta = |perms: Value| {
+        json!({"version": 1, "kinds": {"zeta": {
+        "command": [GONE], "permissions": perms, "default_permission": "default"}}})
+        .to_string()
+    };
+    let weak = json!([{"name": "default", "args": []}, {"name": "weak", "args": ["--unsafe"], "weakens": true}]);
+    ok(&r, "agent.manifest_load", json!({"json": zeta(weak)}));
+    // A person removes the weakening permission.
+    ok(
+        &r,
+        "agent.manifest_load",
+        json!({"json": zeta(json!([{"name": "default", "args": []}]))}),
+    );
+    let tightened = ok(&r, "agent.manifest", json!({}))["sha256"].clone();
+    // Going back would restore it: refused for a grant, and nothing changes.
+    assert_eq!(
+        as_tuner("agent.manifest_rollback", json!({}))
+            .unwrap_err()
+            .code,
+        "denied"
+    );
+    assert_eq!(ok(&r, "agent.manifest", json!({}))["sha256"], tightened);
+    // A rules-only load rolls back for the grant.
+    as_tuner(
+        "agent.manifest_load",
+        json!({"json": json!({"version": 1, "kinds": {"generic": {"rules": []}}}).to_string()}),
+    )
+    .unwrap();
+    as_tuner("agent.manifest_rollback", json!({})).unwrap();
+    assert_eq!(ok(&r, "agent.manifest", json!({}))["sha256"], tightened);
+    // A person may go back.
+    ok(&r, "agent.manifest_rollback", json!({}));
+    let presets = ok(&r, "agent.presets", json!({}));
+    let zeta = presets
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|k| k["kind"] == "zeta")
+        .unwrap();
+    assert_eq!(zeta["permissions"].as_array().unwrap().len(), 2, "{zeta}");
+}
+
+#[test]
+fn preset_verification_never_runs_a_kind_added_without_approval() {
+    use seyal_core::access::{Caller, with_caller};
+    use std::os::unix::fs::PermissionsExt;
+    let r = rt();
+    let dir = common::unique_dir("zeta-help");
+    let marker = dir.join("ran");
+    let prog = dir.join("zeta-help");
+    std::fs::write(&prog, format!("#!/bin/sh\ntouch '{}'\n", marker.display())).unwrap();
+    std::fs::set_permissions(&prog, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut tuner = Caller::full();
+    tuner.scopes.retain(|s| s != "approve");
+    let m = json!({"version": 1, "kinds": {"zeta": {"command": [prog.to_str().unwrap()]}}});
+    let e = with_caller(Some(tuner), || {
+        r.call("agent.manifest_load", json!({"json": m.to_string()}))
+    })
+    .unwrap_err();
+    assert_eq!(e.code, "denied");
+    let presets = ok(&r, "agent.presets", json!({"verify": true}));
+    assert!(
+        !presets
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|k| k["kind"] == "zeta"),
+        "{presets}"
+    );
+    assert!(!marker.exists(), "the daemon ran a command nobody approved");
+}

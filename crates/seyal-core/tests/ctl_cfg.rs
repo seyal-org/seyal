@@ -77,7 +77,7 @@ fn hook_install_is_a_dry_run_until_confirmed_and_uninstall_restores() {
     let (c, out, _) = ctl(&d, &["hook", "install", "claude"]);
     assert_eq!(c, 0);
     assert!(
-        out.contains("+ ") && out.contains("repeat with --yes"),
+        out.contains("added ") && out.contains("repeat with --yes"),
         "{out}"
     );
     assert_eq!(

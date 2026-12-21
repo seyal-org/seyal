@@ -172,6 +172,8 @@ fn availability_agrees_with_the_gate_for_every_action() {
                     "approval.run",
                     "pane.close",
                     "session.close",
+                    "thread.get",
+                    "thread.transcript",
                 ]
                 .contains(&name))
     };

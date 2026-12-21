@@ -392,6 +392,7 @@ Set these limits in the config file. Some also appear in Settings, such as the t
 | `activity.min_age_secs` | `2` | app data | Minimum runtime in seconds (0 to 60) before `activity.state` lists a foreground program. Background programs skip this age check. (**Not in release 2026.12.16**) |
 | `activity.max_items` | `100` | app data | Most agents and most background items activity.state reports |
 | `agent.report_ttl_secs` | `120` | app data | How long a reported agent state overrides observation |
+| `agent.settle_ms` | `1500` | app data | How long a recognised idle prompt must remain still before the agent reads as idle (**Not in release 2026.12.16**) |
 | `agent.wait_max_secs` | `900` | app data | The longest a reported approval or question keeps an agent blocked when no hook reports it answered. (**Not in release 2026.12.16**) |
 | `agents.detect_interval_ms` | `1000` | app data | How often the supervisor checks for auto-detectable agents; 0 disables detection |
 | `browser.max_instances` | `4` | app data | Most agent browsers open at once |

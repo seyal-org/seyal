@@ -34,6 +34,8 @@ fn refused(spec: &ActionSpec, policy: Option<Policy>) -> bool {
             || (p.effect != Effect::Observe && OWNED.iter().any(|f| spec.name.starts_with(f)))
             // Dismissing a request settles it, and the table rates it an ordinary change.
             || spec.name == "request.cancel"
+            // These need `approve` only for some manifests, which the person who presses it has.
+            || matches!(spec.name, "agent.manifest_load" | "agent.manifest_rollback")
     })
 }
 

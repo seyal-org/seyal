@@ -217,7 +217,7 @@ fn no_path_lets_a_caller_past_its_scopes_targets_or_allowlist() {
 /// An agent that shows work until `go` exists, then waits for input and echoes it.
 fn busy_until(rt: &Arc<Runtime>, name: &str, go: &Path) {
     let script = format!(
-        r#"printf 'thinking (esc to interrupt)\n'; while [ ! -e '{}' ]; do sleep 0.05; done; printf '\033[2J\033[H> \n'; while read l; do echo "GOT:$l"; done"#,
+        r#"printf 'thinking (esc to interrupt)\n'; while [ ! -e '{}' ]; do sleep 0.05; done; printf '\033[2J\033[H> \n'; while read l; do echo "GOT:$l"; printf '> \n'; done"#,
         go.display()
     );
     ok(

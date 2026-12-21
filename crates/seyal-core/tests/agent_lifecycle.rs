@@ -53,8 +53,8 @@ fn rand_tag() -> u64 {
     common::unique_id()
 }
 
-/// A stand-in agent: prints its identity and token, then echoes every line it is given.
-const STANDIN: &str = "printf 'ID=%s\\nTOK=%s\\n' \"$SEYAL_AGENT_NAME\" \"$SEYAL_PANE_TOKEN\"; echo standin-ready; while IFS= read -r l; do echo \"got: $l\"; done";
+/// A stand-in agent: prints its identity and token, then echoes every line it is given, showing a prompt whenever it waits.
+const STANDIN: &str = "printf 'ID=%s\\nTOK=%s\\n' \"$SEYAL_AGENT_NAME\" \"$SEYAL_PANE_TOKEN\"; echo standin-ready; printf '> '; while IFS= read -r l; do echo \"got: $l\"; printf '> '; done";
 /// One that always looks busy.
 const BUSY: &str = "echo 'esc to interrupt'; while :; do sleep 1; done";
 
@@ -524,7 +524,7 @@ fn a_handover_waits_for_an_idle_target_and_never_types_over_a_person() {
     ok(
         &rt,
         "agent.start",
-        json!({"name": "slow", "kind": "busy", "argv": ["/bin/sh", "-c", "echo 'esc to interrupt'; sleep 2; clear; echo standin-ready; while IFS= read -r l; do echo \"got: $l\"; done"], "workspace": ws}),
+        json!({"name": "slow", "kind": "busy", "argv": ["/bin/sh", "-c", "echo 'esc to interrupt'; sleep 2; clear; echo standin-ready; printf '> '; while IFS= read -r l; do echo \"got: $l\"; printf '> '; done"], "workspace": ws}),
     );
     let h = ok(
         &rt,
@@ -995,7 +995,7 @@ fn prompt_wait_does_not_match_stale_reports() {
         "agent.start",
         json!({
             "name": "test-stale",
-            "argv": ["/bin/sh", "-c", "stty echo; echo standin-ready; read -r ignored; read -r ignored"]
+            "argv": ["/bin/sh", "-c", "stty echo; echo standin-ready; printf '> '; read -r ignored; read -r ignored"]
         }),
     );
     ready(&rt, "test-stale");
@@ -1030,7 +1030,7 @@ fn prompt_wait_does_not_match_stale_reports() {
     let dying = ok(
         &rt,
         "agent.start",
-        json!({"name": "dying", "argv": ["/bin/sh", "-c", "echo standin-ready; read -r ignored; exit 7"]}),
+        json!({"name": "dying", "argv": ["/bin/sh", "-c", "echo standin-ready; printf '> '; read -r ignored; exit 7"]}),
     );
     ready(&rt, "dying");
     let exit = ok(

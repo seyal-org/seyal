@@ -51,6 +51,11 @@ impl Client {
         })
     }
 
+    /// Clones the socket handle so another thread can interrupt a blocking call with shutdown.
+    pub fn cancellation_socket(&self) -> std::io::Result<UnixStream> {
+        self.conn.try_clone()
+    }
+
     /// Connects to this user's daemon, found among the per-user socket candidates (STATE-021).
     pub fn connect_default() -> Result<Client, ClientError> {
         let d = socket::discover();

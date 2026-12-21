@@ -1,6 +1,7 @@
 //! Who may decide what a later launch or key press runs (#375): agent manifests carry launch
 //! commands, permission modes and prompt-answer keys, and key bindings run with the authority of
-//! the person who presses them. Both belong to a person, on every path a grant can take.
+//! the person who presses them. Both belong to a person, on every path a grant can take. A grant
+//! may still load rules that only read the screen.
 mod common;
 
 use std::sync::Arc;
@@ -9,7 +10,6 @@ use serde_json::{Value, json};
 use seyal_core::{
     access::{self, Caller},
     client::Client,
-    policy::{self, Effect},
     runtime::Runtime,
     server,
 };
@@ -74,7 +74,7 @@ fn a_grant_cannot_change_or_roll_back_what_a_preset_launches() {
         "a refused load changed a preset"
     );
 
-    // Nor from a URL, and the service makes no request for it: the gate is the only check.
+    // Nor from a URL, and the service makes no request for it: that is checked first.
     let web = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     web.set_nonblocking(true).unwrap();
     let url = format!("http://{}/m.json", web.local_addr().unwrap());
@@ -104,14 +104,9 @@ fn a_grant_cannot_change_or_roll_back_what_a_preset_launches() {
     assert!(c.call("agent.manifest", json!({})).is_ok());
 }
 
+/// A key press has the authority of the person who presses it, so neither action can be bound.
 #[test]
-fn manifest_changes_are_authority_and_never_delegated() {
-    for m in MANIFEST_WRITES {
-        let p = policy::of_name(m).unwrap();
-        assert_eq!((p.effect, p.scope), (Effect::Authority, "approve"), "{m}");
-        assert!(!p.approvable && !p.schedulable, "{m}");
-    }
-    // Nor can a key carry one: it would run with the authority of whoever presses it.
+fn no_key_can_carry_a_manifest_change() {
     let rt = Runtime::new();
     for m in MANIFEST_WRITES {
         let e = rt

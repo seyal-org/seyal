@@ -8,7 +8,7 @@
 
 use std::{
     ffi::OsString,
-    os::unix::fs::{MetadataExt, PermissionsExt},
+    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     sync::Mutex,
 };
@@ -69,12 +69,6 @@ fn uid() -> u32 {
     crate::platform::sys::uid()
 }
 
-/// A directory we own, not a link, with no group/other access.
-fn private_dir_ok(dir: &Path) -> bool {
-    std::fs::symlink_metadata(dir)
-        .is_ok_and(|m| m.is_dir() && m.uid() == uid() && m.mode() & 0o077 == 0)
-}
-
 fn stamp_text() -> String {
     let mut h = 0xcbf29ce484222325u64;
     for (name, body) in FILES {
@@ -92,7 +86,7 @@ pub fn install(base: &Path) -> std::io::Result<PathBuf> {
     let root = base.join("shell-integration");
     crate::private::create_dir(&root)?;
     crate::private::tighten_dir(&root)?;
-    if !private_dir_ok(&root) {
+    if !crate::platform::private_dir_ok(&root) {
         return Err(std::io::Error::other(
             "shell integration directory is not private",
         ));

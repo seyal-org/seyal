@@ -682,12 +682,23 @@ mod tests {
                 role: None,
                 lifetime: Default::default(),
                 report: None,
+                submission_generation: 0,
+                submission_report: None,
+                submission_seq: 0,
+                awaiting_reported_idle: false,
+                reported_work: None,
+                completion_emitted: false,
                 provider_session: None,
+                transcript: None,
                 created: now,
                 state_since: now,
+                observed_work_ended: None,
                 last_state: crate::agent::State::Unknown,
+                last_display_state: crate::agent::State::Unknown,
                 last_wait: None,
                 wait_since: now,
+                turn_record: Default::default(),
+                conversation: Default::default(),
             },
         );
     }
@@ -905,8 +916,25 @@ mod tests {
             }
         });
         revoke(&rt, &gone);
-        rt.deliver_next("a", &sid);
-        rt.deliver_next("a", &sid);
+        // Each pass reads the screen again, as the pump does; it may still be starting.
+        let pass = |waiting: usize| {
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            loop {
+                if let Ok((.., evidence)) = rt.x_state_with_evidence("a", Some(&sid)) {
+                    rt.deliver_next("a", &sid, evidence);
+                }
+                let left = rt.x_per("a", &sid, |p| {
+                    p.queue.iter().filter(|q| q.status == "queued").count()
+                });
+                if left == waiting {
+                    break;
+                }
+                assert!(std::time::Instant::now() < end, "{left} still queued");
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        };
+        pass(1);
+        pass(0);
         let rows = rt.x_per("a", &sid, |p| {
             p.queue
                 .iter()
@@ -916,10 +944,25 @@ mod tests {
         assert_eq!(rows, [("dropped", false), ("delivered", true)]);
         // A handover or first prompt takes the other way to the terminal.
         let prompt = |text: &str, grant: &str| {
-            rt.ext_prompt(json!({"agent": "a", "text": text}), Some(&sid), Some(grant))
+            rt.ext_prompt(
+                json!({"agent": "a", "text": text}),
+                Some(&sid),
+                false,
+                Some(grant),
+            )
         };
         assert_eq!(prompt("prompt-ended", &gone).unwrap_err().code, "denied");
         prompt("prompt-live", &live).unwrap();
+        // A direct prompt can wait for the screen too, so it carries its caller's grant.
+        let direct = |text: &str, grant: &str| {
+            let mut c = crate::access::Caller::full();
+            c.token = Some(grant.to_owned());
+            crate::access::with_caller(Some(c), || {
+                rt.call("agent.prompt", json!({"agent": "a", "text": text}))
+            })
+        };
+        assert_eq!(direct("direct-ended", &gone).unwrap_err().code, "denied");
+        direct("direct-live", &live).unwrap();
         let text = || {
             rt.call("session.read", json!({"session": sid}))
                 .unwrap()
@@ -959,7 +1002,8 @@ mod tests {
             });
         });
         rt.drop_queued("a", &old, |_| true);
-        rt.deliver_next("a", &old);
+        let (.., evidence) = rt.x_state_with_evidence("a", Some(&new)).unwrap();
+        rt.deliver_next("a", &old, evidence);
         let now = rt.x_inner(|i| {
             let p = &i.per["a"];
             let q: Vec<_> = p.queue.iter().map(|q| q.status).collect();

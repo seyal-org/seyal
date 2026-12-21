@@ -248,7 +248,7 @@ fn a_pending_approval_survives_the_report_ttl_in_the_header_and_codex_gets_no_ba
     assert_eq!(hook(&sock, &pane, "vim", "Stop", b"{}").0, 2);
     // Oversize stdin is refused whole.
     let mut big = br#"{"pad":""#.to_vec();
-    big.extend(std::iter::repeat_n(b'x', 70_000));
+    big.extend(std::iter::repeat_n(b'x', 1_100_000));
     big.extend(br#""}"#);
     assert_eq!(hook(&sock, &pane, "claude", "Stop", &big).0, 2);
 }
@@ -593,7 +593,7 @@ fn a_quick_answer_seen_on_the_screen_ends_the_wait_for_good_and_drops_the_alert_
     // (its output goes quiet and reads idle) without ever sending a hook.
     let script = format!(
         "while [ ! -e '{}' ]; do sleep 0.1; done; printf 'Working (esc to interrupt)\\n'; \
-         while [ ! -e '{}' ]; do sleep 0.1; done; seq 1 40; printf 'all done\\n'; sleep 60",
+         while [ ! -e '{}' ]; do sleep 0.1; done; seq 1 40; printf 'all done\\n> \\n'; sleep 60",
         go.display(),
         idle.display()
     );
@@ -884,6 +884,8 @@ fn a_stop_failure_hook_fails_the_agent_once_alerts_and_a_new_prompt_clears_it() 
         )
         .unwrap();
     assert_eq!(w["satisfied"], true, "{w}");
+    // The agent's own hook said the turn failed, so that is a report, not something seen.
+    assert_eq!(w["agents"][0]["source"], "reported", "{w}");
 
     // A new prompt answers it, and it does not come back while the screen reads idle.
     rt.call(
@@ -906,6 +908,28 @@ fn a_stop_failure_hook_fails_the_agent_once_alerts_and_a_new_prompt_clears_it() 
     rt.call("pane.report", json!({"pane": pane, "state": "working"}))
         .unwrap();
     assert_eq!(agent(&rt, &pane).unwrap()["state"], "working");
+}
+
+#[test]
+fn wait_entries_say_whether_the_state_was_reported_or_observed() {
+    let (rt, _) = start();
+    ok_start(&rt);
+    let submitted = rt
+        .call("agent.prompt", json!({"agent": "w", "text": "work"}))
+        .unwrap();
+    rt.call(
+        "agent.report",
+        json!({"agent": "w", "state": "idle", "seq": 1, "submission": submitted["submission"]}),
+    )
+    .unwrap();
+    let w = rt
+        .call("agent.wait", json!({"agents": ["w"], "timeout_ms": 2000}))
+        .unwrap();
+    assert_eq!(w["satisfied"], true, "{w}");
+    assert_eq!(w["agents"][0]["state"], "idle", "{w}");
+    assert_eq!(w["agents"][0]["source"], "reported", "{w}");
+    // No reply text rides on a wait entry.
+    assert!(w["agents"][0].get("reply").is_none() && w["agents"][0].get("text").is_none());
 }
 
 #[test]

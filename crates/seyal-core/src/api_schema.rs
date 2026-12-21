@@ -15,6 +15,11 @@ use crate::{
 /// Error codes an action may return (`ErrorBody::code`). A test keeps this list in step with the
 /// codes the source can produce.
 pub const ERROR_CODES: &[&str] = &[
+    "not_ready",
+    "report_changed",
+    "hook_profile_changed",
+    "screen_changed",
+    "turn_replaced",
     "duplicate_chunk",
     "incomplete",
     "missing_chunk",

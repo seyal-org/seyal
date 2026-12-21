@@ -167,7 +167,7 @@ pub struct Runtime {
     /// Per session: the foreground process group, its executable as the kernel reports it, and the
     /// name `ps` gave it. Reading the name forks `ps`, so it is read again only when the first two change.
     detect_names: Mutex<HashMap<String, (i32, String, String)>>,
-    observed_agents: Mutex<std::collections::HashMap<String, String>>,
+    pub(crate) observed_agents: Mutex<std::collections::HashMap<String, String>>,
     pub(crate) timeline: Mutex<crate::timeline::Recorder>,
 }
 
@@ -273,12 +273,17 @@ impl Runtime {
 
     /// Where the standard runtime keeps its layout (settings and other state sit beside it).
     pub fn default_state_file() -> std::path::PathBuf {
-        // SEYAL_STATE_DIR points tests and tools at a private directory; the user's real state is
-        // never touched by them.
+        let dir = Self::default_state_dir();
+        let _ = crate::private::create_dir(&dir);
+        if std::env::var_os("SEYAL_STATE_DIR").is_none() {
+            let _ = crate::private::tighten_dir(&dir);
+        }
+        dir.join("terminal-runtime.json")
+    }
+
+    pub(crate) fn default_state_dir() -> std::path::PathBuf {
         if let Some(dir) = std::env::var_os("SEYAL_STATE_DIR") {
-            let dir = std::path::PathBuf::from(dir);
-            let _ = std::fs::create_dir_all(&dir);
-            return dir.join("terminal-runtime.json");
+            return dir.into();
         }
         let base = std::env::var_os("XDG_STATE_HOME")
             .map(std::path::PathBuf::from)
@@ -287,10 +292,7 @@ impl Runtime {
                     .map(|home| std::path::PathBuf::from(home).join(".local/state"))
             })
             .unwrap_or_else(std::env::temp_dir);
-        let dir = base.join("seyal-next");
-        let _ = crate::private::create_dir(&dir);
-        let _ = crate::private::tighten_dir(&dir);
-        dir.join("terminal-runtime.json")
+        base.join("seyal-next")
     }
 
     /// Use the runtime's standard state directory for layout and settings persistence. Takes no
@@ -408,6 +410,7 @@ impl Runtime {
             .max(hwm);
         let work = crate::work::Store::load(work_dir);
         let settings = crate::settings::Settings::load_for_install(settings_file, existing_install);
+        let claimed = claim.is_some();
         let rt = Arc::new(Runtime {
             life: lifecycle::Lifecycle::new(),
             extension_actions: Mutex::new(Default::default()),
@@ -498,6 +501,10 @@ impl Runtime {
         }
         if let Some(d) = &rt.st.dir {
             rt.restore_jobs(d.join("jobs"));
+            // Only the directory's one writer may remove files an earlier run left.
+            if claimed {
+                crate::agents::sweep_report_dir(d);
+            }
         }
         rt.drop_stale_pane_tokens();
         // The approved record of the consent settings exists from the first start, with or
@@ -1048,6 +1055,11 @@ impl Runtime {
         let sessions: Vec<String> = self.sessions.locked().keys().cloned().collect();
         let mut detected: HashMap<String, String> = HashMap::new();
         let live: std::collections::HashSet<String> = sessions.iter().cloned().collect();
+        // Records this sweep itself made earlier (not a person's or an agent's own start). Read
+        // here, before `agents` is locked below, so the two locks keep one order.
+        let auto_names: std::collections::HashSet<String> =
+            self.observed_agents.locked().values().cloned().collect();
+
         // A session an agent was started or registered on already has its agent: a record seen
         // from the foreground program would be a second one for the same pane, with its own
         // (unknown) state. The registered agent is the one; detection only fills the gaps.
@@ -1079,9 +1091,18 @@ impl Runtime {
                     for (kind, km) in &manifest.manifest.kinds {
                         if km.process_names.contains(&proc_name) {
                             let agent_name = format!("{}-{:x}", kind, fg as u32);
-                            detected.insert(sid.clone(), agent_name.clone());
-
                             let mut agents = self.agents.locked();
+                            // One record per occupant: a session that already holds an agent (a
+                            // manual start, a hook's registration) is that agent. A second record
+                            // from the process name alone would show the same program twice.
+                            if agents.values().any(|a| {
+                                a.session == sid
+                                    && a.name != agent_name
+                                    && !auto_names.contains(&a.name)
+                            }) {
+                                break;
+                            }
+                            detected.insert(sid.clone(), agent_name.clone());
                             if !agents.contains_key(&agent_name) {
                                 let now = Instant::now();
                                 let pane = self
@@ -1102,12 +1123,23 @@ impl Runtime {
                                         role: None,
                                         lifetime: crate::agent::Lifetime::Persistent,
                                         report: None,
+                                        submission_generation: 0,
+                                        submission_report: None,
+                                        submission_seq: 0,
+                                        awaiting_reported_idle: false,
+                                        reported_work: None,
+                                        completion_emitted: false,
                                         provider_session: None,
+                                        transcript: None,
                                         created: now,
                                         state_since: now,
+                                        observed_work_ended: None,
                                         last_state: crate::agent::State::Unknown,
+                                        last_display_state: crate::agent::State::Unknown,
                                         last_wait: None,
                                         wait_since: now,
+                                        turn_record: Default::default(),
+                                        conversation: Default::default(),
                                     },
                                 );
                                 drop(agents);
@@ -1118,6 +1150,9 @@ impl Runtime {
                                         "kind": kind,
                                         "session": sid,
                                         "source": "observed",
+                                        // The program's name matched; nothing on screen was
+                                        // checked and nothing was reported. Not authority.
+                                        "evidence": "process_name",
                                     }),
                                 );
                             }

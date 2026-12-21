@@ -12,11 +12,12 @@ use std::{
     time::{Duration, Instant},
 };
 
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{Meta, manifest::redact, req_str, sanitize};
 use crate::{
-    agent::{Report, State, valid_name},
+    agent::{Report, ReportDetails, State, valid_name},
     proto::ErrorBody,
     runtime::{CallResult, Runtime, err, screen_text},
 };
@@ -414,100 +415,243 @@ impl Runtime {
     ) -> Result<(), ErrorBody> {
         let sid = self.x_session(name)?;
         self.check_agent_session(name, &sid, expected)?;
-        let Some((path, saved_offset, token)) = self.x_inner(|i| {
-            i.per
-                .get(name)
-                .filter(|p| p.session == sid)
-                .map(|p| (p.report_path.clone(), p.report_offset, p.token.clone()))
+        let Some((path, token)) = self.x_inner(|i| {
+            i.per.get(name).filter(|p| p.session == sid).map(|p| {
+                (
+                    p.report_path.clone().filter(|_| !p.report_file_disabled),
+                    p.token.clone(),
+                )
+            })
         }) else {
+            // There is no registered token for this occupant, so none of its
+            // queued in-band claims can be accepted.
+            if let Ok(session) = self.get(&sid) {
+                session.for_each_status(|_| {});
+            }
             return Ok(());
         };
         // The same channel arrives in-band as OSC 7501; the token still has to match.
         if let Ok(session) = self.get(&sid) {
-            for body in session.take_status().iter().take(64) {
-                self.apply_report(name, &sid, &token, body);
+            let mut correlated = false;
+            session.for_each_status(|body| {
+                correlated |= self.apply_report(name, &sid, &token, body, None);
+            });
+            if correlated {
+                let _ = self.agent_state(name, Some(&sid));
             }
         }
         let Some(path) = path else { return Ok(()) };
-        let Ok(mut f) = std::fs::File::open(&path) else {
-            return Ok(());
+        let session = self.get(&sid)?;
+        // Opened before the reader lease is claimed: the open never blocks (no link is followed,
+        // a FIFO opens non-blocking and is then refused), so nothing in the report file's place can
+        // hold the lease and keep the agent's reports pending.
+        let opened = open_report_file(&path);
+        let poll = session
+            .begin_file_report_poll()
+            .ok_or_else(|| err("report_changed", "agent report file is being read"))?;
+        let Some((mut saved_offset, mut epoch, disabled)) = self.x_inner(|i| {
+            i.per
+                .get(name)
+                .filter(|p| p.session == sid)
+                .map(|p| (p.report_offset, p.report_file_epoch, p.report_file_disabled))
+        }) else {
+            return Err(err(
+                "agent_replaced",
+                "agent changed while polling its reports",
+            ));
         };
-        let len = f.metadata().map(|m| m.len()).unwrap_or(0);
-        let off = if len < saved_offset { 0 } else { saved_offset };
-        if len == off {
+        if disabled {
+            poll.finish(false);
+            return Ok(());
+        }
+        let read_error = |error| {
+            err(
+                "report_changed",
+                format!("agent report file is temporarily unreadable: {error}"),
+            )
+        };
+        let mut f = match opened {
+            Ok(file) => file,
+            Err(ReportOpen::Missing) if !poll.had_backlog() => {
+                poll.finish(false);
+                return Ok(());
+            }
+            Err(ReportOpen::Missing) => {
+                return Err(read_error(std::io::Error::from(
+                    std::io::ErrorKind::NotFound,
+                )));
+            }
+            Err(ReportOpen::Refused) => {
+                // Not this user's private regular file: the file channel is closed for this
+                // occupant (in-band reports and the screen go on), and its backlog with it.
+                self.x_inner(|i| {
+                    if let Some(p) = i
+                        .per
+                        .get_mut(name)
+                        .filter(|p| p.session == sid && p.report_path.as_ref() == Some(&path))
+                    {
+                        p.report_file_disabled = true;
+                        p.reports_rejected += 1;
+                    }
+                });
+                poll.finish(false);
+                return Ok(());
+            }
+            Err(ReportOpen::Failed(error)) => return Err(read_error(error)),
+        };
+        let len = f.metadata().map_err(read_error)?.len();
+        if len < saved_offset {
+            let Some(new_epoch) = self.x_inner(|i| {
+                let p = i.per.get_mut(name).filter(|p| {
+                    p.session == sid
+                        && p.report_offset == saved_offset
+                        && p.report_file_epoch == epoch
+                })?;
+                p.report_file_epoch = p.report_file_epoch.checked_add(1)?;
+                p.report_offset = 0;
+                p.report_append_seq = 0;
+                Some(p.report_file_epoch)
+            }) else {
+                return Ok(());
+            };
+            saved_offset = 0;
+            epoch = new_epoch;
+        }
+        if len == saved_offset {
+            poll.finish(false);
             return Ok(());
         }
         // Read at most REPORT_READ bytes; a longer backlog is skipped to its tail.
-        let start = if len - off > REPORT_READ {
+        let start = if len - saved_offset > REPORT_READ {
             len - REPORT_READ
         } else {
-            off
+            saved_offset
         };
-        let _ = f.seek(SeekFrom::Start(start));
+        f.seek(SeekFrom::Start(start)).map_err(read_error)?;
         let mut buf = vec![];
-        let _ = f.take(REPORT_READ).read_to_end(&mut buf);
+        f.take(REPORT_READ)
+            .read_to_end(&mut buf)
+            .map_err(read_error)?;
+        if (buf.len() as u64) < (len - start).min(REPORT_READ) {
+            return Err(err(
+                "report_changed",
+                "agent report file changed during the read",
+            ));
+        }
         // Only complete lines; the partial tail is re-read next time.
         let end = buf
             .iter()
             .rposition(|b| *b == b'\n')
             .map(|i| i + 1)
             .unwrap_or(0);
-        let consumed = start + end as u64;
-        let text = String::from_utf8_lossy(&buf[..end]).to_string();
-        for line in text.lines().take(64) {
-            self.apply_report(name, &sid, &token, line);
+        let mut position = start;
+        let mut retry_sample = false;
+        for line in buf[..end].split_inclusive(|b| *b == b'\n').take(64) {
+            position += line.len() as u64;
+            if self.apply_report(
+                name,
+                &sid,
+                &token,
+                &String::from_utf8_lossy(line),
+                Some((epoch, position)),
+            ) {
+                // The reader lease can defer idle publication until this batch retires.
+                retry_sample = self.sample_agent_state(name, Some(&sid)).is_err();
+            }
         }
         self.x_inner(|i| {
             if let Some(p) = i.per.get_mut(name).filter(|p| p.session == sid)
                 && p.report_offset == saved_offset
+                && p.report_file_epoch == epoch
             {
-                p.report_offset = consumed;
+                p.report_offset = position;
             }
         });
+        let complete_lines_remaining = position < start + end as u64;
+        poll.finish(complete_lines_remaining);
+        if complete_lines_remaining {
+            return Err(err(
+                "report_changed",
+                "more complete report lines are queued",
+            ));
+        }
+        if retry_sample {
+            let _ = self.agent_state(name, Some(&sid));
+        }
         Ok(())
     }
 
     /// Validates one report (a file line or an OSC 7501 body) and applies it.
-    fn apply_report(self: &Arc<Self>, name: &str, sid: &str, token: &str, line: &str) {
-        // The optional wait is validated and masked before any lock is taken.
-        let wait = serde_json::from_str::<Value>(line).ok().and_then(|v| {
+    fn apply_report(
+        self: &Arc<Self>,
+        name: &str,
+        sid: &str,
+        token: &str,
+        line: &str,
+        position: Option<(u64, u64)>,
+    ) -> bool {
+        // Reject bad fields and mask the wait before changing the agent or its report sequence.
+        let parsed = (|| {
+            let v = serde_json::from_str::<Value>(line).ok()?;
             let state = report_state(&v);
-            serde_json::from_value::<crate::agent::WaitIn>(v["wait"].clone())
-                .ok()?
-                .into_wait(state, |s| self.scrub_text(s))
-                .ok()
-        });
-        let screen_gen = self.get(sid).map(|s| s.generation()).unwrap_or(0);
-        let mut agents = self.agents.locked();
-        let Some(agent) = agents.get_mut(name).filter(|a| a.session == sid) else {
-            return;
-        };
-        let Ok(v) = serde_json::from_str::<Value>(line) else {
+            let ReportDetails { submission, wait } = ReportDetails::deserialize(&v).ok()?;
+            let wait = wait
+                .map(|w| w.into_wait(state, |s| self.scrub_text(s)))
+                .transpose()
+                .ok()?;
+            Some((v, state, submission, wait))
+        })();
+        let Some((v, state, submission, wait)) = parsed else {
             self.x_inner(|i| {
                 if let Some(p) = i.per.get_mut(name).filter(|p| p.session == sid) {
                     p.reports_rejected += 1;
                 }
             });
-            return;
+            return false;
+        };
+        let mut agents = self.agents.locked();
+        let Some(agent) = agents.get_mut(name).filter(|a| a.session == sid) else {
+            return false;
         };
         let ok_token = v["token"].as_str() == Some(token);
-        let state = report_state(&v);
         let seq = v["seq"].as_u64().unwrap_or(0);
+        // Legacy hooks append to the occupant’s file. Its byte positions order their
+        // reports independently of explicit adapter sequences and wall-clock time.
+        let append_seq = position.filter(|_| v["ordering"] == "append");
+        let correlated = submission
+            .as_ref()
+            .is_some_and(|s| agent.matches_submission(s));
+        let terminal_claim = correlated || agent.submission_generation == 0;
         let accepted = self.x_inner(|i| {
             let Some(p) = i.per.get_mut(name).filter(|p| p.session == sid) else {
                 return false;
             };
-            if !ok_token || state == State::Unknown || seq == 0 || seq <= p.report_seq {
+            let ordered = if let Some((epoch, seq)) = append_seq {
+                epoch == p.report_file_epoch && seq > p.report_append_seq
+            } else {
+                seq > p.report_seq
+            };
+            if !ok_token
+                || state == State::Unknown
+                || !ordered
+                || (submission.is_some() && !correlated)
+            {
                 p.reports_rejected += 1;
                 return false;
             }
             // Lifecycle: nothing follows done except done.
-            if p.report_done && state != State::Done {
+            let starts_turn = submission.is_none() && agent.starts_reported_turn(state);
+            if p.report_done && state != State::Done && !starts_turn {
                 p.reports_rejected += 1;
                 return false;
             }
-            p.report_seq = seq;
-            p.report_done = state == State::Done;
+            if let Some((_, seq)) = append_seq {
+                p.report_append_seq = seq;
+            } else {
+                p.report_seq = seq;
+            }
+            p.report_done =
+                (p.report_done && !starts_turn) || (terminal_claim && state == State::Done);
             if let Some(t) = v["turn"].as_str() {
                 let t = sanitize(t, 64, false);
                 p.turn = (!t.is_empty()).then_some(t);
@@ -518,12 +662,18 @@ impl Runtime {
             true
         });
         if accepted {
-            let msg = v["message"].as_str().map(|m| sanitize(m, 200, false));
-            if let Some(m) = &msg {
-                crate::agents::integ::thread_push(self, name, "reported", "reply", m);
+            let (screen_gen, work_screen) = self.report_screen(sid, state);
+            let msg = v["message"].as_str().map(|m| self.report_message(m));
+            let reply = (correlated && matches!(state, State::Idle | State::Done | State::Failed))
+                .then(|| v["reply"].as_str())
+                .flatten()
+                .map(|s| crate::platform::clip(&self.scrub_text(s), crate::agents_api::REPLY_MAX))
+                .filter(|s| !s.trim().is_empty());
+            if let Some(text) = &reply {
+                crate::agents::integ::thread_push(self, agent, "reported", "reply", text);
             }
             // The file/OSC sequence is validated separately from agent.report's sequence.
-            agent.report = Some(Report {
+            let report = Report {
                 state,
                 message: msg,
                 seq: 0,
@@ -531,10 +681,30 @@ impl Runtime {
                 wait,
                 screen_gen,
                 set_aside: false,
-            });
+                reply,
+            };
+            agent.record_report(report, correlated, submission.is_none(), work_screen);
+            let completion = if correlated {
+                self.get(sid).ok().and_then(|session| {
+                    self.reserve_report_completion(agent, &session, &session.snapshot())
+                })
+            } else {
+                None
+            };
+            let checkpoint = (correlated
+                || matches!(state, State::Working | State::Blocked)
+                || (terminal_claim && matches!(state, State::Done | State::Failed)))
+            .then(|| self.note_reported(name, sid, state, correlated))
+            .flatten();
             drop(agents);
-            self.note_reported(name, sid, state);
+            if let Some(event) = completion {
+                self.emit("agent.state", event);
+            }
+            if let Some((dir, turn)) = checkpoint {
+                self.queue_checkpoint(name, state.to_string_lower(), dir, turn);
+            }
         }
+        accepted && correlated
     }
 }
 
@@ -548,4 +718,41 @@ fn report_state(v: &Value) -> State {
         Some("failed") => State::Failed,
         _ => State::Unknown,
     }
+}
+
+impl Runtime {
+    /// A report's status line, from any channel: masked, without control characters or URL
+    /// credentials, at most 1000 bytes.
+    pub(crate) fn report_message(&self, m: &str) -> String {
+        crate::agents::sanitize(&self.scrub_text(m), 1000, false)
+    }
+}
+
+/// Why an agent's report file was not opened.
+enum ReportOpen {
+    /// Not there yet (the agent has not reported).
+    Missing,
+    /// A link, FIFO, device, hard-linked file or another user's file in its place.
+    Refused,
+    Failed(std::io::Error),
+}
+
+/// Opens an agent's report file without following a link or blocking on a FIFO, and only if it is
+/// this user's regular file with one link.
+fn open_report_file(path: &std::path::Path) -> Result<std::fs::File, ReportOpen> {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY)
+        .open(path)
+        .map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => ReportOpen::Missing,
+            _ if e.raw_os_error() == Some(libc::ELOOP) => ReportOpen::Refused,
+            _ => ReportOpen::Failed(e),
+        })?;
+    let m = file.metadata().map_err(ReportOpen::Failed)?;
+    if !m.is_file() || m.nlink() != 1 || m.uid() != crate::platform::sys::uid() {
+        return Err(ReportOpen::Refused);
+    }
+    Ok(file)
 }

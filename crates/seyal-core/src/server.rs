@@ -606,7 +606,12 @@ fn handle_inner(
                 "busy",
                 "the service is serving as many requests as it allows; retry".into(),
             )
-        } else if let Err(e) = rt.gate(&acc.caller, &req.method, &req.params) {
+        // A bound connection may always discard its own authority. This operation only
+        // intersects scopes and targets and cannot restore the shared opt-in grant. Stale
+        // tokens have already been rejected above.
+        } else if (req.method != "core.restrict" || acc.token.is_none())
+            && let Err(e) = rt.gate(&acc.caller, &req.method, &req.params)
+        {
             failure(req.id, &e.code, e.message)
         } else if req.method == "events.poll" {
             // Wire form: an object with gap detection (the in-process call returns the bare list).
@@ -834,12 +839,10 @@ fn handle_inner(
 const OPT_IN_RENEWED: &str = "mcp.grant was turned off and on again since this connection got the mcp profile, so it no longer holds it; the adapter asks again on its next call";
 const OPT_IN_OFF: &str = "the mcp profile is off (mcp.grant is now false), so this connection no longer holds it; a person can turn it on in Settings > Agents or with seyalctl, and the adapter re-checks on its next call";
 
-/// Whether `error` says that the opt-in a connection held has ended, so that only a new connection
-/// can hold the next one. The code alone does not say it: a remote login that fails has the same.
-pub(crate) fn opt_in_ended(error: &str) -> bool {
-    [OPT_IN_RENEWED, OPT_IN_OFF]
-        .iter()
-        .any(|why| error.contains(why))
+/// Whether `e` says that the opt-in a connection held has ended, so that only a new connection can
+/// hold the next one. The code alone does not say it: a remote login that fails has the same.
+pub(crate) fn opt_in_ended(e: &crate::proto::ErrorBody) -> bool {
+    e.code == "auth_failed" && [OPT_IN_RENEWED, OPT_IN_OFF].contains(&e.message.as_str())
 }
 
 /// The grant this connection acts under (its token, or the opt-in that gave it the mcp profile),

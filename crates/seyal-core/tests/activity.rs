@@ -149,14 +149,28 @@ fn cap_ranks_before_truncating_and_counts_cover_everything() {
 }
 
 #[test]
-fn reading_never_marks_seen_and_a_report_between_samples_counts() {
+fn reading_never_marks_seen_and_an_observed_turn_between_reads_counts() {
     let rt = Runtime::new();
-    let a = agent(&rt, "turn");
+    // Working on the screen for a moment, then a recognised idle prompt that holds still.
+    let a = rt
+        .call(
+            "agent.start",
+            json!({"kind":"worker","name":"turn","placement":"tab","argv":["/bin/sh","-c",
+                "echo 'esc to interrupt'; sleep 2; clear; printf '> '; sleep 317"]}),
+        )
+        .unwrap();
     let pane = a["pane"].as_str().unwrap().to_owned();
-    rt.call("agent.report", json!({"agent":"turn","state":"working"}))
-        .unwrap();
-    rt.call("agent.report", json!({"agent":"turn","state":"idle"}))
-        .unwrap();
+    let end = Instant::now() + Duration::from_secs(30);
+    loop {
+        let s = rt
+            .call("activity.state", json!({"processes":false}))
+            .unwrap();
+        if s["agents"][0]["unseen"] == true {
+            break;
+        }
+        assert!(Instant::now() < end, "the finished turn never counted: {s}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
     // The pane is focused (just created), yet no amount of reading clears the mark.
     for _ in 0..3 {
         let s = rt
@@ -175,6 +189,38 @@ fn reading_never_marks_seen_and_a_report_between_samples_counts() {
     assert_eq!(again["cleared"], false);
     let none = rt.call("activity.seen", json!({"pane":"no-such"})).unwrap();
     assert!(none["agent"].is_null());
+}
+
+#[test]
+fn a_stamped_turn_between_reads_counts_and_reading_never_marks_it_seen() {
+    let rt = Runtime::new();
+    let a = agent(&rt, "stamped");
+    let pane = a["pane"].as_str().unwrap().to_owned();
+    let stamp = rt
+        .call("agent.prompt", json!({"agent":"stamped","text":"go"}))
+        .unwrap()["submission"]
+        .clone();
+    for (state, seq) in [("working", 1), ("idle", 2)] {
+        rt.call(
+            "agent.report",
+            json!({"agent":"stamped","state":state,"submission":stamp,"seq":seq}),
+        )
+        .unwrap();
+    }
+    // The pane is focused (just created), yet no amount of reading clears the mark.
+    for _ in 0..3 {
+        let s = rt
+            .call("activity.state", json!({"processes":false}))
+            .unwrap();
+        assert_eq!(s["agents"][0]["unseen"], true, "{s}");
+        assert_eq!(s["counts"]["unseen"], 1);
+    }
+    let r = rt.call("activity.seen", json!({"pane":pane})).unwrap();
+    assert_eq!(r["cleared"], true, "{r}");
+    let s = rt
+        .call("activity.state", json!({"processes":false}))
+        .unwrap();
+    assert_eq!(s["agents"][0]["unseen"], false, "{s}");
 }
 
 #[test]

@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use crate::consent::shown;
 
-pub const USAGE: &str = "seyalctl config init|check|print [--changed]|path|reload\n       seyalctl hook install|uninstall claude|codex [--yes]   (without --yes: show the change only)";
+pub const USAGE: &str = "seyalctl config init|check|print [--changed]|path|reload\n       seyalctl hook install|uninstall <kind> [--yes]   (without --yes: show the change only)";
 
 /// Verbs that may run in-process when no daemon is reachable.
 pub fn offline_ok(method: &str) -> bool {
@@ -34,7 +34,7 @@ pub fn translate(group: &str, args: &[String]) -> Result<(String, Value), String
         ("config", Some("path")) => Ok(("config.path".into(), json!({}))),
         ("config", Some("reload")) => Ok(("config.reload".into(), json!({}))),
         ("hook", Some(verb @ ("install" | "uninstall"))) => {
-            let agent = word(1).ok_or("name the agent: claude or codex")?;
+            let agent = word(1).ok_or("name the agent kind for hook install or uninstall")?;
             Ok((
                 format!("hooks.{verb}"),
                 json!({"agent": agent, "confirm": flag("--yes")}),
@@ -116,20 +116,44 @@ pub fn render(method: &str, v: &Value) -> (String, i32) {
         }
         "hooks.install" | "hooks.uninstall" => {
             let mut s = String::new();
-            if let Some(d) = v["diff"].as_str() {
-                s.push_str(d);
+            for change in v["changes"].as_array().into_iter().flatten() {
+                s.push_str(&format!(
+                    "{} {}: {}\n",
+                    change["action"].as_str().unwrap_or(""),
+                    change["event"].as_str().unwrap_or(""),
+                    change["command"].as_str().unwrap_or("")
+                ));
             }
             s.push_str(&format!(
                 "{}{}",
                 v["file"].as_str().unwrap_or(""),
                 if v["applied"] == true {
                     ": written"
-                } else if v["would_change"] == true {
+                } else if v["would_change"] == true || v["would_record"] == true {
                     ": not written; repeat with --yes to apply"
+                } else if v["recorded"] == true {
+                    ": already up to date; ownership recorded"
                 } else {
                     ": already up to date"
                 }
             ));
+            if let Some(error) = v["ownership_error"].as_str() {
+                s.push('\n');
+                s.push_str(error);
+            }
+            if let Some(note) = v["ownership_note"].as_str() {
+                s.push('\n');
+                s.push_str(note);
+                if let Some(entries) = v["kept_user_entries"].as_array() {
+                    for entry in entries {
+                        s.push_str(&format!(
+                            "\n  {}: {}",
+                            entry["event"].as_str().unwrap_or(""),
+                            entry["command"].as_str().unwrap_or("")
+                        ));
+                    }
+                }
+            }
             if let Some(warning) = v["warning"].as_str().filter(|w| !w.is_empty()) {
                 s.push_str("\nwarning: ");
                 s.push_str(warning);
@@ -137,5 +161,29 @@ pub fn render(method: &str, v: &Value) -> (String, i32) {
             (s, 0)
         }
         _ => (serde_json::to_string_pretty(v).unwrap_or_default(), 0),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_hook_change_to_the_ownership_record_alone_asks_for_confirmation() {
+        let change = json!([{"action": "shared", "event": "Stop", "command": "c"}]);
+        let (preview, _) = render(
+            "hooks.install",
+            &json!({"file": "f", "applied": false, "would_change": false, "would_record": true, "changes": change}),
+        );
+        assert!(preview.contains("shared Stop: c"), "{preview}");
+        assert!(preview.contains("repeat with --yes"), "{preview}");
+        let (done, _) = render(
+            "hooks.install",
+            &json!({"file": "f", "applied": false, "would_change": false, "recorded": true, "changes": []}),
+        );
+        assert!(
+            done.ends_with("f: already up to date; ownership recorded"),
+            "{done}"
+        );
     }
 }

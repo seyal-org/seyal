@@ -25,3 +25,5 @@ Seyal shows what it observes as well as what you report. A question still visibl
 Run the agent in a pane, trigger a lifecycle transition, and run `seyal --ctl agent.list` from a separate shell. Confirm that the state and source apply to the intended agent. A reported state is a claim. The user can open the pane to inspect the actual prompt or result.
 
 If you want Seyal to recognize the agent without a reporter, see [detection manifests](/agents/#detection-manifests-and-labels). For scoped tool access in the other direction, see [MCP](/reference/mcp/).
+
+**Not in release 2026.12.16.** Append reports to the plain file in Seyal’s private report directory. If the path points to a link, a FIFO or a file owned by another user, Seyal closes the file channel for that agent. In-band reports and screen observation still apply. The `message` field holds status text. Seyal masks recognized secrets, strips control characters and limits it to 1000 bytes. Use `reply` on a stamped report for the turn’s answer.
