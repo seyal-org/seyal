@@ -30,7 +30,7 @@ const MARK: &str = "# seyal-hook";
 mod json_spans;
 mod report;
 pub(crate) use json_spans::Removals;
-pub use report::{fields_read, hook_report};
+pub use report::{Needs, NotReported, fields_read, hook_report, needs_answer};
 
 pub(crate) const MAX_FILE: u64 = 4 * 1024 * 1024;
 

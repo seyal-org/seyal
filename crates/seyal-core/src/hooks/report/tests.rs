@@ -1,0 +1,512 @@
+use super::super::tests::{CLAUDE, KINDS, prof};
+use super::super::*;
+use super::*;
+
+fn report_fits(r: &Value) -> bool {
+    seyal_protocol::frame::check_request("pane.report", r).is_ok()
+}
+
+/// What the daemon answers a hook's `needs` question, as the hook process reads it.
+fn needs_of(profile: &HookProfile, event: &str) -> Option<Needs> {
+    serde_json::from_value(needs_answer(profile, event)).ok()
+}
+
+#[test]
+fn a_hook_report_is_always_one_control_frame_and_keeps_what_the_rule_reads() {
+    let profile = prof(CLAUDE).unwrap();
+    let mut payload = serde_json::Map::new();
+    for i in 0..40 {
+        payload.insert(format!("z{i:02}"), json!("é".repeat(5000)));
+    }
+    payload.insert("notification_type".into(), json!("permission_prompt"));
+    payload.insert("message".into(), json!("Allow Edit?"));
+    payload.insert("last_assistant_message".into(), json!("r".repeat(8000)));
+    let payload = Value::Object(payload);
+    assert!(bound_fields(&payload).to_string().len() > 64 * 1024);
+    let needed = || needs_of(&profile, "Stop");
+    let report = hook_report("p1", CLAUDE, "Stop", &payload, needed).unwrap();
+    assert!(report_fits(&report));
+    let sent = &report["hook"]["fields"];
+    assert_eq!(sent["last_assistant_message"], "r".repeat(8000));
+    // The rest is whatever room is left: smallest first, never over the frame.
+    assert!(sent.as_object().unwrap().len() >= 2, "{sent}");
+    let m = map_event(&profile, "Stop", sent).unwrap();
+    assert_eq!(m.reply.as_deref().map(str::len), Some(8000));
+
+    // A needed field that is too big alone is cut rather than dropping the report.
+    let huge = json!({"a": "x".repeat(30_000), "b": "y".repeat(30_000), "c": "z".repeat(30_000)});
+    let report = hook_report("p1", CLAUDE, "Stop", &huge, || {
+        Some(Needs {
+            fields: vec!["a".into(), "b".into(), "c".into()],
+            matched: Some(Vec::new()),
+            exact: Vec::new(),
+        })
+    })
+    .unwrap();
+    assert!(report_fits(&report));
+    assert!(report["hook"]["fields"]["a"].as_str().unwrap().len() > 1000);
+
+    // Small payloads are sent whole and never ask what is needed.
+    let small = json!({"message": "hi"});
+    let report = hook_report("p1", CLAUDE, "Stop", &small, || panic!("asked")).unwrap();
+    assert_eq!(report["hook"]["fields"], small);
+
+    // Nothing fits an event name that is itself over the frame.
+    assert_eq!(
+        hook_report("p1", CLAUDE, &"e".repeat(70_000), &small, || None),
+        Err(NotReported::NameTooLong)
+    );
+}
+
+/// What the daemon maps a sent report by: only the fields the event's rules read.
+fn daemon_view(profile: &HookProfile, event: &str, sent: &Value) -> Value {
+    Value::Object(bound_named(sent, &fields_read(profile, event)))
+}
+
+#[test]
+fn a_field_the_rule_reads_is_kept_past_the_forwarded_field_cap() {
+    let profile = prof(CLAUDE).unwrap();
+    let mut payload = serde_json::Map::new();
+    // Forty short fields that sort before the one the rule reads: past the cap of 32.
+    for i in 0..40 {
+        payload.insert(format!("a{i:02}"), json!("x"));
+    }
+    payload.insert("notification_type".into(), json!("permission_prompt"));
+    let payload = Value::Object(payload);
+    assert!(!bounded(&payload).1, "the generic bound leaves fields out");
+    assert!(bound_fields(&payload).get("notification_type").is_none());
+    let mut asked = false;
+    let report = hook_report("p1", CLAUDE, "Notification", &payload, || {
+        asked = true;
+        needs_of(&profile, "Notification")
+    })
+    .unwrap();
+    assert!(
+        asked,
+        "a payload past the field cap asks what the rule reads"
+    );
+    assert!(report_fits(&report));
+    let sent = &report["hook"]["fields"];
+    assert_eq!(sent["notification_type"], "permission_prompt");
+    let m = map_event(
+        &profile,
+        "Notification",
+        &daemon_view(&profile, "Notification", sent),
+    )
+    .unwrap();
+    assert_eq!(m.state, State::Blocked);
+    assert_eq!(m.wait.unwrap()["kind"], "approval");
+}
+
+#[test]
+fn running_tasks_listed_after_many_finished_ones_still_count_as_background_work() {
+    let profile = prof(CLAUDE).unwrap();
+    let mut tasks: Vec<Value> = (0..100)
+        .map(|i| json!({"type": "bash", "status": "completed", "description": format!("old {i}")}))
+        .collect();
+    tasks.push(json!({"type": "monitor", "status": "running", "description": "tail -f log"}));
+    let payload = json!({"background_tasks": tasks});
+    let forwarded = bound_fields(&payload);
+    assert_eq!(
+        forwarded["background_tasks"].as_array().unwrap().len(),
+        1,
+        "finished entries are left out before the cap"
+    );
+    let report = hook_report("p1", CLAUDE, "Stop", &payload, || panic!("asked")).unwrap();
+    let sent = &report["hook"]["fields"];
+    let w = map_event(&profile, "Stop", &daemon_view(&profile, "Stop", sent))
+        .unwrap()
+        .wait
+        .unwrap();
+    assert_eq!(
+        (w["kind"].as_str(), w["background"]["count"].as_u64()),
+        (Some("background"), Some(1))
+    );
+    assert_eq!(w["detail"], "tail -f log");
+    // More running tasks than the cap: the 32 kept are all running ones.
+    let many: Vec<Value> = (0..40)
+        .map(|_| json!({"type": "bash", "status": "completed"}))
+        .chain((0..40).map(|_| json!({"type": "bash", "status": "running"})))
+        .collect();
+    let kept = bound_fields(&json!({"background_tasks": many}));
+    let kept = kept["background_tasks"].as_array().unwrap();
+    assert_eq!(kept.len(), MAX_TASKS);
+    assert!(kept.iter().all(|t| t["status"] == "running"));
+}
+
+#[test]
+fn a_needed_task_list_keeps_a_running_task_when_the_report_is_cut() {
+    let profile = prof(CLAUDE).unwrap();
+    // Control characters are escaped six bytes each: far over one frame once serialized.
+    let wide = "\u{1}".repeat(MAX_TASK_TEXT);
+    let tasks: Vec<Value> = (0..MAX_TASKS)
+        .map(|_| json!({"type": "bash", "status": "running", "description": wide, "summary": wide}))
+        .collect();
+    let payload = json!({"background_tasks": tasks,
+        "last_assistant_message": "\u{1}".repeat(MAX_TEXT),
+        "transcript_path": "\u{1}".repeat(MAX_TEXT)});
+    let report = hook_report("p1", CLAUDE, "Stop", &payload, || {
+        needs_of(&profile, "Stop")
+    })
+    .unwrap();
+    assert!(report_fits(&report));
+    let sent = &report["hook"]["fields"];
+    assert_eq!(
+        sent["background_tasks"].as_array().unwrap().len(),
+        MAX_TASKS,
+        "no unfinished task is dropped"
+    );
+    let m = map_event(&profile, "Stop", &daemon_view(&profile, "Stop", sent)).unwrap();
+    let w = m.wait.unwrap();
+    assert_eq!(
+        (w["kind"].as_str(), w["background"]["count"].as_u64()),
+        (Some("background"), Some(MAX_TASKS as u64))
+    );
+    assert!(
+        sent.get("transcript_path").is_none(),
+        "a path is whole or absent: {sent}"
+    );
+}
+
+#[test]
+fn the_daemon_maps_from_the_named_fields_alone_as_from_the_whole_payload() {
+    let payloads = [
+        json!({"notification_type": "permission_prompt", "message": "m", "transcript_path": "/t"}),
+        json!({"notification_type": "elicitation_dialog"}),
+        json!({"notification_type": "idle_prompt"}),
+        json!({"tool_name": "Bash", "tool_input": {"command": "ls"}}),
+        json!({"background_tasks": [{"type": "bash", "status": "running", "description": "d"}],
+            "last_assistant_message": "done"}),
+        json!({"error_details": "429", "error": "rate_limit"}),
+        json!({}),
+    ];
+    for agent in KINDS {
+        let profile = prof(agent).unwrap();
+        for event in profile.events.iter().map(|e| e.event.as_str()) {
+            for p in &payloads {
+                assert_eq!(
+                    map_event(&profile, event, &daemon_view(&profile, event, p)),
+                    map_event(&profile, event, p),
+                    "{agent} {event} {p}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn the_fields_a_profile_reads_for_an_event_are_listed_once() {
+    let profile = prof(CLAUDE).unwrap();
+    let got = fields_read(&profile, "Stop");
+    assert!(got.contains(&"transcript_path".to_string()));
+    let mut unique = got.clone();
+    unique.sort();
+    unique.dedup();
+    assert_eq!(unique.len(), got.len());
+    assert_eq!(
+        fields_read(&profile, "NoSuchEvent"),
+        vec!["transcript_path".to_string()]
+    );
+}
+
+#[test]
+fn the_needs_answer_says_which_fields_are_compared_and_which_go_whole() {
+    let profile = prof(CLAUDE).unwrap();
+    let needs = needs_of(&profile, "Notification").unwrap();
+    assert!(needs.fields.contains(&"notification_type".to_string()));
+    assert!(
+        needs
+            .matched
+            .as_ref()
+            .unwrap()
+            .contains(&"notification_type".to_string())
+    );
+    assert_eq!(needs.exact, ["transcript_path"]);
+    // An answer from a daemon that does not name roles: every needed field counts as compared.
+    let older: Needs = serde_json::from_value(json!({"applied": false, "needs": ["a"]})).unwrap();
+    assert_eq!((older.fields.len(), older.matched), (1, None));
+}
+
+/// `Stop` rules competing for one report: two on `when` fields (`mode`, whose configured value a
+/// shortened longer value could equal, and `phase`), one on `kind` that fails, then a stop that may
+/// leave background work. Every rule names large text to show.
+fn competing_profile() -> HookProfile {
+    use crate::agents::manifest::{HookEvent, HookRule, HookWhen};
+    let when = |field: &str, value: String| {
+        Some(HookWhen {
+            field: field.into(),
+            values: vec![value],
+        })
+    };
+    let rule = |when, out| HookRule {
+        event: "Stop".into(),
+        when,
+        out,
+    };
+    HookProfile {
+        settings: vec![".competing".into(), "hooks.json".into()],
+        events: vec![HookEvent {
+            event: "Stop".into(),
+            report: "hook".into(),
+        }],
+        rules: vec![
+            rule(
+                when("mode", "p".repeat(128)),
+                HookOut::Blocked {
+                    wait: HookWait::Approval,
+                    detail: Some("tool".into()),
+                },
+            ),
+            rule(
+                when("phase", "ask".into()),
+                HookOut::Blocked {
+                    wait: HookWait::Input,
+                    detail: Some("question".into()),
+                },
+            ),
+            rule(
+                when("kind", "error".into()),
+                HookOut::Failed {
+                    fields: vec!["error".into(), "message".into()],
+                },
+            ),
+            rule(
+                None,
+                HookOut::Idle {
+                    background: Some("jobs".into()),
+                    reply: Some("final".into()),
+                },
+            ),
+        ],
+        transcript_field: Some("transcript".into()),
+    }
+}
+
+fn competing_payload(mode: String, phase: String, kind: String) -> Value {
+    let jobs: Vec<Value> = (0..8)
+        .map(|i| {
+            json!({"type": "bash", "status": "running",
+                "description": format!("{i}{}", "d".repeat(200)), "summary": "s".repeat(200)})
+        })
+        .collect();
+    json!({
+        "mode": mode, "phase": phase, "kind": kind,
+        "tool": "t".repeat(1500), "question": "q".repeat(1500), "error": "e".repeat(1500),
+        "message": "\u{1}".repeat(200), "final": "r".repeat(1500),
+        "transcript": format!("/t/{}", "a".repeat(1000)), "jobs": jobs,
+    })
+}
+
+/// What decides an event: the state, the wait kind and the background count (not shown text).
+fn outcome(m: Option<Mapped>) -> Option<(State, Option<String>, Option<u64>)> {
+    m.map(|m| {
+        let w = m.wait.unwrap_or(Value::Null);
+        (
+            m.state,
+            w["kind"].as_str().map(str::to_owned),
+            w["background"]["count"].as_u64(),
+        )
+    })
+}
+
+#[test]
+fn cutting_a_report_never_changes_the_rule_it_selects_or_hides_running_work() {
+    let profile = competing_profile();
+    let needs = needs_of(&profile, "Stop").unwrap();
+    let cases = [
+        // `mode` is longer than any configured value, but halving it twice would equal one.
+        (
+            competing_payload("p".repeat(512), "x".repeat(300), "\u{1}error".into()),
+            (State::Idle, Some("background"), Some(8)),
+        ),
+        (
+            competing_payload("p".repeat(512), "ask".into(), "\u{1}error".into()),
+            (State::Blocked, Some("input"), None),
+        ),
+        (
+            competing_payload("p".repeat(128), "ask".into(), "error".into()),
+            (State::Blocked, Some("approval"), None),
+        ),
+        (
+            competing_payload("p".repeat(512), "x".repeat(300), "error".into()),
+            (State::Failed, Some("error"), None),
+        ),
+    ];
+    for (payload, (state, wait, count)) in cases {
+        let whole = bound_named(&payload, &needs.fields);
+        let full = outcome(map_event(&profile, "Stop", &Value::Object(whole.clone())));
+        assert_eq!(
+            full,
+            Some((state, wait.map(str::to_owned), count)),
+            "{payload}"
+        );
+        let (mut sent, mut refused) = (0, 0);
+        for budget in (20..=12_000).step_by(100) {
+            let small = |m: &Map<String, Value>| serde_json::to_string(m).unwrap().len() <= budget;
+            let mut kept = whole.clone();
+            if !report::fit(&mut kept, &needs, small) {
+                refused += 1;
+                continue;
+            }
+            sent += 1;
+            assert!(small(&kept), "{budget}");
+            let cut = outcome(map_event(&profile, "Stop", &Value::Object(kept.clone())));
+            assert_eq!(cut, full, "budget {budget}: {kept:?}");
+            for field in ["mode", "phase", "kind"] {
+                let original = &payload[field];
+                if crate::agents::manifest::when_value_ok(original.as_str().unwrap()) {
+                    assert_eq!(kept.get(field), Some(original), "{field} at {budget}");
+                } else {
+                    assert!(
+                        kept.get(field).is_none_or(|v| v == original),
+                        "{field} is whole or absent at {budget}"
+                    );
+                }
+            }
+            assert!(
+                kept.get("transcript")
+                    .is_none_or(|t| *t == payload["transcript"]),
+                "the path is whole or absent at {budget}"
+            );
+            if count.is_some() {
+                assert_eq!(kept["jobs"].as_array().unwrap().len(), 8, "{budget}");
+            }
+        }
+        assert!(sent > 0 && refused > 0, "sent {sent}, refused {refused}");
+    }
+}
+
+#[test]
+fn an_answer_without_roles_never_shortens_a_needed_text() {
+    let profile = competing_profile();
+    let mut needs = needs_of(&profile, "Stop").unwrap();
+    needs.matched = None;
+    needs.exact.clear();
+    let payload = competing_payload("p".repeat(512), "x".repeat(300), "error".into());
+    let whole = bound_named(&payload, &needs.fields);
+    let full = outcome(map_event(&profile, "Stop", &Value::Object(whole.clone())));
+    for budget in (20..=12_000).step_by(100) {
+        let mut kept = whole.clone();
+        if report::fit(&mut kept, &needs, |m| {
+            serde_json::to_string(m).unwrap().len() <= budget
+        }) {
+            for (name, value) in &kept {
+                if let Some(text) = value.as_str() {
+                    assert_eq!(
+                        Some(text),
+                        payload[name.as_str()].as_str(),
+                        "{name} at {budget}"
+                    );
+                }
+            }
+            let cut = outcome(map_event(&profile, "Stop", &Value::Object(kept)));
+            assert_eq!(cut, full, "{budget}");
+        }
+    }
+}
+
+#[test]
+fn the_largest_valid_profile_always_fits_one_report() {
+    use crate::agents::manifest::{HookEvent, HookRule, HookWhen};
+    // 64 rules, each comparing its own 64-byte field with a 256-byte value that escapes to twice
+    // its length, and each naming its own background list.
+    let name = |prefix: char, i: usize| format!("{prefix}{i:02}{}", "x".repeat(61));
+    let value = "\"".repeat(256);
+    let rules: Vec<HookRule> = (0..64)
+        .map(|i| HookRule {
+            event: "Stop".into(),
+            when: Some(HookWhen {
+                field: name('w', i),
+                values: vec![value.clone()],
+            }),
+            out: HookOut::Idle {
+                background: Some(name('b', i)),
+                reply: None,
+            },
+        })
+        .collect();
+    let profile = HookProfile {
+        settings: vec![".largest".into(), "hooks.json".into()],
+        events: vec![HookEvent {
+            event: "Stop".into(),
+            report: "hook".into(),
+        }],
+        rules,
+        transcript_field: None,
+    };
+    let tasks: Vec<Value> = (0..MAX_TASKS)
+        .map(|_| json!({"type": "bash", "status": "running"}))
+        .collect();
+    let mut payload = serde_json::Map::new();
+    for i in 0..64 {
+        // Every compared value could match; only the last one does.
+        let v = if i == 63 {
+            value.clone()
+        } else {
+            format!("{}'", "\"".repeat(255))
+        };
+        payload.insert(name('w', i), json!(v));
+        payload.insert(name('b', i), json!(tasks));
+    }
+    let payload = Value::Object(payload);
+    let report = hook_report("p1", "largest", "Stop", &payload, || {
+        needs_of(&profile, "Stop")
+    })
+    .unwrap();
+    assert!(report_fits(&report));
+    let sent = &report["hook"]["fields"];
+    for i in 0..64 {
+        let (w, b) = (name('w', i), name('b', i));
+        assert_eq!(
+            sent[w.as_str()],
+            payload[w.as_str()],
+            "compared value {i} unchanged"
+        );
+        assert_eq!(
+            sent[b.as_str()].as_array().map(Vec::len),
+            Some(MAX_TASKS),
+            "every task of list {i}"
+        );
+    }
+    let w = map_event(&profile, "Stop", &daemon_view(&profile, "Stop", sent))
+        .unwrap()
+        .wait
+        .unwrap();
+    assert_eq!(w["background"]["count"].as_u64(), Some(MAX_TASKS as u64));
+}
+
+#[test]
+fn an_event_that_cannot_be_cut_without_changing_its_meaning_is_not_reported() {
+    // More compared values that could each match than one frame holds.
+    let names: Vec<String> = (0..300).map(|i| format!("f{i:03}")).collect();
+    let payload = Value::Object(
+        names
+            .iter()
+            .map(|n| (n.clone(), json!("v".repeat(256))))
+            .collect(),
+    );
+    let needs = || {
+        Some(Needs {
+            fields: names.clone(),
+            matched: Some(names.clone()),
+            exact: Vec::new(),
+        })
+    };
+    assert_eq!(
+        hook_report("p1", "k", "Stop", &payload, needs),
+        Err(NotReported::Oversize)
+    );
+    // A payload that must be cut, with no answer about what the event reads.
+    assert_eq!(
+        hook_report("p1", "k", "Stop", &payload, || None),
+        Err(NotReported::NeedsUnknown)
+    );
+    assert_eq!(
+        (
+            NotReported::Oversize.exit_code(),
+            NotReported::NeedsUnknown.exit_code(),
+            NotReported::NameTooLong.exit_code()
+        ),
+        (1, 1, 2)
+    );
+}

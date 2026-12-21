@@ -905,6 +905,34 @@ fn the_hook_command_keeps_what_a_rule_reads_past_the_forwarded_caps() {
 }
 
 #[test]
+fn a_cut_hook_report_keeps_every_running_task() {
+    let (rt, sock) = start();
+    load_zeta(&rt, profile(&settings_dir("tasks-cut"))).unwrap();
+    let pane = new_pane(&rt);
+    // Control characters are escaped six bytes each: the list and the reply are far over one
+    // control frame together, so the report must be cut.
+    let wide = "\u{1}".repeat(256);
+    let jobs: Vec<Value> = (0..32)
+        .map(
+            |_| json!({"type": "build", "status": "running", "description": wide, "summary": wide}),
+        )
+        .collect();
+    let payload = json!({"jobs": jobs, "final": "\u{1}".repeat(8192)}).to_string();
+    let (c, out) = hook(&sock, &pane, "zeta", "Done", payload.as_bytes());
+    assert_eq!(c, 0, "{out}");
+    let a = agent_of(&rt, &pane);
+    assert_eq!(
+        (
+            a["state"].as_str(),
+            a["wait"]["kind"].as_str(),
+            a["wait"]["background"]["count"].as_u64()
+        ),
+        (Some("idle"), Some("background"), Some(32)),
+        "{a}"
+    );
+}
+
+#[test]
 fn asking_what_an_event_needs_lists_the_fields_and_applies_nothing() {
     let r = Runtime::new();
     load_zeta(&r, profile(&settings_dir("needs"))).unwrap();
@@ -918,6 +946,10 @@ fn asking_what_an_event_needs_lists_the_fields_and_applies_nothing() {
     let mut names: Vec<String> = serde_json::from_value(got["needs"].clone()).unwrap();
     names.sort();
     assert_eq!(names, ["ask_type", "tool"]);
+    let mut compared: Vec<String> = serde_json::from_value(got["match"].clone()).unwrap();
+    compared.sort();
+    assert_eq!(compared, ["ask_type"]);
+    assert_eq!(got["exact"], json!([]));
     assert_eq!(
         code(
             &r,

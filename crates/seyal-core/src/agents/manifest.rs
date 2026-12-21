@@ -747,6 +747,13 @@ fn plain(x: &str, dashes: bool) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '_' || (dashes && c == '-'))
 }
 
+/// Whether `v` may be one of a hooks `when`'s `values`: at most 256 bytes and no control
+/// character. A payload value that is not can never select a rule; the hook process relies on
+/// this when it must leave a compared field out of a report.
+pub(crate) fn when_value_ok(v: &str) -> bool {
+    v.len() <= MAX_STR && !v.chars().any(|c| c.is_control())
+}
+
 /// The first problem with a kind's older-installer data, if any.
 fn validate_legacy_hooks(k: &str, l: &LegacyHooks) -> Option<String> {
     let max = match l.mechanism {
@@ -851,9 +858,7 @@ fn validate_hooks(k: &str, h: &HookProfile) -> Option<String> {
             && (!field(&w.field)
                 || w.values.is_empty()
                 || w.values.len() > MAX_HOOK_VALUES
-                || w.values
-                    .iter()
-                    .any(|v| v.len() > MAX_STR || v.chars().any(|c| c.is_control())))
+                || w.values.iter().any(|v| !when_value_ok(v)))
         {
             return Some(format!("{k}/{}: bad hooks `when`", r.event));
         }

@@ -427,19 +427,23 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
             };
             let _ = c.set_reply_timeout(Some(left()));
             // A payload with more fields than are forwarded whole, or too big for one control
-            // frame, keeps the fields the profile reads for this event first. Only the daemon
-            // knows them, so it is asked only then.
+            // frame, is cut only where the cut cannot change the mapped state. Which fields the
+            // event's rules read, and how, only the daemon knows, so it is asked only then. An
+            // event that cannot be cut so is not reported (exit 1); the installed command
+            // discards the status and the message, so the agent never sees them.
             let report = crate::hooks::hook_report(&pane, kind, event, &payload, || {
                 let probe = serde_json::json!({"pane": pane, "hook": {"kind": kind, "event": event, "needs": true}});
                 let _ = c.set_reply_timeout(Some(left()));
                 c.call("pane.report", probe)
                     .ok()
-                    .and_then(|v| serde_json::from_value(v["needs"].clone()).ok())
-                    .unwrap_or_default()
+                    .and_then(|v| serde_json::from_value(v).ok())
             });
-            let Some(report) = report else {
-                eprintln!("invalid_params: the hook kind or event name is too long to report");
-                std::process::exit(2);
+            let report = match report {
+                Ok(report) => report,
+                Err(not_reported) => {
+                    eprintln!("{}", not_reported.message());
+                    std::process::exit(not_reported.exit_code());
+                }
             };
             let _ = c.set_reply_timeout(Some(left()));
             return match c.call("pane.report", report) {

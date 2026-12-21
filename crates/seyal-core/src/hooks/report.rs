@@ -1,8 +1,10 @@
 //! The `pane.report` a hook process sends for an event the daemon maps. One control frame carries
-//! it whatever the payload held: the request is measured the way the sender's own check measures
-//! it (envelope included). The fields the rules of the event read are kept first, wherever they
-//! are in the payload; what does not fit is dropped, those fields last.
+//! it: the request is measured the way the sender's own check measures it (envelope included).
+//! When the payload must be cut, only what cannot change the mapped outcome is cut: a value a
+//! `when` compares is never shortened, no unfinished task is dropped, and the transcript path goes
+//! whole or not at all. An event that cannot be sent so is not reported.
 
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use super::HookProfile;
@@ -44,64 +46,225 @@ pub fn fields_read(profile: &HookProfile, event: &str) -> Vec<String> {
     names
 }
 
-/// Makes `value` smaller; `false` when nothing is left to take from it. A list keeps at least one
-/// entry: one running task is what makes a stop background work.
-fn shrink(value: &mut Value) -> bool {
-    match value {
-        Value::String(text) if text.len() > FLOOR => {
-            let mut end = text.len() / 2;
-            while !text.is_char_boundary(end) {
-                end -= 1;
-            }
-            text.truncate(end);
-            true
+/// The daemon's answer to a hook's `needs` question for `event`: every field the event's rules
+/// read (`needs`), those a `when` compares (`match`), and the transcript path field (`exact`).
+pub fn needs_answer(profile: &HookProfile, event: &str) -> Value {
+    let mut matched: Vec<&str> = Vec::new();
+    for rule in profile.rules.iter().filter(|r| r.event == event) {
+        if let Some(w) = &rule.when
+            && !matched.contains(&w.field.as_str())
+        {
+            matched.push(&w.field);
         }
-        Value::Array(list) if list.len() > 1 => {
-            list.truncate(list.len() / 2);
-            true
-        }
-        _ => false,
     }
+    json!({
+        "applied": false,
+        "needs": fields_read(profile, event),
+        "match": matched,
+        "exact": profile.transcript_field.iter().collect::<Vec<_>>(),
+    })
+}
+
+/// What the hook process learns from `needs_answer`.
+#[derive(Debug, Default, Deserialize)]
+pub struct Needs {
+    /// Every field the event's rules read, and the transcript field.
+    #[serde(rename = "needs")]
+    pub fields: Vec<String>,
+    /// The fields a `when` compares. `None` from a daemon that does not say: then every needed
+    /// field is treated as compared.
+    #[serde(rename = "match", default)]
+    pub matched: Option<Vec<String>>,
+    /// Fields sent whole or not at all (the transcript path).
+    #[serde(default)]
+    pub exact: Vec<String>,
+}
+
+/// Why a hook event was not reported. Nothing is sent rather than a report whose cut fields could
+/// map to another state.
+#[derive(Debug, PartialEq, Eq)]
+pub enum NotReported {
+    /// Not even the kind and event names fit one control frame.
+    NameTooLong,
+    /// The payload had to be cut and Seyal did not say which fields the event reads.
+    NeedsUnknown,
+    /// The values the event's rules compare and its unfinished tasks do not fit one frame.
+    Oversize,
+}
+
+impl NotReported {
+    pub fn message(&self) -> &'static str {
+        match self {
+            NotReported::NameTooLong => {
+                "invalid_params: the hook kind or event name is too long to report"
+            }
+            NotReported::NeedsUnknown => {
+                "limit: the hook payload must be cut to fit one report and Seyal did not say which fields this event reads; nothing was reported"
+            }
+            NotReported::Oversize => {
+                "limit: the values this event's rules compare and its unfinished tasks do not fit one report; nothing was reported"
+            }
+        }
+    }
+
+    /// The `seyalctl` exit status: 2 for a usage error, 1 for an action error.
+    pub fn exit_code(&self) -> i32 {
+        match self {
+            NotReported::NameTooLong => 2,
+            NotReported::NeedsUnknown | NotReported::Oversize => 1,
+        }
+    }
+}
+
+/// How far a needed field may be cut without changing what the event maps to.
+enum Cut {
+    /// Shown text: halved down to `FLOOR`, then left out.
+    Text,
+    /// Left out whole, never shortened: a compared value that equals no configured value, the
+    /// transcript path, or an empty task list.
+    Whole,
+    /// A task list with text left: its entries stay, their text goes (see `trim_tasks`).
+    Tasks,
+    /// Never changed: a compared value that may equal a configured one, or a list of emptied
+    /// entries (each still an unfinished task).
+    Keep,
+}
+
+fn cut_of(name: &str, value: &Value, needs: &Needs) -> Cut {
+    let compared = needs
+        .matched
+        .as_ref()
+        .is_none_or(|m| m.iter().any(|f| f == name));
+    match value {
+        // A list is only ever read as tasks: every entry the hook kept is unfinished work.
+        Value::Array(list) if list.is_empty() => Cut::Whole,
+        Value::Array(list)
+            if list
+                .iter()
+                .any(|t| t.as_object().is_some_and(|o| !o.is_empty())) =>
+        {
+            Cut::Tasks
+        }
+        Value::Array(_) => Cut::Keep,
+        Value::String(text) if compared && crate::agents::manifest::when_value_ok(text) => {
+            Cut::Keep
+        }
+        _ if compared || needs.exact.iter().any(|f| f == name) => Cut::Whole,
+        _ => Cut::Text,
+    }
+}
+
+fn halve(text: &mut String) {
+    let mut end = text.len() / 2;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text.truncate(end);
+}
+
+/// Makes a task list smaller without dropping an entry, so the count and the background wait stay
+/// what they were: first long texts are halved, then descriptions and summaries go, then each
+/// entry is emptied (an entry without a status is unfinished). `false` when nothing was left.
+fn trim_tasks(list: &mut [Value]) -> bool {
+    let mut changed = false;
+    for task in list.iter_mut().filter_map(Value::as_object_mut) {
+        for key in ["description", "summary", "type"] {
+            if let Some(Value::String(text)) = task.get_mut(key)
+                && text.len() > FLOOR
+            {
+                halve(text);
+                changed = true;
+            }
+        }
+    }
+    if changed {
+        return true;
+    }
+    for task in list.iter_mut().filter_map(Value::as_object_mut) {
+        changed |= task.remove("description").is_some();
+        changed |= task.remove("summary").is_some();
+    }
+    if changed {
+        return true;
+    }
+    for task in list.iter_mut().filter_map(Value::as_object_mut) {
+        changed |= !task.is_empty();
+        task.clear();
+    }
+    changed
+}
+
+/// Cuts the needed fields `kept` until `fits` holds, largest first, only as `Cut` allows.
+/// `false` when what is left still does not fit: the event cannot be reported unchanged.
+pub(super) fn fit(
+    kept: &mut Map<String, Value>,
+    needs: &Needs,
+    fits: impl Fn(&Map<String, Value>) -> bool,
+) -> bool {
+    while !fits(kept) {
+        let Some((name, cut)) = kept
+            .iter()
+            .map(|(name, value)| (name, value, cut_of(name, value, needs)))
+            .filter(|(_, _, cut)| !matches!(cut, Cut::Keep))
+            .max_by_key(|(_, value, _)| value.to_string().len())
+            .map(|(name, _, cut)| (name.clone(), cut))
+        else {
+            return false;
+        };
+        let remove = match (cut, kept.get_mut(&name)) {
+            (Cut::Text, Some(Value::String(text))) if text.len() > FLOOR => {
+                halve(text);
+                false
+            }
+            (Cut::Tasks, Some(Value::Array(list))) => {
+                if !trim_tasks(list) {
+                    return false;
+                }
+                false
+            }
+            _ => true,
+        };
+        if remove {
+            kept.remove(&name);
+        }
+    }
+    true
 }
 
 /// The report for a hook `event` of `kind` with the JSON `payload` the hook received, always
 /// within one control frame. When the bounded fields (`bound_fields`) leave nothing out and fit,
-/// they go as they are. Otherwise `needed` (asked for only then) names the fields the event's
-/// rules read: they are taken from the whole payload, so the 32-field cap cannot drop one, and
-/// kept first; a needed field that is itself too big is cut. The other bounded fields follow,
-/// smallest first, while they fit. `None` when not even the event's name fits.
+/// they go as they are. Otherwise `needed` (asked for only then) says which fields the event's
+/// rules read and how; they are taken from the whole payload and cut only where the cut cannot
+/// change the mapped state (`fit`). The other bounded fields follow, smallest first, while they
+/// fit. An error when the event cannot be reported so.
 pub fn hook_report(
     pane: &str,
     kind: &str,
     event: &str,
     payload: &Value,
-    needed: impl FnOnce() -> Vec<String>,
-) -> Option<Value> {
+    needed: impl FnOnce() -> Option<Needs>,
+) -> Result<Value, NotReported> {
     let (all, complete) = super::bounded(payload);
     if complete {
         let whole = request(pane, kind, event, &all);
         if fits(&whole) {
-            return Some(whole);
+            return Ok(whole);
         }
     }
     if !fits(&request(pane, kind, event, &Map::new())) {
-        return None;
+        return Err(NotReported::NameTooLong);
     }
-    let mut needed = needed();
-    needed.truncate(MAX_NEEDED);
-    let mut kept = super::bound_named(payload, &needed);
-    while !fits(&request(pane, kind, event, &kept)) {
-        let largest = kept
-            .iter()
-            .max_by_key(|(_, v)| v.to_string().len())
-            .map(|(k, _)| k.clone())?;
-        if !shrink(&mut kept[&largest]) {
-            kept.remove(&largest);
-        }
+    let mut needs = needed().ok_or(NotReported::NeedsUnknown)?;
+    needs.fields.truncate(MAX_NEEDED);
+    let mut kept = super::bound_named(payload, &needs.fields);
+    if !fit(&mut kept, &needs, |m| fits(&request(pane, kind, event, m))) {
+        return Err(NotReported::Oversize);
     }
+    // The daemon reads only the needed fields; a needed field cut or left out above is never put
+    // back whole here.
     let mut rest: Vec<(&String, &Value)> = all
         .iter()
-        .filter(|(name, _)| !kept.contains_key(*name))
+        .filter(|(name, _)| !needs.fields.contains(*name))
         .collect();
     rest.sort_by_key(|(name, v)| (v.to_string().len(), (*name).clone()));
     for (name, value) in rest {
@@ -110,5 +273,8 @@ pub fn hook_report(
             kept.remove(name);
         }
     }
-    Some(request(pane, kind, event, &kept))
+    Ok(request(pane, kind, event, &kept))
 }
+
+#[cfg(test)]
+mod tests;

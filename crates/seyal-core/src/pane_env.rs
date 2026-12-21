@@ -303,9 +303,7 @@ impl Runtime {
                     )
                 })?;
             if h.needs {
-                return Ok(
-                    json!({"applied": false, "needs": crate::hooks::fields_read(&profile, &h.event)}),
-                );
+                return Ok(crate::hooks::needs_answer(&profile, &h.event));
             }
             // Only the fields the event's rules read, wherever they are in the payload: a cap on
             // the other fields can never hide one.
