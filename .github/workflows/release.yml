@@ -96,7 +96,9 @@ jobs:
             exit 1
           fi
           (cd dist && shasum -a 256 "Seyal-${RELEASE_VERSION}-darwin-arm64.app.zip" > SHA256SUMS)
-          python3 -I scripts/homebrew-cask.py "$archive" --channel "$CASK_CHANNEL" > dist/seyal.rb
+          if [ "$CASK_CHANNEL" != "alpha" ]; then
+            python3 -I scripts/homebrew-cask.py "$archive" --channel "$CASK_CHANNEL" > dist/seyal.rb
+          fi
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -134,10 +136,14 @@ jobs:
           if [ "$RELEASE_CHANNEL" = "alpha" ]; then
             release_args+=(--draft)
           fi
-          gh release create "$RELEASE_TAG" "${release_args[@]}" \\
-            "dist/Seyal-${RELEASE_TAG#v}-darwin-arm64.app.zip" dist/SHA256SUMS dist/seyal.rb
+          release_assets=("dist/Seyal-${RELEASE_TAG#v}-darwin-arm64.app.zip" dist/SHA256SUMS)
+          if [ "$RELEASE_CHANNEL" != "alpha" ]; then
+            release_assets+=(dist/seyal.rb)
+          fi
+          gh release create "$RELEASE_TAG" "${release_args[@]}" "${release_assets[@]}"
 
       - name: Update the channel Homebrew tap
+        if: ${{ inputs.channel != 'alpha' }}
         env:
           GH_TOKEN: ${{ inputs.channel == 'alpha' && secrets.HOMEBREW_ALPHA_TAP_TOKEN || secrets.HOMEBREW_TAP_TOKEN }}
           RELEASE_CHANNEL: ${{ inputs.channel }}
@@ -147,21 +153,11 @@ jobs:
             echo "::error::A token is required for the selected Homebrew tap."
             exit 1
           fi
-          if [ "$RELEASE_CHANNEL" = "alpha" ]; then
-            tap_repo=seyal-org/homebrew-alpha
-            cask_path=Casks/seyal.rb
-            private=$(gh api "repos/$tap_repo" --jq .private)
-            if [ "$private" != "true" ]; then
-              echo "::error::The alpha Homebrew tap must be private."
-              exit 1
-            fi
+          tap_repo=seyal-org/homebrew-tap
+          if [ "$RELEASE_CHANNEL" = "beta" ]; then
+            cask_path='Casks/seyal@beta.rb'
           else
-            tap_repo=seyal-org/homebrew-tap
-            if [ "$RELEASE_CHANNEL" = "beta" ]; then
-              cask_path='Casks/seyal@beta.rb'
-            else
-              cask_path=Casks/seyal.rb
-            fi
+            cask_path=Casks/seyal.rb
           fi
           tap_sha=$(gh api "repos/$tap_repo/contents/$cask_path" --jq .sha 2>/dev/null || true)
           if [ -n "$tap_sha" ]; then
