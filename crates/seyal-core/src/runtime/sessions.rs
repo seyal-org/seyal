@@ -3,6 +3,51 @@
 use super::*;
 use crate::sync::LockExt;
 
+#[derive(Debug)]
+pub(crate) enum SavedHostPlacement {
+    Split {
+        anchor: String,
+        dir: crate::layout::Dir,
+    },
+    NewTab {
+        anchor: String,
+    },
+}
+
+impl SavedHostPlacement {
+    /// Parses saved-host pane placement in the runtime layer that owns layout directions.
+    pub(crate) fn parse(
+        anchor: String,
+        placement: &str,
+        direction: Option<&str>,
+    ) -> Result<Self, ErrorBody> {
+        let direction = match direction {
+            Some("right") => Some(crate::layout::Dir::Right),
+            Some("down") => Some(crate::layout::Dir::Down),
+            Some(_) => return Err(err("invalid_params", "dir must be right or down")),
+            None => None,
+        };
+        match placement {
+            "split" => Ok(Self::Split {
+                anchor,
+                dir: direction.unwrap_or(crate::layout::Dir::Right),
+            }),
+            "new_tab" if direction.is_none() => Ok(Self::NewTab { anchor }),
+            "new_tab" => Err(err(
+                "invalid_params",
+                "dir is only valid for split placement",
+            )),
+            _ => Err(err("invalid_params", "placement must be split or new_tab")),
+        }
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct SavedHostPlacementResult {
+    pub pane: String,
+    pub tab: String,
+}
+
 impl Runtime {
     /// Why `action` cannot do anything right now because of what exists (not who asks): a
     /// machine-readable code and a sentence for a person. `None` when it can run. Only actions
@@ -113,11 +158,43 @@ impl Runtime {
         extra_env: &[(String, String)],
         pane: PaneRef<'_>,
     ) -> Result<String, ErrorBody> {
+        self.new_session_for_with_meta(
+            argv,
+            cols,
+            rows,
+            cwd,
+            extra_env,
+            pane,
+            crate::runtime::state::SessMeta::default(),
+        )
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "one argument per child launch field plus metadata published with the session"
+    )]
+    pub(crate) fn new_session_for_with_meta(
+        &self,
+        argv: &[String],
+        cols: Option<u16>,
+        rows: Option<u16>,
+        cwd: Option<&Path>,
+        extra_env: &[(String, String)],
+        pane: PaneRef<'_>,
+        metadata: crate::runtime::state::SessMeta,
+    ) -> Result<String, ErrorBody> {
         self.refuse_layout_if_handed_off()?;
         if self.sessions.locked().len() >= MAX_SESSIONS {
             return Err(err("busy", "too many sessions"));
         }
         self.grant_kind_admit("session")?;
+        let id = self.reserve_session_id()?;
+        self.spawn_session_for_with_meta(&id, argv, cols, rows, cwd, extra_env, pane, metadata)?;
+        self.emit("session.created", json!({"session": id}));
+        Ok(id)
+    }
+
+    pub(crate) fn reserve_session_id(&self) -> Result<String, ErrorBody> {
         if let Some(why) = &self.ids_blocked {
             return Err(err(
                 "unavailable",
@@ -126,88 +203,40 @@ impl Runtime {
                 ),
             ));
         }
-        let id = {
-            let mut ids = self.next.locked();
-            let used_up = || {
+        let mut ids = self.next.locked();
+        let used_up = || {
+            err(
+                "unavailable",
+                "the session id space is used up; start with a fresh state directory",
+            )
+        };
+        let n = ids.next.checked_add(1).ok_or_else(used_up)?;
+        // Ids are reserved in blocks: the mark is durable before any id under it is used, so
+        // a restart never reissues one. A full disk stops creation only when the reserved block
+        // is used up, and only because the reservation cannot be extended.
+        if n > ids.reserved
+            && let Some(d) = &self.st.dir
+        {
+            self.refuse_layout_if_handed_off()?;
+            let to = n.checked_add(ids.block.max(1) - 1).ok_or_else(used_up)?;
+            crate::private::write_durable(&d.join(super::SESSION_HWM), to.to_string().as_bytes())
+                .map_err(|e| {
                 err(
                     "unavailable",
-                    "the session id space is used up; start with a fresh state directory",
+                    format!("cannot record the session id: {e} (free disk space if it is full)"),
                 )
-            };
-            let n = ids.next.checked_add(1).ok_or_else(used_up)?;
-            // Ids are reserved in blocks: the mark is durable before any id under it is used, so
-            // a restart never reissues one. A full disk stops creation only when the reserved
-            // block is used up, and only because the reservation cannot be extended.
-            if n > ids.reserved
-                && let Some(d) = &self.st.dir
-            {
-                // Checked again here, just before the mark is written: a handoff that landed
-                // since the check above must not let this daemon lower the successor's mark.
-                self.refuse_layout_if_handed_off()?;
-                let to = n.checked_add(ids.block.max(1) - 1).ok_or_else(used_up)?;
-                crate::private::write_durable(
-                    &d.join(super::SESSION_HWM),
-                    to.to_string().as_bytes(),
-                )
-                .map_err(|e| {
-                    err(
-                        "unavailable",
-                        format!(
-                            "cannot record the session id: {e} (free disk space if it is full)"
-                        ),
-                    )
-                })?;
-                ids.reserved = to;
-            }
-            ids.next = n;
-            format!("s{n}")
-        };
-        self.spawn_session_for(&id, argv, cols, rows, cwd, extra_env, pane)?;
-        // The grant that asked for it owns the program: revoking the grant closes the session.
-        self.note_owned_quiet("session", &id);
-        self.emit("session.created", json!({"session": id}));
-        Ok(id)
-    }
-
-    /// Starts `argv` as session `id` (replacing a session that already has that id).
-    pub(crate) fn spawn_session(
-        &self,
-        id: &str,
-        argv: &[String],
-        cols: Option<u16>,
-        rows: Option<u16>,
-    ) -> Result<(), ErrorBody> {
-        self.spawn_session_in(id, argv, cols, rows, None)
-    }
-
-    pub(crate) fn spawn_session_in(
-        &self,
-        id: &str,
-        argv: &[String],
-        cols: Option<u16>,
-        rows: Option<u16>,
-        cwd: Option<&Path>,
-    ) -> Result<(), ErrorBody> {
-        self.spawn_session_env(id, argv, cols, rows, cwd, &[])
-    }
-
-    pub(crate) fn spawn_session_env(
-        &self,
-        id: &str,
-        argv: &[String],
-        cols: Option<u16>,
-        rows: Option<u16>,
-        cwd: Option<&Path>,
-        extra_env: &[(String, String)],
-    ) -> Result<(), ErrorBody> {
-        self.spawn_session_for(id, argv, cols, rows, cwd, extra_env, PaneRef::None)
+            })?;
+            ids.reserved = to;
+        }
+        ids.next = n;
+        Ok(format!("s{n}"))
     }
 
     #[allow(
         clippy::too_many_arguments,
-        reason = "one argument per stored field; a parameter struct would only restate them"
+        reason = "one argument per stored session field plus its launch metadata"
     )]
-    pub(crate) fn spawn_session_for(
+    pub(crate) fn spawn_session_for_with_meta(
         &self,
         id: &str,
         argv: &[String],
@@ -216,7 +245,96 @@ impl Runtime {
         cwd: Option<&Path>,
         extra_env: &[(String, String)],
         pane: PaneRef<'_>,
+        metadata: crate::runtime::state::SessMeta,
     ) -> Result<(), ErrorBody> {
+        self.spawn_session_for_with_meta_checked(
+            id, argv, cols, rows, cwd, extra_env, pane, metadata, None,
+        )
+    }
+
+    /// Replacement variant: the incumbent is revalidated at the short publication commit.
+    /// Preparing the child never holds a per-session or runtime-wide replacement lock.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "replacement carries launch fields and incumbent"
+    )]
+    pub(crate) fn spawn_session_for_with_meta_checked(
+        &self,
+        id: &str,
+        argv: &[String],
+        cols: Option<u16>,
+        rows: Option<u16>,
+        cwd: Option<&Path>,
+        extra_env: &[(String, String)],
+        pane: PaneRef<'_>,
+        metadata: crate::runtime::state::SessMeta,
+        incumbent: Option<&Arc<Session>>,
+    ) -> Result<(), ErrorBody> {
+        self.spawn_session_transaction(
+            id, argv, cols, rows, cwd, extra_env, pane, metadata, incumbent, None,
+        )
+        .map(|_| ())
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "placement launch carries its child and layout transaction"
+    )]
+    pub(crate) fn spawn_saved_host_session(
+        &self,
+        id: &str,
+        argv: &[String],
+        placement: SavedHostPlacement,
+        metadata: crate::runtime::state::SessMeta,
+    ) -> Result<SavedHostPlacementResult, ErrorBody> {
+        self.spawn_session_transaction(
+            id,
+            argv,
+            None,
+            None,
+            None,
+            &[],
+            PaneRef::Uncredentialed,
+            metadata,
+            None,
+            Some(placement),
+        )?
+        .ok_or_else(|| err("internal", "saved-host placement was not committed"))
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "transaction carries all child and layout fields"
+    )]
+    fn spawn_session_transaction(
+        &self,
+        id: &str,
+        argv: &[String],
+        cols: Option<u16>,
+        rows: Option<u16>,
+        cwd: Option<&Path>,
+        extra_env: &[(String, String)],
+        pane: PaneRef<'_>,
+        metadata: crate::runtime::state::SessMeta,
+        incumbent: Option<&Arc<Session>>,
+        placement: Option<SavedHostPlacement>,
+    ) -> Result<Option<SavedHostPlacementResult>, ErrorBody> {
+        #[cfg(test)]
+        if self
+            .test_rejected_cleanup_saturated
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            return Err(err(
+                "busy",
+                "unpublished session cleanup is at capacity; no child was started",
+            ));
+        }
+        let rejected_permit = crate::session::RejectedPermit::reserve().ok_or_else(|| {
+            err(
+                "busy",
+                "unpublished session cleanup is at capacity; no child was started",
+            )
+        })?;
         // Output is coalesced by generation; clients follow it with session.wait.
         let mut env = crate::agents::spawn_env();
         // Core decides the colours, so a program that asks for them right away gets the answer
@@ -235,11 +353,18 @@ impl Runtime {
         env.extend(extra_env.iter().cloned());
         // Before the shell integration rewrites an empty argv (bash gets a command line).
         let login_shell = argv.is_empty();
-        let argv = self
-            .child_setup(id, argv, &mut env, pane)
-            .inspect_err(|_| {
-                self.drop_session_env(id);
-            })?;
+        let argv = match self.child_setup(id, argv, &mut env, pane) {
+            Ok(argv) => argv,
+            Err(error) => {
+                self.cleanup_unpublished_session(id, None);
+                return Err(error);
+            }
+        };
+        let pane_token = env
+            .iter()
+            .rev()
+            .find(|(key, _)| key == "SEYAL_PANE_TOKEN")
+            .map(|(_, secret)| secret.clone());
         let argv = argv.as_slice();
         let env: Vec<(&str, &std::ffi::OsStr)> = env
             .iter()
@@ -267,10 +392,15 @@ impl Runtime {
             },
         )
         .map_err(|e| {
-            self.drop_session_env(id);
+            self.cleanup_unpublished_session(id, pane_token.as_deref());
             err("spawn_failed", e.to_string())
         })?;
         s.set_login_shell(login_shell);
+        #[cfg(test)]
+        self.checkpoint_session_start(
+            crate::runtime::SessionStartCheckpoint::ProcessStarted,
+            s.pids().0.and_then(|pid| i32::try_from(pid).ok()),
+        );
         // The cursor shape and blink the settings choose, until a program asks for another.
         s.set_start_cursor(
             crate::screen_sync::cursor_style_named(&self.setting_str("term.cursor_style"))
@@ -281,15 +411,175 @@ impl Runtime {
                 .and_then(|v| v.as_bool())
                 .unwrap_or(true),
         );
+        let _late_dispatch = placement.as_ref().map(|_| self.defer_dispatch());
+        let layout_gate = placement.as_ref().map(|_| {
+            self.st
+                .gate
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        });
+        if placement.is_some()
+            && let Err(error) = self.refuse_layout_if_handed_off()
+        {
+            drop(layout_gate);
+            self.cleanup_unpublished_session(id, pane_token.as_deref());
+            rejected_permit.dispose(s);
+            return Err(error);
+        }
+        let shape_before = placement.as_ref().map(|_| self.model.locked().shapes());
+        let balance = placement.as_ref().map(|_| {
+            self.settings
+                .locked()
+                .get("layout.autobalance")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true)
+        });
         // Re-check the cap where we insert, so concurrent creates cannot exceed it.
         let mut m = self.sessions.locked();
+        if incumbent.is_some_and(|expected| {
+            m.get(id)
+                .is_none_or(|current| !Arc::ptr_eq(current, expected))
+        }) || (metadata.origin == Some("resumed") && !m.contains_key(id))
+        {
+            drop(m);
+            drop(layout_gate);
+            if incumbent.is_none() {
+                self.cleanup_unpublished_session(id, pane_token.as_deref());
+            }
+            rejected_permit.dispose(s);
+            return Err(err(
+                "not_found",
+                format!("restored session {id} was closed before it could be resumed"),
+            ));
+        }
         if m.len() >= MAX_SESSIONS && !m.contains_key(id) {
             drop(m);
-            self.drop_session_env(id);
+            drop(layout_gate);
+            self.cleanup_unpublished_session(id, pane_token.as_deref());
+            rejected_permit.dispose(s);
             return Err(err("busy", "too many sessions"));
         }
-        m.insert(id.to_string(), Arc::new(s));
-        Ok(())
+        let live: std::collections::HashSet<String> = m.keys().cloned().collect();
+        let mut tokens = self.tokens();
+        let newly_reserved = match self.admit_session_publication(&mut tokens, &live, id) {
+            Ok(newly_reserved) => newly_reserved,
+            Err(error) => {
+                drop(tokens);
+                drop(m);
+                drop(layout_gate);
+                if incumbent.is_none() {
+                    self.cleanup_unpublished_session(id, pane_token.as_deref());
+                }
+                rejected_permit.dispose(s);
+                return Err(error);
+            }
+        };
+        if Self::grant_token().as_deref() == Some(crate::profiles::OPT_IN_TOKEN) {
+            // Shared consent may change without the token lock. Keep sessions serialized while
+            // rechecking it, then reacquire tokens and verify opt-out did not withdraw ownership.
+            drop(tokens);
+            if let Err(error) = self.check_session_publication_consent() {
+                let mut rollback_tokens = self.tokens();
+                self.rollback_session_publication(&mut rollback_tokens, id, newly_reserved);
+                drop(rollback_tokens);
+                drop(m);
+                drop(layout_gate);
+                if incumbent.is_none() {
+                    self.cleanup_unpublished_session(id, pane_token.as_deref());
+                }
+                rejected_permit.dispose(s);
+                return Err(error);
+            }
+            tokens = self.tokens();
+            let reserved = tokens
+                .owned
+                .get(crate::profiles::OPT_IN_TOKEN)
+                .is_some_and(|entries| {
+                    entries
+                        .iter()
+                        .any(|entry| entry.0 == "session" && entry.1 == id)
+                });
+            if !reserved {
+                drop(tokens);
+                drop(m);
+                drop(layout_gate);
+                if incumbent.is_none() {
+                    self.cleanup_unpublished_session(id, pane_token.as_deref());
+                }
+                rejected_permit.dispose(s);
+                return Err(err(
+                    "denied",
+                    "session ownership was withdrawn before publication",
+                ));
+            }
+        }
+        let mut model = placement.as_ref().map(|_| self.model.locked());
+        let placement_commit = match (placement.as_ref(), model.as_mut()) {
+            (Some(target), Some(model)) => {
+                let saved = crate::layout::SavedHost {
+                    id: metadata.saved_host_id.clone().unwrap_or_default(),
+                    label: metadata.saved_host_label.clone().unwrap_or_default(),
+                    endpoint: metadata.host.clone().unwrap_or_default(),
+                };
+                commit_saved_host_placement(model, id, target, saved).map(|result| {
+                    if let Some(before) = shape_before.as_ref() {
+                        model.remember_active_tab();
+                        model.settle_topology(before, balance.unwrap_or(true));
+                    }
+                    Some(result)
+                })
+            }
+            (Some(_), None) => Err(err(
+                "internal",
+                "saved-host placement model guard unavailable",
+            )),
+            (None, _) => Ok(None),
+        };
+        let placement_result = match placement_commit {
+            Ok(result) => result,
+            Err(error) => {
+                self.rollback_session_publication(&mut tokens, id, newly_reserved);
+                drop(model);
+                drop(tokens);
+                drop(m);
+                drop(layout_gate);
+                self.cleanup_unpublished_session(id, pane_token.as_deref());
+                rejected_permit.dispose(s);
+                return Err(error);
+            }
+        };
+        let replaced = m.insert(id.to_string(), Arc::new(s));
+        let retired_credentials =
+            tokens.replace_pane_credentials_in_memory(id, pane_token.as_deref());
+        // The metadata table is unranked and never takes the session lock. Publish metadata in
+        // the same transaction so readers cannot observe a live session without its launch data.
+        let mut table = self.st.meta.locked();
+        table.insert(id.to_string(), metadata);
+        drop(table);
+        if placement_result.is_some() {
+            // This is part of publishing the saved-host pane: persist the event while the
+            // session transaction is still held, with callbacks deferred by the caller.
+            self.emit("session.created", json!({"session": id}));
+        }
+        drop(model);
+        drop(tokens);
+        drop(m);
+        if let Some(old) = replaced {
+            old.terminate();
+            drop(old);
+        }
+        if retired_credentials > 0 {
+            self.tokens().save_current();
+        }
+        if placement_result.is_some() {
+            self.st
+                .revision
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.save_layout();
+            self.emit("layout.changed", json!({"action": "remote.open_session"}));
+        }
+        drop(layout_gate);
+        Ok(placement_result)
     }
 
     /// The directory a new pane next to `pane` should start in, when `mux.cwd_inherit` is
@@ -323,13 +613,48 @@ impl Runtime {
     }
 
     pub(crate) fn end_session(&self, id: &str) {
-        let ended = self.sessions.locked().remove(id);
-        self.drop_session_env(id);
+        let (ended, retired_credentials) = {
+            let mut sessions = self.sessions.locked();
+            let ended = sessions.remove(id);
+            let retired = self
+                .tokens()
+                .remove_pane_sessions_in_memory(&[id.to_string()]);
+            (ended, retired)
+        };
+        if let Some(session) = &ended {
+            session.terminate();
+        }
+        self.cleanup_ended_session_env(id);
+        if retired_credentials > 0 {
+            self.tokens().save_current();
+        }
         self.agent_session_ended(id);
         if ended.is_some() {
             self.model.locked().session_names.remove(id);
             self.emit("session.closed", json!({"session": id}));
         }
+        self.prune_session_meta(id);
+    }
+
+    pub(super) fn cleanup_ended_session_env(&self, id: &str) {
+        self.pane_tree.locked().end(id);
+        self.model.locked().release_pane(id);
+    }
+
+    /// Retains launch metadata only while a session, pane or undo entry can still present it.
+    pub(super) fn prune_session_meta(&self, id: &str) {
+        let sessions = self.sessions.locked();
+        let live = sessions.contains_key(id);
+        let pane = self.model.locked().panes.iter().any(|p| p.session == id);
+        let undo = self
+            .undo_closed
+            .locked()
+            .iter()
+            .any(|closed| closed.pane.session == id);
+        if !live && !pane && !undo {
+            self.st.meta.locked().remove(id);
+        }
+        drop(sessions);
     }
 
     /// Drops the undo entries of panes that were closed out of `tabs`, which no longer exist, and
@@ -386,5 +711,319 @@ impl Runtime {
             .get(id)
             .cloned()
             .ok_or_else(|| err("not_found", format!("no session {id}")))
+    }
+}
+
+fn commit_saved_host_placement(
+    model: &mut crate::layout::Model,
+    session: &str,
+    placement: &SavedHostPlacement,
+    saved_host: crate::layout::SavedHost,
+) -> Result<SavedHostPlacementResult, ErrorBody> {
+    let (pane, tab) = match placement {
+        SavedHostPlacement::Split { anchor, dir } => {
+            let tab = model
+                .workspaces
+                .iter()
+                .flat_map(|workspace| &workspace.tabs)
+                .find(|tab| {
+                    tab.root.as_ref().is_some_and(|root| {
+                        let mut panes = Vec::new();
+                        root.panes(&mut panes);
+                        panes.iter().any(|id| id == anchor)
+                    })
+                })
+                .map(|tab| tab.id.clone())
+                .ok_or_else(|| err("not_found", format!("no pane {anchor}")))?;
+            let pane = model
+                .split(anchor, *dir, 0.5, session)
+                .map_err(super::layout_call::le)?;
+            (pane, tab)
+        }
+        SavedHostPlacement::NewTab { anchor } => {
+            let workspace = model
+                .workspace_of_pane(anchor)
+                .ok_or_else(|| err("not_found", format!("no pane {anchor}")))?;
+            let (tab, pane) = model
+                .create_tab_with_default(&workspace, None, "ssh", session)
+                .map_err(super::layout_call::le)?;
+            (pane, tab)
+        }
+    };
+    let record = model
+        .panes
+        .iter_mut()
+        .find(|entry| entry.id == pane)
+        .ok_or_else(|| err("internal", "new saved-host pane was not recorded"))?;
+    record.saved_host = Some(saved_host);
+    Ok(SavedHostPlacementResult { pane, tab })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saved_host_placement_parser_owns_layout_direction_and_validation() {
+        assert!(matches!(
+            SavedHostPlacement::parse("p1".into(), "split", None),
+            Ok(SavedHostPlacement::Split {
+                dir: crate::layout::Dir::Right,
+                ..
+            })
+        ));
+        assert!(matches!(
+            SavedHostPlacement::parse("p1".into(), "split", Some("down")),
+            Ok(SavedHostPlacement::Split {
+                dir: crate::layout::Dir::Down,
+                ..
+            })
+        ));
+        assert!(matches!(
+            SavedHostPlacement::parse("p1".into(), "new_tab", None),
+            Ok(SavedHostPlacement::NewTab { .. })
+        ));
+        assert_eq!(
+            SavedHostPlacement::parse("p1".into(), "new_tab", Some("right"))
+                .unwrap_err()
+                .code,
+            "invalid_params"
+        );
+        assert_eq!(
+            SavedHostPlacement::parse("p1".into(), "split", Some("left"))
+                .unwrap_err()
+                .code,
+            "invalid_params"
+        );
+    }
+
+    #[test]
+    fn failed_saved_host_placement_rolls_back_quota_and_emits_no_partial_commit() {
+        let rt = Runtime::new();
+        let issued = rt
+            .call(
+                "token.issue",
+                json!({"label":"placement test","kind":"agent","subject":"placement-test","scopes":["control"],"ttl_secs":600}),
+            )
+            .unwrap();
+        let token = issued["token_id"].as_str().unwrap().to_string();
+        let mut caller = crate::access::Caller::full();
+        caller.scopes = vec!["control".into()];
+        caller.token = Some(token.clone());
+        let child_pid = Arc::new(std::sync::Mutex::new(None));
+        *rt.session_start_checkpoint.lock().unwrap() = Some(Arc::new({
+            let child_pid = Arc::clone(&child_pid);
+            move |_, point, pid| {
+                if point == crate::runtime::SessionStartCheckpoint::ProcessStarted {
+                    *child_pid.lock().unwrap() = pid;
+                }
+            }
+        }));
+        let cursor = rt.last_seq();
+        let error = crate::access::with_caller(Some(caller), || {
+            rt.spawn_saved_host_session(
+                "s900",
+                &["/bin/sh".into(), "-c".into(), "exec sleep 30".into()],
+                SavedHostPlacement::Split {
+                    anchor: "missing-pane".into(),
+                    dir: crate::layout::Dir::Right,
+                },
+                crate::runtime::state::SessMeta {
+                    saved_host_id: Some("h1".into()),
+                    saved_host_label: Some("saved".into()),
+                    saved_host_route: Some("h1|host".into()),
+                    host: Some("me@host".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap_err()
+        });
+        assert_eq!(error.code, "not_found");
+        assert!(!rt.sessions.locked().contains_key("s900"));
+        assert!(!rt.st.meta.locked().contains_key("s900"));
+        assert!(rt.model.locked().panes.is_empty());
+        assert!(rt.tokens().owned.get(&token).is_none_or(Vec::is_empty));
+        assert!(
+            rt.events_after(cursor, Duration::ZERO)
+                .iter()
+                .all(|event| event.kind != "session.created" && event.kind != "layout.changed")
+        );
+        let pid = child_pid
+            .lock()
+            .unwrap()
+            .expect("unpublished child started");
+        let until = Instant::now() + Duration::from_secs(3);
+        while crate::platform::sys::exists(pid) {
+            assert!(Instant::now() < until, "rejected child was not reaped");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let _ = rt.shutdown(Duration::from_secs(1));
+    }
+
+    #[test]
+    fn metadata_tracks_real_detach_close_and_undo_lifecycle_actions() {
+        let rt = Runtime::new();
+        assert!(rt.st.meta.locked().is_empty());
+        let first = rt
+            .call("pane.new", json!({"argv": ["/bin/sh", "-c", "sleep 30"]}))
+            .unwrap();
+        let first_session = first["session"].as_str().unwrap().to_string();
+        let first_pane = first["pane"].as_str().unwrap().to_string();
+        rt.st.meta.locked().get_mut(&first_session).unwrap().host =
+            Some("saved-host-distinctive".into());
+        assert!(rt.st.meta.locked().contains_key(&first_session));
+        assert_eq!(
+            rt.call("session.list", json!({})).unwrap()[0]["host"],
+            "saved-host-distinctive"
+        );
+
+        rt.call("pane.detach", json!({"pane": first_pane})).unwrap();
+        assert!(rt.st.meta.locked().contains_key(&first_session));
+        assert!(rt.session(&first_session).is_some());
+        rt.call("session.close", json!({"session": first_session}))
+            .unwrap();
+        assert!(rt.st.meta.locked().is_empty());
+
+        let second = rt
+            .call("pane.new", json!({"argv": ["/bin/sh", "-c", "sleep 30"]}))
+            .unwrap();
+        let session = second["session"].as_str().unwrap().to_string();
+        let pane = second["pane"].as_str().unwrap().to_string();
+        rt.call("pane.close", json!({"pane": pane, "confirm": true}))
+            .unwrap();
+        assert!(rt.st.meta.locked().contains_key(&session));
+        assert!(!rt.model.locked().panes.iter().any(|p| p.session == session));
+        assert!(
+            rt.undo_closed
+                .locked()
+                .iter()
+                .any(|closed| closed.pane.session == session)
+        );
+        let listing = rt.call("session.list", json!({})).unwrap();
+        assert_eq!(
+            listing
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|entry| entry["session"] == session)
+                .unwrap()["origin"],
+            "created"
+        );
+
+        let reopened = rt.call("pane.reopen", json!({})).unwrap();
+        assert_eq!(reopened["session"], session);
+        assert!(rt.st.meta.locked().contains_key(&session));
+        let pane = reopened["pane"].as_str().unwrap();
+        rt.call("pane.detach", json!({"pane": pane})).unwrap();
+        assert!(rt.st.meta.locked().contains_key(&session));
+        rt.call("session.close", json!({"session": session}))
+            .unwrap();
+        assert!(rt.st.meta.locked().is_empty());
+        let _ = rt.shutdown(Duration::from_secs(1));
+    }
+
+    #[test]
+    fn closing_a_workspace_with_kept_closed_sessions_prunes_the_last_metadata_reference() {
+        let rt = Runtime::new();
+        let created = rt
+            .call("pane.new", json!({"argv":["/bin/sh", "-c", "sleep 30"]}))
+            .unwrap();
+        let session = created["session"].as_str().unwrap().to_string();
+        let pane = created["pane"].as_str().unwrap().to_string();
+        let workspace = rt.model.locked().workspace_of_pane(&pane).unwrap();
+        rt.st.meta.locked().get_mut(&session).unwrap().host =
+            Some("metadata-survivor-check".into());
+        rt.call("session.close", json!({"session":session}))
+            .unwrap();
+        assert!(
+            rt.st.meta.locked().contains_key(&session),
+            "pane still refers to the closed session"
+        );
+        rt.call(
+            "workspace.close",
+            json!({"workspace":workspace,"confirm":true,"keep_sessions":true}),
+        )
+        .unwrap();
+        assert!(!rt.st.meta.locked().contains_key(&session));
+        let _ = rt.shutdown(Duration::from_secs(1));
+    }
+
+    #[test]
+    fn full_legacy_token_store_does_not_block_cold_restore_or_explicit_reissue() {
+        let dir = crate::test_support::unique_dir("full-legacy-cold-restore");
+        let rt = Runtime::with_state(Some(dir.join("layout.json")));
+        let created = rt
+            .call("pane.new", json!({"argv":["/bin/sh", "-c", "sleep 30"]}))
+            .unwrap();
+        let session = created["session"].as_str().unwrap().to_string();
+        rt.end_session(&session);
+        let file = dir.join("ext/tokens.json");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let rows = (1..=crate::security::token::MAX_TOKENS)
+            .map(|i| crate::security::token::Grant {
+                id: format!("t{i}"),
+                label: format!("session s{i}"),
+                kind: "agent".into(),
+                subject: format!("pane-session:s{i}"),
+                scopes: vec!["input".into(), "read".into()],
+                sessions: Some(vec![format!("s{i}")]),
+                panes: None,
+                hosts: None,
+                expires: crate::security::token::now() + 600,
+                revoked: false,
+                hash: crate::security::token::hash(&format!("legacy-{i}")),
+                profile: None,
+                actions: None,
+                single_use: false,
+                used: false,
+                policy_revision: Some(crate::policy::POLICY_REVISION),
+                origin: None,
+            })
+            .collect::<Vec<_>>();
+        std::fs::write(
+            &file,
+            serde_json::to_vec(&json!({"store_schema":1,"data":rows})).unwrap(),
+        )
+        .unwrap();
+        *rt.rx.tokens.locked() = crate::security::token::Tokens::load(Some(file.clone()));
+
+        let restored = rt.cold_restore();
+        assert!(
+            restored["restored"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|id| id == &session),
+            "{restored}"
+        );
+        assert!(rt.session(&session).is_some());
+        assert_eq!(
+            rt.tokens()
+                .items
+                .iter()
+                .filter(|g| g.unusable_reason(crate::security::token::now())
+                    == Some("ambiguous_legacy_pane"))
+                .count(),
+            crate::security::token::MAX_TOKENS
+        );
+        assert!(rt.tokens().items.iter().any(|g| matches!(&g.origin, Some(crate::security::token::Origin::Pane(owner)) if owner == &session)));
+
+        rt.call(
+            "session.resume",
+            json!({"session":session,"argv":["/bin/sh","-c","sleep 30"]}),
+        )
+        .unwrap();
+        assert!(!rt.tokens().items.iter().any(|g| matches!(&g.origin, Some(crate::security::token::Origin::Pane(owner)) if owner == &session)), "resume must retire the old injected credential without issuing a replacement");
+        let list = rt.call("token.list", json!({})).unwrap();
+        assert_eq!(
+            list.as_array()
+                .unwrap()
+                .iter()
+                .filter(|g| g["unusable_reason"] == "ambiguous_legacy_pane")
+                .count(),
+            crate::security::token::MAX_TOKENS
+        );
+        let _ = rt.shutdown(Duration::from_secs(1));
+        let _ = crate::test_support::remove_own(&dir);
     }
 }

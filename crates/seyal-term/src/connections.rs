@@ -5,7 +5,8 @@
 //! its own beyond "a connect I asked for is still running". The saved hosts and their states come
 //! from `host.list` (no network access), a pane's host from `panel.state`. The actions are the
 //! typed ones: `host.connect` (with `force` only when the person chose Retry), `host.status`,
-//! `remote.session` with `pane.attach` for Open Pane (and Open SSH Pane Here, which asks for the host), `pane.focus` for Focus and `host.add`
+//! `remote.open_session` for a saved profile, `remote.session` for Open SSH Pane Here, `pane.focus`
+//! for Focus and `host.add` (through the palette form).
 //! (through the palette form) for Add Host. Nothing here trusts a host key: a rejected key is
 //! shown with its reason, and Retry asks Core to try again, nothing more.
 
@@ -85,6 +86,13 @@ pub(super) struct HostEntry {
     pub link: Link,
     /// Why the host is not connected, from Core's typed error code.
     pub reason: Option<String>,
+}
+
+/// Stable saved-profile identity and launch endpoint retained on a pane for location history.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct SavedLocation {
+    pub id: String,
+    pub label: String,
 }
 
 /// The short reason a typed failure code stands for.
@@ -210,9 +218,9 @@ impl Item {
             Link::Local => vec![Action::Focus],
             Link::Connected if self.panes.is_empty() => vec![Action::OpenPane],
             Link::Connected => vec![Action::Focus, Action::OpenPane],
-            Link::Connecting => Vec::new(),
-            Link::Lost => vec![Action::Reconnect],
-            Link::KeyRejected | Link::Failed => vec![Action::Retry],
+            Link::Connecting => vec![Action::OpenPane],
+            Link::Lost => vec![Action::Reconnect, Action::OpenPane],
+            Link::KeyRejected | Link::Failed => vec![Action::Retry, Action::OpenPane],
             Link::Saved => vec![Action::OpenPane, Action::Connect],
         }
     }
@@ -222,11 +230,36 @@ impl Item {
     }
 }
 
-fn panes_on(app: &App, destination: Option<&str>) -> Vec<String> {
+fn panes_on(app: &App, host: Option<&HostEntry>) -> Vec<String> {
+    let Some(host) = host else {
+        return app
+            .panels
+            .rows
+            .iter()
+            .filter(|row| row.host.is_none())
+            .map(|row| row.pane.clone())
+            .collect();
+    };
+    let unambiguous = app
+        .conn
+        .hosts
+        .iter()
+        .filter(|candidate| candidate.destination == host.destination)
+        .count()
+        == 1;
     app.panels
         .rows
         .iter()
-        .filter(|row| row.host.as_deref() == destination)
+        .filter(|row| {
+            row.host.is_some()
+                && (row
+                    .saved_host
+                    .as_ref()
+                    .is_some_and(|saved| saved.id == host.id)
+                    || (unambiguous
+                        && row.saved_host.is_none()
+                        && row.host.as_deref() == Some(host.destination.as_str())))
+        })
         .map(|row| row.pane.clone())
         .collect()
 }
@@ -263,7 +296,7 @@ pub(super) fn items(app: &App) -> Vec<Item> {
         } else {
             host.link
         };
-        let panes = panes_on(app, Some(&host.destination));
+        let panes = panes_on(app, Some(host));
         let mut subtitle = format!(
             "{} \u{b7} {} \u{b7} {}",
             host.destination,
@@ -314,6 +347,18 @@ pub(super) fn host_call(item: &Item, action: Action) -> Option<(&'static str, Va
     }
 }
 
+fn open_saved_host_call(item: &Item, pane: &str) -> Option<(&'static str, Value)> {
+    Some((
+        "remote.open_session",
+        json!({
+            "host_id": item.id.as_deref()?,
+            "pane": pane,
+            "placement": "split",
+            "dir": "right"
+        }),
+    ))
+}
+
 // ---------------------------------------------------------------- the chip
 
 /// What the sidebar-footer chip and the rail tile show.
@@ -321,6 +366,8 @@ pub(super) fn host_call(item: &Item, action: Action) -> Option<(&'static str, Va
 pub(super) struct Chip {
     pub label: String,
     pub link: Option<Link>,
+    /// The pane has been restored locally; this is its last saved-host location, not a live route.
+    pub historical: bool,
 }
 
 impl Default for Chip {
@@ -328,6 +375,7 @@ impl Default for Chip {
         Self {
             label: format!("{LOCAL_HOST} \u{b7} local"),
             link: Some(Link::Local),
+            historical: false,
         }
     }
 }
@@ -335,28 +383,81 @@ impl Default for Chip {
 impl App {
     /// The focused pane's host, else this machine.
     pub(super) fn host_chip(&self) -> Chip {
-        let host = self
-            .panels
-            .focused_row()
-            .and_then(|row| row.host.as_deref());
-        match host {
-            None => Chip::default(),
-            Some(destination) => {
-                let (label, link) = self.host_of(destination);
-                Chip {
-                    label: match link {
-                        Some(link) => format!("{label} \u{b7} {}", link.word().to_lowercase()),
-                        None => label,
-                    },
-                    link,
+        match self.pane_location(self.panels.focused_row()) {
+            Some(mut chip) => {
+                if let Some(link) = chip.link {
+                    chip.label = format!("{} \u{b7} {}", chip.label, link.word().to_lowercase());
+                } else if chip.historical {
+                    chip.label.push_str(" \u{b7} last saved");
                 }
+                chip
             }
+            None => Chip::default(),
         }
     }
 
-    /// The name and state of the host a pane's destination names. A destination that is not
-    /// a saved host has a name and no state: Seyal knows nothing about that connection.
-    pub(super) fn host_of(&self, destination: &str) -> (String, Option<Link>) {
+    /// When a pane on a saved, connected host takes the focus, asks Core whether that
+    /// connection is still up (`host.status`, off the UI thread), so the chip does not keep
+    /// saying Connected over a transport that is gone. Once per change of host.
+    pub(super) fn probe_focused_host(&mut self) {
+        let row = self.panels.focused_row();
+        let destination = row.and_then(|row| row.host.clone());
+        if destination == self.conn.probed {
+            return;
+        }
+        self.conn.probed = destination.clone();
+        let id = row.and_then(|row| {
+            self.conn
+                .hosts
+                .iter()
+                .find(|host| {
+                    host.link == Link::Connected
+                        && row.saved_host.as_ref().map_or_else(
+                            || row.host.as_deref() == Some(host.destination.as_str()),
+                            |saved| saved.id == host.id,
+                        )
+                })
+                .map(|host| host.id.clone())
+        });
+        if let Some(id) = id {
+            self.launch_action("host.status".to_owned(), json!({"host_id": id}));
+        }
+    }
+
+    pub(super) fn refresh_hosts(&mut self) {
+        let list = self.call("host.list", json!({}));
+        self.conn.hosts = parse_hosts(&list);
+        self.force_dirty = true;
+    }
+
+    /// A pane header's actual route, or its explicitly historical saved location after restore.
+    pub(super) fn pane_location(&self, row: Option<&super::panels::PaneRow>) -> Option<Chip> {
+        let row = row?;
+        if let Some(destination) = row.host.as_deref() {
+            let (label, link) = if let Some(saved) = &row.saved_host {
+                // This is the state of the pane opened by the saved-profile action. A
+                // separately managed host connection may exist, but it is not this pane's state.
+                (saved.label.clone(), None)
+            } else {
+                // Preserve remote.session's existing destination badge, including a saved
+                // destination whose independent managed connection has a known state.
+                self.host_of(destination)
+            };
+            return Some(Chip {
+                label,
+                link,
+                historical: false,
+            });
+        }
+        row.saved_host.as_ref().map(|saved| Chip {
+            label: saved.label.clone(),
+            link: None,
+            historical: true,
+        })
+    }
+
+    /// Preserve the existing ad-hoc remote.session badge when its destination matches a profile.
+    fn host_of(&self, destination: &str) -> (String, Option<Link>) {
         match self
             .conn
             .hosts
@@ -373,40 +474,6 @@ impl App {
             }
             None => (super::panels::plain(destination, 120), None),
         }
-    }
-
-    /// When a pane on a saved, connected host takes the focus, asks Core whether that
-    /// connection is still up (`host.status`, off the UI thread), so the chip does not keep
-    /// saying Connected over a transport that is gone. Once per change of host.
-    pub(super) fn probe_focused_host(&mut self) {
-        let destination = self.panels.focused_row().and_then(|row| row.host.clone());
-        if destination == self.conn.probed {
-            return;
-        }
-        self.conn.probed = destination.clone();
-        let id = destination.and_then(|destination| {
-            self.conn
-                .hosts
-                .iter()
-                .find(|host| host.destination == destination && host.link == Link::Connected)
-                .map(|host| host.id.clone())
-        });
-        if let Some(id) = id {
-            self.launch_action("host.status".to_owned(), json!({"host_id": id}));
-        }
-    }
-
-    pub(super) fn refresh_hosts(&mut self) {
-        let list = self.call("host.list", json!({}));
-        self.conn.hosts = parse_hosts(&list);
-        self.force_dirty = true;
-    }
-
-    /// A pane header's location: only for a pane Core says runs on another host.
-    pub(super) fn pane_location(&self, row: Option<&super::panels::PaneRow>) -> Option<Chip> {
-        let destination = row?.host.as_deref()?;
-        let (label, link) = self.host_of(destination);
-        Some(Chip { label, link })
     }
 }
 
@@ -492,9 +559,16 @@ pub(super) fn draw_chip(
 
 /// The width the location chip wants: its name and state word.
 pub(super) fn location_width(chip: &Chip) -> f32 {
-    let word_w = chip
-        .link
-        .map_or(0.0, |link| kit::text_width(link.word(), 11.0) + 8.0);
+    let word_w = chip.link.map_or_else(
+        || {
+            if chip.historical {
+                kit::text_width("Last saved", 11.0) + 8.0
+            } else {
+                0.0
+            }
+        },
+        |link| kit::text_width(link.word(), 11.0) + 8.0,
+    );
     8.0 + 14.0 + kit::text_width(&chip.label, 11.0) + word_w + 8.0
 }
 
@@ -508,7 +582,10 @@ pub(super) fn draw_location(
     let [x, y, w, h] = rect;
     let height = 20.0_f32.min(h);
     let name_w = kit::text_width(&chip.label, 11.0);
-    let word = chip.link.map(Link::word);
+    let word = chip
+        .link
+        .map(Link::word)
+        .or(chip.historical.then_some("Last saved"));
     let word_w = word.map_or(0.0, |word| kit::text_width(word, 11.0) + 8.0);
     let full = 8.0 + 14.0 + name_w + word_w + 8.0;
     // The state word goes first when the room is short; the name keeps what is left.
@@ -1100,7 +1177,10 @@ impl App {
                     }
                     Action::OpenPane => {
                         self.set_overlay(Overlay::None);
-                        self.open_host_pane(&item.destination);
+                        let pane = self.focused.clone();
+                        if let Some((name, params)) = open_saved_host_call(&item, &pane) {
+                            self.action(name, params);
+                        }
                     }
                     Action::Connect | Action::Reconnect | Action::Retry => {
                         if let (Some((name, params)), Some(id)) =

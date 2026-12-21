@@ -328,6 +328,9 @@ impl Runtime {
                 // Where this pane runs: the ssh destination it was opened with.
                 row["host"] = json!(host);
             }
+            if !t["saved_host"].is_null() {
+                row["saved_host"] = t["saved_host"].clone();
+            }
             if let Some(session) = session {
                 let (child, foreground) = if remote { (None, None) } else { session.pids() };
                 if inspect

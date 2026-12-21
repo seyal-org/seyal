@@ -56,7 +56,6 @@ ALLOWED = {
     ("crates/seyal-core/tests/daemon.rs", """json!({"kind":"approve","title":"Run rm -rf build?","agent":"alpha"}),"""),
     ("crates/seyal-core/tests/finish_core.rs", """json!({"chord": "ctrl+alt+h", "action": "pane.zoom", "params": "rm -rf"})"""),
     ("crates/seyal-core/tests/fr_c.rs", """("claude", "x; rm -rf /"),"""),
-    ("crates/seyal-core/tests/state.rs", """let (_, _, s) = one_tab(&rt, &["/bin/sh", "-c", "echo 'rm -rf /precious'; sleep 30"]);"""),
     ("crates/seyal-core/tests/tools.rs", """json!({"name":"show","args":{"label":"x; rm -rf $(id)","path":"a"}}),"""),
     ("crates/seyal-core/tests/tools.rs", """assert!(text.contains("arg=[--label=x; rm -rf $(id)]"), "{text}");"""),
     ("crates/seyal-core/src/remote.rs", r"""assert_eq!(quote("a'b; rm -rf /"), "'a'\\''b; rm -rf /'");"""),

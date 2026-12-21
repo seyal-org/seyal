@@ -3,6 +3,38 @@
 use super::*;
 use crate::sync::LockExt;
 
+fn broadcast_confirmation_hosts(
+    hosts: &std::collections::BTreeMap<String, (String, Option<String>)>,
+) -> Vec<String> {
+    let mut counts = std::collections::BTreeMap::<&str, usize>::new();
+    for (label, _) in hosts.values() {
+        *counts.entry(label).or_default() += 1;
+    }
+    hosts
+        .values()
+        .map(|(label, route)| {
+            if counts.get(label.as_str()).copied().unwrap_or(0) > 1
+                && let Some(route) = route
+            {
+                let mut fields = route.splitn(4, '|');
+                let _id = fields.next();
+                let _endpoint = fields.next();
+                if let (Some(port), Some(jump)) = (fields.next(), fields.next()) {
+                    return format!(
+                        "{label} (port {port}, jump {})",
+                        if jump.is_empty() {
+                            "from SSH config"
+                        } else {
+                            jump
+                        }
+                    );
+                }
+            }
+            label.clone()
+        })
+        .collect()
+}
+
 impl Runtime {
     pub(super) fn pane_edit_arms(
         self: &Arc<Self>,
@@ -241,14 +273,44 @@ impl Runtime {
                         crate::terminal::paste::assess(&a.text)
                     };
                 // Typing into panes of several machines at once is a mutation on each of them.
-                let hosts: std::collections::BTreeSet<String> = {
+                let hosts: std::collections::BTreeMap<String, (String, Option<String>)> = {
                     let meta = self.st.meta.locked();
                     sessions
                         .iter()
                         .map(|(_, sid)| {
-                            meta.get(sid)
-                                .and_then(|m| m.host.clone())
-                                .unwrap_or_else(|| "local".into())
+                            meta.get(sid).map_or_else(
+                                || ("local".to_owned(), ("local".to_owned(), None)),
+                                |m| {
+                                    m.saved_host_route.as_ref().map_or_else(
+                                        || {
+                                            m.host.as_ref().map_or_else(
+                                                || ("local".to_owned(), ("local".to_owned(), None)),
+                                                |destination| {
+                                                    (
+                                                        format!("adhoc|{destination}"),
+                                                        (destination.clone(), None),
+                                                    )
+                                                },
+                                            )
+                                        },
+                                        |route| {
+                                            (
+                                                format!("saved|{route}"),
+                                                (
+                                                    format!(
+                                                        "{} [{}]",
+                                                        m.saved_host_label
+                                                            .as_deref()
+                                                            .unwrap_or("saved host"),
+                                                        m.host.as_deref().unwrap_or("saved route")
+                                                    ),
+                                                    Some(route.clone()),
+                                                ),
+                                            )
+                                        },
+                                    )
+                                },
+                            )
                         })
                         .collect()
                 };
@@ -259,7 +321,8 @@ impl Runtime {
                 if !reasons.is_empty() && !a.confirm {
                     return answer(
                         json!({"sent": [], "needs_confirm": true, "reasons": reasons,
-                        "unprotected_panes": plain, "hosts": hosts,
+                        "unprotected_panes": plain,
+                        "hosts": broadcast_confirmation_hosts(&hosts),
                         "next": "repeat with confirm:true to broadcast"}),
                     );
                 }
@@ -497,7 +560,10 @@ impl Runtime {
                     }
                     self.end_session(&entry.pane.session);
                 };
-                if self.session(&closed.pane.session).is_none() {
+                let sessions = self.sessions.locked();
+                if !sessions.contains_key(&closed.pane.session) {
+                    drop(sessions);
+                    self.prune_session_meta(&closed.pane.session);
                     return Err(err("not_found", "closed pane session has expired"));
                 }
                 let pane_id = closed.pane.id.clone();
@@ -509,13 +575,87 @@ impl Runtime {
                     closed.pane.clone(),
                 );
                 if let Err(e) = restore {
+                    drop(sessions);
                     self.undo_closed.locked().push_back(closed);
                     return Err(le(e));
                 }
+                drop(sessions);
                 json!({"pane":pane_id,"session":session_id})
             }
             other => return Err(err("unknown_method", format!("no action {other}"))),
         };
         Ok(Flow::Settled(out))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::broadcast_confirmation_hosts;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn broadcast_confirmation_distinguishes_same_label_port_and_jump_routes() {
+        let label = "builder [me@build.example]".to_owned();
+        let hosts = BTreeMap::from([
+            (
+                "saved|h1|me@build.example|ssh-config|jump-a".into(),
+                (
+                    label.clone(),
+                    Some("h1|me@build.example|ssh-config|jump-a".into()),
+                ),
+            ),
+            (
+                "saved|h2|me@build.example|2222|jump-a".into(),
+                (
+                    label.clone(),
+                    Some("h2|me@build.example|2222|jump-a".into()),
+                ),
+            ),
+            (
+                "saved|h3|me@build.example|2222|jump-b".into(),
+                (label, Some("h3|me@build.example|2222|jump-b".into())),
+            ),
+            (
+                "saved|h4|me@build.example|2222|".into(),
+                (
+                    "builder [me@build.example]".into(),
+                    Some("h4|me@build.example|2222|".into()),
+                ),
+            ),
+            (
+                "saved|h5|me@build.example|2222|none".into(),
+                (
+                    "builder [me@build.example]".into(),
+                    Some("h5|me@build.example|2222|none".into()),
+                ),
+            ),
+        ]);
+        let shown = broadcast_confirmation_hosts(&hosts);
+        assert_eq!(shown.len(), 5);
+        assert!(
+            shown
+                .iter()
+                .any(|label| label.ends_with("port ssh-config, jump jump-a)"))
+        );
+        assert!(
+            shown
+                .iter()
+                .any(|label| label.ends_with("port 2222, jump jump-a)"))
+        );
+        assert!(
+            shown
+                .iter()
+                .any(|label| label.ends_with("port 2222, jump jump-b)"))
+        );
+        assert!(
+            shown
+                .iter()
+                .any(|label| { label.ends_with("port 2222, jump from SSH config)") })
+        );
+        assert!(
+            shown
+                .iter()
+                .any(|label| label.ends_with("port 2222, jump none)"))
+        );
     }
 }

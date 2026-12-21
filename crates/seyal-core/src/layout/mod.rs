@@ -64,6 +64,18 @@ pub struct Pane {
     /// a cold restart starts the new shell there when it still exists.
     #[serde(default)]
     pub cwd: Option<String>,
+    /// Historical saved-host location for a pane launched with a saved profile. Cold restore
+    /// keeps this label for display while the restored process itself is local.
+    #[serde(default)]
+    pub saved_host: Option<SavedHost>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedHost {
+    pub id: String,
+    pub label: String,
+    /// Exact execution endpoint used at launch; later opens use the current profile instead.
+    pub endpoint: String,
 }
 
 impl Tab {

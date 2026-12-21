@@ -35,6 +35,16 @@ Review the actions, targets, and expiration before repeating the request with `"
 
 A client launched inside a Seyal pane can inherit `SEYAL_PANE_TOKEN`. Its pane grant can restrict the targets available to that client. A token bound to a connection is checked for expiry and revocation. See [Update Seyal](/help/updates/#before-restarting-the-service) before upgrading across policy revisions.
 
+### Allow one MCP client to open one saved host in one pane
+
+The shared MCP profile and the `mcp` token profile do not include `remote.open_session`. To allow this one action, issue an unprofiled custom token with exactly that action and both target IDs. (**Not in release 2026.12.16**)
+
+| Preview command | Availability |
+|---|---|
+| `seyal --ctl token.issue '{"label":"Saved SSH opener","kind":"agent","subject":"saved-ssh-opener","scopes":["read","control"],"actions":["remote.open_session"],"hosts":["HOST_ID"],"panes":["PANE_ID"],"ttl_secs":600}'` | **Not in release 2026.12.16** |
+
+Review the preview and repeat it with `"confirm":true` and the returned `"digest"`. The action needs both `read` and `control`; `core.restrict` cannot grant it, and a grant from the MCP profile remains denied. Start that MCP adapter with the issued secret as `SEYAL_TOKEN` and set `SEYAL_MCP_PROFILE=full` in its environment so discovery lists the allowed action. The discovery setting does not grant access. A narrower `SEYAL_SCOPES` may still reduce the grant. (**Not in release 2026.12.16**)
+
 ### Shared profile
 
 In release 2026.12.16, the shared profile is off by default. On the development branch, a fresh installation enables `mcp.grant` by default. Local adapters without a token can use the shared `mcp` profile on connection, and existing installations keep their prior choice. Actions that require approval still ask. The switch is **Settings > Agents > Integrate with installed agents**. (**Not in release 2026.12.16**)

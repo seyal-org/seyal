@@ -375,6 +375,71 @@ mod tests {
     use super::*;
 
     #[test]
+    fn overlapping_restored_resumes_keep_one_incumbent_and_its_pane_tree_record() {
+        let rt = Runtime::new();
+        let root = rt
+            .call(
+                "pane.new",
+                serde_json::json!({"argv":["/bin/sh", "-c", "sleep 30"]}),
+            )
+            .unwrap();
+        let parent_session = root["session"].as_str().unwrap().to_string();
+        let parent_pane = root["pane"].as_str().unwrap().to_string();
+        let child = with_origin(
+            &rt.pane_tree,
+            Origin {
+                pane: parent_pane,
+                session: parent_session.clone(),
+                reserved: true,
+            },
+            || {
+                rt.call(
+                    "pane.new",
+                    serde_json::json!({"argv":["/bin/sh", "-c", "sleep 30"]}),
+                )
+            },
+        )
+        .unwrap();
+        let session = child["session"].as_str().unwrap().to_string();
+        let pane = child["pane"].as_str().unwrap().to_string();
+        rt.st.meta.locked().get_mut(&session).unwrap().origin = Some("restored");
+
+        let gate = Arc::new(std::sync::Barrier::new(2));
+        *rt.session_start_checkpoint.lock().unwrap() = Some(Arc::new({
+            let gate = Arc::clone(&gate);
+            move |_, point, _| {
+                if point == crate::runtime::SessionStartCheckpoint::ProcessStarted {
+                    gate.wait();
+                }
+            }
+        }));
+        let resume = || {
+            let rt = Arc::clone(&rt);
+            let session = session.clone();
+            std::thread::spawn(move || {
+                rt.call(
+                    "session.resume",
+                    serde_json::json!({"session":session,"argv":["/bin/sh", "-c", "sleep 30"]}),
+                )
+            })
+        };
+        let first = resume();
+        let second = resume();
+        let results = [first.join().unwrap(), second.join().unwrap()];
+        assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
+        assert!(rt.pane_tree.locked().owns(&parent_session, &session));
+        assert!(rt.pane_tree.locked().children[&session].pane.as_deref() == Some(pane.as_str()));
+        assert!(
+            rt.model
+                .locked()
+                .panes
+                .iter()
+                .any(|p| p.id == pane && p.session == session)
+        );
+        let _ = rt.shutdown(std::time::Duration::from_secs(1));
+    }
+
+    #[test]
     fn closing_a_creator_preserves_in_flight_descendants_and_their_depth() {
         let tree = crate::lockrank::Ranked::new(
             crate::lockrank::rank::PANE_TREE,

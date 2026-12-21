@@ -25,6 +25,45 @@ fn health(rt: &Arc<Runtime>) -> Value {
     rt.call("core.health", json!({})).unwrap()
 }
 
+#[test]
+fn core_health_can_race_real_session_publication_with_rank_checks_enabled() {
+    let rt = Runtime::new();
+    let issued = rt
+        .call(
+            "token.issue",
+            json!({"label": "race", "kind": "agent", "subject": "race", "scopes": ["read", "task", "control"], "ttl_secs": 600}),
+        )
+        .unwrap();
+    let mut caller = crate::access::Caller::full();
+    caller.scopes = vec!["read".into(), "task".into(), "control".into()];
+    caller.token = Some(issued["token_id"].as_str().unwrap().to_string());
+    let before = crate::lockrank::violations();
+    let starter = {
+        let rt = rt.clone();
+        let caller = caller.clone();
+        std::thread::spawn(move || {
+            crate::access::with_caller(Some(caller), || {
+                for _ in 0..8 {
+                    let id = match sleeper(&rt) {
+                        Ok(id) => id,
+                        Err(error) => panic!("session start failed: {error}"),
+                    };
+                    assert!(rt.call("session.close", json!({"session": id})).is_ok());
+                }
+            });
+        })
+    };
+    for _ in 0..32 {
+        assert!(matches!(
+            health(&rt)["status"].as_str(),
+            Some("ok" | "degraded")
+        ));
+    }
+    assert!(starter.join().is_ok());
+    assert_eq!(crate::lockrank::violations(), before);
+    let _report = rt.shutdown(std::time::Duration::from_secs(2));
+}
+
 fn mark(d: &std::path::Path) -> u64 {
     std::fs::read_to_string(d.join("session-hwm"))
         .unwrap()
