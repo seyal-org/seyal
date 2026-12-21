@@ -4,7 +4,7 @@
 
 use serde_json::{Value, json};
 
-pub const USAGE: &str = "seyalctl config init|check|print [--changed]|path|reload\n       seyalctl hook install|uninstall claude|codex [--yes]   (without --yes: show the change only)";
+pub const USAGE: &str = "seyalctl config init|check|print [--changed]|path|reload\n       seyalctl hook install|uninstall <kind> [--yes]   (without --yes: show the change only)";
 
 /// Verbs that may run in-process when no daemon is reachable.
 pub fn offline_ok(method: &str) -> bool {
@@ -32,7 +32,7 @@ pub fn translate(group: &str, args: &[String]) -> Result<(String, Value), String
         ("config", Some("path")) => Ok(("config.path".into(), json!({}))),
         ("config", Some("reload")) => Ok(("config.reload".into(), json!({}))),
         ("hook", Some(verb @ ("install" | "uninstall"))) => {
-            let agent = word(1).ok_or("name the agent: claude or codex")?;
+            let agent = word(1).ok_or("name the agent kind for hook install or uninstall")?;
             Ok((
                 format!("hooks.{verb}"),
                 json!({"agent": agent, "confirm": flag("--yes")}),

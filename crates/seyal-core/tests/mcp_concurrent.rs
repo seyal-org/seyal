@@ -349,6 +349,17 @@ fn a_ninth_wait_gets_busy_while_the_reader_keeps_dispatching() {
 
 #[test]
 fn cancellation_ends_only_the_wait_with_the_matching_id() {
+    cancellation_reply(tool(2, "seyal_agent_wait"), -32800, "wait cancelled");
+}
+
+#[test]
+fn cancelling_a_prompt_wait_after_dispatch_leaves_the_outcome_unknown() {
+    let prompt = json!({"jsonrpc":"2.0","id":2,"method":"tools/call",
+        "params":{"name":"seyal_agent_prompt","arguments":{"agent":"a","text":"work","wait":true}}});
+    cancellation_reply(format!("{prompt}\n"), -32000, "outcome_unknown");
+}
+
+fn cancellation_reply(second: String, code: i32, message: &str) {
     let release = Latch::default();
     let finished = Arc::new(AtomicUsize::new(0));
     let (out, buf) = Out::new({
@@ -367,9 +378,7 @@ fn cancellation_ends_only_the_wait_with_the_matching_id() {
     // Release the cancellation line only once both calls have entered their waits.
     let mut input = Lockstep {
         pending: [format!("{cancel}\n").into_bytes()].into(),
-        cur: [tool(1, "seyal_agent_wait"), tool(2, "seyal_agent_wait")]
-            .concat()
-            .into_bytes(),
+        cur: [tool(1, "seyal_agent_wait"), second].concat().into_bytes(),
         eof: Some((finished.clone(), 2)),
         pos: 0,
         delivered: 2,
@@ -399,7 +408,8 @@ fn cancellation_ends_only_the_wait_with_the_matching_id() {
     .unwrap();
     let r = replies(&buf);
     assert_eq!(ids(&r), [2, 1]);
-    assert_eq!(r[0]["error"]["code"], -32800);
+    assert_eq!(r[0]["error"]["code"], code);
+    assert!(r[0]["error"]["message"].as_str().unwrap().contains(message));
     assert!(text(&r[1]).contains("\"cancelled\": false"));
 }
 
@@ -826,4 +836,92 @@ fn a_lost_daemon_is_not_a_refusal_and_reconnects_keep_the_restriction() {
     assert!(adapter.wait().unwrap().success());
     setup.call("core.stop", json!({})).ok();
     let _ = daemon.wait();
+}
+
+#[test]
+fn an_in_band_token_binds_every_wait_and_revoking_it_stops_them() {
+    use seyal_core::{limits::Gauges, runtime::Runtime, server};
+
+    let rt = Runtime::new();
+    rt.call("settings.set", json!({"key": "mcp.grant", "value": true}))
+        .unwrap();
+    let new_session = || {
+        rt.call(
+            "session.create",
+            json!({"argv": ["/bin/sh", "-c", "sleep 120"]}),
+        )
+        .unwrap()["session"]
+            .clone()
+    };
+    let (mine, other) = (new_session(), new_session());
+    let token = rt
+        .call(
+            "token.issue",
+            json!({"label": "t", "kind": "agent", "subject": "bot", "ttl_secs": 600,
+                   "scopes": ["read", "input"], "sessions": [mine]}),
+        )
+        .unwrap();
+    let socket = common::unique_socket("mcp-auth");
+    let gauges = Arc::new(Gauges::default());
+    std::thread::spawn({
+        let (rt, socket, gauges) = (rt.clone(), socket.clone(), gauges.clone());
+        move || server::serve_new_with(rt, &socket, gauges, || {}).unwrap()
+    });
+    common::wait_ready(&socket);
+    let (mut adapter, mut input, mut output) = real_adapter(&socket);
+    let wait = |s: &Value| json!({"session": s, "contains": "never", "timeout_ms": 100});
+
+    let bound = call_action(
+        &mut input,
+        &mut output,
+        1,
+        "core.auth",
+        json!({"token": token["token"]}),
+    );
+    assert!(!is_error(&bound), "{bound}");
+    // A wait runs on a new connection: the token's session list binds it there too.
+    let outside = call_action(&mut input, &mut output, 2, "session.wait", wait(&other));
+    assert!(is_error(&outside), "{outside}");
+    assert!(
+        !text(&outside).contains("timed_out"),
+        "the wait ran outside the token: {outside}"
+    );
+    let inside = call_action(&mut input, &mut output, 3, "session.wait", wait(&mine));
+    assert!(text(&inside).contains("timed_out"), "{inside}");
+    // A command needs `control`, which the token does not grant; nothing is created.
+    let before = rt.call("session.list", json!({})).unwrap().to_string();
+    let run = json!({"jsonrpc":"2.0","id":4,"method":"tools/call",
+        "params":{"name":"seyal_run_command","arguments":{"command":"true"}}});
+    writeln!(input, "{run}").unwrap();
+    let mut line = String::new();
+    output.read_line(&mut line).unwrap();
+    let run: Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(run["id"], 4);
+    assert!(is_error(&run), "{run}");
+    assert!(text(&run).contains("denied"), "{run}");
+    assert_eq!(
+        rt.call("session.list", json!({})).unwrap().to_string(),
+        before
+    );
+    // A second token is refused by the adapter itself and closes nothing.
+    let again = call_action(
+        &mut input,
+        &mut output,
+        5,
+        "core.auth",
+        json!({"token": token["token"]}),
+    );
+    assert!(text(&again).contains("already bound"), "{again}");
+    let still = call_action(&mut input, &mut output, 6, "session.wait", wait(&mine));
+    assert!(text(&still).contains("timed_out"), "{still}");
+    // Revoking the token reaches the waits.
+    rt.call("token.revoke", json!({"token_id": token["token_id"]}))
+        .unwrap();
+    let revoked = call_action(&mut input, &mut output, 7, "session.wait", wait(&mine));
+    assert!(is_error(&revoked), "{revoked}");
+    assert!(!text(&revoked).contains("timed_out"), "{revoked}");
+
+    drop(input);
+    assert!(adapter.wait().unwrap().success());
+    rt.shutdown(Duration::from_secs(5));
 }

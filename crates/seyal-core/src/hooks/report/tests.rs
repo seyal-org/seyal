@@ -513,13 +513,16 @@ fn an_event_that_cannot_be_cut_without_changing_its_meaning_is_not_reported() {
     );
 }
 
+fn payload_requiring_fit() -> Value {
+    Value::Object((0..64).map(|n| (format!("field{n}"), json!("padding"))).collect())
+}
+
 #[test]
 fn a_fitted_report_names_the_profile_it_was_fitted_against_and_a_whole_one_does_not() {
     let profile = prof(CLAUDE).unwrap();
     let needs = needs_of(&profile, "Stop").unwrap();
     assert_eq!(needs.revision.as_deref(), Some(profile_revision(&profile).as_str()));
-    let huge = json!({"last_assistant_message": "r".repeat(8000),
-        "pad": "x".repeat(70_000), "notification_type": "n"});
+    let huge = payload_requiring_fit();
     let report = hook_report("p1", CLAUDE, "Stop", &huge, || needs_of(&profile, "Stop")).unwrap();
     assert!(report_fits(&report));
     assert_eq!(report["hook"]["revision"], json!(profile_revision(&profile)));
@@ -537,7 +540,7 @@ fn a_fitted_report_names_the_profile_it_was_fitted_against_and_a_whole_one_does_
 fn a_report_refused_for_a_changed_profile_is_fitted_again_within_its_bounds() {
     use crate::{client::ClientError, proto::ErrorBody};
     let profile = prof(CLAUDE).unwrap();
-    let huge = json!({"last_assistant_message": "r".repeat(8000), "pad": "x".repeat(70_000)});
+    let huge = payload_requiring_fit();
     let run = |refusals: usize, more_time: bool| {
         let (mut probes, mut sent) = (0usize, Vec::new());
         let result = {

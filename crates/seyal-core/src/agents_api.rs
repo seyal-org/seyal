@@ -86,7 +86,6 @@ struct Interrupt {
     hard: bool,
 }
 /// Longest status message kept from a report, in bytes.
-const REPORT_MESSAGE_MAX: usize = 1000;
 /// Longest turn reply kept from a report, in bytes.
 pub(crate) const REPLY_MAX: usize = 8192;
 
@@ -230,6 +229,9 @@ impl Runtime {
         let screen = self.get(session)?.snapshot().screen;
         let pending = ReportedWork::new(Instant::now(), live_screen_fingerprint(&screen));
         let turn = TurnRecord::submitted(&screen_text(&screen), typed);
+        if crate::runtime::lifecycle::cancelled() {
+            return Err(err("not_ready", "caller cancelled before input was sent"));
+        }
         let result = send()?;
         self.x_per(name, session, |per| per.report_done = false);
         agent.submission_generation = generation;
@@ -591,18 +593,6 @@ impl Runtime {
             .collect()
     }
 
-    pub(crate) fn agent_json(
-        &self,
-        name: &str,
-        with_text: bool,
-        expected: Option<&str>,
-    ) -> CallResult {
-        self.retry_agent_sample(name, expected, |sid| {
-            self.agent_json_with_evidence(name, with_text, Some(sid))
-                .map(|(view, _)| view)
-        })
-    }
-
     pub(crate) fn agent_json_with_evidence(
         &self,
         name: &str,
@@ -628,9 +618,9 @@ impl Runtime {
             .ok_or_else(|| err("not_found", format!("no agent {name}")))?;
         self.check_agent_session(name, &ag.session, Some(&sid))?;
         evidence.check_agent(ag)?;
-        let mut v = json!({"agent": ag.name, "kind": ag.kind, "session": sid, "pane": ag.pane, "parent": ag.parent, "role": ag.role,
-            "lifetime": ag.lifetime, "state": st, "source": src, "state_secs": ag.state_since.elapsed().as_secs(), "age_secs": ag.created.elapsed().as_secs(),
-            "provider_session": ag.provider_session, "reported_message": ag.report.as_ref().map(|r| r.message.clone())});
+        let mut v = self.agent_view_identity(ag);
+        v["state"] = json!(st);
+        v["source"] = json!(src);
         if let Some(rule) = rule.filter(|_| !exited) {
             v["detection"] = json!({"rule": rule, "inferred": true});
         }
@@ -1011,9 +1001,7 @@ impl Runtime {
         a.state.validate_reply(a.reply.is_some())?;
         // The status line and the reply are claims: masked, then bounded, before they
         // are kept or shown.
-        let message = a
-            .message
-            .map(|m| crate::platform::clip(&self.scrub_text(&m), REPORT_MESSAGE_MAX));
+        let message = a.message.map(|m| self.report_message(&m));
         let reply = a
             .reply
             .map(|r| crate::platform::clip(&self.scrub_text(&r), REPLY_MAX))

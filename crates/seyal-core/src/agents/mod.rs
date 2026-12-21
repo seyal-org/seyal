@@ -204,6 +204,7 @@ pub(crate) struct Per {
     pub holder: Option<String>,
     pub token: String,
     pub report_path: Option<std::path::PathBuf>,
+    pub report_file_disabled: bool,
     pub report_offset: u64,
     pub report_file_epoch: u64,
     pub report_seq: u64,
@@ -247,6 +248,7 @@ impl Per {
             holder: None,
             token: random_token(),
             report_path: None,
+            report_file_disabled: false,
             report_offset: 0,
             report_file_epoch: 0,
             report_seq: 0,
@@ -413,7 +415,9 @@ impl Runtime {
     /// The existing `agent.get` view (state, source, text); no ext hooks.
     /// Manifest detection can only *raise* a block (a safety signal); it never hides one.
     pub(crate) fn x_view(self: &Arc<Self>, name: &str) -> CallResult {
-        self.x_view_in_session(name, None)
+        let mut view = self.agent_json(name, true, None)?;
+        self.add_reported_turn(name, &mut view);
+        Ok(view)
     }
 
     fn x_view_in_session(self: &Arc<Self>, name: &str, expected: Option<&str>) -> CallResult {
@@ -429,6 +433,11 @@ impl Runtime {
         expected: Option<&str>,
     ) -> Result<(Value, StateEvidence), ErrorBody> {
         let (mut v, evidence) = self.agent_json_with_evidence(name, true, expected)?;
+        self.add_reported_turn(name, &mut v);
+        Ok((v, evidence))
+    }
+
+    fn add_reported_turn(&self, name: &str, v: &mut Value) {
         let turn = self
             .ext
             .inner
@@ -440,7 +449,6 @@ impl Runtime {
         if let Some(t) = turn {
             v["turn"] = json!({"id": t, "source": "reported"});
         }
-        Ok((v, evidence))
     }
 
     /// Runs `f` on the agent's ext state, replacing it when another session now holds the name.
@@ -879,7 +887,7 @@ impl Runtime {
             .unwrap_or(READY_TIMEOUT_MS)
             .min(60_000);
         let token = random_token();
-        let dir = report_dir();
+        let dir = report_dir(self.st.dir.as_deref())?;
         let path = dir.join(format!("{name}-{}.rep", &token[..8]));
         let kind = p["kind"].as_str().unwrap_or("").to_string();
         let control = dir.join(format!("{name}-{}.ctl", &token[..8]));
@@ -1067,11 +1075,67 @@ fn executable_on_path(cmd: &str) -> bool {
 
 const READY_TIMEOUT_MS: u64 = 10_000;
 
-fn report_dir() -> std::path::PathBuf {
+/// Below the state directory, where agent report and control files live.
+pub(crate) const REPORT_DIR: &str = "agent-reports";
+
+/// The private directory an agent's report and control files go in: `agent-reports` in the state
+/// directory, or `seyal-agent-<pid>` in the temporary directory for a runtime without one. It is
+/// created 0700. One that already exists is used only if it is a directory (not a link) this user
+/// owns with no group or other access; it is never tightened or followed, so one someone else
+/// prepared is refused and nothing is started.
+fn report_dir(
+    state: Option<&std::path::Path>,
+) -> Result<std::path::PathBuf, crate::proto::ErrorBody> {
     use std::os::unix::fs::DirBuilderExt;
-    let d = std::env::temp_dir().join(format!("seyal-agent-{}", std::process::id()));
-    let _ = std::fs::DirBuilder::new().mode(0o700).create(&d);
-    d
+    let d = match state {
+        Some(s) => s.join(REPORT_DIR),
+        None => std::env::temp_dir().join(format!("seyal-agent-{}", std::process::id())),
+    };
+    match std::fs::DirBuilder::new().mode(0o700).create(&d) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(e) => {
+            return Err(err(
+                "denied",
+                format!(
+                    "cannot create the agent report directory {}: {e}; nothing was started",
+                    d.display()
+                ),
+            ));
+        }
+    }
+    if !crate::shell_integ::private_dir_ok(&d) {
+        return Err(err(
+            "denied",
+            format!(
+                "the agent report directory {} is not a private directory of this user (owner-only, not a link); remove it and try again; nothing was started",
+                d.display()
+            ),
+        ));
+    }
+    Ok(d)
+}
+
+/// Removes the report and control files an earlier run left in the state directory. Called only
+/// by a runtime that holds the directory's one-writer claim, so none belongs to a live agent; only
+/// inside a private directory, and at most 4096 entries.
+pub(crate) fn sweep_report_dir(state: &std::path::Path) {
+    let d = state.join(REPORT_DIR);
+    if !crate::shell_integ::private_dir_ok(&d) {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(&d) else {
+        return;
+    };
+    for e in entries.flatten().take(4096) {
+        let name = e.file_name();
+        let name = name.to_string_lossy();
+        if (name.ends_with(".rep") || name.ends_with(".ctl"))
+            && e.file_type().is_ok_and(|t| !t.is_dir())
+        {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
 }
 
 pub(crate) fn git_out(dir: &std::path::Path, args: &[&str]) -> Result<String, String> {

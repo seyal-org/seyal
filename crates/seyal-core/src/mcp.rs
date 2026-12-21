@@ -182,16 +182,17 @@ fn is_wait(msg: &Value) -> bool {
     }
 }
 
-/// Whether the request narrows the connection (`core.restrict`), which later waits must obey.
-fn is_restrict(msg: &Value) -> bool {
+/// The action this tool call dispatches. A command creates a pane before waiting.
+fn requested_action(msg: &Value) -> Option<&str> {
     if msg["method"] != "tools/call" {
-        return false;
+        return None;
     }
     let params = &msg["params"];
     let tool = params["name"].as_str().unwrap_or_default();
     match tool.strip_prefix("seyal_").unwrap_or(tool) {
-        "call" => params["arguments"]["action"].as_str() == Some("core.restrict"),
-        _ => action_name(tool) == Some("core.restrict"),
+        "call" => params["arguments"]["action"].as_str(),
+        "run_command" => Some("pane.new"),
+        _ => action_name(tool),
     }
 }
 
@@ -251,7 +252,7 @@ where
         let mut no_call = |_: &str, _: Value| -> Result<Value, String> {
             Err("this request does not use the daemon".into())
         };
-        let (mut queued, mut restrict_ticket) = (0u64, 0u64);
+        let (mut queued, mut narrowing_ticket) = (0u64, 0u64);
         let read_result = loop {
             if failed.load(SeqCst) {
                 break Ok(());
@@ -288,12 +289,12 @@ where
                 continue;
             }
             if !is_wait(&msg) {
-                let restricts = is_restrict(&msg);
+                let narrowing = matches!(requested_action(&msg), Some("core.restrict" | "core.auth"));
                 match tx.try_send(msg) {
                     Ok(()) => {
                         queued += 1;
-                        if restricts {
-                            restrict_ticket = queued;
+                        if narrowing {
+                            narrowing_ticket = queued;
                         }
                     }
                     Err(mpsc::TrySendError::Full(msg)) => send(request_error(
@@ -323,9 +324,9 @@ where
             active.push((id.clone(), cancellation.clone()));
             drop(active);
             let (waits, out, write_reply, make_call) = (&waits, &out, &write_reply, &make_call);
-            let (handled, after) = (&handled, restrict_ticket);
+            let (handled, after) = (&handled, narrowing_ticket);
             scope.spawn(move || {
-                // A restriction asked before this wait applies to it: let that request finish.
+                // A restriction or authentication requested before this wait must finish first.
                 let mut done = handled.0.locked();
                 while *done < after && !cancellation.is_cancelled() {
                     done = handled
@@ -335,6 +336,10 @@ where
                         .0;
                 }
                 drop(done);
+                let may_have_run = !cancellation.is_cancelled()
+                    && requested_action(&msg)
+                        .and_then(crate::policy::of_name)
+                        .is_none_or(|policy| policy.effect != crate::policy::Effect::Observe);
                 let reply = if cancellation.is_cancelled() {
                     None
                 } else {
@@ -347,10 +352,13 @@ where
                 active.retain(|(id, _)| *id != msg["id"]);
                 drop(active);
                 if cancelled {
-                    write_reply(
-                        &mut output,
-                        request_error(&msg["id"], -32800, "wait cancelled"),
-                    );
+                    let error = if may_have_run {
+                        request_error(&msg["id"], -32000,
+                            "outcome_unknown: stopped waiting after the request may have run; check its effects before retrying")
+                    } else {
+                        request_error(&msg["id"], -32800, "wait cancelled")
+                    };
+                    write_reply(&mut output, error);
                 } else if let Some(reply) = reply {
                     write_reply(&mut output, reply);
                 }

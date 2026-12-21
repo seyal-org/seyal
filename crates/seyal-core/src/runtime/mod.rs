@@ -410,6 +410,7 @@ impl Runtime {
             .max(hwm);
         let work = crate::work::Store::load(work_dir);
         let settings = crate::settings::Settings::load_for_install(settings_file, existing_install);
+        let claimed = claim.is_some();
         let rt = Arc::new(Runtime {
             life: lifecycle::Lifecycle::new(),
             extension_actions: Mutex::new(Default::default()),
@@ -500,6 +501,10 @@ impl Runtime {
         }
         if let Some(d) = &rt.st.dir {
             rt.restore_jobs(d.join("jobs"));
+            // Only the directory's one writer may remove files an earlier run left.
+            if claimed {
+                crate::agents::sweep_report_dir(d);
+            }
         }
         rt.drop_stale_pane_tokens();
         // The approved record of the consent settings exists from the first start, with or

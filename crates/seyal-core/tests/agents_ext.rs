@@ -1356,3 +1356,40 @@ fn delegation_refuses_to_submit_over_a_human_draft() {
     });
     assert!(!screen(&r, "child").contains("automated prompt"));
 }
+
+#[test]
+fn an_agent_report_directory_that_is_not_private_is_refused_before_anything_starts() {
+    use std::os::unix::fs::PermissionsExt;
+    let base = common::unique_dir("report-dir");
+    let r = seyal_core::runtime::Runtime::with_state(Some(base.join("state.json")));
+    let dir = base.join("agent-reports");
+    let start = |name: &str| {
+        r.call(
+            "agent.start",
+            json!({"name": name, "kind": "generic",
+            "argv": ["/bin/sh", "-c", "sleep 60"]}),
+        )
+    };
+    let none_started = || {
+        let list = r.call("agent.list", json!({})).unwrap();
+        assert_eq!(list.as_array().map(Vec::len), Some(0), "{list}");
+    };
+    // Open to everyone.
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o777)).unwrap();
+    assert_eq!(start("a").unwrap_err().code, "denied");
+    none_started();
+    // A link to a private directory.
+    std::fs::remove_dir(&dir).unwrap();
+    let real = base.join("elsewhere");
+    std::fs::create_dir(&real).unwrap();
+    std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::os::unix::fs::symlink(&real, &dir).unwrap();
+    assert_eq!(start("b").unwrap_err().code, "denied");
+    none_started();
+    // Its own private directory: the agent starts and reports there.
+    std::fs::remove_file(&dir).unwrap();
+    start("c").unwrap();
+    let env = r.call("agent.get", json!({"agent": "c"})).unwrap();
+    assert!(dir.is_dir(), "{env}");
+}

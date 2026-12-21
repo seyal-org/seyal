@@ -299,20 +299,31 @@ impl Runtime {
         kids.sort();
         let mut items = vec![];
         let mut states = vec![];
-        let mut all_settled = !kids.is_empty();
+        let mut known_settled = !kids.is_empty();
+        let mut pending = false;
         for k in &kids {
-            if let Ok((v, _)) = self.x_state(k) {
-                all_settled &= Self::lifecycle_settled(&v);
-                states.push(v["state"].as_str().unwrap_or("unknown").to_string());
-                items.push(json!({"agent": k, "state": v["state"], "source": v["source"]}));
-            } else {
-                all_settled = false;
+            match self.x_state(k) {
+                Ok((v, _)) => {
+                    known_settled &= Self::lifecycle_settled(&v);
+                    states.push(v["state"].as_str().unwrap_or("unknown").to_string());
+                    items.push(json!({"agent": k, "state": v["state"], "source": v["source"]}));
+                }
+                Err(ref e) if super::transient_state_error(e) => {
+                    pending = true;
+                    states.push("unknown".into());
+                    items.push(json!({"agent": k, "state": "unknown", "source": "observed",
+                        "sample_pending": true}));
+                }
+                Err(_) => known_settled = false,
             }
         }
+        let all_settled = known_settled && !pending;
         // One coalesced event per settle, not one per child.
         let emit = self.x_per(name, &sid, |per| {
             let fire = all_settled && !per.children_settled_emitted;
-            per.children_settled_emitted = all_settled;
+            if !known_settled || all_settled {
+                per.children_settled_emitted = all_settled;
+            }
             fire
         });
         if emit {

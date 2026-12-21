@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use super::ReportIdentity;
 use crate::{
     agent::{Agent, Report, ReportedWork, Source, State, exit_failure, lifecycle, wait_for},
-    runtime::{Runtime, screen_text},
+    runtime::{CallResult, Runtime, screen_text},
     sync::LockExt,
 };
 
@@ -154,5 +154,56 @@ impl Runtime {
         };
         agent.note_fresh_work(work, output_at);
         (agent.reported_work, agent.turn_record.activity())
+    }
+}
+
+impl Runtime {
+    pub(crate) fn agent_json(
+        &self,
+        name: &str,
+        with_text: bool,
+        expected: Option<&str>,
+    ) -> CallResult {
+        let sid = self.x_session(name)?;
+        self.check_agent_session(name, &sid, expected)?;
+        match self.retry_agent_sample(name, Some(&sid), |sid| {
+            self.agent_json_with_evidence(name, with_text, Some(sid))
+                .map(|(view, _)| view)
+        }) {
+            Err(ref e) if crate::agents::transient_state_error(e) => {
+                self.pending_agent_view(name, &sid, with_text)
+            }
+            result => result,
+        }
+    }
+
+    pub(super) fn agent_view_identity(&self, ag: &Agent) -> Value {
+        json!({"agent": ag.name, "kind": ag.kind, "session": ag.session, "pane": ag.pane,
+            "parent": ag.parent, "role": ag.role, "lifetime": ag.lifetime,
+            "state_secs": ag.state_since.elapsed().as_secs(), "age_secs": ag.created.elapsed().as_secs(),
+            "provider_session": ag.provider_session, "reported_message": ag.report.as_ref().map(|r| &r.message)})
+    }
+
+    fn pending_agent_view(&self, name: &str, sid: &str, with_text: bool) -> crate::runtime::CallResult {
+        let snap = self.get(sid)?.snapshot();
+        let agents = self.agents.locked();
+        let agent = agents.get(name).ok_or_else(|| crate::runtime::err("not_found", "agent disappeared"))?;
+        self.check_agent_session(name, &agent.session, Some(sid))?;
+        let mut view = self.agent_view_identity(agent);
+        view["state"] = json!(State::Unknown);
+        view["source"] = json!(Source::Observed);
+        view["lifecycle_state"] = json!(State::Unknown);
+        view["lifecycle_source"] = json!(Source::Observed);
+        view["submission_settled"] = json!(false);
+        view["sample_pending"] = json!(true);
+        view["process"] = json!({"exited": snap.exited});
+        view["submission"] = json!((agent.submission_generation != 0).then(|| crate::agent::Submission {
+            session: sid.to_owned(),
+            generation: agent.submission_generation,
+        }));
+        if with_text {
+            view["text"] = json!(screen_text(&snap.screen));
+        }
+        Ok(view)
     }
 }

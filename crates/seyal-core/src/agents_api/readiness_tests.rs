@@ -453,3 +453,108 @@ fn a_prompt_wait_counts_work_that_only_another_reader_sampled() {
     assert_eq!(finished.len(), 1, "{events}");
     assert_eq!(finished[0]["data"]["submission"], stamp);
 }
+
+#[test]
+fn a_report_message_is_masked_and_bounded_the_same_on_every_channel() {
+    let rt = Runtime::new();
+    rt.call("agent.start", json!({
+        "name": "msg", "kind": "generic", "argv": ["/bin/sh", "-c", "stty -echo; sleep 60"],
+    })).unwrap();
+    let (path, token) = rt.x_inner(|i| {
+        let p = &i.per["msg"];
+        (p.report_path.clone().unwrap(), p.token.clone())
+    });
+    let secret = format!("sk-{}", "A".repeat(24));
+    let message = format!("note {secret} https://u:p@example.com \u{7}{}", "m".repeat(5000));
+    let shown = |rt: &Arc<Runtime>| {
+        rt.call("agent.get", json!({"agent": "msg"})).unwrap()["reported_message"]
+            .as_str().unwrap().to_owned()
+    };
+    rt.call("agent.report", json!({"agent": "msg", "state": "working", "message": message})).unwrap();
+    let by_action = shown(&rt);
+    std::fs::write(&path, format!("{}\n",
+        json!({"token": token, "seq": 1, "state": "working", "message": message}))).unwrap();
+    rt.poll_report("msg", None).unwrap();
+    let by_file = shown(&rt);
+    assert_eq!(by_action, by_file);
+    assert!(by_file.len() <= 1000 && by_file.len() > 900, "{}", by_file.len());
+    assert!(!by_file.contains(&secret) && !by_file.contains("u:p@") && !by_file.contains('\u{7}'));
+    // A status line is never the turn's reply.
+    let stamp = rt.call("agent.prompt", json!({"agent": "msg", "text": "work"})).unwrap()["submission"].clone();
+    std::fs::write(&path, format!("{}\n", json!({"token": token, "seq": 2, "state": "idle",
+        "submission": stamp, "message": "only a status"}))).unwrap();
+    rt.poll_report("msg", None).unwrap();
+    let thread = rt.call("thread.get", json!({"agent": "msg", "role": "reply", "limit": 1})).unwrap();
+    assert!(!thread.to_string().contains("only a status"), "{thread}");
+}
+
+#[test]
+fn something_other_than_a_private_file_in_the_report_files_place_never_holds_the_reader() {
+    for (name, plant) in [
+        ("fifo-report", "fifo"),
+        ("link-report", "symlink"),
+        ("hardlink-report", "hardlink"),
+    ] {
+        let rt = Runtime::new();
+        let started = rt.call("agent.start", json!({
+            "name": name, "kind": "generic", "argv": ["/bin/sh", "-c", "stty -echo; echo '>'; sleep 60"],
+        })).unwrap();
+        let sid = started["session"].as_str().unwrap().to_owned();
+        let path = rt.x_inner(|i| i.per[name].report_path.clone().unwrap());
+        let _ = std::fs::remove_file(&path);
+        let elsewhere = path.with_extension("elsewhere");
+        std::fs::write(&elsewhere, "").unwrap();
+        match plant {
+            "fifo" => assert!(std::process::Command::new("mkfifo").arg(&path).status().unwrap().success()),
+            "symlink" => std::os::unix::fs::symlink(&elsewhere, &path).unwrap(),
+            _ => std::fs::hard_link(&elsewhere, &path).unwrap(),
+        }
+        // Two listings return promptly (each polls the report file).
+        let (tx, rx) = std::sync::mpsc::channel();
+        let lister = rt.clone();
+        std::thread::spawn(move || {
+            for _ in 0..2 {
+                let _ = lister.call("agent.list", json!({}));
+            }
+            let _ = tx.send(());
+        });
+        rx.recv_timeout(Duration::from_secs(10))
+            .unwrap_or_else(|_| panic!("{plant}: agent.list hung on the report file"));
+        // The file channel is closed for this agent, and nothing is left pending.
+        assert!(rt.x_inner(|i| i.per[name].report_file_disabled), "{plant}");
+        assert!(!rt.get(&sid).unwrap().snapshot().reports_pending, "{plant}");
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(&elsewhere);
+    }
+}
+
+#[test]
+fn a_pending_sample_retains_the_agent_and_does_not_repeat_child_settlement() {
+    let rt = Runtime::new();
+    let call = |m, p| rt.call(m, p).unwrap();
+    let start = |name, parent| call("agent.start", json!({"name":name,"parent":parent,
+        "kind":"generic","argv":["/bin/sh","-c","sleep 60"]}));
+    start("parent", None::<&str>);
+    let child = start("child", Some("parent"));
+    let submission = call("agent.prompt", json!({"agent":"child","text":"work"}))["submission"].clone();
+    call("agent.report", json!({"agent":"child","state":"idle","submission":submission,"seq":1}));
+    let children = || call("agent.children", json!({"agent":"parent"}));
+    let after = rt.last_seq();
+    assert_eq!(children()["all_children_settled"], true);
+    let session = rt.get(child["session"].as_str().unwrap()).unwrap();
+    let lease = session.begin_file_report_poll().unwrap();
+    let listed = call("agent.list", json!({}));
+    let row = listed.as_array().unwrap().iter().find(|v| v["agent"] == "child").unwrap();
+    assert_eq!(row["sample_pending"], true, "{row}");
+    let view = call("agent.get", json!({"agent":"child"}));
+    assert_eq!(view["lifecycle_state"], "unknown", "{view}");
+    let pending = children();
+    assert_eq!(pending["all_children_settled"], false, "{pending}");
+    assert_eq!(pending["children"][0]["sample_pending"], true, "{pending}");
+    drop(lease);
+    assert_eq!(children()["all_children_settled"], true);
+    let events = call("events.poll", json!({"after":after}));
+    let finishes = events.as_array().unwrap().iter()
+        .filter(|e| e["kind"] == "agent.children_settled").count();
+    assert_eq!(finishes, 1, "{events}");
+}

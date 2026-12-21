@@ -394,8 +394,13 @@ fn only_an_approver_may_change_what_hooks_an_existing_kind_installs() {
         })
     };
     let hooks = |dir: &str| json!({"version": 1, "kinds": {"zeta": {"command": [GONE], "hooks": profile(dir)}}});
-    // Adding a kind nobody launches yet stays a control action (its installer needs approval).
-    assert!(load(hooks(&settings_dir("a"))).is_ok());
+    // Adding a kind with a hook profile needs approval like changing one.
+    assert_eq!(load(hooks(&settings_dir("a"))).unwrap_err().code, "denied");
+    ok(
+        &r,
+        "agent.manifest_load",
+        json!({"json": hooks(&settings_dir("a")).to_string()}),
+    );
     // Pointing an existing kind's installer at another file, or removing it, does not.
     assert_eq!(load(hooks(&settings_dir("b"))).unwrap_err().code, "denied");
     let none = json!({"version": 1, "kinds": {"zeta": {"command": [GONE]}}});

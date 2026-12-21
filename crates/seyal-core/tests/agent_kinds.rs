@@ -315,3 +315,47 @@ fn a_changed_command_in_an_older_override_still_needs_approval_and_custom_kinds_
     store.load(&custom, "inline", None).unwrap();
     assert!(store.active.manifest.kinds["zeta"].hooks.is_none());
 }
+
+/// Lines that offer the built-in kinds as a closed choice (`claude|codex`, "claude or codex"): a
+/// contract, usage text or message telling a user that only those kinds exist.
+fn closed_kind_choices(text: &str) -> usize {
+    const FORMS: [&str; 4] = [
+        "claude|codex",
+        "codex|claude",
+        "claude or codex",
+        "codex or claude",
+    ];
+    text.lines()
+        .filter(|l| {
+            let l = l.to_ascii_lowercase();
+            FORMS.iter().any(|f| l.contains(f))
+        })
+        .count()
+}
+
+#[test]
+fn the_scanner_sees_a_closed_choice_of_kinds() {
+    assert_eq!(
+        closed_kind_choices(
+            "\"{agent:claude|codex, confirm?}\"\n\"name the agent: Claude or Codex\"\nlet x = 1;"
+        ),
+        2
+    );
+    assert_eq!(closed_kind_choices("seyalctl hook install <kind>"), 0);
+}
+
+#[test]
+fn no_contract_or_message_offers_only_the_built_in_kinds() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = vec![];
+    walk(&src, &mut files);
+    for f in files {
+        let rel = f.strip_prefix(&src).unwrap().to_string_lossy().into_owned();
+        let n = closed_kind_choices(&std::fs::read_to_string(&f).unwrap());
+        assert_eq!(
+            n, 0,
+            "{rel} offers the built-in agent kinds as a closed choice on {n} lines; \
+             take any manifest kind (`<kind>`) instead"
+        );
+    }
+}

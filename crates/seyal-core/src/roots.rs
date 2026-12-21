@@ -168,6 +168,8 @@ const STORES: &[&str] = &[
     "ext",
     "shell-integration",
     "hook-ownership",
+    // Agent report and control files: a token and claimed states for each running agent.
+    "agent-reports",
     ".seyal-state-version",
     "history",
     "keybindings.json",

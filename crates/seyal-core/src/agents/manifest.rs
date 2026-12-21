@@ -946,7 +946,7 @@ impl Default for Store {
     }
 }
 
-/// True when the two entries launch differently.
+/// True when the entries run, install or read differently.
 fn exec_differs(a: &KindManifest, b: &KindManifest) -> bool {
     let perms = |k: &KindManifest| -> Vec<(String, Vec<String>, bool)> {
         k.permissions
@@ -965,6 +965,19 @@ fn exec_differs(a: &KindManifest, b: &KindManifest) -> bool {
         || a.hooks != b.hooks
         || a.legacy_hooks != b.legacy_hooks
         || a.transcript != b.transcript
+}
+
+/// Kinds in `next` that would run, install or read differently from `current`; a kind `current`
+/// lacks is compared with an empty entry.
+fn exec_changed(current: &Manifest, next: &HashMap<String, KindManifest>) -> Vec<String> {
+    let none = KindManifest::default();
+    let mut out: Vec<String> = next
+        .iter()
+        .filter(|(k, new)| exec_differs(current.kinds.get(*k).unwrap_or(&none), new))
+        .map(|(k, _)| k.clone())
+        .collect();
+    out.sort();
+    out
 }
 
 /// The capability fields added after the first manifest release. An entry that omits one keeps
@@ -1023,30 +1036,26 @@ impl Store {
         Ok(incoming)
     }
 
-    /// Kinds already in the active manifest whose incoming entry would change what a launch
-    /// executes (command, resume form, model/effort/permission arguments) or which file a hook
-    /// installer edits and what it runs (the `hooks` profile), or which files `thread.transcript`
-    /// may read (the `transcript` profile). Screen-rule changes do not count:
-    /// they only affect how a screen is read. A manifest that does not parse yields no names
-    /// here; `load` reports that error itself.
+    /// Kinds whose incoming entry would change what Seyal runs for them, installs for them or reads
+    /// for them: a launch field (command, resume form, model/effort/permission arguments), the MCP
+    /// registration forms, the `hooks` and `legacy_hooks` profiles or the `transcript` profile,
+    /// compared with the active entry, or, for a kind not yet in the manifest, with an empty one
+    /// (so a new kind that declares any of them counts). Screen-rule and detection-only fields do
+    /// not count. A manifest that does not parse yields no names here; `load` reports that error.
     pub fn exec_changes(&self, text: &str) -> Vec<String> {
         let Ok(incoming) = self.parse_incoming(text) else {
             return Vec::new();
         };
-        let mut out: Vec<String> = incoming
-            .kinds
-            .iter()
-            .filter(|(k, new)| {
-                self.active
-                    .manifest
-                    .kinds
-                    .get(*k)
-                    .map_or_else(|| !new.mcp_add.is_empty(), |old| exec_differs(old, new))
-            })
-            .map(|(k, _)| k.clone())
-            .collect();
-        out.sort();
-        out
+        exec_changed(&self.active.manifest, &incoming.kinds)
+    }
+
+    /// Kinds `rollback` would change in the same sense: the previous manifest compared with the
+    /// active one. Kinds it would remove run nothing afterwards and do not count.
+    pub fn rollback_exec_changes(&self) -> Vec<String> {
+        self.history
+            .last()
+            .map(|previous| exec_changed(&self.active.manifest, &previous.manifest.kinds))
+            .unwrap_or_default()
     }
 
     /// Merges `text` over the active manifest (per kind) and activates it if valid.

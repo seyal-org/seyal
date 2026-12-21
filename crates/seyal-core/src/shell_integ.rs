@@ -70,7 +70,7 @@ fn uid() -> u32 {
 }
 
 /// A directory we own, not a link, with no group/other access.
-fn private_dir_ok(dir: &Path) -> bool {
+pub(crate) fn private_dir_ok(dir: &Path) -> bool {
     std::fs::symlink_metadata(dir)
         .is_ok_and(|m| m.is_dir() && m.uid() == uid() && m.mode() & 0o077 == 0)
 }

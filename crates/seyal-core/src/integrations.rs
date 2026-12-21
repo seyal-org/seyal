@@ -222,23 +222,39 @@ pub fn ensure_running(
     Err("could not start Seyal (is seyal-term or seyald installed next to seyal-mcp?)".into())
 }
 
-/// What the MCP client narrowed itself to with `core.restrict`, so the connections that carry its
-/// waits hold no more than the routine one. Bounded: repeats are not stored and the number of
-/// distinct restrictions is capped. A restriction that was refused, or sent with no trustworthy
-/// reply, may have left the routine connection with less than before (a refusal clears its
-/// grant), so later connections stay closed rather than hold more. Only a request that was
-/// provably never run leaves the record as it was.
+/// The token this adapter's environment binds it to (inside a pane, the pane's own), if any.
+fn env_token() -> Option<String> {
+    std::env::var("SEYAL_TOKEN")
+        .ok()
+        .or_else(|| std::env::var("SEYAL_PANE_TOKEN").ok())
+}
+
+/// What the MCP client narrowed itself to with `core.restrict`, and the token it bound itself to
+/// with `core.auth`, so the connections that carry its waits (and any reconnection) hold no more
+/// than the routine one. Bounded: repeats are not stored, the number of distinct restrictions is
+/// capped, and at most one token is kept. A restriction or token that was refused, or sent with no
+/// trustworthy reply, may have left the routine connection holding something later connections
+/// cannot reproduce, so later connections stay closed rather than hold more. Only a request that
+/// was provably never run leaves the record as it was.
 #[derive(Default)]
 struct Narrowing {
     applied: Vec<serde_json::Value>,
+    /// The parameters of the MCP client's own accepted `core.auth`: every later connection
+    /// presents them before anything else, as the routine connection holds that grant.
+    auth: Option<serde_json::Value>,
     failed: bool,
 }
 
 impl Narrowing {
     const MAX: usize = 32;
-    const CLOSED: &str = "a restriction was refused or may not have applied earlier in this session; restart the adapter";
+    const CLOSED: &str = "a restriction or token was refused or may not have applied earlier in this session; restart the adapter";
 
     const FULL: &str = "too many distinct restrictions in one session";
+
+    const BOUND: &str = "denied: this adapter is already bound to a token; restart the adapter to present another";
+
+    /// Largest `core.auth` parameters kept (a token secret and an optional subject).
+    const MAX_AUTH_BYTES: usize = 4096;
 
     /// Whether this restriction may be sent: a repeat always may, a new one while there is room.
     fn admits(&self, params: &serde_json::Value) -> bool {
@@ -262,6 +278,51 @@ impl Narrowing {
             Err(_) => self.failed = true,
         }
     }
+
+    /// Why the MCP client's `core.auth` is not sent, if it is not: the adapter is closed, or it
+    /// already holds a token (from its environment or an earlier `core.auth`; a connection takes
+    /// one), or the parameters are not a token presentation it can keep and present again.
+    fn refuses_auth(&self, env_bound: bool, params: &serde_json::Value) -> Option<&'static str> {
+        if self.failed {
+            return Some(Self::CLOSED);
+        }
+        if env_bound || self.auth.is_some() {
+            return Some(Self::BOUND);
+        }
+        let shaped = params.as_object().is_some_and(|o| {
+            o.get("token").is_some_and(serde_json::Value::is_string)
+                && o.iter()
+                    .all(|(k, v)| k == "token" || (k == "subject" && v.is_string()))
+        });
+        if !shaped || params.to_string().len() > Self::MAX_AUTH_BYTES {
+            return Some(
+                "invalid_params: core.auth through the adapter takes {token, subject?} of at most 4096 bytes",
+            );
+        }
+        None
+    }
+
+    /// Records the outcome of the MCP client's own `core.auth`. True when the adapter is now
+    /// closed: a refusal or an answer that cannot be trusted leaves the routine connection bound
+    /// to something no later connection could present.
+    fn record_auth(
+        &mut self,
+        params: serde_json::Value,
+        result: &Result<serde_json::Value, crate::client::ClientError>,
+    ) -> bool {
+        use crate::client::ClientError;
+        match result {
+            Ok(_) => {
+                self.auth = Some(params);
+                false
+            }
+            Err(ClientError::Connect(_) | ClientError::Link(_)) => false,
+            Err(_) => {
+                self.failed = true;
+                true
+            }
+        }
+    }
 }
 
 /// One connection's worth of adapter state: the daemon client and whether it has been restricted.
@@ -282,6 +343,11 @@ fn adapter_call(
         move |action: &str, params: Value| -> Result<Value, String> {
             if cancellation.as_ref().is_some_and(|c| c.is_cancelled()) {
                 return Err("wait cancelled".into());
+            }
+            if narrowed.lock().unwrap_or_else(|e| e.into_inner()).failed {
+                client = None;
+                restricted = false;
+                return Err(Narrowing::CLOSED.into());
             }
             if client.is_none() {
                 let _one_at_a_time = CONNECT.lock().unwrap_or_else(|e| e.into_inner());
@@ -307,16 +373,30 @@ fn adapter_call(
             if let Some(c) = client.as_mut()
                 && !restricted
             {
+                // What the MCP client did in-band binds this connection too; a refused or
+                // ambiguous step earlier in the session closes every new connection.
+                let (earlier, in_band) = {
+                    let n = narrowed.lock().unwrap_or_else(|e| e.into_inner());
+                    if n.failed {
+                        client = None;
+                        return Err(Narrowing::CLOSED.into());
+                    }
+                    (n.applied.clone(), n.auth.clone())
+                };
                 // Inside a pane, its own token (the one the CLI uses) binds this adapter too.
                 let mut authenticated = None;
-                if let Some(t) = std::env::var("SEYAL_TOKEN")
-                    .ok()
-                    .or_else(|| std::env::var("SEYAL_PANE_TOKEN").ok())
-                {
+                if let Some(t) = env_token() {
                     authenticated = Some(
                         c.call("core.auth", serde_json::json!({"token": t}))
                             .map_err(|e| e.to_string())?,
                     );
+                } else if let Some(auth) = &in_band {
+                    // The token the MCP client presented in-band, first, as the routine connection
+                    // holds it: nothing on this connection runs on the wider shared grant.
+                    if let Err(e) = c.call("core.auth", auth.clone()) {
+                        client = None;
+                        return Err(e.to_string());
+                    }
                 }
                 // By default the adapter holds the `mcp` profile (profiles.rs). One explicitly
                 // issued, single-action saved-host grant keeps only that action and its own targets.
@@ -346,6 +426,14 @@ fn adapter_call(
                 if let Ok(sc) = std::env::var("SEYAL_SCOPES") {
                     let list: Vec<&str> = sc.split(',').map(str::trim).collect();
                     restrict["scopes"] = serde_json::json!(list);
+                } else if in_band.is_some() {
+                    // A token presented first could add `spawn` (server.rs); the routine
+                    // connection, restricted before its token, never held it.
+                    restrict["scopes"] = serde_json::json!(
+                        crate::profiles::find("mcp")
+                            .map(|p| p.scopes)
+                            .unwrap_or_default()
+                    );
                 }
                 if let Err(e) = c.call("core.restrict", restrict) {
                     // Refused (not opted in): this connection now holds nothing. Drop it so the next
@@ -356,15 +444,6 @@ fn adapter_call(
                 restricted = true;
                 // What the MCP client already narrowed itself to binds this connection too: a
                 // wait must not see more than the routine calls beside it.
-                let earlier = {
-                    let n = narrowed.lock().unwrap_or_else(|e| e.into_inner());
-                    if n.failed {
-                        client = None;
-                        restricted = false;
-                        return Err(Narrowing::CLOSED.into());
-                    }
-                    n.applied.clone()
-                };
                 for restrict in earlier {
                     if let Err(e) = c.call("core.restrict", restrict) {
                         client = None;
@@ -381,16 +460,36 @@ fn adapter_call(
             {
                 return Err(Narrowing::FULL.into());
             }
+            if action == "core.auth"
+                && let Some(refusal) = narrowed
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .refuses_auth(env_token().is_some(), &params)
+            {
+                return Err(refusal.into());
+            }
             let Some(c) = client.as_mut() else {
                 return Err("not connected to seyald".to_string());
             };
             // Typed until the decision: a refusal, a lost reply and an unsent request differ.
             let r = c.call(action, params.clone());
-            if action == "core.restrict" {
-                narrowed
+            match action {
+                "core.restrict" => narrowed
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
-                    .record(params, &r);
+                    .record(params, &r),
+                "core.auth" => {
+                    let closed = narrowed
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .record_auth(params, &r);
+                    if closed {
+                        // The routine connection goes too, so every later call meets the latch.
+                        client = None;
+                        restricted = false;
+                    }
+                }
+                _ => {}
             }
             if r.as_ref().is_err_and(crate::client::ClientError::is_link) {
                 client = None;
@@ -423,6 +522,39 @@ pub fn mcp_stdio(app: Option<std::path::PathBuf>) -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod narrowing_tests {
+    #[test]
+    fn an_in_band_token_is_kept_once_and_a_refused_or_lost_one_closes_the_adapter() {
+        use crate::{client::ClientError, proto::ErrorBody};
+        let t = json!({"token": "s3cr3t"});
+        let mut n = Narrowing::default();
+        assert_eq!(n.refuses_auth(false, &t), None);
+        assert!(!n.record_auth(t.clone(), &Ok(json!({}))));
+        assert_eq!(n.auth, Some(t.clone()));
+        // One token per adapter, and none on top of the environment's.
+        assert_eq!(n.refuses_auth(false, &t), Some(Narrowing::BOUND));
+        assert_eq!(Narrowing::default().refuses_auth(true, &t), Some(Narrowing::BOUND));
+        // Only a token presentation that can be presented again is kept.
+        for bad in [json!({}), json!({"token": 1}), json!({"token": "t", "x": 1}),
+                    json!({"token": "t", "subject": 5}), json!({"token": "x".repeat(5000)})] {
+            assert!(Narrowing::default().refuses_auth(false, &bad).is_some(), "{bad}");
+        }
+        // Never sent: nothing changes.
+        for e in [ClientError::Link("broken pipe".into()),
+                  ClientError::Connect(std::io::Error::other("refused"))] {
+            let mut n = Narrowing::default();
+            assert!(!n.record_auth(t.clone(), &Err(e)));
+            assert!(!n.failed && n.auth.is_none());
+        }
+        // Refused, or no trustworthy reply: closed.
+        for e in [ClientError::Service(ErrorBody::new("auth_failed", "unknown token")),
+                  ClientError::OutcomeUnknown("lost".into())] {
+            let mut n = Narrowing::default();
+            assert!(n.record_auth(t.clone(), &Err(e)));
+            assert!(n.failed && n.auth.is_none());
+            assert_eq!(n.refuses_auth(false, &t), Some(Narrowing::CLOSED));
+        }
+    }
+
     use super::Narrowing;
     use serde_json::json;
 

@@ -419,7 +419,7 @@ impl Runtime {
             i.per
                 .get(name)
                 .filter(|p| p.session == sid)
-                .map(|p| (p.report_path.clone(), p.token.clone()))
+                .map(|p| (p.report_path.clone().filter(|_| !p.report_file_disabled), p.token.clone()))
         }) else {
             // There is no registered token for this occupant, so none of its
             // queued in-band claims can be accepted.
@@ -440,33 +440,62 @@ impl Runtime {
         }
         let Some(path) = path else { return Ok(()) };
         let session = self.get(&sid)?;
+        // Opened before the reader lease is claimed: the open never blocks (no link is followed,
+        // a FIFO opens non-blocking and is then refused), so nothing in the report file's place can
+        // hold the lease and keep the agent's reports pending.
+        let opened = open_report_file(&path);
         let poll = session
             .begin_file_report_poll()
             .ok_or_else(|| err("report_changed", "agent report file is being read"))?;
-        let Some((mut saved_offset, mut epoch)) = self.x_inner(|i| {
+        let Some((mut saved_offset, mut epoch, disabled)) = self.x_inner(|i| {
             i.per
                 .get(name)
                 .filter(|p| p.session == sid)
-                .map(|p| (p.report_offset, p.report_file_epoch))
+                .map(|p| (p.report_offset, p.report_file_epoch, p.report_file_disabled))
         }) else {
             return Err(err(
                 "agent_replaced",
                 "agent changed while polling its reports",
             ));
         };
+        if disabled {
+            poll.finish(false);
+            return Ok(());
+        }
         let read_error = |error| {
             err(
                 "report_changed",
                 format!("agent report file is temporarily unreadable: {error}"),
             )
         };
-        let mut f = match std::fs::File::open(&path) {
+        let mut f = match opened {
             Ok(file) => file,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound && !poll.had_backlog() => {
+            Err(ReportOpen::Missing) if !poll.had_backlog() => {
                 poll.finish(false);
                 return Ok(());
             }
-            Err(error) => return Err(read_error(error)),
+            Err(ReportOpen::Missing) => {
+                return Err(read_error(std::io::Error::from(
+                    std::io::ErrorKind::NotFound,
+                )));
+            }
+            Err(ReportOpen::Refused) => {
+                // Not this user's private regular file: the file channel is closed for this
+                // occupant (in-band reports and the screen go on), and its backlog with it.
+                self.x_inner(|i| {
+                    if let Some(p) = i
+                        .per
+                        .get_mut(name)
+                        .filter(|p| p.session == sid && p.report_path.as_ref() == Some(&path))
+                    {
+                        p.report_file_disabled = true;
+                        p.reports_rejected += 1;
+                    }
+                });
+                poll.finish(false);
+                return Ok(());
+            }
+            Err(ReportOpen::Failed(error)) => return Err(read_error(error)),
         };
         let len = f.metadata().map_err(read_error)?.len();
         if len < saved_offset {
@@ -632,9 +661,9 @@ impl Runtime {
         });
         if accepted {
             let (screen_gen, work_screen) = self.report_screen(sid, state);
-            let msg = v["message"].as_str().map(|m| sanitize(m, 200, false));
+            let msg = v["message"].as_str().map(|m| self.report_message(m));
             let reply = (correlated && matches!(state, State::Idle | State::Done | State::Failed))
-                .then(|| v["reply"].as_str().or(v["message"].as_str()))
+                .then(|| v["reply"].as_str())
                 .flatten()
                 .map(|s| crate::platform::clip(&self.scrub_text(s), crate::agents_api::REPLY_MAX))
                 .filter(|s| !s.trim().is_empty());
@@ -687,4 +716,41 @@ fn report_state(v: &Value) -> State {
         Some("failed") => State::Failed,
         _ => State::Unknown,
     }
+}
+
+impl Runtime {
+    /// A report's status line, from any channel: masked, without control characters or URL
+    /// credentials, at most 1000 bytes.
+    pub(crate) fn report_message(&self, m: &str) -> String {
+        crate::agents::sanitize(&self.scrub_text(m), 1000, false)
+    }
+}
+
+/// Why an agent's report file was not opened.
+enum ReportOpen {
+    /// Not there yet (the agent has not reported).
+    Missing,
+    /// A link, FIFO, device, hard-linked file or another user's file in its place.
+    Refused,
+    Failed(std::io::Error),
+}
+
+/// Opens an agent's report file without following a link or blocking on a FIFO, and only if it is
+/// this user's regular file with one link.
+fn open_report_file(path: &std::path::Path) -> Result<std::fs::File, ReportOpen> {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY)
+        .open(path)
+        .map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => ReportOpen::Missing,
+            _ if e.raw_os_error() == Some(libc::ELOOP) => ReportOpen::Refused,
+            _ => ReportOpen::Failed(e),
+        })?;
+    let m = file.metadata().map_err(ReportOpen::Failed)?;
+    if !m.is_file() || m.nlink() != 1 || m.uid() != crate::platform::sys::uid() {
+        return Err(ReportOpen::Refused);
+    }
+    Ok(file)
 }

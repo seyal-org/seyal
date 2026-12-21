@@ -69,6 +69,8 @@ Set `SEYAL_MCP_PROFILE=full` in the client environment to list all tools availab
 
 **Not in release 2026.12.16.** The stdio adapter can run up to eight waits on dedicated connections. Routine calls such as reads and lists use a separate connection and run in input order, with room for eight queued calls. Wait replies can arrive out of order. Match replies by their JSON-RPC `id`. The same grant applies to every connection.
 
+**Not in release 2026.12.16.** Presenting a token with `core.auth` binds the adapter to that token on future waits and reconnects. An adapter already bound to an environment or in-band token refuses a second presentation. If Seyal refuses the presentation or the result is uncertain, later calls require an adapter restart. Use a reusable token to authorize additional connections.
+
 **Not in release 2026.12.16.** A ninth outstanding wait receives JSON-RPC error `-32000` while routine calls can still run. A full routine queue also returns `-32000`. Retry after a call finishes. The reader handles `initialize`, `ping`, and cancellation directly.
 
 **Not in release 2026.12.16.** To cancel a wait, send a `notifications/cancelled` notification with the wait's original JSON-RPC ID in `params.requestId`. The matching wait ends with error `-32800` on its original ID. Other waits continue.
@@ -90,3 +92,5 @@ seyal --ctl settings.set '{"key":"mcp.grant","value":false}'
 Revoke individually issued tokens with `token.revoke` and the token ID. Change or remove the client's server configuration if it should no longer launch the adapter.
 
 Replace `seyal --ctl` with `seyalctl` for a Core runtime. See the [permission policy](https://github.com/seyal-org/seyal/blob/v2026.12.16/docs/mcp-permissions.md) for the complete shared profile and token behavior.
+
+**Not in release 2026.12.16.** Cancelling a wait after dispatching an action that can change state can return `outcome_unknown`. Inspect the target before retrying. For example, `agent.get` can show the submission stamp of a prompt that was already sent.

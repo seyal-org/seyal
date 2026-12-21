@@ -105,12 +105,25 @@ impl Runtime {
             }
             "agent.manifest_load" => self.x_manifest_load(p),
             "agent.manifest_rollback" => self
-                .x_inner(|i| i.manifest.rollback())
-                .map(|_| {
+                .x_inner(|i| {
+                    // Going back is a change too: restoring what a person approved away needs
+                    // approval again. Checked and applied under one lock.
+                    let changed = i.manifest.rollback_exec_changes();
+                    if !changed.is_empty() && !crate::access::current().has("approve") {
+                        return Err(err(
+                            "denied",
+                            format!(
+                                "rolling back changes what {} run, install or read; that needs the approve scope",
+                                changed.join(", ")
+                            ),
+                        ));
+                    }
+                    i.manifest.rollback().map_err(|e| err("conflict", e))
+                })
+                .map(|()| {
                     self.emit("agent.manifest", json!({"rolled_back": true}));
                     self.x_inner(|i| i.manifest.active_info())
-                })
-                .map_err(|e| err("conflict", e)),
+                }),
             _ => return None,
         })
     }
@@ -330,10 +343,22 @@ impl Runtime {
         let method = if let Some((path, seq, turn)) = control {
             use std::io::Write;
             let line = json!({"op": "cancel", "id": seq, "turn": turn}).to_string();
+            use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+            // Never through a link, never blocking on a FIFO, and only into a private file.
             std::fs::OpenOptions::new()
                 .append(true)
                 .create(true)
+                .mode(0o600)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY)
                 .open(&path)
+                .and_then(|f| {
+                    let m = f.metadata()?;
+                    if m.is_file() && m.nlink() == 1 && m.uid() == crate::platform::sys::uid() {
+                        Ok(f)
+                    } else {
+                        Err(std::io::Error::other("not a private regular file"))
+                    }
+                })
                 .and_then(|mut f| writeln!(f, "{line}"))
                 .map_err(|e| err("io", format!("control channel: {e}")))?;
             "adapter"
@@ -450,15 +475,16 @@ impl Runtime {
             _ => return Err(err("invalid_params", "give exactly one of path or json")),
         };
         let expect = p["sha256"].as_str();
-        // Changing what an existing kind launches is a change of authority: only a person or the
-        // app (`approve` scope) may do it; a token may still tune rules.
+        // Adding or changing what a kind runs, installs or reads is a change of authority: only a
+        // person or the app (`approve` scope) may do it; a token may still tune screen rules and
+        // add detection-only kinds.
         self.x_inner(|i| {
             let changed = i.manifest.exec_changes(&text);
             if !changed.is_empty() && !crate::access::current().has("approve") {
                 return Err(err(
                     "denied",
                     format!(
-                        "this manifest changes how {} launch; that needs the approve scope",
+                        "this manifest adds or changes what {} run, install or read; that needs the approve scope",
                         changed.join(", ")
                     ),
                 ));

@@ -5,7 +5,7 @@
 use crate::{client::Client, runtime::scripting, server};
 use serde_json::Value;
 
-const USAGE: &str = "usage: seyalctl [--json] [--standalone] <action> [json-params]\n       seyalctl work <create|list|get|link|decide|close|archive|search> ...   (work records)\n       seyalctl config init|check|print|path|reload   |   seyalctl hook install|uninstall claude|codex [--yes]\n       --standalone (or SEYAL_STANDALONE=1) runs the action in this process with no daemon: nothing persists, no detach/attach\n       seyalctl help [action] [--json]   describe actions (works without a daemon)\n       seyalctl completion bash|zsh|fish | events [after-seq] | skill | compat-pane <verb...> | compat-mux <verb...> | --version\nexit codes: 0 ok, 1 action error, 2 usage, 3 daemon unreachable, 4 denied, 5 not found";
+const USAGE: &str = "usage: seyalctl [--json] [--standalone] <action> [json-params]\n       seyalctl work <create|list|get|link|decide|close|archive|search> ...   (work records)\n       seyalctl config init|check|print|path|reload   |   seyalctl hook install|uninstall <kind> [--yes]\n       --standalone (or SEYAL_STANDALONE=1) runs the action in this process with no daemon: nothing persists, no detach/attach\n       seyalctl help [action] [--json]   describe actions (works without a daemon)\n       seyalctl completion bash|zsh|fish | events [after-seq] | skill | compat-pane <verb...> | compat-mux <verb...> | --version\nexit codes: 0 ok, 1 action error, 2 usage, 3 daemon unreachable, 4 denied, 5 not found";
 
 fn code_for(msg: &str) -> i32 {
     match msg.split(':').next().unwrap_or("") {
@@ -170,7 +170,7 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
             };
         }
         "setup" => {
-            // seyalctl setup [claude|codex] [--dry-run]: register Seyal's MCP server with the
+            // seyalctl setup [<kind>] [--dry-run]: register Seyal's MCP server with the
             // installed agent CLIs (idempotent). seyal-term does this on its own at start.
             let rest: Vec<String> = args.collect();
             let dry = rest.iter().any(|a| a == "--dry-run");

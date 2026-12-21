@@ -201,11 +201,99 @@ fn only_an_approver_may_change_what_an_existing_kind_launches() {
     let args = json!({"version": 1, "kinds": {"codex": {"model_args": ["--x", "{}"]}}});
     assert_eq!(load(args).unwrap_err().code, "denied");
     assert_eq!(ok(&r, "agent.manifest", json!({}))["sha256"], before);
-    // Reading rules differently, or adding a kind nobody launches yet, stays a control action.
+    // Reading rules differently, or adding a kind Seyal only detects, stays a control action.
     let rules = json!({"version": 1, "kinds": {"generic": {"rules": []}}});
     assert!(load(rules).is_ok());
-    let fresh = json!({"version": 1, "kinds": {"zeta": {"command": [GONE]}}});
-    assert!(load(fresh).is_ok());
+    let detected = json!({"version": 1, "kinds": {"eta": {"process_names": ["eta"]}}});
+    assert!(load(detected).is_ok());
+    // A new kind that runs, installs or reads anything needs approval like a changed one.
+    for fresh in [
+        json!({"zeta": {"command": [GONE]}}),
+        json!({"zeta": {"resume": [GONE, "--continue"]}}),
+        json!({"zeta": {"permissions": [{"name": "w", "args": ["--unsafe"], "weakens": true}]}}),
+    ] {
+        let m = json!({"version": 1, "kinds": fresh});
+        assert_eq!(load(m.clone()).unwrap_err().code, "denied", "{m}");
+    }
     // The approver can do the first.
     ok(&r, "agent.manifest_load", json!({"json": swap.to_string()}));
+}
+
+#[test]
+fn only_an_approver_may_roll_back_what_a_kind_runs() {
+    use seyal_core::access::{Caller, with_caller};
+    let r = rt();
+    let mut tuner = Caller::full();
+    tuner.scopes.retain(|s| s != "approve");
+    let as_tuner = |m: &str, p: Value| with_caller(Some(tuner.clone()), || r.call(m, p));
+    let zeta = |perms: Value| {
+        json!({"version": 1, "kinds": {"zeta": {
+        "command": [GONE], "permissions": perms, "default_permission": "default"}}})
+        .to_string()
+    };
+    let weak = json!([{"name": "default", "args": []}, {"name": "weak", "args": ["--unsafe"], "weakens": true}]);
+    ok(&r, "agent.manifest_load", json!({"json": zeta(weak)}));
+    // A person removes the weakening permission.
+    ok(
+        &r,
+        "agent.manifest_load",
+        json!({"json": zeta(json!([{"name": "default", "args": []}]))}),
+    );
+    let tightened = ok(&r, "agent.manifest", json!({}))["sha256"].clone();
+    // Going back would restore it: refused for a grant, and nothing changes.
+    assert_eq!(
+        as_tuner("agent.manifest_rollback", json!({}))
+            .unwrap_err()
+            .code,
+        "denied"
+    );
+    assert_eq!(ok(&r, "agent.manifest", json!({}))["sha256"], tightened);
+    // A rules-only load rolls back for the grant.
+    as_tuner(
+        "agent.manifest_load",
+        json!({"json": json!({"version": 1, "kinds": {"generic": {"rules": []}}}).to_string()}),
+    )
+    .unwrap();
+    as_tuner("agent.manifest_rollback", json!({})).unwrap();
+    assert_eq!(ok(&r, "agent.manifest", json!({}))["sha256"], tightened);
+    // A person may go back.
+    ok(&r, "agent.manifest_rollback", json!({}));
+    let presets = ok(&r, "agent.presets", json!({}));
+    let zeta = presets
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|k| k["kind"] == "zeta")
+        .unwrap();
+    assert_eq!(zeta["permissions"].as_array().unwrap().len(), 2, "{zeta}");
+}
+
+#[test]
+fn preset_verification_never_runs_a_kind_added_without_approval() {
+    use seyal_core::access::{Caller, with_caller};
+    use std::os::unix::fs::PermissionsExt;
+    let r = rt();
+    let dir = common::unique_dir("zeta-help");
+    let marker = dir.join("ran");
+    let prog = dir.join("zeta-help");
+    std::fs::write(&prog, format!("#!/bin/sh\ntouch '{}'\n", marker.display())).unwrap();
+    std::fs::set_permissions(&prog, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut tuner = Caller::full();
+    tuner.scopes.retain(|s| s != "approve");
+    let m = json!({"version": 1, "kinds": {"zeta": {"command": [prog.to_str().unwrap()]}}});
+    let e = with_caller(Some(tuner), || {
+        r.call("agent.manifest_load", json!({"json": m.to_string()}))
+    })
+    .unwrap_err();
+    assert_eq!(e.code, "denied");
+    let presets = ok(&r, "agent.presets", json!({"verify": true}));
+    assert!(
+        !presets
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|k| k["kind"] == "zeta"),
+        "{presets}"
+    );
+    assert!(!marker.exists(), "the daemon ran a command nobody approved");
 }
