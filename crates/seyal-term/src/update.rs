@@ -222,8 +222,8 @@ impl Notice {
 
     /// The line to show: the upgrade offer, or that nothing newer exists.
     pub(super) fn text(&self) -> String {
-        match self.running {
-            Some(running) if self.latest > running => format!(
+        match self.running.as_ref() {
+            Some(running) if self.latest.cmp(running).is_gt() => format!(
                 "Seyal {} is available (you have {running}) · run: {UPGRADE_COMMAND}",
                 self.latest
             ),
@@ -256,8 +256,8 @@ pub(super) fn check(
 
 /// Whether the automatic check has not run today. An unreadable or future date counts as not run,
 /// so a bad stored value never switches the check off for good.
-pub(super) fn due(last_check: &str, today: Version) -> bool {
-    Version::parse(last_check) != Some(today)
+pub(super) fn due(last_check: &str, today: &Version) -> bool {
+    Version::parse(last_check).as_ref() != Some(today)
 }
 
 /// The reply of a finished check, in the shape the window and `--ctl` read.
@@ -319,7 +319,7 @@ impl App {
             setting(self, "update.last_check_status")
                 .as_str()
                 .unwrap_or(""),
-            today,
+            &today,
         ) {
             return;
         }
@@ -420,7 +420,11 @@ mod tests {
         assert!(v("2026.12.16") > v("2026.12.15"));
         assert!(v("2027.01.01") > v("2026.12.31"));
         assert!(v("2026.02.28") < v("2026.10.01"));
-        assert_eq!(v("v2026.01.05").to_string(), "2026.01.05");\n        assert!(v("0.1.0-beta.2") > v("0.1.0-beta.1"));\n        assert!(v("0.1.0") > v("0.1.0-beta.2"));\n        assert!(v("0.2.0") > v("0.1.0"));\n        assert!(v("0.1.0-beta.1") > v("2026.12.21"));
+        assert_eq!(v("v2026.01.05").to_string(), "2026.01.05");
+        assert!(v("0.1.0-beta.2") > v("0.1.0-beta.1"));
+        assert!(v("0.1.0") > v("0.1.0-beta.2"));
+        assert!(v("0.2.0") > v("0.1.0"));
+        assert!(v("0.1.0-beta.1") > v("2026.12.21"));
     }
 
     #[test]
@@ -439,7 +443,16 @@ mod tests {
             "2026.04.31",
             "2025.02.29",
             "latest",
-            "v2026.12.16-rc1",\n            "0.1.0-rc.1",\n            "0.1.0-beta.01",\n            "0.1.0+build.1",\n            "0.1.0-rc.1",\n            "0.1.0-beta.01",\n            "0.1.0+build.1",
+            "v2026.12.16-rc1",
+            "0.1.0-rc.1",
+            "0.1.0-beta.01",
+            "0.1.0+build.1",
+            "0.1.0-rc.1",
+            "0.1.0-beta.01",
+            "0.1.0+build.1",
+            "0.1.0-rc.1",
+            "0.1.0-beta.01",
+            "0.1.0+build.1",
             "2026.12.1a",
             " 2026.12.16",
             "v v2026.12.16",
