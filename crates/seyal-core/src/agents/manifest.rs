@@ -20,13 +20,25 @@ const MAX_HOOK_EVENTS: usize = 32;
 const MAX_HOOK_RULES: usize = 64;
 const MAX_HOOK_VALUES: usize = 16;
 
+const MAX_LAST_LINE: usize = 8;
+const MAX_TAIL: usize = 200;
+/// The entry whose rules every kind shares.
+pub const GENERIC: &str = "generic";
+
+mod generic_rules;
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Rule {
     pub id: String,
     /// blocked | working | idle
     pub state: String,
-    /// Every string must appear (lower-case compare) in the tail.
+    /// Every string must appear (lower-case compare) in the tail. May be empty when `last_line`
+    /// is not.
+    #[serde(default)]
     pub contains: Vec<String>,
+    /// The last non-blank line of the tail, trimmed, equals one of these (lower-case compare).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub last_line: Vec<String>,
     #[serde(default = "tail_default")]
     pub tail: usize,
     #[serde(default = "conf_default")]
@@ -124,6 +136,23 @@ pub struct HookProfile {
     /// delivered through the pane's own report path can set it; see `agents/transcript.rs`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transcript_field: Option<String>,
+    /// Events installed only while `agent.hook_post_tool` is on (each runs a process per tool
+    /// call). `None` keeps the documented default, `OPT_IN_DEFAULT`; `[]` makes none opt-in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opt_in_events: Option<Vec<String>>,
+}
+
+/// The opt-in events of a profile that names none.
+pub(crate) const OPT_IN_DEFAULT: &[&str] = &["PostToolUse"];
+
+impl HookProfile {
+    /// Whether `event` is installed only while `agent.hook_post_tool` is on.
+    pub fn opt_in(&self, event: &str) -> bool {
+        match &self.opt_in_events {
+            Some(events) => events.iter().any(|e| e == event),
+            None => OPT_IN_DEFAULT.contains(&event),
+        }
+    }
 }
 
 /// How the older installer (`integration.hook_install`) writes a kind's hooks.
@@ -184,6 +213,11 @@ pub struct KindManifest {
     pub identify: Vec<String>,
     #[serde(default)]
     pub rules: Vec<Rule>,
+    /// Shared `generic` rules this kind does not use, by `id` (`"*"`: none of them). A rule of its
+    /// own with a shared rule's `id` replaces that rule for this kind. In a loaded `generic` entry
+    /// it removes active shared rules before the entry's own are merged in.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub drop_rules: Vec<String>,
     /// Supported adapter for queued replies while busy.
     #[serde(default)]
     pub queue: bool,
@@ -243,6 +277,7 @@ fn r(id: &str, state: &str, contains: &[&str], approve: &[&str], deny: &[&str]) 
     Rule {
         id: id.into(),
         state: state.into(),
+        last_line: vec![],
         contains: contains.iter().map(|s| s.to_string()).collect(),
         tail: 25,
         confidence: if state == "blocked" { "high" } else { "medium" }.into(),
@@ -337,6 +372,7 @@ fn hooks_claude() -> HookProfile {
     let n = "Notification";
     let ty = "notification_type";
     HookProfile {
+        opt_in_events: None,
         transcript_field: Some("transcript_path".into()),
         settings: path(&[".claude", "settings.json"]),
         events: vec![
@@ -402,6 +438,7 @@ fn hooks_claude() -> HookProfile {
 /// The second agent's hook data: no question or background event, so no such rows.
 fn hooks_codex() -> HookProfile {
     HookProfile {
+        opt_in_events: None,
         transcript_field: Some("transcript_path".into()),
         settings: path(&[".codex", "hooks.json"]),
         events: vec![
@@ -429,84 +466,7 @@ fn hooks_codex() -> HookProfile {
 impl Manifest {
     pub fn builtin() -> Manifest {
         let generic = KindManifest {
-            rules: vec![
-                r(
-                    "yn-prompt",
-                    "blocked",
-                    &["(y/n)"],
-                    &["y", "Enter"],
-                    &["n", "Enter"],
-                ),
-                r(
-                    "yn-prompt-brackets",
-                    "blocked",
-                    &["[y/n]"],
-                    &["y", "Enter"],
-                    &["n", "Enter"],
-                ),
-                r(
-                    "do-you-want",
-                    "blocked",
-                    &["do you want to"],
-                    &["Enter"],
-                    &["Escape"],
-                ),
-                r(
-                    "allow-this",
-                    "blocked",
-                    &["allow this"],
-                    &["Enter"],
-                    &["Escape"],
-                ),
-                r("approve", "blocked", &["approve"], &["Enter"], &["Escape"]),
-                r(
-                    "confirm",
-                    "blocked",
-                    &["press enter to confirm"],
-                    &["Enter"],
-                    &["Escape"],
-                ),
-                r(
-                    "dont-ask-again",
-                    "blocked",
-                    &["yes, and don't ask again"],
-                    &["Enter"],
-                    &["Escape"],
-                ),
-                // Not the bare word: a recorded idle screen lists a "/permissions" command.
-                r(
-                    "permission",
-                    "blocked",
-                    &["permission to"],
-                    &["Enter"],
-                    &["Escape"],
-                ),
-                r(
-                    "requires-permission",
-                    "blocked",
-                    &["requires permission"],
-                    &["Enter"],
-                    &["Escape"],
-                ),
-                r("esc-interrupt", "working", &["esc to interrupt"], &[], &[]),
-                r(
-                    "ctrlc-interrupt",
-                    "working",
-                    &["ctrl+c to interrupt"],
-                    &[],
-                    &[],
-                ),
-                r(
-                    "ctrlc-interrupt-dash",
-                    "working",
-                    &["ctrl-c to interrupt"],
-                    &[],
-                    &[],
-                ),
-                r("esc-cancel", "working", &["press esc to cancel"], &[], &[]),
-                r("working-paren", "working", &["working ("], &[], &[]),
-                r("thinking", "working", &["thinking"], &[], &[]),
-            ],
+            rules: generic_rules::rules(),
             ..Default::default()
         };
         let claude = KindManifest {
@@ -603,7 +563,7 @@ impl Manifest {
                 },
             );
         }
-        kinds.insert("generic".to_string(), generic);
+        kinds.insert(GENERIC.to_string(), generic);
         kinds.insert("claude".to_string(), claude);
         kinds.insert("codex".to_string(), codex);
         let wrappers = vec![
@@ -631,6 +591,27 @@ impl Manifest {
         }
     }
 
+    /// The rules that read `kind`'s screen, in order, each with where it comes from: the kind's
+    /// own (`"kind"`), then each shared rule it neither replaces (an own rule with that `id`) nor
+    /// drops (`drop_rules`, `"*"` for all). A kind with no entry reads the shared rules alone.
+    pub fn rules_for<'a>(
+        &'a self,
+        kind: &str,
+    ) -> impl Iterator<Item = (&'static str, &'a Rule)> + 'a {
+        let own = self.kinds.get(kind);
+        let own_rules: &'a [Rule] = own.map_or(&[], |k| k.rules.as_slice());
+        let drops: &'a [String] = own.map_or(&[], |k| k.drop_rules.as_slice());
+        let all = drops.iter().any(|d| d == "*");
+        let shared = self.kinds.get(GENERIC).filter(|_| kind != GENERIC && !all);
+        own_rules.iter().map(|r| ("kind", r)).chain(
+            shared
+                .into_iter()
+                .flat_map(|g| g.rules.iter())
+                .filter(move |r| !drops.contains(&r.id) && !own_rules.iter().any(|o| o.id == r.id))
+                .map(|r| ("generic", r)),
+        )
+    }
+
     /// Validates a parsed manifest (sizes, states, shapes).
     pub fn validate(&self) -> Result<(), String> {
         if self.version != 1 {
@@ -655,6 +636,15 @@ impl Manifest {
             }
             if m.rules.len() > MAX_RULES {
                 return Err(format!("{k}: too many rules"));
+            }
+            if m.drop_rules.len() > MAX_RULES {
+                return Err(format!("{k}: too many drop_rules"));
+            }
+            for d in &m.drop_rules {
+                if d.is_empty() {
+                    return Err(format!("{k}: drop_rules ids must be non-empty"));
+                }
+                s(d, "drop_rules id")?;
             }
             for x in m
                 .process_names
@@ -692,15 +682,27 @@ impl Manifest {
                         rule.id
                     ));
                 }
-                if rule.contains.is_empty() || rule.contains.iter().any(|c| c.is_empty()) {
+                if rule.contains.is_empty() && rule.last_line.is_empty() {
+                    return Err(format!("{k}/{}: give contains, last_line or both", rule.id));
+                }
+                if rule.contains.iter().any(|c| c.is_empty()) {
                     return Err(format!("{k}/{}: contains must be non-empty", rule.id));
                 }
-                if rule.tail == 0 || rule.tail > 200 {
-                    return Err(format!("{k}/{}: tail must be 1..=200", rule.id));
+                if rule.last_line.len() > MAX_LAST_LINE
+                    || rule.last_line.iter().any(|l| l.is_empty() || l.trim() != l)
+                {
+                    return Err(format!(
+                        "{k}/{}: last_line takes up to {MAX_LAST_LINE} trimmed, non-empty lines",
+                        rule.id
+                    ));
+                }
+                if rule.tail == 0 || rule.tail > MAX_TAIL {
+                    return Err(format!("{k}/{}: tail must be 1..={MAX_TAIL}", rule.id));
                 }
                 for c in rule
                     .contains
                     .iter()
+                    .chain(&rule.last_line)
                     .chain(&rule.approve_keys)
                     .chain(&rule.deny_keys)
                 {
@@ -843,6 +845,13 @@ fn validate_hooks(k: &str, h: &HookProfile) -> Option<String> {
             "{k}: hooks.transcript_field must be a plain payload field name"
         ));
     }
+    if let Some(list) = &h.opt_in_events
+        && (list.len() > MAX_HOOK_EVENTS || list.iter().any(|e| !plain(e, true)))
+    {
+        return Some(format!(
+            "{k}: hooks.opt_in_events takes at most {MAX_HOOK_EVENTS} plain event names"
+        ));
+    }
     for r in &h.rules {
         if !h
             .events
@@ -980,6 +989,58 @@ fn exec_changed(current: &Manifest, next: &HashMap<String, KindManifest>) -> Vec
     out
 }
 
+/// Shared rules after a loaded `generic` entry: `drop` removes active ones first (`"*"`: all),
+/// then each incoming rule replaces the one with its `id` in place, or is added after the rest.
+/// An entry that leaves a rule out keeps it: older manifests were written when part of this list
+/// was code no manifest could remove.
+fn merge_rules(active: &[Rule], incoming: &[Rule], drop: &[String]) -> Vec<Rule> {
+    let mut out: Vec<Rule> = if drop.iter().any(|d| d == "*") {
+        Vec::new()
+    } else {
+        active
+            .iter()
+            .filter(|r| !drop.contains(&r.id))
+            .cloned()
+            .collect()
+    };
+    for rule in incoming {
+        match out.iter_mut().find(|r| r.id == rule.id) {
+            Some(slot) => *slot = rule.clone(),
+            None => out.push(rule.clone()),
+        }
+    }
+    out
+}
+
+/// Losing an effective blocked rule can let automation type into an approval prompt. Compare both
+/// manifests' kinds because removing an entry can also remove its own blocked rules.
+fn weakened_blocking(before: &Manifest, after: &Manifest) -> Vec<String> {
+    let mut kinds: Vec<_> = before.kinds.keys().chain(after.kinds.keys()).collect();
+    kinds.sort_unstable();
+    kinds.dedup();
+    kinds
+        .into_iter()
+        .filter(|kind| {
+            let next: Vec<_> = after
+                .rules_for(kind)
+                .filter(|(_, rule)| rule.state == "blocked")
+                .collect();
+            before
+                .rules_for(kind)
+                .filter(|(_, rule)| rule.state == "blocked")
+                .any(|(_, old)| {
+                    !next.iter().any(|(_, new)| {
+                        old.id == new.id
+                            && old.contains == new.contains
+                            && old.last_line == new.last_line
+                            && old.tail == new.tail
+                    })
+                })
+        })
+        .cloned()
+        .collect()
+}
+
 /// The capability fields added after the first manifest release. An entry that omits one keeps
 /// what the kind already has; an entry that names it (an empty list, `null`) replaces it.
 const CAPABILITY_FIELDS: [&str; 6] = [
@@ -1032,6 +1093,9 @@ impl Store {
             if !named(transcript) {
                 kind.transcript = active.transcript.clone();
             }
+            if name == GENERIC {
+                kind.rules = merge_rules(&active.rules, &kind.rules, &kind.drop_rules);
+            }
         }
         Ok(incoming)
     }
@@ -1055,6 +1119,24 @@ impl Store {
         self.history
             .last()
             .map(|previous| exec_changed(&self.active.manifest, &previous.manifest.kinds))
+            .unwrap_or_default()
+    }
+
+    /// Names whose effective blocked rules would no longer match the same screens after a load.
+    pub fn weakened_blocking(&self, text: &str) -> Vec<String> {
+        let Ok(incoming) = self.parse_incoming(text) else {
+            return Vec::new();
+        };
+        let before = &self.active.manifest;
+        let mut after = before.clone();
+        after.kinds.extend(incoming.kinds);
+        weakened_blocking(before, &after)
+    }
+
+    pub fn rollback_weakened_blocking(&self) -> Vec<String> {
+        self.history
+            .last()
+            .map(|prior| weakened_blocking(&self.active.manifest, &prior.manifest))
             .unwrap_or_default()
     }
 
@@ -1128,6 +1210,19 @@ pub struct Detection {
     pub fingerprint: String,
 }
 
+impl Detection {
+    /// The lifecycle state this reads as: `Unknown` when no rule matched.
+    pub fn observed(&self) -> crate::agent::State {
+        use crate::agent::State;
+        match self.state {
+            "blocked" => State::Blocked,
+            "working" => State::Working,
+            "idle" => State::Idle,
+            _ => State::Unknown,
+        }
+    }
+}
+
 /// Replaces secret-looking words so evidence and reads do not leak them.
 pub fn redact(s: &str) -> (String, usize) {
     const KEYS: &[&str] = &[
@@ -1183,52 +1278,58 @@ pub fn redact(s: &str) -> (String, usize) {
 }
 
 impl Loaded {
-    /// Detects state for `kind` from `text`: kind rules first, then the generic ones; blocked
-    /// outranks working outranks idle. Returns the matching rule so it can be explained.
+    /// Detects state for `kind` from `text` with `rules_for(kind)`: blocked outranks working
+    /// outranks idle, and within a state the kind's rules come first. Returns the matching rule so
+    /// it can be explained.
     pub fn detect(&self, kind: &str, text: &str) -> Detection {
-        let lines: Vec<&str> = text.lines().collect();
-        let sets: Vec<(&'static str, &KindManifest)> = [("kind", kind), ("generic", "generic")]
-            .into_iter()
-            .filter_map(|(scope, k)| self.manifest.kinds.get(k).map(|m| (scope, m)))
-            .collect();
+        // Newest line first, lower-cased once; each distinct tail is joined once.
+        let lines: Vec<&str> = text.lines().rev().take(MAX_TAIL).collect();
+        let low: Vec<String> = lines.iter().map(|l| l.to_lowercase()).collect();
+        let mut joined: Vec<(usize, String)> = Vec::new();
         for want in ["blocked", "working", "idle"] {
-            for (scope, km) in &sets {
-                for rule in km.rules.iter().filter(|r| r.state == want) {
-                    let tail = lines
-                        .iter()
-                        .rev()
-                        .take(rule.tail)
-                        .copied()
-                        .collect::<Vec<_>>();
-                    let low = tail.join("\n").to_lowercase();
-                    if rule
-                        .contains
-                        .iter()
-                        .all(|c| low.contains(&c.to_lowercase()))
-                    {
-                        let ev: Vec<String> = tail
-                            .iter()
-                            .rev()
-                            .filter(|l| {
-                                let ll = l.to_lowercase();
-                                rule.contains.iter().any(|c| ll.contains(&c.to_lowercase()))
-                            })
-                            .map(|l| redact(l.trim()).0.chars().take(200).collect())
-                            .collect();
-                        let fp = sha_hex(&[&rule.id, &ev.join("\n")])[..16].to_string();
-                        return Detection {
-                            state: match want {
-                                "blocked" => "blocked",
-                                "working" => "working",
-                                _ => "idle",
-                            },
-                            rule: Some(rule.clone()),
-                            scope,
-                            evidence: ev,
-                            fingerprint: fp,
-                        };
+            for (scope, rule) in self
+                .manifest
+                .rules_for(kind)
+                .filter(|(_, r)| r.state == want)
+            {
+                let n = rule.tail.min(low.len());
+                let at = match joined.iter().position(|(t, _)| *t == n) {
+                    Some(i) => i,
+                    None => {
+                        joined.push((n, low[..n].join("\n")));
+                        joined.len() - 1
                     }
+                };
+                let last_at = low[..n].iter().position(|l| !l.trim().is_empty());
+                let last = last_at.map(|i| low[i].trim());
+                let hit = rule
+                    .contains
+                    .iter()
+                    .all(|c| joined[at].1.contains(&c.to_lowercase()))
+                    && (rule.last_line.is_empty()
+                        || last
+                            .is_some_and(|l| rule.last_line.iter().any(|w| l == w.to_lowercase())));
+                if !hit {
+                    continue;
                 }
+                let ev: Vec<String> = (0..n)
+                    .rev()
+                    .filter(|&i| {
+                        rule.contains
+                            .iter()
+                            .any(|c| low[i].contains(&c.to_lowercase()))
+                            || (!rule.last_line.is_empty() && Some(i) == last_at)
+                    })
+                    .map(|i| redact(lines[i].trim()).0.chars().take(200).collect())
+                    .collect();
+                let fp = sha_hex(&[&rule.id, &ev.join("\n")])[..16].to_string();
+                return Detection {
+                    state: want,
+                    rule: Some(rule.clone()),
+                    scope,
+                    evidence: ev,
+                    fingerprint: fp,
+                };
             }
         }
         Detection {

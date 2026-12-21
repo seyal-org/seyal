@@ -769,6 +769,7 @@ fn a_reinstall_under_a_smaller_profile_drops_the_event_it_no_longer_lists() {
 
 fn shared_profile(events: &[(&str, &str)]) -> HookProfile {
     HookProfile {
+        opt_in_events: None,
         settings: vec![".shared-agents".into(), "hooks.json".into()],
         events: events
             .iter()
@@ -1101,5 +1102,61 @@ fn an_older_ledger_without_kinds_is_adopted_where_one_kind_uses_the_file() {
     assert_eq!(
         serde_json::from_slice::<Value>(&std::fs::read(&f).unwrap()).unwrap(),
         theirs
+    );
+}
+
+#[test]
+fn a_profile_names_its_own_opt_in_events() {
+    let events = |d: &Value| {
+        let mut k: Vec<String> = d["hooks"]
+            .as_object()
+            .map(|o| o.keys().cloned().collect())
+            .unwrap_or_default();
+        k.sort();
+        k
+    };
+    let mut p = shared_profile(&[("Start", "working"), ("Heavy", "working")]);
+    p.opt_in_events = Some(vec!["Heavy".into()]);
+    assert_eq!(
+        events(&merge(&json!({}), "zeta", &p, true, false).unwrap()),
+        ["Start"]
+    );
+    assert_eq!(
+        events(&merge(&json!({}), "zeta", &p, true, true).unwrap()),
+        ["Heavy", "Start"]
+    );
+    // The persisted ownership ledger lets a subsequent install remove the opt-in handler.
+    let home = tmp("opt-in");
+    let file = target(&p, &home);
+    let install = |post_tool| {
+        run(
+            &home,
+            &home.join("state"),
+            Some(&p),
+            &A {
+                agent: "zeta".into(),
+                confirm: true,
+            },
+            true,
+            post_tool,
+            false,
+        )
+        .unwrap();
+        let doc = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        events(&doc)
+    };
+    assert_eq!(install(true), ["Heavy", "Start"]);
+    assert_eq!(install(false), ["Start"]);
+    // No field: the documented default applies to any kind.
+    let q = shared_profile(&[("Start", "working"), ("PostToolUse", "working")]);
+    assert_eq!(
+        events(&merge(&json!({}), "zeta", &q, true, false).unwrap()),
+        ["Start"]
+    );
+    // An empty list: nothing waits for the setting.
+    p.opt_in_events = Some(vec![]);
+    assert_eq!(
+        events(&merge(&json!({}), "zeta", &p, true, false).unwrap()),
+        ["Heavy", "Start"]
     );
 }

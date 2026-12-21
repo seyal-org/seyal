@@ -41,10 +41,6 @@ pub(crate) const MAX_FILE: u64 = 4 * 1024 * 1024;
 /// the event's JSON with the profile's rules.
 const HOOK: &str = "hook";
 
-/// The event installed only when `agent.hook_post_tool` is on: it runs a process after every tool
-/// call, so it is opt-in. It is the precise signal that a permission request was answered.
-const OPT_IN: &str = "PostToolUse";
-
 /// The state a hook event reports, with its wait (the `wait` of `pane.report`).
 #[derive(Debug, PartialEq)]
 pub struct Mapped {
@@ -904,7 +900,7 @@ fn merge_with_spans(
         .events
         .iter()
         .map(|e| {
-            let wanted = install && (post_tool || e.event != OPT_IN);
+            let wanted = install && (post_tool || !profile.opt_in(&e.event));
             (
                 e.event.clone(),
                 wanted.then(|| command(agent, &e.event, &e.report)),

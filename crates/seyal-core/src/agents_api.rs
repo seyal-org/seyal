@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use crate::{
     agent::{
         Agent, Lifetime, Limits, Report, ReportDetails, ReportedWork, Source, State, TurnRecord,
-        lifecycle, observe, resolve_at, settle_idle, valid_name, wait_for,
+        lifecycle, resolve_at, settle_idle, valid_name, wait_for,
     },
     engine::api::{Key, KeyPress, Mods},
     runtime::{CallResult, Runtime, err, params, screen_text},
@@ -278,18 +278,11 @@ impl Runtime {
         Ok(reports)
     }
 
+    /// What the active manifest's screen rules make of `text` for `kind`, and the rule that
+    /// matched. The manifest is the only list: there are no other markers.
     fn observe_agent_screen(&self, kind: &str, text: &str) -> (State, Option<String>) {
-        let observed = observe(text);
-        if observed == State::Blocked {
-            return (observed, None);
-        }
         let detection = self.x_inner(|i| i.manifest.active.detect(kind, text));
-        match (detection.state, detection.rule) {
-            ("blocked", Some(rule)) => (State::Blocked, Some(rule.id)),
-            ("working", Some(rule)) => (State::Working, Some(rule.id)),
-            ("idle", Some(rule)) if observed != State::Working => (State::Idle, Some(rule.id)),
-            _ => (observed, None),
-        }
+        (detection.observed(), detection.rule.map(|r| r.id))
     }
 
     /// Current status and actionable lifecycle projection for the same snapshot.
@@ -390,7 +383,8 @@ impl Runtime {
             (live_observed, snap.screen.scroll.offset == 0),
             snap.exited,
             generation != 0,
-            input_echo || awaiting_reported_idle
+            input_echo
+                || awaiting_reported_idle
                 || (!shell_back
                     && reported_work.is_some_and(|work| work.awaits_live_output(&text, &snap))),
             lim,
@@ -481,12 +475,16 @@ impl Runtime {
             .as_ref()
             .is_some_and(|r| matches!(r.state, State::Idle | State::Done | State::Failed));
         let idle_prompt = live && raw_observed == State::Idle;
-        let settling = idle_prompt && observed == State::Unknown
-            && action_state == State::Unknown && ag.last_state == State::Working;
-        let work_ended = if idle_prompt && ag.last_state == State::Working
+        let settling = idle_prompt
+            && observed == State::Unknown
+            && action_state == State::Unknown
+            && ag.last_state == State::Working;
+        let work_ended = if idle_prompt
+            && ag.last_state == State::Working
             && (settling || action_state == State::Idle)
         {
-            *ag.observed_work_ended.get_or_insert(snap.output_at.unwrap_or(now))
+            *ag.observed_work_ended
+                .get_or_insert(snap.output_at.unwrap_or(now))
         } else {
             ag.observed_work_ended = None;
             now
@@ -875,12 +873,10 @@ impl Runtime {
                 self.observe_agent_screen(&kind, &text).0
             };
             // Work counts once for the submission, whichever reader sampled it.
-            let fresh = reported_work
-                .filter(|_| !input_echo)
-                .and_then(|work| {
-                    work.fresh_output(observed, &text, &snap)
-                        .map(|at| (work, at))
-                });
+            let fresh = reported_work.filter(|_| !input_echo).and_then(|work| {
+                work.fresh_output(observed, &text, &snap)
+                    .map(|at| (work, at))
+            });
             let (reported_work, activity) = match fresh {
                 Some((work, at)) => self.retain_seen_work(name, submission, work, at),
                 None => (reported_work, turn.activity()),

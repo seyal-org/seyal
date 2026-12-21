@@ -89,3 +89,5 @@ For access limited to a specific client, issue a scoped token. See [MCP setup an
 ## Resume a provider conversation
 
 Seyal knows launch forms for Claude Code and Codex when you supply a provider session ID to `agent.start` as `resume`. Use the ID from the agent provider, which differs from Seyal's agent name, pane ID, and terminal session ID. Live provider resume is unverified. Keep the provider's own resume instructions available when recovering after a service restart.
+
+**Not in release 2026.12.16.** Set `hooks.opt_in_events` to the hook events installed only when `agent.hook_post_tool` is on. The default is `["PostToolUse"]`. An empty list installs all profile events regardless of that setting.

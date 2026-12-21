@@ -437,14 +437,10 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
                 let _ = c.set_reply_timeout(Some(left()));
                 c.call("pane.report", request)
             };
-            let sent = crate::hooks::send_hook_report(
-                &pane,
-                kind,
-                event,
-                &payload,
-                &mut call,
-                &|| begun.elapsed() < HOOK_DEADLINE,
-            );
+            let sent =
+                crate::hooks::send_hook_report(&pane, kind, event, &payload, &mut call, &|| {
+                    begun.elapsed() < HOOK_DEADLINE
+                });
             return match sent {
                 Ok(_) => Ok(()),
                 Err(crate::hooks::SendFailure::NotReported(not_reported)) => {

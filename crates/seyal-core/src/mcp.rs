@@ -289,7 +289,8 @@ where
                 continue;
             }
             if !is_wait(&msg) {
-                let narrowing = matches!(requested_action(&msg), Some("core.restrict" | "core.auth"));
+                let narrowing =
+                    matches!(requested_action(&msg), Some("core.restrict" | "core.auth"));
                 match tx.try_send(msg) {
                     Ok(()) => {
                         queued += 1;

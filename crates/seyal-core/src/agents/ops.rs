@@ -118,6 +118,16 @@ impl Runtime {
                             ),
                         ));
                     }
+            let weakened = i.manifest.rollback_weakened_blocking();
+            if !weakened.is_empty() && !crate::access::current().has("approve") {
+                return Err(err(
+                    "denied",
+                    format!(
+                        "rolling back stops {} reading some prompts as blocked; that needs the approve scope",
+                        weakened.join(", ")
+                    ),
+                ));
+            }
                     i.manifest.rollback().map_err(|e| err("conflict", e))
                 })
                 .map(|()| {
@@ -486,6 +496,16 @@ impl Runtime {
                     format!(
                         "this manifest adds or changes what {} run, install or read; that needs the approve scope",
                         changed.join(", ")
+                    ),
+                ));
+            }
+            let weakened = i.manifest.weakened_blocking(&text);
+            if !weakened.is_empty() && !crate::access::current().has("approve") {
+                return Err(err(
+                    "denied",
+                    format!(
+                        "this manifest stops {} reading some prompts as blocked; that needs the approve scope",
+                        weakened.join(", ")
                     ),
                 ));
             }

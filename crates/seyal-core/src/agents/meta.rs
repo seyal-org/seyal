@@ -416,10 +416,12 @@ impl Runtime {
         let sid = self.x_session(name)?;
         self.check_agent_session(name, &sid, expected)?;
         let Some((path, token)) = self.x_inner(|i| {
-            i.per
-                .get(name)
-                .filter(|p| p.session == sid)
-                .map(|p| (p.report_path.clone().filter(|_| !p.report_file_disabled), p.token.clone()))
+            i.per.get(name).filter(|p| p.session == sid).map(|p| {
+                (
+                    p.report_path.clone().filter(|_| !p.report_file_disabled),
+                    p.token.clone(),
+                )
+            })
         }) else {
             // There is no registered token for this occupant, so none of its
             // queued in-band claims can be accepted.

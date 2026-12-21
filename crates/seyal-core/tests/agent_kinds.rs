@@ -359,3 +359,242 @@ fn no_contract_or_message_offers_only_the_built_in_kinds() {
         );
     }
 }
+
+use seyal_core::agent::State;
+
+fn read(store: &Store, kind: &str, screen: &str) -> (State, Option<String>) {
+    let d = store.active.detect(kind, screen);
+    (d.observed(), d.rule.map(|r| r.id))
+}
+
+#[test]
+fn the_stock_generic_rules_read_screens_as_the_code_list_did() {
+    let s = Store::default();
+    let state = |screen: &str| read(&s, "zeta", screen).0;
+    for screen in [
+        "Do you want to proceed?\n 1. Yes",
+        "Continue? (y/n)",
+        "Overwrite [y/N]",
+        "Enter your password:",
+        "API Key:",
+        "Please authenticate",
+        "login: ",
+        "Sign in to continue",
+        "Choose theme: [1] Light [2] Dark",
+        "Select language (press enter):",
+        "Press any key to continue",
+        "Verification code: ",
+        "This command requires permission",
+        "esc to interrupt\nDo you want to run this?",
+    ] {
+        assert_eq!(state(screen), State::Blocked, "{screen}");
+    }
+    for screen in [
+        "✻ Thinking… (esc to interrupt)",
+        "Working (3s)",
+        "ctrl+c to interrupt",
+        "thinking\n>",
+    ] {
+        assert_eq!(state(screen), State::Working, "{screen}");
+    }
+    for screen in ["> ", "  ❯  \n\n", "›", "output\n>\n\n"] {
+        assert_eq!(state(screen), State::Idle, "{screen:?}");
+    }
+    let blank_tail = format!(">{}", "\n".repeat(30));
+    for screen in ["", "$ ", "> some typed text", "ready", blank_tail.as_str()] {
+        assert_eq!(state(screen), State::Unknown, "{screen:?}");
+    }
+    // Each recognised screen names its rule now, including the ones that used to be code.
+    assert_eq!(
+        read(&s, "zeta", "Password:").1.as_deref(),
+        Some("password-colon")
+    );
+    assert_eq!(read(&s, "zeta", "> ").1.as_deref(), Some("prompt-mark"));
+    // A screen that matched a stock rule before still matches the same one (same answer keys).
+    assert_eq!(
+        read(&s, "zeta", "Press Enter to confirm").1.as_deref(),
+        Some("confirm")
+    );
+}
+
+#[test]
+fn an_older_generic_override_keeps_every_stock_rule_it_does_not_name() {
+    let mut s = Store::default();
+    let stock = s.active.manifest.kinds["generic"].rules.len();
+    let text = json!({"version": 1, "kinds": {"generic": {"rules": [
+        {"id": "hold", "state": "blocked", "contains": ["hold on"]}]}}})
+    .to_string();
+    assert!(
+        s.weakened_blocking(&text).is_empty(),
+        "adding a rule removes none"
+    );
+    s.load(&text, "inline", None).unwrap();
+    assert_eq!(s.active.manifest.kinds["generic"].rules.len(), stock + 1);
+    for (screen, want) in [
+        ("hold on", State::Blocked),
+        ("Password:", State::Blocked),
+        ("> ", State::Idle),
+        ("esc to interrupt", State::Working),
+    ] {
+        assert_eq!(read(&s, "zeta", screen).0, want, "{screen}");
+    }
+    s.load(&text, "inline", None).unwrap();
+    assert_eq!(
+        s.active.manifest.kinds["generic"].rules.len(),
+        stock + 1,
+        "idempotent"
+    );
+}
+
+#[test]
+fn a_generic_entry_replaces_and_drops_shared_rules_and_rollback_restores_them() {
+    let mut s = Store::default();
+    let text = json!({"version": 1, "kinds": {"generic": {
+        "drop_rules": ["thinking"],
+        "rules": [{"id": "prompt-mark", "state": "idle", "last_line": ["$", "λ"]}]}}})
+    .to_string();
+    s.load(&text, "inline", None).unwrap();
+    assert_eq!(read(&s, "zeta", "> ").0, State::Unknown, "replaced by id");
+    assert_eq!(read(&s, "zeta", "λ").0, State::Idle);
+    assert_eq!(
+        read(&s, "zeta", "thinking hard").0,
+        State::Unknown,
+        "dropped"
+    );
+    let all = json!({"version": 1, "kinds": {"generic": {"drop_rules": ["*"], "rules": [
+        {"id": "only", "state": "working", "contains": ["busy"]}]}}})
+    .to_string();
+    assert!(
+        s.weakened_blocking(&all)
+            .iter()
+            .any(|kind| kind == "generic")
+    );
+    s.load(&all, "inline", None).unwrap();
+    assert_eq!(s.active.manifest.kinds["generic"].rules.len(), 1);
+    assert_eq!(read(&s, "zeta", "Password:").0, State::Unknown);
+    s.rollback().unwrap();
+    s.rollback().unwrap();
+    assert_eq!(read(&s, "zeta", "Password:").0, State::Blocked);
+    assert_eq!(read(&s, "zeta", "> ").0, State::Idle);
+}
+
+#[test]
+fn a_kind_replaces_or_drops_generic_rules_for_itself_only() {
+    let mut s = Store::default();
+    let text = json!({"version": 1, "kinds": {
+        "zeta": {"rules": [{"id": "approve", "state": "idle", "contains": ["approve all"]}]},
+        "eta": {"drop_rules": ["*"],
+                "rules": [{"id": "ready", "state": "idle", "last_line": ["eta>"]}]}
+    }})
+    .to_string();
+    assert_eq!(s.weakened_blocking(&text), ["eta", "zeta"]);
+    assert!(
+        s.exec_changes(&text).is_empty(),
+        "screen rules are not a launch change"
+    );
+    s.load(&text, "inline", None).unwrap();
+    let screen = "approve all\n>";
+    assert_eq!(
+        read(&s, "zeta", screen),
+        (State::Idle, Some("approve".into()))
+    );
+    assert_eq!(
+        read(&s, "other", screen).0,
+        State::Blocked,
+        "other kinds keep the shared rule"
+    );
+    assert_eq!(
+        read(&s, "eta", "Password:\neta>").0,
+        State::Idle,
+        "eta reads only its own rules"
+    );
+    assert_eq!(read(&s, "eta", "> ").0, State::Unknown);
+}
+
+#[test]
+fn last_line_and_drop_rules_are_bounded() {
+    let bad = |rule: serde_json::Value| {
+        let m: Manifest =
+            serde_json::from_value(json!({"version": 1, "kinds": {"zeta": {"rules": [rule]}}}))
+                .unwrap();
+        m.validate().is_err()
+    };
+    assert!(bad(json!({"id": "x", "state": "idle"})));
+    assert!(bad(
+        json!({"id": "x", "state": "idle", "last_line": [" > "]})
+    ));
+    assert!(bad(json!({"id": "x", "state": "idle", "last_line": [""]})));
+    assert!(bad(
+        json!({"id": "x", "state": "idle", "last_line": vec![">"; 9]})
+    ));
+    assert!(!bad(
+        json!({"id": "x", "state": "idle", "last_line": [">"]})
+    ));
+    let drops: Manifest = serde_json::from_value(
+        json!({"version": 1, "kinds": {"zeta": {"drop_rules": vec!["x"; 65]}}}),
+    )
+    .unwrap();
+    assert!(drops.validate().is_err());
+    Manifest::builtin().validate().unwrap();
+    assert_eq!(
+        Manifest::builtin().kinds["generic"].rules.len(),
+        47,
+        "room is left for shared rules"
+    );
+}
+
+#[test]
+fn only_an_approver_can_stop_a_prompt_reading_as_blocked() {
+    use seyal_core::access::{Caller, with_caller};
+    let rt = seyal_core::runtime::Runtime::new();
+    let mut token = Caller::full();
+    token.scopes.retain(|s| s != "approve" && s != "admin");
+    let load = |who: Caller, m: serde_json::Value| {
+        with_caller(Some(who), || {
+            rt.call("agent.manifest_load", json!({"json": m.to_string()}))
+        })
+    };
+    load(
+        token.clone(),
+        json!({"version": 1, "kinds": {"generic": {"rules": [
+        {"id": "hold", "state": "blocked", "contains": ["hold on"]}]}}}),
+    )
+    .unwrap();
+    let drop = json!({"version": 1, "kinds": {"generic": {"drop_rules": ["password-colon"]}}});
+    assert_eq!(
+        load(token.clone(), drop.clone()).unwrap_err().code,
+        "denied"
+    );
+    let narrow = json!({"version": 1, "kinds": {"zeta": {"drop_rules": ["approve"]}}});
+    assert_eq!(load(token, narrow).unwrap_err().code, "denied");
+    load(Caller::full(), drop).unwrap();
+}
+
+/// Screen markers are manifest data: no shipped source outside the built-in rules spells one.
+#[test]
+fn screen_markers_live_only_in_the_built_in_rules() {
+    const MARKERS: [&str; 5] = [
+        "\"esc to interrupt\"",
+        "\"(y/n)\"",
+        "\"password:\"",
+        "\"choose theme\"",
+        "\"❯\"",
+    ];
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = vec![];
+    walk(&src, &mut files);
+    for f in files {
+        let rel = f.strip_prefix(&src).unwrap().to_string_lossy().into_owned();
+        if rel == "agents/manifest/generic_rules.rs" || rel.ends_with("tests.rs") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&f).unwrap();
+        let shipped = text.split("#[cfg(test)]").next().unwrap_or("");
+        for m in MARKERS {
+            assert!(
+                !shipped.contains(m),
+                "{rel} spells the screen marker {m}; put it in the generic manifest rules"
+            );
+        }
+    }
+}

@@ -141,7 +141,7 @@ table in `crates/seyal-core/src/hooks.rs` maps it. An event with no row changes 
 | claude | `Stop` with unfinished `background_tasks` | idle, background (count, types) |
 | claude, codex | `Stop` otherwise | idle |
 
-**Not in release 2026.12.16.** A report for the current submission can carry `reply` with `idle`, `done` or `failed`. Seyal masks it, clips it to 8 KiB, records it in the thread and returns it when the report ends a prompt wait. Built-in hooks send unstamped status hints. After a managed prompt, any reply text on those hints is discarded. Before the first managed submission, the current pane occupant's hook can record an initial reply. If no reply arrives, use the wait outcome and read assistant text with `thread.transcript` when available. A report's `message` is masked and cut to 1000 bytes.
+**Not in release 2026.12.16.** A report for the current submission can carry `reply` with `idle`, `done` or `failed`. Seyal masks it, clips it to 8 KiB, records it in the thread and returns it when the report ends a prompt wait. Built-in hooks send unstamped status hints. After a managed prompt, any reply text on those hints is discarded. Before the first managed submission, the current pane occupant's hook can record an initial reply. If no reply arrives, use the wait outcome and read assistant text with `thread.transcript` when available. A report’s `message` is a status line on every channel. Seyal masks secrets, strips control characters and limits it to 1000 bytes. Use the stamped `reply` field for the turn’s answer.
 
 | claude, codex | `PostToolUse` (only with `agent.hook_post_tool`) | working |
 | claude, codex | `Interrupt` (the user ends a turn; no `Stop` follows) | idle |

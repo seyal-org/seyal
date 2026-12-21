@@ -184,10 +184,17 @@ impl Runtime {
             "provider_session": ag.provider_session, "reported_message": ag.report.as_ref().map(|r| &r.message)})
     }
 
-    fn pending_agent_view(&self, name: &str, sid: &str, with_text: bool) -> crate::runtime::CallResult {
+    fn pending_agent_view(
+        &self,
+        name: &str,
+        sid: &str,
+        with_text: bool,
+    ) -> crate::runtime::CallResult {
         let snap = self.get(sid)?.snapshot();
         let agents = self.agents.locked();
-        let agent = agents.get(name).ok_or_else(|| crate::runtime::err("not_found", "agent disappeared"))?;
+        let agent = agents
+            .get(name)
+            .ok_or_else(|| crate::runtime::err("not_found", "agent disappeared"))?;
         self.check_agent_session(name, &agent.session, Some(sid))?;
         let mut view = self.agent_view_identity(agent);
         view["state"] = json!(State::Unknown);
@@ -197,10 +204,13 @@ impl Runtime {
         view["submission_settled"] = json!(false);
         view["sample_pending"] = json!(true);
         view["process"] = json!({"exited": snap.exited});
-        view["submission"] = json!((agent.submission_generation != 0).then(|| crate::agent::Submission {
-            session: sid.to_owned(),
-            generation: agent.submission_generation,
-        }));
+        view["submission"] =
+            json!(
+                (agent.submission_generation != 0).then(|| crate::agent::Submission {
+                    session: sid.to_owned(),
+                    generation: agent.submission_generation,
+                })
+            );
         if with_text {
             view["text"] = json!(screen_text(&snap.screen));
         }

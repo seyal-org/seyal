@@ -721,17 +721,30 @@ mod tests {
         assert_eq!(store.exec_changes(&text), [names[1].clone()]);
         let same = serde_json::to_string(&Manifest::builtin()).unwrap();
         assert!(store.exec_changes(&same).is_empty());
-          // A new kind counts when it declares anything it runs, installs or reads.
-          let new_kind = |entry: serde_json::Value| {
-              serde_json::json!({"version": 1, "kinds": {"zeta": entry}}).to_string()
-          };
-          assert_eq!(store.exec_changes(&new_kind(serde_json::json!({"command": ["sh"]}))), ["zeta"]);
-          let mut t = Manifest::builtin();
-          let profile = t.kinds.get_mut(&names[0]).unwrap().transcript.take().unwrap();
-          assert_eq!(
-              store.exec_changes(&new_kind(serde_json::json!({"transcript": profile}))),
-              ["zeta"]
-          );
-          assert!(store.exec_changes(&new_kind(serde_json::json!({"process_names": ["z"]}))).is_empty());
+        // A new kind counts when it declares anything it runs, installs or reads.
+        let new_kind = |entry: serde_json::Value| {
+            serde_json::json!({"version": 1, "kinds": {"zeta": entry}}).to_string()
+        };
+        assert_eq!(
+            store.exec_changes(&new_kind(serde_json::json!({"command": ["sh"]}))),
+            ["zeta"]
+        );
+        let mut t = Manifest::builtin();
+        let profile = t
+            .kinds
+            .get_mut(&names[0])
+            .unwrap()
+            .transcript
+            .take()
+            .unwrap();
+        assert_eq!(
+            store.exec_changes(&new_kind(serde_json::json!({"transcript": profile}))),
+            ["zeta"]
+        );
+        assert!(
+            store
+                .exec_changes(&new_kind(serde_json::json!({"process_names": ["z"]})))
+                .is_empty()
+        );
     }
 }

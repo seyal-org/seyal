@@ -245,6 +245,7 @@ fn competing_profile() -> HookProfile {
         out,
     };
     HookProfile {
+        opt_in_events: None,
         settings: vec![".competing".into(), "hooks.json".into()],
         events: vec![HookEvent {
             event: "Stop".into(),
@@ -427,6 +428,7 @@ fn the_largest_valid_profile_always_fits_one_report() {
         })
         .collect();
     let profile = HookProfile {
+        opt_in_events: None,
         settings: vec![".largest".into(), "hooks.json".into()],
         events: vec![HookEvent {
             event: "Stop".into(),
@@ -514,18 +516,28 @@ fn an_event_that_cannot_be_cut_without_changing_its_meaning_is_not_reported() {
 }
 
 fn payload_requiring_fit() -> Value {
-    Value::Object((0..64).map(|n| (format!("field{n}"), json!("padding"))).collect())
+    Value::Object(
+        (0..64)
+            .map(|n| (format!("field{n}"), json!("padding")))
+            .collect(),
+    )
 }
 
 #[test]
 fn a_fitted_report_names_the_profile_it_was_fitted_against_and_a_whole_one_does_not() {
     let profile = prof(CLAUDE).unwrap();
     let needs = needs_of(&profile, "Stop").unwrap();
-    assert_eq!(needs.revision.as_deref(), Some(profile_revision(&profile).as_str()));
+    assert_eq!(
+        needs.revision.as_deref(),
+        Some(profile_revision(&profile).as_str())
+    );
     let huge = payload_requiring_fit();
     let report = hook_report("p1", CLAUDE, "Stop", &huge, || needs_of(&profile, "Stop")).unwrap();
     assert!(report_fits(&report));
-    assert_eq!(report["hook"]["revision"], json!(profile_revision(&profile)));
+    assert_eq!(
+        report["hook"]["revision"],
+        json!(profile_revision(&profile))
+    );
     let small = json!({"message": "hi"});
     let whole = hook_report("p1", CLAUDE, "Stop", &small, || panic!("asked")).unwrap();
     assert!(whole["hook"].get("revision").is_none());
@@ -553,7 +565,10 @@ fn a_report_refused_for_a_changed_profile_is_fitted_again_within_its_bounds() {
                 }
                 sent.push(req["hook"]["revision"].clone());
                 if sent.len() <= refusals {
-                    Err(ClientError::Service(ErrorBody::new(PROFILE_CHANGED, "changed")))
+                    Err(ClientError::Service(ErrorBody::new(
+                        PROFILE_CHANGED,
+                        "changed",
+                    )))
                 } else {
                     Ok(json!({"applied": true}))
                 }
@@ -568,7 +583,9 @@ fn a_report_refused_for_a_changed_profile_is_fitted_again_within_its_bounds() {
     assert_eq!((probes, sent), (2, vec![json!("r1"), json!("r2")]));
     // Always refused: gives up after PROFILE_ATTEMPTS with the refusal.
     let (r, probes, _) = run(usize::MAX, true);
-    assert!(matches!(r, Err(SendFailure::Call(ClientError::Service(ref e))) if e.code == PROFILE_CHANGED));
+    assert!(
+        matches!(r, Err(SendFailure::Call(ClientError::Service(ref e))) if e.code == PROFILE_CHANGED)
+    );
     assert_eq!(probes, PROFILE_ATTEMPTS);
     // Out of time: no second attempt.
     let (r, probes, _) = run(1, false);

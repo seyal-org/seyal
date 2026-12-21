@@ -286,7 +286,9 @@ pub fn hook_report(
     needs.fields.truncate(MAX_NEEDED);
     let revision = needs.revision.as_deref().filter(|r| r.len() <= 64);
     let mut kept = super::bound_named(payload, &needs.fields);
-    if !fit(&mut kept, &needs, |m| fits(&request(pane, kind, event, m, revision))) {
+    if !fit(&mut kept, &needs, |m| {
+        fits(&request(pane, kind, event, m, revision))
+    }) {
         return Err(NotReported::Oversize);
     }
     // The daemon reads only the needed fields; a needed field cut or left out above is never put

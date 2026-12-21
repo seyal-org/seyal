@@ -251,7 +251,8 @@ impl Narrowing {
 
     const FULL: &str = "too many distinct restrictions in one session";
 
-    const BOUND: &str = "denied: this adapter is already bound to a token; restart the adapter to present another";
+    const BOUND: &str =
+        "denied: this adapter is already bound to a token; restart the adapter to present another";
 
     /// Largest `core.auth` parameters kept (a token secret and an optional subject).
     const MAX_AUTH_BYTES: usize = 4096;
@@ -424,11 +425,15 @@ fn adapter_call(
                     serde_json::json!({"profile": "mcp"})
                 };
                 if let Ok(sc) = std::env::var("SEYAL_SCOPES") {
-                    let list: Vec<&str> = sc.split(',').map(str::trim).collect();
+                    let list: Vec<_> = sc
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|scope| in_band.is_none() || *scope != crate::access::SPAWN_SCOPE)
+                        .collect();
                     restrict["scopes"] = serde_json::json!(list);
                 } else if in_band.is_some() {
-                    // A token presented first could add `spawn` (server.rs); the routine
-                    // connection, restricted before its token, never held it.
+                    // A token presented first could add spawn. The routine connection was
+                    // already restricted when it accepted the token.
                     restrict["scopes"] = serde_json::json!(
                         crate::profiles::find("mcp")
                             .map(|p| p.scopes)
@@ -532,22 +537,37 @@ mod narrowing_tests {
         assert_eq!(n.auth, Some(t.clone()));
         // One token per adapter, and none on top of the environment's.
         assert_eq!(n.refuses_auth(false, &t), Some(Narrowing::BOUND));
-        assert_eq!(Narrowing::default().refuses_auth(true, &t), Some(Narrowing::BOUND));
+        assert_eq!(
+            Narrowing::default().refuses_auth(true, &t),
+            Some(Narrowing::BOUND)
+        );
         // Only a token presentation that can be presented again is kept.
-        for bad in [json!({}), json!({"token": 1}), json!({"token": "t", "x": 1}),
-                    json!({"token": "t", "subject": 5}), json!({"token": "x".repeat(5000)})] {
-            assert!(Narrowing::default().refuses_auth(false, &bad).is_some(), "{bad}");
+        for bad in [
+            json!({}),
+            json!({"token": 1}),
+            json!({"token": "t", "x": 1}),
+            json!({"token": "t", "subject": 5}),
+            json!({"token": "x".repeat(5000)}),
+        ] {
+            assert!(
+                Narrowing::default().refuses_auth(false, &bad).is_some(),
+                "{bad}"
+            );
         }
         // Never sent: nothing changes.
-        for e in [ClientError::Link("broken pipe".into()),
-                  ClientError::Connect(std::io::Error::other("refused"))] {
+        for e in [
+            ClientError::Link("broken pipe".into()),
+            ClientError::Connect(std::io::Error::other("refused")),
+        ] {
             let mut n = Narrowing::default();
             assert!(!n.record_auth(t.clone(), &Err(e)));
             assert!(!n.failed && n.auth.is_none());
         }
         // Refused, or no trustworthy reply: closed.
-        for e in [ClientError::Service(ErrorBody::new("auth_failed", "unknown token")),
-                  ClientError::OutcomeUnknown("lost".into())] {
+        for e in [
+            ClientError::Service(ErrorBody::new("auth_failed", "unknown token")),
+            ClientError::OutcomeUnknown("lost".into()),
+        ] {
             let mut n = Narrowing::default();
             assert!(n.record_auth(t.clone(), &Err(e)));
             assert!(n.failed && n.auth.is_none());

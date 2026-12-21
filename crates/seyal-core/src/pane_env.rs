@@ -318,7 +318,10 @@ impl Runtime {
                 })
                 .ok_or_else(|| {
                     if h.revision.is_some() {
-                        return err("hook_profile_changed", "the fitted hook profile was removed");
+                        return err(
+                            "hook_profile_changed",
+                            "the fitted hook profile was removed",
+                        );
                     }
                     err(
                         "invalid_params",

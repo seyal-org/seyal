@@ -209,84 +209,6 @@ impl WaitIn {
     }
 }
 
-/// What the screen shows. Conservative: `Unknown` when nothing recognisable is present.
-pub fn observe(screen_text: &str) -> State {
-    let tail: String = screen_text
-        .lines()
-        .rev()
-        .take(25)
-        .collect::<Vec<_>>()
-        .join("\n")
-        .to_lowercase();
-    const BLOCKED: &[&str] = &[
-        "do you want to",
-        "(y/n)",
-        "[y/n]",
-        "allow this",
-        "approve",
-        "press enter to confirm",
-        "yes, and don't ask again",
-        // Not the bare word: an idle screen can list a "/permissions" command.
-        "permission to",
-        "requires permission",
-        // Auth screens: sign-in, login, 2FA, API keys
-        "password:",
-        "enter your password",
-        "please authenticate",
-        "authentication required",
-        "sign in to",
-        "sign in with",
-        "sign-in required",
-        "log in to",
-        "log in with",
-        "login required",
-        "login:",
-        "api key:",
-        "enter your api key",
-        "enter your api_key",
-        "enter your code",
-        "enter your 2fa",
-        "enter your two-factor",
-        "enter your verification code",
-        "verification code:",
-        "code required",
-        // Config/setup: theme selection, preferences
-        "choose theme",
-        "select theme",
-        "choose a theme",
-        "select a theme",
-        "select a color scheme",
-        "select language",
-        "choose a language",
-        // Generic waiting prompts that need user interaction
-        "press enter",
-        "press any key",
-        "[enter]",
-        "[y/n",
-    ];
-    const WORKING: &[&str] = &[
-        "esc to interrupt",
-        "ctrl+c to interrupt",
-        "ctrl-c to interrupt",
-        "press esc to cancel",
-        "working (",
-        "thinking",
-    ];
-    if BLOCKED.iter().any(|m| tail.contains(m)) {
-        State::Blocked
-    } else if WORKING.iter().any(|m| tail.contains(m)) {
-        State::Working
-    } else if tail
-        .lines()
-        .find(|line| !line.trim().is_empty())
-        .is_some_and(|line| matches!(line.trim(), ">" | "❯" | "›"))
-    {
-        State::Idle
-    } else {
-        State::Unknown
-    }
-}
-
 /// Default for `agent.settle_ms`: how long a recognised idle prompt must stand still before
 /// it reads as idle.
 pub const SETTLE_DEFAULT_MS: u64 = 1500;
@@ -1017,6 +939,14 @@ mod tests {
         t.note_stamped(State::Working);
         assert!(!t.settled());
         assert!(t.activity());
+    }
+
+    /// The built-in rules, as an agent of a kind with no entry of its own reads them.
+    fn observe(text: &str) -> State {
+        crate::agents::manifest::Store::default()
+            .active
+            .detect("unlisted", text)
+            .observed()
     }
 
     #[test]
