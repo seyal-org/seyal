@@ -855,10 +855,7 @@ impl Runtime {
             // A direct PTY echo may itself contain a word from the state detector.
             let observed = if snap.screen.scroll.offset != 0 {
                 State::Unknown
-            } else if text
-                .strip_prefix(before_text.trim_end())
-                .is_some_and(|added| added.trim() == typed.trim())
-            {
+            } else if crate::agent::is_input_echo(before_text, typed, &text) {
                 before_observed
             } else {
                 self.observe_agent_screen(&kind, &text).0

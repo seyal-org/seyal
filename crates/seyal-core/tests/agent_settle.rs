@@ -667,3 +667,97 @@ fn a_status_line_redrawn_beside_the_prompt_does_not_finish_the_turn() {
     let finished = finished_turns(&r, after);
     assert!(finished.is_empty(), "{finished:?}");
 }
+
+/// After the echo was sampled, the same prompt drawn again must neither ready the agent nor
+/// finish the turn: the echo was the only screen with a work word on it.
+fn assert_echo_was_not_work(r: &Arc<Runtime>, name: &str, after: u64) {
+    let wait = ok(
+        r,
+        "agent.wait",
+        json!({"agents": [name], "until": ["idle"], "timeout_ms": 1500}),
+    );
+    assert_eq!(wait["satisfied"], false, "{wait}");
+    assert_eq!(
+        ok(r, "agent.get", json!({"agent": name}))["lifecycle_state"],
+        "working"
+    );
+    let finished = finished_turns(r, after);
+    assert!(finished.is_empty(), "{finished:?}");
+}
+
+#[test]
+fn a_soft_wrapped_echo_with_a_work_word_is_not_work() {
+    let r = Runtime::new();
+    let sid = start_no_echo(&r, "wrapped", 300);
+    let session = r.session(&sid).unwrap();
+    let cols = until("the terminal to report its size", || {
+        let cols = ok(&r, "session.read", json!({"session": sid}))["cols"].as_u64()?;
+        (cols > 0).then_some(cols as usize)
+    });
+    until("the initial prompt to settle", || {
+        (state(&r, "wrapped") == "idle").then_some(())
+    });
+    // Longer than a row, so the terminal wraps it; the work words land whole on the second row.
+    let text = format!("{}esc to interrupt", "word ".repeat(cols / 5 + 1));
+    ok(
+        &r,
+        "agent.prompt",
+        json!({"agent": "wrapped", "text": text}),
+    );
+    let after = r.last_seq();
+    session.inject_output(format!("\x1b[2J\x1b[H> {text}").into_bytes());
+    let echo = sample_work(&r, "wrapped");
+    let first_row = echo["text"]
+        .as_str()
+        .unwrap()
+        .lines()
+        .next()
+        .unwrap_or_default();
+    assert!(
+        first_row.starts_with("> word") && !first_row.contains("esc"),
+        "the echo must wrap for this test to mean anything: {echo}"
+    );
+    assert_eq!(echo["lifecycle_state"], "working", "{echo}");
+    session.inject_output(PROMPT_FRAME.to_vec());
+    assert_echo_was_not_work(&r, "wrapped", after);
+}
+
+#[test]
+fn a_queued_reply_echoed_with_a_work_word_is_not_work() {
+    let r = Runtime::new();
+    ok(
+        &r,
+        "settings.set",
+        json!({"key": "agent.settle_ms", "value": 300}),
+    );
+    // A kind that accepts queued replies; the program draws nothing after its prompt.
+    let sid = ok(
+        &r,
+        "agent.start",
+        json!({"name": "queued", "kind": "claude", "argv": ["/bin/sh", "-c", NO_ECHO]}),
+    )["session"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let session = r.session(&sid).unwrap();
+    until("the initial prompt to settle", || {
+        (state(&r, "queued") == "idle").then_some(())
+    });
+    let text = "why does the footer say esc to interrupt";
+    ok(
+        &r,
+        "agent.queue_reply",
+        json!({"agent": "queued", "text": text}),
+    );
+    until("the queued reply to be delivered", || {
+        (ok(&r, "agent.queue_list", json!({"agent": "queued"}))["items"][0]["status"]
+            == "delivered")
+            .then_some(())
+    });
+    let after = r.last_seq();
+    session.inject_output(format!("\x1b[2J\x1b[H> {text}").into_bytes());
+    let echo = sample_work(&r, "queued");
+    assert_eq!(echo["lifecycle_state"], "working", "{echo}");
+    session.inject_output(PROMPT_FRAME.to_vec());
+    assert_echo_was_not_work(&r, "queued", after);
+}

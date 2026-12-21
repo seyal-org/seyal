@@ -688,7 +688,7 @@ enum Acceptance {
     Revoked,
 }
 
-/// The pre-submit screen (trimmed) and the typed text (trimmed), as fingerprints.
+/// The pre-submit screen and the typed text, as fingerprints of their echo keys.
 #[derive(Clone, Copy)]
 struct Echo {
     prefix_len: usize,
@@ -696,30 +696,44 @@ struct Echo {
     typed: u64,
 }
 
+/// `text` without any whitespace: a soft wrap (a row break inside the typed text), a trimmed row
+/// end and a wide glyph's padding at a wrap all vanish, so an echo compares equal however the
+/// terminal laid it out. Bounded by the screen it is given.
+fn echo_key(text: &str) -> String {
+    text.chars().filter(|c| !c.is_whitespace()).collect()
+}
+
+/// Whether `text` is `before` with only `typed` added, as the terminal echoes input, wrapped or
+/// not. The prompt waiter and the turn record decide with this one rule.
+pub(crate) fn is_input_echo(before: &str, typed: &str, text: &str) -> bool {
+    TurnRecord::submitted(before, Some(typed)).is_echo(text)
+}
+
 impl TurnRecord {
     /// The record of a submission typed into `before`; `typed` is the text as sent, when the
     /// caller knows it.
     pub(crate) fn submitted(before: &str, typed: Option<&str>) -> Self {
-        let before = before.trim_end();
+        let before = echo_key(before);
         Self {
             echo: typed.map(|typed| Echo {
                 prefix_len: before.len(),
-                prefix: crate::session::screen_fingerprint(before),
-                typed: crate::session::screen_fingerprint(typed.trim()),
+                prefix: crate::session::screen_fingerprint(&before),
+                typed: crate::session::screen_fingerprint(&echo_key(typed)),
             }),
             ..Self::default()
         }
     }
 
     /// Whether `text` is the pre-submit screen with only the submitted text added: the
-    /// terminal's echo of the input, not the agent's work.
+    /// terminal's echo of the input, not the agent's work. Wrapping does not matter.
     pub(crate) fn is_echo(&self, text: &str) -> bool {
         self.echo.is_some_and(|echo| {
+            let text = echo_key(text);
             text.get(..echo.prefix_len)
                 .is_some_and(|p| crate::session::screen_fingerprint(p) == echo.prefix)
-                && text.get(echo.prefix_len..).is_some_and(|added| {
-                    crate::session::screen_fingerprint(added.trim()) == echo.typed
-                })
+                && text
+                    .get(echo.prefix_len..)
+                    .is_some_and(|added| crate::session::screen_fingerprint(added) == echo.typed)
         })
     }
 
@@ -929,6 +943,24 @@ mod tests {
         assert!(!t.is_echo("other\n> What does (y/n) mean?"));
         assert!(!t.is_echo("rea"));
         assert!(!TurnRecord::submitted("ready", None).is_echo("ready"));
+    }
+
+    #[test]
+    fn a_wrapped_echo_is_still_the_echo() {
+        let typed = "word word word esc to interrupt";
+        let t = TurnRecord::submitted("> \n\n", Some(typed));
+        // Wrapped at a space (the row end is trimmed) and inside a word.
+        assert!(t.is_echo("> word word word\nesc to interrupt\n"));
+        assert!(t.is_echo("> word word wo\nrd esc to interrupt"));
+        // Anything the agent draws besides the input is not the echo.
+        assert!(!t.is_echo("> word word word\nesc to interrupt\nthinking"));
+        assert!(!t.is_echo("> word word word"));
+        assert!(is_input_echo(
+            "> ",
+            typed,
+            "> word word\nword esc to interrupt"
+        ));
+        assert!(!is_input_echo("> ", typed, "esc to interrupt"));
     }
 
     #[test]

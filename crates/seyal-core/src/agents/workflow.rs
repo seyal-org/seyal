@@ -390,13 +390,22 @@ impl Runtime {
                 }
             };
             let Ok(s) = self.get(&sid) else { continue };
-            let sent = self.submit_agent_input(&n, &sid, evidence, None, || {
+            // The text this pass types, so the submission can tell its echo from work.
+            let Some((next, typed)) = self.x_per(&n, &sid, |p| {
+                p.queue
+                    .iter()
+                    .find(|q| q.status == "queued")
+                    .map(|q| (q.id, q.text.clone()))
+            }) else {
+                continue;
+            };
+            let sent = self.submit_agent_input(&n, &sid, evidence, Some(&typed), || {
                 self.x_per(&n, &sid, |p| {
                     let q = p
                         .queue
                         .iter_mut()
                         .find(|q| q.status == "queued")
-                        .filter(|_| p.holder.is_none())
+                        .filter(|q| q.id == next && p.holder.is_none())
                         .ok_or_else(|| err("not_ready", "queued prompt is no longer eligible"))?;
                     s.try_submit_raw(
                         format!("{}\r", q.text).into_bytes(),
