@@ -105,7 +105,11 @@ pub fn replay(s: &Screen) -> String {
     o
 }
 
-fn send_with_fds(mut sock: &UnixStream, data: &[u8], fds: &[BorrowedFd<'_>]) -> std::io::Result<()> {
+fn send_with_fds(
+    mut sock: &UnixStream,
+    data: &[u8],
+    fds: &[BorrowedFd<'_>],
+) -> std::io::Result<()> {
     if fds.is_empty() {
         return sock.write_all(data);
     }

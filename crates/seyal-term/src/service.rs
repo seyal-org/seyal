@@ -329,7 +329,7 @@ fn ensure_on_socket(name: Option<&str>, socket: PathBuf) -> Result<PathBuf, Serv
                                 return Ok(socket);
                             }
                             Ok(true) => last_error = "the old service is still answering".into(),
-                            Err(error) => last_error = error,
+                            Err(error) => last_error = error.to_string(),
                         },
                         Err(error) => last_error = error.to_string(),
                     },
