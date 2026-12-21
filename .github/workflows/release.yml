@@ -103,6 +103,7 @@ jobs:
           fi
 
       - name: Check public release gate and tap access
+        id: tap
         if: ${{inputs.channel != 'alpha'}}
         env:
           GH_TOKEN: ${{github.token}}
@@ -145,10 +146,12 @@ jobs:
               sys.exit("The stable cask must contain stable SemVer versions.")
           old_key = tuple(int(old.group(i)) for i in (1, 2, 3)) + ((int(old.group(4)),) if old.group(4) else ())
           new_key = tuple(int(new.group(i)) for i in (1, 2, 3)) + ((int(new.group(4)),) if new.group(4) else ())
-          if new_key <= old_key:
+          if new_key < old_key:
               sys.exit("Refusing to move the cask to an older or equal version.")
           PY
           fi
+          echo "tap_path=$cask_path" >> "$GITHUB_OUTPUT"
+          echo "tap_sha=$tap_sha" >> "$GITHUB_OUTPUT"
 
       - name: Publish the tagged GitHub release
         env:
@@ -156,11 +159,27 @@ jobs:
           RELEASE_COMMIT: ${{github.sha}}
           RELEASE_VERSION: ${{steps.tag.outputs.version}}
         run: |
-          tag_object=$(gh api --method POST "repos/$GH_REPO/git/tags" \
-            -f tag="$RELEASE_TAG" -f message="Seyal $RELEASE_VERSION" \
-            -f object="$RELEASE_COMMIT" -f type=commit --jq .sha)
-          gh api --method POST "repos/$GH_REPO/git/refs" \
-            -f ref="refs/tags/$RELEASE_TAG" -f sha="$tag_object" >/dev/null
+          existing=$(gh api "repos/$GH_REPO/git/ref/tags/$RELEASE_TAG" --jq '.object.sha + " " + .object.type' 2>/dev/null || true)
+          if [ -n "$existing" ]; then
+            read -r object_sha object_type <<EOF
+          $existing
+          EOF
+            if [ "$object_type" = "tag" ]; then
+              existing_commit=$(gh api "repos/$GH_REPO/git/tags/$object_sha" --jq .object.sha)
+            else
+              existing_commit=$object_sha
+            fi
+            test "$existing_commit" = "$RELEASE_COMMIT" || {
+              echo "::error::The existing tag points to a different commit."
+              exit 1
+            }
+          else
+            tag_object=$(gh api --method POST "repos/$GH_REPO/git/tags" \
+              -f tag="$RELEASE_TAG" -f message="Seyal $RELEASE_VERSION" \
+              -f object="$RELEASE_COMMIT" -f type=commit --jq .sha)
+            gh api --method POST "repos/$GH_REPO/git/refs" \
+              -f ref="refs/tags/$RELEASE_TAG" -f sha="$tag_object" >/dev/null
+          fi
           release_args=(--verify-tag --generate-notes --title "Seyal $RELEASE_VERSION")
           if [ "$RELEASE_CHANNEL" = "alpha" ] || [ "$RELEASE_CHANNEL" = "beta" ]; then
             release_args+=(--prerelease)
@@ -172,27 +191,28 @@ jobs:
           if [ "$RELEASE_CHANNEL" != "alpha" ]; then
             release_assets+=(dist/seyal.rb)
           fi
-          gh release create "$RELEASE_TAG" "${release_args[@]}" "${release_assets[@]}"
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "${release_assets[@]}" --clobber
+          else
+            gh release create "$RELEASE_TAG" "${release_args[@]}" "${release_assets[@]}"
+          fi
 
       - name: Update the public Homebrew cask
         if: ${{inputs.channel != 'alpha'}}
         env:
-          GH_TOKEN: ${{secrets.HOMEBREW_TAP_TOKEN}}
+          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
           RELEASE_CHANNEL: ${{inputs.channel}}
           RELEASE_VERSION: ${{steps.tag.outputs.version}}
+          CASK_PATH: ${{steps.tap.outputs.tap_path}}
+          CASK_SHA: ${{steps.tap.outputs.tap_sha}}
         run: |
-          cask_path=Casks/seyal.rb
-          if [ "$RELEASE_CHANNEL" = "beta" ]; then
-            cask_path='Casks/seyal@beta.rb'
-          fi
-          tap_sha=$(gh api "repos/seyal-org/homebrew-tap/contents/$cask_path" --jq .sha 2>/dev/null || true)
-          if [ -n "$tap_sha" ]; then
-            gh api --method PUT "repos/seyal-org/homebrew-tap/contents/$cask_path" \
+          if [ -n "$CASK_SHA" ]; then
+            gh api --method PUT "repos/seyal-org/homebrew-tap/contents/$CASK_PATH" \
               -f message="Update Seyal $RELEASE_CHANNEL cask to $RELEASE_VERSION" \
               -f content="$(base64 < dist/seyal.rb | tr -d '\n')" \
-              -f branch=main -f sha="$tap_sha"
+              -f branch=main -f sha="$CASK_SHA"
           else
-            gh api --method PUT "repos/seyal-org/homebrew-tap/contents/$cask_path" \
+            gh api --method PUT "repos/seyal-org/homebrew-tap/contents/$CASK_PATH" \
               -f message="Add Seyal $RELEASE_CHANNEL cask $RELEASE_VERSION" \
               -f content="$(base64 < dist/seyal.rb | tr -d '\n')" \
               -f branch=main
