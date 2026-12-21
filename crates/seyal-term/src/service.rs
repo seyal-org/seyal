@@ -25,6 +25,29 @@ use seyal_protocol::ErrorBody;
 #[cfg(feature = "embedded")]
 use super::{diagnostics, notify, windows};
 
+#[derive(Debug)]
+pub(crate) struct ServiceError(String);
+
+impl std::fmt::Display for ServiceError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for ServiceError {}
+
+impl From<&'static str> for ServiceError {
+    fn from(message: &'static str) -> Self {
+        Self(message.into())
+    }
+}
+
+impl From<String> for ServiceError {
+    fn from(message: String) -> Self {
+        Self(message)
+    }
+}
+
 /// Bumped when a window and a service of different builds can no longer talk (screen sync, the
 /// window actions). Version 1 keeps the plain socket name so `seyalctl` finds it unchanged.
 pub(crate) const SERVICE_PROTOCOL: u32 = 1;
@@ -111,11 +134,11 @@ fn quit_all_action(rt: &Arc<Runtime>) -> Result<(), ErrorBody> {
 #[cfg(feature = "embedded")]
 pub(crate) fn run(name: Option<String>) -> Result<(), String> {
     let socket = socket_for(name.as_deref(), SERVICE_PROTOCOL);
-    run_on_socket(name, socket, None)
+    run_on_socket(name, socket, None).map_err(|error| error.to_string())
 }
 
 #[cfg(feature = "embedded")]
-pub(crate) fn adopt(handoff: PathBuf, public: PathBuf) -> Result<(), String> {
+pub(crate) fn adopt(handoff: PathBuf, public: PathBuf) -> Result<(), ServiceError> {
     let name = session_for_socket(&public)?;
     run_on_socket(name, public, Some(handoff))
 }
@@ -125,7 +148,7 @@ fn run_on_socket(
     name: Option<String>,
     socket: PathBuf,
     adopt: Option<PathBuf>,
-) -> Result<(), String> {
+) -> Result<(), ServiceError> {
     if let Some(name) = &name
         && !valid_name(name)
     {
@@ -139,14 +162,14 @@ fn run_on_socket(
     );
     // One writer per state directory: a second service on the same state is refused.
     let rt = Runtime::try_with_state(Some(state_file_for(name.as_deref()))).map_err(|e| {
-        format!(
+        ServiceError(format!(
             "{}; or start this one with --service --session <name>",
             e.message
-        )
+        ))
     })?;
-    let windows = windows::install(&rt).map_err(|e| e.message)?;
-    quit_all_action(&rt).map_err(|e| e.message)?;
-    diagnostics::install(&rt, windows.clone()).map_err(|e| e.message)?;
+    let windows = windows::install(&rt).map_err(|e| ServiceError(e.message))?;
+    quit_all_action(&rt).map_err(|e| ServiceError(e.message))?;
+    diagnostics::install(&rt, windows.clone()).map_err(|e| ServiceError(e.message))?;
     notify::start(rt.clone(), windows, notify::system());
     let mut args = vec!["--service".to_owned()];
     if let Some(name) = &name {
@@ -159,7 +182,8 @@ fn run_on_socket(
     } else {
         Vec::new()
     };
-    seyal_core::daemon::run(rt, socket, args, adopt, &others).map_err(|e| format!("{e:#}"))
+    seyal_core::daemon::run(rt, socket, args, adopt, &others)
+        .map_err(|e| ServiceError(format!("{e:#}")))
 }
 
 /// Outlives the terminal or window that started it: its own session, and no hangup.
@@ -178,16 +202,18 @@ fn live(socket: &Path) -> bool {
     Client::connect(socket).is_ok_and(|mut c| c.call("core.info", json!({})).is_ok())
 }
 
-fn name_required_by_service(client: &mut Client) -> Result<bool, String> {
+fn name_required_by_service(client: &mut Client) -> Result<bool, ServiceError> {
     let schema = client
         .call("api.schema", json!({"action": "workspace.create"}))
         .map_err(|e| {
-            format!("cannot inspect the running service's workspace.create schema: {e}")
+            ServiceError(format!(
+                "cannot inspect the running service's workspace.create schema: {e}"
+            ))
         })?;
     workspace_name_required(&schema)
 }
 
-fn workspace_name_required(schema: &serde_json::Value) -> Result<bool, String> {
+fn workspace_name_required(schema: &serde_json::Value) -> Result<bool, ServiceError> {
     let method = schema["methods"]
         .as_array()
         .and_then(|methods| methods.first())
@@ -208,12 +234,12 @@ fn workspace_name_required(schema: &serde_json::Value) -> Result<bool, String> {
 }
 
 #[cfg(feature = "embedded")]
-fn session_for_socket(public: &Path) -> Result<Option<String>, String> {
+fn session_for_socket(public: &Path) -> Result<Option<String>, ServiceError> {
     session_for_socket_at(&socket::default_socket(), public)
 }
 
 #[cfg(any(feature = "embedded", test))]
-fn session_for_socket_at(base: &Path, public: &Path) -> Result<Option<String>, String> {
+fn session_for_socket_at(base: &Path, public: &Path) -> Result<Option<String>, ServiceError> {
     let stem = base
         .file_stem()
         .ok_or("cannot identify the service socket name")?
@@ -264,10 +290,10 @@ pub(crate) fn ensure(name: Option<&str>) -> Result<PathBuf, String> {
         return Err("session names are 1-32 letters, digits, '-' or '_'".into());
     }
     let socket = socket_for(name, SERVICE_PROTOCOL);
-    ensure_on_socket(name, socket)
+    ensure_on_socket(name, socket).map_err(|error| error.to_string())
 }
 
-fn ensure_on_socket(name: Option<&str>, socket: PathBuf) -> Result<PathBuf, String> {
+fn ensure_on_socket(name: Option<&str>, socket: PathBuf) -> Result<PathBuf, ServiceError> {
     crate::trace::mark("service_ensure_begin");
     if live(&socket)
         && let Ok(mut client) = Client::connect(&socket)
@@ -281,14 +307,14 @@ fn ensure_on_socket(name: Option<&str>, socket: PathBuf) -> Result<PathBuf, Stri
         crate::trace::mark("service_legacy_workspace_schema");
         #[cfg(feature = "embedded")]
         {
-            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            let exe = std::env::current_exe().map_err(|e| ServiceError(e.to_string()))?;
             match client.call("handoff.live", json!({"exe": exe})) {
                 Ok(_) => {}
                 Err(ClientError::Link(_) | ClientError::OutcomeUnknown(_)) => {
                     crate::trace::mark("service_handoff_outcome_unknown");
                 }
                 Err(error) => {
-                    return Err(upgrade_failure(&error));
+                    return Err(ServiceError(upgrade_failure(&error)));
                 }
             }
 
@@ -311,9 +337,9 @@ fn ensure_on_socket(name: Option<&str>, socket: PathBuf) -> Result<PathBuf, Stri
                 }
                 std::thread::sleep(Duration::from_millis(50));
             }
-            return Err(format!(
+            return Err(ServiceError(format!(
                 "the running service requires a workspace name and its safe upgrade did not complete; the service was not stopped: {last_error}"
-            ));
+            )));
         }
         #[cfg(not(feature = "embedded"))]
         {
@@ -323,11 +349,9 @@ fn ensure_on_socket(name: Option<&str>, socket: PathBuf) -> Result<PathBuf, Stri
             );
         }
     }
-    let started = start_detached(name, &socket);
-    if started.is_ok() {
-        crate::trace::mark("service_ready");
-    }
-    started
+    let started = start_detached(name, &socket).map_err(ServiceError)?;
+    crate::trace::mark("service_ready");
+    Ok(started)
 }
 
 /// Without the embedded runtime this binary cannot host a service: only an already running one
@@ -640,6 +664,7 @@ mod tests {
         let (server, handoffs) = mock_legacy_service(&socket, true);
 
         let error = ensure_on_socket(None, socket.clone()).unwrap_err();
+        let error = error.to_string();
         assert!(
             error.contains("cannot hand off with no live terminals"),
             "{error}"
