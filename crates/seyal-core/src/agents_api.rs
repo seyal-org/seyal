@@ -456,9 +456,14 @@ impl Runtime {
             evidence.correlated = Some(report_identity(report));
         }
         // The stamped end counts once a live sample bears it out, and stops counting for the
-        // rest of the submission when work or a question is recognised after it.
+        // rest of the submission when work or a question is recognised after it: shown on the
+        // live screen or in a fresh report. A working projection that only holds readiness back
+        // while evidence is awaited (a reported turn with no idle report yet, an output barrier)
+        // is not later work, so it neither withdraws nor withholds the accepted end.
         let live = snap.screen.scroll.offset == 0;
-        let busy = matches!(action_state, State::Working | State::Blocked);
+        let busy = matches!(action_state, State::Working | State::Blocked)
+            && (action_source == Source::Reported
+                || matches!(live_observed, State::Working | State::Blocked));
         let report_fresh = ag
             .submission_report
             .as_ref()

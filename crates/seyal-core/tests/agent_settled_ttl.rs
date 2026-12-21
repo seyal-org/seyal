@@ -102,6 +102,7 @@ fn a_stamped_completion_outlives_its_report_for_children_and_fan_slots() {
     staggered_children();
     work_shown_again_unsettles_a_child();
     later_work_withdraws_an_expired_settlement_until_a_new_stamp();
+    a_stamped_end_after_a_reported_turn_outlives_its_report();
     delayed_fan_refill();
 }
 
@@ -241,4 +242,89 @@ fn later_work_withdraws_an_expired_settlement_until_a_new_stamp() {
     );
     stamp_end(&r, "child", 2);
     assert_eq!(settled(), true, "a newer stamped end settles it again");
+}
+
+/// A done or failed end stamped for a turn the agent reported itself stays settled after the
+/// report expires: the turn still waits for its idle report before new input, but that wait is
+/// not new work. Work shown afterwards still withdraws it.
+fn a_stamped_end_after_a_reported_turn_outlives_its_report() {
+    for end in ["done", "failed"] {
+        let r = Runtime::new();
+        ok(
+            &r,
+            "settings.set",
+            json!({"key": "agent.settle_ms", "value": 300}),
+        );
+        start(&r, "parent", None, "sleep 60");
+        start(
+            &r,
+            "child",
+            Some("parent"),
+            "stty -echo; printf '> '; cat >/dev/null",
+        );
+        let get = || ok(&r, "agent.get", json!({"agent": "child"}));
+        until("the child's prompt to settle", || get()["state"] == "idle");
+        ok(&r, "agent.prompt", json!({"agent": "child", "text": "go"}));
+        let session = r.session(get()["session"].as_str().unwrap()).unwrap();
+        let settled =
+            || ok(&r, "agent.children", json!({"agent": "parent"}))["all_children_settled"].clone();
+        complete(&r, "child");
+        // The agent reports new work on its own: a new generation with its own stamp.
+        let managed = get()["submission"].clone();
+        ok(
+            &r,
+            "agent.report",
+            json!({"agent": "child", "state": "working"}),
+        );
+        let reported = get()["submission"].clone();
+        assert!(!reported.is_null() && reported != managed, "{reported}");
+        let applied = ok(
+            &r,
+            "agent.report",
+            json!({"agent": "child", "state": end, "submission": reported, "seq": 1}),
+        );
+        assert_eq!(applied["applied"], true, "{end}: {applied}");
+        assert_eq!(settled(), true, "{end}: the stamped end settles the child");
+        // A failed report stays fresh for `agent.wait_max_secs` (at least a minute), so only a
+        // done report can be aged out here; a fresh failed one must not be withdrawn either.
+        if end == "done" {
+            expire_report(&r, "child");
+        }
+        let view = get();
+        assert_eq!(view["submission_settled"], true, "{end}: {view}");
+        assert_eq!(
+            settled(),
+            true,
+            "{end}: an expired stamp still settles a quiet child"
+        );
+        // Readiness still waits for the idle report of the reported turn (unchanged).
+        if end == "done" {
+            assert_eq!(view["lifecycle_state"], "working", "{end}: {view}");
+        }
+        // A quiet redraw of the prompt is not work.
+        session.inject_output(b"\x1b[2J\x1b[H> ".to_vec());
+        until("the redraw to be sampled", || {
+            get()["text"].as_str().is_some_and(|t| t.trim() == ">")
+        });
+        assert_eq!(
+            settled(),
+            true,
+            "{end}: a redrawn prompt does not withdraw it"
+        );
+        // Work shown after the report expired still withdraws it (a fresh failed report outranks
+        // the screen, as a fresh stamped end always does).
+        if end == "done" {
+            session.inject_output(b"\x1b[2J\x1b[Hesc to interrupt".to_vec());
+            until("the work to be sampled", || {
+                get()["text"]
+                    .as_str()
+                    .is_some_and(|t| t.contains("esc to interrupt"))
+            });
+            assert_eq!(
+                settled(),
+                false,
+                "{end}: work after the ttl unsettles the child"
+            );
+        }
+    }
 }
