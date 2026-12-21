@@ -3,7 +3,7 @@ title: "Install Seyal"
 description: "Install, verify, update, and remove the Apple Silicon desktop app."
 ---
 
-Seyal currently has no public release available. The alpha build is a contributor-only draft on GitHub; public beta and stable downloads will be available after their release gates are complete. See [release status](/help/release-status/) for current limits.
+Seyal currently has no public release available. The alpha build is a contributor-only draft on GitHub; public beta and stable downloads will be available after their release gates are complete. The former v2026.12.16 download has been withdrawn. See [release status](/help/release-status/) for evidence and current limits.
 
 ## Check your Mac
 
@@ -22,7 +22,7 @@ cd ~/Downloads
 shasum -a 256 -c SHA256SUMS
 ```
 
-The checksum file must be in the same directory as the ZIP. It reports `OK` when the downloaded archive matches the published checksum.
+The checksum file must be in the same directory as the ZIP. It reports `OK` when the downloaded archive matches the published checksum. The withdrawn v2026.12.16 archive had SHA-256 `f2685f61499d6aa223e1fd45fbd638283223fd5c81a8d36be7b4db405a2d5437`; this historical value does not provide a download.
 
 :::caution[A checksum is not notarization or provenance]
 A matching checksum shows that your download is the same file as the one published on the release page. It does not show who built the file or that it was built from reviewed source. Check the release notes for signing, notarization, and build verification details.
@@ -52,7 +52,7 @@ Seyal opens one window with a shell. After a public release is available, run:
 seyal --ctl actions.list
 ```
 
-A long JSON list of actions confirms that the command-line tool can reach the running service. To check the installed version:
+A Homebrew installation adds the `seyal` command. For a ZIP install, run `/Applications/Seyal.app/Contents/MacOS/seyal-term --ctl actions.list`. A long JSON list confirms that the command-line tool can reach the running service. To check the installed version:
 
 ```sh
 defaults read /Applications/Seyal.app/Contents/Info CFBundleShortVersionString
@@ -76,6 +76,6 @@ If the rollback changes the policy revision, reissue affected tokens and recreat
 
 ## Uninstall
 
-Save your work first, then run `seyal --stop-all` to stop the background service. This **ends all your shells**. With Homebrew, run `brew uninstall --cask seyal-org/tap/seyal`. For a manual install, delete `Seyal.app` from Applications. Your settings and state stay on disk until you remove them. See [local data](/help/support/#local-data-and-privacy) for their locations.
+Save your work first, then run `seyal --stop-all` to stop the background service. This **ends all your shells**. With Homebrew, run `brew uninstall --cask seyal-org/tap/seyal` for stable or `brew uninstall --cask seyal-org/tap/seyal@beta` for beta. For a manual install, delete `Seyal.app` from Applications. Your settings and state stay on disk until you remove them. See [local data](/help/support/#local-data-and-privacy) for their locations.
 
 Next: [Quick start](/start/quick-start/) or [platform support](/help/platforms/).
