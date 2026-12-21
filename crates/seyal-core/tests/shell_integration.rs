@@ -471,6 +471,44 @@ fn zsh_runs_the_dotfiles_of_a_zdotdir_the_user_set_and_gives_it_back() {
     unsafe { std::env::remove_var("ZDOTDIR") };
 }
 
+#[test]
+fn zsh_keeps_the_fpath_path_and_hooks_a_user_sets_in_their_zshrc() {
+    let _l = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(zsh) = ["/bin/zsh", "/usr/bin/zsh"]
+        .into_iter()
+        .find(|p| Path::new(p).exists())
+    else {
+        common::skipped("zsh is not installed");
+        return;
+    };
+    let f = Fixture::new(zsh);
+    // `typeset` and these changes run at the top level of the user's file: they must still be
+    // in effect once the shell is at its prompt, or plugins that depend on them break.
+    std::fs::write(
+        f.home.join(".zshrc"),
+        "typeset -U path fpath\n\
+         fpath=(/seyal-test-fpath $fpath)\n\
+         path=(/seyal-test-path $path)\n\
+         seyal_test_hook() { :; }\n\
+         precmd_functions+=(seyal_test_hook)\n\
+         PROMPT='zs> '\n",
+    )
+    .unwrap();
+    let (_, sid) = f.shell_pane(&f.base, &[]);
+    wait_text(&f.rt, &sid, "zs>");
+    send(
+        &f.rt,
+        &sid,
+        "echo \"fp=${fpath[(r)/seyal-test-fpath]} path=${path[(r)/seyal-test-path]} hook=${precmd_functions[(r)seyal_test_hook]}\"",
+    );
+    wait_text(
+        &f.rt,
+        &sid,
+        "fp=/seyal-test-fpath path=/seyal-test-path hook=seyal_test_hook",
+    );
+    until("marks", || f.prompts(&sid)["available"] == true);
+}
+
 fn cursor(r: &Arc<Runtime>, sid: &str) -> (u64, u64) {
     let v = ok(r, "session.screen", json!({"session": sid}));
     (
