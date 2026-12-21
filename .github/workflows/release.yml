@@ -109,9 +109,11 @@ jobs:
             -f object="$RELEASE_COMMIT" -f type=commit --jq .sha)
           gh api --method POST "repos/$GH_REPO/git/refs" \
             -f ref="refs/tags/$RELEASE_TAG" -f sha="$tag_object" >/dev/null
-          gh release create "$RELEASE_TAG" --verify-tag --generate-notes \
-            $(if [ "$PRERELEASE" = "true" ]; then printf '%s' '--prerelease'; fi) \
-            --title "Seyal ${RELEASE_TAG#v}" \
+          release_args=(--verify-tag --generate-notes --title "Seyal ${RELEASE_TAG#v}")
+          if [ "$PRERELEASE" = "true" ]; then
+            release_args+=(--prerelease)
+          fi
+          gh release create "$RELEASE_TAG" "${release_args[@]}" \
             "dist/Seyal-${RELEASE_TAG#v}-darwin-arm64.app.zip" dist/SHA256SUMS dist/seyal.rb
 
       - name: Update the Homebrew tap
