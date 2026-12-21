@@ -222,6 +222,71 @@ pub fn ensure_running(
     Err("could not start Seyal (is seyal-term or seyald installed next to seyal-mcp?)".into())
 }
 
+/// What the MCP client narrowed itself to with `core.restrict`, so the connections that carry its
+/// waits hold no more than the routine one. Bounded: repeats are not stored and the number of
+/// distinct restrictions is capped. A refused restriction may have left the routine connection
+/// with less than before, so later connections stay closed rather than hold more.
+#[derive(Default)]
+struct Narrowing {
+    applied: Vec<serde_json::Value>,
+    failed: bool,
+}
+
+impl Narrowing {
+    const MAX: usize = 32;
+    const CLOSED: &str = "a restriction was refused earlier in this session; restart the adapter";
+
+    /// Whether this restriction may be sent: a repeat always may, a new one while there is room.
+    fn admit(&self, params: &serde_json::Value) -> Result<(), String> {
+        if self.applied.contains(params) || self.applied.len() < Self::MAX {
+            Ok(())
+        } else {
+            Err("too many distinct restrictions in one session".into())
+        }
+    }
+
+    fn record(&mut self, params: serde_json::Value, result: &Result<serde_json::Value, String>) {
+        match result {
+            Ok(_) if !self.applied.contains(&params) => self.applied.push(params),
+            Ok(_) => {}
+            // The daemon went away: nothing was decided, and the next connection starts over.
+            Err(e) if e.contains("daemon closed") => {}
+            Err(_) => self.failed = true,
+        }
+    }
+}
+
+#[cfg(test)]
+mod narrowing_tests {
+    use super::Narrowing;
+    use serde_json::json;
+
+    #[test]
+    fn repeats_are_stored_once_and_new_ones_stop_at_the_cap() {
+        let mut n = Narrowing::default();
+        for _ in 0..1000 {
+            assert!(n.admit(&json!({"scopes": ["read"]})).is_ok());
+            n.record(json!({"scopes": ["read"]}), &Ok(json!({})));
+        }
+        assert_eq!(n.applied.len(), 1);
+        for i in 1..Narrowing::MAX {
+            n.record(json!({"scopes": [format!("s{i}")]}), &Ok(json!({})));
+        }
+        assert_eq!(n.applied.len(), Narrowing::MAX);
+        assert!(n.admit(&json!({"scopes": ["new"]})).is_err());
+        assert!(n.admit(&json!({"scopes": ["read"]})).is_ok());
+    }
+
+    #[test]
+    fn a_refused_restriction_closes_later_connections_but_a_lost_daemon_does_not() {
+        let mut n = Narrowing::default();
+        n.record(json!({}), &Err("daemon closed the connection".into()));
+        assert!(!n.failed);
+        n.record(json!({"profile": "nope"}), &Err("no profile nope".into()));
+        assert!(n.failed);
+    }
+}
+
 /// One connection's worth of adapter state: the daemon client and whether it has been restricted.
 /// Connecting is serialized across connections, so two requests arriving together while nothing
 /// is listening start Seyal once.
@@ -229,7 +294,7 @@ fn adapter_call(
     socket: std::path::PathBuf,
     app: Option<std::path::PathBuf>,
     cancellation: Option<std::sync::Arc<crate::mcp::WaitCancellation>>,
-    narrowed: std::sync::Arc<std::sync::Mutex<Vec<serde_json::Value>>>,
+    narrowed: std::sync::Arc<std::sync::Mutex<Narrowing>>,
 ) -> crate::mcp::CallFn {
     use crate::client::Client;
     use serde_json::Value;
@@ -291,7 +356,15 @@ fn adapter_call(
                 restricted = true;
                 // What the MCP client already narrowed itself to binds this connection too: a
                 // wait must not see more than the routine calls beside it.
-                let earlier = narrowed.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                let earlier = {
+                    let n = narrowed.lock().unwrap_or_else(|e| e.into_inner());
+                    if n.failed {
+                        client = None;
+                        restricted = false;
+                        return Err(Narrowing::CLOSED.into());
+                    }
+                    n.applied.clone()
+                };
                 for restrict in earlier {
                     if let Err(e) = c.call("core.restrict", restrict) {
                         client = None;
@@ -300,15 +373,23 @@ fn adapter_call(
                     }
                 }
             }
+            if action == "core.restrict"
+                && let Err(e) = narrowed
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .admit(&params)
+            {
+                return Err(e);
+            }
             let r = match client.as_mut() {
                 Some(c) => c.call(action, params.clone()).map_err(|e| e.to_string()),
                 None => Err("not connected to seyald".to_string()),
             };
-            if action == "core.restrict" && r.is_ok() {
+            if action == "core.restrict" {
                 narrowed
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
-                    .push(params);
+                    .record(params, &r);
             }
             if r.as_ref().is_err_and(|e| e.contains("daemon closed")) {
                 client = None;
@@ -329,7 +410,7 @@ pub fn mcp_stdio(app: Option<std::path::PathBuf>) -> anyhow::Result<()> {
     let socket: std::path::PathBuf = std::env::var_os("SEYAL_SOCKET")
         .map(Into::into)
         .unwrap_or_else(|| server::discover().socket);
-    let narrowed = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let narrowed = std::sync::Arc::new(std::sync::Mutex::new(Narrowing::default()));
     // Bounded lines: nothing past `mcp::MAX_LINE_BYTES` is buffered, however the peer behaves.
     Ok(mcp::serve_concurrent(
         &mut std::io::stdin().lock(),
