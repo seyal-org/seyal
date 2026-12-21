@@ -27,6 +27,8 @@ Download the matching Apple Silicon ZIP from [Seyal releases](https://github.com
 
 Save your work and review [session restore behavior](/terminal/session-state/). Replacing the window app and restarting the service have different consequences for running shells.
 
+On the development branch, a new window checks the running service's `workspace.create` schema. If it requires an explicit name, the window asks that service to hand off to the current app before connecting. Live shells keep their process IDs and visible screens; scrollback and terminal modes are not carried. Handoff is refused while jobs or saved-host SSH panes are active. Some older services also refuse handoff when they have no live terminals; Seyal leaves them running and reports the reason rather than stopping them automatically. Only stop a service manually if ending any shells it owns is acceptable. (**Not in release 2026.12.16**.)
+
 When upgrading from release 2026.12.16 to the development branch, reissue tokens from the older policy revision and recreate schedules and subscriptions tied to them. The service refuses tokens from an older policy revision and stops work stored under them. (**Not in release 2026.12.16** applies to this upgrade.)
 
 Older pane credentials do not have a runtime ownership marker. Seyal preserves unmarked records for inspection and refuses one that exactly matches the former pane credential shape, since that exact shape could also have been a user grant. Restart the pane session to issue a marked replacement. Ordinary user grants are preserved even when they use a `pane-session:` subject.

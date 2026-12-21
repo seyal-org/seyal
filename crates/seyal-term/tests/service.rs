@@ -188,6 +188,69 @@ fn shells_outlive_clients_and_a_crashed_service_restores_the_layout() {
 }
 
 #[test]
+fn embedded_term_can_adopt_a_named_service_without_replacing_its_shell() {
+    let env = Env::new("handoff");
+    let mut old = env.service();
+    let mut c = env.connect();
+    c.call("workspace.create", json!({"name": "Work"})).unwrap();
+    let workspace = c.call("layout.get", json!({})).unwrap()["model"]["workspaces"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    c.call(
+        "tab.create",
+        json!({"workspace": workspace, "name": "Shell"}),
+    )
+    .unwrap();
+    let layout = c.call("layout.get", json!({})).unwrap();
+    let session = layout["model"]["panes"][0]["session"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let pid = shell_pid(&mut c, &session);
+    wait_for_text(&mut c, &session, &format!("pid={pid}"));
+
+    let handoff = c
+        .call(
+            "handoff.live",
+            json!({"exe": env!("CARGO_BIN_EXE_seyal-term")}),
+        )
+        .unwrap();
+    assert_eq!(
+        handoff["handed_off"][0]["pid"].as_u64(),
+        Some(u64::from(pid)),
+        "{handoff}"
+    );
+    drop(c);
+    let _ = old.wait();
+
+    let mut successor = env.connect();
+    let layout = successor.call("layout.get", json!({})).unwrap();
+    assert!(
+        layout["model"]["panes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|pane| pane["session"] == session),
+        "{layout}"
+    );
+    let snapshot = successor.call("handoff.snapshot", json!({})).unwrap();
+    assert_eq!(
+        snapshot["snapshot"]["sessions"][0]["pid"].as_u64(),
+        Some(u64::from(pid)),
+        "{snapshot}"
+    );
+    assert!(alive(pid), "the shell survived the service upgrade");
+    successor
+        .call(
+            "session.send_text",
+            json!({"session": session, "text": "after-upgrade\n"}),
+        )
+        .unwrap();
+    wait_for_text(&mut successor, &session, "GOT:after-upgrade");
+}
+
+#[test]
 fn session_commands_start_and_list_named_services() {
     let env = Env::new("b");
     let out = env

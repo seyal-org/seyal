@@ -10,7 +10,7 @@ pub(crate) fn run() {
     }));
     #[cfg(feature = "embedded")]
     diagnostics::record_panics(match args.first().map(String::as_str) {
-        Some("--service") => "service",
+        Some("--service" | "--adopt") => "service",
         Some("--ctl") => "ctl",
         Some("--mcp") => "mcp",
         Some("--snapshot" | "--bench") => "tool",
@@ -26,6 +26,25 @@ pub(crate) fn run() {
     #[cfg(feature = "embedded")]
     if args.first().is_some_and(|arg| arg == "--service") {
         if let Err(error) = service::run(session) {
+            eprintln!("service failed: {error:#}");
+            std::process::exit(2);
+        }
+        return;
+    }
+    #[cfg(feature = "embedded")]
+    if args.first().is_some_and(|arg| arg == "--adopt") {
+        let [_, handoff, public] = args.as_slice() else {
+            eprintln!("service failed: --adopt needs a handoff socket and public service socket");
+            std::process::exit(2);
+        };
+        if session.is_some() {
+            eprintln!("service failed: --adopt cannot be combined with --session");
+            std::process::exit(2);
+        }
+        if let Err(error) = service::adopt(
+            std::path::PathBuf::from(handoff.as_str()),
+            std::path::PathBuf::from(public.as_str()),
+        ) {
             eprintln!("service failed: {error:#}");
             std::process::exit(2);
         }

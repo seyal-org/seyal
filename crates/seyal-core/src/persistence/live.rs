@@ -106,6 +106,9 @@ pub fn replay(s: &Screen) -> String {
 }
 
 fn send_with_fds(sock: &UnixStream, data: &[u8], fds: &[BorrowedFd<'_>]) -> std::io::Result<()> {
+    if fds.is_empty() {
+        return sock.write_all(data);
+    }
     use rustix::net::{SendAncillaryBuffer, SendAncillaryMessage, SendFlags, sendmsg};
     let mut space = vec![MaybeUninit::<u8>::uninit(); rustix::cmsg_space!(ScmRights(fds.len()))];
     let mut control = SendAncillaryBuffer::new(&mut space);
@@ -286,12 +289,6 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
             json!({"session": id, "pid": pid, "cols": cols, "rows": rows,
             "generation": s.generation(), "replay": replay(&snap.screen)}),
         );
-    }
-    if sessions.is_empty() {
-        return Err(err(
-            "not_found",
-            "no live sessions to hand off; core.stop {restart:true} is the cold restart",
-        ));
     }
     if sessions.len() > MAX_FDS {
         return Err(bad(format!(
