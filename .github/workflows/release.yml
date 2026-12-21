@@ -191,10 +191,10 @@ jobs:
           fi
 
           existing_release=$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" \
-            --jq '.[] | select(.tag_name == env.RELEASE_TAG) | [.draft, .prerelease] | @tsv')
+            --jq '.[] | select(.tag_name == env.RELEASE_TAG) | [.draft, .prerelease] | map(tostring) | join(" ")')
           if [ -n "$existing_release" ]; then
             case "$RELEASE_CHANNEL:$existing_release" in
-              alpha:$'true\ttrue' | beta:$'false\ttrue' | stable:$'false\tfalse') ;;
+              "alpha:true true" | "beta:false true" | "stable:false false") ;;
               *) echo "::error::The existing release visibility does not match its channel."; exit 1 ;;
             esac
             release_dir=$(mktemp -d)
