@@ -25,51 +25,69 @@ pub(super) const UPGRADE_COMMAND: &str = "brew upgrade --cask seyal";
 const BODY_LIMIT: u64 = 256 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(10);
 
-/// A release version: the UTC calendar date of its tag (`vYYYY.MM.DD`). Dates order correctly.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct Version {
-    year: u16,
-    month: u8,
-    day: u8,
+/// A release version: alpha calendar dates and beta/stable SemVer releases.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Version {
+    Date { year: u16, month: u8, day: u8 },
+    SemVer(semver::Version),
 }
 
 impl fmt::Display for Version {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{:04}.{:02}.{:02}", self.year, self.month, self.day)
+        match self {
+            Self::Date { year, month, day } => write!(f, "{year:04}.{month:02}.{day:02}"),
+            Self::SemVer(version) => write!(f, "{version}"),
+        }
     }
 }
 
 impl Version {
-    /// `v2026.12.16` or `2026.12.16`; anything that is not a real calendar date is refused.
+    /// Accept alpha date tags, stable SemVer tags and beta.N prereleases.
     pub(super) fn parse(text: &str) -> Option<Self> {
         let text = text.strip_prefix('v').unwrap_or(text);
         let mut parts = text.split('.');
         let (year, month, day) = (parts.next()?, parts.next()?, parts.next()?);
-        if parts.next().is_some()
-            || year.len() != 4
-            || month.len() != 2
-            || day.len() != 2
-            || !text.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+        if parts.next().is_none()
+            && year.len() == 4
+            && month.len() == 2
+            && day.len() == 2
+            && text.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+        {
+            let version = Self::Date {
+                year: year.parse().ok()?,
+                month: month.parse().ok()?,
+                day: day.parse().ok()?,
+            };
+            let Self::Date { year, month, day } = version else {
+                unreachable!()
+            };
+            let days = match month {
+                1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+                4 | 6 | 9 | 11 => 30,
+                2 if year.is_multiple_of(4)
+                    && (!year.is_multiple_of(100) || year.is_multiple_of(400)) => 29,
+                2 => 28,
+                _ => return None,
+            };
+            return (day >= 1 && day <= days).then_some(Self::Date { year, month, day });
+        }
+
+        let version = semver::Version::parse(text).ok()?;
+        if !version.build.is_empty()
+            || (!version.pre.is_empty()
+                && !version
+                    .pre
+                    .as_str()
+                    .strip_prefix("beta.")
+                    .is_some_and(|number| {
+                        !number.is_empty()
+                            && number.bytes().all(|byte| byte.is_ascii_digit())
+                            && (number == "0" || !number.starts_with('0'))
+                    }))
         {
             return None;
         }
-        let version = Self {
-            year: year.parse().ok()?,
-            month: month.parse().ok()?,
-            day: day.parse().ok()?,
-        };
-        let days = match version.month {
-            1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-            4 | 6 | 9 | 11 => 30,
-            2 if version.year.is_multiple_of(4)
-                && (!version.year.is_multiple_of(100) || version.year.is_multiple_of(400)) =>
-            {
-                29
-            }
-            2 => 28,
-            _ => return None,
-        };
-        (version.day >= 1 && version.day <= days).then_some(version)
+        Some(Self::SemVer(version))
     }
 
     /// The UTC calendar date of a Unix time (days since 1970-01-01, civil-from-days).
@@ -88,7 +106,7 @@ impl Version {
             shifted_month - 9
         };
         let year = year_of_era + era * 400 + i64::from(month <= 2);
-        Some(Self {
+        Some(Self::Date {
             year: u16::try_from(year).ok()?,
             month: u8::try_from(month).ok()?,
             day: u8::try_from(day).ok()?,
@@ -103,8 +121,7 @@ impl Version {
         Self::from_unix(now.as_secs())
     }
 
-    /// The release this binary was built as, from `SEYAL_RELEASE` at build time. A development
-    /// build has none, and then no comparison is made.
+    /// The release this binary was built as. A development build has none.
     pub(super) fn running() -> Option<Self> {
         option_env!("SEYAL_RELEASE").and_then(Self::parse)
     }
@@ -200,7 +217,7 @@ impl Notice {
     /// A newer release exists. A build newer than the latest release, or one with no release
     /// version, is never told to upgrade.
     pub(super) fn newer(&self) -> bool {
-        self.running.is_some_and(|running| self.latest > running)
+        self.running.as_ref().is_some_and(|running| self.latest.cmp(running).is_gt())
     }
 
     /// The line to show: the upgrade offer, or that nothing newer exists.
@@ -398,12 +415,12 @@ mod tests {
     }
 
     #[test]
-    fn versions_parse_with_or_without_the_v_and_order_by_date() {
+    fn versions_parse_with_or_without_the_v_and_order_by_release() {
         assert_eq!(v("v2026.12.16"), v("2026.12.16"));
         assert!(v("2026.12.16") > v("2026.12.15"));
         assert!(v("2027.01.01") > v("2026.12.31"));
         assert!(v("2026.02.28") < v("2026.10.01"));
-        assert_eq!(v("v2026.01.05").to_string(), "2026.01.05");
+        assert_eq!(v("v2026.01.05").to_string(), "2026.01.05");\n        assert!(v("0.1.0-beta.2") > v("0.1.0-beta.1"));\n        assert!(v("0.1.0") > v("0.1.0-beta.2"));\n        assert!(v("0.2.0") > v("0.1.0"));\n        assert!(v("0.1.0-beta.1") > v("2026.12.21"));
     }
 
     #[test]
@@ -422,7 +439,7 @@ mod tests {
             "2026.04.31",
             "2025.02.29",
             "latest",
-            "v2026.12.16-rc1",
+            "v2026.12.16-rc1",\n            "0.1.0-rc.1",\n            "0.1.0-beta.01",\n            "0.1.0+build.1",
             "2026.12.1a",
             " 2026.12.16",
             "v v2026.12.16",
@@ -528,14 +545,14 @@ mod tests {
     #[test]
     fn the_automatic_check_is_due_once_a_day_and_survives_a_bad_stored_date() {
         let today = v("2026.12.16");
-        assert!(due("", today));
-        assert!(due("garbage", today));
-        assert!(due("2026.12.15", today));
+        assert!(due("", &today));
+        assert!(due("garbage", &today));
+        assert!(due("2026.12.15", &today));
         assert!(
-            due("2027.01.01", today),
+            due("2027.01.01", &today),
             "a date in the future is not 'ran today'"
         );
-        assert!(!due("2026.12.16", today));
+        assert!(!due("2026.12.16", &today));
     }
 
     #[test]
