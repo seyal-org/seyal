@@ -7,6 +7,13 @@ use serde_json::{Value, json};
 pub(crate) mod process;
 pub(crate) mod sys;
 
+/// A directory we own, not a link, with no group/other access.
+pub(crate) fn private_dir_ok(dir: &std::path::Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::symlink_metadata(dir)
+        .is_ok_and(|m| m.is_dir() && m.uid() == sys::uid() && m.mode() & 0o077 == 0)
+}
+
 /// The operating system families Seyal has platform-specific code for. Every OS-specific action
 /// matches on this, so a platform with no implementation (`Other`) is an explicit arm that reports
 /// `unsupported`, never a fall-through to another OS's tool.

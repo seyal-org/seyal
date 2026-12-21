@@ -1104,7 +1104,7 @@ fn report_dir(
             ));
         }
     }
-    if !crate::shell_integ::private_dir_ok(&d) {
+    if !crate::platform::private_dir_ok(&d) {
         return Err(err(
             "denied",
             format!(
@@ -1121,7 +1121,7 @@ fn report_dir(
 /// inside a private directory, and at most 4096 entries.
 pub(crate) fn sweep_report_dir(state: &std::path::Path) {
     let d = state.join(REPORT_DIR);
-    if !crate::shell_integ::private_dir_ok(&d) {
+    if !crate::platform::private_dir_ok(&d) {
         return;
     }
     let Ok(entries) = std::fs::read_dir(&d) else {
