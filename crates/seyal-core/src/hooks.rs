@@ -527,7 +527,10 @@ fn validate_json_hooks(doc: &Value) -> Result<(), ErrorBody> {
                     Some(None) => false,
                     None => handler.contains_key("command"),
                 };
+                // A handler that names a command must also say it is one; one with neither a
+                // type nor a command is some other agent's own entry and passes through.
                 if kind == Some(None)
+                    || runs_command && kind.is_none()
                     || runs_command && !handler.get("command").is_some_and(Value::is_string)
                 {
                     return Err(err(
