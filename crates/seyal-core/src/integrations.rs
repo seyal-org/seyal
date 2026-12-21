@@ -236,13 +236,11 @@ impl Narrowing {
     const MAX: usize = 32;
     const CLOSED: &str = "a restriction was refused earlier in this session; restart the adapter";
 
+    const FULL: &str = "too many distinct restrictions in one session";
+
     /// Whether this restriction may be sent: a repeat always may, a new one while there is room.
-    fn admit(&self, params: &serde_json::Value) -> Result<(), String> {
-        if self.applied.contains(params) || self.applied.len() < Self::MAX {
-            Ok(())
-        } else {
-            Err("too many distinct restrictions in one session".into())
-        }
+    fn admits(&self, params: &serde_json::Value) -> bool {
+        self.applied.contains(params) || self.applied.len() < Self::MAX
     }
 
     fn record(&mut self, params: serde_json::Value, result: &Result<serde_json::Value, String>) {
@@ -253,37 +251,6 @@ impl Narrowing {
             Err(e) if e.contains("daemon closed") => {}
             Err(_) => self.failed = true,
         }
-    }
-}
-
-#[cfg(test)]
-mod narrowing_tests {
-    use super::Narrowing;
-    use serde_json::json;
-
-    #[test]
-    fn repeats_are_stored_once_and_new_ones_stop_at_the_cap() {
-        let mut n = Narrowing::default();
-        for _ in 0..1000 {
-            assert!(n.admit(&json!({"scopes": ["read"]})).is_ok());
-            n.record(json!({"scopes": ["read"]}), &Ok(json!({})));
-        }
-        assert_eq!(n.applied.len(), 1);
-        for i in 1..Narrowing::MAX {
-            n.record(json!({"scopes": [format!("s{i}")]}), &Ok(json!({})));
-        }
-        assert_eq!(n.applied.len(), Narrowing::MAX);
-        assert!(n.admit(&json!({"scopes": ["new"]})).is_err());
-        assert!(n.admit(&json!({"scopes": ["read"]})).is_ok());
-    }
-
-    #[test]
-    fn a_refused_restriction_closes_later_connections_but_a_lost_daemon_does_not() {
-        let mut n = Narrowing::default();
-        n.record(json!({}), &Err("daemon closed the connection".into()));
-        assert!(!n.failed);
-        n.record(json!({"profile": "nope"}), &Err("no profile nope".into()));
-        assert!(n.failed);
     }
 }
 
@@ -374,12 +341,12 @@ fn adapter_call(
                 }
             }
             if action == "core.restrict"
-                && let Err(e) = narrowed
+                && !narrowed
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
-                    .admit(&params)
+                    .admits(&params)
             {
-                return Err(e);
+                return Err(Narrowing::FULL.into());
             }
             let r = match client.as_mut() {
                 Some(c) => c.call(action, params.clone()).map_err(|e| e.to_string()),
@@ -418,4 +385,35 @@ pub fn mcp_stdio(app: Option<std::path::PathBuf>) -> anyhow::Result<()> {
         mcp::MAX_IN_FLIGHT,
         |cancellation| adapter_call(socket.clone(), app.clone(), cancellation, narrowed.clone()),
     )?)
+}
+
+#[cfg(test)]
+mod narrowing_tests {
+    use super::Narrowing;
+    use serde_json::json;
+
+    #[test]
+    fn repeats_are_stored_once_and_new_ones_stop_at_the_cap() {
+        let mut n = Narrowing::default();
+        for _ in 0..1000 {
+            assert!(n.admits(&json!({"scopes": ["read"]})));
+            n.record(json!({"scopes": ["read"]}), &Ok(json!({})));
+        }
+        assert_eq!(n.applied.len(), 1);
+        for i in 1..Narrowing::MAX {
+            n.record(json!({"scopes": [format!("s{i}")]}), &Ok(json!({})));
+        }
+        assert_eq!(n.applied.len(), Narrowing::MAX);
+        assert!(!n.admits(&json!({"scopes": ["new"]})));
+        assert!(n.admits(&json!({"scopes": ["read"]})));
+    }
+
+    #[test]
+    fn a_refused_restriction_closes_later_connections_but_a_lost_daemon_does_not() {
+        let mut n = Narrowing::default();
+        n.record(json!({}), &Err("daemon closed the connection".into()));
+        assert!(!n.failed);
+        n.record(json!({"profile": "nope"}), &Err("no profile nope".into()));
+        assert!(n.failed);
+    }
 }

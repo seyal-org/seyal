@@ -979,11 +979,9 @@ impl Store {
     /// manifest written before they existed would otherwise replace the whole record and silently
     /// drop them after an upgrade. A field the text does name, even emptied, is taken as written.
     /// MCP registration is kept only for an entry that has a launch command, which it needs.
-    fn parse_incoming(&self, text: &str) -> Result<Manifest, String> {
-        let mut incoming: Manifest =
-            serde_json::from_str(text).map_err(|e| format!("malformed manifest: {e}"))?;
-        let raw: Value =
-            serde_json::from_str(text).map_err(|e| format!("malformed manifest: {e}"))?;
+    fn parse_incoming(&self, text: &str) -> Result<Manifest, serde_json::Error> {
+        let mut incoming: Manifest = serde_json::from_str(text)?;
+        let raw: Value = serde_json::from_str(text)?;
         let stock = Manifest::builtin();
         for (name, kind) in incoming.kinds.iter_mut() {
             let Some(active) = stock
@@ -1063,7 +1061,9 @@ impl Store {
         if text.len() > 256 * 1024 {
             return Err("manifest too large".into());
         }
-        let incoming = self.parse_incoming(text)?;
+        let incoming = self
+            .parse_incoming(text)
+            .map_err(|e| format!("malformed manifest: {e}"))?;
         incoming.validate()?;
         let mut merged = self.active.manifest.clone();
         for (k, v) in incoming.kinds {

@@ -1,5 +1,5 @@
 //! A stamped completion keeps live workers and children settled after its report expires.
-//! Own binary: it sets the report TTL for the process.
+//! Own binary: its checks run in a child copy of it whose environment sets a 1 s report TTL.
 mod common;
 
 use std::{
@@ -76,8 +76,26 @@ fn expire_report(r: &Arc<Runtime>, agent: &str) {
 
 #[test]
 fn a_stamped_completion_outlives_its_report_for_children_and_fan_slots() {
-    // SAFETY: the only test in this binary; set before anything reads it.
-    unsafe { std::env::set_var("SEYAL_AGENT_REPORT_TTL_SECS", "1") };
+    // The report TTL is read once per process from the environment, so the checks run in a child
+    // copy of this binary that has it set; this process's environment is never changed.
+    if std::env::var("SEYAL_AGENT_REPORT_TTL_SECS").as_deref() != Ok("1") {
+        let o = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "a_stamped_completion_outlives_its_report_for_children_and_fan_slots",
+                "--test-threads=1",
+            ])
+            .env("SEYAL_AGENT_REPORT_TTL_SECS", "1")
+            .output()
+            .unwrap();
+        let out = String::from_utf8_lossy(&o.stdout);
+        assert!(
+            o.status.success() && out.contains("1 passed"),
+            "{out}{}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        return;
+    }
     staggered_children();
     work_shown_again_unsettles_a_child();
     delayed_fan_refill();
