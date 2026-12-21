@@ -477,13 +477,7 @@ impl Runtime {
 
     /// View plus ext bookkeeping (identity, unread transitions). Returns (view, session).
     fn lifecycle_settled(view: &Value) -> bool {
-        view["process"]["exited"] == true
-            || (!view["submission"].is_null()
-                && view["lifecycle_source"] == "reported"
-                && matches!(
-                    view["lifecycle_state"].as_str(),
-                    Some("idle" | "done" | "failed")
-                ))
+        view["process"]["exited"] == true || view["submission_settled"] == true
     }
 
     pub(crate) fn x_state(self: &Arc<Self>, name: &str) -> Result<(Value, String), ErrorBody> {

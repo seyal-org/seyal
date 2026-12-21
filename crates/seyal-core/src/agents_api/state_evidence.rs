@@ -1,11 +1,14 @@
-//! Pure helpers for agent state sampling.
+//! Helpers for agent state sampling and stamped completion.
 
 use std::time::{Duration, Instant};
 
+use serde_json::{Value, json};
+
 use super::ReportIdentity;
 use crate::{
-    agent::{Report, ReportedWork, Source, State, exit_failure},
-    runtime::screen_text,
+    agent::{Agent, Report, ReportedWork, Source, State, exit_failure, lifecycle, wait_for},
+    runtime::{Runtime, screen_text},
+    sync::LockExt,
 };
 
 /// How long observed work must last for its end to count as a finished turn.
@@ -60,4 +63,80 @@ pub(super) fn capture_report_screen(
         None => ReportedWork::after_pending_output(at),
     };
     (generation, Some(work))
+}
+
+impl Runtime {
+    /// Reserve a stamped completion against the screen publication captured at
+    /// report intake. The caller holds the agent lock so a newer report cannot
+    /// replace the submission before this decision is recorded.
+    pub(crate) fn reserve_report_completion(
+        &self,
+        agent: &mut Agent,
+        session: &crate::session::Session,
+        snap: &crate::session::Snapshot,
+    ) -> Option<Value> {
+        let report = agent.submission_report.as_ref()?;
+        if agent.completion_emitted
+            || !matches!(report.state, State::Idle | State::Done | State::Failed)
+        {
+            return None;
+        }
+        let live = snap.screen.scroll.offset == 0;
+        let observed = if live {
+            self.observe_agent_screen(&agent.kind, &screen_text(&snap.screen))
+                .0
+        } else {
+            State::Unknown
+        };
+        let limits = self.report_limits();
+        let (mut state, mut source) = lifecycle(
+            Some(report),
+            agent.report.as_ref(),
+            (observed, live),
+            snap.exited,
+            true,
+            agent.awaiting_reported_idle,
+            limits,
+        );
+        let failed_exit = if snap.exited {
+            session_exit_failure(session, report.state)
+        } else {
+            None
+        };
+        if failed_exit.is_some() {
+            (state, source) = (State::Failed, Source::Observed);
+        }
+        if !matches!(state, State::Idle | State::Done | State::Failed) {
+            return None;
+        }
+        let wait = failed_exit
+            .or_else(|| wait_for(Some(report), state, source, Instant::now(), limits))
+            .map(|wait| wait.to_json(0));
+        agent.completion_emitted = true;
+        Some(json!({
+            "agent": agent.name, "session": agent.session, "state": state, "wait": wait,
+            "turn_finished": true,
+            "submission": {"session": agent.session, "generation": agent.submission_generation},
+        }))
+    }
+
+    /// Record fresh work sampled for the current barrier. Returns the barrier now in force.
+    pub(super) fn retain_seen_work(
+        &self,
+        name: &str,
+        submission: &crate::agent::Submission,
+        work: ReportedWork,
+    ) -> Option<ReportedWork> {
+        let mut agents = self.agents.locked();
+        let Some(agent) = agents
+            .get_mut(name)
+            .filter(|agent| agent.matches_submission(submission))
+        else {
+            return Some(work);
+        };
+        if agent.reported_work == Some(work) {
+            agent.reported_work = Some(work.with_work_seen());
+        }
+        agent.reported_work
+    }
 }

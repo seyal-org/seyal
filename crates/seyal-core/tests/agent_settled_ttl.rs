@@ -1,0 +1,164 @@
+//! A stamped completion keeps live workers and children settled after its report expires.
+//! Own binary: it sets the report TTL for the process.
+mod common;
+
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+    sync::Arc,
+    thread,
+    time::{Duration, Instant},
+};
+
+use serde_json::{Value, json};
+use seyal_core::runtime::Runtime;
+
+fn ok(r: &Arc<Runtime>, m: &str, p: Value) -> Value {
+    r.call(m, p)
+        .unwrap_or_else(|e| panic!("{m}: {} {}", e.code, e.message))
+}
+fn until(what: &str, mut f: impl FnMut() -> bool) {
+    let end = Instant::now() + Duration::from_secs(30);
+    while Instant::now() < end {
+        if f() {
+            return;
+        }
+        thread::sleep(Duration::from_millis(40));
+    }
+    panic!("timed out waiting for {what}");
+}
+fn git(dir: &Path, args: &[&str]) {
+    let o = Command::new("git")
+        .current_dir(dir)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        o.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+}
+fn repo(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("syttl-{}-{name}", std::process::id()));
+    let _ = common::remove_own(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    git(&d, &["init", "-q", "--template=", "-b", "main"]);
+    git(&d, &["config", "user.name", "t"]);
+    git(&d, &["config", "user.email", "t@t"]);
+    std::fs::write(d.join("a.txt"), "base\n").unwrap();
+    git(&d, &["add", "."]);
+    git(&d, &["commit", "-qm", "init"]);
+    d
+}
+fn start(r: &Arc<Runtime>, name: &str, parent: Option<&str>, script: &str) {
+    let mut p = json!({"name": name, "kind": "generic", "argv": ["/bin/sh", "-c", script]});
+    if let Some(parent) = parent {
+        p["parent"] = json!(parent);
+    }
+    ok(r, "agent.start", p);
+}
+fn complete(r: &Arc<Runtime>, agent: &str) {
+    let stamp = ok(r, "agent.get", json!({"agent": agent}))["submission"].clone();
+    assert!(!stamp.is_null());
+    let applied = ok(
+        r,
+        "agent.report",
+        json!({"agent": agent, "state": "idle", "submission": stamp, "seq": 1}),
+    );
+    assert_eq!(applied["applied"], true);
+}
+fn expire_report(r: &Arc<Runtime>, agent: &str) {
+    until("the report to expire", || {
+        ok(r, "agent.get", json!({"agent": agent}))["report"]["stale"] == true
+    });
+}
+
+#[test]
+fn a_stamped_completion_outlives_its_report_for_children_and_fan_slots() {
+    // SAFETY: the only test in this binary; set before anything reads it.
+    unsafe { std::env::set_var("SEYAL_AGENT_REPORT_TTL_SECS", "1") };
+    staggered_children();
+    work_shown_again_unsettles_a_child();
+    delayed_fan_refill();
+}
+
+fn staggered_children() {
+    let r = Runtime::new();
+    start(&r, "parent", None, "sleep 60");
+    for child in ["early", "late"] {
+        start(&r, child, Some("parent"), "sleep 60");
+        ok(&r, "agent.prompt", json!({"agent": child, "text": "go"}));
+    }
+    let after = r.last_seq();
+    let children = || ok(&r, "agent.children", json!({"agent": "parent"}));
+    let settled_events = || {
+        ok(&r, "events.poll", json!({"after": after}))
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| e["kind"] == "agent.children_settled")
+            .count()
+    };
+    complete(&r, "early");
+    assert_eq!(children()["all_children_settled"], false);
+    expire_report(&r, "early");
+    complete(&r, "late");
+    let view = children();
+    assert_eq!(view["all_children_settled"], true, "{view}");
+    assert_eq!(settled_events(), 1);
+    ok(
+        &r,
+        "agent.prompt",
+        json!({"agent": "early", "text": "more"}),
+    );
+    assert_eq!(
+        children()["all_children_settled"],
+        false,
+        "new work unsettles the group"
+    );
+}
+
+fn work_shown_again_unsettles_a_child() {
+    let r = Runtime::new();
+    start(&r, "parent", None, "sleep 60");
+    start(
+        &r,
+        "busy",
+        Some("parent"),
+        "echo 'esc to interrupt'; while :; do sleep 1; done",
+    );
+    ok(&r, "agent.prompt", json!({"agent": "busy", "text": "go"}));
+    let settled =
+        || ok(&r, "agent.children", json!({"agent": "parent"}))["all_children_settled"].clone();
+    complete(&r, "busy");
+    assert_eq!(
+        settled(),
+        true,
+        "a fresh stamped report outranks the screen"
+    );
+    expire_report(&r, "busy");
+    assert_eq!(
+        settled(),
+        false,
+        "after the ttl the live screen shows work again"
+    );
+}
+
+fn delayed_fan_refill() {
+    let r = Runtime::new();
+    let d = repo("fan-ttl");
+    let fan = ok(
+        &r,
+        "fan.start",
+        json!({"id": "ttl", "repo": d, "prompt": "go", "max_parallel": 1,
+            "attempts": [{"kind": "fake", "argv": ["sh", "-c", "sleep 60"]},
+                         {"kind": "fake", "argv": ["sh", "-c", "sleep 60"]}]}),
+    );
+    assert_eq!(fan["attempts"][1]["status"], "pending");
+    let agent = fan["attempts"][0]["agent"].as_str().unwrap().to_owned();
+    complete(&r, &agent);
+    expire_report(&r, &agent);
+    let status = ok(&r, "fan.status", json!({"id": "ttl"}));
+    assert_eq!(status["attempts"][1]["status"], "started", "{status}");
+}

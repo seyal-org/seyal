@@ -131,6 +131,9 @@ pub(crate) struct AgentStateView {
     lifecycle: (State, Source),
     rule: Option<String>,
     evidence: StateEvidence,
+    /// The current submission ended with an accepted stamped terminal report and the live
+    /// view shows no new work or question. Independent of the report's display freshness.
+    submission_settled: bool,
 }
 
 type ReportIdentity = (Instant, u64, bool);
@@ -185,80 +188,6 @@ use state_evidence::{
 impl Runtime {
     pub(crate) fn report_screen(&self, sid: &str, state: State) -> (u64, Option<ReportedWork>) {
         capture_report_screen(self.get(sid).ok().as_deref(), state)
-    }
-
-    /// Reserve a stamped completion against the screen publication captured at
-    /// report intake. The caller holds the agent lock so a newer report cannot
-    /// replace the submission before this decision is recorded.
-    pub(crate) fn reserve_report_completion(
-        &self,
-        agent: &mut Agent,
-        session: &crate::session::Session,
-        snap: &crate::session::Snapshot,
-    ) -> Option<Value> {
-        let report = agent.submission_report.as_ref()?;
-        if agent.completion_emitted
-            || !matches!(report.state, State::Idle | State::Done | State::Failed)
-        {
-            return None;
-        }
-        let live = snap.screen.scroll.offset == 0;
-        let observed = if live {
-            self.observe_agent_screen(&agent.kind, &screen_text(&snap.screen))
-                .0
-        } else {
-            State::Unknown
-        };
-        let limits = self.report_limits();
-        let (mut state, mut source) = lifecycle(
-            Some(report),
-            agent.report.as_ref(),
-            (observed, live),
-            snap.exited,
-            true,
-            agent.awaiting_reported_idle,
-            limits,
-        );
-        let failed_exit = if snap.exited {
-            session_exit_failure(session, report.state)
-        } else {
-            None
-        };
-        if failed_exit.is_some() {
-            (state, source) = (State::Failed, Source::Observed);
-        }
-        if !matches!(state, State::Idle | State::Done | State::Failed) {
-            return None;
-        }
-        let wait = failed_exit
-            .or_else(|| wait_for(Some(report), state, source, Instant::now(), limits))
-            .map(|wait| wait.to_json(0));
-        agent.completion_emitted = true;
-        Some(json!({
-            "agent": agent.name, "session": agent.session, "state": state, "wait": wait,
-            "turn_finished": true,
-            "submission": {"session": agent.session, "generation": agent.submission_generation},
-        }))
-    }
-
-    /// Record fresh work sampled for the current barrier. Returns the barrier now in force.
-    fn retain_seen_work(
-        &self,
-        name: &str,
-        submission: &crate::agent::Submission,
-        work: ReportedWork,
-    ) -> Option<ReportedWork> {
-        let mut agents = self.agents.locked();
-        let Some(agent) = agents
-            .get_mut(name)
-            .filter(|agent| agent.matches_submission(submission))
-        else {
-            return Some(work);
-        };
-        if agent.reported_work == Some(work) {
-            agent.reported_work = Some(work.with_work_seen());
-        }
-        agent.reported_work
     }
 
     /// How long a recognised prompt must stand still before it reads idle
@@ -515,6 +444,13 @@ impl Runtime {
             report.set_aside = true;
             evidence.correlated = Some(report_identity(report));
         }
+        let submission_settled = generation != 0
+            && snap.screen.scroll.offset == 0
+            && ag
+                .submission_report
+                .as_ref()
+                .is_some_and(|r| matches!(r.state, State::Idle | State::Done | State::Failed))
+            && !matches!(action_state, State::Working | State::Blocked);
         let correlated_terminal = ag
             .submission_report
             .as_ref()
@@ -574,6 +510,7 @@ impl Runtime {
             lifecycle: (action_state, action_source),
             rule,
             evidence,
+            submission_settled,
         })
     }
 
@@ -643,6 +580,7 @@ impl Runtime {
             lifecycle: (action_state, action_source),
             rule,
             evidence,
+            submission_settled,
         } = self.sample_agent_state(name, expected)?;
         let a = self.agents.locked();
         let ag = a
@@ -658,6 +596,7 @@ impl Runtime {
         }
         v["lifecycle_state"] = json!(action_state);
         v["lifecycle_source"] = json!(action_source);
+        v["submission_settled"] = json!(submission_settled);
         v["submission"] =
             json!(
                 (ag.submission_generation != 0).then(|| crate::agent::Submission {

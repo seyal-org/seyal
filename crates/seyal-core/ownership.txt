@@ -160,7 +160,6 @@ debt agents/meta.rs terminal
 debt agents/ops.rs engine
 debt agents_api.rs engine
 debt agents_api.rs pane_env
-debt agents_api.rs session
 debt agents_api/state_evidence.rs engine
 debt agents_api/state_evidence.rs session
 debt persistence/lifecycle.rs pane_env
