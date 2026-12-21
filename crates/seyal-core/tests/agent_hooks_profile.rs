@@ -491,7 +491,7 @@ fn the_hook_command_forwards_a_manifest_kinds_event_to_the_daemon() {
     // An event with no rule exits 0 and changes nothing; a kind nobody declared is refused.
     assert_eq!(hook(&sock, &pane, "zeta", "Nothing", b"{}").0, 0);
     assert_ne!(hook(&sock, &pane, "nope", "Done", b"{}").0, 0);
-    // A built-in kind still maps in the hook process itself.
+    // A built-in kind is mapped by the daemon too, with its profile in the active manifest.
     let (c, out) = hook(&sock, &pane, "claude", "Stop", b"{}");
     assert_eq!(c, 0, "{out}");
 }
@@ -655,4 +655,116 @@ fn toml_hook_install_is_a_managed_block_and_never_shadows_user_notify() {
     let mut bad = go;
     bad["path"] = json!(d.join("c.json").to_str().unwrap());
     assert_eq!(code(&rt, "integration.hook_install", bad), "invalid_params");
+}
+
+fn agent_of(rt: &Arc<Runtime>, pane: &str) -> Value {
+    let agents = ok(rt, "agent.list", json!({}));
+    let a = agents["items"]
+        .as_array()
+        .or_else(|| agents.as_array())
+        .unwrap()
+        .iter()
+        .find(|a| a["pane"] == pane)
+        .cloned()
+        .unwrap();
+    ok(rt, "agent.get", json!({"agent": a["agent"]}))
+}
+
+#[test]
+fn a_stock_kinds_hook_override_flows_through_install_and_report_intake() {
+    let (rt, sock) = start();
+    let dir = settings_dir("stock");
+    // An override of a stock kind: its own settings file, an event and a field mapping the
+    // shipped profile does not have.
+    let hooks = json!({
+        "settings": [dir, "hooks.json"],
+        "events": [{"event": "Ask", "report": "hook"}],
+        "rules": [{"event": "Ask", "when": {"field": "ask_type", "values": ["permission"]},
+                   "out": {"state": "blocked", "wait": "approval", "detail": "tool"}}],
+    });
+    let m = json!({"version": 1, "kinds": {"claude": {"command": [GONE], "hooks": hooks}}});
+    ok(&rt, "agent.manifest_load", json!({"json": m.to_string()}));
+    let file = home().join(&dir).join("hooks.json");
+    ok(
+        &rt,
+        "hooks.install",
+        json!({"agent": "claude", "confirm": true}),
+    );
+    let doc: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    assert!(
+        doc["hooks"]["Ask"][0]["hooks"][0]["command"]
+            .as_str()
+            .unwrap()
+            .contains("agent hook claude Ask"),
+        "{doc}"
+    );
+    // The installed hook is run by the hook command, which reads the same override.
+    let pane = new_pane(&rt);
+    let payload = json!({"ask_type": "permission", "tool": "Edit"}).to_string();
+    let (c, out) = hook(&sock, &pane, "claude", "Ask", payload.as_bytes());
+    assert_eq!(c, 0, "{out}");
+    let a = agent_of(&rt, &pane);
+    assert_eq!(
+        (a["state"].as_str(), a["wait"]["detail"].as_str()),
+        (Some("blocked"), Some("Edit")),
+        "{a}"
+    );
+    // The shipped mapping of an event the override dropped no longer applies.
+    let (c, out) = hook(&sock, &pane, "claude", "UserPromptSubmit", b"{}");
+    assert_eq!(c, 0, "{out}");
+    assert_eq!(agent_of(&rt, &pane)["state"], "blocked");
+    ok(
+        &rt,
+        "hooks.uninstall",
+        json!({"agent": "claude", "confirm": true}),
+    );
+}
+
+#[test]
+fn a_large_hook_payload_still_delivers_its_state() {
+    let (rt, sock) = start();
+    load_zeta(&rt, profile(&settings_dir("large"))).unwrap();
+    let pane = new_pane(&rt);
+    // Thirty fields of 8 KiB the rule never reads, around the two it does: far over one 64 KiB
+    // control frame, so the hook process keeps what the profile reads and fills the rest.
+    let mut fields = serde_json::Map::new();
+    for i in 0..30 {
+        fields.insert(format!("z{i:02}"), json!("q".repeat(8000)));
+    }
+    fields.insert("ask_type".into(), json!("permission"));
+    fields.insert("tool".into(), json!("Edit"));
+    let payload = Value::Object(fields).to_string();
+    assert!(payload.len() > 200 * 1024);
+    let (c, out) = hook(&sock, &pane, "zeta", "Ask", payload.as_bytes());
+    assert_eq!(c, 0, "{out}");
+    let a = agent_of(&rt, &pane);
+    assert_eq!(
+        (a["state"].as_str(), a["wait"]["detail"].as_str()),
+        (Some("blocked"), Some("Edit")),
+        "{a}"
+    );
+}
+
+#[test]
+fn asking_what_an_event_needs_lists_the_fields_and_applies_nothing() {
+    let r = Runtime::new();
+    load_zeta(&r, profile(&settings_dir("needs"))).unwrap();
+    let pane = new_pane(&r);
+    let got = ok(
+        &r,
+        "pane.report",
+        json!({"pane": pane, "hook": {"kind": "zeta", "event": "Ask", "needs": true}}),
+    );
+    assert_eq!(got["applied"], false);
+    let mut names: Vec<String> = serde_json::from_value(got["needs"].clone()).unwrap();
+    names.sort();
+    assert_eq!(names, ["ask_type", "tool"]);
+    assert_eq!(
+        code(
+            &r,
+            "pane.report",
+            json!({"pane": pane, "hook": {"kind": "nope", "event": "Ask", "needs": true}})
+        ),
+        "invalid_params"
+    );
 }

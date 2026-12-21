@@ -242,6 +242,9 @@ impl Runtime {
             event: String,
             #[serde(default)]
             fields: Value,
+            /// Asks which payload fields the profile reads for this event; nothing is applied.
+            #[serde(default)]
+            needs: bool,
         }
         #[derive(Deserialize)]
         struct Rep {
@@ -297,6 +300,11 @@ impl Runtime {
                         ),
                     )
                 })?;
+            if h.needs {
+                return Ok(
+                    json!({"applied": false, "needs": crate::hooks::fields_read(&profile, &h.event)}),
+                );
+            }
             let fields = crate::hooks::bound_fields(&h.fields);
             if let Some(path) = crate::hooks::transcript_field_value(&profile, &fields) {
                 transcript = Some((h.kind.clone(), path));

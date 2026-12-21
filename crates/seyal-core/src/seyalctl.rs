@@ -411,42 +411,37 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
             let raw = read_hook_stdin();
             // A payload that is not JSON still tells which event fired, but nothing more.
             let payload: Value = serde_json::from_slice(&raw).unwrap_or(Value::Null);
-            // A built-in kind is mapped here, as before. Any other kind is mapped by the daemon
-            // from the `hooks` profile of its manifest entry, which this short-lived process does
-            // not have: it forwards the bounded fields of the payload instead.
-            let builtin = crate::agents::manifest::Manifest::builtin();
-            let report = match builtin
-                .kinds
-                .get(kind.as_str())
-                .and_then(|k| k.hooks.as_ref())
-            {
-                Some(profile) => {
-                    let Some(m) = crate::hooks::map_event(profile, event, &payload) else {
-                        return Ok(());
-                    };
-                    // The transcript path rides along (kind and path) when the kind's profile
-                    // names the payload field; the daemon decides whether to keep it.
-                    let transcript = crate::hooks::transcript_field_value(profile, &payload)
-                        .map(|path| serde_json::json!({"kind": kind, "path": path}));
-                    let mut report = serde_json::json!({"pane": pane, "state": m.state, "reply": m.reply, "transcript": transcript});
-                    if let Some(wait) = m.wait {
-                        report["wait"] = wait;
-                    }
-                    report
-                }
-                None => serde_json::json!({"pane": pane, "hook": {"kind": kind, "event": event,
-                    "fields": crate::hooks::bound_fields(&payload)}}),
-            };
+            // The daemon maps every kind, built in or not, with the `hooks` profile of the manifest
+            // in effect (the one the installer wrote the hook from, overrides included), which this
+            // short-lived process does not have: it forwards the bounded fields of the payload.
+            let fields = crate::hooks::bound_fields(&payload);
             // The hook runs before the agent's dialog and agents give their hooks a second or two:
             // connecting, authenticating and reporting share one deadline, so a stuck daemon
             // cannot hold the agent up. Nothing is printed (some agents put a hook's output in
             // front of the model).
             let begun = std::time::Instant::now();
             let mut c = connect_with(&socket, Some(HOOK_DEADLINE));
-            let left = HOOK_DEADLINE
-                .saturating_sub(begun.elapsed())
-                .max(std::time::Duration::from_millis(1));
-            let _ = c.set_reply_timeout(Some(left));
+            let left = || {
+                HOOK_DEADLINE
+                    .saturating_sub(begun.elapsed())
+                    .max(std::time::Duration::from_millis(1))
+            };
+            let _ = c.set_reply_timeout(Some(left()));
+            // A payload too big for one control frame is cut to what the profile reads for this
+            // event, which only the daemon knows: it is asked only then.
+            let report = crate::hooks::hook_report(&pane, kind, event, &fields, || {
+                let probe = serde_json::json!({"pane": pane, "hook": {"kind": kind, "event": event, "needs": true}});
+                let _ = c.set_reply_timeout(Some(left()));
+                c.call("pane.report", probe)
+                    .ok()
+                    .and_then(|v| serde_json::from_value(v["needs"].clone()).ok())
+                    .unwrap_or_default()
+            });
+            let Some(report) = report else {
+                eprintln!("invalid_params: the hook kind or event name is too long to report");
+                std::process::exit(2);
+            };
+            let _ = c.set_reply_timeout(Some(left()));
             return match c.call("pane.report", report) {
                 Ok(_) => Ok(()),
                 Err(e) => {

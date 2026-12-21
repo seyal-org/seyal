@@ -26,7 +26,9 @@ use crate::{
 /// Ends every profile command we write.
 const MARK: &str = "# seyal-hook";
 mod json_spans;
+mod report;
 pub(crate) use json_spans::Removals;
+pub use report::{fields_read, hook_report};
 
 pub(crate) const MAX_FILE: u64 = 4 * 1024 * 1024;
 
@@ -382,6 +384,21 @@ impl HookOwnership {
         }
     }
 
+    /// The events this ledger records a handler for that `known` says a profile of the kind could
+    /// have generated (a `$SEYAL_CLI` hook command naming that event), in recorded order.
+    fn recorded_events(&self, known: impl Fn(&str, &str) -> bool) -> Vec<String> {
+        let mut events: Vec<String> = Vec::new();
+        for record in &self.groups {
+            if record.event != "toml_notify"
+                && known(&record.event, &record.command)
+                && !events.contains(&record.event)
+            {
+                events.push(record.event.clone());
+            }
+        }
+        events
+    }
+
     fn path(state: &Path, target: &Path, parent: &std::fs::File) -> Result<PathBuf, ErrorBody> {
         use std::os::unix::fs::MetadataExt;
         let io = |e: std::io::Error| err("io", format!("hook ownership: {e}"));
@@ -494,13 +511,29 @@ fn validate_json_hooks(doc: &Value) -> Result<(), ErrorBody> {
                     )
                 })?;
             for (command_index, command) in commands.iter().enumerate() {
-                if command.get("type").and_then(Value::as_str).is_none()
-                    || command.get("command").and_then(Value::as_str).is_none()
+                // Only a command handler is read here. Others (http, prompt, agent, whatever the
+                // agent adds next) keep their own fields and pass through untouched.
+                let handler = command.as_object().ok_or_else(|| {
+                    err(
+                        "refused",
+                        format!(
+                            "hooks.{event}[{group_index}].hooks[{command_index}] must be an object"
+                        ),
+                    )
+                })?;
+                let kind = handler.get("type").map(Value::as_str);
+                let runs_command = match kind {
+                    Some(Some(kind)) => kind == "command",
+                    Some(None) => false,
+                    None => handler.contains_key("command"),
+                };
+                if kind == Some(None)
+                    || runs_command && !handler.get("command").is_some_and(Value::is_string)
                 {
                     return Err(err(
                         "refused",
                         format!(
-                            "hooks.{event}[{group_index}].hooks[{command_index}] must be an object with string type and command fields"
+                            "hooks.{event}[{group_index}].hooks[{command_index}] must have a string type, and a string command when it runs a command"
                         ),
                     ));
                 }
@@ -678,21 +711,28 @@ fn merge_with_spans(
     ownership: &mut HookOwnership,
 ) -> Result<(Value, Vec<Value>), ErrorBody> {
     let mut out = doc.clone();
-    let rows = profile.events.iter().map(|e| {
-        let wanted = install && (post_tool || e.event != OPT_IN);
-        (
-            e.event.clone(),
-            wanted.then(|| command(agent, &e.event, &e.report)),
-        )
-    });
-    let changes = edit_json_hooks(
-        &mut out,
-        removals,
-        rows,
-        ownership,
-        |event, cmd| profile_commands(agent, event).any(|generated| generated == cmd),
-        |_, cmd| install && crate::agents::integ::is_legacy_command(cmd),
-    )?;
+    let known = |event: &str, cmd: &str| profile_commands(agent, event).any(|c| c == cmd);
+    let mut rows: Vec<(String, Option<String>)> = profile
+        .events
+        .iter()
+        .map(|e| {
+            let wanted = install && (post_tool || e.event != OPT_IN);
+            (
+                e.event.clone(),
+                wanted.then(|| command(agent, &e.event, &e.report)),
+            )
+        })
+        .collect();
+    // An event an earlier profile installed and this one dropped still has its recorded handler
+    // in the file: it stays on the list so that handler is removed, never left running.
+    for event in ownership.recorded_events(known) {
+        if !rows.iter().any(|(e, _)| *e == event) {
+            rows.push((event, None));
+        }
+    }
+    let changes = edit_json_hooks(&mut out, removals, rows, ownership, known, |_, cmd| {
+        install && crate::agents::integ::is_legacy_command(cmd)
+    })?;
     Ok((out, changes))
 }
 

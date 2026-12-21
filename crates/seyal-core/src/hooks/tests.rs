@@ -601,7 +601,7 @@ fn the_shipped_profiles_are_valid_and_forwarded_fields_are_bounded() {
     assert_eq!(bound_fields(&Value::Null), json!({}));
     // What was forwarded maps like the original payload did.
     let m = map_event(
-        &prof("claude").unwrap(),
+        &prof(CLAUDE).unwrap(),
         "Stop",
         &bound_fields(
             &json!({"background_tasks": [{"type": "bash", "status": "running", "x": 1}]}),
@@ -632,4 +632,193 @@ fn installed_files_are_owner_only_and_an_existing_mode_is_kept() {
         go(&h, agent, false, true);
         assert_eq!(mode(&f), preset);
     }
+}
+
+const KINDS: [&str; 2] = ["claude", "codex"];
+const CLAUDE: &str = KINDS[0];
+const CODEX: &str = KINDS[1];
+
+/// Handlers of kinds other than `command`, and one with no type, as an agent's own settings may
+/// hold them: written in the file's own style so a rewrite that normalized them would show.
+const OTHER_HANDLERS: &str = r#"[
+        {"type": "http",   "url": "https://example.invalid/hook", "timeout": 5,"headers":{"X-A":"1"}},
+        {"type": "prompt", "prompt": "Is this safe? $ARGUMENTS"},
+        {"type": "agent",  "prompt": "verify"},
+        {"note": "no type, no command"}
+      ]"#;
+
+fn settings_with_other_handlers() -> String {
+    format!(
+        "{{\n  \"model\": \"x\",\n  \"hooks\": {{\n    \"Stop\": [\n      {{\"matcher\": \"*\", \"hooks\": {OTHER_HANDLERS}}}\n    ]\n  }}\n}}\n"
+    )
+}
+
+#[test]
+fn handlers_of_other_types_pass_through_install_and_uninstall_byte_for_byte() {
+    let h = tmp("other-handlers");
+    let f = target(&prof(CLAUDE).unwrap(), &h);
+    std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+    let original = settings_with_other_handlers();
+    std::fs::write(&f, &original).unwrap();
+    assert_eq!(go(&h, CLAUDE, true, true)["applied"], true);
+    let installed = std::fs::read_to_string(&f).unwrap();
+    assert!(installed.contains(OTHER_HANDLERS), "{installed}");
+    let doc: Value = serde_json::from_str(&installed).unwrap();
+    assert_eq!(doc["hooks"]["Stop"].as_array().unwrap().len(), 2);
+    assert_eq!(go(&h, CLAUDE, true, true)["would_change"], false);
+    assert_eq!(go(&h, CLAUDE, false, true)["applied"], true);
+    assert_eq!(std::fs::read_to_string(&f).unwrap(), original);
+}
+
+#[test]
+fn a_command_handler_still_needs_a_string_command_and_a_string_type() {
+    let h = tmp("bad-handlers");
+    let f = target(&prof(CLAUDE).unwrap(), &h);
+    std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+    for handler in [
+        json!({"type": "command"}),
+        json!({"type": "command", "command": 7}),
+        json!({"command": ["a"]}),
+        json!({"type": 3, "url": "x"}),
+        json!("a string"),
+    ] {
+        let text = json!({"hooks": {"Stop": [{"hooks": [handler]}]}}).to_string();
+        std::fs::write(&f, &text).unwrap();
+        let e = call(&h, CLAUDE, true, true, false).unwrap_err();
+        assert_eq!(e.code, "refused", "{text}");
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), text);
+    }
+}
+
+#[test]
+fn uninstall_removes_a_recorded_hook_whose_event_the_profile_no_longer_lists() {
+    let h = tmp("dropped-event");
+    let full = prof(CLAUDE).unwrap();
+    let f = target(&full, &h);
+    std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+    let theirs = json!({"hooks": {
+        "Stop": [{"hooks": [{"type": "command", "command": "afplay done.aiff"}]}],
+        "Notification": [{"hooks": [{"type": "http", "url": "https://example.invalid"}]}]}});
+    std::fs::write(&f, theirs.to_string()).unwrap();
+    let run_with = |profile: &HookProfile, install: bool| {
+        run(
+            &h,
+            &h.join("state"),
+            Some(profile),
+            &A {
+                agent: CLAUDE.into(),
+                confirm: true,
+            },
+            install,
+            false,
+        )
+        .unwrap()
+    };
+    run_with(&full, true);
+    let installed: Value = serde_json::from_slice(&std::fs::read(&f).unwrap()).unwrap();
+    assert!(installed["hooks"]["Notification"].as_array().unwrap().len() == 2);
+    // A later profile no longer lists Notification: its handler is still in the file.
+    let mut slimmer = full.clone();
+    slimmer.events.retain(|e| e.event != "Notification");
+    let removed = run_with(&slimmer, false);
+    assert_eq!(removed["applied"], true);
+    assert!(
+        removed["changes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["event"] == "Notification" && c["action"] == "removed"),
+        "{removed}"
+    );
+    let back: Value = serde_json::from_slice(&std::fs::read(&f).unwrap()).unwrap();
+    assert_eq!(back, theirs);
+    assert_eq!(run_with(&slimmer, false)["would_change"], false);
+}
+
+#[test]
+fn a_reinstall_under_a_smaller_profile_drops_the_event_it_no_longer_lists() {
+    let h = tmp("dropped-event-reinstall");
+    let full = prof(CODEX).unwrap();
+    let f = target(&full, &h);
+    let run_with = |profile: &HookProfile, install: bool| {
+        run(
+            &h,
+            &h.join("state"),
+            Some(profile),
+            &A {
+                agent: CODEX.into(),
+                confirm: true,
+            },
+            install,
+            false,
+        )
+        .unwrap()
+    };
+    run_with(&full, true);
+    let dropped = full.events[0].event.clone();
+    let mut smaller = full.clone();
+    smaller.events.remove(0);
+    run_with(&smaller, true);
+    let doc: Value = serde_json::from_slice(&std::fs::read(&f).unwrap()).unwrap();
+    assert!(doc["hooks"].get(&dropped).is_none(), "{doc}");
+    assert_eq!(run_with(&smaller, true)["would_change"], false);
+}
+
+fn report_fits(r: &Value) -> bool {
+    seyal_protocol::frame::check_request("pane.report", r).is_ok()
+}
+
+#[test]
+fn a_hook_report_is_always_one_control_frame_and_keeps_what_the_rule_reads() {
+    let profile = prof(CLAUDE).unwrap();
+    let mut payload = serde_json::Map::new();
+    for i in 0..40 {
+        payload.insert(format!("z{i:02}"), json!("é".repeat(5000)));
+    }
+    payload.insert("notification_type".into(), json!("permission_prompt"));
+    payload.insert("message".into(), json!("Allow Edit?"));
+    payload.insert("last_assistant_message".into(), json!("r".repeat(8000)));
+    let fields = bound_fields(&Value::Object(payload));
+    assert!(fields.to_string().len() > 64 * 1024);
+    let needed = || fields_read(&profile, "Stop");
+    let report = hook_report("p1", CLAUDE, "Stop", &fields, needed).unwrap();
+    assert!(report_fits(&report));
+    let sent = &report["hook"]["fields"];
+    assert_eq!(sent["last_assistant_message"], "r".repeat(8000));
+    // The rest is whatever room is left: smallest first, never over the frame.
+    assert!(sent.as_object().unwrap().len() >= 2, "{sent}");
+    let m = map_event(&profile, "Stop", sent).unwrap();
+    assert_eq!(m.reply.as_deref().map(str::len), Some(8000));
+
+    // A needed field that is too big alone is cut rather than dropping the report.
+    let huge = json!({"a": "x".repeat(30_000), "b": "y".repeat(30_000), "c": "z".repeat(30_000)});
+    let report = hook_report("p1", CLAUDE, "Stop", &huge, || {
+        vec!["a".into(), "b".into(), "c".into()]
+    })
+    .unwrap();
+    assert!(report_fits(&report));
+    assert!(report["hook"]["fields"]["a"].as_str().unwrap().len() > 1000);
+
+    // Small payloads are sent whole and never ask what is needed.
+    let small = json!({"message": "hi"});
+    let report = hook_report("p1", CLAUDE, "Stop", &small, || panic!("asked")).unwrap();
+    assert_eq!(report["hook"]["fields"], small);
+
+    // Nothing fits an event name that is itself over the frame.
+    assert!(hook_report("p1", CLAUDE, &"e".repeat(70_000), &small, Vec::new).is_none());
+}
+
+#[test]
+fn the_fields_a_profile_reads_for_an_event_are_listed_once() {
+    let profile = prof(CLAUDE).unwrap();
+    let got = fields_read(&profile, "Stop");
+    assert!(got.contains(&"transcript_path".to_string()));
+    let mut unique = got.clone();
+    unique.sort();
+    unique.dedup();
+    assert_eq!(unique.len(), got.len());
+    assert_eq!(
+        fields_read(&profile, "NoSuchEvent"),
+        vec!["transcript_path".to_string()]
+    );
 }

@@ -77,9 +77,9 @@ pub(super) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "pane.report",
-        description: "The program in a pane reports what it is doing (a claim, shown as the agent state of that pane); a pane token may call it for its own pane. With hook instead of state, the daemon maps an agent hook event with the hooks profile of that kind's manifest entry (bounded fields; an event with no rule changes nothing)",
+        description: "The program in a pane reports what it is doing (a claim, shown as the agent state of that pane); a pane token may call it for its own pane. With hook instead of state, the daemon maps an agent hook event with the hooks profile of that kind's manifest entry (bounded fields; an event with no rule changes nothing; needs:true only lists the payload fields the profile reads for that event)",
         scope: "input",
-        params: "{pane, state?:working|idle|blocked|done|failed, message?, seq?, reply?, submission?:{session, generation}, wait?:{kind:approval|input|background|error, confidence?, detail?, background?:{count, types}}, hook?:{kind, event, fields?}, transcript?:{kind, path}}",
+        params: "{pane, state?:working|idle|blocked|done|failed, message?, seq?, reply?, submission?:{session, generation}, wait?:{kind:approval|input|background|error, confidence?, detail?, background?:{count, types}}, hook?:{kind, event, fields?, needs?:bool}, transcript?:{kind, path}}",
     },
     ActionSpec {
         name: "pane.reopen",
