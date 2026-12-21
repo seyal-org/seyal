@@ -182,6 +182,19 @@ fn is_wait(msg: &Value) -> bool {
     }
 }
 
+/// Whether the request narrows the connection (`core.restrict`), which later waits must obey.
+fn is_restrict(msg: &Value) -> bool {
+    if msg["method"] != "tools/call" {
+        return false;
+    }
+    let params = &msg["params"];
+    let tool = params["name"].as_str().unwrap_or_default();
+    match tool.strip_prefix("seyal_").unwrap_or(tool) {
+        "call" => params["arguments"]["action"].as_str() == Some("core.restrict"),
+        _ => action_name(tool) == Some("core.restrict"),
+    }
+}
+
 fn request_error(id: &Value, code: i32, message: &str) -> Value {
     json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}})
 }
@@ -208,6 +221,8 @@ where
     let out = Mutex::new((output, None::<std::io::Error>));
     let failed = AtomicBool::new(false);
     let waits = Mutex::new(Vec::<(Value, Arc<WaitCancellation>)>::new());
+    // Routine requests finished so far, so a wait can follow a restriction asked before it.
+    let handled = (Mutex::new(0u64), std::sync::Condvar::new());
     // Writes one reply line whole; the first write error is kept and stops the reader.
     let write_reply = |g: &mut (W, Option<std::io::Error>), reply: Value| {
         if g.1.is_some() {
@@ -229,11 +244,14 @@ where
                 if let Some(reply) = handle(&msg, &mut **call) {
                     send(bounded_reply(&msg, reply));
                 }
+                *handled.0.locked() += 1;
+                handled.1.notify_all();
             }
         });
         let mut no_call = |_: &str, _: Value| -> Result<Value, String> {
             Err("this request does not use the daemon".into())
         };
+        let (mut queued, mut restrict_ticket) = (0u64, 0u64);
         let read_result = loop {
             if failed.load(SeqCst) {
                 break Ok(());
@@ -270,12 +288,20 @@ where
                 continue;
             }
             if !is_wait(&msg) {
-                if let Err(mpsc::TrySendError::Full(msg)) = tx.try_send(msg) {
-                    send(request_error(
+                let restricts = is_restrict(&msg);
+                match tx.try_send(msg) {
+                    Ok(()) => {
+                        queued += 1;
+                        if restricts {
+                            restrict_ticket = queued;
+                        }
+                    }
+                    Err(mpsc::TrySendError::Full(msg)) => send(request_error(
                         &msg["id"],
                         -32000,
                         "routine request queue is full",
-                    ));
+                    )),
+                    Err(mpsc::TrySendError::Disconnected(_)) => {}
                 }
                 continue;
             }
@@ -297,7 +323,18 @@ where
             active.push((id.clone(), cancellation.clone()));
             drop(active);
             let (waits, out, write_reply, make_call) = (&waits, &out, &write_reply, &make_call);
+            let (handled, after) = (&handled, restrict_ticket);
             scope.spawn(move || {
+                // A restriction asked before this wait applies to it: let that request finish.
+                let mut done = handled.0.locked();
+                while *done < after && !cancellation.is_cancelled() {
+                    done = handled
+                        .1
+                        .wait_timeout(done, std::time::Duration::from_millis(50))
+                        .unwrap_or_else(|e| e.into_inner())
+                        .0;
+                }
+                drop(done);
                 let reply = if cancellation.is_cancelled() {
                     None
                 } else {

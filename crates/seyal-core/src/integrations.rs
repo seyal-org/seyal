@@ -229,6 +229,7 @@ fn adapter_call(
     socket: std::path::PathBuf,
     app: Option<std::path::PathBuf>,
     cancellation: Option<std::sync::Arc<crate::mcp::WaitCancellation>>,
+    narrowed: std::sync::Arc<std::sync::Mutex<Vec<serde_json::Value>>>,
 ) -> crate::mcp::CallFn {
     use crate::client::Client;
     use serde_json::Value;
@@ -288,11 +289,27 @@ fn adapter_call(
                     return Err(e.to_string());
                 }
                 restricted = true;
+                // What the MCP client already narrowed itself to binds this connection too: a
+                // wait must not see more than the routine calls beside it.
+                let earlier = narrowed.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                for restrict in earlier {
+                    if let Err(e) = c.call("core.restrict", restrict) {
+                        client = None;
+                        restricted = false;
+                        return Err(e.to_string());
+                    }
+                }
             }
             let r = match client.as_mut() {
-                Some(c) => c.call(action, params).map_err(|e| e.to_string()),
+                Some(c) => c.call(action, params.clone()).map_err(|e| e.to_string()),
                 None => Err("not connected to seyald".to_string()),
             };
+            if action == "core.restrict" && r.is_ok() {
+                narrowed
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push(params);
+            }
             if r.as_ref().is_err_and(|e| e.contains("daemon closed")) {
                 client = None;
                 restricted = false;
@@ -312,11 +329,12 @@ pub fn mcp_stdio(app: Option<std::path::PathBuf>) -> anyhow::Result<()> {
     let socket: std::path::PathBuf = std::env::var_os("SEYAL_SOCKET")
         .map(Into::into)
         .unwrap_or_else(|| server::discover().socket);
+    let narrowed = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     // Bounded lines: nothing past `mcp::MAX_LINE_BYTES` is buffered, however the peer behaves.
     Ok(mcp::serve_concurrent(
         &mut std::io::stdin().lock(),
         std::io::stdout(),
         mcp::MAX_IN_FLIGHT,
-        |cancellation| adapter_call(socket.clone(), app.clone(), cancellation),
+        |cancellation| adapter_call(socket.clone(), app.clone(), cancellation, narrowed.clone()),
     )?)
 }

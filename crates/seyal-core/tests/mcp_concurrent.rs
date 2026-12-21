@@ -423,6 +423,45 @@ impl BufRead for Lockstep {
 }
 
 #[test]
+fn a_wait_asked_after_a_restriction_runs_only_once_it_applies() {
+    use std::sync::atomic::AtomicBool;
+    let restricted = Arc::new(AtomicBool::new(false));
+    let factory = {
+        let restricted = restricted.clone();
+        move |_| -> CallFn {
+            let restricted = restricted.clone();
+            Box::new(move |action: &str, _| match action {
+                "core.restrict" => {
+                    std::thread::sleep(Duration::from_millis(300));
+                    restricted.store(true, SeqCst);
+                    Ok(json!({"restricted": true}))
+                }
+                "agent.wait" => Ok(json!({"saw_restriction": restricted.load(SeqCst)})),
+                _ => Ok(json!({})),
+            })
+        }
+    };
+    let finished = Arc::new(AtomicUsize::new(0));
+    let (out, buf) = Out::new({
+        let finished = finished.clone();
+        move |_| {
+            finished.fetch_add(1, SeqCst);
+        }
+    });
+    let input = [tool(1, "seyal_core_restrict"), tool(2, "seyal_agent_wait")].concat();
+    serve_concurrent(&mut Lockstep::until(input, finished, 2), out, 4, factory).unwrap();
+    let r = replies(&buf);
+    let wait = r
+        .iter()
+        .find(|v| v["id"] == 2)
+        .expect("the wait is answered");
+    assert!(
+        text(wait).contains("\"saw_restriction\": true"),
+        "the wait ran before the restriction applied: {r:?}"
+    );
+}
+
+#[test]
 fn pipelined_routine_calls_run_in_input_order() {
     let (out, buf) = Out::new(|_| {});
     let input = [tool(1, "seyal_pane_new"), tool(2, "seyal_layout_get")].concat();
