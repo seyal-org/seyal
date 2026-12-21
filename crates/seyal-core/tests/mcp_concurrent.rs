@@ -938,3 +938,73 @@ fn an_in_band_token_binds_every_wait_and_revoking_it_stops_them() {
     assert!(adapter.wait().unwrap().success());
     rt.shutdown(Duration::from_secs(5));
 }
+
+#[test]
+fn an_input_only_in_band_token_can_run_a_command_on_a_wait_lane() {
+    use seyal_core::{limits::Gauges, runtime::Runtime, server};
+
+    let rt = Runtime::new();
+    rt.call("settings.set", json!({"key":"mcp.grant", "value":true}))
+        .unwrap();
+    let shell = || {
+        rt.call("session.create", json!({"argv":["/bin/sh", "-i"]}))
+            .unwrap()["session"]
+            .clone()
+    };
+    let (mine, other) = (shell(), shell());
+    let token = rt
+        .call(
+            "token.issue",
+            json!({"label":"input-only","kind":"agent","subject":"bot",
+        "scopes":["input"],"sessions":[mine],"ttl_secs":600}),
+        )
+        .unwrap();
+    let socket = common::unique_socket("mcp-input");
+    std::thread::spawn({
+        let (rt, socket) = (rt.clone(), socket.clone());
+        move || server::serve_new_with(rt, &socket, Arc::new(Gauges::default()), || {}).unwrap()
+    });
+    common::wait_ready(&socket);
+    let (mut adapter, mut input, mut output) = real_adapter(&socket);
+    let bound = call_action(
+        &mut input,
+        &mut output,
+        1,
+        "core.auth",
+        json!({"token":token["token"]}),
+    );
+    assert!(!is_error(&bound), "{bound}");
+    let intersected = call_action(
+        &mut input,
+        &mut output,
+        4,
+        "core.restrict",
+        json!({"scopes":["read","input","control"],"actions":["session.run"],"target":{"sessions":[mine,other]}}),
+    );
+    assert!(!is_error(&intersected), "{intersected}");
+    let grant: Value = serde_json::from_str(&text(&intersected)).unwrap();
+    assert_eq!(grant["scopes"], json!(["input"]), "{grant}");
+    assert_eq!(grant["actions"], json!(["session.run"]), "{grant}");
+    assert_eq!(grant["target"]["sessions"], json!([mine]), "{grant}");
+    let run = |session| json!({"session":session,"command":"echo input-only","timeout_ms":5000});
+    let denied = call_action(&mut input, &mut output, 2, "session.run", run(&other));
+    assert!(
+        is_error(&denied) && text(&denied).contains("denied"),
+        "{denied}"
+    );
+    let allowed = call_action(&mut input, &mut output, 3, "session.run", run(&mine));
+    assert!(!is_error(&allowed), "{allowed}");
+    let ran: Value = serde_json::from_str(&text(&allowed)).unwrap();
+    assert_eq!(ran["timed_out"], false, "{ran}");
+    assert!(
+        ran["output"]
+            .as_str()
+            .unwrap()
+            .lines()
+            .any(|row| row == "input-only"),
+        "{ran}"
+    );
+    drop(input);
+    assert!(adapter.wait().unwrap().success());
+    rt.shutdown(Duration::from_secs(5));
+}
