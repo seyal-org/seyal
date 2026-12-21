@@ -104,8 +104,8 @@ impl Runtime {
     }
 
     pub(super) fn layout_call(self: &Arc<Self>, method: &str, p: Value) -> CallResult {
-        let before = self.model.locked().clone();
-        let shape_before = before.shapes();
+        let shape_before = self.model.locked().shapes();
+        let before = self.layout_before(method);
         let out = match self.layout_route(method, p)? {
             Flow::Plain(v) => return Ok(v),
             Flow::Settled(v) => v,
@@ -124,7 +124,7 @@ impl Runtime {
                 .unwrap_or(true);
             self.model.locked().settle_topology(&shape_before, default);
             self.save_layout();
-            if self.layout_changed(method, &before) {
+            if self.layout_changed(&before) {
                 let kind = method.split_once('.').map_or(method, |(kind, _)| kind);
                 self.emit(&format!("{kind}.changed"), json!({"action": method}));
             }
@@ -132,13 +132,18 @@ impl Runtime {
         Ok(out)
     }
 
-    /// Whether `method` left the layout other than `before`. Asked of a `repeatable` action only: one
-    /// that changed nothing was sent again, and is not announced or counted as an edit. What the
-    /// others do is not all in the model.
-    pub(crate) fn layout_changed(&self, method: &str, before: &Model) -> bool {
-        crate::policy::of_name(method)
-            .is_none_or(|p| p.idempotency != crate::policy::Idempotency::Repeatable)
-            || *self.model.locked() != *before
+    /// The layout before `method`, for [`Self::layout_changed`]. A copy of the whole model, so it is
+    /// taken of a `repeatable` action only: one that changed nothing was sent again, and is not
+    /// announced or counted as an edit. What the others do is not all in the model.
+    pub(crate) fn layout_before(&self, method: &str) -> Option<Model> {
+        let policy = crate::policy::of_name(method)?;
+        (policy.idempotency == crate::policy::Idempotency::Repeatable)
+            .then(|| self.model.locked().clone())
+    }
+
+    /// Whether an action left the layout other than `before`; true when that was not kept.
+    pub(crate) fn layout_changed(&self, before: &Option<Model>) -> bool {
+        before.as_ref().is_none_or(|b| *self.model.locked() != *b)
     }
 
     fn layout_route(self: &Arc<Self>, method: &str, p: Value) -> Result<Flow, ErrorBody> {

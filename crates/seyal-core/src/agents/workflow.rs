@@ -51,6 +51,30 @@ const MAX_ATTEMPTS: usize = 8;
 const MAX_FANS: usize = 32;
 const WAKE_GAP: Duration = Duration::from_secs(5);
 
+/// A waiting reply one pump has taken. Dropping it writes down how that ended, so a pump that
+/// panicked does not leave the reply claimed for good.
+struct Claim<'a> {
+    rt: &'a Runtime,
+    sid: &'a str,
+    id: u64,
+    status: std::cell::Cell<&'static str>,
+}
+
+impl Drop for Claim<'_> {
+    fn drop(&mut self) {
+        let status = self.status.get();
+        self.rt.x_inner(|i| {
+            let queue = i.per.values_mut().filter(|p| p.session == self.sid);
+            for q in queue.flat_map(|p| p.queue.iter_mut()) {
+                if q.id == self.id && q.status == DELIVERING {
+                    q.status = status;
+                    q.delivered_ms = (status == "delivered").then(now_ms);
+                }
+            }
+        });
+    }
+}
+
 impl Runtime {
     pub(crate) fn workflow_call(self: &Arc<Self>, m: &str, p: &Value) -> Option<CallResult> {
         Some(match m {
@@ -493,21 +517,24 @@ impl Runtime {
         let Some((id, text, grant)) = next.flatten() else {
             return;
         };
-        let sent = self.while_granted(grant.as_deref(), || s.try_write_raw(format!("{text}\r")));
+        let claim = Claim {
+            rt: self,
+            sid,
+            id,
+            status: std::cell::Cell::new("queued"),
+        };
+        let sent = self.while_granted(grant.as_deref(), || {
+            // It may have been typed from here on, so it is not tried again.
+            claim.status.set("dropped");
+            s.try_write_raw(format!("{text}\r"))
+        });
         let status = match sent {
             Some(true) => "delivered",
             Some(false) => "queued", // The terminal's queue is full: the next pass tries again.
             None => "dropped",
         };
-        self.x_inner(|i| {
-            let queue = i.per.values_mut().filter(|p| p.session == sid);
-            for q in queue.flat_map(|p| p.queue.iter_mut()) {
-                if q.id == id && q.status == DELIVERING {
-                    q.status = status;
-                    q.delivered_ms = (status == "delivered").then(now_ms);
-                }
-            }
-        });
+        claim.status.set(status);
+        drop(claim);
         if status == "delivered" {
             // A reply typed to the agent answers an earlier failure like any prompt.
             self.clear_failed(n);
@@ -968,5 +995,40 @@ mod tests {
         let kept = rt.x_per_of("m", &new, |per| (per.wake_budget, per.wake.clone()));
         assert_eq!(kept, Some((1, "idle".into())), "the record was reset");
         assert_eq!(rt.mail_mark("m", &new, &[second]).unwrap(), 1);
+    }
+
+    /// A pump that panics gives the reply back if nothing can have been typed yet, and otherwise
+    /// drops it: typing it twice is worse.
+    #[test]
+    fn a_reply_whose_delivery_panicked_does_not_stay_claimed() {
+        let rt = Runtime::new();
+        let p = json!({"name": "q", "kind": "fake", "argv": ["sleep", "60"]});
+        rt.call("agent.start", p).unwrap();
+        let sid = rt.x_session("q").unwrap();
+        for (reached, after) in [("queued", "queued"), ("dropped", "dropped")] {
+            rt.x_per("q", &sid, |per| {
+                per.queue = [Queued {
+                    id: 7,
+                    grant: None,
+                    text: "x".into(),
+                    queued_ms: 0,
+                    delivered_ms: None,
+                    status: DELIVERING,
+                }]
+                .into();
+            });
+            let pump = std::panic::AssertUnwindSafe(|| {
+                let _claim = Claim {
+                    rt: &rt,
+                    sid: &sid,
+                    id: 7,
+                    status: std::cell::Cell::new(reached),
+                };
+                panic!("a pump failed");
+            });
+            assert!(std::panic::catch_unwind(pump).is_err());
+            let now = rt.x_per_of("q", &sid, |per| per.queue[0].status);
+            assert_eq!(now, Some(after));
+        }
     }
 }

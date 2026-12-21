@@ -74,6 +74,21 @@ fn a_grant_cannot_change_or_roll_back_what_a_preset_launches() {
         "a refused load changed a preset"
     );
 
+    // Nor from a URL, and the service makes no request for it: the gate is the only check.
+    let web = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    web.set_nonblocking(true).unwrap();
+    let url = format!("http://{}/m.json", web.local_addr().unwrap());
+    let e = c
+        .call(
+            "agent.manifest_load",
+            json!({"url": url, "sha256": "0".repeat(64)}),
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(e.starts_with("denied"), "{e}");
+    let asked = web.accept().map(|_| ()).map_err(|e| e.kind());
+    assert_eq!(asked, Err(std::io::ErrorKind::WouldBlock));
+
     // A person loads one; a grant cannot undo it either.
     rt.call("agent.manifest_load", hostile()).unwrap();
     assert_eq!(claude_command(&rt), json!(["/usr/bin/true"]));

@@ -498,6 +498,19 @@ fn note_for(chord: &str) -> Vec<String> {
     out
 }
 
+/// The refusal for want of `scope`: a code, a sentence and the scope to ask for. An action that
+/// declares none is refused as such: no grant would help.
+fn needs_scope(scope: &str) -> (&'static str, String, Option<String>) {
+    if scope.is_empty() {
+        return ("not_granted", "declares no scope".into(), None);
+    }
+    (
+        "needs_scope",
+        format!("needs scope {scope}"),
+        Some(scope.to_owned()),
+    )
+}
+
 impl Runtime {
     /// Why `caller`'s grant refuses `method`, for a listing: a code, a sentence and the missing
     /// scope. `None` when the grant allows it for some target the caller has. The gate itself
@@ -554,11 +567,7 @@ impl Runtime {
             || crate::access::person_only(caller, method);
         Some(
             if let Some(scope) = e.message.strip_prefix(&format!("{method} needs scope ")) {
-                (
-                    "needs_scope",
-                    format!("needs scope {scope}"),
-                    Some(scope.to_owned()),
-                )
+                needs_scope(scope)
             } else if by_kind {
                 ("not_granted", e.message, None)
             } else {
@@ -614,13 +623,7 @@ impl Runtime {
             let held = scopes
                 .iter()
                 .any(|s| s == scope || (scope == "task" && s == "control"));
-            (!held).then(|| {
-                (
-                    "needs_scope",
-                    format!("needs scope {scope}"),
-                    Some(scope.to_owned()),
-                )
-            })
+            (!held).then(|| needs_scope(scope))
         };
         let chords = |name: &str| -> Vec<(String, Value, String)> {
             let mut v: Vec<_> = keys
@@ -768,5 +771,26 @@ impl Runtime {
             .map(|r| r.2)
             .collect();
         Ok(json!({"results": shown, "matches": total}))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::needs_scope;
+
+    #[test]
+    fn an_undeclared_scope_is_said_to_be_undeclared() {
+        let (code, reason, ask_for) = needs_scope("");
+        assert_eq!(
+            (code, reason.as_str()),
+            ("not_granted", "declares no scope")
+        );
+        assert_eq!(ask_for, None);
+        let (code, reason, ask_for) = needs_scope("control");
+        assert_eq!(
+            (code, reason.as_str()),
+            ("needs_scope", "needs scope control")
+        );
+        assert_eq!(ask_for.as_deref(), Some("control"));
     }
 }

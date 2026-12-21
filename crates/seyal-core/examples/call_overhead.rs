@@ -1,7 +1,8 @@
 //! Per-call overhead of `Runtime::call` (F19 ARCH-F19-17): 10^5 `session.send_key` calls on an
 //! embedded runtime, reported as ns/call and heap allocations/call (a counting allocator), plus
 //! `core.info` (no session, a pure registry round trip) and `emit` with the event log full
-//! (4096 events). One `key=value` line.
+//! (4096 events), then layout actions with 40 panes open and a whole `actions.search`, by a person
+//! and by a token. One `key=value` line each.
 //! Not part of `make test`; run it on two revisions and compare:
 //! `cargo run --release --locked -p seyal-core --example call_overhead -- [N]`.
 //! Only `Runtime::new`, `call` and `emit` are used, so the file builds on older revisions too.
@@ -12,7 +13,10 @@ use std::{
 };
 
 use serde_json::json;
-use seyal_core::runtime::Runtime;
+use seyal_core::{
+    access::{Caller, with_caller},
+    runtime::Runtime,
+};
 
 struct Counting;
 static ALLOCS: AtomicU64 = AtomicU64::new(0);
@@ -88,4 +92,60 @@ fn main() {
          emit_full_log_allocs_per_call={allocs_emit:.1}"
     );
     drop(rt);
+    layout_and_search(n / 50);
+}
+
+/// In memory only (no state file), so the disk write of a save is not counted.
+fn layout_and_search(n: u64) {
+    let rt = Runtime::new();
+    let argv = json!(["/bin/sleep", "600"]);
+    let ws = rt
+        .call("workspace.create", json!({"name": "w"}))
+        .expect("workspace")["workspace"]
+        .clone();
+    let mut panes = vec![];
+    for _ in 0..10 {
+        let tab = rt
+            .call("tab.create", json!({"workspace": ws, "argv": argv}))
+            .expect("tab");
+        panes.push(tab["pane"].clone());
+        for dir in ["right", "down", "right"] {
+            let at = json!({"pane": panes.last(), "dir": dir, "argv": argv});
+            panes.push(rt.call("pane.split", at).expect("split")["pane"].clone());
+        }
+    }
+    let (a, b) = (&panes[0], &panes[1]);
+    let mut flip = false;
+    let mut line = format!("n={n} panes={}", panes.len());
+    let mut row = |name: &str, f: &mut dyn FnMut()| {
+        f();
+        let (ns, allocs, _) = measure(n, f);
+        line += &format!(" {name}_ns_per_call={ns:.0} {name}_allocs_per_call={allocs:.0}");
+    };
+    row("layout_get", &mut || {
+        rt.call("layout.get", json!({})).expect("get");
+    });
+    row("workspace_list", &mut || {
+        rt.call("workspace.list", json!({})).expect("list");
+    });
+    row("swap", &mut || {
+        rt.call("pane.swap", json!({"a": a, "b": b})).expect("swap");
+    });
+    row("focus", &mut || {
+        flip = !flip;
+        rt.call("pane.focus", json!({"pane": if flip { a } else { b }}))
+            .expect("focus");
+    });
+    let mut token = Caller::full();
+    token.scopes.retain(|s| s != "approve" && s != "admin");
+    token.token = Some("t".into());
+    for (name, caller) in [("search_person", Caller::full()), ("search_token", token)] {
+        with_caller(Some(caller), || {
+            row(name, &mut || {
+                rt.call("actions.search", json!({"brief": true, "limit": 20}))
+                    .expect("search");
+            })
+        });
+    }
+    println!("{line}");
 }
