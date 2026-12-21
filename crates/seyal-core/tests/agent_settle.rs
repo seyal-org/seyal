@@ -746,7 +746,8 @@ fn a_partial_echo_scrolling_a_full_viewport_does_not_finish_the_turn() {
     });
     // Fill the prompt row so the second chunk wraps and scrolls the viewport.
     let prefix = "x".repeat(cols - 2);
-    let text = format!("{prefix}esc to interrupt (y/n) in my question");
+    let tail = format!("{}esc to interrupt (y/n)", "z".repeat(cols * (rows + 1)));
+    let text = format!("{prefix}esc to interrupt (y/n){tail} in my question");
     ok(
         &r,
         "agent.prompt",
@@ -760,8 +761,15 @@ fn a_partial_echo_scrolling_a_full_viewport_does_not_finish_the_turn() {
         !partial["text"].as_str().unwrap().contains("first row"),
         "{partial}"
     );
-    session.inject_output(PROMPT_FRAME.to_vec());
     assert_ne!(partial["lifecycle_state"], "blocked", "{partial}");
+    session.inject_output(tail.into_bytes());
+    let filled = until("the input to replace the whole viewport", || {
+        let v = ok(&r, "agent.get", json!({"agent": "scroll-echo"}));
+        let screen = v["text"].as_str()?;
+        (screen.starts_with("zzz") && screen.contains("(y/n)")).then_some(v)
+    });
+    assert_ne!(filled["lifecycle_state"], "blocked", "{filled}");
+    session.inject_output(PROMPT_FRAME.to_vec());
     until("the changed idle screen to settle", || {
         (state(&r, "scroll-echo") == "idle").then_some(())
     });
@@ -827,8 +835,13 @@ fn unmanaged_turn_events(work_secs: u32, unknown_secs: u32) -> usize {
         "settings.set",
         json!({"key": "agent.settle_ms", "value": 200}),
     );
+    let between = if unknown_secs == 0 {
+        String::new()
+    } else {
+        format!("printf '\\033[2J\\033[Hunclassified output'; sleep {unknown_secs}; ")
+    };
     let script = format!(
-        "echo 'esc to interrupt'; sleep {work_secs}; clear; printf 'unclassified output'; sleep {unknown_secs}; clear; printf '> '; sleep 300"
+        "echo 'esc to interrupt'; sleep {work_secs}; {between}printf '\\033[2J\\033[H> '; sleep 300"
     );
     ok(
         &r,

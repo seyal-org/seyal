@@ -182,8 +182,7 @@ struct AgentReports {
 mod state_evidence;
 pub(crate) use state_evidence::turn_ended;
 use state_evidence::{
-    PreSubmit, capture_report_screen, live_screen_fingerprint, report_identity,
-    session_exit_failure,
+    capture_report_screen, live_screen_fingerprint, report_identity, session_exit_failure,
 };
 
 impl Runtime {
@@ -756,7 +755,7 @@ impl Runtime {
             ));
         }
         let initial_generation = evidence.generation;
-        let (submission, before) = loop {
+        let (submission, ()) = loop {
             if s.snapshot().screen.scroll.offset != 0 {
                 return Err(err(
                     "not_ready",
@@ -772,9 +771,7 @@ impl Runtime {
                             "{} is controlled by {current}; automation is refused until it is released", a.agent
                         )));
                     }
-                    let before = PreSubmit::of(&s.snapshot());
-                    s.try_submit_prompt(a.text.clone(), evidence.screen_generation, !a.force)?;
-                    Ok(before)
+                    s.try_submit_prompt(a.text.clone(), evidence.screen_generation, !a.force)
                 })
             });
             match result {
@@ -814,7 +811,7 @@ impl Runtime {
         if !a.wait {
             return Ok(json!({"sent": true, "submission": submission}));
         }
-        self.await_submission(&a.agent, &submission, &before, a.timeout_ms)
+        self.await_submission(&a.agent, &submission, a.timeout_ms)
     }
 
     /// Waits for the outcome of `submission`. Phase 1: the echo of the typed text is not
@@ -826,18 +823,11 @@ impl Runtime {
         self: &Arc<Self>,
         name: &str,
         submission: &crate::agent::Submission,
-        before: &PreSubmit,
         timeout_ms: Option<u64>,
     ) -> CallResult {
         let sid = submission.session.as_str();
         let s = self.get(sid)?;
-        let before_text = before.text.as_str();
         let kind = self.agent_reports(name, Some(sid))?.kind;
-        let before_observed = if before.live {
-            self.observe_agent_screen(&kind, before_text).0
-        } else {
-            State::Unknown
-        };
         let submitted_at = Instant::now();
         let end = submitted_at + crate::pool::wait(timeout_ms, 120_000);
         let start_by = end.min(submitted_at + START_WINDOW);
@@ -865,10 +855,8 @@ impl Runtime {
             let text = screen_text(&snap.screen);
             // A direct PTY echo may itself contain a word from the state detector.
             let input_echo = turn.is_echo(&text);
-            let observed = if snap.screen.scroll.offset != 0 {
+            let observed = if snap.screen.scroll.offset != 0 || input_echo {
                 State::Unknown
-            } else if input_echo {
-                before_observed
             } else {
                 self.observe_agent_screen(&kind, &text).0
             };
@@ -895,7 +883,8 @@ impl Runtime {
                 (settled, snap.screen.scroll.offset == 0),
                 snap.exited,
                 true,
-                awaiting_reported_idle
+                input_echo
+                    || awaiting_reported_idle
                     || (!shell_back
                         && reported_work.is_some_and(|work| work.awaits_live_output(&text, &snap))),
                 limits,

@@ -424,6 +424,15 @@ fn adapter_call(
                 } else {
                     serde_json::json!({"profile": "mcp"})
                 };
+                if in_band.is_some() {
+                    // The original profile was restricted before a token named any hosts. Keep
+                    // that action ceiling when presenting the token first on a fresh socket.
+                    restrict["actions"] = serde_json::json!(
+                        crate::profiles::find("mcp")
+                            .map(|p| p.actions())
+                            .unwrap_or_default()
+                    );
+                }
                 if let Ok(sc) = std::env::var("SEYAL_SCOPES") {
                     let list: Vec<_> = sc
                         .split(',')

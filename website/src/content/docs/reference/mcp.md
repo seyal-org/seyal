@@ -73,7 +73,7 @@ Set `SEYAL_MCP_PROFILE=full` in the client environment to list all tools availab
 
 **Not in release 2026.12.16.** A ninth outstanding wait receives JSON-RPC error `-32000` while routine calls can still run. A full routine queue also returns `-32000`. Retry after a call finishes. The reader handles `initialize`, `ping`, and cancellation directly.
 
-**Not in release 2026.12.16.** To cancel a wait, send a `notifications/cancelled` notification with the wait's original JSON-RPC ID in `params.requestId`. The matching wait ends with error `-32800` on its original ID. Other waits continue.
+**Not in release 2026.12.16.** To cancel a wait, send a `notifications/cancelled` notification with the wait's original JSON-RPC ID in `params.requestId`. A cancelled observation returns error `-32800` on its original ID. An action that may already have changed state returns `outcome_unknown`. Other waits continue.
 
 **Not in release 2026.12.16.** When the client narrows the adapter with `core.restrict`, the adapter applies the same restriction to the connection of every later wait. It keeps up to 32 distinct restrictions for each adapter process. Repeating a restriction it already applied always works. A new one past that limit is refused with `too many distinct restrictions in one session` and is not sent. Restart the adapter to start over.
 

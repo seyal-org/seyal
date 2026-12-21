@@ -27,7 +27,7 @@ pub const GENERIC: &str = "generic";
 
 mod generic_rules;
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rule {
     pub id: String,
     /// blocked | working | idle
@@ -634,7 +634,17 @@ impl Manifest {
             if !crate::agent::valid_name(k) {
                 return Err(format!("bad kind name {k}"));
             }
-            if m.rules.len() > MAX_RULES {
+            // Keep the v1 budget for customer rules independently of the inherited defaults.
+            let rule_count = if k == GENERIC && m.rules.len() > MAX_RULES {
+                let stock = generic_rules::rules();
+                if m.rules.len() > MAX_RULES + stock.len() {
+                    return Err(format!("{k}: too many rules"));
+                }
+                m.rules.iter().filter(|rule| !stock.contains(rule)).count()
+            } else {
+                m.rules.len()
+            };
+            if rule_count > MAX_RULES {
                 return Err(format!("{k}: too many rules"));
             }
             if m.drop_rules.len() > MAX_RULES {
@@ -989,25 +999,19 @@ fn exec_changed(current: &Manifest, next: &HashMap<String, KindManifest>) -> Vec
     out
 }
 
-/// Shared rules after a loaded `generic` entry: `drop` removes active ones first (`"*"`: all),
-/// then each incoming rule replaces the one with its `id` in place, or is added after the rest.
-/// An entry that leaves a rule out keeps it: older manifests were written when part of this list
-/// was code no manifest could remove.
+/// Explicit rules retain priority within each state. Shared rules they replace or drop are
+/// omitted, and the remaining defaults follow them.
 fn merge_rules(active: &[Rule], incoming: &[Rule], drop: &[String]) -> Vec<Rule> {
-    let mut out: Vec<Rule> = if drop.iter().any(|d| d == "*") {
-        Vec::new()
-    } else {
-        active
-            .iter()
-            .filter(|r| !drop.contains(&r.id))
-            .cloned()
-            .collect()
-    };
-    for rule in incoming {
-        match out.iter_mut().find(|r| r.id == rule.id) {
-            Some(slot) => *slot = rule.clone(),
-            None => out.push(rule.clone()),
-        }
+    let mut out = incoming.to_vec();
+    if !drop.iter().any(|id| id == "*") {
+        out.extend(
+            active
+                .iter()
+                .filter(|rule| {
+                    !drop.contains(&rule.id) && !incoming.iter().any(|new| new.id == rule.id)
+                })
+                .cloned(),
+        );
     }
     out
 }

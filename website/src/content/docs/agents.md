@@ -51,11 +51,11 @@ Use a descriptive name when [starting a tracked agent](/agents/automation/). To 
 seyal --ctl agent.label '{"agent":"review","alias":"Review test failures","labels":{"project":"example"}}'
 ```
 
-**Not in release 2026.12.16.** Seyal classifies screens with manifest rules. A rule can match all of its `contains` strings and optionally require the last non-blank line to equal one of its `last_line` strings. Matching ignores case. A rule needs one or both fields. `tail` defaults to 25 lines and can be set from 1 to 200. A kind can have up to 64 rules and each rule can name up to eight exact last lines.
+**Not in release 2026.12.16.** Seyal classifies screens with manifest rules. A rule can match all of its `contains` strings and optionally require the last non-blank line to equal one of its `last_line` strings. Matching ignores case. A rule needs one or both fields. `tail` defaults to 25 lines and can be set from 1 to 200. A kind can declare up to 64 rules in addition to inherited defaults. Each rule can name up to eight exact last lines.
 
 Blocked rules take precedence over working and idle rules. Within a state, a kind's rules take precedence over the shared `generic` rules. `agent.explain` identifies the matched rule. The shared `prompt-mark` rule reads a line containing only `>`, `❯` or `›` as an idle prompt.
 
-An incoming `generic` entry merges rules by ID. Set `drop_rules` to remove specific shared IDs before merging, or use `["*"]` to remove every shared rule. For any other kind, an incoming entry replaces its own rules. It can override a shared rule by reusing the ID or ignore it with `drop_rules`.
+An incoming `generic` entry merges rules by ID and its explicit rules take precedence within each state. Set `drop_rules` to remove specific shared IDs before merging, or use `["*"]` to remove every shared rule. For any other kind, an incoming entry replaces its own rules. It can override a shared rule by reusing the ID or ignore it with `drop_rules`.
 
 ```json
 {"version": 1, "kinds": {

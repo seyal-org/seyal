@@ -415,9 +415,11 @@ fn a_prompt_wait_counts_work_that_only_another_reader_sampled() {
         assert!(Instant::now() < deadline, "initial prompt did not settle");
         session.wait_change(session.generation(), Duration::from_millis(50));
     }
-    let before = PreSubmit::of(&session.snapshot());
     let stamp = rt
-        .call("agent.prompt", json!({"agent":"tracked","text":"work"}))
+        .call(
+            "agent.prompt",
+            json!({"agent":"tracked","text":"work suffix"}),
+        )
         .unwrap()["submission"]
         .clone();
     let submission: crate::agent::Submission = serde_json::from_value(stamp.clone()).unwrap();
@@ -431,6 +433,14 @@ fn a_prompt_wait_counts_work_that_only_another_reader_sampled() {
         assert!(Instant::now() < deadline, "the work frame was not sampled");
         session.wait_change(session.generation(), Duration::from_millis(50));
     }
+    let generation = session.generation();
+    session.inject_output(b"\x1b[2J\x1b[H> work".to_vec());
+    session.wait_change(generation, Duration::from_secs(10));
+    assert!(screen_text(&session.snapshot().screen).contains("> work"));
+    let partial = rt
+        .await_submission("tracked", &submission, Some(800))
+        .unwrap();
+    assert_eq!(partial["outcome"], "stalled_working", "{partial}");
     session.inject_output(b"\x1b[2J\x1b[H> ".to_vec());
     while screen_text(&session.snapshot().screen).contains("esc") {
         assert!(Instant::now() < deadline, "the prompt was not drawn again");
@@ -438,7 +448,7 @@ fn a_prompt_wait_counts_work_that_only_another_reader_sampled() {
     }
     // The wait starts after the work is gone: it can know of it only from the shared record.
     let done = rt
-        .await_submission("tracked", &submission, &before, Some(10_000))
+        .await_submission("tracked", &submission, Some(10_000))
         .unwrap();
     assert_eq!(done["outcome"], "settled_after_activity", "{done}");
     assert_eq!(done["started"], true, "{done}");

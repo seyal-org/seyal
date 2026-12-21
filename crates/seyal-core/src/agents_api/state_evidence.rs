@@ -65,21 +65,6 @@ pub(super) fn capture_report_screen(
     (generation, Some(work))
 }
 
-/// The screen a prompt was typed into: its text, and whether it was the live view.
-pub(super) struct PreSubmit {
-    pub(super) text: String,
-    pub(super) live: bool,
-}
-
-impl PreSubmit {
-    pub(super) fn of(snap: &crate::session::Snapshot) -> Self {
-        Self {
-            text: screen_text(&snap.screen),
-            live: snap.screen.scroll.offset == 0,
-        }
-    }
-}
-
 impl Runtime {
     /// Reserve a stamped completion against the screen publication captured at
     /// report intake. The caller holds the agent lock so a newer report cannot

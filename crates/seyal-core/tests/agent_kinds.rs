@@ -598,3 +598,23 @@ fn screen_markers_live_only_in_the_built_in_rules() {
         }
     }
 }
+
+#[test]
+fn existing_generic_rule_budgets_and_manual_approval_take_precedence() {
+    for count in [18, 64] {
+        let mut store = Store::default();
+        let mut rules =
+            vec![json!({"id":"manual", "state":"blocked", "contains":["approve by hand"]})];
+        rules.extend((1..count).map(|n| {
+            json!({"id":format!("custom-{n}"),
+            "state":"working", "contains":[format!("custom work {n}")]})
+        }));
+        let text = json!({"version":1, "kinds":{"generic":{"rules":rules}}}).to_string();
+        store.load(&text, "inline", None).unwrap();
+        let outcome = store.active.detect("generic", "Approve by hand");
+        let rule = outcome.rule.unwrap();
+        assert_eq!(rule.id, "manual");
+        assert!(rule.approve_keys.is_empty() && rule.deny_keys.is_empty());
+        assert_eq!(store.active.detect("generic", "> ").observed(), State::Idle);
+    }
+}

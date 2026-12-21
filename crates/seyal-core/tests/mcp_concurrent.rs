@@ -858,7 +858,7 @@ fn an_in_band_token_binds_every_wait_and_revoking_it_stops_them() {
         .call(
             "token.issue",
             json!({"label": "t", "kind": "agent", "subject": "bot", "ttl_secs": 600,
-                   "scopes": ["read", "input"], "sessions": [mine]}),
+                   "scopes": ["read", "input"], "sessions": [mine], "hosts": ["h-missing"]}),
         )
         .unwrap();
     let socket = common::unique_socket("mcp-auth");
@@ -879,6 +879,19 @@ fn an_in_band_token_binds_every_wait_and_revoking_it_stops_them() {
         json!({"token": token["token"]}),
     );
     assert!(!is_error(&bound), "{bound}");
+    assert!(!text(&bound).contains("host.check"), "{bound}");
+    // Binding the host target must not add host actions to a newly opened wait lane.
+    let host_check = call_action(
+        &mut input,
+        &mut output,
+        8,
+        "host.check",
+        json!({"host":"h-missing"}),
+    );
+    assert!(
+        is_error(&host_check) && text(&host_check).contains("denied"),
+        "{host_check}"
+    );
     // A wait runs on a new connection: the token's session list binds it there too.
     let outside = call_action(&mut input, &mut output, 2, "session.wait", wait(&other));
     assert!(is_error(&outside), "{outside}");

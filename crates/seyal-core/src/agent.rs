@@ -652,11 +652,24 @@ impl TurnRecord {
     /// so that another copy of a work marker appended after the echo does not match.
     pub(crate) fn is_echo(&self, text: &str) -> bool {
         self.echo.as_ref().is_some_and(|echo| {
-            let text = echo_key(text);
-            echo.rows
+            let key = echo_key(text);
+            if echo.before.is_empty() {
+                if !key.is_empty() && echo.typed.starts_with(&key) {
+                    return true;
+                }
+            } else if let Some(added) = echo
+                .rows
                 .iter()
-                .find_map(|offset| text.strip_prefix(&echo.before[*offset..]))
-                .is_some_and(|added| !added.is_empty() && echo.typed.starts_with(added))
+                .find_map(|offset| key.strip_prefix(&echo.before[*offset..]))
+            {
+                return !added.is_empty() && echo.typed.starts_with(added);
+            }
+            // An echo that filled the viewport may have scrolled its anchor away.
+            // A final Enter can leave the bottom row blank.
+            let mut rows = text.lines();
+            rows.next().is_some_and(|row| !row.trim().is_empty())
+                && rows.rev().take(2).any(|row| !row.trim().is_empty())
+                && echo.typed.contains(&key)
         })
     }
 
@@ -902,6 +915,19 @@ mod tests {
         assert!(echo.is_echo("third row\n> esc to\ninterrupt (y/n)\nin my"));
         assert!(echo.is_echo("third row\n> esc to\ninterrupt (y/n)\nin my question"));
         assert!(!echo.is_echo("> esc to\ninterrupt (y/n)\nin my question\nesc to interrupt"));
+    }
+
+    #[test]
+    fn a_full_viewport_of_echo_remains_echo_without_an_old_anchor() {
+        let blank = TurnRecord::submitted("\n\n\n", Some("older input\nwork\nquestion"));
+        assert!(blank.is_echo("work\nquestion\n\n"));
+        let echo = TurnRecord::submitted(
+            "> \n\n\n",
+            Some("a long preamble\nesc to interrupt\n(y/n)\nmore input\nand a suffix"),
+        );
+        assert!(echo.is_echo("esc to interrupt\n(y/n)\nmore input\n"));
+        assert!(!echo.is_echo("esc to interrupt\n(y/n)\nmore input\nesc to interrupt\n"));
+        assert!(!echo.is_echo("esc to interrupt\n\n\n"));
     }
 
     #[test]
