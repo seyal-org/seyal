@@ -98,9 +98,15 @@ const OBSERVE_ONLY: &[&str] = &[
     "power.",
 ];
 
-/// Never in a profile, even for a grant that names hosts: they add or rewrite the host list, or
-/// run arbitrary bridged calls on a host.
-const NEVER: &[&str] = &["host.add", "host.edit", "host.remove", "host.api"];
+/// Never in a profile, even for a grant that names hosts: they administer profiles, make arbitrary
+/// bridged calls, or create a remote terminal process.
+const NEVER: &[&str] = &[
+    "host.add",
+    "host.edit",
+    "host.remove",
+    "host.api",
+    "remote.open_session",
+];
 
 impl Profile {
     fn covers(&self, scope: &str) -> bool {

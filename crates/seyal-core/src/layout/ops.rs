@@ -32,6 +32,7 @@ impl Model {
             note: None,
             icon: None,
             cwd: None,
+            saved_host: None,
             selected: false,
         });
         Ok(new)

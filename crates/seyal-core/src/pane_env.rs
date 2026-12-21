@@ -30,6 +30,11 @@ pub(crate) enum PaneRef<'a> {
     New,
     /// A pane that exists and gets a new session.
     Existing(&'a str),
+    /// An SSH child without Seyal runtime context or credentials.
+    Uncredentialed,
+    /// A restored session being explicitly resumed. Keep existing placement and no pane
+    /// credentials, but give it the current session identity and CLI path.
+    Resume,
 }
 
 impl Runtime {
@@ -100,17 +105,36 @@ impl Runtime {
                 env.extend(plan_env);
             }
         }
+        let uncredentialed = matches!(pane, PaneRef::Uncredentialed | PaneRef::Resume);
+        let has_session_context = !matches!(pane, PaneRef::Uncredentialed);
         let pane_id = match pane {
             PaneRef::None => None,
             PaneRef::New => Some(self.model.locked().reserve_pane(session)),
             PaneRef::Existing(p) => Some(p.to_string()),
+            PaneRef::Uncredentialed | PaneRef::Resume => None,
         };
-        self.pane_tree.locked().record(session, pane_id.clone());
-        env.push(("SEYAL_SESSION".into(), session.into()));
-        if let Some(cli) = crate::platform::process::cli_path() {
-            env.push(("SEYAL_CLI".into(), cli));
+        if !uncredentialed {
+            self.pane_tree.locked().record(session, pane_id.clone());
         }
-        let scoped_spawn = crate::pane_spawn::origin().is_some();
+        if uncredentialed {
+            env.retain(|(key, _)| {
+                !matches!(
+                    key.as_str(),
+                    "SEYAL_TOKEN"
+                        | "SEYAL_PANE_TOKEN"
+                        | "SEYAL_PANE"
+                        | "SEYAL_SESSION"
+                        | "SEYAL_CLI"
+                )
+            });
+        }
+        if has_session_context {
+            env.push(("SEYAL_SESSION".into(), session.into()));
+            if let Some(cli) = crate::platform::process::cli_path() {
+                env.push(("SEYAL_CLI".into(), cli));
+            }
+        }
+        let scoped_spawn = !uncredentialed && crate::pane_spawn::origin().is_some();
         if scoped_spawn {
             env.retain(|(key, _)| {
                 !matches!(
@@ -122,7 +146,7 @@ impl Runtime {
         if let Some(p) = &pane_id {
             env.push(("SEYAL_PANE".into(), p.clone()));
         }
-        if pane_id.is_some() || scoped_spawn {
+        if (pane_id.is_some() && !uncredentialed) || scoped_spawn {
             let token = self.issue_terminal_token(session, pane_id.as_deref())?;
             env.push(("SEYAL_PANE_TOKEN".into(), token));
         }
@@ -152,17 +176,14 @@ impl Runtime {
     ) -> Result<String, crate::proto::ErrorBody> {
         let subject = format!("{SUBJECT}{session}");
         let mut tokens = self.tokens();
-        // A restored session replaces its previous credential.
-        tokens.remove_subject(&subject);
         let mut scopes = vec!["read".into(), "input".into()];
         if pane.is_some() {
             scopes.push("spawn".into());
         }
         let label = pane.map_or_else(|| format!("session {session}"), |p| format!("pane {p}"));
         tokens
-            .issue_targets(
+            .issue_pane(
                 &label,
-                "agent",
                 &subject,
                 scopes,
                 (
@@ -171,6 +192,7 @@ impl Runtime {
                     None,
                 ),
                 TOKEN_TTL_SECS,
+                session,
             )
             .map(|(_, secret)| secret)
             .map_err(|(code, message)| {
@@ -178,19 +200,36 @@ impl Runtime {
             })
     }
 
-    /// Called when a session ends: its token goes, and so does an unused pane reservation.
-    pub(crate) fn drop_session_env(&self, session: &str) {
-        self.pane_tree.locked().end(session);
-        self.rx
-            .tokens
-            .locked()
-            .remove_subject(&format!("{SUBJECT}{session}"));
-        self.model.locked().release_pane(session);
+    /// Shutdown variant: clear pane state for every ending session and persist credential
+    /// retirement once, after all children have been signalled.
+    pub(crate) fn drop_sessions_env(&self, sessions: &[String]) {
+        for session in sessions {
+            self.pane_tree.locked().end(session);
+            self.model.locked().release_pane(session);
+        }
+        self.tokens().remove_pane_sessions(sessions);
+    }
+
+    /// Cleans up setup for a session that failed before publication, preserving any earlier
+    /// credential unless this attempt issued a specific replacement secret.
+    pub(crate) fn cleanup_unpublished_session(&self, session: &str, pane_token: Option<&str>) {
+        let incumbent = self.sessions.locked().contains_key(session);
+        if !incumbent {
+            self.pane_tree.locked().end(session);
+        }
+        if let Some(secret) = pane_token {
+            self.tokens().remove_pane_credential(session, secret);
+        }
+        if !incumbent {
+            self.model.locked().release_pane(session);
+        }
     }
 
     /// At start: tokens of sessions that no longer exist are gone.
     pub(crate) fn drop_stale_pane_tokens(&self) {
-        self.tokens().remove_prefix(SUBJECT);
+        let live: std::collections::HashSet<String> =
+            self.sessions.locked().keys().cloned().collect();
+        self.tokens().remove_stale_pane_sessions(&live);
     }
 
     /// `pane.report`: the program in a pane says what it is doing. It becomes the report of the

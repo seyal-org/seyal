@@ -184,7 +184,7 @@ def check(root):
 
 
 LOCK_ORDERS = [
-    ["st.gate", "save_written", "st.persist", "sessions", "alerts", "settings", "sx.config_keys", "model", "pane_tree"],
+    ["st.gate", "save_written", "st.persist", "sessions", "tokens", "alerts", "settings", "sx.config_keys", "model", "pane_tree"],
 ]
 # Orders local to one file (the names are fields of a different struct there).
 FILE_ORDERS = {"crates/seyal-core/src/runtime/families.rs": ["save_written", "store"]}

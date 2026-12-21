@@ -18,12 +18,13 @@ const FAKE_SSH: &str = r#"#!/bin/sh
 D="$(dirname "$0")"
 echo "$*" >> "$D/log"
 PATH="$D:$PATH"
-ctl=""; op=""; master=0; fwd=""
+ctl=""; op=""; master=0; fwd=""; interactive=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --) shift; break;;
     -o) case "$2" in ControlPath=*) ctl="${2#ControlPath=}";; ControlMaster=yes) master=1;; esac; shift 2;;
     -O) op="$2"; shift 2;;
+    -tt) interactive=1; shift;;
     -p|-i|-J) shift 2;;
     -L|-R) fwd="$2"; shift 2;;
     *) shift;;
@@ -39,6 +40,10 @@ case "$host" in
   weird.example) echo "something odd happened" >&2; exit 255;;
   down.example) echo "ssh: connect to host down.example port 22: Connection refused" >&2; exit 255;;
 esac
+if [ "$interactive" = 1 ] && [ $# -eq 0 ]; then
+  printf 'ENV host=%s token_present=%s pane_present=%s session_present=%s cli_present=%s\n' "$host" "${SEYAL_TOKEN+x}" "${SEYAL_PANE_TOKEN+x}" "${SEYAL_SESSION+x}" "${SEYAL_CLI+x}" >> "$D/env-log"
+  exec cat
+fi
 if [ -n "$op" ]; then
   case "$op" in
     check) [ -e "$ctl" ] && exit 0; echo "Control socket connect($ctl): No such file or directory" >&2; exit 255;;
@@ -1359,3 +1364,6 @@ fn a_remote_pane_row_names_its_host_and_a_local_one_does_not() {
     assert_eq!(row(&attached)["host"], "me@pane.example");
     assert!(row(&local)["host"].is_null());
 }
+
+#[path = "remote_ext/saved_host_panes.rs"]
+mod saved_host_panes;

@@ -146,7 +146,7 @@ impl Runtime {
             let cwd = cwd
                 .map(std::path::PathBuf::from)
                 .filter(|d| d.is_absolute() && d.is_dir());
-            match self.spawn_session_for(
+            match self.spawn_session_for_with_meta(
                 &session,
                 &[],
                 None,
@@ -154,16 +154,13 @@ impl Runtime {
                 cwd.as_deref(),
                 &[],
                 crate::pane_env::PaneRef::Existing(&pane),
+                SessMeta {
+                    origin: Some("restored"),
+                    note: Some(RESTORED_NOTE.into()),
+                    ..Default::default()
+                },
             ) {
                 Ok(()) => {
-                    self.st.meta.locked().insert(
-                        session.clone(),
-                        SessMeta {
-                            origin: Some("restored"),
-                            note: Some(RESTORED_NOTE.into()),
-                            ..Default::default()
-                        },
-                    );
                     if let Some(p) = self.model.locked().panes.iter_mut().find(|p| p.id == pane) {
                         p.note = Some(RESTORED_NOTE.into());
                     }
@@ -296,6 +293,7 @@ impl Runtime {
                     .collect();
                 let poisoned: Vec<&str> = [
                     ("sessions", self.sessions.is_poisoned()),
+                    ("tokens", self.rx.tokens.is_poisoned()),
                     ("model", self.model.is_poisoned()),
                     ("jobs", self.jobs.is_poisoned()),
                     ("settings", self.settings.is_poisoned()),
@@ -317,41 +315,26 @@ impl Runtime {
                 let or_poisoned = |poisoned: bool, why: Option<String>| {
                     why.or_else(|| poisoned.then(|| crate::runtime::POISONED.to_string()))
                 };
+                let layout_frozen = self.st.persist.locked().frozen.clone();
+                let settings_frozen = self.settings.locked().store.frozen.clone();
+                let tokens_frozen = self.tokens().store.frozen.clone();
+                let work_frozen = self.work.locked().store.frozen.clone();
+                let more_frozen = self.more.store.locked().frozen.clone();
+                let keys_frozen = self.st.keys.locked().frozen.clone();
                 let frozen: Vec<Value> = [
                     (
                         "layout",
-                        or_poisoned(
-                            self.model.is_poisoned(),
-                            self.st.persist.locked().frozen.clone(),
-                        ),
+                        or_poisoned(self.model.is_poisoned(), layout_frozen),
                     ),
-                    ("settings", self.settings.locked().store.frozen.clone()),
-                    ("tokens", self.rx.tokens.locked().store.frozen.clone()),
-                    (
-                        "work",
-                        or_poisoned(
-                            self.work.is_poisoned(),
-                            self.work.locked().store.frozen.clone(),
-                        ),
-                    ),
-                    (
-                        "more",
-                        or_poisoned(
-                            self.more.d.is_poisoned(),
-                            self.more.store.locked().frozen.clone(),
-                        ),
-                    ),
+                    ("settings", settings_frozen),
+                    ("tokens", tokens_frozen),
+                    ("work", or_poisoned(self.work.is_poisoned(), work_frozen)),
+                    ("more", or_poisoned(self.more.d.is_poisoned(), more_frozen)),
                     (
                         "hosts",
                         or_poisoned(self.rx.hosts.is_poisoned(), self.rx.hosts_frozen.clone()),
                     ),
-                    (
-                        "keys",
-                        or_poisoned(
-                            self.st.keys.is_poisoned(),
-                            self.st.keys.locked().frozen.clone(),
-                        ),
-                    ),
+                    ("keys", or_poisoned(self.st.keys.is_poisoned(), keys_frozen)),
                 ]
                 .into_iter()
                 .filter_map(|(store, why)| {
@@ -360,12 +343,17 @@ impl Runtime {
                 .collect();
                 // A save that failed: memory holds state the disk does not (it is retried by the
                 // next change). The reason is an error kind (StorageFull, PermissionDenied ...).
+                let layout_error = self.st.persist.locked().write_error.clone();
+                let settings_error = self.settings.locked().store.write_error.clone();
+                let tokens_error = self.tokens().store.write_error.clone();
+                let work_error = self.work.locked().store.write_error.clone();
+                let more_error = self.more.store.locked().write_error.clone();
                 let failing: Vec<Value> = [
-                    ("layout", self.st.persist.locked().write_error.clone()),
-                    ("settings", self.settings.locked().store.write_error.clone()),
-                    ("tokens", self.rx.tokens.locked().store.write_error.clone()),
-                    ("work", self.work.locked().store.write_error.clone()),
-                    ("more", self.more.store.locked().write_error.clone()),
+                    ("layout", layout_error),
+                    ("settings", settings_error),
+                    ("tokens", tokens_error),
+                    ("work", work_error),
+                    ("more", more_error),
                 ]
                 .into_iter()
                 .filter_map(|(store, e)| e.map(|e| json!({"store": store, "error": e})))
@@ -417,18 +405,28 @@ impl Runtime {
             }
             "state.info" => {
                 let s = self.st.persist.locked().clone();
+                let settings_store = self.settings.locked().store.clone();
+                let tokens_store = self.tokens().store.clone();
+                let work_store = self.work.locked().store.clone();
+                let more_store = self.more.store.locked().clone();
                 Ok(
                     json!({"schema": crate::persistence::persist::SCHEMA, "found": s.found,
                     "migrated_from": s.migrated_from, "backup": s.backup,
                     "frozen": s.frozen, "quarantined": s.quarantined, "recovered_from": s.recovered_from,
                     "layout_revision": self.layout_revision(), "file": self.state_file,
-                    "stores": {"settings": self.settings.locked().store.clone(),
-                        "tokens": self.rx.tokens.locked().store.clone(),
-                        "work": self.work.locked().store.clone(),
-                        "more": self.more.store.locked().clone()}}),
+                    "stores": {"settings": settings_store,
+                        "tokens": tokens_store,
+                        "work": work_store,
+                        "more": more_store}}),
                 )
             }
             "state.rollback" if p["store"].as_str().is_some_and(|s| s != "layout") => {
+                if p["store"].as_str() == Some("tokens") {
+                    return Err(err(
+                        "unsupported",
+                        "token grants cannot be rolled back in place: schema 2 is fenced from older writers. For a cold downgrade, keep this tokens.json unchanged, start the older build with a separate state copy, and reissue grants there; do not restore the schema 0 backup over this file.",
+                    ));
+                }
                 let dir = self
                     .st
                     .dir
@@ -498,16 +496,6 @@ impl Runtime {
                     argv: Vec<String>,
                 }
                 let a: A = params(p)?;
-                let origin = self.st.meta.locked().get(&a.session).and_then(|m| m.origin);
-                if origin != Some("restored") {
-                    return Err(err(
-                        "not_resumable",
-                        format!(
-                            "{} is not a restored pane; only restored panes can be resumed",
-                            a.session
-                        ),
-                    ));
-                }
                 if a.argv.first().is_none_or(|c| c.is_empty())
                     || a.argv.iter().any(|x| x.contains('\0'))
                 {
@@ -516,19 +504,42 @@ impl Runtime {
                         "resume needs an explicit argv from the caller; commands are never taken from terminal output",
                     ));
                 }
-                self.get(&a.session)?;
-                self.spawn_session(&a.session, &a.argv, None, None)?;
-                // The grant that asked for the program owns it (revoking the grant closes it).
-                self.note_owned_quiet("session", &a.session);
+                let (incumbent, restored) = {
+                    let sessions = self.sessions.locked();
+                    let incumbent = sessions.get(&a.session).cloned();
+                    let meta = self.st.meta.locked();
+                    let restored = meta
+                        .get(&a.session)
+                        .is_some_and(|m| m.origin == Some("restored"));
+                    (incumbent, restored)
+                };
+                if !restored {
+                    return Err(err(
+                        "not_resumable",
+                        format!(
+                            "{} is not a restored session; only restored sessions can be resumed",
+                            a.session
+                        ),
+                    ));
+                }
+                let incumbent = incumbent
+                    .ok_or_else(|| err("not_found", format!("no session {}", a.session)))?;
                 let note = format!("resumed by request: {}", a.argv[0]);
-                self.st.meta.locked().insert(
-                    a.session.clone(),
+                self.spawn_session_for_with_meta_checked(
+                    &a.session,
+                    &a.argv,
+                    None,
+                    None,
+                    None,
+                    &[],
+                    crate::pane_env::PaneRef::Resume,
                     SessMeta {
                         origin: Some("resumed"),
                         note: Some(note.clone()),
                         ..Default::default()
                     },
-                );
+                    Some(&incumbent),
+                )?;
                 for pane in self.model.locked().panes.iter_mut() {
                     if pane.session == a.session {
                         pane.note = Some(note.clone());

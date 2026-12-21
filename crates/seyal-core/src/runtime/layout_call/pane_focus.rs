@@ -36,6 +36,7 @@ impl Runtime {
             "pane.detach" => {
                 let a: P = params(p)?;
                 let (session, empty) = self.model.locked().close_pane(&a.pane).map_err(le)?;
+                self.prune_session_meta(&session);
                 // The session stays alive and keeps its name; nothing is terminated.
                 json!({"session":session,"tab_empty":empty})
             }
@@ -47,7 +48,10 @@ impl Runtime {
                     dir: Dir,
                 }
                 let a: A = params(p)?;
-                self.get(&a.session)?;
+                let sessions = self.sessions.locked();
+                if !sessions.contains_key(&a.session) {
+                    return Err(err("not_found", format!("no session {}", a.session)));
+                }
                 if self
                     .model
                     .locked()
@@ -57,11 +61,28 @@ impl Runtime {
                 {
                     return Err(err("invalid_state", "that session already has a pane"));
                 }
-                let id = self
-                    .model
-                    .locked()
-                    .split(&a.pane, a.dir, 0.5, &a.session)
-                    .map_err(le)?;
+                let saved_host = self.st.meta.locked().get(&a.session).and_then(|metadata| {
+                    metadata
+                        .saved_host_id
+                        .as_ref()
+                        .zip(metadata.saved_host_label.as_ref())
+                        .map(|(id, label)| crate::layout::SavedHost {
+                            id: id.clone(),
+                            label: label.clone(),
+                            endpoint: metadata.host.clone().unwrap_or_default(),
+                        })
+                });
+                let id = {
+                    let mut model = self.model.locked();
+                    let id = model.split(&a.pane, a.dir, 0.5, &a.session).map_err(le)?;
+                    if let Some(saved_host) = saved_host
+                        && let Some(record) = model.panes.iter_mut().find(|pane| pane.id == id)
+                    {
+                        record.saved_host = Some(saved_host);
+                    }
+                    id
+                };
+                drop(sessions);
                 json!({"pane":id})
             }
             "pane.focus_directional" => {

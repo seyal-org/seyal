@@ -28,11 +28,102 @@ use crate::{
 const MAX_LIVE: usize = 64;
 const _: () = assert!(MAX_LIVE * 2 <= 256);
 /// Most live sessions, forwards or host connections of each kind one grant may have started.
-const MAX_LIVE_KIND: usize = 64;
+pub(crate) const MAX_LIVE_KIND: usize = 64;
 
 type Entry = (&'static str, String, Option<String>);
 
 impl Runtime {
+    fn session_quota_limit(&self) -> usize {
+        #[cfg(test)]
+        {
+            let limit = self
+                .test_session_quota
+                .load(std::sync::atomic::Ordering::Relaxed);
+            if limit != 0 {
+                return limit;
+            }
+        }
+        MAX_LIVE_KIND
+    }
+
+    /// Validates and records the calling grant while the session table lock is held. That lock is
+    /// the publication transaction: concurrent starts cannot both claim the same final slot.
+    pub(crate) fn admit_session_publication(
+        &self,
+        tokens: &mut crate::security::token::Tokens,
+        live: &std::collections::HashSet<String>,
+        session: &str,
+    ) -> Result<bool, ErrorBody> {
+        let Some(id) = Self::grant_token() else {
+            return Ok(false);
+        };
+        // An opt-in is checked by `check_session_publication_consent`: that takes the settings
+        // lock, which must not be taken under this one.
+        if !is_opt_in(&id) && !Self::token_stands(tokens, &id) {
+            return Err(err(
+                "denied",
+                "the grant expired or was revoked before session publication",
+            ));
+        }
+        let owned = tokens.owned.entry(id).or_default();
+        owned.retain(|e| e.0 != "session" || live.contains(&e.1));
+        let already_owned = owned.iter().any(|e| e.0 == "session" && e.1 == session);
+        let limit = self.session_quota_limit();
+        let count = owned.iter().filter(|e| e.0 == "session").count();
+        if count >= limit && !already_owned {
+            return Err(err(
+                "busy",
+                format!("this grant already has {limit} live sessions; close some first"),
+            ));
+        }
+        if !already_owned {
+            owned.push(("session", session.to_string(), None));
+        }
+        Ok(!already_owned)
+    }
+
+    /// Checks opt-in consent outside the token lock, which publication holds through the swap.
+    pub(crate) fn check_session_publication_consent(&self) -> Result<(), ErrorBody> {
+        let Some(id) = Self::grant_token().filter(|id| is_opt_in(id)) else {
+            return Ok(());
+        };
+        // The very opt-in the caller holds: turned off and on again is another one.
+        let stands = || {
+            self.grant_alive(&id).then_some(()).ok_or_else(|| {
+                err(
+                    "denied",
+                    "mcp.grant was turned off before session publication",
+                )
+            })
+        };
+        stands()?;
+        #[cfg(test)]
+        self.checkpoint_session_start(crate::runtime::SessionStartCheckpoint::ConsentChecked, None);
+        stands()
+    }
+
+    /// Rolls back the reservation from a publication transaction that failed its final layout
+    /// commit. The caller still holds the token guard, so no concurrent reservation is removed.
+    pub(crate) fn rollback_session_publication(
+        &self,
+        tokens: &mut crate::security::token::Tokens,
+        session: &str,
+        newly_reserved: bool,
+    ) {
+        if !newly_reserved {
+            return;
+        }
+        let Some(id) = Self::grant_token() else {
+            return;
+        };
+        if let Some(owned) = tokens.owned.get_mut(&id) {
+            owned.retain(|entry| !(entry.0 == "session" && entry.1 == session));
+            if owned.is_empty() {
+                tokens.owned.remove(&id);
+            }
+        }
+    }
+
     pub(crate) fn grant_token() -> Option<String> {
         access::ambient().and_then(|c| c.token)
     }
@@ -156,7 +247,12 @@ impl Runtime {
                 .get(&token)
                 .map_or(0, |l| l.iter().filter(|e| e.0 == kind).count())
         };
-        if count(self) >= MAX_LIVE_KIND {
+        let limit = if kind == "session" {
+            self.session_quota_limit()
+        } else {
+            MAX_LIVE_KIND
+        };
+        if count(self) >= limit {
             let gone: Vec<Entry> = {
                 let t = self.rx.tokens.locked();
                 t.owned.get(&token).cloned().unwrap_or_default()
@@ -168,27 +264,13 @@ impl Runtime {
                 cur.retain(|e| !gone.contains(e));
             }
         }
-        if count(self) >= MAX_LIVE_KIND {
+        if count(self) >= limit {
             return Err(err(
                 "busy",
-                format!("this grant already has {MAX_LIVE_KIND} live {kind}s; close some first"),
+                format!("this grant already has {limit} live {kind}s; close some first"),
             ));
         }
         Ok(())
-    }
-
-    /// Records, without checking the grant, a thing the calling grant just started. A grant that
-    /// ends before the next sweep is stopped by the sweep.
-    pub(crate) fn note_owned_quiet(&self, kind: &'static str, id: &str) {
-        if let Some(token) = Self::grant_token() {
-            self.rx
-                .tokens
-                .locked()
-                .owned
-                .entry(token)
-                .or_default()
-                .push((kind, id.to_string(), None));
-        }
     }
 
     /// Records work the calling grant just started. Recorded first, checked second: a revoke that
@@ -318,6 +400,273 @@ mod tests {
         c.scopes = vec!["read".into(), "task".into(), "control".into()];
         c.token = Some(id.clone());
         (c, id)
+    }
+
+    struct StartGate {
+        arrived: std::sync::Mutex<usize>,
+        changed: std::sync::Condvar,
+    }
+
+    impl StartGate {
+        fn rendezvous(&self) {
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            let mut arrived = self.arrived.lock().unwrap();
+            *arrived += 1;
+            self.changed.notify_all();
+            while *arrived < 2 {
+                let remaining = until.saturating_duration_since(std::time::Instant::now());
+                assert!(!remaining.is_zero(), "session start checkpoint timed out");
+                let (next, result) = self.changed.wait_timeout(arrived, remaining).unwrap();
+                arrived = next;
+                assert!(
+                    !result.timed_out() || *arrived >= 2,
+                    "session start checkpoint timed out"
+                );
+            }
+        }
+    }
+
+    fn child_argv() -> Vec<String> {
+        vec!["/bin/sh".into(), "-c".into(), "exec sleep 30".into()]
+    }
+
+    fn wait_for_child_exit(pid: i32) {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while crate::platform::sys::exists(pid) {
+            assert!(std::time::Instant::now() < until, "child was not reaped");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn failed_saved_host_layout_commit_releases_only_its_quota_reservation() {
+        let rt = Runtime::new();
+        let mut tokens = crate::security::token::Tokens::default();
+        tokens.owned.insert(
+            "grant".into(),
+            vec![
+                ("session", "kept-session".into(), None),
+                ("session", "rejected-session".into(), None),
+            ],
+        );
+        let mut caller = Caller::full();
+        caller.token = Some("grant".into());
+        access::with_caller(Some(caller), || {
+            rt.rollback_session_publication(&mut tokens, "rejected-session", true)
+        });
+        assert_eq!(
+            tokens.owned["grant"],
+            vec![("session", "kept-session".into(), None)]
+        );
+    }
+
+    #[test]
+    fn concurrent_real_session_starts_reserve_the_last_grant_slot_atomically() {
+        let rt = Runtime::new();
+        let (caller, token) = token_caller(&rt);
+        rt.test_session_quota
+            .store(2, std::sync::atomic::Ordering::Relaxed);
+        let seed = access::with_caller(Some(caller.clone()), || {
+            rt.call("session.create", json!({"argv": child_argv()}))
+        })
+        .unwrap();
+        let initial_seq = rt.last_seq();
+        let gate = Arc::new(StartGate {
+            arrived: std::sync::Mutex::new(0),
+            changed: std::sync::Condvar::new(),
+        });
+        let pids = Arc::new(std::sync::Mutex::new(Vec::new()));
+        *rt.session_start_checkpoint.lock().unwrap() = Some(Arc::new({
+            let gate = Arc::clone(&gate);
+            let pids = Arc::clone(&pids);
+            move |_, point, pid| {
+                if point == crate::runtime::SessionStartCheckpoint::ProcessStarted {
+                    if let Some(pid) = pid {
+                        pids.lock().unwrap().push(pid);
+                    }
+                    gate.rendezvous();
+                }
+            }
+        }));
+        let run = || {
+            let rt = Arc::clone(&rt);
+            let caller = caller.clone();
+            std::thread::spawn(move || {
+                access::with_caller(Some(caller), || {
+                    rt.call("session.create", json!({"argv": child_argv()}))
+                })
+            })
+        };
+        let first = run();
+        let second = run();
+        let results = [first.join().unwrap(), second.join().unwrap()];
+        assert_eq!(results.iter().filter(|r| r.is_ok()).count(), 1);
+        let loser = results
+            .iter()
+            .find_map(|r| r.as_ref().err())
+            .expect("one start must lose the quota race");
+        assert_eq!(loser.code, "busy");
+        assert!(loser.message.contains("live sessions"));
+        assert_eq!(rt.sessions.locked().len(), 2);
+        assert_eq!(rt.st.meta.locked().len(), 2);
+        assert_eq!(
+            rt.tokens().owned[&token]
+                .iter()
+                .filter(|e| e.0 == "session")
+                .count(),
+            2
+        );
+        assert!(rt.model.locked().panes.is_empty());
+        assert_eq!(
+            rt.events_after(initial_seq, std::time::Duration::ZERO)
+                .iter()
+                .filter(|event| event.kind == "session.created")
+                .count(),
+            1
+        );
+        let pids = pids.lock().unwrap().clone();
+        assert_eq!(pids.len(), 2);
+        let winner = results
+            .iter()
+            .find_map(|result| result.as_ref().ok())
+            .expect("one session must publish");
+        let winner_id = winner["session"].as_str().expect("published session id");
+        let winner_pid = rt
+            .session(winner_id)
+            .and_then(|session| session.pids().0)
+            .and_then(|pid| i32::try_from(pid).ok())
+            .expect("published session child pid");
+        assert!(pids.contains(&winner_pid));
+        assert!(crate::platform::sys::exists(winner_pid));
+        let rejected_pid = pids
+            .into_iter()
+            .find(|pid| *pid != winner_pid)
+            .expect("rejected start child pid");
+        wait_for_child_exit(rejected_pid);
+        assert!(rt.session(seed["session"].as_str().unwrap()).is_some());
+        let _ = rt.shutdown(std::time::Duration::from_secs(1));
+    }
+
+    /// Turns `mcp.grant` on or off; the id of the opt-in then in force.
+    fn opt_in(rt: &Arc<Runtime>, on: bool) -> Option<String> {
+        rt.call("settings.set", json!({"key": "mcp.grant", "value": on}))
+            .unwrap();
+        rt.settings.locked().opt_in().map(str::to_owned)
+    }
+
+    #[test]
+    fn a_session_starts_only_under_the_opt_in_in_force_and_is_recorded_under_it() {
+        let rt = Runtime::new();
+        let start = |id: &str| {
+            let mut caller = Caller::full();
+            caller.token = Some(id.to_owned());
+            access::with_caller(Some(caller), || {
+                rt.call("session.create", json!({"argv": child_argv()}))
+            })
+        };
+        let first = opt_in(&rt, true).expect("on");
+        let kept = start(&first).unwrap()["session"].clone();
+        assert_eq!(rt.tokens().owned[&first][0].1, kept.as_str().unwrap());
+        assert_eq!(opt_in(&rt, false), None);
+        assert!(rt.sessions.locked().is_empty(), "opting out ends it");
+        let second = opt_in(&rt, true).expect("on again");
+        assert_eq!(start(&first).unwrap_err().code, "denied");
+        assert!(rt.sessions.locked().is_empty());
+        assert!(!rt.tokens().owned.contains_key(&first));
+        start(&second).unwrap();
+        rt.stop_work_of(&[second]);
+    }
+
+    #[test]
+    fn shared_opt_out_between_consent_check_and_publication_reaps_the_child() {
+        let rt = Runtime::new();
+        let mut caller = Caller::full();
+        caller.token = Some(opt_in(&rt, true).expect("on"));
+        let child_pid = Arc::new(std::sync::Mutex::new(None));
+        let opt_out = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let opt_out_call = Arc::new(std::sync::Mutex::new(None));
+        let runtime = Arc::downgrade(&rt);
+        *rt.session_start_checkpoint.locked() = Some(Arc::new({
+            let child_pid = Arc::clone(&child_pid);
+            let opt_out = Arc::clone(&opt_out);
+            let opt_out_call = Arc::clone(&opt_out_call);
+            move |_, point, pid| {
+                if point == crate::runtime::SessionStartCheckpoint::ConsentChecked {
+                    let Some(rt) = runtime.upgrade() else {
+                        return;
+                    };
+                    let test_runtime = Arc::clone(&rt);
+                    let opt_out = Arc::clone(&opt_out);
+                    let call = std::thread::spawn(move || {
+                        let result = access::as_embedding(|| {
+                            test_runtime
+                                .call("settings.set", json!({"key":"mcp.grant", "value":false}))
+                        });
+                        opt_out.store(result.is_ok(), std::sync::atomic::Ordering::Release);
+                    });
+                    let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
+                    while rt.mcp_grant_enabled() && std::time::Instant::now() < until {
+                        std::thread::yield_now();
+                    }
+                    *opt_out_call.lock().unwrap() = Some(call);
+                } else if point == crate::runtime::SessionStartCheckpoint::ProcessStarted {
+                    *child_pid.lock().unwrap() = pid;
+                }
+            }
+        }));
+        let cursor = rt.last_seq();
+        let error = access::with_caller(Some(caller), || {
+            rt.call("session.create", json!({"argv": child_argv()}))
+                .unwrap_err()
+        });
+        assert_eq!(error.code, "denied");
+        if let Some(call) = opt_out_call.lock().unwrap().take() {
+            call.join().unwrap();
+        }
+        assert!(opt_out.load(std::sync::atomic::Ordering::Acquire));
+        assert_eq!(rt.sessions.locked().len(), 0);
+        assert!(rt.st.meta.locked().is_empty());
+        assert!(rt.model.locked().panes.is_empty());
+        assert!(rt.rx.tokens.locked().owned.is_empty());
+        let events = rt.events_after(cursor, std::time::Duration::ZERO);
+        assert!(events.iter().any(|event| {
+            event.kind == "settings.changed"
+                && event.data["key"] == "mcp.grant"
+                && event.data["value"] == false
+        }));
+        assert!(
+            events
+                .iter()
+                .all(|event| { event.kind != "session.created" && event.kind != "layout.changed" })
+        );
+        wait_for_child_exit(child_pid.lock().unwrap().expect("started child pid"));
+        let _ = rt.shutdown(std::time::Duration::from_secs(1));
+    }
+
+    #[test]
+    fn rejected_cleanup_saturation_refuses_before_fork_or_pane_token_issue() {
+        let rt = Runtime::new();
+        rt.test_rejected_cleanup_saturated
+            .store(true, std::sync::atomic::Ordering::Release);
+        let starts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        *rt.session_start_checkpoint.locked() = Some(Arc::new({
+            let starts = Arc::clone(&starts);
+            move |_, point, _| {
+                if point == crate::runtime::SessionStartCheckpoint::ProcessStarted {
+                    starts.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+            }
+        }));
+        let error = rt
+            .call("pane.new", json!({"argv": child_argv()}))
+            .unwrap_err();
+        assert_eq!(error.code, "busy");
+        assert!(error.message.contains("cleanup is at capacity"));
+        assert_eq!(starts.load(std::sync::atomic::Ordering::Relaxed), 0);
+        assert!(rt.sessions.locked().is_empty());
+        assert!(rt.model.locked().panes.is_empty());
+        assert!(rt.tokens().items.is_empty());
+        let _ = rt.shutdown(std::time::Duration::from_secs(1));
     }
 
     fn fake_agent(rt: &Arc<Runtime>, name: &str, session: &str) {
@@ -503,11 +852,7 @@ mod tests {
     #[test]
     fn an_opt_in_that_was_turned_off_stays_ended_when_a_new_one_begins() {
         let rt = Runtime::new();
-        let set = |on: bool| {
-            rt.call("settings.set", json!({"key": "mcp.grant", "value": on}))
-                .unwrap();
-            rt.settings.locked().opt_in().map(str::to_owned)
-        };
+        let set = |on: bool| opt_in(&rt, on);
         let stands = |id: &str| {
             let alive = rt.grant_alive(id);
             assert_eq!(rt.while_granted(Some(id), || ()).is_some(), alive);

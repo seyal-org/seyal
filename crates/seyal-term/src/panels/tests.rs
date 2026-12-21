@@ -755,6 +755,7 @@ fn busy(agents: usize, bg: usize) -> PanelsState {
             status_source: None,
             wait: None,
             host: None,
+            saved_host: None,
         })
         .collect();
     state
