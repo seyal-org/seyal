@@ -25,7 +25,7 @@ shasum -a 256 -c SHA256SUMS
 The checksum file must be in the same directory as the ZIP. It reports `OK` when the downloaded archive matches the published checksum. The withdrawn v2026.12.16 archive had SHA-256 `f2685f61499d6aa223e1fd45fbd638283223fd5c81a8d36be7b4db405a2d5437`; this historical value does not provide a download.
 
 :::caution[A checksum is not notarization or provenance]
-A matching checksum shows that your download is the same file as the one published on the release page. It does not show who built the file or that it was built from reviewed source. Check the release notes for signing, notarization, and build verification details.
+A matching checksum shows that your download is the same file as the one published on the release page. It does not show who built the file or that it was built from reviewed source. Public signing, notarization, and provenance are tracked in [issue #26](https://github.com/seyal-org/seyal/issues/26); check the release notes for each release’s verification details.
 :::
 
 ## Homebrew
