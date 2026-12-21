@@ -34,6 +34,7 @@ def main():
                 plist.get("CFBundleIdentifier") != "dev.seyal.term"
                 or plist.get("CFBundleExecutable") != "seyal-term"
                 or plist.get("CFBundleShortVersionString") != version.split("-", 1)[0]
+                or plist.get("CFBundleVersion") != version.split("-", 1)[0]
                 or not bundle.getinfo("Seyal.app/Contents/MacOS/seyal-term").file_size
             ):
                 parser.error("the Seyal.app bundle identity or version does not match the archive")
