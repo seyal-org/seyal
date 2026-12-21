@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use super::{Attempt, Fan, HUMAN_GRACE, Mail, Queued, now_ms, req_str, sanitize};
 use crate::{
-    agent::{command_for, valid_name},
+    agent::valid_name,
     runtime::{CallResult, Runtime, err},
     vcs,
 };
@@ -184,7 +184,7 @@ impl Runtime {
         if mode != "idle" {
             return json!({"mode": mode, "woken": false, "reason": if mode == "off" { "off" } else { "hook_event_only" }});
         }
-        let Ok((v, _)) = self.x_state(to) else {
+        let Ok((v, _, evidence)) = self.x_state_with_evidence(to, Some(sid)) else {
             return json!({"mode": mode, "woken": false, "reason": "no_state"});
         };
         let human_busy = self
@@ -203,7 +203,7 @@ impl Runtime {
             }
         });
         let reason = if !crate::agents::ready(&v) {
-            Some(match v["state"].as_str() {
+            Some(match v["lifecycle_state"].as_str() {
                 Some("blocked") => "blocked",
                 Some("working") => "busy",
                 _ => "not_idle",
@@ -216,18 +216,29 @@ impl Runtime {
         if let Some(r) = reason {
             return json!({"mode": mode, "woken": false, "reason": r});
         }
-        if let Ok(s) = self.get(sid) {
-            s.write_raw(
-                format!("[seyal] new agent mail #{id}: read it with agent.mail_read\r")
-                    .into_bytes(),
-            );
-            // A line submitted to the agent answers an earlier failure like any prompt.
-            self.clear_failed(to);
-        }
-        self.x_per(to, sid, |per| {
-            per.wake_budget -= 1;
-            per.last_wake = Some(std::time::Instant::now());
+        let wake_text = format!("[seyal] new agent mail #{id}: read it with agent.mail_read");
+        let sent = self.submit_agent_input(to, sid, evidence, Some(&wake_text), || {
+            let s = self.get(sid)?;
+            self.x_per(to, sid, |per| {
+                if per.wake != "idle"
+                    || per.holder.is_some()
+                    || per.wake_budget == 0
+                    || per.last_wake.is_some_and(|t| t.elapsed() < WAKE_GAP)
+                {
+                    return Err(err("not_ready", "mail wake is no longer eligible"));
+                }
+                s.try_submit_raw(
+                    format!("{wake_text}\r").into_bytes(),
+                    evidence.screen_generation,
+                )?;
+                per.wake_budget -= 1;
+                per.last_wake = Some(std::time::Instant::now());
+                Ok(())
+            })
         });
+        if sent.is_err() {
+            return json!({"mode": mode, "woken": false, "reason": "not_idle"});
+        }
         json!({"mode": mode, "woken": true, "text": "fixed notice; sender text is never pasted"})
     }
 
@@ -344,52 +355,68 @@ impl Runtime {
 
     /// Delivers at most one queued reply per agent per pass. Returns whether any remain queued.
     pub(crate) fn pump_queues(self: &Arc<Self>) -> bool {
-        let names: Vec<String> = self.x_inner(|i| {
+        let sessions: Vec<_> = self.x_inner(|i| {
             i.per
                 .iter()
                 .filter(|(_, p)| p.queue.iter().any(|q| q.status == "queued"))
-                .map(|(n, _)| n.clone())
+                .map(|(name, per)| (name.clone(), per.session.clone()))
                 .collect()
         });
         let mut remaining = false;
-        for n in names {
-            let Ok((v, sid)) = self.x_state(&n) else {
-                self.x_inner(|i| {
-                    if let Some(p) = i.per.get_mut(&n) {
-                        p.queue
-                            .iter_mut()
-                            .filter(|q| q.status == "queued")
-                            .for_each(|q| q.status = "dropped");
+        for (n, sid) in sessions {
+            let sample = self.x_state_with_evidence(&n, Some(&sid));
+            let evidence = match sample {
+                Ok((view, _, evidence)) if !crate::agents::ended(&view) => {
+                    remaining = true;
+                    if !crate::agents::ready(&view) {
+                        continue;
                     }
-                });
+                    evidence
+                }
+                Err(ref e) if super::transient_state_error(e) => {
+                    remaining = true;
+                    continue;
+                }
+                _ => {
+                    self.x_inner(|i| {
+                        if let Some(p) = i.per.get_mut(&n).filter(|p| p.session == sid) {
+                            p.queue
+                                .iter_mut()
+                                .filter(|q| q.status == "queued")
+                                .for_each(|q| q.status = "dropped");
+                        }
+                    });
+                    continue;
+                }
+            };
+            let Ok(s) = self.get(&sid) else { continue };
+            // The text this pass types, so the submission can tell its echo from work.
+            let Some((next, typed)) = self.x_per(&n, &sid, |p| {
+                p.queue
+                    .iter()
+                    .find(|q| q.status == "queued")
+                    .map(|q| (q.id, q.text.clone()))
+            }) else {
                 continue;
             };
-            if crate::agents::ended(&v) {
+            let sent = self.submit_agent_input(&n, &sid, evidence, Some(&typed), || {
                 self.x_per(&n, &sid, |p| {
-                    p.queue
+                    let q = p
+                        .queue
                         .iter_mut()
-                        .filter(|q| q.status == "queued")
-                        .for_each(|q| q.status = "dropped");
-                });
-                continue;
-            }
-            remaining = true;
-            let ready = crate::agents::ready(&v);
-            let Ok(s) = self.get(&sid) else { continue };
-            let human_busy = s.human_idle().is_some_and(|d| d < HUMAN_GRACE);
-            let text = self.x_per(&n, &sid, |p| {
-                if !ready || human_busy || p.holder.is_some() {
-                    return None;
-                }
-                let q = p.queue.iter_mut().find(|q| q.status == "queued")?;
-                q.status = "delivered";
-                q.delivered_ms = Some(now_ms());
-                Some((q.id, q.text.clone()))
+                        .find(|q| q.status == "queued")
+                        .filter(|q| q.id == next && p.holder.is_none())
+                        .ok_or_else(|| err("not_ready", "queued prompt is no longer eligible"))?;
+                    s.try_submit_raw(
+                        format!("{}\r", q.text).into_bytes(),
+                        evidence.screen_generation,
+                    )?;
+                    q.status = "delivered";
+                    q.delivered_ms = Some(now_ms());
+                    Ok(q.id)
+                })
             });
-            if let Some((id, t)) = text {
-                s.write_raw(format!("{t}\r").into_bytes());
-                // A reply typed to the agent answers an earlier failure like any prompt.
-                self.clear_failed(&n);
+            if let Ok((_, id)) = sent {
                 self.emit(
                     "agent.reply_delivered",
                     json!({"agent": n, "id": id, "delivery": "written_to_terminal"}),
@@ -497,12 +524,20 @@ impl Runtime {
                 argv = Some(a);
                 options = o;
             }
-            if argv.is_none() && command_for(kind).is_none() {
+            // Resolve now so a missing program or unknown kind fails before any worktree exists.
+            let resolved = self
+                .launch_for(kind, argv.as_deref(), None)
+                .map_err(|e| err(&e.code, format!("attempt {i}: {}", e.message)))?;
+            if !crate::platform::on_path(&resolved.argv[0]) {
                 return Err(err(
-                    "invalid_params",
-                    format!("attempt {i}: unknown kind {kind}; give argv"),
+                    "not_installed",
+                    format!(
+                        "attempt {i}: {} is not an executable file or on PATH; nothing was started",
+                        crate::agents::sanitize(&resolved.argv[0], 100, false)
+                    ),
                 ));
             }
+            argv = Some(resolved.argv);
             attempts.push((i, kind.to_string(), argv, options));
         }
         let mut made = vec![];
@@ -518,7 +553,6 @@ impl Runtime {
                     branch: w.branch,
                     baseline: w.baseline,
                     status: "pending".into(),
-                    saw_work: false,
                     error: None,
                     verify: None,
                     options,
@@ -565,7 +599,7 @@ impl Runtime {
                         f.prompt.clone(),
                         f.attempts
                             .iter()
-                            .map(|a| (a.idx, a.agent.clone(), a.status.clone(), a.saw_work))
+                            .map(|a| (a.idx, a.agent.clone(), a.status.clone()))
                             .collect::<Vec<_>>(),
                     )
                 })
@@ -573,34 +607,19 @@ impl Runtime {
             let (max, prompt, list) =
                 snap.ok_or_else(|| err("not_found", format!("no fan {id}")))?;
             let mut occupied = 0;
-            for (idx, agent, status, saw) in &list {
+            for (_, agent, status) in &list {
                 if status != "started" {
                     continue;
                 }
-                let st = self
+                let free = self
                     .x_state(agent)
-                    .ok()
-                    .map(|x| x.0["state"].as_str().unwrap_or("unknown").to_string());
-                let saw_now = *saw || st.as_deref() == Some("working");
-                self.x_inner(|i| {
-                    if let Some(a) = i
-                        .fans
-                        .get_mut(id)
-                        .and_then(|f| f.attempts.iter_mut().find(|a| a.idx == *idx))
-                    {
-                        a.saw_work = saw_now;
-                    }
-                });
-                let free = match st.as_deref() {
-                    None | Some("done" | "failed") => true,
-                    Some("idle") => saw_now,
-                    _ => false,
-                };
+                    .is_ok_and(|(v, _)| Self::lifecycle_settled(&v))
+                    || !self.agents.locked().contains_key(agent);
                 if !free {
                     occupied += 1;
                 }
             }
-            let Some((idx, _, _, _)) = list.iter().find(|x| x.2 == "pending") else {
+            let Some((idx, _, _)) = list.iter().find(|x| x.2 == "pending") else {
                 break;
             };
             if occupied >= max {
@@ -690,11 +709,14 @@ impl Runtime {
                     })
             })
             .ok_or("no attempt")?;
-        let inner: Vec<String> = argv.unwrap_or_else(|| {
-            command_for(&kind)
-                .map(|c| c.iter().map(|s| s.to_string()).collect())
-                .unwrap_or_default()
-        });
+        let inner: Vec<String> = match argv {
+            Some(v) => v,
+            None => {
+                self.launch_for(&kind, None, None)
+                    .map_err(|e| format!("{}: {}", e.code, e.message))?
+                    .argv
+            }
+        };
         // Each attempt runs inside its own worktree.
         let mut wrapped: Vec<String> = vec![
             "sh".into(),

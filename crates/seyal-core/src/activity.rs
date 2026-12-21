@@ -73,6 +73,9 @@ pub(crate) struct Obs {
     pub report_at: Option<Instant>,
     pub report_expired: bool,
     pub exited: bool,
+    /// The screen has stood still for the settle window, so an unrecognised screen now reads
+    /// idle: crossing it is a change worth one more look (a finished agent goes quiet).
+    pub settled: bool,
 }
 
 /// A row of the process table.
@@ -444,6 +447,7 @@ impl Runtime {
         let lim = self.report_limits();
         /// (when the agent's report was made, whether it no longer counts)
         type Aged = Option<(Instant, bool)>;
+        let settle = self.settle_window();
         let live: Vec<(String, String, Aged)> = self
             .agents
             .locked()
@@ -466,6 +470,7 @@ impl Runtime {
                 report_at: report.map(|r| r.0),
                 report_expired: report.is_some_and(|r| r.1),
                 exited: s.has_exited(),
+                settled: s.quiet_for().is_none_or(|q| q >= settle),
             };
             let changed = self
                 .x_inner(|i| i.observed.insert(name.clone(), now.clone()).as_ref() != Some(&now));

@@ -9,7 +9,8 @@ umask 022
 # One private root per test binary, created here with mktemp and removed here (exactly this path,
 # never a pattern). TMPDIR points into it, so scratch directories of tests that do not declare
 # `mod common;` are removed with it. tests/common adopts the root through SEYAL_TEST_ROOT.
-base=${TMPDIR:-/tmp}
+# Hook and transcript confinement rejects symlink components, including macOS aliases for /tmp.
+base=$(CDPATH='' cd -P -- "${TMPDIR:-/tmp}" && pwd -P)
 root=$(mktemp -d "${base%/}/st.XXXXXX")
 trap 'rm -rf "$root"' EXIT INT TERM
 mkdir -p "$root/h" "$root/run" "$root/data" "$root/state" "$root/cfg" "$root/cache"

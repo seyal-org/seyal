@@ -619,7 +619,12 @@ fn handle_inner(
                 "busy",
                 "the service is serving as many requests as it allows; retry".into(),
             )
-        } else if let Err(e) = rt.gate(&acc.caller, &req.method, &req.params) {
+        // A bound connection may always discard its own authority. This operation only
+        // intersects scopes and targets and cannot restore the shared opt-in grant. Stale
+        // tokens have already been rejected above.
+        } else if (req.method != "core.restrict" || acc.token.is_none())
+            && let Err(e) = rt.gate(&acc.caller, &req.method, &req.params)
+        {
             failure(req.id, &e.code, e.message)
         } else if req.method == "events.poll" {
             // Wire form: an object with gap detection (the in-process call returns the bare list).

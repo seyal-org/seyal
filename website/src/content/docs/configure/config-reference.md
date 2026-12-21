@@ -163,7 +163,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `term.theme_light` | `"light"` | The theme used when the appearance is light and the theme follows it. A built-in or saved theme name. |
 | `term.theme_dark` | `"dark"` | The theme used when the appearance is dark and the theme follows it. A built-in or saved theme name. |
 | `agents.wrappers` | `""` | Programs, such as a launcher script, that start an agent for you, so Seyal still recognises it. Added to the built-in list. Separate them with commas. |
-| `agent.hook_post_tool` | `false` | Adds a small step after every tool call an agent makes, so an approval you answered clears at once. Each tool call starts one extra process. After changing it, run seyal --ctl hook install claude --yes (or codex --yes) again. (Not in release 2026.12.16) |
+| `agent.hook_post_tool` | `false` | Install the hook profile’s opt-in events. The default event runs after each tool call so an answered approval clears promptly. Reinstall the kind’s hooks after changing this setting with `seyal --ctl hook install <kind> --yes`. (Not in release 2026.12.16) |
 | `activity.ignore` | `""` | Filter terminal programs by name. Separate names with commas. In release 2026.12.16, the activity list filters background programs. Development filters foreground and background programs in **Agents & processes** and **Activity**. In the inbox’s **Working** group, the filter applies to agent-associated background processes. The [quit and pane-close checks](/terminal/session-state/) filter background programs only. (**Not in release 2026.12.16** applies to those development views and checks.) |
 | `activity.show_args` | `false` | Show a background program's whole command line, with passwords masked, instead of only its name. |
 | `browser.executable` | `""` | The Chromium-based browser agents drive: a program name or a full path. Empty finds one for you. |
@@ -185,6 +185,7 @@ Set these limits in the config file. The development Settings window exposes som
 | `activity.min_age_secs` | `2` | Minimum runtime for a foreground program to appear under **Agents & processes**. Background programs skip this age check. (**Not in release 2026.12.16**) |
 | `activity.max_items` | `100` | The most agents and background programs listed at once. Typical: 100. |
 | `agent.report_ttl_secs` | `120` | How long what an agent reports about itself outranks what Seyal sees. Typical: 120 seconds. |
+| `agent.settle_ms` | `1500` | A recognised idle prompt counts as idle after the screen has stopped changing for this long. Unrecognised output stays unknown. (Not in release 2026.12.16) |
 | `agent.wait_max_secs` | `900` | If an agent asks for approval or asks a question and nothing reports an answer, Seyal stops showing it as waiting after this long. Typical: 15 minutes. (Not in release 2026.12.16) |
 | `agents.detect_interval_ms` | `1000` | How often Seyal checks for newly started agents. 0 turns automatic detection off. Typical: 1000 ms. |
 | `browser.max_instances` | `4` | How many agent browsers may be open together. Typical: 4. |

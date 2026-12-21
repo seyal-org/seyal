@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::server;
+use crate::{agents::manifest::Manifest, server};
 
 const NAME: &str = "seyal";
 
@@ -32,13 +32,6 @@ pub enum Outcome {
     Failed(String),
 }
 
-fn on_path(program: &str) -> bool {
-    let mut c = crate::childenv::command("sh");
-    c.args(["-c", &format!("command -v {program} >/dev/null 2>&1")]);
-    crate::childenv::run_output(c, crate::childenv::PS_TIMEOUT, 4096)
-        .is_ok_and(|o| o.success() && o.complete)
-}
-
 fn mcp_binary() -> Option<PathBuf> {
     let p = std::fs::canonicalize(std::env::current_exe().ok()?)
         .ok()?
@@ -50,40 +43,34 @@ fn mcp_binary() -> Option<PathBuf> {
 /// how to turn it on or off, and what it holds while it is off.
 pub const OPT_IN: &str = "seyal-mcp holds the shared mcp profile while `mcp.grant` is on: on by default for a fresh install, while an existing install keeps its earlier choice. Approval-gated actions still ask you. Turn it on or off with Integrate with installed agents in Settings > Agents, or `seyalctl settings.set '{\"key\":\"mcp.grant\",\"value\":true}'` (false turns it off). While the shared mcp profile is off seyal-mcp holds no permissions unless you issue it a token with `token.issue` (profile mcp) and give it as SEYAL_TOKEN; until then every tool call returns 'the mcp profile is off'.";
 
-/// Registers `seyal-mcp` with `agent` (`claude` or `codex`) at user scope. Idempotent. The adapter
-/// holds the shared profile while `mcp.grant` is on (the default for a fresh install): see [`OPT_IN`].
+/// Registers `seyal-mcp` with the agent kind `agent` using the MCP forms its manifest entry
+/// declares (`mcp_list`, `mcp_add`), at the scope that form names. Idempotent. The adapter
+/// holds the shared profile while `mcp.grant` is on (the default for a fresh install): see
+/// [`OPT_IN`]. Kinds come from the built-in manifest.
 pub fn register(agent: &str, dry_run: bool, launch: Option<Vec<String>>) -> (Outcome, Vec<String>) {
-    if !matches!(agent, "claude" | "codex") {
-        return (Outcome::Failed(format!("unknown agent {agent}")), vec![]);
-    }
-    if !on_path(agent) {
-        return (Outcome::NotInstalled, vec![]);
-    }
-    let mut list = crate::childenv::command(agent);
-    list.args(["mcp", "list"]);
-    let listed = match crate::childenv::run_output(list, crate::childenv::LOCAL_TIMEOUT, 1 << 20) {
-        Ok(o) if o.success() && o.complete => String::from_utf8_lossy(&o.stdout).to_string(),
-        Ok(o) if o.timed_out => {
-            return (
-                Outcome::Failed(format!(
-                    "{} mcp list did not finish within {} s",
-                    agent,
-                    crate::childenv::LOCAL_TIMEOUT.as_secs()
-                )),
-                vec![],
-            );
-        }
-        Ok(_) => {
-            return (
-                Outcome::Failed(format!("{agent} mcp list did not return a complete result")),
-                vec![],
-            );
-        }
-        Err(e) => return (Outcome::Failed(e.to_string()), vec![]),
+    register_in(&Manifest::builtin(), agent, dry_run, launch)
+}
+
+/// [`register`] against a given manifest.
+pub fn register_in(
+    manifest: &Manifest,
+    agent: &str,
+    dry_run: bool,
+    launch: Option<Vec<String>>,
+) -> (Outcome, Vec<String>) {
+    let Some(km) = manifest
+        .kinds
+        .get(agent)
+        .filter(|k| !k.mcp_add.is_empty() && !k.mcp_list.is_empty() && !k.command.is_empty())
+    else {
+        return (
+            Outcome::Failed(format!(
+                "{agent} declares no MCP registration; add mcp_list and mcp_add to its manifest entry"
+            )),
+            vec![],
+        );
     };
-    if listed.lines().any(|l| l.trim_start().starts_with(NAME)) {
-        return (Outcome::AlreadyRegistered, vec![]);
-    }
+    let program = km.command[0].clone();
     // How the agent starts our MCP server: `seyal-term --mcp` from the app, `seyal-mcp` from the CLI.
     let Some(launch) =
         launch.or_else(|| mcp_binary().map(|p| vec![p.to_string_lossy().to_string()]))
@@ -93,17 +80,42 @@ pub fn register(agent: &str, dry_run: bool, launch: Option<Vec<String>>) -> (Out
             vec![],
         );
     };
-    let mut cmd: Vec<String> = if agent == "claude" {
-        vec!["claude", "mcp", "add", "--scope", "user", NAME, "--"]
-    } else {
-        vec!["codex", "mcp", "add", NAME, "--"]
-    }
-    .into_iter()
-    .map(String::from)
-    .collect();
+    let mut cmd: Vec<String> = std::iter::once(program.clone())
+        .chain(km.mcp_add.iter().map(|a| a.replace("{name}", NAME)))
+        .collect();
     cmd.extend(launch);
     if dry_run {
         return (Outcome::Registered, cmd);
+    }
+    let mut list = crate::childenv::command(&program);
+    list.args(&km.mcp_list);
+    let listed = match crate::childenv::run_output(list, crate::childenv::LOCAL_TIMEOUT, 1 << 20) {
+        Ok(o) if o.success() && o.complete => String::from_utf8_lossy(&o.stdout).to_string(),
+        Ok(o) if o.timed_out => {
+            return (
+                Outcome::Failed(format!(
+                    "{} mcp list did not finish within {} s",
+                    program,
+                    crate::childenv::LOCAL_TIMEOUT.as_secs()
+                )),
+                vec![],
+            );
+        }
+        Ok(_) => {
+            return (
+                Outcome::Failed(format!(
+                    "{program} mcp list did not return a complete result"
+                )),
+                vec![],
+            );
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return (Outcome::NotInstalled, vec![]);
+        }
+        Err(e) => return (Outcome::Failed(e.to_string()), vec![]),
+    };
+    if listed.lines().any(|l| l.trim_start().starts_with(NAME)) {
+        return (Outcome::AlreadyRegistered, vec![]);
     }
     let mut reg = crate::childenv::command(&cmd[0]);
     reg.args(&cmd[1..]);
@@ -133,14 +145,26 @@ pub fn register(agent: &str, dry_run: bool, launch: Option<Vec<String>>) -> (Out
 }
 
 /// Registers with every installed agent CLI. Safe to call at every app start.
-pub fn ensure_registered(
-    dry_run: bool,
-    launch: Option<Vec<String>>,
-) -> Vec<(&'static str, Outcome)> {
-    ["claude", "codex"]
+pub fn ensure_registered(dry_run: bool, launch: Option<Vec<String>>) -> Vec<(String, Outcome)> {
+    let manifest = Manifest::builtin();
+    registrable(&manifest)
         .into_iter()
-        .map(|a| (a, register(a, dry_run, launch.clone()).0))
+        .map(|a| {
+            let outcome = register_in(&manifest, &a, dry_run, launch.clone()).0;
+            (a, outcome)
+        })
         .collect()
+}
+
+/// The kinds of `manifest` that declare an MCP registration, in listing order.
+pub fn registrable(manifest: &Manifest) -> Vec<String> {
+    let mut kinds: Vec<(&String, &crate::agents::manifest::KindManifest)> = manifest
+        .kinds
+        .iter()
+        .filter(|(_, k)| !k.mcp_add.is_empty())
+        .collect();
+    kinds.sort_by_key(|(n, k)| (if k.order == 0 { u32::MAX } else { k.order }, (*n).clone()));
+    kinds.into_iter().map(|(n, _)| n.clone()).collect()
 }
 
 /// Starts Seyal when nothing is listening: the app (so the user sees the pane) when it is
@@ -198,98 +222,416 @@ pub fn ensure_running(
     Err("could not start Seyal (is seyal-term or seyald installed next to seyal-mcp?)".into())
 }
 
-/// Runs the MCP server on stdio until stdin closes. `app` is what to start when no Seyal is
-/// listening (the terminal app, normally); None means look next to this program.
-pub fn mcp_stdio(app: Option<std::path::PathBuf>) -> anyhow::Result<()> {
-    use crate::{client::Client, mcp, server};
-    use serde_json::Value;
-    let socket = std::env::var_os("SEYAL_SOCKET")
-        .map(Into::into)
-        .unwrap_or_else(|| server::discover().socket);
-    let mut client: Option<Client> = None;
-    let mut restricted = false;
-    let mut call = |action: &str, params: Value| -> Result<Value, String> {
-        if client.is_none() {
-            // Nothing listening: start Seyal (the app if installed) so "open a pane" just works.
-            if std::env::var_os("SEYAL_SOCKET").is_none()
-                && let Err(e) = ensure_running(std::time::Duration::from_secs(15), app.clone())
-            {
-                return Err(e);
-            }
-            client = Some(
-                Client::connect(&socket)
-                    .map_err(|e| format!("cannot reach seyald at {}: {e}", socket.display()))?,
+/// The token this adapter's environment binds it to (inside a pane, the pane's own), if any.
+fn env_token() -> Option<String> {
+    std::env::var("SEYAL_TOKEN")
+        .ok()
+        .or_else(|| std::env::var("SEYAL_PANE_TOKEN").ok())
+}
+
+/// What the MCP client narrowed itself to with `core.restrict`, and the token it bound itself to
+/// with `core.auth`, so the connections that carry its waits (and any reconnection) hold no more
+/// than the routine one. Bounded: repeats are not stored, the number of distinct restrictions is
+/// capped, and at most one token is kept. A restriction or token that was refused, or sent with no
+/// trustworthy reply, may have left the routine connection holding something later connections
+/// cannot reproduce, so later connections stay closed rather than hold more. Only a request that
+/// was provably never run leaves the record as it was.
+#[derive(Default)]
+struct Narrowing {
+    applied: Vec<serde_json::Value>,
+    /// The parameters of the MCP client's own accepted `core.auth`: every later connection
+    /// presents them before anything else, as the routine connection holds that grant.
+    auth: Option<serde_json::Value>,
+    failed: bool,
+}
+
+impl Narrowing {
+    const MAX: usize = 32;
+    const CLOSED: &str = "a restriction or token was refused or may not have applied earlier in this session; restart the adapter";
+
+    const FULL: &str = "too many distinct restrictions in one session";
+
+    const BOUND: &str =
+        "denied: this adapter is already bound to a token; restart the adapter to present another";
+
+    /// Largest `core.auth` parameters kept (a token secret and an optional subject).
+    const MAX_AUTH_BYTES: usize = 4096;
+
+    /// Whether this restriction may be sent: a repeat always may, a new one while there is room.
+    fn admits(&self, params: &serde_json::Value) -> bool {
+        self.applied.contains(params) || self.applied.len() < Self::MAX
+    }
+
+    fn record(
+        &mut self,
+        params: serde_json::Value,
+        result: &Result<serde_json::Value, crate::client::ClientError>,
+    ) {
+        use crate::client::ClientError;
+        match result {
+            Ok(_) if !self.applied.contains(&params) => self.applied.push(params),
+            Ok(_) => {}
+            // Never run: no connection, or the frame was not written whole (a service never runs
+            // an incomplete frame). The grant is as it was; the caller was told it failed.
+            Err(ClientError::Connect(_) | ClientError::Link(_)) => {}
+            // Refused (the daemon then clears the connection's grant), or sent whole with no
+            // trustworthy reply: the daemon may hold less than this record says.
+            Err(_) => self.failed = true,
+        }
+    }
+
+    /// Why the MCP client's `core.auth` is not sent, if it is not: the adapter is closed, or it
+    /// already holds a token (from its environment or an earlier `core.auth`; a connection takes
+    /// one), or the parameters are not a token presentation it can keep and present again.
+    fn refuses_auth(&self, env_bound: bool, params: &serde_json::Value) -> Option<&'static str> {
+        if self.failed {
+            return Some(Self::CLOSED);
+        }
+        if env_bound || self.auth.is_some() {
+            return Some(Self::BOUND);
+        }
+        let shaped = params.as_object().is_some_and(|o| {
+            o.get("token").is_some_and(serde_json::Value::is_string)
+                && o.iter()
+                    .all(|(k, v)| k == "token" || (k == "subject" && v.is_string()))
+        });
+        if !shaped || params.to_string().len() > Self::MAX_AUTH_BYTES {
+            return Some(
+                "invalid_params: core.auth through the adapter takes {token, subject?} of at most 4096 bytes",
             );
         }
-        // An agent adapter is not a person: by default it holds read, input, task and control, never
-        // admin or approve (it cannot approve its own requests, change roots, issue tokens).
-        // SEYAL_SCOPES can only narrow that; SEYAL_TOKEN presents a scoped token
-        // whose scopes and targets (sessions, panes, hosts) then bind this adapter too.
-        if let Some(c) = client.as_mut()
-            && !restricted
-        {
-            // Inside a pane, its own token (the one the CLI uses) binds this adapter too.
-            let mut authenticated = None;
-            if let Some(t) = std::env::var("SEYAL_TOKEN")
-                .ok()
-                .or_else(|| std::env::var("SEYAL_PANE_TOKEN").ok())
-            {
-                authenticated = Some(
-                    c.call("core.auth", serde_json::json!({"token": t}))
-                        .map_err(|e| e.to_string())?,
-                );
+        None
+    }
+
+    /// Records the outcome of the MCP client's own `core.auth`. True when the adapter is now
+    /// closed: a refusal or an answer that cannot be trusted leaves the routine connection bound
+    /// to something no later connection could present.
+    fn record_auth(
+        &mut self,
+        params: serde_json::Value,
+        result: &Result<serde_json::Value, crate::client::ClientError>,
+    ) -> bool {
+        use crate::client::ClientError;
+        match result {
+            Ok(_) => {
+                self.auth = Some(params);
+                false
             }
-            // By default the adapter holds the `mcp` profile (profiles.rs). One explicitly
-            // issued, single-action saved-host grant keeps only that action and its own targets.
-            // Without a token the daemon grants the shared profile only while `mcp.grant` is on.
-            // SEYAL_SCOPES can only narrow either grant, never widen it.
-            let saved_host_grant = authenticated.as_ref().is_some_and(|grant| {
-                grant["profile"].is_null()
-                    && grant["actions"].as_array().is_some_and(|actions| {
-                        actions.len() == 1 && actions[0] == "remote.open_session"
-                    })
-                    && grant["scopes"].as_array().is_some_and(|scopes| {
-                        scopes.iter().any(|scope| scope == "read")
-                            && scopes.iter().any(|scope| scope == "control")
-                    })
-                    && grant["panes"]
-                        .as_array()
-                        .is_some_and(|panes| !panes.is_empty())
-                    && grant["hosts"]
-                        .as_array()
-                        .is_some_and(|hosts| !hosts.is_empty())
-            });
-            let mut restrict = if saved_host_grant {
-                serde_json::json!({"scopes": ["read", "control"], "actions": ["remote.open_session"]})
-            } else {
-                serde_json::json!({"profile": "mcp"})
-            };
-            if let Ok(sc) = std::env::var("SEYAL_SCOPES") {
-                let list: Vec<&str> = sc.split(',').map(str::trim).collect();
-                restrict["scopes"] = serde_json::json!(list);
+            Err(ClientError::Connect(_) | ClientError::Link(_)) => false,
+            Err(_) => {
+                self.failed = true;
+                true
             }
-            if let Err(e) = c.call("core.restrict", restrict) {
-                // Refused (not opted in): this connection now holds nothing. Drop it so the next
-                // call reconnects and asks again; turning the opt-in on then just works.
+        }
+    }
+}
+
+/// One connection's worth of adapter state: the daemon client and whether it has been restricted.
+/// Connecting is serialized across connections, so two requests arriving together while nothing
+/// is listening start Seyal once.
+fn adapter_call(
+    socket: std::path::PathBuf,
+    app: Option<std::path::PathBuf>,
+    cancellation: Option<std::sync::Arc<crate::mcp::WaitCancellation>>,
+    narrowed: std::sync::Arc<std::sync::Mutex<Narrowing>>,
+) -> crate::mcp::CallFn {
+    use crate::client::Client;
+    use serde_json::Value;
+    static CONNECT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let mut client: Option<Client> = None;
+    let mut restricted = false;
+    Box::new(
+        move |action: &str, params: Value| -> Result<Value, String> {
+            if cancellation.as_ref().is_some_and(|c| c.is_cancelled()) {
+                return Err("wait cancelled".into());
+            }
+            if narrowed.lock().unwrap_or_else(|e| e.into_inner()).failed {
                 client = None;
-                return Err(e.to_string());
+                restricted = false;
+                return Err(Narrowing::CLOSED.into());
             }
-            restricted = true;
-        }
-        let r = match client.as_mut() {
-            Some(c) => c.call(action, params).map_err(|e| e.to_string()),
-            None => Err("not connected to seyald".to_string()),
-        };
-        if r.as_ref().is_err_and(|e| e.contains("daemon closed")) {
-            client = None;
-            restricted = false;
-        }
-        r
-    };
+            if client.is_none() {
+                let _one_at_a_time = CONNECT.lock().unwrap_or_else(|e| e.into_inner());
+                // Nothing listening: start Seyal (the app if installed) so "open a pane" just works.
+                if std::env::var_os("SEYAL_SOCKET").is_none()
+                    && let Err(e) = ensure_running(std::time::Duration::from_secs(15), app.clone())
+                {
+                    return Err(e);
+                }
+                let conn = Client::connect(&socket)
+                    .map_err(|e| format!("cannot reach seyald at {}: {e}", socket.display()))?;
+                if let Some(cancellation) = &cancellation {
+                    cancellation
+                        .attach(conn.cancellation_socket().map_err(|e| e.to_string())?)
+                        .map_err(|e| e.to_string())?;
+                }
+                client = Some(conn);
+            }
+            // An agent adapter is not a person: by default it holds read, input, task and control, never
+            // admin or approve (it cannot approve its own requests, change roots, issue tokens).
+            // SEYAL_SCOPES can only narrow that; SEYAL_TOKEN presents a scoped token
+            // whose scopes and targets (sessions, panes, hosts) then bind this adapter too.
+            if let Some(c) = client.as_mut()
+                && !restricted
+            {
+                // What the MCP client did in-band binds this connection too; a refused or
+                // ambiguous step earlier in the session closes every new connection.
+                let (earlier, in_band) = {
+                    let n = narrowed.lock().unwrap_or_else(|e| e.into_inner());
+                    if n.failed {
+                        client = None;
+                        return Err(Narrowing::CLOSED.into());
+                    }
+                    (n.applied.clone(), n.auth.clone())
+                };
+                // Inside a pane, its own token (the one the CLI uses) binds this adapter too.
+                let mut authenticated = None;
+                if let Some(t) = env_token() {
+                    authenticated = Some(
+                        c.call("core.auth", serde_json::json!({"token": t}))
+                            .map_err(|e| e.to_string())?,
+                    );
+                } else if let Some(auth) = &in_band {
+                    // The token the MCP client presented in-band, first, as the routine connection
+                    // holds it: nothing on this connection runs on the wider shared grant.
+                    if let Err(e) = c.call("core.auth", auth.clone()) {
+                        client = None;
+                        return Err(e.to_string());
+                    }
+                }
+                // By default the adapter holds the `mcp` profile (profiles.rs). One explicitly
+                // issued, single-action saved-host grant keeps only that action and its own targets.
+                // Without a token the daemon grants the shared profile only while `mcp.grant` is on.
+                // SEYAL_SCOPES can only narrow either grant, never widen it.
+                let saved_host_grant = authenticated.as_ref().is_some_and(|grant| {
+                    grant["profile"].is_null()
+                        && grant["actions"].as_array().is_some_and(|actions| {
+                            actions.len() == 1 && actions[0] == "remote.open_session"
+                        })
+                        && grant["scopes"].as_array().is_some_and(|scopes| {
+                            scopes.iter().any(|scope| scope == "read")
+                                && scopes.iter().any(|scope| scope == "control")
+                        })
+                        && grant["panes"]
+                            .as_array()
+                            .is_some_and(|panes| !panes.is_empty())
+                        && grant["hosts"]
+                            .as_array()
+                            .is_some_and(|hosts| !hosts.is_empty())
+                });
+                let mut restrict = if saved_host_grant {
+                    serde_json::json!({"scopes": ["read", "control"], "actions": ["remote.open_session"]})
+                } else {
+                    serde_json::json!({"profile": "mcp"})
+                };
+                if in_band.is_some() {
+                    // The original profile was restricted before a token named any hosts. Keep
+                    // that action ceiling when presenting the token first on a fresh socket.
+                    restrict["actions"] = serde_json::json!(
+                        crate::profiles::find("mcp")
+                            .map(|p| p.actions())
+                            .unwrap_or_default()
+                    );
+                }
+                if let Ok(sc) = std::env::var("SEYAL_SCOPES") {
+                    let list: Vec<_> = sc
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|scope| in_band.is_none() || *scope != crate::access::SPAWN_SCOPE)
+                        .collect();
+                    restrict["scopes"] = serde_json::json!(list);
+                } else if in_band.is_some() {
+                    // A token presented first could add spawn. The routine connection was
+                    // already restricted when it accepted the token.
+                    restrict["scopes"] = serde_json::json!(
+                        crate::profiles::find("mcp")
+                            .map(|p| p.scopes)
+                            .unwrap_or_default()
+                    );
+                }
+                if let Err(e) = c.call("core.restrict", restrict) {
+                    // Refused (not opted in): this connection now holds nothing. Drop it so the next
+                    // call reconnects and asks again; turning the opt-in on then just works.
+                    client = None;
+                    return Err(e.to_string());
+                }
+                restricted = true;
+                // What the MCP client already narrowed itself to binds this connection too: a
+                // wait must not see more than the routine calls beside it.
+                for restrict in earlier {
+                    if let Err(e) = c.call("core.restrict", restrict) {
+                        client = None;
+                        restricted = false;
+                        return Err(e.to_string());
+                    }
+                }
+            }
+            if action == "core.restrict"
+                && !narrowed
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .admits(&params)
+            {
+                return Err(Narrowing::FULL.into());
+            }
+            if action == "core.auth"
+                && let Some(refusal) = narrowed
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .refuses_auth(env_token().is_some(), &params)
+            {
+                return Err(refusal.into());
+            }
+            let Some(c) = client.as_mut() else {
+                return Err("not connected to seyald".to_string());
+            };
+            // Typed until the decision: a refusal, a lost reply and an unsent request differ.
+            let r = c.call(action, params.clone());
+            match action {
+                "core.restrict" => narrowed
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .record(params, &r),
+                "core.auth" => {
+                    let closed = narrowed
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .record_auth(params, &r);
+                    if closed {
+                        // The routine connection goes too, so every later call meets the latch.
+                        client = None;
+                        restricted = false;
+                    }
+                }
+                _ => {}
+            }
+            if r.as_ref().is_err_and(crate::client::ClientError::is_link) {
+                client = None;
+                restricted = false;
+            }
+            r.map_err(|e| e.to_string())
+        },
+    )
+}
+
+/// Runs the MCP server on stdio until stdin closes. `app` is what to start when no Seyal is
+/// listening (the terminal app, normally); None means look next to this program.
+///
+/// Requests run concurrently, each on its own daemon connection (see
+/// [`mcp::serve_concurrent`]), so one long wait does not delay the calls behind it.
+pub fn mcp_stdio(app: Option<std::path::PathBuf>) -> anyhow::Result<()> {
+    use crate::{mcp, server};
+    let socket: std::path::PathBuf = std::env::var_os("SEYAL_SOCKET")
+        .map(Into::into)
+        .unwrap_or_else(|| server::discover().socket);
+    let narrowed = std::sync::Arc::new(std::sync::Mutex::new(Narrowing::default()));
     // Bounded lines: nothing past `mcp::MAX_LINE_BYTES` is buffered, however the peer behaves.
-    Ok(mcp::serve_lines(
+    Ok(mcp::serve_concurrent(
         &mut std::io::stdin().lock(),
-        &mut std::io::stdout().lock(),
-        &mut call,
+        std::io::stdout(),
+        mcp::MAX_IN_FLIGHT,
+        |cancellation| adapter_call(socket.clone(), app.clone(), cancellation, narrowed.clone()),
     )?)
+}
+
+#[cfg(test)]
+mod narrowing_tests {
+    #[test]
+    fn an_in_band_token_is_kept_once_and_a_refused_or_lost_one_closes_the_adapter() {
+        use crate::{client::ClientError, proto::ErrorBody};
+        let t = json!({"token": "s3cr3t"});
+        let mut n = Narrowing::default();
+        assert_eq!(n.refuses_auth(false, &t), None);
+        assert!(!n.record_auth(t.clone(), &Ok(json!({}))));
+        assert_eq!(n.auth, Some(t.clone()));
+        // One token per adapter, and none on top of the environment's.
+        assert_eq!(n.refuses_auth(false, &t), Some(Narrowing::BOUND));
+        assert_eq!(
+            Narrowing::default().refuses_auth(true, &t),
+            Some(Narrowing::BOUND)
+        );
+        // Only a token presentation that can be presented again is kept.
+        for bad in [
+            json!({}),
+            json!({"token": 1}),
+            json!({"token": "t", "x": 1}),
+            json!({"token": "t", "subject": 5}),
+            json!({"token": "x".repeat(5000)}),
+        ] {
+            assert!(
+                Narrowing::default().refuses_auth(false, &bad).is_some(),
+                "{bad}"
+            );
+        }
+        // Never sent: nothing changes.
+        for e in [
+            ClientError::Link("broken pipe".into()),
+            ClientError::Connect(std::io::Error::other("refused")),
+        ] {
+            let mut n = Narrowing::default();
+            assert!(!n.record_auth(t.clone(), &Err(e)));
+            assert!(!n.failed && n.auth.is_none());
+        }
+        // Refused, or no trustworthy reply: closed.
+        for e in [
+            ClientError::Service(ErrorBody::new("auth_failed", "unknown token")),
+            ClientError::OutcomeUnknown("lost".into()),
+        ] {
+            let mut n = Narrowing::default();
+            assert!(n.record_auth(t.clone(), &Err(e)));
+            assert!(n.failed && n.auth.is_none());
+            assert_eq!(n.refuses_auth(false, &t), Some(Narrowing::CLOSED));
+        }
+    }
+
+    use super::Narrowing;
+    use serde_json::json;
+
+    #[test]
+    fn repeats_are_stored_once_and_new_ones_stop_at_the_cap() {
+        let mut n = Narrowing::default();
+        for _ in 0..1000 {
+            assert!(n.admits(&json!({"scopes": ["read"]})));
+            n.record(json!({"scopes": ["read"]}), &Ok(json!({})));
+        }
+        assert_eq!(n.applied.len(), 1);
+        for i in 1..Narrowing::MAX {
+            n.record(json!({"scopes": [format!("s{i}")]}), &Ok(json!({})));
+        }
+        assert_eq!(n.applied.len(), Narrowing::MAX);
+        assert!(!n.admits(&json!({"scopes": ["new"]})));
+        assert!(n.admits(&json!({"scopes": ["read"]})));
+    }
+
+    #[test]
+    fn only_a_restriction_never_sent_leaves_later_connections_open() {
+        use crate::{client::ClientError, proto::ErrorBody, proto::FrameError};
+        let unsent = [
+            ClientError::Link("broken pipe".into()),
+            ClientError::Connect(std::io::Error::other("connection refused")),
+        ];
+        for e in unsent {
+            let mut n = Narrowing::default();
+            n.record(json!({"scopes": ["read"]}), &Err(e));
+            assert!(!n.failed);
+            assert!(n.applied.is_empty());
+        }
+        // A refusal whose text reads like a lost daemon, a reply lost after sending, and a broken
+        // reply stream all close later connections.
+        let closing = [
+            ClientError::Service(ErrorBody::new(
+                "invalid_params",
+                "no profile daemon closed the connection",
+            )),
+            ClientError::OutcomeUnknown("daemon closed the connection before replying".into()),
+            ClientError::Frame(FrameError::Truncated),
+        ];
+        for e in closing {
+            let label = e.to_string();
+            let mut n = Narrowing::default();
+            n.record(json!({"profile": "daemon closed"}), &Err(e));
+            assert!(n.failed, "{label}");
+            assert!(n.applied.is_empty(), "{label}");
+        }
+    }
 }

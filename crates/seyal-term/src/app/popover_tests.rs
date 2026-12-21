@@ -17,6 +17,18 @@ fn has(texts: &[String], wanted: &str) -> bool {
     texts.iter().any(|t| t == wanted)
 }
 
+/// A key hint as the palette draws it on this platform ("\u{2318}D" on macOS, "Super+D" elsewhere
+/// is whatever the one formatter produces), so the expectations hold on every platform.
+fn chord(labels: &[&str]) -> String {
+    let labels: Vec<String> = labels.iter().map(|l| (*l).to_owned()).collect();
+    crate::app::kit::join_labels(&labels, crate::app::kit::MAC)
+}
+
+/// The quick-slot hint on a tab row, as the one chord formatter draws it on this platform.
+fn slot_hint(n: u8) -> String {
+    crate::app::kit::format_chord(&format!("cmd+{n}"), crate::app::kit::MAC)
+}
+
 fn bare_app() -> App {
     App::with_runtime(None, Runtime::new())
 }
@@ -55,7 +67,7 @@ fn the_palette_lists_titles_descriptions_chips_and_the_footer() {
         "Panes",
         "Title pane.split",
         "does pane.split",
-        "\u{2318}D",
+        &chord(&["\u{2318}", "D"]),
         "Title tab.create",
         "Unavailable: There is only one tab.",
         "Every action is a typed Core action",
@@ -187,7 +199,7 @@ fn the_session_switcher_filters_tabs_by_name_and_draws_them() {
     for want in ["t0", "t1", "t2", "New Tab", "Filter tabs\u{2026}"] {
         assert!(has(&texts, want), "{want} missing from {texts:?}");
     }
-    assert!(has(&texts, "\u{2318}1") && has(&texts, "\u{2318}3"));
+    assert!(has(&texts, &slot_hint(1)) && has(&texts, &slot_hint(3)));
     assert!(
         !has(&texts, "Switch Session"),
         "no heading: a dropdown, not a dialog"
@@ -597,7 +609,7 @@ fn a_hint_on_the_lens_row_is_plain_text_at_94_percent_white_with_no_cap() {
     let all_texts = scene.texts();
     let on_lens = all_texts
         .iter()
-        .find(|t| t.text == "\u{21e7}\u{2318}D")
+        .find(|t| t.text == chord(&["\u{21e7}", "\u{2318}", "D"]))
         .expect("the hint");
     assert_eq!(on_lens.color, crate::app::tokens::ON_LENS_MUTED);
     assert_eq!(on_lens.color[3], 240);
@@ -611,7 +623,7 @@ fn a_hint_on_the_lens_row_is_plain_text_at_94_percent_white_with_no_cap() {
     );
     let plain = all_texts
         .iter()
-        .find(|t| t.text == "\u{2318}F")
+        .find(|t| t.text == chord(&["\u{2318}", "F"]))
         .expect("the other hint");
     assert_eq!(
         plain.color,
@@ -696,7 +708,7 @@ fn an_empty_query_lists_every_tab_first_with_tile_location_and_slot() {
         assert!(has(&texts, &tab.title), "{}", tab.title);
         assert!(has(&texts, &tab.located()), "{}", tab.located());
     }
-    assert!(has(&texts, "\u{2318}1") && has(&texts, "\u{2318}2"));
+    assert!(has(&texts, &slot_hint(1)) && has(&texts, &slot_hint(2)));
     // Choosing one switches to it.
     app.animations = false;
     app.run_palette_entry(1);

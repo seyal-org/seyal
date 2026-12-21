@@ -498,8 +498,11 @@ fn protocol_codes() -> Vec<seyal_protocol::ErrorCode> {
 /// the protocol's `ErrorCode`, or a code that was itself produced by `err`). A new site must be
 /// listed here, which is the moment to check what feeds it.
 const NON_LITERAL_ERR_SITES: &[(&str, &str)] = &[
+    ("agents/integ.rs", "&e.code"),
+    ("agents/workflow.rs", "&e.code"),
     ("approvals.rs", "&e.code"),
     ("browser.rs", "code"),
+    ("hooks.rs", "code"),
     ("pane_env.rs", "&code"),
     ("plugins.rs", "c"),
     ("plugins/directory.rs", "c"),

@@ -41,12 +41,28 @@ If you expect a prompt but see no blocked state, inspect the pane directly. A ne
 
 ## Detection manifests and labels
 
-Detection manifests describe process names and terminal patterns for particular agent kinds. Inspect the active manifest with `agent.manifest`. If you maintain custom rules, use `agent.manifest_load` to merge a local manifest, and `agent.manifest_rollback` to restore the previous one. Invalid manifests leave the active rules in place.
+Detection manifests describe process names and terminal patterns for particular agent kinds. Inspect the active manifest with `agent.manifest`. If you maintain custom rules, use `agent.manifest_load` to merge a local manifest, and `agent.manifest_rollback` to restore the previous one. Invalid manifests leave the active rules in place. Adding or changing launch commands, resume forms, model, effort or permission arguments, MCP registration, hooks or transcript profiles requires the `approve` scope. This also applies when `agent.manifest_rollback` would restore different values for those capabilities. Detection-only kinds and additional screen rules can still be loaded with `control`. Removing or changing an effective blocked rule requires `approve`, including on rollback. **Not in release 2026.12.16.**
+
+**Not in release 2026.12.16.** An entry for a built-in kind that leaves out `resume`, `mcp_list`, `mcp_add`, `hooks`, `legacy_hooks` or `transcript` (as every manifest written before they existed does) keeps what the kind already has for them. An entry that names one replaces it, and an empty list or `null` removes it; removing one needs the `approve` scope, like any change to what a kind runs. MCP registration is kept only for an entry that has a launch `command`.
 
 Use a descriptive name when [starting a tracked agent](/agents/automation/). To add a display alias or labels to an existing agent, run `agent.label` with its registered name. For example, after finding an agent named `review` with `agent.list`:
 
 ```sh
 seyal --ctl agent.label '{"agent":"review","alias":"Review test failures","labels":{"project":"example"}}'
+```
+
+**Not in release 2026.12.16.** Seyal classifies screens with manifest rules. A rule can match all of its `contains` strings and optionally require the last non-blank line to equal one of its `last_line` strings. Matching ignores case. A rule needs one or both fields. `tail` defaults to 25 lines and can be set from 1 to 200. A kind can declare up to 64 rules in addition to inherited defaults. Each rule can name up to eight exact last lines.
+
+Blocked rules take precedence over working and idle rules. Within a state, a kind's rules take precedence over the shared `generic` rules. `agent.explain` identifies the matched rule. The shared `prompt-mark` rule reads a line containing only `>`, `❯` or `›` as an idle prompt.
+
+An incoming `generic` entry merges rules by ID and its explicit rules take precedence within each state. Set `drop_rules` to remove specific shared IDs before merging, or use `["*"]` to remove every shared rule. For any other kind, an incoming entry replaces its own rules. It can override a shared rule by reusing the ID or ignore it with `drop_rules`.
+
+```json
+{"version": 1, "kinds": {
+  "generic": {"rules": [{"id": "prompt-mark", "state": "idle", "last_line": [">", "❯", "›", "λ"]}]},
+  "example": {"drop_rules": ["thinking"],
+    "rules": [{"id": "ready", "state": "idle", "last_line": ["example>"]}]}
+}}
 ```
 
 ## Reopen or resume

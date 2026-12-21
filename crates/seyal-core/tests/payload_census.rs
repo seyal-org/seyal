@@ -334,6 +334,10 @@ const CONTENT_ACTIONS: &[(&str, &str)] = &[
     ("background.detail", "reply: tail at most 64 KiB"),
     ("agent.read", "reply: at most 256 KiB (MAX_READ_BYTES)"),
     (
+        "thread.transcript",
+        "reply: at most 20 messages, 8 KiB each and 64 KiB in all",
+    ),
+    (
         "browser.snapshot",
         "reply: at most 10 000 short lines (MAX_SNAPSHOT_LINES), screen class",
     ),
@@ -713,7 +717,12 @@ const WAIT_SITES: &[(&str, &[&str])] = &[
         "agents_api.rs",
         &["agent.prompt", "agent.wait", "agent.cancel"],
     ),
+    // Test-only file (`#[cfg(test)]` at its declaration): coordinates a PTY tap with the test.
+    ("agents_api/readiness_tests.rs", &[]),
     ("childenv.rs", &[]),
+    // A wait queued behind an earlier core.restrict waits (in 50 ms slices, cancellable) for that
+    // routine request to finish before it takes its own connection.
+    ("mcp.rs", &["agent.wait"]),
     // The bounded config scan (5 s): a read waits for it, no action is a waiting method for it.
     ("gitsafe.rs", &[]),
     ("jobs.rs", &["job.wait"]),
@@ -756,6 +765,8 @@ const WAIT_SITES: &[(&str, &[&str])] = &[
     // Plugin actions run an executable with a timeout: they are not registry actions, so they
     // take a control slot (docs/limits.md).
     ("session.rs", &[]),
+    // The cleanup thread polls rejected sessions on a short timeout; no action waits on it.
+    ("session/rejected.rs", &[]),
     // Test-only file (`#[cfg(test)]` at its declaration): waits on its own sessions' threads.
     ("session/tests.rs", &[]),
 ];

@@ -5,7 +5,7 @@
 use crate::{client::Client, runtime::scripting, server};
 use serde_json::Value;
 
-const USAGE: &str = "usage: seyalctl [--json] [--standalone] <action> [json-params]\n       seyalctl work <create|list|get|link|decide|close|archive|search> ...   (work records)\n       seyalctl config init|check|print|path|reload   |   seyalctl hook install|uninstall claude|codex [--yes]\n       --standalone (or SEYAL_STANDALONE=1) runs the action in this process with no daemon: nothing persists, no detach/attach\n       seyalctl help [action] [--json]   describe actions (works without a daemon)\n       seyalctl completion bash|zsh|fish | events [after-seq] | skill | compat-pane <verb...> | compat-mux <verb...> | --version\nexit codes: 0 ok, 1 action error, 2 usage, 3 daemon unreachable, 4 denied, 5 not found";
+const USAGE: &str = "usage: seyalctl [--json] [--standalone] <action> [json-params]\n       seyalctl work <create|list|get|link|decide|close|archive|search> ...   (work records)\n       seyalctl config init|check|print|path|reload   |   seyalctl hook install|uninstall <kind> [--yes]\n       --standalone (or SEYAL_STANDALONE=1) runs the action in this process with no daemon: nothing persists, no detach/attach\n       seyalctl help [action] [--json]   describe actions (works without a daemon)\n       seyalctl completion bash|zsh|fish | events [after-seq] | skill | compat-pane <verb...> | compat-mux <verb...> | --version\nexit codes: 0 ok, 1 action error, 2 usage, 3 daemon unreachable, 4 denied, 5 not found";
 
 fn code_for(msg: &str) -> i32 {
     match msg.split(':').next().unwrap_or("") {
@@ -16,10 +16,10 @@ fn code_for(msg: &str) -> i32 {
     }
 }
 
-/// A hook's JSON from stdin, at most 64 KiB (exit 2 over that or when it cannot be read).
+/// A hook's JSON from stdin, at most 1 MiB (exit 2 over that or when it cannot be read).
 fn read_hook_stdin() -> Vec<u8> {
     // One byte past the cap tells an oversize payload from one that fits exactly.
-    const CAP: u64 = 65536;
+    const CAP: u64 = 1 << 20;
     let mut raw = Vec::new();
     if let Err(e) = std::io::Read::read_to_end(
         &mut std::io::Read::take(std::io::stdin(), CAP + 1),
@@ -29,7 +29,7 @@ fn read_hook_stdin() -> Vec<u8> {
         std::process::exit(2);
     }
     if raw.len() as u64 > CAP {
-        eprintln!("stdin is over 64 KiB");
+        eprintln!("stdin is over 1 MiB");
         std::process::exit(2);
     }
     raw
@@ -170,17 +170,56 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
             };
         }
         "setup" => {
-            // seyalctl setup [claude|codex] [--dry-run]: register Seyal's MCP server with the
+            // seyalctl setup [<kind>] [--dry-run]: register Seyal's MCP server with the
             // installed agent CLIs (idempotent). seyal-term does this on its own at start.
             let rest: Vec<String> = args.collect();
             let dry = rest.iter().any(|a| a == "--dry-run");
             let only = rest.iter().find(|a| !a.starts_with("--")).cloned();
-            let agents: Vec<&str> = match only.as_deref() {
-                Some(a) => vec![a],
-                None => vec!["claude", "codex"],
+            let mut client = match Client::connect(&socket) {
+                Ok(client) => Some(client),
+                Err(crate::client::ClientError::Connect(e))
+                    if e.kind() == std::io::ErrorKind::NotFound =>
+                {
+                    None
+                }
+                Err(e) => return Err(e.into()),
             };
+            if let Some(c) = client.as_mut()
+                && let Ok(token) =
+                    std::env::var("SEYAL_TOKEN").or_else(|_| std::env::var("SEYAL_PANE_TOKEN"))
+            {
+                c.call("core.auth", serde_json::json!({"token": token}))?;
+            }
+            let manifest = match client.as_mut() {
+                Some(c) => {
+                    let info =
+                        c.call("agent.manifest", serde_json::json!({"registration": true}))?;
+                    serde_json::from_value(info["registration"].clone())?
+                }
+                None => crate::agents::manifest::Manifest::builtin(),
+            };
+            let agents = match only {
+                Some(a) => vec![a],
+                None => crate::integrations::registrable(&manifest),
+            };
+            if !dry
+                && agents
+                    .iter()
+                    .any(|a| manifest.kinds.get(a).is_some_and(|k| !k.mcp_add.is_empty()))
+            {
+                let grant = match client.as_mut() {
+                    Some(c) => {
+                        c.call("settings.get", serde_json::json!({"key": "mcp.grant"}))?["value"]
+                            .as_bool()
+                    }
+                    None => None,
+                };
+                if grant != Some(true) {
+                    anyhow::bail!("denied: MCP registration requires consent (mcp.grant)");
+                }
+            }
             for a in agents {
-                let (outcome, cmd) = crate::integrations::register(a, dry, None);
+                let (outcome, cmd) = crate::integrations::register_in(&manifest, &a, dry, None);
                 println!(
                     "{a}: {outcome:?}{}",
                     if cmd.is_empty() {
@@ -365,36 +404,50 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
                 (rest.first(), rest.get(1), std::env::var("SEYAL_PANE").ok())
             else {
                 eprintln!(
-                    "usage: seyalctl agent hook <claude|codex> <event>  (hook JSON on stdin; inside a Seyal pane)"
+                    "usage: seyalctl agent hook <kind> <event>  (hook JSON on stdin; inside a Seyal pane)"
                 );
                 std::process::exit(2);
             };
-            if !crate::hooks::is_kind(kind) {
-                eprintln!("unknown agent kind {kind}; it is claude or codex");
-                std::process::exit(2);
-            }
             let raw = read_hook_stdin();
             // A payload that is not JSON still tells which event fired, but nothing more.
             let payload: Value = serde_json::from_slice(&raw).unwrap_or(Value::Null);
-            let Some(m) = crate::hooks::map_event(kind, event, &payload) else {
-                return Ok(());
-            };
+            // The daemon maps every kind, built in or not, with the `hooks` profile of the manifest
+            // in effect (the one the installer wrote the hook from, overrides included), which this
+            // short-lived process does not have: it forwards bounded fields of the payload.
             // The hook runs before the agent's dialog and agents give their hooks a second or two:
             // connecting, authenticating and reporting share one deadline, so a stuck daemon
             // cannot hold the agent up. Nothing is printed (some agents put a hook's output in
             // front of the model).
             let begun = std::time::Instant::now();
             let mut c = connect_with(&socket, Some(HOOK_DEADLINE));
-            let left = HOOK_DEADLINE
-                .saturating_sub(begun.elapsed())
-                .max(std::time::Duration::from_millis(1));
-            let _ = c.set_reply_timeout(Some(left));
-            return match c.call(
-                "pane.report",
-                serde_json::json!({"pane": pane, "state": m.state, "wait": m.wait}),
-            ) {
+            let left = || {
+                HOOK_DEADLINE
+                    .saturating_sub(begun.elapsed())
+                    .max(std::time::Duration::from_millis(1))
+            };
+            let _ = c.set_reply_timeout(Some(left()));
+            // A payload with more fields than are forwarded whole, or too big for one control
+            // frame, is cut only where the cut cannot change the mapped state. Which fields the
+            // event's rules read, and how, only the daemon knows, so it is asked only then. An
+            // event that cannot be cut so is not reported (exit 1); the installed command
+            // discards the status and the message, so the agent never sees them.
+            // If the kind's profile is reloaded between the probe and the report, Seyal refuses
+            // the fitted report and it is fitted again, within the same deadline.
+            let mut call = |request: serde_json::Value| {
+                let _ = c.set_reply_timeout(Some(left()));
+                c.call("pane.report", request)
+            };
+            let sent =
+                crate::hooks::send_hook_report(&pane, kind, event, &payload, &mut call, &|| {
+                    begun.elapsed() < HOOK_DEADLINE
+                });
+            return match sent {
                 Ok(_) => Ok(()),
-                Err(e) => {
+                Err(crate::hooks::SendFailure::NotReported(not_reported)) => {
+                    eprintln!("{}", not_reported.message());
+                    std::process::exit(not_reported.exit_code());
+                }
+                Err(crate::hooks::SendFailure::Call(e)) => {
                     let msg = e.to_string();
                     eprintln!("{msg}");
                     std::process::exit(code_for(&msg));
