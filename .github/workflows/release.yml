@@ -11,6 +11,11 @@ on:
         required: true
         default: false
         type: boolean
+      alpha:
+        description: Keep this alpha as a draft for repository contributors
+        required: true
+        default: false
+        type: boolean
 
 concurrency:
   group: release-${{ inputs.tag }}
@@ -102,8 +107,13 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ inputs.tag }}
           PRERELEASE: ${{ inputs.prerelease }}
+          ALPHA: ${{ inputs.alpha }}
           RELEASE_COMMIT: ${{ github.sha }}
         run: |
+          if [ "$ALPHA" = "true" ] && [ "$PRERELEASE" != "true" ]; then
+            echo "Contributor alpha releases must also be marked as pre-releases."
+            exit 1
+          fi
           tag_object=$(gh api --method POST "repos/$GH_REPO/git/tags" \
             -f tag="$RELEASE_TAG" -f message="Seyal ${RELEASE_TAG#v}" \
             -f object="$RELEASE_COMMIT" -f type=commit --jq .sha)
@@ -112,6 +122,9 @@ jobs:
           release_args=(--verify-tag --generate-notes --title "Seyal ${RELEASE_TAG#v}")
           if [ "$PRERELEASE" = "true" ]; then
             release_args+=(--prerelease)
+          fi
+          if [ "$ALPHA" = "true" ]; then
+            release_args+=(--draft)
           fi
           gh release create "$RELEASE_TAG" "${release_args[@]}" \
             "dist/Seyal-${RELEASE_TAG#v}-darwin-arm64.app.zip" dist/SHA256SUMS dist/seyal.rb

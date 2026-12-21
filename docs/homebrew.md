@@ -12,12 +12,14 @@ release assets, and cask version. Cargo package versions follow their own
 release schedule.
 
 After merging the workflow, dispatch it from the default branch with a new
-date-based tag. Select **Pre-release** for a tester build. The workflow creates
-the tag on the selected default-branch commit, builds and publishes the app,
-and updates `Casks/seyal.rb` in `seyal-org/homebrew-tap`.
+date-based tag. For a contributor-only alpha, set both `prerelease` and
+`alpha` to true. The workflow creates the tag on the selected default-branch
+commit, builds the app, and creates a draft pre-release. Draft releases are
+visible only to people with repository write access; they are not public
+downloads and do not update the stable Homebrew cask.
 
 ```sh
-gh workflow run release.yml --ref main -f tag=v2026.12.21 -f prerelease=true
+gh workflow run release.yml --ref main -f tag=v2026.12.21 -f prerelease=true -f alpha=true
 ```
 
 Set the repository secret `HOMEBREW_TAP_TOKEN` to a token that can update
@@ -29,7 +31,7 @@ The zip contains only `Seyal.app`; it includes the app's executable and
 resources, with no source checkout or repository files. People who do not use
 Homebrew can download the zip from the release page, verify it with
 `shasum -a 256 -c SHA256SUMS`, then extract `Seyal.app` to Applications.
-Pre-releases are available as direct downloads and do not update the stable
+Contributor alpha drafts are not public downloads and do not update the stable
 Homebrew cask. Keep tags and published archives fixed after release.
 
 The workflow builds the bundle with `SEYAL_BUNDLE_VERSION` set to the date, and
@@ -42,7 +44,7 @@ built without it never offers an upgrade.
 The workflow copies the generated `seyal.rb` into `Casks/seyal.rb` in the
 `seyal-org/homebrew-tap` repository using `HOMEBREW_TAP_TOKEN`. The tap name is
 `seyal-org/tap`.
-Testers can use either command.
+For a published stable release, users can install through either command.
 
 ```sh
 brew install --cask seyal-org/tap/seyal
