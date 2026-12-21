@@ -102,31 +102,36 @@ jobs:
             python3 -I scripts/homebrew-cask.py "$archive" --channel "$CASK_CHANNEL" > dist/seyal.rb
           fi
 
-      - name: Check public release gate and tap access
-        id: tap
+      - name: Check public release gate
         if: ${{inputs.channel != 'alpha'}}
         env:
           GH_TOKEN: ${{github.token}}
-          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
-          RELEASE_VERSION: ${{steps.tag.outputs.version}}
         run: |
-          if [ -z "$HOMEBREW_TAP_TOKEN" ]; then
-            echo "::error::HOMEBREW_TAP_TOKEN is required for beta and stable releases."
-            exit 1
-          fi
           gate_state=$(gh api "repos/$GH_REPO/issues/26" --jq .state)
           if [ "$gate_state" != "closed" ]; then
             echo "::error::Public releases are blocked until issue #26 is closed."
             exit 1
           fi
-          GH_TOKEN="$HOMEBREW_TAP_TOKEN" gh api repos/seyal-org/homebrew-tap --jq .permissions.push | grep -qx true
+
+      - name: Check tap access and cask version
+        id: tap
+        if: ${{inputs.channel != 'alpha'}}
+        env:
+          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          RELEASE_VERSION: ${{steps.tag.outputs.version}}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::HOMEBREW_TAP_TOKEN is required for beta and stable releases."
+            exit 1
+          fi
+          gh api repos/seyal-org/homebrew-tap --jq .permissions.push | grep -qx true
           cask_path=Casks/seyal.rb
           if [ "$RELEASE_CHANNEL" = "beta" ]; then
             cask_path='Casks/seyal@beta.rb'
           fi
-          tap_sha=$(GH_TOKEN="$HOMEBREW_TAP_TOKEN" gh api "repos/seyal-org/homebrew-tap/contents/$cask_path" --jq .sha 2>/dev/null || true)
+          tap_sha=$(gh api "repos/seyal-org/homebrew-tap/contents/$cask_path" --jq .sha 2>/dev/null || true)
           if [ -n "$tap_sha" ]; then
-            current=$(GH_TOKEN="$HOMEBREW_TAP_TOKEN" gh api "repos/seyal-org/homebrew-tap/contents/$cask_path" --jq .content | base64 -d)
+            current=$(gh api "repos/seyal-org/homebrew-tap/contents/$cask_path" --jq .content | base64 -d)
             current_version=$(printf '%s\n' "$current" | sed -n 's/^  version "\([^"]*\)"$/\1/p')
             python3 -I - "$RELEASE_CHANNEL" "$current_version" "$RELEASE_VERSION" <<'PY'
           import re
