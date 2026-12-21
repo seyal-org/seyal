@@ -73,6 +73,11 @@ jobs:
           ditto -x -k "$archive" "$work"
           codesign --verify --strict "$work/Seyal.app"
           test -x "$work/Seyal.app/Contents/MacOS/seyalctl"
+          if unzip -Z1 "$archive" | grep -v '^Seyal\\.app/'; then
+            echo "The direct-download archive must contain only Seyal.app."
+            exit 1
+          fi
+          shasum -a 256 "$archive" > dist/SHA256SUMS
           python3 -I scripts/homebrew-cask.py "$archive" > dist/seyal.rb
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -107,14 +112,18 @@ jobs:
           gh release create "$RELEASE_TAG" --verify-tag --generate-notes \
             $(if [ "$PRERELEASE" = "true" ]; then printf '%s' '--prerelease'; fi) \
             --title "Seyal ${RELEASE_TAG#v}" \
-            "dist/Seyal-${RELEASE_TAG#v}-darwin-arm64.app.zip" dist/seyal.rb
+            "dist/Seyal-${RELEASE_TAG#v}-darwin-arm64.app.zip" dist/SHA256SUMS dist/seyal.rb
 
       - name: Update the Homebrew tap
+        if: ${{ !inputs.prerelease }}
         env:
           GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
           RELEASE_TAG: ${{ inputs.tag }}
         run: |
-          test -n "$GH_TOKEN" || { echo "HOMEBREW_TAP_TOKEN is required to update seyal-org/homebrew-tap."; exit 1; }
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::notice::HOMEBREW_TAP_TOKEN is not configured; update Casks/seyal.rb manually."
+            exit 0
+          fi
           tap_sha=$(gh api repos/seyal-org/homebrew-tap/contents/Casks/seyal.rb --jq .sha)
           gh api --method PUT repos/seyal-org/homebrew-tap/contents/Casks/seyal.rb \
             -f message="Update Seyal cask to ${RELEASE_TAG#v}" \
