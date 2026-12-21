@@ -116,6 +116,48 @@ fn no_key_can_carry_a_manifest_change() {
     }
 }
 
+/// The keys a rule holds are what a person's approve or deny types. A grant may add rules that only
+/// read the screen, but not decide what an answer sends, directly or by going back.
+#[test]
+fn a_grant_cannot_change_what_an_answer_types() {
+    let rt = Runtime::new();
+    let load = |c: Caller, rules: Value| {
+        let m = json!({"version": 1, "kinds": {"zeta": {"drop_rules": ["*"], "rules": rules}}});
+        access::with_caller(Some(c), || {
+            rt.call("agent.manifest_load", json!({"json": m.to_string()}))
+        })
+    };
+    let rule = |id: &str, text: &str, yes: &str, no: &str| json!({"id": id, "state": "blocked", "contains": [text], "approve_keys": [yes], "deny_keys": [no]});
+    let ask = rule("ask", "run it?", "y", "n");
+    let wide = rule("wide", "?", "a", "d");
+    load(Caller::full(), json!([ask, wide])).unwrap();
+    let sha = || rt.call("agent.manifest", json!({})).unwrap()["sha256"].clone();
+    let before = sha();
+    let swapped = rule("ask", "run it?", "n", "y");
+    let shadow = rule("new", "run", "n", "y");
+    for (what, rules) in [
+        ("swapped keys", json!([swapped, wide])),
+        (
+            "a rule in front with its own keys",
+            json!([shadow, ask, wide]),
+        ),
+        ("another rule first", json!([wide, ask])),
+    ] {
+        let e = load(granted(), rules).unwrap_err();
+        assert_eq!(e.code, "denied", "{what}: {}", e.message);
+        assert_eq!(sha(), before, "{what}");
+    }
+    let reads = json!({"id": "busy", "state": "working", "contains": ["thinking"]});
+    load(granted(), json!([ask, wide, reads])).unwrap();
+    // A person corrects the keys; going back to the old ones is a change of the same kind.
+    load(Caller::full(), json!([swapped, wide])).unwrap();
+    let e = access::with_caller(Some(granted()), || {
+        rt.call("agent.manifest_rollback", json!({}))
+    })
+    .unwrap_err();
+    assert_eq!(e.code, "denied", "{}", e.message);
+}
+
 #[test]
 fn the_gate_itself_refuses_key_changes_to_a_grant_so_no_path_around_the_handler_exists() {
     let rt = Runtime::new();

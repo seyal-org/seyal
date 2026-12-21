@@ -84,8 +84,9 @@ impl Sensitivity {
 pub enum Idempotency {
     /// Changes nothing.
     Safe,
-    /// Sets a state; repeating it sets the same state and announces nothing, so it may be sent again
-    /// after a lost reply.
+    /// Sets a state; repeating it leaves the same state and announces nothing, so it may be sent
+    /// again after a lost reply. The state is what repeats, not the answer: when the first call did
+    /// its work, the second may say there was nothing left to do (`not_found`, `conflict`).
     Repeatable,
     /// Each call may repeat its effect: a client must not retry it blindly after an uncertain outcome.
     Once,

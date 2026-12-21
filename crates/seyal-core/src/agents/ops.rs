@@ -123,7 +123,7 @@ impl Runtime {
                 return Err(err(
                     "denied",
                     format!(
-                        "rolling back stops {} reading some prompts as blocked; that needs the approve scope",
+                        "rolling back changes how prompts of {} are recognised as blocked or answered; that needs the approve scope",
                         weakened.join(", ")
                     ),
                 ));
@@ -508,7 +508,7 @@ impl Runtime {
                 return Err(err(
                     "denied",
                     format!(
-                        "this manifest stops {} reading some prompts as blocked; that needs the approve scope",
+                        "this manifest changes how prompts of {} are recognised as blocked or answered; that needs the approve scope",
                         weakened.join(", ")
                     ),
                 ));
