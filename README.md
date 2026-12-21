@@ -1,5 +1,26 @@
 # Seyal
 
+**A fast, native, GPU-accelerated terminal with persistent sessions, flexible workspaces, and built-in automation.**
+
+Seyal is an open-source terminal for everyday command-line work. Organize shells in tabs and panes, keep sessions running independently of the window, and use a programmable headless runtime when your workflow calls for automation. AI-agent integrations are optional capabilities—not a requirement to use the terminal.
+
+Built in Rust, Seyal combines a native GPU-rendered interface with a separate service that owns execution. It is being prepared for an initial macOS Apple Silicon release; consult [platform status](docs/platforms.md) and [release information](docs/homebrew.md) for verified availability and installation instructions.
+
+**Get started:** [Installation and releases](docs/homebrew.md) · [Terminal usage](docs/term-product-README.md) · [Keyboard shortcuts](docs/term-keys.md) · [Configuration](docs/config.md) · [Current status](docs/status.md)
+
+**Explore:** [Architecture](docs/architecture.md) · [Performance evidence](docs/performance.md) · [Security and limitations](docs/security.md) · [Contributing](CONTRIBUTING.md)
+
+## What Seyal offers
+
+- **Native terminal workspace:** GPU-rendered terminal interface with tabs and panes.
+- **Persistent sessions:** Shell execution is owned by a service rather than the window. Closing the window does not stop running shells; service restart has different recovery behavior, documented below.
+- **Automation when needed:** A headless runtime, command-line control, and MCP integration for supported workflows.
+- **Open architecture:** Rust components with documented boundaries, security limitations, and test coverage.
+
+For an accurate picture of what is released, tested, or still in development, see [project status](docs/status.md). Features planned for future releases should not be interpreted as available today.
+
+---
+
 The [customer docs site](website/README.md) covers installation, daily use, agents, and troubleshooting.
 
 Headless-first, agent-native execution workspace with a native GPU terminal. Rust monorepo
