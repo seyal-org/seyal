@@ -42,7 +42,7 @@ seyal-client = { path = "../seyal-client" }
 seyal-protocol = { path = "../seyal-protocol" }
 # The in-process runtime (embedded adapter), only with the `embedded` feature.
 seyal-core = { path = "../seyal-core", optional = true }
-semver = "1"\nsemver = "1"
+semver = "1"
 serde_json = "1.0"
 winit = "0.30"
 wgpu = "30"
