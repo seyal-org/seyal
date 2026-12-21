@@ -40,7 +40,7 @@ jobs:
           from datetime import date
 
           tag = sys.argv[1]
-          if not re.fullmatch(r"v[0-9]{4}\\.[0-9]{2}\\.[0-9]{2}", tag):
+          if not re.fullmatch(r"v[0-9]{4}\.[0-9]{2}\.[0-9]{2}", tag):
               sys.exit("Expected a tag in vYYYY.MM.DD format")
           try:
               date.fromisoformat(tag[1:].replace(".", "-"))
@@ -99,14 +99,14 @@ jobs:
           PRERELEASE: ${{ inputs.prerelease }}
           RELEASE_COMMIT: ${{ github.sha }}
         run: |
-          tag_object=$(gh api --method POST "repos/$GH_REPO/git/tags" \\
-            -f tag="$RELEASE_TAG" -f message="Seyal ${RELEASE_TAG#v}" \\
+          tag_object=$(gh api --method POST "repos/$GH_REPO/git/tags" \
+            -f tag="$RELEASE_TAG" -f message="Seyal ${RELEASE_TAG#v}" \
             -f object="$RELEASE_COMMIT" -f type=commit --jq .sha)
-          gh api --method POST "repos/$GH_REPO/git/refs" \\
+          gh api --method POST "repos/$GH_REPO/git/refs" \
             -f ref="refs/tags/$RELEASE_TAG" -f sha="$tag_object" >/dev/null
-          gh release create "$RELEASE_TAG" --verify-tag --generate-notes \\
-            $(if [ "$PRERELEASE" = "true" ]; then printf '%s' '--prerelease'; fi) \\
-            --title "Seyal ${RELEASE_TAG#v}" \\
+          gh release create "$RELEASE_TAG" --verify-tag --generate-notes \
+            $(if [ "$PRERELEASE" = "true" ]; then printf '%s' '--prerelease'; fi) \
+            --title "Seyal ${RELEASE_TAG#v}" \
             "dist/Seyal-${RELEASE_TAG#v}-darwin-arm64.app.zip" dist/seyal.rb
 
       - name: Update the Homebrew tap
@@ -116,8 +116,8 @@ jobs:
         run: |
           test -n "$GH_TOKEN" || { echo "HOMEBREW_TAP_TOKEN is required to update seyal-org/homebrew-tap."; exit 1; }
           tap_sha=$(gh api repos/seyal-org/homebrew-tap/contents/Casks/seyal.rb --jq .sha)
-          gh api --method PUT repos/seyal-org/homebrew-tap/contents/Casks/seyal.rb \\
-            -f message="Update Seyal cask to ${RELEASE_TAG#v}" \\
-            -f content="$(base64 < dist/seyal.rb | tr -d '\\n')" \\
-            -f branch=main \\
+          gh api --method PUT repos/seyal-org/homebrew-tap/contents/Casks/seyal.rb \
+            -f message="Update Seyal cask to ${RELEASE_TAG#v}" \
+            -f content="$(base64 < dist/seyal.rb | tr -d '\n')" \
+            -f branch=main \
             -f sha="$tap_sha"
