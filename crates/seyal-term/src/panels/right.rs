@@ -29,8 +29,8 @@ const CARD_RADIUS: f32 = 14.0;
 const DIFF_RADIUS: f32 = 10.0;
 /// The diff box's path row.
 const DIFF_HEAD: f32 = 28.0;
-const FILE_TILE: f32 = 16.0;
-const ACT_TILE: f32 = 18.0;
+const FILE_TILE: f32 = crate::app::icon_metrics::TILE_FILE;
+const ACT_TILE: f32 = crate::app::icon_metrics::TILE_COMPACT;
 /// Rows of one Activity group the panel keeps; the rest are not listed.
 const MAX_ACT_ROWS: usize = 100;
 /// The segment labels, in order.

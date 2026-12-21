@@ -841,8 +841,9 @@ fn discovery_never_trusts_names_and_keeps_identity_when_suspended() {
     let d = tmp("bins");
     for n in ["claude", "docker"] {
         // A named shell can wait on its PTY using a builtin, even on systems
-        // whose coreutils binary chooses its command from argv[0].
-        std::fs::copy("/bin/sh", d.join(n)).unwrap();
+        // whose coreutils binary chooses its command from argv[0]. A symlink, not a copy: macOS
+        // kills a copied system shell (SIGKILL), while the link keeps the name the process shows.
+        std::os::unix::fs::symlink("/bin/sh", d.join(n)).unwrap();
     }
     ok(
         &r,

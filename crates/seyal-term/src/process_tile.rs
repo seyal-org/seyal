@@ -75,10 +75,14 @@ pub(crate) enum TileKind<'a> {
 }
 
 /// The tile sizes of the design, with their corner radii (`docs/design/design-system.md` §4).
-pub(crate) const SIZES: [(f32, f32); 6] = [
+pub(crate) const SIZES: [(f32, f32); 10] = [
+    (16.0, 5.0),
     (18.0, 6.0),
+    (20.0, 6.0),
     (22.0, 7.0),
     (24.0, 7.0),
+    (26.0, 8.0),
+    (28.0, 9.0),
     (30.0, 9.0),
     (32.0, 10.0),
     (38.0, 12.0),

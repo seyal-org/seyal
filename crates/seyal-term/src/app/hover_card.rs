@@ -12,7 +12,7 @@ use super::*;
 
 pub(super) const WIDTH: f32 = 250.0;
 const PAD: f32 = 12.0;
-const TILE: f32 = 20.0;
+const TILE: f32 = super::icon_metrics::TILE_ROW;
 const HEAD: f32 = 22.0;
 const SUB: f32 = 15.0;
 const ROW: f32 = 26.0;

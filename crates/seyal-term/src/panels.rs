@@ -870,7 +870,7 @@ pub(super) struct MenuLayout {
 }
 
 const MENU_WIDTH: f32 = 236.0;
-const ORB: f32 = 22.0;
+const ORB: f32 = crate::app::icon_metrics::ORB_SWATCH_HIT;
 const ORB_PITCH: f32 = 31.0;
 
 pub(super) fn workspace_menu_layout(

@@ -502,7 +502,7 @@ pub(crate) struct Layout {
 
 pub(crate) const DIALOG_WIDTH: f32 = 380.0;
 const PAD: f32 = 20.0;
-const TILE: f32 = 36.0;
+const TILE: f32 = super::icon_metrics::TILE_DIALOG;
 const TITLE_LINE: f32 = 20.0;
 const TEXT_LINE: f32 = 18.0;
 const BUTTON_H: f32 = 30.0;
@@ -782,6 +782,15 @@ impl UndoToast {
     }
 }
 
+/// Undo-toast tile: the same 26 pt prominent tile as the inbox and other toasts.
+pub(crate) const TOAST_TILE: f32 = super::icon_metrics::TILE_PROMINENT;
+const TOAST_PAD: f32 = 13.0;
+/// Gap between the undo-toast tile and the title, kept from the previous 30 pt layout.
+const TOAST_TEXT_GAP: f32 = 11.0;
+/// Title and buttons start after the pad, tile and gap.
+pub(crate) const TOAST_TEXT_X: f32 = TOAST_PAD + TOAST_TILE + TOAST_TEXT_GAP;
+const TOAST_RIGHT_INSET: f32 = 14.0;
+
 /// Where the toast and its buttons are, in the workspace's bottom-left corner.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ToastLayout {
@@ -797,7 +806,7 @@ impl ToastLayout {
     pub(crate) fn new(workspace: UiRect, can_undo: bool, body: &str) -> Self {
         let w = (workspace[2] - 32.0).clamp(0.0, 360.0);
         // The message wraps: the reopen key and the seconds are never cut off.
-        let body_lines = wrap(body, (w - 68.0).max(40.0), 6.2);
+        let body_lines = wrap(body, (w - TOAST_TEXT_X - TOAST_RIGHT_INSET).max(40.0), 6.2);
         let h = 13.0 + 18.0 + body_lines.len().max(1) as f32 * 16.0 + 10.0 + 30.0 + 13.0;
         let rect = [
             workspace[0] + 16.0,
@@ -815,10 +824,10 @@ impl ToastLayout {
             })
             .unwrap_or_default();
         let undo_w = super::kit::button_width("Undo", Some(&chord), false);
-        let undo = can_undo.then(|| [rect[0] + 54.0, y, undo_w, 30.0]);
+        let undo = can_undo.then(|| [rect[0] + TOAST_TEXT_X, y, undo_w, 30.0]);
         let dismiss_w = super::kit::button_width("Dismiss", None, false);
         let dismiss = [
-            rect[0] + 54.0 + if can_undo { undo_w + 8.0 } else { 0.0 },
+            rect[0] + TOAST_TEXT_X + if can_undo { undo_w + 8.0 } else { 0.0 },
             y,
             dismiss_w,
             30.0,

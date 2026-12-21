@@ -14,7 +14,7 @@ use std::{
 };
 
 /// Bump when a script changes; the directory name and the stamp carry it.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 const STAMP: &str = ".version";
 
@@ -265,7 +265,7 @@ mod tests {
         assert!(
             std::fs::read_to_string(dir.join(STAMP))
                 .unwrap()
-                .starts_with("1 ")
+                .starts_with(&format!("{VERSION} "))
         );
         // A damaged script is repaired when the stamp is gone, left alone when it matches.
         std::fs::write(dir.join("zsh/.zshrc"), "broken").unwrap();

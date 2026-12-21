@@ -33,7 +33,7 @@ fn row(scene: &mut UiScene, rect: UiRect, r: &Row, inner: [f32; 3], colors: &Col
         shape(scene, rect, tint, CLEAR, 0.0, 0.0);
     }
     let mid = rect[1] + 20.0;
-    let tile = 24.0;
+    let tile = crate::app::icon_metrics::TILE_TWO_LINE;
     // An agent's tile follows the one rule every surface uses; a program's is its own name.
     let token = r.agent.then(|| {
         crate::app::process_tile::agent_token(r.kind.as_deref().unwrap_or(r.label.as_str()))

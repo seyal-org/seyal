@@ -400,8 +400,8 @@ fn a_tab_row_has_no_chevron_gutter_and_a_22_point_tile_at_the_same_x() {
         let shapes = scene.shapes();
         let tile = shapes
             .iter()
-            .find(|s| (s.rect[2] - 22.0).abs() < 0.01 && (s.rect[3] - 22.0).abs() < 0.01)
-            .expect("a 22 pt tile");
+            .find(|s| (s.rect[2] - 18.0).abs() < 0.01 && (s.rect[3] - 18.0).abs() < 0.01)
+            .expect("an 18 pt tile");
         assert_eq!(
             tile.rect[0], 10.0,
             "tiles start at 10 whatever the pane count"
