@@ -27,6 +27,13 @@ use crate::{
     pty::{self, Child, Pty},
 };
 
+pub use reap::REAP_CHECKS;
+use reap::{bounded_signal, reap_after_eof};
+#[cfg(test)]
+pub(crate) use rejected::IsolatedRejectedCleaner;
+pub(crate) use rejected::RejectedPermit;
+pub(crate) use report_poll::FileReportPoll;
+
 /// Output chunks queued between the PTY reader and the engine.
 const OUTPUT_QUEUE: usize = 32;
 /// How long a call that waits for the engine thread's answer waits before it reports a timeout.
@@ -245,32 +252,6 @@ pub struct Snapshot {
     pub exited: bool,
     /// The program's output ended. The child may still be running (`exited` is false then).
     pub output_ended: bool,
-}
-
-pub(crate) struct FileReportPoll<'a> {
-    shared: &'a Mutex<Shared>,
-    had_backlog: bool,
-    complete_lines_remaining: Option<bool>,
-}
-
-impl FileReportPoll<'_> {
-    pub(crate) fn had_backlog(&self) -> bool {
-        self.had_backlog
-    }
-
-    pub(crate) fn finish(mut self, complete_lines_remaining: bool) {
-        self.complete_lines_remaining = Some(complete_lines_remaining);
-    }
-}
-
-impl Drop for FileReportPoll<'_> {
-    fn drop(&mut self) {
-        let mut shared = self.shared.locked();
-        if let Some(remaining) = self.complete_lines_remaining {
-            shared.report_file_backlog = remaining;
-        }
-        shared.reading_report_file = false;
-    }
 }
 
 impl Snapshot {
@@ -885,16 +866,7 @@ impl Session {
     }
 
     pub(crate) fn begin_file_report_poll(&self) -> Option<FileReportPoll<'_>> {
-        let mut shared = self.shared.0.locked();
-        if shared.reading_report_file {
-            return None;
-        }
-        shared.reading_report_file = true;
-        Some(FileReportPoll {
-            shared: &self.shared.0,
-            had_backlog: shared.report_file_backlog,
-            complete_lines_remaining: None,
-        })
+        FileReportPoll::begin(&self.shared.0)
     }
 
     /// Clipboard writes a program requested since the last call.
@@ -1086,196 +1058,6 @@ impl Drop for Session {
         for t in self.threads.drain(..) {
             let _ = t.join();
         }
-    }
-}
-
-/// Fixed capacity for rejected unpublished sessions. Reserving before fork guarantees that
-/// admission never has to join a PTY synchronously and cleanup cannot create an unbounded thread
-/// per rejection. The runtime's published-session limit is the same bound.
-const REJECTED_CAPACITY: usize = 256;
-
-struct RejectedCleaner {
-    tx: std::sync::mpsc::SyncSender<Session>,
-    reserved: std::sync::Arc<std::sync::atomic::AtomicUsize>,
-}
-
-static REJECTED_CLEANER: std::sync::OnceLock<std::sync::Arc<RejectedCleaner>> =
-    std::sync::OnceLock::new();
-
-pub(crate) struct RejectedPermit {
-    cleaner: std::sync::Arc<RejectedCleaner>,
-    handed_off: bool,
-}
-
-impl RejectedPermit {
-    /// Atomically reserves one bounded cleanup slot before child creation.
-    pub(crate) fn reserve() -> Option<Self> {
-        let cleaner = REJECTED_CLEANER.get_or_init(|| {
-            let (cleaner, _) = RejectedCleaner::spawn("seyal-rejected-pty-cleaner");
-            cleaner
-        });
-        Self::reserve_from(std::sync::Arc::clone(cleaner))
-    }
-
-    fn reserve_from(cleaner: std::sync::Arc<RejectedCleaner>) -> Option<Self> {
-        let mut count = cleaner.reserved.load(std::sync::atomic::Ordering::Acquire);
-        loop {
-            if count >= REJECTED_CAPACITY {
-                return None;
-            }
-            match cleaner.reserved.compare_exchange_weak(
-                count,
-                count + 1,
-                std::sync::atomic::Ordering::AcqRel,
-                std::sync::atomic::Ordering::Acquire,
-            ) {
-                Ok(_) => {
-                    return Some(Self {
-                        cleaner: std::sync::Arc::clone(&cleaner),
-                        handed_off: false,
-                    });
-                }
-                Err(current) => count = current,
-            }
-        }
-    }
-
-    /// Transfers the already-reserved PTY to the single polling owner after signalling it.
-    pub(crate) fn dispose(mut self, session: Session) {
-        session.prepare_rejected();
-        match self.cleaner.tx.send(session) {
-            Ok(()) => self.handed_off = true,
-            Err(error) => {
-                // The static owner cannot normally disconnect. If it does, avoid running the
-                // potentially unbounded Session destructor on the rejecting caller.
-                std::mem::forget(error.0);
-                self.handed_off = true;
-            }
-        }
-    }
-}
-
-impl Drop for RejectedPermit {
-    fn drop(&mut self) {
-        if !self.handed_off {
-            self.cleaner
-                .reserved
-                .fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
-        }
-    }
-}
-
-#[cfg(test)]
-pub(crate) struct IsolatedRejectedCleaner {
-    cleaner: std::sync::Arc<RejectedCleaner>,
-}
-
-#[cfg(test)]
-impl IsolatedRejectedCleaner {
-    pub(crate) fn new() -> Self {
-        let (cleaner, _) = RejectedCleaner::spawn("seyal-test-rejected-pty-cleaner");
-        Self { cleaner }
-    }
-
-    pub(crate) fn reserve(&self) -> Option<RejectedPermit> {
-        RejectedPermit::reserve_from(std::sync::Arc::clone(&self.cleaner))
-    }
-
-    pub(crate) fn reserved(&self) -> usize {
-        self.cleaner
-            .reserved
-            .load(std::sync::atomic::Ordering::Acquire)
-    }
-}
-
-impl RejectedCleaner {
-    fn spawn(name: &str) -> (std::sync::Arc<Self>, Option<JoinHandle<()>>) {
-        let (tx, rx) = std::sync::mpsc::sync_channel(REJECTED_CAPACITY);
-        let reserved = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let cleaner = std::sync::Arc::new(Self {
-            tx,
-            reserved: std::sync::Arc::clone(&reserved),
-        });
-        match std::thread::Builder::new()
-            .name(name.into())
-            .spawn(move || rejected_cleanup_loop(rx, reserved))
-        {
-            Ok(thread) => (cleaner, Some(thread)),
-            Err(_) => {
-                cleaner
-                    .reserved
-                    .store(REJECTED_CAPACITY, std::sync::atomic::Ordering::Release);
-                (cleaner, None)
-            }
-        }
-    }
-}
-
-fn rejected_cleanup_loop(
-    rx: std::sync::mpsc::Receiver<Session>,
-    reserved: std::sync::Arc<std::sync::atomic::AtomicUsize>,
-) {
-    let mut sessions = Vec::<Session>::with_capacity(REJECTED_CAPACITY);
-    loop {
-        let incoming = if sessions.is_empty() {
-            rx.recv().ok()
-        } else {
-            rx.recv_timeout(std::time::Duration::from_millis(10)).ok()
-        };
-        if let Some(message) = incoming {
-            sessions.push(message);
-            while let Ok(message) = rx.try_recv() {
-                sessions.push(message);
-            }
-        } else if sessions.is_empty() {
-            return;
-        }
-        let mut i = 0;
-        while i < sessions.len() {
-            if sessions[i].rejected_child_reaped() && sessions[i].join_finished_threads() {
-                sessions.swap_remove(i);
-                reserved.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
-            } else {
-                i += 1;
-            }
-        }
-    }
-}
-
-/// A signal description from the PTY library, cut to a short bound.
-fn bounded_signal(s: &str) -> String {
-    s.chars().take(40).collect()
-}
-
-/// How many non-blocking child checks the post-EOF reap loop has made in this process (a test
-/// observes that idle polling stays bounded).
-pub static REAP_CHECKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-/// After the output ended, tells the engine when the child is reaped. End of output does not mean
-/// the child exited (it can close its terminal and run on), so the session is not reported exited
-/// until the child is. Polling is bounded: it only runs while a child outlives its output, starts
-/// at 2 ms and backs off to `REAP_MAX_GAP`, and ends when the session is dropped (which kills the
-/// child). A child that exits first is found on the first check.
-fn reap_after_eof(
-    child: &Mutex<Box<dyn Child + Send + Sync>>,
-    closing: &std::sync::atomic::AtomicBool,
-    out: &SyncSender<Msg>,
-) {
-    let mut gap = std::time::Duration::from_millis(2);
-    loop {
-        REAP_CHECKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        if let Some(status) = child.locked().try_wait().ok().flatten() {
-            let _ = out.send(Msg::ChildExited(
-                status.exit_code(),
-                status.signal().map(bounded_signal),
-            ));
-            return;
-        }
-        if closing.load(std::sync::atomic::Ordering::Relaxed) {
-            return;
-        }
-        thread::sleep(gap);
-        gap = (gap * 2).min(REAP_MAX_GAP);
     }
 }
 
@@ -1599,5 +1381,8 @@ pub(crate) fn screen_fingerprint(text: &str) -> u64 {
     BuildHasherDefault::<DefaultHasher>::default().hash_one(text.trim_end())
 }
 
+mod reap;
+mod rejected;
+mod report_poll;
 #[cfg(test)]
 mod tests;
