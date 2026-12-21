@@ -391,7 +391,7 @@ fn the_forwarded_fields_are_bounded() {
     let r = Runtime::new();
     load_zeta(&r, profile(&settings_dir("bound"))).unwrap();
     let pane = new_pane(&r);
-    // Long text is cut, and a long task list is cut to its first 32 entries.
+    // Long text is cut, and a long task list is cut to 32 running entries.
     let jobs = vec![json!({"type": "t", "status": "running", "extra": "dropped"}); 500];
     let rep = hook_report(
         &r,
@@ -414,16 +414,35 @@ fn the_forwarded_fields_are_bounded() {
     );
     let a = ok(&r, "agent.get", json!({"agent": name}));
     assert_eq!(a["wait"]["background"]["count"], 32, "{a}");
-    // Past 32 fields the rest are not read (keys are taken in order): a rule's field that sorts
-    // late is not seen, and the report is still accepted.
+    // Finished jobs listed first do not hide one still running.
+    let mut jobs: Vec<Value> = (0..100)
+        .map(|_| json!({"type": "t", "status": "completed"}))
+        .collect();
+    jobs.push(json!({"type": "watch", "status": "running", "description": "watcher"}));
+    hook_report(&r, &pane, "zeta", "Done", json!({"jobs": jobs}));
+    let a = ok(&r, "agent.get", json!({"agent": name}));
+    assert_eq!(
+        (
+            a["wait"]["background"]["count"].as_u64(),
+            a["wait"]["detail"].as_str()
+        ),
+        (Some(1), Some("watcher")),
+        "{a}"
+    );
+    // The fields a rule reads are read wherever they are, however many others come first.
     let mut many = serde_json::Map::new();
     for i in 0..100 {
         many.insert(format!("a{i:03}"), json!("x"));
     }
-    many.insert("final".into(), json!("never seen"));
-    hook_report(&r, &pane, "zeta", "Done", Value::Object(many));
+    many.insert("ask_type".into(), json!("permission"));
+    many.insert("tool".into(), json!("Late"));
+    hook_report(&r, &pane, "zeta", "Ask", Value::Object(many));
     let a = ok(&r, "agent.get", json!({"agent": name}));
-    assert!(a["wait"].is_null(), "{a}");
+    assert_eq!(
+        (a["state"].as_str(), a["wait"]["detail"].as_str()),
+        (Some("blocked"), Some("Late")),
+        "{a}"
+    );
 }
 
 fn start() -> (Arc<Runtime>, PathBuf) {
@@ -741,6 +760,47 @@ fn a_large_hook_payload_still_delivers_its_state() {
     assert_eq!(
         (a["state"].as_str(), a["wait"]["detail"].as_str()),
         (Some("blocked"), Some("Edit")),
+        "{a}"
+    );
+}
+
+#[test]
+fn the_hook_command_keeps_what_a_rule_reads_past_the_forwarded_caps() {
+    let (rt, sock) = start();
+    load_zeta(&rt, profile(&settings_dir("caps"))).unwrap();
+    let pane = new_pane(&rt);
+    // Forty short fields that sort before the two the rule reads.
+    let mut fields = serde_json::Map::new();
+    for i in 0..40 {
+        fields.insert(format!("a{i:02}"), json!("x"));
+    }
+    fields.insert("ask_type".into(), json!("permission"));
+    fields.insert("tool".into(), json!("Edit"));
+    let payload = Value::Object(fields).to_string();
+    let (c, out) = hook(&sock, &pane, "zeta", "Ask", payload.as_bytes());
+    assert_eq!(c, 0, "{out}");
+    let a = agent_of(&rt, &pane);
+    assert_eq!(
+        (a["state"].as_str(), a["wait"]["detail"].as_str()),
+        (Some("blocked"), Some("Edit")),
+        "{a}"
+    );
+    // A stop listing many finished jobs before a running one is still background work.
+    let mut jobs: Vec<Value> = (0..100)
+        .map(|i| json!({"type": "build", "status": "completed", "description": format!("old {i}")}))
+        .collect();
+    jobs.push(json!({"type": "watch", "status": "running", "description": "watcher"}));
+    let payload = json!({"jobs": jobs}).to_string();
+    let (c, out) = hook(&sock, &pane, "zeta", "Done", payload.as_bytes());
+    assert_eq!(c, 0, "{out}");
+    let a = agent_of(&rt, &pane);
+    assert_eq!(
+        (
+            a["state"].as_str(),
+            a["wait"]["kind"].as_str(),
+            a["wait"]["background"]["count"].as_u64()
+        ),
+        (Some("idle"), Some("background"), Some(1)),
         "{a}"
     );
 }

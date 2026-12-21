@@ -16,7 +16,7 @@ fn code_for(msg: &str) -> i32 {
     }
 }
 
-/// A hook's JSON from stdin, at most 64 KiB (exit 2 over that or when it cannot be read).
+/// A hook's JSON from stdin, at most 1 MiB (exit 2 over that or when it cannot be read).
 fn read_hook_stdin() -> Vec<u8> {
     // One byte past the cap tells an oversize payload from one that fits exactly.
     const CAP: u64 = 1 << 20;
@@ -413,8 +413,7 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
             let payload: Value = serde_json::from_slice(&raw).unwrap_or(Value::Null);
             // The daemon maps every kind, built in or not, with the `hooks` profile of the manifest
             // in effect (the one the installer wrote the hook from, overrides included), which this
-            // short-lived process does not have: it forwards the bounded fields of the payload.
-            let fields = crate::hooks::bound_fields(&payload);
+            // short-lived process does not have: it forwards bounded fields of the payload.
             // The hook runs before the agent's dialog and agents give their hooks a second or two:
             // connecting, authenticating and reporting share one deadline, so a stuck daemon
             // cannot hold the agent up. Nothing is printed (some agents put a hook's output in
@@ -427,9 +426,10 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
                     .max(std::time::Duration::from_millis(1))
             };
             let _ = c.set_reply_timeout(Some(left()));
-            // A payload too big for one control frame is cut to what the profile reads for this
-            // event, which only the daemon knows: it is asked only then.
-            let report = crate::hooks::hook_report(&pane, kind, event, &fields, || {
+            // A payload with more fields than are forwarded whole, or too big for one control
+            // frame, keeps the fields the profile reads for this event first. Only the daemon
+            // knows them, so it is asked only then.
+            let report = crate::hooks::hook_report(&pane, kind, event, &payload, || {
                 let probe = serde_json::json!({"pane": pane, "hook": {"kind": kind, "event": event, "needs": true}});
                 let _ = c.set_reply_timeout(Some(left()));
                 c.call("pane.report", probe)

@@ -305,7 +305,12 @@ impl Runtime {
                     json!({"applied": false, "needs": crate::hooks::fields_read(&profile, &h.event)}),
                 );
             }
-            let fields = crate::hooks::bound_fields(&h.fields);
+            // Only the fields the event's rules read, wherever they are in the payload: a cap on
+            // the other fields can never hide one.
+            let fields = Value::Object(crate::hooks::bound_named(
+                &h.fields,
+                &crate::hooks::fields_read(&profile, &h.event),
+            ));
             if let Some(path) = crate::hooks::transcript_field_value(&profile, &fields) {
                 transcript = Some((h.kind.clone(), path));
             }

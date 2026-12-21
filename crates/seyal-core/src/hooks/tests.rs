@@ -778,10 +778,10 @@ fn a_hook_report_is_always_one_control_frame_and_keeps_what_the_rule_reads() {
     payload.insert("notification_type".into(), json!("permission_prompt"));
     payload.insert("message".into(), json!("Allow Edit?"));
     payload.insert("last_assistant_message".into(), json!("r".repeat(8000)));
-    let fields = bound_fields(&Value::Object(payload));
-    assert!(fields.to_string().len() > 64 * 1024);
+    let payload = Value::Object(payload);
+    assert!(bound_fields(&payload).to_string().len() > 64 * 1024);
     let needed = || fields_read(&profile, "Stop");
-    let report = hook_report("p1", CLAUDE, "Stop", &fields, needed).unwrap();
+    let report = hook_report("p1", CLAUDE, "Stop", &payload, needed).unwrap();
     assert!(report_fits(&report));
     let sent = &report["hook"]["fields"];
     assert_eq!(sent["last_assistant_message"], "r".repeat(8000));
@@ -806,6 +806,130 @@ fn a_hook_report_is_always_one_control_frame_and_keeps_what_the_rule_reads() {
 
     // Nothing fits an event name that is itself over the frame.
     assert!(hook_report("p1", CLAUDE, &"e".repeat(70_000), &small, Vec::new).is_none());
+}
+
+/// What the daemon maps a sent report by: only the fields the event's rules read.
+fn daemon_view(profile: &HookProfile, event: &str, sent: &Value) -> Value {
+    Value::Object(bound_named(sent, &fields_read(profile, event)))
+}
+
+#[test]
+fn a_field_the_rule_reads_is_kept_past_the_forwarded_field_cap() {
+    let profile = prof(CLAUDE).unwrap();
+    let mut payload = serde_json::Map::new();
+    // Forty short fields that sort before the one the rule reads: past the cap of 32.
+    for i in 0..40 {
+        payload.insert(format!("a{i:02}"), json!("x"));
+    }
+    payload.insert("notification_type".into(), json!("permission_prompt"));
+    let payload = Value::Object(payload);
+    assert!(!bounded(&payload).1, "the generic bound leaves fields out");
+    assert!(bound_fields(&payload).get("notification_type").is_none());
+    let mut asked = false;
+    let report = hook_report("p1", CLAUDE, "Notification", &payload, || {
+        asked = true;
+        fields_read(&profile, "Notification")
+    })
+    .unwrap();
+    assert!(
+        asked,
+        "a payload past the field cap asks what the rule reads"
+    );
+    assert!(report_fits(&report));
+    let sent = &report["hook"]["fields"];
+    assert_eq!(sent["notification_type"], "permission_prompt");
+    let m = map_event(
+        &profile,
+        "Notification",
+        &daemon_view(&profile, "Notification", sent),
+    )
+    .unwrap();
+    assert_eq!(m.state, State::Blocked);
+    assert_eq!(m.wait.unwrap()["kind"], "approval");
+}
+
+#[test]
+fn running_tasks_listed_after_many_finished_ones_still_count_as_background_work() {
+    let profile = prof(CLAUDE).unwrap();
+    let mut tasks: Vec<Value> = (0..100)
+        .map(|i| json!({"type": "bash", "status": "completed", "description": format!("old {i}")}))
+        .collect();
+    tasks.push(json!({"type": "monitor", "status": "running", "description": "tail -f log"}));
+    let payload = json!({"background_tasks": tasks});
+    let forwarded = bound_fields(&payload);
+    assert_eq!(
+        forwarded["background_tasks"].as_array().unwrap().len(),
+        1,
+        "finished entries are left out before the cap"
+    );
+    let report = hook_report("p1", CLAUDE, "Stop", &payload, || panic!("asked")).unwrap();
+    let sent = &report["hook"]["fields"];
+    let w = map_event(&profile, "Stop", &daemon_view(&profile, "Stop", sent))
+        .unwrap()
+        .wait
+        .unwrap();
+    assert_eq!(
+        (w["kind"].as_str(), w["background"]["count"].as_u64()),
+        (Some("background"), Some(1))
+    );
+    assert_eq!(w["detail"], "tail -f log");
+    // More running tasks than the cap: the 32 kept are all running ones.
+    let many: Vec<Value> = (0..40)
+        .map(|_| json!({"type": "bash", "status": "completed"}))
+        .chain((0..40).map(|_| json!({"type": "bash", "status": "running"})))
+        .collect();
+    let kept = bound_fields(&json!({"background_tasks": many}));
+    let kept = kept["background_tasks"].as_array().unwrap();
+    assert_eq!(kept.len(), MAX_TASKS);
+    assert!(kept.iter().all(|t| t["status"] == "running"));
+}
+
+#[test]
+fn a_needed_task_list_keeps_a_running_task_when_the_report_is_cut() {
+    let profile = prof(CLAUDE).unwrap();
+    // Control characters are escaped six bytes each: far over one frame once serialized.
+    let wide = "\u{1}".repeat(MAX_TASK_TEXT);
+    let tasks: Vec<Value> = (0..MAX_TASKS)
+        .map(|_| json!({"type": "bash", "status": "running", "description": wide, "summary": wide}))
+        .collect();
+    let payload = json!({"background_tasks": tasks,
+        "last_assistant_message": "\u{1}".repeat(MAX_TEXT),
+        "transcript_path": "\u{1}".repeat(MAX_TEXT)});
+    let report = hook_report("p1", CLAUDE, "Stop", &payload, || {
+        fields_read(&profile, "Stop")
+    })
+    .unwrap();
+    assert!(report_fits(&report));
+    let sent = &report["hook"]["fields"];
+    assert!(!sent["background_tasks"].as_array().unwrap().is_empty());
+    let m = map_event(&profile, "Stop", &daemon_view(&profile, "Stop", sent)).unwrap();
+    assert_eq!(m.wait.unwrap()["kind"], "background");
+}
+
+#[test]
+fn the_daemon_maps_from_the_named_fields_alone_as_from_the_whole_payload() {
+    let payloads = [
+        json!({"notification_type": "permission_prompt", "message": "m", "transcript_path": "/t"}),
+        json!({"notification_type": "elicitation_dialog"}),
+        json!({"notification_type": "idle_prompt"}),
+        json!({"tool_name": "Bash", "tool_input": {"command": "ls"}}),
+        json!({"background_tasks": [{"type": "bash", "status": "running", "description": "d"}],
+            "last_assistant_message": "done"}),
+        json!({"error_details": "429", "error": "rate_limit"}),
+        json!({}),
+    ];
+    for agent in KINDS {
+        let profile = prof(agent).unwrap();
+        for event in profile.events.iter().map(|e| e.event.as_str()) {
+            for p in &payloads {
+                assert_eq!(
+                    map_event(&profile, event, &daemon_view(&profile, event, p)),
+                    map_event(&profile, event, p),
+                    "{agent} {event} {p}"
+                );
+            }
+        }
+    }
 }
 
 #[test]

@@ -14,7 +14,7 @@
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::{
     agent::{State, WaitKind},
@@ -154,46 +154,82 @@ const MAX_TASKS: usize = 32;
 const MAX_TEXT: usize = 8192;
 const MAX_TASK_TEXT: usize = 256;
 
+/// A payload value a profile can read, bounded: a string cut to 8 KiB, or a list of tasks (see
+/// `bound_tasks`). `None` for any other value, which no rule reads.
+fn bound_value(value: &Value) -> Option<Value> {
+    match value {
+        Value::String(t) => Some(json!(crate::platform::clip(t, MAX_TEXT))),
+        Value::Array(list) => Some(bound_tasks(list)),
+        _ => None,
+    }
+}
+
+/// A list of tasks, bounded. Finished ones (a `TERMINAL` status) are left out first, so the cap
+/// never hides running work listed after them; then at most 32 objects, each keeping only its
+/// short `type`, `status`, `description` and `summary` strings.
+fn bound_tasks(list: &[Value]) -> Value {
+    let keep = ["type", "status", "description", "summary"];
+    Value::Array(
+        list.iter()
+            .filter_map(Value::as_object)
+            .filter(|o| {
+                !o.get("status")
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| TERMINAL.contains(&s))
+            })
+            .take(MAX_TASKS)
+            .map(|o| {
+                Value::Object(
+                    keep.iter()
+                        .filter_map(|f| {
+                            let t = o.get(*f)?.as_str()?;
+                            Some((
+                                f.to_string(),
+                                json!(crate::platform::clip(t, MAX_TASK_TEXT)),
+                            ))
+                        })
+                        .collect(),
+                )
+            })
+            .collect(),
+    )
+}
+
 /// The part of a hook's JSON a profile can read, bounded: top-level string fields (cut to 8 KiB)
-/// and lists of objects (at most 32, keeping only their short `type`, `status`, `description` and
-/// `summary` strings), at most 32 fields. Nothing else of a payload (tool input, transcript contents) is
-/// carried on; a transcript's path is a string field like any other. The hook process cuts it before sending and the daemon cuts it again on receipt.
+/// and lists of tasks (unfinished ones only, at most 32, keeping only their short `type`,
+/// `status`, `description` and `summary` strings), at most 32 fields. Nothing else of a payload
+/// (tool input, transcript contents) is carried on; a transcript's path is a string field like
+/// any other.
 pub fn bound_fields(payload: &Value) -> Value {
-    let mut out = serde_json::Map::new();
+    Value::Object(bounded(payload).0)
+}
+
+/// `bound_fields` as a map, and whether it holds every field a profile could name: `false` when
+/// string or list fields were left out past the 32nd.
+fn bounded(payload: &Value) -> (Map<String, Value>, bool) {
+    let mut out = Map::new();
     for (k, v) in payload.as_object().into_iter().flatten() {
-        if out.len() >= MAX_FIELDS {
-            break;
+        if k.len() > 64 || !matches!(v, Value::String(_) | Value::Array(_)) {
+            continue;
         }
-        match v {
-            Value::String(t) if k.len() <= 64 => {
-                out.insert(k.clone(), json!(crate::platform::clip(t, MAX_TEXT)));
-            }
-            Value::Array(list) if k.len() <= 64 => {
-                let tasks: Vec<Value> = list
-                    .iter()
-                    .filter_map(Value::as_object)
-                    .take(MAX_TASKS)
-                    .map(|o| {
-                        let keep = ["type", "status", "description", "summary"];
-                        let m: serde_json::Map<String, Value> = keep
-                            .iter()
-                            .filter_map(|f| {
-                                let t = o.get(*f)?.as_str()?;
-                                Some((
-                                    f.to_string(),
-                                    json!(crate::platform::clip(t, MAX_TASK_TEXT)),
-                                ))
-                            })
-                            .collect();
-                        Value::Object(m)
-                    })
-                    .collect();
-                out.insert(k.clone(), Value::Array(tasks));
-            }
-            _ => {}
+        if out.len() >= MAX_FIELDS {
+            return (out, false);
+        }
+        if let Some(b) = bound_value(v) {
+            out.insert(k.clone(), b);
         }
     }
-    Value::Object(out)
+    (out, true)
+}
+
+/// The fields `names` of a hook payload, bounded like `bound_fields` but with no field cap: what
+/// the rules of one event read (`fields_read`), wherever they are in the payload. The daemon maps
+/// an event from these alone, and the hook process keeps them first when it must cut.
+pub fn bound_named(payload: &Value, names: &[String]) -> Map<String, Value> {
+    names
+        .iter()
+        .filter_map(|name| Some((name.clone(), bound_value(payload.get(name.as_str())?)?)))
+        .collect()
 }
 
 /// The transcript path a hook payload names, when the profile's `transcript_field` says which

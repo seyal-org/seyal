@@ -1,6 +1,7 @@
 //! The `pane.report` a hook process sends for an event the daemon maps. One control frame carries
 //! it whatever the payload held: the request is measured the way the sender's own check measures
-//! it (envelope included), and what does not fit is dropped, the fields the active rule reads last.
+//! it (envelope included). The fields the rules of the event read are kept first, wherever they
+//! are in the payload; what does not fit is dropped, those fields last.
 
 use serde_json::{Map, Value, json};
 
@@ -8,6 +9,10 @@ use super::HookProfile;
 
 /// Smallest text a field is cut to while the request is still too large; below it the field goes.
 const FLOOR: usize = 64;
+
+/// Most field names taken from the daemon's answer. A valid profile names at most 577 for one
+/// event (64 rules, each with a `when` field and up to 8 `failed` fields, and the transcript field).
+const MAX_NEEDED: usize = 1024;
 
 fn request(pane: &str, kind: &str, event: &str, fields: &Map<String, Value>) -> Value {
     json!({"pane": pane, "hook": {"kind": kind, "event": event, "fields": fields}})
@@ -39,7 +44,8 @@ pub fn fields_read(profile: &HookProfile, event: &str) -> Vec<String> {
     names
 }
 
-/// Makes `value` smaller; `false` when nothing is left to take from it.
+/// Makes `value` smaller; `false` when nothing is left to take from it. A list keeps at least one
+/// entry: one running task is what makes a stop background work.
 fn shrink(value: &mut Value) -> bool {
     match value {
         Value::String(text) if text.len() > FLOOR => {
@@ -50,7 +56,7 @@ fn shrink(value: &mut Value) -> bool {
             text.truncate(end);
             true
         }
-        Value::Array(list) if !list.is_empty() => {
+        Value::Array(list) if list.len() > 1 => {
             list.truncate(list.len() / 2);
             true
         }
@@ -58,33 +64,32 @@ fn shrink(value: &mut Value) -> bool {
     }
 }
 
-/// The report for a hook `event` of `kind` with the bounded payload `fields` (see
-/// `bound_fields`), always within one control frame. All the fields go when they fit. If not,
-/// `needed` (asked for only then) names the ones to keep first; the others follow smallest first
-/// while they fit, and a needed field that is itself too big is cut. `None` when not even the
-/// event's name fits.
+/// The report for a hook `event` of `kind` with the JSON `payload` the hook received, always
+/// within one control frame. When the bounded fields (`bound_fields`) leave nothing out and fit,
+/// they go as they are. Otherwise `needed` (asked for only then) names the fields the event's
+/// rules read: they are taken from the whole payload, so the 32-field cap cannot drop one, and
+/// kept first; a needed field that is itself too big is cut. The other bounded fields follow,
+/// smallest first, while they fit. `None` when not even the event's name fits.
 pub fn hook_report(
     pane: &str,
     kind: &str,
     event: &str,
-    fields: &Value,
+    payload: &Value,
     needed: impl FnOnce() -> Vec<String>,
 ) -> Option<Value> {
-    let all = fields.as_object().cloned().unwrap_or_default();
-    let whole = request(pane, kind, event, &all);
-    if fits(&whole) {
-        return Some(whole);
+    let (all, complete) = super::bounded(payload);
+    if complete {
+        let whole = request(pane, kind, event, &all);
+        if fits(&whole) {
+            return Some(whole);
+        }
     }
     if !fits(&request(pane, kind, event, &Map::new())) {
         return None;
     }
-    let needed = needed();
-    let mut kept = Map::new();
-    for name in &needed {
-        if let Some(value) = all.get(name) {
-            kept.insert(name.clone(), value.clone());
-        }
-    }
+    let mut needed = needed();
+    needed.truncate(MAX_NEEDED);
+    let mut kept = super::bound_named(payload, &needed);
     while !fits(&request(pane, kind, event, &kept)) {
         let largest = kept
             .iter()
