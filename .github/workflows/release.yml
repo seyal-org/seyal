@@ -155,15 +155,16 @@ jobs:
           echo "tap_sha=$tap_sha" >> "$GITHUB_OUTPUT"
 
       - name: Publish the tagged GitHub release
+        id: release
         env:
           GH_TOKEN: ${{github.token}}
           RELEASE_COMMIT: ${{github.sha}}
           RELEASE_VERSION: ${{steps.tag.outputs.version}}
         run: |
-          existing=$(gh api "repos/$GH_REPO/git/ref/tags/$RELEASE_TAG" --jq '.object.sha + " " + .object.type' 2>/dev/null || true)
-          if [ -n "$existing" ]; then
+          existing_tag=$(gh api "repos/$GH_REPO/git/ref/tags/$RELEASE_TAG" --jq '.object.sha + " " + .object.type' 2>/dev/null || true)
+          if [ -n "$existing_tag" ]; then
             read -r object_sha object_type <<EOF
-          $existing
+          $existing_tag
           EOF
             if [ "$object_type" = "tag" ]; then
               existing_commit=$(gh api "repos/$GH_REPO/git/tags/$object_sha" --jq .object.sha)
@@ -181,21 +182,40 @@ jobs:
             gh api --method POST "repos/$GH_REPO/git/refs" \
               -f ref="refs/tags/$RELEASE_TAG" -f sha="$tag_object" >/dev/null
           fi
-          release_args=(--verify-tag --generate-notes --title "Seyal $RELEASE_VERSION")
-          if [ "$RELEASE_CHANNEL" = "alpha" ] || [ "$RELEASE_CHANNEL" = "beta" ]; then
-            release_args+=(--prerelease)
-          fi
-          if [ "$RELEASE_CHANNEL" = "alpha" ]; then
-            release_args+=(--draft)
-          fi
-          release_assets=("dist/Seyal-$RELEASE_VERSION-darwin-arm64.app.zip" dist/SHA256SUMS)
-          if [ "$RELEASE_CHANNEL" != "alpha" ]; then
-            release_assets+=(dist/seyal.rb)
-          fi
-          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" "${release_assets[@]}" --clobber
+
+          existing_release=$(gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" 2>/dev/null || true)
+          if [ -n "$existing_release" ]; then
+            release_state=$(printf '%s' "$existing_release" | jq -r '[.draft, .prerelease] | join(" ")')
+            case "$RELEASE_CHANNEL:$release_state" in
+              alpha:"true true" | beta:"false true" | stable:"false false") ;;
+              *) echo "::error::The existing release visibility does not match its channel."; exit 1 ;;
+            esac
+            release_dir=$(mktemp -d)
+            trap 'rm -rf "$release_dir"' EXIT
+            patterns=(--pattern "Seyal-$RELEASE_VERSION-darwin-arm64.app.zip" --pattern SHA256SUMS)
+            if [ "$RELEASE_CHANNEL" != "alpha" ]; then
+              patterns+=(--pattern seyal.rb)
+            fi
+            gh release download "$RELEASE_TAG" --dir "$release_dir" "${patterns[@]}"
+            (cd "$release_dir" && shasum -a 256 -c SHA256SUMS)
+            if [ "$RELEASE_CHANNEL" != "alpha" ]; then
+              cp "$release_dir/seyal.rb" dist/seyal.rb
+            fi
+            echo "reused=true" >> "$GITHUB_OUTPUT"
           else
+            release_args=(--verify-tag --generate-notes --title "Seyal $RELEASE_VERSION")
+            if [ "$RELEASE_CHANNEL" = "alpha" ] || [ "$RELEASE_CHANNEL" = "beta" ]; then
+              release_args+=(--prerelease)
+            fi
+            if [ "$RELEASE_CHANNEL" = "alpha" ]; then
+              release_args+=(--draft)
+            fi
+            release_assets=("dist/Seyal-$RELEASE_VERSION-darwin-arm64.app.zip" dist/SHA256SUMS)
+            if [ "$RELEASE_CHANNEL" != "alpha" ]; then
+              release_assets+=(dist/seyal.rb)
+            fi
             gh release create "$RELEASE_TAG" "${release_args[@]}" "${release_assets[@]}"
+            echo "reused=false" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Update the public Homebrew cask
