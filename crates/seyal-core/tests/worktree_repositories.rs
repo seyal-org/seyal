@@ -308,7 +308,8 @@ fn a_bare_repository_entry_lists_creates_and_removes() {
     let rows = listed_until(&rt, json!({"worktrees": true}), 1);
     let entry = rows[0]["path"].as_str().unwrap().to_owned();
     assert_eq!(entry, bare.to_str().unwrap());
-    assert_eq!(rows[0]["worktrees"][0]["name"], "linked");
+    // The hand-made sibling is the person's own: it is not offered for removal.
+    assert!(rows[0]["worktrees"].as_array().unwrap().is_empty());
     // The listed entry is usable as it is: list, create by name, remove.
     let listing = rt.call("worktree.list", json!({"repo": entry})).unwrap();
     assert_eq!(listing["worktrees"].as_array().unwrap().len(), 2);
@@ -321,4 +322,63 @@ fn a_bare_repository_entry_lists_creates_and_removes() {
     rt.call("worktree.remove", json!({"repo": entry, "name": "feat"}))
         .unwrap();
     assert!(!path.exists());
+}
+
+#[test]
+fn a_hand_made_sibling_of_a_bare_repository_is_never_removed_by_name() {
+    let rt = Runtime::new();
+    let seed = repo("bseed3");
+    let bare = tmp("bare3").join("r.git");
+    git(
+        bare.parent().unwrap(),
+        &["clone", "-q", "--bare", seed.to_str().unwrap(), "r.git"],
+    );
+    git(&bare, &["worktree", "add", "-q", "../mine", "-b", "work"]);
+    let mine = bare.parent().unwrap().join("mine");
+    let e = rt
+        .call("worktree.remove", json!({"repo": bare, "name": "mine"}))
+        .unwrap_err();
+    assert!(e.message.contains("recorded by Seyal"), "{}", e.message);
+    assert!(mine.is_dir(), "the folder is untouched");
+    // The default folder beside the bare repository is never reused.
+    std::fs::create_dir_all(bare.parent().unwrap().join("taken")).unwrap();
+    let e = rt
+        .call("worktree.create", json!({"repo": bare, "name": "taken"}))
+        .unwrap_err();
+    assert!(e.message.contains("already exists"), "{}", e.message);
+}
+
+#[test]
+fn the_picker_offers_only_worktrees_remove_accepts() {
+    let a = repo("offer");
+    let rt = Runtime::new();
+    rt.call("worktree.create", json!({"repo": a, "name": "mine"}))
+        .unwrap();
+    // A worktree made by hand outside the default folder.
+    let other = tmp("offer-out").join("by-hand");
+    git(
+        &a,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            other.to_str().unwrap(),
+            "-b",
+            "hand",
+        ],
+    );
+    let rows = listed(&rt, json!({"worktrees": true}));
+    let names: Vec<_> = rows[0]["worktrees"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| w["name"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(names, ["mine"]);
+    let e = rt
+        .call("worktree.remove", json!({"repo": a, "name": "by-hand"}))
+        .unwrap_err();
+    assert!(e.message.contains("no worktree"), "{}", e.message);
+    rt.call("worktree.remove", json!({"repo": a, "name": "mine"}))
+        .unwrap();
 }

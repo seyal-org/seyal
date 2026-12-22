@@ -93,6 +93,20 @@ fn default_path(top: &Path, name: &str) -> Option<PathBuf> {
     }
 }
 
+/// Whether `remove` accepts this entry of `list` for the repository at `root`: one Seyal
+/// recorded, or (not for a bare repository, where siblings are the user's own) one at the default
+/// `<repo>/worktrees/<name>`. What a picker offers and what remove accepts are the same.
+pub(crate) fn removable(root: &Path, entry: &Value) -> bool {
+    if entry["provenance"].is_object() {
+        return true;
+    }
+    let (Some(path), Some(name)) = (entry["path"].as_str(), entry["name"].as_str()) else {
+        return false;
+    };
+    !is_bare(root)
+        && std::fs::canonicalize(path).ok() == std::fs::canonicalize(root.join("worktrees").join(name)).ok()
+}
+
 /// The main repository's root for any folder inside it or inside one of its linked worktrees,
 /// so every checkout of one repository names the same root. `None` for a folder that is no
 /// repository, or one owned by someone else (refused, as everywhere else here).
@@ -222,8 +236,16 @@ pub fn create(repo: &Path, c: &Create<'_>) -> R<Made> {
         ensure_excluded(&top, &common)?;
     }
     let path = match c.path {
-        None => default_path(&top, c.name)
-            .ok_or("a bare repository at the root has no folder beside it")?,
+        None => {
+            let path = default_path(&top, c.name)
+                .ok_or("a bare repository at the root has no folder beside it")?;
+            // Beside a bare repository the folder must be new: never an existing empty folder or
+            // a link someone left there.
+            if is_bare(&top) && std::fs::symlink_metadata(&path).is_ok() {
+                return Err(format!("{} already exists", path.display()));
+            }
+            path
+        }
         Some(p) => {
             let p = PathBuf::from(p);
             if !p.is_absolute() || p.components().any(|c| c.as_os_str() == "..") {
@@ -326,8 +348,12 @@ pub fn remove(repo: &Path, name: &str, force: bool) -> R<Value> {
     let path = prov
         .as_ref()
         .and_then(|p| p["path"].as_str().map(PathBuf::from))
-        .or_else(|| default_path(&top, name))
-        .unwrap_or_else(|| top.join("worktrees").join(name));
+        // Only Seyal's own record names a worktree of a bare repository: its siblings are the
+        // user's checkouts, never removed by a guess at their folder.
+        .or_else(|| (!is_bare(&top)).then(|| top.join("worktrees").join(name)))
+        .ok_or_else(|| {
+            format!("no worktree {name} recorded by Seyal in this bare repository; remove it with git")
+        })?;
     if !path.exists() {
         return Err(format!("no worktree {name}"));
     }

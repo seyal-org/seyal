@@ -15,7 +15,7 @@ seyal --ctl worktree.list '{"repo":"/absolute/path/to/project"}'
 seyal --ctl worktree.create '{"repo":"/absolute/path/to/project","name":"review-tests","workspace":"WORKSPACE_ID","open":true,"focus":true}'
 ```
 
-By default Seyal creates `worktrees/review-tests` inside the repository and uses the branch `seyal/review-tests`. To use a specific base or an existing branch, check `seyal --ctl help worktree.create`. You can also pass a worktree name to [agent.start](/agents/automation/#start-a-tracked-agent) to create its checkout when you launch the agent.
+By default Seyal creates `worktrees/review-tests` inside the repository and uses the branch `seyal/review-tests`. **Not in release 2026.12.16:** for a bare repository Seyal creates the checkout beside it, as `<parent>/<name>`, because git keeps its own `worktrees` folder inside a bare repository. That folder must not exist yet, and it is your home folder if the bare repository sits there. `worktree.remove` takes only worktrees Seyal created in a bare repository, never your own checkouts beside it. To use a specific base or an existing branch, check `seyal --ctl help worktree.create`. You can also pass a worktree name to [agent.start](/agents/automation/#start-a-tracked-agent) to create its checkout when you launch the agent.
 
 ## Create or remove one from the command palette
 

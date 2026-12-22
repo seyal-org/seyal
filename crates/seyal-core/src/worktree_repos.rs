@@ -88,14 +88,14 @@ fn pane_folders(rt: &Arc<Runtime>) -> (Vec<PathBuf>, Option<PathBuf>) {
     (dirs, focused)
 }
 
-/// Worktrees of `root` other than its main checkout, as `worktree.list` reports them.
+/// The worktrees of `root` that `worktree.remove` accepts, as `worktree.list` reports them.
 fn linked(root: &Path) -> Vec<Value> {
     vcs::worktree::list(root, &[])
         .ok()
         .and_then(|v| v["worktrees"].as_array().cloned())
         .unwrap_or_default()
         .into_iter()
-        .filter(|w| w["is_base"] != true)
+        .filter(|w| w["is_base"] != true && vcs::worktree::removable(root, w))
         .take(MAX_WORKTREES)
         .collect()
 }

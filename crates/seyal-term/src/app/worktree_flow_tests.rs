@@ -385,7 +385,7 @@ fn from_a_pane_in_a_linked_worktree_of_a_bare_repository_a_name_alone_creates_an
         .iter()
         .map(|c| c.value.clone())
         .collect();
-    assert!(names.contains(&"feat".to_owned()) && names.contains(&"linked".to_owned()));
+    assert_eq!(names, ["feat"], "the hand-made sibling is not offered");
     let at = names.iter().position(|n| n == "feat").expect("feat");
     let form = app.form.as_mut().expect("form");
     form.fields[1].index = at;
