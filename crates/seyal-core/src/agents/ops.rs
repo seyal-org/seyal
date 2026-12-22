@@ -138,7 +138,11 @@ impl Runtime {
         })
     }
 
-    pub(super) fn send_chords(&self, sid: &str, chords: &[KeyPress]) -> Result<bool, crate::proto::ErrorBody> {
+    pub(super) fn send_chords(
+        &self,
+        sid: &str,
+        chords: &[KeyPress],
+    ) -> Result<bool, crate::proto::ErrorBody> {
         let s = self.get(sid)?;
         let gen_before = s.generation();
         for k in chords {

@@ -121,7 +121,10 @@ pub(crate) fn parse_rules(text: &str) -> Result<Vec<PolicyRule>, RuleError> {
             r.id = format!("rule{}", i + 1);
         }
         let Some(choice) = Choice::parse(&r.decision) else {
-            return Err(RuleError::new(format!("{}: decision is approve or deny", r.id)));
+            return Err(RuleError::new(format!(
+                "{}: decision is approve or deny",
+                r.id
+            )));
         };
         if choice == Choice::Approve && (r.rule.is_none() || r.digest.is_none()) {
             return Err(RuleError::new(format!(
@@ -212,7 +215,9 @@ pub(crate) fn decide(
             && g.uses_left != Some(0)
             && p.ancestors.iter().any(|a| a.0 == g.holder_session)
             && (g.kinds.is_empty() || g.kinds.iter().any(|k| k == p.kind))
-            && g.rules.iter().any(|(id, d)| *id == p.rule.id && *d == p.rule.digest());
+            && g.rules
+                .iter()
+                .any(|(id, d)| *id == p.rule.id && *d == p.rule.digest());
         (hit && may_decide(g.choice, p)).then(|| (g.choice, Decider::Grant(g.id.clone())))
     })
 }
@@ -287,7 +292,11 @@ fn prompt_digest(rule: &ScreenRule, lines: &[String]) -> String {
         h.update([0]);
         h.update(l.as_bytes());
     }
-    h.finalize().iter().take(8).map(|b| format!("{b:02x}")).collect()
+    h.finalize()
+        .iter()
+        .take(8)
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 fn word_list(p: &Value, key: &str) -> Result<Vec<String>, crate::proto::ErrorBody> {
@@ -297,11 +306,18 @@ fn word_list(p: &Value, key: &str) -> Result<Vec<String>, crate::proto::ErrorBod
     let a = v
         .as_array()
         .filter(|a| a.len() <= MAX_LIST)
-        .ok_or_else(|| err("invalid_params", format!("{key} is a list of up to {MAX_LIST}")))?;
+        .ok_or_else(|| {
+            err(
+                "invalid_params",
+                format!("{key} is a list of up to {MAX_LIST}"),
+            )
+        })?;
     a.iter()
         .map(|x| {
             x.as_str()
-                .filter(|s| !s.is_empty() && s.len() <= MAX_WORD && !s.chars().any(char::is_control))
+                .filter(|s| {
+                    !s.is_empty() && s.len() <= MAX_WORD && !s.chars().any(char::is_control)
+                })
                 .map(String::from)
                 .ok_or_else(|| err("invalid_params", format!("{key}: words of 1..={MAX_WORD}")))
         })
@@ -389,7 +405,10 @@ impl Runtime {
                 v.as_u64()
                     .filter(|n| (1..=MAX_GRANT_USES as u64).contains(n))
                     .ok_or_else(|| {
-                        err("invalid_params", format!("max_uses is 1..={MAX_GRANT_USES}"))
+                        err(
+                            "invalid_params",
+                            format!("max_uses is 1..={MAX_GRANT_USES}"),
+                        )
                     })? as u32,
             ),
         };
@@ -425,7 +444,9 @@ impl Runtime {
     }
 
     fn x_approvals(self: &Arc<Self>, p: &Value) -> Value {
-        let limit = p["limit"].as_u64().map_or(8, |n| n.clamp(1, MAX_SHOWN as u64)) as usize;
+        let limit = p["limit"]
+            .as_u64()
+            .map_or(8, |n| n.clamp(1, MAX_SHOWN as u64)) as usize;
         let now = Instant::now();
         let (grants, records, pending) = self.x_inner(|i| {
             let grants: Vec<Value> = i
@@ -448,7 +469,13 @@ impl Runtime {
                 .collect();
             (
                 grants,
-                i.approvals.records.iter().rev().take(limit).cloned().collect::<Vec<_>>(),
+                i.approvals
+                    .records
+                    .iter()
+                    .rev()
+                    .take(limit)
+                    .cloned()
+                    .collect::<Vec<_>>(),
                 pending,
             )
         });
@@ -594,13 +621,23 @@ impl Runtime {
         });
         match step {
             Step::Idle => Ok(()),
-            Step::Poll(id) => self.poll_request(name, session, &digest, &rule, &view, ancestors, &id),
-            Step::Retry(choice, decider, request) => {
-                self.apply(name, session, &digest, &rule, choice, decider, request.as_deref(), ancestors)
+            Step::Poll(id) => {
+                self.poll_request(name, session, &digest, &rule, &view, ancestors, &id)
             }
+            Step::Retry(choice, decider, request) => self.apply(
+                name,
+                session,
+                &digest,
+                &rule,
+                choice,
+                decider,
+                request.as_deref(),
+                ancestors,
+            ),
             Step::Escalate => {
                 // The keys went out and the same prompt is still there: a person must look.
-                let id = self.open_request(name, session, kind, &digest, &rule, &lines, ancestors)?;
+                let id =
+                    self.open_request(name, session, kind, &digest, &rule, &lines, ancestors)?;
                 self.x_inner(|i| {
                     if let Some(r) = i.approvals.routes.get_mut(session) {
                         r.escalated = true;
@@ -629,7 +666,12 @@ impl Runtime {
                     .x_inner(|i| i.manifest.active.clone())
                     .blocked_matches(kind, text)
                     != 1;
-                let prompt = Prompt { kind, rule: &rule, ambiguous, ancestors };
+                let prompt = Prompt {
+                    kind,
+                    rule: &rule,
+                    ambiguous,
+                    ancestors,
+                };
                 let decided = decide(&prompt, &rules, &grants, Instant::now());
                 let can_answer = !rule.approve_keys.is_empty() || !rule.deny_keys.is_empty();
                 // No keys to type: the person answers in the agent's own pane (attention).
@@ -638,9 +680,7 @@ impl Runtime {
                 } else {
                     None
                 };
-                let decision = decided
-                    .as_ref()
-                    .map(|(c, d)| (*c, decider_json(d)));
+                let decision = decided.as_ref().map(|(c, d)| (*c, decider_json(d)));
                 self.x_inner(|i| {
                     i.approvals.routes.insert(
                         session.to_string(),
@@ -664,7 +704,9 @@ impl Runtime {
                     )
                 });
                 if let Some((choice, decider)) = decision {
-                    return self.apply(name, session, &digest, &rule, choice, decider, None, ancestors);
+                    return self.apply(
+                        name, session, &digest, &rule, choice, decider, None, ancestors,
+                    );
                 }
                 Ok(())
             }
@@ -745,7 +787,16 @@ impl Runtime {
                         r.decision = Some((choice, decider.clone()));
                     }
                 });
-                self.apply(name, session, digest, rule, choice, decider, Some(id), ancestors)
+                self.apply(
+                    name,
+                    session,
+                    digest,
+                    rule,
+                    choice,
+                    decider,
+                    Some(id),
+                    ancestors,
+                )
             }
             Status::Expired | Status::Cancelled => {
                 let lines = self.route_lines(session);
@@ -754,7 +805,8 @@ impl Runtime {
                     "outcome": "request_ended", "prompt": tail_lines(&lines)}));
                 if status == Status::Expired {
                     let kind = view["kind"].as_str().unwrap_or("");
-                    let again = self.open_request(name, session, kind, digest, rule, &lines, ancestors)?;
+                    let again =
+                        self.open_request(name, session, kind, digest, rule, &lines, ancestors)?;
                     self.x_inner(|i| {
                         if let Some(r) = i.approvals.routes.get_mut(session) {
                             r.request = Some(again);
@@ -774,7 +826,9 @@ impl Runtime {
         if view["lifecycle_state"] != "blocked" {
             return;
         }
-        let Some(session) = view["session"].as_str() else { return };
+        let Some(session) = view["session"].as_str() else {
+            return;
+        };
         let id = self.x_inner(|i| {
             i.approvals
                 .routes
@@ -801,13 +855,25 @@ impl Runtime {
     }
 
     fn route_lines(&self, session: &str) -> Vec<String> {
-        self.x_inner(|i| i.approvals.routes.get(session).map(|r| r.lines.clone()).unwrap_or_default())
+        self.x_inner(|i| {
+            i.approvals
+                .routes
+                .get(session)
+                .map(|r| r.lines.clone())
+                .unwrap_or_default()
+        })
     }
 
     /// Claims the route for one answer. Everything that decides it (revocation, expiry and use of a
     /// grant, the holder still being an ancestor, the rule still present) is checked in the same
     /// critical section as the claim, so no second answer and no revoked grant gets through.
-    fn claim(&self, session: &str, digest: &str, decider: &Value, ancestors: &[(String, Option<String>)]) -> Result<(), &'static str> {
+    fn claim(
+        &self,
+        session: &str,
+        digest: &str,
+        decider: &Value,
+        ancestors: &[(String, Option<String>)],
+    ) -> Result<(), &'static str> {
         let rules = self.rules_setting().unwrap_or_default();
         self.x_inner(|i| {
             let r = i.approvals.routes.get_mut(session).ok_or("no_route")?;
@@ -879,7 +945,17 @@ impl Runtime {
             || det.state != "blocked"
             || now_digest.as_deref() != Some(digest)
         {
-            self.record_lines(name, session, digest, rule, None, decider, request, "stale_prompt", &lines);
+            self.record_lines(
+                name,
+                session,
+                digest,
+                rule,
+                None,
+                decider,
+                request,
+                "stale_prompt",
+                &lines,
+            );
             if let Some(id) = request {
                 self.withdraw_request(id, "prompt_changed");
             }
@@ -889,16 +965,24 @@ impl Runtime {
         if self.x_human_check(session, false).is_err() {
             return Ok(());
         }
-        let chords: Vec<_> = choice.keys(rule).iter().filter_map(|k| parse_chord(k)).collect();
+        let chords: Vec<_> = choice
+            .keys(rule)
+            .iter()
+            .filter_map(|k| parse_chord(k))
+            .collect();
         if chords.is_empty() {
-            self.record_lines(name, session, digest, rule, None, decider, request, "no_keys", &lines);
+            self.record_lines(
+                name, session, digest, rule, None, decider, request, "no_keys", &lines,
+            );
             self.set_phase(session, Phase::Closed);
             return Ok(());
         }
         if let Err(why) = self.claim(session, digest, &decider, ancestors) {
             // Lost the race, or the permission went away: nothing is typed.
             if why != "already_decided" && why != "no_route" {
-                self.record_lines(name, session, digest, rule, None, decider, request, why, &lines);
+                self.record_lines(
+                    name, session, digest, rule, None, decider, request, why, &lines,
+                );
                 self.x_inner(|i| {
                     if let Some(r) = i.approvals.routes.get_mut(session) {
                         r.decision = None;
@@ -909,8 +993,14 @@ impl Runtime {
                 });
                 if request.is_none() {
                     // The automatic decision fell through: ask a person instead.
-                    let kind = self.agents.locked().get(name).map(|a| a.kind.clone()).unwrap_or_default();
-                    let id = self.open_request(name, session, &kind, digest, rule, &lines, ancestors)?;
+                    let kind = self
+                        .agents
+                        .locked()
+                        .get(name)
+                        .map(|a| a.kind.clone())
+                        .unwrap_or_default();
+                    let id =
+                        self.open_request(name, session, &kind, digest, rule, &lines, ancestors)?;
                     self.x_inner(|i| {
                         if let Some(r) = i.approvals.routes.get_mut(session) {
                             r.request = Some(id);
@@ -930,7 +1020,17 @@ impl Runtime {
                 })
             });
             if give_up {
-                self.record_lines(name, session, digest, rule, None, decider, request, "send_failed", &lines);
+                self.record_lines(
+                    name,
+                    session,
+                    digest,
+                    rule,
+                    None,
+                    decider,
+                    request,
+                    "send_failed",
+                    &lines,
+                );
                 self.x_inner(|i| {
                     if let Some(r) = i.approvals.routes.get_mut(session) {
                         r.decision = None;
@@ -940,7 +1040,17 @@ impl Runtime {
             }
             return Err(e);
         }
-        self.record_lines(name, session, digest, rule, Some(choice), decider, request, "sent", &lines);
+        self.record_lines(
+            name,
+            session,
+            digest,
+            rule,
+            Some(choice),
+            decider,
+            request,
+            "sent",
+            &lines,
+        );
         Ok(())
     }
 
@@ -980,14 +1090,26 @@ impl Runtime {
 
     /// After the keys of `agent.answer` went out.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn route_note_answer(&self, name: &str, session: &str, digest: &str, rule: &str, lines: &[String], request: Option<&str>, choice: &str, claimed_by: Option<&str>) {
+    pub(crate) fn route_note_answer(
+        &self,
+        name: &str,
+        session: &str,
+        digest: &str,
+        rule: &str,
+        lines: &[String],
+        request: Option<&str>,
+        choice: &str,
+        claimed_by: Option<&str>,
+    ) {
         if let Some(id) = request {
             self.withdraw_request(id, "answered_directly");
         }
-        self.push_record(json!({"agent": name, "session": session, "digest": digest, "rule": rule,
+        self.push_record(
+            json!({"agent": name, "session": session, "digest": digest, "rule": rule,
             "choice": Choice::parse(choice).map(Choice::name),
             "decider": {"type": "person", "by": who(claimed_by)},
-            "request": request, "outcome": "sent", "prompt": tail_lines(lines)}));
+            "request": request, "outcome": "sent", "prompt": tail_lines(lines)}),
+        );
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1076,10 +1198,22 @@ mod tests {
         }
     }
     fn anc() -> Vec<(String, Option<String>)> {
-        vec![("s-lead".into(), Some("lead".into())), ("s-root".into(), None)]
+        vec![
+            ("s-lead".into(), Some("lead".into())),
+            ("s-root".into(), None),
+        ]
     }
-    fn prompt<'a>(kind: &'a str, rule: &'a ScreenRule, anc: &'a [(String, Option<String>)]) -> Prompt<'a> {
-        Prompt { kind, rule, ambiguous: false, ancestors: anc }
+    fn prompt<'a>(
+        kind: &'a str,
+        rule: &'a ScreenRule,
+        anc: &'a [(String, Option<String>)],
+    ) -> Prompt<'a> {
+        Prompt {
+            kind,
+            rule,
+            ambiguous: false,
+            ancestors: anc,
+        }
     }
     fn rules_for(rule: &ScreenRule, decision: &str, extra: &str) -> Vec<PolicyRule> {
         parse_rules(&format!(
@@ -1093,7 +1227,10 @@ mod tests {
     #[test]
     fn rules_parse_and_an_approving_rule_must_name_its_prompt_and_digest() {
         assert!(parse_rules("").unwrap().is_empty());
-        assert!(parse_rules(r#"[{"rule":"x","digest":"d","decision":"approve","kind":"kind-a"}]"#).is_ok());
+        assert!(
+            parse_rules(r#"[{"rule":"x","digest":"d","decision":"approve","kind":"kind-a"}]"#)
+                .is_ok()
+        );
         assert!(parse_rules(r#"[{"rule":"x","decision":"approve"}]"#).is_err());
         assert!(parse_rules(r#"[{"decision":"approve"}]"#).is_err());
         assert!(parse_rules(r#"[{"decision":"deny"}]"#).is_ok());
@@ -1135,7 +1272,12 @@ mod tests {
         let a = anc();
         let base = screen_rule("ask", true, &["y"], &["n"]);
         let ok = |rule: &ScreenRule, ambiguous: bool| {
-            let p = Prompt { kind: "k", rule, ambiguous, ancestors: &a };
+            let p = Prompt {
+                kind: "k",
+                rule,
+                ambiguous,
+                ancestors: &a,
+            };
             decide(&p, &rules_for(&base, "approve", ""), &[], now).is_some()
         };
         assert!(ok(&base, false));
@@ -1145,7 +1287,10 @@ mod tests {
         assert!(!ok(&no_opt_in, false));
         let mut floating = base.clone();
         floating.last_line.clear();
-        assert!(!ok(&floating, false), "an unanchored prompt is never automated");
+        assert!(
+            !ok(&floating, false),
+            "an unanchored prompt is never automated"
+        );
         let mut keyless = base.clone();
         keyless.approve_keys.clear();
         assert!(!ok(&keyless, false));
@@ -1162,7 +1307,11 @@ mod tests {
         let a = anc();
         let p = prompt("kind-a", &rule, &a);
         let by = |root: &str, kind: &str| {
-            rules_for(&rule, "approve", &format!(r#","root":"{root}","kind":"{kind}""#))
+            rules_for(
+                &rule,
+                "approve",
+                &format!(r#","root":"{root}","kind":"{kind}""#),
+            )
         };
         assert!(decide(&p, &by("lead", "kind-a"), &[], now).is_some());
         assert!(decide(&p, &by("nobody", "kind-a"), &[], now).is_none());

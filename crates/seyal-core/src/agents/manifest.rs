@@ -59,8 +59,16 @@ impl Rule {
     /// Digest of everything that decides what the rule matches and types; a user rule or grant is
     /// bound to it, so a redefined rule of the same id stops being covered.
     pub fn digest(&self) -> String {
-        let j = serde_json::json!([self.id, self.state, self.contains, self.last_line, self.tail,
-            self.approve_keys, self.deny_keys, self.auto]);
+        let j = serde_json::json!([
+            self.id,
+            self.state,
+            self.contains,
+            self.last_line,
+            self.tail,
+            self.approve_keys,
+            self.deny_keys,
+            self.auto
+        ]);
         sha_hex(&[&j.to_string()])[..16].to_string()
     }
 }
@@ -1481,11 +1489,12 @@ impl Loaded {
                 let n = rule.tail.min(low.len());
                 let joined = low[..n].join("\n");
                 let last = low[..n].iter().map(|l| l.trim()).find(|l| !l.is_empty());
-                rule.contains.iter().all(|c| joined.contains(&c.to_lowercase()))
+                rule.contains
+                    .iter()
+                    .all(|c| joined.contains(&c.to_lowercase()))
                     && (rule.last_line.is_empty()
-                        || last.is_some_and(|l| {
-                            rule.last_line.iter().any(|w| l == w.to_lowercase())
-                        }))
+                        || last
+                            .is_some_and(|l| rule.last_line.iter().any(|w| l == w.to_lowercase())))
             })
             .count()
     }

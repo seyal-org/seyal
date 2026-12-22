@@ -605,7 +605,9 @@ impl Runtime {
                 // A routed agent prompt is answered by a person; an agent must not be able to
                 // dismiss it so that nobody is asked.
                 if a.cancel
-                    && r.review.as_ref().is_some_and(|v| v["kind"] == "agent_prompt")
+                    && r.review
+                        .as_ref()
+                        .is_some_and(|v| v["kind"] == "agent_prompt")
                     && !crate::access::current().has("approve")
                 {
                     return Err(err(

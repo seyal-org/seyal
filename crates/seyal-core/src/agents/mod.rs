@@ -24,10 +24,10 @@ use crate::{
     runtime::{CallResult, Runtime, err},
 };
 
+pub(crate) mod approval;
 pub mod attrib;
 pub mod discover;
 pub mod dispatch;
-pub(crate) mod approval;
 mod handover;
 pub mod integ;
 pub(crate) mod launch;
