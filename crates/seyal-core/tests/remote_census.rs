@@ -195,10 +195,29 @@ fn every_core_remote_command_site_is_listed() {
         let text = std::fs::read_to_string(f).unwrap();
         let lines = live_lines(&text);
         let rel = f.strip_prefix(crate_dir()).unwrap().display().to_string();
-        if rel == "src/remote/census.rs" || rel == "src/remote/audit.rs" {
-            // The table itself, and the record of remote activity, which describes the command
-            // of a call that already ran (it starts nothing).
+        if rel == "src/remote/audit.rs" {
+            // The record of remote activity describes the command of a call that already ran: it
+            // may build the same strings, but it must start nothing.
+            for (n, l) in lines.iter().enumerate() {
+                for t in [
+                    "Command::new(",
+                    ".spawn(",
+                    ".output(",
+                    "host_run(",
+                    "transport(",
+                    "t.run(",
+                    "remote::exec(",
+                    "write_file_run(",
+                ] {
+                    if l.contains(t) {
+                        unmarked.push(format!("{rel}:{}: starts a process: {}", n + 1, l.trim()));
+                    }
+                }
+            }
             continue;
+        }
+        if rel == "src/remote/census.rs" {
+            continue; // the table itself
         }
         let remote = rel.starts_with("src/remote");
         for (i, line) in lines.iter().enumerate() {

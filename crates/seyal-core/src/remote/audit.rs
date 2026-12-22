@@ -30,11 +30,17 @@ pub(crate) const DEFAULT_MAX_BYTES: u64 = 4 * 1024 * 1024;
 pub(crate) const DEFAULT_MAX_DAYS: u64 = 90;
 /// Longest command text kept in one record (characters); longer text is cut and marked.
 const MAX_COMMAND: usize = 4096;
+/// Longest id, host or idempotency key kept in one record (characters), cut and marked.
+const MAX_FIELD: usize = 256;
+/// Entries per list reply stay under this many bytes (a listing reply is 512 KiB).
+const LIST_PAGE: usize = 384 * 1024;
 /// Largest file read back (the setting's ceiling plus slack for a write in progress).
 const MAX_FILE: u64 = 65 * 1024 * 1024;
 /// JSON Lines per export page stay under this many bytes (a control reply is 64 KiB).
 const EXPORT_PAGE: usize = 48 * 1024;
 const DAY_MS: u64 = 86_400_000;
+// An export page and its reply envelope fit a control reply.
+const _: () = assert!(EXPORT_PAGE + 1024 < seyal_protocol::limits::CONTROL_FRAME_BYTES);
 
 /// One writer at a time, in this process.
 static WRITE: Mutex<()> = Mutex::new(());
@@ -150,14 +156,31 @@ fn outcome_of(r: &CallResult) -> Value {
 fn bytes_of(m: &str, p: &Value, r: &CallResult) -> Option<u64> {
     match (m, r) {
         ("host.copy_to" | "host.copy_from", Ok(v)) => v["bytes"].as_u64(),
-        ("remote.write_file", _) => p["text"].as_str().map(|t| t.len() as u64),
+        ("remote.write_file", Ok(_)) => p["text"].as_str().map(|t| t.len() as u64),
         ("remote.read_file", Ok(v)) => v["text"].as_str().map(|t| t.len() as u64),
         _ => None,
     }
 }
 
+thread_local! {
+    /// Set while Seyal itself closes work because the grant that started it ended.
+    static GRANT_ENDED: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `f`, recording any remote action it calls as closed by Seyal because `grant` ended
+/// (revoked or expired), not as anyone's request.
+pub(crate) fn as_grant_ended<T>(grant: &str, f: impl FnOnce() -> T) -> T {
+    let prev = GRANT_ENDED.with(|g| g.replace(Some(grant.to_string())));
+    let out = f();
+    GRANT_ENDED.with(|g| *g.borrow_mut() = prev);
+    out
+}
+
 /// Who asked, as the record names them.
 fn caller_of() -> Value {
+    if let Some(g) = GRANT_ENDED.with(|g| g.borrow().clone()) {
+        return json!({"kind": "system", "reason": "grant_ended", "grant": g});
+    }
     match crate::access::ambient() {
         Some(c) if c.token.is_some() => json!({"kind": "agent", "grant": c.token}),
         Some(c) if c.remote_grant => json!({"kind": "remote_grant"}),
@@ -184,7 +207,17 @@ fn last_seq(path: &Path) -> u64 {
         .rev()
         .filter_map(|l| serde_json::from_str::<Value>(l).ok())
         .find_map(|v| v["seq"].as_u64())
-        .unwrap_or(0)
+        // A damaged tail longer than the window: the readable records still number the next.
+        .unwrap_or_else(|| {
+            read_all(path)
+                .map(|(good, _)| {
+                    good.iter()
+                        .filter_map(|v| v["seq"].as_u64())
+                        .max()
+                        .unwrap_or(0)
+                })
+                .unwrap_or(0)
+        })
 }
 
 /// The readable records of the file, oldest first, and the count of lines that were not.
@@ -206,6 +239,21 @@ pub(crate) fn read_all(path: &Path) -> std::io::Result<(Vec<Value>, usize)> {
         }
     }
     Ok((good, damaged))
+}
+
+/// `s` cut to `max` characters, marked when cut.
+fn cut(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        return s.to_string();
+    }
+    s.chars().take(max).collect::<String>() + " [cut]"
+}
+
+/// The bytes `v` takes once its JSON line is itself a JSON string in a reply.
+fn reply_bytes(v: &Value) -> usize {
+    serde_json::to_string(&Value::String(v.to_string()))
+        .map(|s| s.len())
+        .unwrap_or(usize::MAX)
 }
 
 /// Rewrites the file with only the records newer than `cutoff_ms`, dropping the oldest until the
@@ -308,10 +356,10 @@ impl Runtime {
             return;
         };
         let prof = host.as_deref().and_then(|h| self.host(h).ok());
-        let mut command = self.scrub_text(&command_of(m, p, prof.as_ref()));
-        if command.chars().count() > MAX_COMMAND {
-            command = command.chars().take(MAX_COMMAND).collect::<String>() + " [cut]";
-        }
+        let command = cut(
+            &self.scrub_text(&command_of(m, p, prof.as_ref())),
+            MAX_COMMAND,
+        );
         let mut rec = json!({
             "time_ms": now_ms(),
             "action": m,
@@ -320,19 +368,19 @@ impl Runtime {
             "outcome": outcome_of(r),
         });
         if let Some(h) = &host {
-            rec["host_id"] = json!(h);
+            rec["host_id"] = json!(cut(h, MAX_FIELD));
         }
         if let Some(x) = &prof {
-            rec["host_label"] = json!(x.label);
+            rec["host_label"] = json!(cut(&x.label, MAX_FIELD));
         }
         if let Some(t) = p["host"].as_str().filter(|_| m.starts_with("remote.")) {
-            rec["host"] = json!(t);
+            rec["host"] = json!(cut(t, MAX_FIELD));
         }
         if let Some(b) = bytes_of(m, p, r) {
             rec["bytes"] = json!(b);
         }
         if let Some(k) = p["idempotency_key"].as_str() {
-            rec["idempotency_key"] = json!(self.scrub_text(k));
+            rec["idempotency_key"] = json!(cut(&self.scrub_text(k), MAX_FIELD));
         }
         let (max_bytes, max_days) = self.activity_limits();
         let _g = WRITE.lock().unwrap_or_else(|e| e.into_inner());
@@ -361,7 +409,7 @@ impl Runtime {
                 None => true,
                 Some("person") => v["caller"]["kind"] == "person",
                 Some("agent") => v["caller"]["kind"] == "agent",
-                Some(g) => v["caller"]["grant"] == g,
+                Some(g) => v["caller"]["grant"] == g || v["caller"]["approved_for"] == g,
             })
             .collect();
         Ok((picked, damaged))
@@ -371,7 +419,15 @@ impl Runtime {
         let limit = p["limit"].as_u64().unwrap_or(100).clamp(1, 1000) as usize;
         let (picked, damaged) = self.activity_select(p)?;
         let total = picked.len();
-        let entries: Vec<Value> = picked.into_iter().rev().take(limit).collect();
+        let mut entries: Vec<Value> = Vec::new();
+        let mut size = 0;
+        for e in picked.into_iter().rev().take(limit) {
+            size += e.to_string().len();
+            if size > LIST_PAGE && !entries.is_empty() {
+                break;
+            }
+            entries.push(e);
+        }
         let mut v = json!({"entries": entries, "total": total, "damaged": damaged});
         if damaged > 0 {
             v["note"] = json!(format!(
@@ -392,6 +448,8 @@ impl Runtime {
         let after = p["after"].as_u64().unwrap_or(0);
         let (picked, damaged) = self.activity_select(p)?;
         let mut jsonl = String::new();
+        // What the page takes inside the reply, where every quote and backslash is escaped again.
+        let mut size = 0;
         let mut count = 0;
         let mut next = Value::Null;
         let mut last = Value::Null;
@@ -400,12 +458,14 @@ impl Runtime {
             .filter(|v| v["seq"].as_u64().unwrap_or(0) > after)
         {
             let line = v.to_string() + "\n";
-            if jsonl.len() + line.len() > EXPORT_PAGE && count > 0 {
+            let bytes = reply_bytes(v);
+            if size + bytes > EXPORT_PAGE && count > 0 {
                 // More remains: the next page starts after the last record of this one.
                 next = last;
                 break;
             }
             jsonl.push_str(&line);
+            size += bytes;
             last = v["seq"].clone();
             count += 1;
         }
@@ -464,6 +524,19 @@ mod tests {
         let (good, _) = read_all(&q).unwrap();
         assert_eq!(good.len(), 1);
         assert_eq!(good[0]["time_ms"], now);
+    }
+
+    #[test]
+    fn the_largest_record_fits_one_export_reply() {
+        // Every character of the command and the fields escapes twice in the worst case.
+        let worst = "\u{1}\"".repeat(MAX_COMMAND / 2);
+        let f = "\"".repeat(MAX_FIELD * 2);
+        let rec = json!({"time_ms": 1u64, "seq": 1u64, "action": "host.api",
+            "caller": {"kind": "agent", "grant": cut(&f, MAX_FIELD)}, "command": cut(&worst, MAX_COMMAND),
+            "host_id": cut(&f, MAX_FIELD), "host_label": cut(&f, MAX_FIELD), "idempotency_key": cut(&f, MAX_FIELD),
+            "outcome": {"error": "outcome_uncertain", "uncertain": true}, "bytes": u64::MAX});
+        let page = reply_bytes(&rec) + 512;
+        assert!(page <= EXPORT_PAGE, "{page}");
     }
 
     #[test]

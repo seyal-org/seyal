@@ -334,3 +334,43 @@ fn seeded_fake_secrets_are_masked_and_export_works_over_mcp() {
     assert_eq!(v["count"], seeds.len());
     assert_eq!(v["jsonl"].as_str().unwrap().lines().count(), seeds.len());
 }
+
+#[test]
+fn quote_heavy_records_export_over_the_socket_and_long_fields_are_cut() {
+    let (r, sock, d) = start_daemon("activity-socket");
+    let h = add(&r, "sock", "sock.example", json!({}));
+    ok(&r, "host.connect", json!({"host_id": h}));
+    let quotes = "\"\\".repeat(2500);
+    for _ in 0..30 {
+        let _ = r.call(
+            "host.api",
+            json!({"host_id": h, "method": "core.info", "params": {"q": quotes}}),
+        );
+    }
+    // A refused call with an oversized key is still recorded, with the key cut.
+    let _ = r.call(
+        "host.exec",
+        json!({"host_id": h, "command": "true", "idempotency_key": "k".repeat(60_000)}),
+    );
+    let text = std::fs::read_to_string(d.join("ext/remote-activity.jsonl")).unwrap();
+    let longest = text.lines().map(str::len).max().unwrap();
+    assert!(longest < 32 * 1024, "{longest}");
+    let mut c = Client::connect(&sock).unwrap();
+    let (mut after, mut seen, mut pages) = (0, 0, 0);
+    loop {
+        let page = c
+            .call("activity.remote_export", json!({"after": after}))
+            .unwrap();
+        pages += 1;
+        seen += page["jsonl"].as_str().unwrap().lines().count();
+        match page["next"].as_u64() {
+            Some(n) => after = n,
+            None => break,
+        }
+    }
+    assert_eq!(seen, 31);
+    assert!(pages > 1);
+    let last = c.call("activity.remote_list", json!({"limit": 1})).unwrap();
+    let key = last["entries"][0]["idempotency_key"].as_str().unwrap();
+    assert!(key.ends_with(" [cut]") && key.len() < 300, "{}", key.len());
+}
