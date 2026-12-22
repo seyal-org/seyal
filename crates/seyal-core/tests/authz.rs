@@ -46,6 +46,8 @@ fn reader(sessions: &[&str]) -> Caller {
         hosts: Some(vec![]),
         actions: None,
         token: None,
+        approved_for: None,
+        remote_grant: false,
     }
 }
 
@@ -684,6 +686,8 @@ fn the_embedded_and_daemon_boundaries_deny_the_same_cases_with_the_same_codes() 
         hosts: None,
         actions: None,
         token: None,
+        approved_for: None,
+        remote_grant: false,
         trust: Trust::Managed,
     };
     let outcome = |r: Result<Value, ClientError>| match r {
@@ -791,6 +795,8 @@ fn scoped(scopes: &[&str]) -> Caller {
         hosts: None,
         actions: None,
         token: None,
+        approved_for: None,
+        remote_grant: false,
     }
 }
 
@@ -872,6 +878,8 @@ fn composed_paths_run_as_the_initiating_caller_flow_script_subscription_bridge_a
         hosts: Some(vec![hid.clone()]),
         actions: None,
         token: None,
+        approved_for: None,
+        remote_grant: false,
     };
     let work = rt.call("work.list", json!({})).unwrap();
     let before = seq(&rt);

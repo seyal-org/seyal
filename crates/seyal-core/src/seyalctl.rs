@@ -81,6 +81,7 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
             }
         }
     }
+    let limits = take_limits(&mut args);
     let mut args = args.into_iter();
     let socket = std::env::var_os("SEYAL_SOCKET")
         .map(Into::into)
@@ -89,6 +90,9 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
         eprintln!("{USAGE}");
         std::process::exit(2);
     };
+    if let Some(limits) = limits {
+        return run_action(&method, args.next(), &socket, json, Some(&limits));
+    }
     if standalone
         && matches!(
             method.as_str(),
@@ -512,7 +516,38 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
     if standalone {
         return run_standalone(&method, args.next(), json);
     }
-    let params: Value = match args.next() {
+    run_action(&method, args.next(), &socket, json, None)
+}
+
+/// Takes `--limits <json>` off the front of `args`: what another Seyal sends with a call it makes
+/// for a caller that holds less than everything (`host.api`). `core.restrict` parameters; they
+/// must name scopes and actions, so a malformed one never means "no limits".
+fn take_limits(args: &mut Vec<String>) -> Option<Value> {
+    use crate::remote::host_calls::LIMITS;
+    if args.first().is_none_or(|a| a != LIMITS) {
+        return None;
+    }
+    let limits = args
+        .get(1)
+        .and_then(|l| serde_json::from_str::<Value>(l).ok())
+        .filter(|l| l["scopes"].is_array() && l["actions"].is_array());
+    let Some(limits) = limits else {
+        eprintln!("invalid_params: {LIMITS} takes a JSON object with scopes and actions");
+        std::process::exit(2);
+    };
+    args.drain(..2);
+    Some(limits)
+}
+
+/// One action over the socket, held to `limits` when given.
+fn run_action(
+    method: &str,
+    params: Option<String>,
+    socket: &std::path::Path,
+    json: bool,
+    limits: Option<&Value>,
+) -> anyhow::Result<()> {
+    let params: Value = match params {
         Some(p) => match serde_json::from_str(&p) {
             Ok(v) => v,
             Err(e) => {
@@ -522,9 +557,15 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
         },
         None => Value::Object(Default::default()),
     };
-    let mut c = connect(&socket);
+    let mut c = connect(socket);
+    if let Some(limits) = limits
+        && let Err(e) = crate::remote::host_calls::narrow(&mut c, limits)
+    {
+        eprintln!("{}: {}", e.code, e.message);
+        std::process::exit(crate::remote::host_calls::NOT_CALLED);
+    }
     // `call_listing` only walks registered read-only listing methods without explicit page params.
-    match seyal_client::Calls::call_listing(&mut c, &method, params) {
+    match seyal_client::Calls::call_listing(&mut c, method, params) {
         Ok(v) => {
             println!(
                 "{}",

@@ -537,7 +537,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                     "allow" => {
                         // A granted caller never receives credentials from the clipboard.
                         let text = rt.st.clipboard.locked().clone();
-                        let shown = if caller.token.is_some() {
+                        let shown = if caller.is_grant() {
                             text.as_deref().map(|t| rt.redact_text(t))
                         } else {
                             text.clone()

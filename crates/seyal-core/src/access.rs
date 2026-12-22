@@ -239,7 +239,7 @@ pub(crate) fn spawn_creates(method: &str, p: &Value) -> bool {
 /// `clipboard` choice when the grant is made). Callers with no grant (the person at the CLI or
 /// the app) are governed by `clipboard.policy` alone.
 pub fn clipboard_allowed(caller: &Caller, direction: &str) -> bool {
-    caller.token.is_none()
+    !caller.is_grant()
         || caller.actions.as_ref().is_some_and(|l| {
             l.iter()
                 .any(|a| a == &format!("clipboard.request:{direction}"))
@@ -268,6 +268,15 @@ pub struct Caller {
     /// as alive as its token: `sched::run_as` stops when it is revoked or expired.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub token: Option<String>,
+    /// The grant that asked for the approved call this caller runs. The call is a person's
+    /// decision, so it is not held to that grant's limits (`token` stays empty), but what it
+    /// starts or leaves waiting is the grant's and ends with it: see [`Caller::grant`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approved_for: Option<String>,
+    /// Acts for a grant of another machine, which sent it here (`host.api`, `core.restrict
+    /// {grant:true}`). That grant's id means nothing on this one, so `token` stays empty.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub remote_grant: bool,
 }
 
 impl Caller {
@@ -289,7 +298,31 @@ impl Caller {
             hosts: None,
             actions: None,
             token: None,
+            approved_for: None,
+            remote_grant: false,
         }
+    }
+
+    /// The grant this caller's work lives and ends with: its own token, or the one an approved
+    /// call was made for. `None` for a person and for the embedding application.
+    pub fn grant(&self) -> Option<&str> {
+        self.token.as_deref().or(self.approved_for.as_deref())
+    }
+
+    /// Whether a grant is calling, of this machine or another, and not a person: what only a
+    /// person may do is refused to it whatever its scopes.
+    pub fn is_grant(&self) -> bool {
+        self.token.is_some() || self.remote_grant
+    }
+
+    /// Every scope, no limit on targets or actions and no grant: what a fresh connection holds.
+    pub(crate) fn unlimited(&self) -> bool {
+        ALL_SCOPES
+            .iter()
+            .all(|s| self.scopes.iter().any(|x| x == s))
+            && !self.restricted()
+            && self.actions.is_none()
+            && !self.is_grant()
     }
 
     pub fn has(&self, scope: &str) -> bool {
@@ -401,8 +434,14 @@ pub fn as_embedding<T>(f: impl FnOnce() -> T) -> T {
 impl Caller {
     /// The identity under which one approved call runs: only the scope that action needs, and,
     /// when the action names targets, only the targets the person approved. No other scope or
-    /// target, so work the action starts cannot reach beyond it.
-    pub(crate) fn approved(action: &str, scope: &str, params: &Value) -> Caller {
+    /// target, so work the action starts cannot reach beyond it, and it lasts no longer than the
+    /// grant `requester` holds.
+    pub(crate) fn approved(
+        requester: &Caller,
+        action: &str,
+        scope: &str,
+        params: &Value,
+    ) -> Caller {
         let (mut sessions, mut panes, mut hosts) = (None, None, None);
         for (param, kind) in target_params(action) {
             let v = params[param]
@@ -424,6 +463,8 @@ impl Caller {
             hosts,
             actions: None,
             token: None,
+            approved_for: requester.grant().map(String::from),
+            remote_grant: false,
         }
     }
 }
@@ -436,7 +477,7 @@ const KEY_CHANGES: &[&str] = &["keys.bind", "keys.unbind", "keys.reset", "keys.p
 
 /// Whether `method` is refused to `caller` whatever it names, because only a person may do it.
 pub(crate) fn person_only(caller: &Caller, method: &str) -> bool {
-    caller.token.is_some() && KEY_CHANGES.contains(&method)
+    caller.is_grant() && KEY_CHANGES.contains(&method)
 }
 
 impl Runtime {
@@ -566,7 +607,10 @@ mod tests {
 
     #[test]
     fn an_approved_identity_holds_one_scope_and_only_the_approved_targets() {
+        let mut asker = Caller::full();
+        asker.token = Some("t7".into());
         let c = Caller::approved(
+            &asker,
             "session.close",
             "control",
             &json!({"session": "s1", "pane": "p9"}),
@@ -574,13 +618,19 @@ mod tests {
         assert_eq!(c.scopes, ["control"]);
         assert_eq!(c.sessions, Some(vec!["s1".to_string()]));
         // `pane` is not a declared target of session.close: it grants nothing.
-        assert_eq!((c.panes, c.hosts), (None, None));
+        assert_eq!((&c.panes, &c.hosts), (&None, &None));
         assert_eq!(c.trust, Trust::Managed);
+        // It lives as long as the asker's grant without being held to that token's own limits, and
+        // so does an approval asked for from inside an approved call.
+        assert_eq!((c.token.as_deref(), c.grant()), (None, Some("t7")));
+        let again = Caller::approved(&c, "work.create", "control", &json!({}));
+        assert_eq!(again.grant(), Some("t7"));
         // A targeted action whose target is missing from the params reaches nothing.
-        let none = Caller::approved("session.close", "control", &json!({}));
+        let none = Caller::approved(&Caller::full(), "session.close", "control", &json!({}));
         assert_eq!(none.sessions, Some(vec![]));
         // An untargeted action keeps no target limit (the gate denies it to restricted callers).
-        let free = Caller::approved("work.create", "control", &json!({}));
+        let free = Caller::approved(&Caller::full(), "work.create", "control", &json!({}));
+        assert_eq!(free.grant(), None);
         assert!(!free.restricted());
     }
 }

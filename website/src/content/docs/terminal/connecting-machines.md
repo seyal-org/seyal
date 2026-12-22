@@ -93,6 +93,8 @@ seyal --ctl forward.list '{"host_id":"HOST_ID"}'
 
 Close the forward with `forward.close` and its returned `forward_id`. For file transfers, `host.copy_to` and `host.copy_from` verify the copy and require an explicit choice to overwrite. If the host has a compatible Seyal runtime, use `host.api` to call supported actions there.
 
+**Not in release 2026.12.16.** A call made with a token keeps that token's limits on the other machine. It holds the same scopes there and can run only the action you named. If the token is limited to some sessions, panes or hosts here, it reaches none on the other machine. A token also cannot use the other machine's clipboard, erase its timeline or change its key bindings. Update Seyal on both machines: an older one answers such a call with `missing_feature` and runs nothing. Calls you make yourself from the window or a terminal outside Seyal work with either version.
+
 ## Recover a dropped connection
 
 If a remote write returns `outcome_uncertain`, inspect the remote state before retrying. A lost response can follow a successful write. See [CLI error handling](/reference/cli/) and the [upgrade notes](https://github.com/seyal-org/seyal/blob/v2026.12.16/docs/upgrade.md).

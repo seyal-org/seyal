@@ -308,8 +308,7 @@ impl Runtime {
                 // A key binding runs with the window's authority, not its writer's. Managed
                 // callers may reload permitted settings, but may not install, replace or clear
                 // the config-file key layer.
-                let apply_keys =
-                    crate::access::ambient().is_none_or(|caller| caller.token.is_none());
+                let apply_keys = crate::access::ambient().is_none_or(|caller| !caller.is_grant());
                 let stamp = if from_file {
                     let (wanted, default) = self.config_path(p)?;
                     let path = if default || !wanted.exists() {

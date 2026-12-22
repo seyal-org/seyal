@@ -323,7 +323,7 @@ impl Runtime {
                 }
                 // A grant is an agent, not the person at the keyboard: whatever origin it claims,
                 // its writes are held to the remote-origin rule (clipboard.remote_write).
-                let granted = crate::access::current().token.is_some();
+                let granted = crate::access::current().is_grant();
                 let remote = match a.origin.as_deref().unwrap_or("local") {
                     "local" if granted => true,
                     "local" => false,
