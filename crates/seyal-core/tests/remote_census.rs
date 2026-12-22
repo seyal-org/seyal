@@ -81,6 +81,12 @@ const TERM_CALLS: &[(&str, &str, usize, &str)] = &[
         "handling the answer to the Keys view's read without an event loop (calls nothing)",
     ),
     (
+        "app/commands.rs",
+        "sshkey.list",
+        1,
+        "the Keys view's read could not be queued: shows the reason (calls nothing)",
+    ),
+    (
         "connections.rs",
         "host.status",
         2,

@@ -145,6 +145,10 @@ fn agent_line(agent: &Value) -> AgentLine {
         Some("empty") => (format!("{prefix}: no keys loaded"), false),
         Some("not_configured") if !external => ("No agent configured".to_owned(), false),
         Some("not_configured") => (format!("{prefix}: not configured"), false),
+        Some("not_checked") => (
+            format!("{prefix}: not checked (listing took too long)"),
+            false,
+        ),
         _ => (format!("{prefix}: not running"), false),
     };
     AgentLine { text, up }
@@ -529,12 +533,16 @@ impl App {
         }
         match reply.get("error") {
             Some(error) => {
+                self.conn.keys.list = None;
                 self.conn.keys.error = Some(problem(
                     error["code"].as_str().unwrap_or("failed"),
                     error["message"].as_str().unwrap_or(""),
                 ));
             }
-            None => self.conn.keys.list = Some(parse_list(reply)),
+            None => {
+                self.conn.keys.error = None;
+                self.conn.keys.list = Some(parse_list(reply));
+            }
         }
         self.force_dirty = true;
     }
