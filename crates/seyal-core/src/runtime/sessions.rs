@@ -42,6 +42,12 @@ impl SavedHostPlacement {
     }
 }
 
+/// Layout ids a saved-host launch took before its program started (the tab only for a new tab).
+pub(crate) struct HeldIds {
+    pane: String,
+    tab: Option<String>,
+}
+
 #[derive(Debug)]
 pub(crate) struct SavedHostPlacementResult {
     pub pane: String,
@@ -313,6 +319,22 @@ impl Runtime {
         placement: SavedHostPlacement,
         metadata: crate::runtime::state::SessMeta,
     ) -> Result<SavedHostPlacementResult, ErrorBody> {
+        // The layout ids first: a launch refused for them never starts ssh.
+        let held = {
+            let mut model = self.model.locked();
+            match &placement {
+                SavedHostPlacement::Split { .. } => model
+                    .issue_pane_id()
+                    .map(|pane| HeldIds { pane, tab: None }),
+                SavedHostPlacement::NewTab { .. } => {
+                    model.issue_tab_ids().map(|(tab, pane)| HeldIds {
+                        pane,
+                        tab: Some(tab),
+                    })
+                }
+            }
+            .map_err(crate::layout::LayoutError::into_error)?
+        };
         self.spawn_session_transaction(
             id,
             argv,
@@ -323,7 +345,7 @@ impl Runtime {
             PaneRef::Uncredentialed,
             metadata,
             None,
-            Some(placement),
+            Some((placement, held)),
         )?
         .ok_or_else(|| err("internal", "saved-host placement was not committed"))
     }
@@ -343,7 +365,7 @@ impl Runtime {
         pane: PaneRef<'_>,
         metadata: crate::runtime::state::SessMeta,
         incumbent: Option<&Arc<Session>>,
-        placement: Option<SavedHostPlacement>,
+        placement: Option<(SavedHostPlacement, HeldIds)>,
     ) -> Result<Option<SavedHostPlacementResult>, ErrorBody> {
         #[cfg(test)]
         if self
@@ -540,13 +562,13 @@ impl Runtime {
         }
         let mut model = placement.as_ref().map(|_| self.model.locked());
         let placement_commit = match (placement.as_ref(), model.as_mut()) {
-            (Some(target), Some(model)) => {
+            (Some((target, held)), Some(model)) => {
                 let saved = crate::layout::SavedHost {
                     id: metadata.saved_host_id.clone().unwrap_or_default(),
                     label: metadata.saved_host_label.clone().unwrap_or_default(),
                     endpoint: metadata.host.clone().unwrap_or_default(),
                 };
-                commit_saved_host_placement(model, id, target, saved).map(|result| {
+                commit_saved_host_placement(model, id, target, held, saved).map(|result| {
                     if let Some(before) = shape_before.as_ref() {
                         model.remember_active_tab();
                         model.settle_topology(before, balance.unwrap_or(true));
@@ -995,6 +1017,7 @@ fn commit_saved_host_placement(
     model: &mut crate::layout::Model,
     session: &str,
     placement: &SavedHostPlacement,
+    held: &HeldIds,
     saved_host: crate::layout::SavedHost,
 ) -> Result<SavedHostPlacementResult, ErrorBody> {
     let (pane, tab) = match placement {
@@ -1012,6 +1035,8 @@ fn commit_saved_host_placement(
                 })
                 .map(|tab| tab.id.clone())
                 .ok_or_else(|| err("not_found", format!("no pane {anchor}")))?;
+            // The pane id taken before ssh started (released with the session on failure).
+            model.hold_pane(session, &held.pane);
             let pane = model
                 .split(anchor, *dir, 0.5, session)
                 .map_err(super::layout_call::le)?;
@@ -1021,8 +1046,13 @@ fn commit_saved_host_placement(
             let workspace = model
                 .workspace_of_pane(anchor)
                 .ok_or_else(|| err("not_found", format!("no pane {anchor}")))?;
+            let tab = held
+                .tab
+                .clone()
+                .ok_or_else(|| err("internal", "new-tab placement without a tab id"))?;
+            model.hold_pane(session, &held.pane);
             let (tab, pane) = model
-                .create_tab_with_default(&workspace, None, "ssh", session)
+                .create_tab_held(&workspace, None, "ssh", session, tab)
                 .map_err(super::layout_call::le)?;
             (pane, tab)
         }

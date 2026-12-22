@@ -997,8 +997,13 @@ impl Runtime {
                 session.pids()
             };
             let approval = approvals.contains(&(pane.clone(), sid.clone()));
-            let header =
-                crate::panel_api::lifecycle_status(&session, is_remote, pids, agent, approval);
+            let header = crate::panel_api::lifecycle_status(
+                session.process_evidence(),
+                is_remote,
+                pids,
+                agent,
+                approval,
+            );
             let status = state_of(header, agent);
             let snap = cfg.snapshots.then(|| session.snapshot());
             let view = snap.as_ref().map(|s| View {

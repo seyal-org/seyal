@@ -203,6 +203,36 @@ pub struct Model {
     /// its pane at start. Taken by the next pane created for that session (not persisted).
     #[serde(skip)]
     reserved: std::collections::BTreeMap<String, String>,
+    /// How far ids may be issued, and how to make more durable (not persisted).
+    #[serde(skip)]
+    ids: IdLimit,
+}
+
+/// Records a durable id mark covering at least `need` (the highest id number an action needs)
+/// and returns the mark written, or why it could not (`LayoutError::Unavailable`).
+pub type IdReserve = std::sync::Arc<dyn Fn(u64) -> Result<u64, LayoutError> + Send + Sync>;
+
+/// The highest id number a durable mark covers, and the hook that raises it. With no hook (no
+/// state directory) ids are issued freely. Not layout state: models compare equal whatever it is.
+#[derive(Clone, Default)]
+pub(crate) struct IdLimit {
+    ceiling: u64,
+    reserve: Option<IdReserve>,
+}
+
+impl PartialEq for IdLimit {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl std::fmt::Debug for IdLimit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("IdLimit")
+            .field("ceiling", &self.ceiling)
+            .field("limited", &self.reserve.is_some())
+            .finish()
+    }
 }
 
 const TAB_HISTORY_MAX: usize = 64;
@@ -212,9 +242,23 @@ const FOCUS_HISTORY_MAX: usize = 32;
 pub enum LayoutError {
     NotFound(String),
     Invalid(String),
+    /// No id is reserved: its mark could not be recorded. Nothing was changed.
+    Unavailable(String),
 }
 
 type R<T> = Result<T, LayoutError>;
+
+impl LayoutError {
+    /// The reply for this error: the one mapping every caller uses.
+    pub(crate) fn into_error(self) -> crate::proto::ErrorBody {
+        use crate::runtime::err;
+        match self {
+            LayoutError::NotFound(m) => err("not_found", m),
+            LayoutError::Invalid(m) => err("invalid_params", m),
+            LayoutError::Unavailable(m) => err("unavailable", m),
+        }
+    }
+}
 
 /// Longest tab or workspace name, in bytes (a listing of many tabs must stay under a reply).
 pub const MAX_NAME: usize = 128;
@@ -296,7 +340,7 @@ mod tests {
 
     fn model() -> (Model, String, String, String) {
         let mut m = Model::default();
-        let w = m.create_workspace("main");
+        let w = m.create_workspace("main").unwrap();
         let (t, p) = m.create_tab(&w, "one", "s1").unwrap();
         (m, w, t, p)
     }

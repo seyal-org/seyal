@@ -480,7 +480,8 @@ impl App {
             let process = metadata.and_then(|row| row.process.as_deref());
             let tile = metadata.and_then(|row| row.tile.as_deref());
             let status = metadata.and_then(panels::PaneRow::agent_status);
-            let edge_status = status.filter(|_| self.appearance.show_status);
+            let outcome_shown = metadata.is_none_or(|row| row.attention.hidden.is_none()); // not cleared
+            let edge_status = status.filter(|_| self.appearance.show_status && outcome_shown);
             let card_body = chrome::rgb(if snap.screen.rows.is_empty() {
                 self.current_theme.background
             } else {
@@ -556,6 +557,7 @@ impl App {
             });
             let cwd = cwd.map(display_cwd).filter(|path| path != title);
             let location = self.pane_location(metadata);
+            let header_status = metadata.and_then(panels::PaneRow::header_status);
             chrome::header(
                 &mut underlay,
                 self,
@@ -566,7 +568,8 @@ impl App {
                     cwd: cwd.as_deref(),
                     process,
                     tile,
-                    status,
+                    status: header_status.as_ref().map(|(status, _)| *status),
+                    status_words: header_status.as_ref().map(|(_, words)| words.as_str()),
                     location: location.as_ref(),
                     likely_remote: metadata.is_some_and(|row| row.identity.likely_remote()),
                 },

@@ -285,8 +285,13 @@ impl App {
             Command::ClosePane => self.confirm_focused_pane_close(),
             Command::JumpToAttention => match self.rt.call("attention.jump", json!({})) {
                 Ok(v) if v["jumped"] == false => self.confirm("No agent is waiting for you"),
-                Ok(_) => {
-                    self.refresh_layout();
+                Ok(v) => {
+                    // Core has moved focus; the window follows through the same confirmed focus
+                    // change as a click, so keys typed meanwhile wait and reach the jumped-to pane.
+                    match v["pane"].as_str() {
+                        Some(pane) => self.reveal_pane(pane.to_owned()),
+                        None => self.refresh_layout(),
+                    }
                     self.force_dirty = true;
                 }
                 Err(e) => self.fail(&e.code, &e.message),

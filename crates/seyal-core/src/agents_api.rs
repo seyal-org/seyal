@@ -649,9 +649,11 @@ impl Runtime {
         // the state (the screen does) but is shown as stale, and the process is judged separately.
         // A pending approval or question stays fresh past the TTL (see `Report::is_fresh`).
         v["report"] = match &ag.report {
-            Some(r) => json!({"state": r.state, "seq": r.seq, "age_secs": r.at.elapsed().as_secs(),
+            Some(r) => {
+                json!({"state": r.state, "seq": r.seq, "id": r.id, "age_secs": r.at.elapsed().as_secs(),
                 "stale": ended || !r.is_fresh(Instant::now(), self.report_limits()), "ttl_secs": report_ttl().as_secs(),
-                "wait": r.wait.as_ref().map(|w| w.to_json(r.at.elapsed().as_millis() as u64))}),
+                "wait": r.wait.as_ref().map(|w| w.to_json(r.at.elapsed().as_millis() as u64))})
+            }
             None => Value::Null,
         };
         // From the same snapshot as the state: a process that exits while this view is built
@@ -1071,6 +1073,7 @@ impl Runtime {
             state: a.state,
             message,
             seq: a.seq,
+            id: crate::agent::next_report_id(),
             at: Instant::now(),
             wait,
             screen_gen,
@@ -1193,6 +1196,7 @@ impl Runtime {
                         lifetime: a.lifetime,
                         report: None,
                         submission_generation: 0,
+                        report_generation: 0,
                         submission_report: None,
                         submission_seq: 0,
                         awaiting_reported_idle: false,

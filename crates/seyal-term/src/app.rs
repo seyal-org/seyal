@@ -148,6 +148,9 @@ mod pane_close_flow;
 #[cfg(test)]
 #[path = "app/pane_close_tests.rs"]
 mod pane_close_tests;
+#[cfg(test)]
+#[path = "app/pane_menu_tests.rs"]
+mod pane_menu_tests;
 #[path = "panel_ctl.rs"]
 mod panel_ctl;
 #[cfg(test)]

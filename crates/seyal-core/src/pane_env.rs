@@ -57,6 +57,9 @@ pub(crate) enum PaneRef<'a> {
     None,
     /// A pane that is about to be created for the session: its id is reserved now.
     New,
+    /// A pane that is about to be created for the session, whose id the caller already issued
+    /// (with the rest of the action's ids, before the program starts).
+    Held(&'a str),
     /// A pane that exists and gets a new session.
     Existing(&'a str),
     /// An SSH child without Seyal runtime context or credentials.
@@ -105,6 +108,7 @@ pub(crate) fn add_pane_agent(
             lifetime: crate::agent::Lifetime::Persistent,
             report: None,
             submission_generation: 0,
+            report_generation: 0,
             submission_report: None,
             submission_seq: 0,
             awaiting_reported_idle: false,
@@ -206,7 +210,17 @@ impl Runtime {
         let has_session_context = !matches!(pane, PaneRef::Uncredentialed);
         let pane_id = match pane {
             PaneRef::None => None,
-            PaneRef::New => Some(self.model.locked().reserve_pane(session)),
+            // Before the program starts: a pane id is never handed out without a durable mark.
+            PaneRef::New => Some(
+                self.model
+                    .locked()
+                    .reserve_pane(session)
+                    .map_err(crate::layout::LayoutError::into_error)?,
+            ),
+            PaneRef::Held(p) => {
+                self.model.locked().hold_pane(session, p);
+                Some(p.to_string())
+            }
             PaneRef::Existing(p) => Some(p.to_string()),
             PaneRef::Uncredentialed | PaneRef::Resume => None,
         };

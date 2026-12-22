@@ -34,6 +34,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `term.font_family` | `"monospace"` | The font used inside every pane. Needs a monospaced font. |
 | `term.font_size` | `14` | Size of terminal text. |
 | `ui.pane_header` | `"minimal"` | The release palette calls `minimal`, `compact` and `detailed` **Pane Headers: Single Line**, **Pane Headers: Two Lines** and **Pane Headers: Three Lines**. The development branch uses one row in every mode, with **Pane Headers: Folder**, **Pane Headers: Program** and **Pane Headers: Folder and Program** presets. (**Not in release 2026.12.16**) |
+| `ui.pane_header_lines` | `1` | Rows in each pane header (1 to 3). `1` keeps the folder or program after the title. `2` moves them to a second row. `3` puts the folder on the second row and the program and status on the third, moving up a row when there is no folder to show. The terminal starts below the last row, and the header buttons stay on the first. Set it in the config file only, for example `pane_header_lines = 2` under `[ui]`. (**Not in release 2026.12.16**) |
 | `term.animations` | `true` | Animate panes and popovers. |
 | `term.reduced_motion` | `false` | Turn interface animations off. Seyal also honors the system’s reduced-motion preference and disables animations when macOS Increase Contrast is on at startup. |
 
@@ -125,6 +126,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `notify.sound_request` | `"ping"` | Sound name in Core’s alerts about blocked agents or pending approvals. The development desktop requests it for system notifications when set. (**Not in release 2026.12.16**) |
 | `notify.subagents` | `"suppress"` | Whether Core creates separate alerts for sub-agents. |
 | `ui.toasts` | `"important"` | Important shows errors, agents that need you or fail, and brief feedback. All adds finished-agent pop-ups. Off hides these pop-ups and prevents the background service from scheduling further agent notifications. Already scheduled notifications can still arrive. Requests remain in the inbox. (**Not in release 2026.12.16**) |
+| `ui.attention_snooze_minutes` | `60` | How long **Snooze** hides a pane's failed, exited or finished status, in minutes (1 to 1440). Set it in the config file only, for example `attention_snooze_minutes = 15` under `[ui]`. The status comes back quietly when the time is up, and at once if the pane shows a new outcome. (**Not in release 2026.12.16**) |
 | `term.bell` | `"visual"` | How a bell from a program is announced: its BEL, or (**Not in release 2026.12.16**) an OSC 9 or OSC 777 notification. |
 
 ### Privacy & recording

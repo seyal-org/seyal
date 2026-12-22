@@ -856,6 +856,51 @@ fn an_unreadable_id_mark_stops_new_sessions_instead_of_guessing() {
         .unwrap_err();
     assert_eq!(e.code, "unavailable");
     assert!(e.message.contains("layout-id-hwm"), "{}", e.message);
+    // Nor are pane, tab or workspace ids issued (#525): the refusal names the file to repair.
+    let e = rt
+        .call("workspace.create", json!({"name": "w"}))
+        .unwrap_err();
+    assert_eq!(e.code, "unavailable");
+    assert!(
+        e.message.contains("layout-id-hwm is corrupt")
+            && e.message
+                .contains("repair it in the state directory with a number at least as high"),
+        "{}",
+        e.message
+    );
+    assert_eq!(fs::read(d.join("layout-id-hwm")).unwrap(), b"not a number");
+}
+
+/// #525: a corrupt layout id mark is never replaced by a save. If it were, the next start would
+/// read the save's lower value and could issue again ids the lost mark covered.
+#[test]
+fn a_corrupt_layout_id_mark_survives_a_layout_save() {
+    let d = dir("rt-mark-save");
+    let ws = {
+        let rt = rt_in(&d);
+        let ws = rt.call("workspace.create", json!({"name": "w"})).unwrap()["workspace"].clone();
+        rt.shutdown(std::time::Duration::from_secs(5));
+        ws
+    };
+    fs::write(d.join("layout-id-hwm"), "not a number").unwrap();
+    let rt = rt_in(&d);
+    // A change that needs no id is accepted and saved.
+    rt.call(
+        "workspace.collapse",
+        json!({"workspace": ws, "collapsed": true}),
+    )
+    .unwrap();
+    rt.shutdown(std::time::Duration::from_secs(5));
+    let saved: Value = serde_json::from_slice(&fs::read(d.join("layout.json")).unwrap()).unwrap();
+    eprintln!(
+        "F11 | corrupt layout-id-hwm, id-free change saved | expected mark bytes unchanged, layout saved | observed mark={:?} collapsed={}",
+        String::from_utf8_lossy(&fs::read(d.join("layout-id-hwm")).unwrap()),
+        saved["model"]["workspaces"][0]["collapsed"]
+    );
+    assert_eq!(
+        saved["model"]["workspaces"][0]["collapsed"], true,
+        "{saved}"
+    );
     assert_eq!(fs::read(d.join("layout-id-hwm")).unwrap(), b"not a number");
 }
 

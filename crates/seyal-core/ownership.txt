@@ -124,6 +124,8 @@ runtime/specs kernel
 runtime/f19_state_tests.rs kernel
 runtime/call_path_tests.rs kernel
 runtime/idle_tests.rs kernel
+runtime/layout_ids.rs kernel
+runtime/layout_id_tests.rs kernel
 schema.rs kernel
 presentation.rs kernel
 api_schema.rs kernel

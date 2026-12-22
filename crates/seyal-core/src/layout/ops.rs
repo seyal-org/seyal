@@ -10,7 +10,7 @@ impl Model {
                 "ratio must be within 0.05..0.95".into(),
             ));
         }
-        let new = self.pane_id_for(session);
+        let new = self.pane_id_for(session)?;
         let tab = self.tab_of_pane(target)?;
         let ok = tab
             .root
@@ -602,7 +602,7 @@ impl Model {
         match self.activate_slot(slot) {
             Ok(id) => Ok((id, false)),
             Err(LayoutError::NotFound(_)) => {
-                let id = self.create_workspace(&format!("slot {slot}"));
+                let id = self.create_workspace(&format!("slot {slot}"))?;
                 self.set_slot(slot, &id)?;
                 Ok((id, true))
             }
@@ -757,7 +757,7 @@ impl Model {
         if alone {
             return Err(LayoutError::Invalid("pane is alone in its tab".into()));
         }
-        let id = self.id("t");
+        let id = self.id("t")?;
         let ws = &mut self.workspaces[wi];
         let mut tab = Tab::blank(id.clone(), title);
         tab.name_is_custom = name.is_some();
