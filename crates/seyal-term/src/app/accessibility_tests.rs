@@ -722,6 +722,53 @@ fn a_form_exposes_a_name_role_and_state_for_every_control() {
     assert!(run.is_disabled());
 }
 
+#[test]
+fn a_repository_field_reads_as_a_folder_box_with_a_list_and_a_result_reads_as_labelled_lines() {
+    use crate::app::form::{Choice, Control, Field, Form};
+    let mut one = Choice::new("/work/one", "one");
+    one.detail = Some("/work/one".into());
+    one.badge = Some("This pane".into());
+    let mut repo = Field::new(
+        "repo",
+        "Repository",
+        Control::Repository(vec![one, Choice::new("/work/two", "two")]),
+    );
+    repo.text = "/work/one".into();
+    let form = Form::new("worktree.create", "New Worktree", "Create", vec![repo]);
+    let nodes = overlay_nodes(AccessibleOverlay::Form(&form));
+    let find = |role: Role, label: &str| {
+        nodes
+            .iter()
+            .map(|(_, n)| n)
+            .find(|n| n.role() == role && n.label() == Some(label))
+            .unwrap_or_else(|| panic!("no {role:?} {label}"))
+    };
+    assert_eq!(
+        find(Role::TextInput, "Repository").value(),
+        Some("/work/one")
+    );
+    let list = find(Role::ListBox, "Known repositories");
+    assert_eq!(list.children().len(), 2);
+    let first = find(Role::ListBoxOption, "one, /work/one");
+    assert_eq!(first.is_selected(), Some(true));
+    assert_eq!(first.description(), Some("This pane"));
+    // The created result: each line is a label with its value, and the buttons say what they do.
+    let mut name = Field::new("name", "Name", Control::Value);
+    name.text = "feat".into();
+    let mut result = Form::new("worktree.created", "Worktree created", "Open", vec![name]);
+    result.cancel = "Done".into();
+    result.busy = false;
+    let nodes = overlay_nodes(AccessibleOverlay::Form(&result));
+    let line = nodes
+        .iter()
+        .map(|(_, n)| n)
+        .find(|n| n.role() == Role::Label && n.label() == Some("Name"))
+        .expect("the Name line");
+    assert_eq!(line.value(), Some("feat"));
+    assert!(nodes.iter().any(|(_, n)| n.label() == Some("Done")));
+    assert!(nodes.iter().any(|(_, n)| n.label() == Some("Open")));
+}
+
 /// Each id base has its own range, so no two kinds of node can share an id. Add new bases here.
 #[test]
 fn every_accessibility_id_base_is_distinct_and_leaves_room_for_its_rows() {

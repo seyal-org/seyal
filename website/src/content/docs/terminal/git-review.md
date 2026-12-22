@@ -17,6 +17,21 @@ seyal --ctl worktree.create '{"repo":"/absolute/path/to/project","name":"review-
 
 By default Seyal creates `worktrees/review-tests` inside the repository and uses the branch `seyal/review-tests`. To use a specific base or an existing branch, check `seyal --ctl help worktree.create`. You can also pass a worktree name to [agent.start](/agents/automation/#start-a-tracked-agent) to create its checkout when you launch the agent.
 
+## Create or remove one from the command palette
+
+**Not in release 2026.12.16.** Open the command palette and choose **New Worktree…**. The **Repository** box starts with the repository of the focused pane, so you can type only a name and press **Enter**. Under the box, Seyal lists each repository it knows once, by folder name and path: the repositories of your open local panes, and the ones where Seyal has created a worktree. A pane in a subfolder, or in another worktree of the same repository, shows as that repository. Press **Up** or **Down** in the box to move through the list, type a folder path, or choose **Choose…** to pick any other folder. A folder that is not a Git repository is refused with a message, and the form keeps what you typed.
+
+When the worktree is created, Seyal shows its name, branch and path. It does not open a tab by itself: choose **Open** to start a tab in it, or **Done** to leave. If creating fails, the form stays open with your entries and the reason.
+
+**Remove Worktree…** works the same way: choose the repository, then one of its worktrees. A checkout with changes asks you to type its name before removing it.
+
+The list comes from `worktree.repositories`, so a script sees the same repositories as the window. A connection limited to particular panes, sessions or hosts is refused it.
+
+```sh
+seyal --ctl worktree.repositories
+seyal --ctl worktree.repositories '{"worktrees":true}'
+```
+
 ## Review changes beside the terminal
 
 Press **Cmd+Shift+G** to open Changes for the focused pane’s checkout. Select a file to inspect its diff. Press **Enter** to open the selected diff in a pager pane, then **q** to close the pager. The development branch keeps the right panel closed by default, adds **Activity** beside **Changes** and **Files**, and lets you drag the panel’s left edge to resize it (**Not in release 2026.12.16**). If the panel does not appear in a narrow window, widen the window.

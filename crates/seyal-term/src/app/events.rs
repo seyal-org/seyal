@@ -493,6 +493,10 @@ impl ApplicationHandler<UserEvent> for App {
             }
             UserEvent::ChooseFolder(at) => self.run_folder_chooser(at),
             UserEvent::ActionComplete(name, value) => {
+                if self.worktree_form_complete(&name, &value) {
+                    self.force_dirty = true;
+                    return;
+                }
                 if name == "app.quit_all" && value.get("error").is_none() {
                     el.exit();
                     return;

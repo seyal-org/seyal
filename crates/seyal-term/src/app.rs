@@ -236,6 +236,8 @@ mod wake;
 mod windows;
 #[path = "workspaces.rs"]
 mod workspaces;
+#[path = "app/worktree_flow.rs"]
+mod worktree_flow;
 use self::accessibility::*;
 use self::appearance::{Appearance, PaneSignals};
 use self::backend::Backend;

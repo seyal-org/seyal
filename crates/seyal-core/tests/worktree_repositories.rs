@@ -168,6 +168,7 @@ fn a_folder_that_is_not_a_repository_is_refused_in_plain_words() {
         ("worktree.remove", json!({"repo": plain, "name": "x"})),
     ] {
         let e = rt.call(method, params).unwrap_err();
+        assert_eq!(e.code, "not_a_repository", "{method}");
         assert!(
             e.message.contains("is not a Git repository"),
             "{method}: {}",
@@ -180,6 +181,7 @@ fn a_folder_that_is_not_a_repository_is_refused_in_plain_words() {
             json!({"repo": plain.join("missing"), "name": "x"}),
         )
         .unwrap_err();
+    assert_eq!(e.code, "not_a_repository");
     assert!(
         e.message.contains("is not a folder that exists"),
         "{}",

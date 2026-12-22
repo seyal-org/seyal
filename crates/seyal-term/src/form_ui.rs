@@ -23,6 +23,20 @@ const OPTION: f32 = 30.0;
 const NOTE: f32 = 18.0;
 const GAP: f32 = 10.0;
 const GLYPH: f32 = 7.4;
+/// Known repositories shown under a repository box; the list scrolls to keep the chosen one in view.
+const REPOSITORY_ROWS: usize = 5;
+
+/// The listed repositories to draw: the first one shown, and how many.
+fn repository_window(field: &Field) -> (usize, usize) {
+    let count = field.options().len();
+    let shown = count.min(REPOSITORY_ROWS);
+    let at = field.repository_at().unwrap_or(0);
+    (
+        at.saturating_sub(shown.saturating_sub(1))
+            .min(count - shown),
+        shown,
+    )
+}
 
 /// Where one field's parts are.
 pub(super) struct FieldBox {
@@ -31,6 +45,8 @@ pub(super) struct FieldBox {
     pub control: UiRect,
     /// One rect per option of a choice or picker.
     pub options: Vec<UiRect>,
+    /// The option the first rect is for (a repository list shows a window of its options).
+    pub first_option: usize,
     /// Choose… for a folder, or the minus of a number stepper.
     pub aux: Option<UiRect>,
     /// The plus of a number stepper.
@@ -71,6 +87,7 @@ fn control_height(field: &Field) -> f32 {
     match &field.control {
         Control::Choice(_) => OPTION,
         Control::Pick(options) => OPTION * options.len().max(1) as f32,
+        Control::Repository(_) => INPUT + OPTION * repository_window(field).1 as f32,
         Control::Toggle => 28.0,
         _ => INPUT,
     }
@@ -139,6 +156,7 @@ pub(super) fn layout(form: &Form, width: f32, height: f32) -> Layout {
         let control_y = top + LABEL;
         let control_h = control_height(field);
         let mut options = Vec::new();
+        let mut first_option = 0;
         let mut aux = None;
         let mut aux2 = None;
         let mut control = [x, control_y, inner, control_h];
@@ -158,19 +176,28 @@ pub(super) fn layout(form: &Form, width: f32, height: f32) -> Layout {
                 }
             }
             Control::Folder => aux = Some([x + inner - 96.0, control_y, 96.0, INPUT]),
+            Control::Repository(_) => {
+                aux = Some([x + inner - 96.0, control_y, 96.0, INPUT]);
+                let (first, shown) = repository_window(field);
+                first_option = first;
+                for i in 0..shown {
+                    options.push([x, control_y + INPUT + i as f32 * OPTION, inner, OPTION]);
+                }
+            }
             Control::Number { .. } => {
                 control[2] = 160.0;
                 aux = Some([x + 164.0, control_y, INPUT, INPUT]);
                 aux2 = Some([x + 164.0 + INPUT + 4.0, control_y, INPUT, INPUT]);
             }
             Control::Toggle => control[2] = 48.0,
-            Control::Text => {}
+            Control::Text | Control::Value => {}
         }
         fields.push(FieldBox {
             index,
             label,
             control,
             options,
+            first_option,
             aux,
             aux2,
             note: [x, control_y + control_h + 2.0, inner, NOTE],
@@ -230,7 +257,7 @@ pub(super) fn hit(app: &App, width: f32, height: f32, p: crate::app::scene::Poin
     for f in &l.fields {
         if f.aux.is_some_and(inside) {
             return Some(match form.fields[f.index].control {
-                Control::Folder => Hit::Choose(f.index),
+                Control::Folder | Control::Repository(_) => Hit::Choose(f.index),
                 _ => Hit::Minus(f.index),
             });
         }
@@ -238,7 +265,7 @@ pub(super) fn hit(app: &App, width: f32, height: f32, p: crate::app::scene::Poin
             return Some(Hit::Plus(f.index));
         }
         if let Some(o) = f.options.iter().position(|r| inside(*r)) {
-            return Some(Hit::Field(f.index, Some(o)));
+            return Some(Hit::Field(f.index, Some(f.first_option + o)));
         }
         if inside(f.control) {
             return Some(Hit::Field(f.index, None));
@@ -362,6 +389,83 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
         text(scene, f.label, label, colors.primary, 13.0, true);
         match &field.control {
             Control::Text => input_box(scene, f.control, field, focused, &app.preedit, colors),
+            Control::Value => text(
+                scene,
+                f.control,
+                field.text.as_str(),
+                colors.primary,
+                14.0,
+                false,
+            ),
+            Control::Repository(options) => {
+                let mut box_rect = [f.control[0], f.control[1], f.control[2], INPUT];
+                box_rect[2] -= 104.0;
+                input_box(scene, box_rect, field, focused, &app.preedit, colors);
+                if let Some(a) = f.aux {
+                    if focused && form.on_choose {
+                        shape(scene, a, CLEAR, colors.chrome.accent, 8.0, 0.0);
+                    }
+                    paint_text(
+                        scene,
+                        UiText {
+                            rect: a,
+                            text: "Choose\u{2026}".into(),
+                            color: colors.chrome.accent,
+                            size: 14.0,
+                            weight: true,
+                            align_center: true,
+                            ..Default::default()
+                        },
+                    );
+                }
+                let chosen = field.repository_at();
+                for (k, r) in f.options.iter().enumerate() {
+                    let i = f.first_option + k;
+                    let Some(o) = options.get(i) else { break };
+                    let on = chosen == Some(i);
+                    if on {
+                        shape(
+                            scene,
+                            *r,
+                            tokens::accent_tint(colors.surface, colors.chrome.accent),
+                            CLEAR,
+                            7.0,
+                            0.0,
+                        );
+                    }
+                    let label = [r[0] + 10.0, r[1], 150.0, r[3]];
+                    text(scene, label, o.label.as_str(), colors.primary, 14.0, true);
+                    let badge_w = o.badge.as_ref().map_or(0.0, |b| option_width(b));
+                    if let Some(detail) = &o.detail {
+                        text(
+                            scene,
+                            [
+                                label[0] + 150.0,
+                                r[1],
+                                (r[2] - 10.0 - 150.0 - badge_w - 12.0).max(0.0),
+                                r[3],
+                            ],
+                            detail.as_str(),
+                            colors.muted,
+                            13.0,
+                            false,
+                        );
+                    }
+                    if let Some(badge) = &o.badge {
+                        paint_text(
+                            scene,
+                            UiText {
+                                rect: [r[0] + r[2] - badge_w - 8.0, r[1], badge_w, r[3]],
+                                text: badge.clone(),
+                                color: colors.chrome.accent,
+                                size: 12.0,
+                                align_right: true,
+                                ..Default::default()
+                            },
+                        );
+                    }
+                }
+            }
             Control::Folder => {
                 let mut box_rect = f.control;
                 box_rect[2] -= 104.0;
@@ -582,7 +686,7 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
     super::button(
         scene,
         l.cancel,
-        "Cancel",
+        form.cancel.as_str(),
         ButtonKind::Secondary,
         form.focus == form.cancel_stop(),
         false,
@@ -594,13 +698,16 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
         &run_label(form),
         ButtonKind::Primary,
         form.focus == form.submit_stop(),
-        form.blocked.is_some(),
+        form.blocked.is_some() || form.busy,
         colors,
     );
 }
 
 /// "Start claude" style: the submit word plus the chosen agent, when the form picks one.
 fn run_label(form: &Form) -> String {
+    if form.busy {
+        return "Working\u{2026}".into();
+    }
     match form.kind {
         crate::app::form::Kind::StartAgent { .. } => {
             form.fields.first().and_then(Field::picked).map_or_else(

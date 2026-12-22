@@ -49,7 +49,7 @@ fn read_prov(common: &Path, name: &str) -> Option<Value> {
 
 fn top_of(repo: &Path, trust: &[PathBuf]) -> R<PathBuf> {
     if !repo.is_dir() {
-        return Err(format!("{} is not a folder that exists", repo.display()));
+        return Err(format!("not_a_repository: {} is not a folder that exists", repo.display()));
     }
     // Checked before git runs: git itself refuses a repository owned by someone else.
     if !owner_ok(repo) && !trust.iter().any(|t| t == repo) {
@@ -60,7 +60,7 @@ fn top_of(repo: &Path, trust: &[PathBuf]) -> R<PathBuf> {
     }
     let top = PathBuf::from(git(repo, &["rev-parse", "--show-toplevel"], None).map_err(|e| {
         if e.contains("not a git repository") {
-            format!("{} is not a Git repository", repo.display())
+            format!("not_a_repository: {} is not a Git repository", repo.display())
         } else {
             e
         }

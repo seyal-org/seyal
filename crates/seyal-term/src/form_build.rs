@@ -36,6 +36,9 @@ pub(super) struct Context {
     /// The agent in the focused pane, and every live agent.
     pub agent: Option<String>,
     pub agents: Vec<Choice>,
+    /// The repositories Core lists for a worktree, and the focused pane's among them.
+    pub repositories: Vec<Choice>,
+    pub repository: Option<String>,
 }
 
 impl Context {
@@ -100,6 +103,7 @@ fn field_for(arg: &Value, ctx: &Context) -> Field {
             Control::Pick(ctx.options(kind).to_vec())
         }
         (_, Some("folder")) => Control::Folder,
+        (_, Some("repository")) => Control::Repository(ctx.repositories.clone()),
         ("boolean", _) => Control::Toggle,
         ("integer", _) => Control::Number {
             min: None,
@@ -146,6 +150,13 @@ fn field_for(arg: &Value, ctx: &Context) -> Field {
     }
     if arg["kind"] == "folder" {
         field.text = ctx.cwd.clone().unwrap_or_default();
+    }
+    // The focused pane's repository is the one to use unless another is chosen.
+    if arg["kind"] == "repository" {
+        field.text = ctx.repository.clone().unwrap_or_default();
+        field.help = Some(
+            "Choose a repository below, or type or choose another folder (Up and Down move through the list).".into(),
+        );
     }
     field
 }

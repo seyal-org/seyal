@@ -347,10 +347,43 @@ pub(super) fn accessibility_tree(
             for (index, field) in form.fields.iter().enumerate() {
                 use super::form::Control;
                 let id = take();
+                let mut after = None;
                 let mut node = match &field.control {
                     Control::Text | Control::Folder => {
                         let mut n = Node::new(Role::TextInput);
                         n.set_value(safe_text(&field.text, 400));
+                        n
+                    }
+                    // A result line: its label and value are read as they are.
+                    Control::Value => {
+                        let mut n = Node::new(Role::Label);
+                        n.set_value(safe_text(&field.text, 1000));
+                        n
+                    }
+                    // The folder box; the repositories under it follow as their own list.
+                    Control::Repository(options) => {
+                        let mut n = Node::new(Role::TextInput);
+                        n.set_value(safe_text(&field.text, 400));
+                        let chosen = field.repository_at();
+                        let list = take();
+                        let mut list_node = Node::new(Role::ListBox);
+                        list_node.set_label("Known repositories");
+                        let mut kids = Vec::new();
+                        for (i, option) in options.iter().enumerate() {
+                            let kid = take();
+                            let mut o = Node::new(Role::ListBoxOption);
+                            let path = option.detail.as_deref().unwrap_or("");
+                            o.set_label(safe_text(&format!("{}, {path}", option.label), 500));
+                            if let Some(badge) = &option.badge {
+                                o.set_description(safe_text(badge, 200));
+                            }
+                            o.set_selected(chosen == Some(i));
+                            nodes.push((kid, o));
+                            kids.push(kid);
+                        }
+                        list_node.set_children(kids);
+                        nodes.push((list, list_node));
+                        after = Some(list);
                         n
                     }
                     Control::Number { min, max, .. } => {
@@ -428,13 +461,18 @@ pub(super) fn accessibility_tree(
                 }
                 nodes.push((id, node));
                 members.push(id);
+                members.extend(after);
             }
             let cancel = take();
             let run = take();
             let mut c = Node::new(Role::Button);
-            c.set_label("Cancel");
+            c.set_label(safe_text(&form.cancel, 80));
             let mut r = Node::new(Role::Button);
             r.set_label(safe_text(&form.submit, 80));
+            if form.busy {
+                r.set_disabled();
+                r.set_description("Working");
+            }
             if let Some(reason) = &form.blocked {
                 r.set_disabled();
                 r.set_description(safe_text(reason, 200));

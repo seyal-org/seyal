@@ -41,6 +41,7 @@ pub const ERROR_CODES: &[&str] = &[
     "checkpoint_root_unproven",
     "nothing_to_verify",
     "untrusted_ownership",
+    "not_a_repository",
     "handoff_failed",
     "unavailable",
     "persist_failed",
