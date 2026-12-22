@@ -3,6 +3,7 @@
 // nothing else in the app writes them. Canonicals are SITE_URL + BASE_PATH + route, always with a trailing slash.
 import type { Metadata } from 'next';
 import { OG_HEIGHT, OG_IMAGES, OG_WIDTH, type OgId } from './og.ts';
+import { PRODUCT_DESCRIPTION } from './product.ts';
 
 export const SITE_NAME = 'Seyal';
 export const TITLE_MAX = 60;
@@ -43,7 +44,7 @@ export const MARKETING_SEO: Readonly<Record<string, Omit<PageSeo, 'route'>>> = {
     title: 'Seyal: a native terminal for Apple Silicon Macs',
     absoluteTitle: true,
     description:
-      'A native terminal for Apple Silicon Macs. Shells, coding agents and test runs live in a local background service, so closing the window does not stop them.',
+      PRODUCT_DESCRIPTION,
     raw: '/raw/home.md',
   },
   '/features/': {

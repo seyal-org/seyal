@@ -70,7 +70,7 @@ export default async function DocsPage({ params }: { params: Promise<Params> }) 
             </span>
           )}
           <a href={editUrl(REPO_URL, page.source)}>Edit this page on GitHub</a>
-          <a href={`${REPO_URL}/blob/main/${page.source}`}>Source: {page.source.replace('website/src/content/docs/', '')}</a>
+          <a href={`${REPO_URL}/blob/main/${page.source}`}>Source: {page.title}</a>
         </footer>
         <nav aria-label="Previous and next pages" className={styles.pager} data-pagefind-ignore="">
           {prev !== undefined && (

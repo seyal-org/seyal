@@ -3,6 +3,8 @@
 //   2. product names from the hashed denylist (site/denylist.sha256); a hit is reported by hash, never by name
 //   3. no install command, archive link or star count while the Download state is "no public release"
 //   4. no testimonial or logo-wall markup
+//   5. "coding agents" never in a headline or a description (title, meta and JSON-LD descriptions, h1, the llms.txt and Markdown-twin lead line): agents are optional, not the product
+//   6. no "download the app" style claim while the Download state is "no public release"
 // Docs pages (the maintained docs corpus) are scanned for rules 1 and 2 too. Usage: node scripts/truth-lint.mjs [--dir out] | --self-test
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
@@ -17,6 +19,10 @@ const BANNED =
   /\b(revolutionary|seamless(ly)?|supercharge[sd]?|effortless(ly)?|blazing(ly)?|lightning|game-changing|next-gen|powerful|robust|cutting-edge|unleash(es|ed)?|magic(al)?|ai-powered|10x|world-class|best-in-class|simply|just works|delightful)\b/i;
 const NEEDS_MEASUREMENT = /\b(fast|faster|fastest|lightweight)\b/i;
 const INSTALL = /(brew\s+(install|tap)|\bcurl\s+[^<]*\|\s*(ba)?sh|\.zip\b|\bnpm\s+i(nstall)?\s+-g)/i;
+/** Rule 5: where the product is described in one line. */
+const AGENT_HEADLINE = /\bcoding[- ]agents?\b/i;
+/** Rule 6: an invitation to download or get something that does not exist. */
+const DOWNLOAD_CLAIM = /\bdownload[ \t]+(the[ \t]+)?(app|seyal|build)\b/i;
 const SOCIAL = /\b(testimonials?|trusted by|\d[\d,.]*\s*k?\s+(github\s+)?stars?)\b/i;
 
 const walk = (dir) => readdirSync(dir).flatMap((n) => (statSync(join(dir, n)).isDirectory() ? walk(join(dir, n)) : [join(dir, n)]));
@@ -53,6 +59,10 @@ export function lintPage(name, html, { docs, state, deny }) {
     if (f && !/baseline-perf/.test(blockAround(html, text, f[0]))) problems.push(`${name}: "${f[0]}" without a link to a measurement (baseline-perf)`);
   }
   for (const h of deniedHashes(text, deny)) problems.push(`${name}: denied name (hash ${h.slice(0, 12)})`);
+  if (state === 'no-public-release') {
+    const d = DOWNLOAD_CLAIM.exec(text);
+    if (d) problems.push(`${name}: "${d[0]}" while no public release exists`);
+  }
   if (!docs) {
     if (SOCIAL.test(text)) problems.push(`${name}: testimonial or star-count wording`);
     if (state === 'no-public-release' && INSTALL.test(text)) problems.push(`${name}: install command or archive link while no public release exists`);
@@ -70,6 +80,10 @@ export function lintText(name, text, { docs, state, deny }) {
     if (f && !/baseline-perf/.test(line)) problems.push(`${name}: "${f[0]}" without a link to a measurement (baseline-perf)`);
   }
   for (const h of deniedHashes(text, deny)) problems.push(`${name}: denied name (hash ${h.slice(0, 12)})`);
+  if (state === 'no-public-release') {
+    const d = DOWNLOAD_CLAIM.exec(text);
+    if (d) problems.push(`${name}: "${d[0]}" while no public release exists`);
+  }
   if (!docs) {
     if (SOCIAL.test(text)) problems.push(`${name}: testimonial or star-count wording`);
     if (state === 'no-public-release' && INSTALL.test(text)) problems.push(`${name}: install command or archive link while no public release exists`);
@@ -96,6 +110,26 @@ export function metaStrings(html) {
   return out;
 }
 
+/** Rule 5 inputs of an HTML page: title, description metas, JSON-LD `description` values and the h1. */
+export function headlineStrings(html) {
+  const out = [];
+  const title = /<title>([\s\S]*?)<\/title>/.exec(html)?.[1];
+  if (title) out.push(unescape(title));
+  for (const m of html.matchAll(/<meta\s+(?:name|property)="(description|og:title|og:description|twitter:title|twitter:description)"\s+content="([^"]*)"/g)) out.push(unescape(m[2] ?? ''));
+  for (const m of html.matchAll(/<h1\b[^>]*>([\s\S]*?)<\/h1>/g)) out.push(unescape((m[1] ?? '').replace(/<[^>]+>/g, ' ')));
+  for (const m of html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)) {
+    try {
+      const find = (v) => (v && typeof v === 'object' ? Object.entries(v).flatMap(([k, x]) => (k === 'description' && typeof x === 'string' ? [x] : find(x))) : []);
+      out.push(...find(JSON.parse(m[1] ?? '')));
+    } catch { /* reported by the metadata rule */ }
+  }
+  return out;
+}
+
+export function lintHeadlines(name, strings) {
+  return strings.filter((t) => AGENT_HEADLINE.test(t)).map((t) => `${name}: "coding agents" in a headline or description: ${t.slice(0, 80)}`);
+}
+
 const SKIP_DIRS = /^\/(pagefind|_next|images)\//;
 const MARKETING_TWINS = /^\/raw\/(home|features|download|security|faq|about|privacy)\.md$/;
 
@@ -111,12 +145,16 @@ export function lintDir(dir, state = DOWNLOAD_STATE, deny = loadDenylist()) {
     const ctx = { docs: name.startsWith('/docs/') || name === '/docs/', state, deny };
     problems.push(...lintPage(name, html, ctx));
     problems.push(...lintText(`${name} (metadata)`, metaStrings(html).join('\n'), { ...ctx, docs: true }));
+    // Marketing pages and the docs home describe the product; other docs pages may name coding agents where they are the subject.
+    if (!ctx.docs || name === '/docs/') problems.push(...lintHeadlines(name, headlineStrings(html)));
   }
   for (const file of walk(dir).filter((f) => /\.(txt|md)$/.test(f))) {
     const name = '/' + relative(dir, file);
     if (SKIP_DIRS.test(name)) continue;
     pages += 1;
-    problems.push(...lintText(name, readFileSync(file, 'utf8'), { docs: !(name === '/llms.txt' || MARKETING_TWINS.test(name) || name === '/robots.txt' || name.startsWith('/.well-known/')), state, deny }));
+    const body = readFileSync(file, 'utf8');
+    if (name === '/llms.txt' || MARKETING_TWINS.test(name)) problems.push(...lintHeadlines(name, body.split('\n').filter((l) => /^(# |> )/.test(l))));
+    problems.push(...lintText(name, body, { docs: !(name === '/llms.txt' || MARKETING_TWINS.test(name) || name === '/robots.txt' || name.startsWith('/.well-known/')), state, deny }));
   }
   return { pages, problems };
 }
@@ -150,7 +188,12 @@ function selfTest() {
   if (text('It is fast, see baseline-perf.').length) throw new Error('self-test: a measured "fast" in text was reported');
   const metaHtml = '<head><title>Seamless | Seyal</title><meta name="description" content="Fine."/><script type="application/ld+json">{"a":{"b":"A robust thing"}}</script></head>';
   if (lintText('/m', metaStrings(metaHtml).join('\n'), ctx2(true)).length < 2) throw new Error('self-test: banned words in metadata or JSON-LD were not reported');
-  console.log('truth-lint self-test: 11 failing fixtures reported, 3 clean fixtures pass');
+  if (!bad('<p>Download the app and run it.</p>').some((p) => /while no public release/.test(p))) throw new Error('self-test: a download claim was not reported');
+  if (lintText('/d', 'Download Seyal now.', ctx2(true)).length === 0) throw new Error('self-test: a download claim in docs text was not reported');
+  const agentHtml = '<head><title>Seyal</title><meta name="description" content="Run coding agents next to your shells."/></head><h1>Terminal</h1>';
+  if (lintHeadlines('/h', headlineStrings(agentHtml)).length !== 1) throw new Error('self-test: "coding agents" in a description was not reported');
+  if (lintHeadlines('/h', headlineStrings('<head><meta name="description" content="A native terminal. Agents are optional."/></head><h1>Terminal</h1>')).length) throw new Error('self-test: a clean description was reported');
+  console.log('truth-lint self-test: 15 failing fixtures reported, 4 clean fixtures pass');
 }
 import { createHash } from 'node:crypto';
 function sha(s) {

@@ -10,6 +10,7 @@ import { FAQ, answerFor } from './faq.ts';
 import { FEATURES } from './features.ts';
 import { LICENSE_URL, REPO_URL } from './nav.ts';
 import { deriveDownloadState, describeBuild, type ReleasesData } from './releases-schema.ts';
+import { PRODUCT_DESCRIPTION } from './product.ts';
 import { DISCLOSURE, SECURITY_POINTS } from './security-points.ts';
 import { absoluteUrl, type SiteUrls } from './seo.ts';
 import { sourceUrl } from './sources.ts';
@@ -62,7 +63,7 @@ const home = (c: RawPageContext): string =>
   lines(
     '# Seyal',
     '',
-    '> A native terminal for Apple Silicon Macs.',
+    `> ${PRODUCT_DESCRIPTION}`,
     '',
     FAQ.find((f) => f.id === 'what-is-seyal')?.answer as string,
     '',
@@ -169,6 +170,10 @@ const about = (): string =>
     '## The name',
     '',
     `Seyal is Tamil for ${NAME_ORIGIN.meaning} (${NAME_ORIGIN.tamil}). ${NAME_ORIGIN.reading}`,
+    '',
+    '## For agents',
+    '',
+    'Every docs page and the main pages of this site have a Markdown twin under /raw/ (the page path followed by .md). /llms.txt is the index (the llms.txt proposal, which is a proposal and not a standard); /llms-full.txt is every docs page in one file (a community convention that the proposal does not define). The site is static and does not answer an Accept: text/markdown header: use the /raw/ URLs.',
     '',
     '## What it is for',
     '',

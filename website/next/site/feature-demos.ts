@@ -156,7 +156,7 @@ export const DEMOS: readonly DemoDef[] = [
     texts: { 'pal-q': 'split' },
     script: [
       { op: 'wait', ms: 300 },
-      { op: 'out', pane: 'zsh', lines: ['[[n:Press Cmd+Shift+P on macOS or Ctrl+Shift+P on Linux and type the command you want]]'] },
+      { op: 'out', pane: 'zsh', lines: ['[[n:Press Cmd+Shift+P or click Jump to anything when shown in the title bar]]'] },
       { op: 'show', el: 'palette' },
       { op: 'field', key: 'pal-q', text: 'split' },
       { op: 'wait', ms: 1300 },

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { docsPages, loadDocs } from '@site/docs-content.ts';
-import { DOCS_HOME, DOCS_ORDER, DOCS_SIDEBAR, START_HERE, docsPath, neighbours, rawPath } from '@site/docs-nav.ts';
+import { DOCS_HOME, DOCS_ORDER, DOCS_SIDEBAR, docsPath, neighbours, rawPath } from '@site/docs-nav.ts';
 import { LEGACY_DOCS_REDIRECTS } from '@site/legacy-redirects.ts';
 import { REDIRECTS } from '@site/policy.ts';
 
@@ -57,8 +57,8 @@ describe('docs sidebar (site/docs-nav.ts)', () => {
     expect(new Set(inNav).size).toBe(inNav.length);
     expect(DOCS_SIDEBAR.map((g) => g.label)).toEqual(['Start here', 'Use Seyal', 'Agents', 'Configure', 'Reference', 'Build for Seyal', 'Help']);
   });
-  it('points every Start here shortcut at a real page', () => {
-    expect(START_HERE.filter((s) => !inNav.includes(s))).toEqual([]);
+  it('has one Start here group and no second list of the same pages in the sidebar', () => {
+    expect(DOCS_SIDEBAR.filter((g) => /^start/i.test(g.label))).toHaveLength(1);
   });
   it('derives paths, twins and previous/next from one order', () => {
     expect(docsPath(DOCS_HOME)).toBe('/docs/');

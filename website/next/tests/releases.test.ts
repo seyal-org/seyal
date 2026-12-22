@@ -30,8 +30,8 @@ describe('deriveDownloadState', () => {
       deriveDownloadState([rel('v2026.12.22', 'draft'), rel('v2026.12.17', 'tag-only'), rel('v2026.12.16', 'withdrawn')]),
     ).toBe('no-public-release');
   });
-  it('is preview-available for a public beta', () => {
-    expect(deriveDownloadState([rel('v2026.12.30', 'beta'), rel('v2026.12.22', 'draft')])).toBe('preview-available');
+  it('is prerelease-available for a public beta', () => {
+    expect(deriveDownloadState([rel('v2026.12.30', 'beta'), rel('v2026.12.22', 'draft')])).toBe('prerelease-available');
   });
   it('is stable when a stable release is public, beta or not', () => {
     expect(deriveDownloadState([rel('v2027.01.10', 'stable')])).toBe('stable');
@@ -114,7 +114,7 @@ describe('buildReleasesData', () => {
     const ev = { url: 'https://github.com/seyal-org/seyal/releases/tag/v2027.01.10', checked: '2027-01-10' };
     const d = buildReleasesData(fakeGit({ 'v2027.01.10': info }), { 'v2027.01.10': { state: 'beta', evidence: ev, notes: ['public line'] } });
     expect(d.releases[0]?.notes).toEqual(['public line']);
-    expect(deriveDownloadState(d.releases)).toBe('preview-available');
+    expect(deriveDownloadState(d.releases)).toBe('prerelease-available');
   });
   it('is deterministic', () => {
     const t = { 'v2026.12.16': entry('withdrawn'), 'v2026.12.22': entry('draft') };

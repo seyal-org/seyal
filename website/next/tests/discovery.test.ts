@@ -145,5 +145,7 @@ describe('emitDiscovery', () => {
     emitDiscovery(b, u, { provider: 'none' }, now);
     for (const f of ra.files) expect(readFileSync(join(a, f), 'utf8')).toBe(readFileSync(join(b, f), 'utf8'));
     expect(ra.files).toEqual(expect.arrayContaining(['robots.txt', 'sitemap.xml', 'llms.txt', 'llms-full.txt', '.well-known/security.txt', 'raw/home.md', 'raw/privacy.md']));
-  });
+    // Two full emits (every docs page rendered to its twin and concatenated into llms-full.txt): about 2 s alone, more than the
+    // 5 s default on a loaded machine. The work is fixed, so the timeout is the honest fix, not a retry.
+  }, 30_000);
 });

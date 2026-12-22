@@ -23,6 +23,7 @@ describe('nav registry', () => {
       'Changelog',
       'FAQ',
       'About',
+      'For agents',
       'GitHub',
       'License (Apache-2.0)',
     ]);

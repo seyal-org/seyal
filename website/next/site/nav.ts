@@ -27,6 +27,7 @@ export const FOOTER_NAV: readonly FooterLink[] = [
   { label: 'Changelog', href: '/changelog/' },
   { label: 'FAQ', href: '/faq/' },
   { label: 'About', href: '/about/' },
+  { label: 'For agents', href: '/docs/agents/agent-guide/' },
   { label: 'GitHub', href: REPO_URL, external: true },
   { label: 'License (Apache-2.0)', href: LICENSE_URL, external: true },
 ];
@@ -53,6 +54,7 @@ export const PAGES: readonly PageEntry[] = [
   { title: 'FAQ', href: '/faq/', keywords: ['questions'], featured: false },
   { title: 'Privacy', href: '/privacy/', keywords: ['analytics', 'cookies', 'data', 'telemetry'], featured: false },
   { title: 'About', href: '/about/', keywords: ['open source', 'license', 'contributing'], featured: false },
+  { title: 'For agents', href: '/docs/agents/agent-guide/', keywords: ['llms.txt', 'markdown', 'raw', 'assistant'], featured: false },
 ];
 
 /** True when `pathname` is `href` or lives below it (the home link only matches exactly). */

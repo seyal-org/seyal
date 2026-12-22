@@ -3,7 +3,7 @@
 // home is the empty slug ''. A test fails when a docs file is missing here or an entry has no file.
 // Kept apart from site/nav.ts so the title bar, footer and palette (every route) do not carry it.
 
-export type DocsGroup = { readonly label: string; readonly items: readonly string[]; /** Shown instead of `label` when the same words head another list (the Start here shortcuts). */ readonly display?: string };
+export type DocsGroup = { readonly label: string; readonly items: readonly string[]; /** Heading in llms.txt, which has no "here". */ readonly display?: string };
 
 export const DOCS_HOME = '';
 
@@ -35,25 +35,6 @@ export const DOCS_SIDEBAR: readonly DocsGroup[] = [
   { label: 'Reference', items: ['reference/cli', 'reference/socket-api', 'reference/mcp', 'reference/headless', 'reference/jobs'] },
   { label: 'Build for Seyal', items: ['build/agent-reporting'] },
   { label: 'Help', items: ['help/troubleshooting', 'help/release-status', 'help/platforms', 'help/updates', 'help/support'] },
-];
-
-/**
- * Pages offered first, above the groups (adapted from the approved docs mockup to the real pages):
- * a new reader's route from install to a first task, then the two reference pages scripts need.
- */
-export const START_HERE: readonly string[] = [
-  'start/quick-start',
-  'start/install',
-  'start/concepts',
-  'start/keyboard',
-  'terminal/session-state',
-  'terminal/notifications',
-  'agents',
-  'agents/side-by-side',
-  'terminal/git-review',
-  'reference/cli',
-  'reference/mcp',
-  'help/release-status',
 ];
 
 /** Reading order: the home page, then every sidebar entry. Previous and next links follow it. */

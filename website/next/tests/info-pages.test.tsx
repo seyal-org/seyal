@@ -35,7 +35,7 @@ describe('Download page by state', () => {
   it('gives no install options in that state', () => {
     expect(installOptions('no-public-release', [r('v2027.01.05', 'beta')])).toEqual([]);
   });
-  it('renders the beta channel only for preview-available', () => {
+  it('renders the beta channel only for prerelease-available', () => {
     const out = html(FIXTURES.beta);
     expect(out).toContain('brew install --cask seyal-org/tap/seyal@beta');
     expect(out).not.toContain('install --cask seyal-org/tap/seyal<');

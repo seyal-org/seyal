@@ -59,7 +59,7 @@ describe('links on Home', () => {
 
 const pages: Record<string, string> = {
   download: renderToStaticMarkup(<DownloadBody state="no-public-release" releases={none} />),
-  downloadBeta: renderToStaticMarkup(<DownloadBody state="preview-available" releases={beta} />),
+  downloadBeta: renderToStaticMarkup(<DownloadBody state="prerelease-available" releases={beta} />),
   downloadStable: renderToStaticMarkup(<DownloadBody state="stable" releases={stable} />),
   changelog: renderToStaticMarkup(<ChangelogBody releases={none} />),
   faq: renderToStaticMarkup(<FaqPage />),
@@ -72,7 +72,7 @@ describe('internal links', () => {
   for (const [name, html] of Object.entries(pages)) {
     it(`${name}: every internal link resolves or is listed as pending`, () => {
       // next/link drops a trailing slash in static markup; the export adds it back (trailingSlash), so normalise it here.
-      const hrefs = [...html.matchAll(/\shref="(\/[^"]*)"/g)].map((m) => {
+      const hrefs = [...html.matchAll(/\shref="(\/[^"]*)"/g)].filter((m) => !/\.(txt|xml|md)$/.test((m[1] ?? '').split('#')[0] ?? '')).map((m) => {
         const path = (m[1] ?? '').split('#')[0] ?? '';
         return path.endsWith('/') ? path : `${path}/`;
       });

@@ -4,7 +4,7 @@
 import { z } from 'zod';
 
 /** Status of a feature claim. `planned` may only be shown on Release status and Changelog. */
-export const CLAIM_STATUSES = ['shipped', 'preview', 'experimental', 'planned'] as const;
+export const CLAIM_STATUSES = ['shipped', 'development', 'experimental', 'planned'] as const;
 export type ClaimStatus = (typeof CLAIM_STATUSES)[number];
 
 export const claimSchema = z.strictObject({
@@ -43,13 +43,13 @@ export type Surface = 'home' | 'features' | 'download' | 'security' | 'release-s
  * Claims the site uses. Add one before writing the sentence it supports; the build fails when a rule in
  * claims-check.ts is broken. Cmd+J is in the released app for blocked agents; the development branch also
  * visits panes with pending requests ("Not in release 2026.12.16" in the docs), and no public release is
- * current, so the chip says Preview.
+ * current, so the chip says Development build.
  */
 export const CLAIMS = claimsSchema.parse([
   {
     id: 'jump-to-blocked',
     text: 'Cmd+J jumps to the next agent that is blocked, and on the development branch to panes with pending requests.',
-    status: 'preview',
+    status: 'development',
     source: 'terminal/notifications.md#check-the-bell',
   },
   // Security page: points whose text only holds for the development build.
@@ -59,7 +59,7 @@ export const CLAIMS = claimsSchema.parse([
       ['approvals', 'terminal/notifications.md', 'The approval card withholds Allow until the request is scrolled through'],
       ['programs-in-panes', 'configure/security.md', 'Programs inside a pane or a managed job get scoped access'],
     ] as const
-  ).map(([id, source, text]) => ({ id: `security-${id}`, text, status: 'preview' as const, source })),
+  ).map(([id, source, text]) => ({ id: `security-${id}`, text, status: 'development' as const, source })),
   // Changelog: open work. Planned claims may appear only on Release status and Changelog.
   {
     id: 'planned-first-public-beta',
@@ -73,7 +73,7 @@ export const CLAIMS = claimsSchema.parse([
     status: 'planned',
     source: 'help/release-status.md#planned',
   },
-  // Features page. Preview: the cited docs mark part of the page "Not in release <tag>". Experimental: a row of the
+  // Features page. Development build: the cited docs mark part of the page "Not in release <tag>". Experimental: a row of the
   // Experimental table in release-status.md, which holds the limits. Features whose docs carry neither (background jobs,
   // headless runtime, platform support) have no claim and show no chip.
   ...(
@@ -88,7 +88,7 @@ export const CLAIMS = claimsSchema.parse([
   ).map(([id, source]) => ({
     id: `feature-${id}`,
     text: `The ${id} feature has parts that are only on the development branch.`,
-    status: 'preview' as const,
+    status: 'development' as const,
     source,
   })),
   {
@@ -160,8 +160,8 @@ export function claimChipLabel(c: Claim): string {
   switch (c.status) {
     case 'shipped':
       return `Shipped in ${c.since ?? 'a release'}`;
-    case 'preview':
-      return 'Preview';
+    case 'development':
+      return 'Development build';
     case 'experimental':
       return 'Experimental';
     case 'planned':

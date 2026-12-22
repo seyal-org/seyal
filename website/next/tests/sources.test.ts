@@ -41,7 +41,7 @@ describe('faq', () => {
   });
   it('uses no banned word in any answer for any state', () => {
     for (const f of FAQ)
-      for (const s of ['no-public-release', 'preview-available', 'stable'] as const) {
+      for (const s of ['no-public-release', 'prerelease-available', 'stable'] as const) {
         expect(answerFor(f, s), `${f.id}/${s}`).not.toMatch(BANNED);
         expect(f.question).not.toMatch(BANNED);
       }

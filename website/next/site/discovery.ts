@@ -8,6 +8,7 @@ import type { DocsPage } from './docs-content.ts';
 import { RAW_PAGES, rawPagePath } from './raw-pages.ts';
 import { rawTwin } from './raw-twin.ts';
 import { absoluteUrl, type SiteUrls } from './seo.ts';
+import { PRODUCT_DESCRIPTION } from './product.ts';
 
 const xml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
@@ -70,7 +71,7 @@ export function llmsTxt(i: LlmsInput): string {
   const out = [
     '# Seyal',
     '',
-    '> A native terminal for Apple Silicon Macs. Shells, coding agents and test runs live in a local background service, and the window is a client of it.',
+    `> ${PRODUCT_DESCRIPTION}`,
     '',
     i.status,
     '',

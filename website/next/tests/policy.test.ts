@@ -189,6 +189,12 @@ describe('legacy docs redirects in every host format (golden)', () => {
   it('_redirects (cloudflare, netlify)', async () => {
     await expect(redirectsFile(real)).toMatchFileSnapshot(golden('redirects-legacy.txt'));
   });
+  it('_redirects for Netlify forces every rule (301!) so it wins over the stub file; Cloudflare keeps the plain status', () => {
+    const forced = redirectsFile(real, true).split('\n').filter((l) => l && !l.startsWith('#'));
+    expect(forced.length).toBe(REDIRECTS.length);
+    expect(forced.every((l) => / 30[12]!$/.test(l))).toBe(true);
+    expect(redirectsFile(real)).not.toContain('!');
+  });
   it('vercel.json', async () => {
     await expect(vercelJson(real)).toMatchFileSnapshot(golden('vercel-legacy.json'));
   });

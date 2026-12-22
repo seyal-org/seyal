@@ -45,6 +45,11 @@ export function loadDocs(root: string = docsDir()): DocsPage[] {
 
 let cache: DocsPage[] | undefined;
 export const docsPages = (): DocsPage[] => (cache ??= loadDocs());
+/** Human title of a docs file given as `terminal/git-review.md` (below the docs tree) or as its repository path; the path itself if unknown. */
+export function docTitle(path: string): string {
+  const hit = docsPages().find((p) => p.source === path || p.source.replace(/^.*website\/src\/content\/docs\//, '') === path);
+  return hit?.title ?? path;
+}
 export const docsPage = (slug: string): DocsPage => {
   const page = docsPages().find((p) => p.slug === slug);
   if (!page) throw new Error(`no docs page ${JSON.stringify(slug)}`);

@@ -13,7 +13,7 @@ export const TAG_PATTERN = /^v\d{4}\.\d{2}\.\d{2}$/;
 export const RELEASE_STATES = ['tag-only', 'draft', 'withdrawn', 'beta', 'stable'] as const;
 export type ReleaseState = (typeof RELEASE_STATES)[number];
 
-export type DownloadState = 'no-public-release' | 'preview-available' | 'stable';
+export type DownloadState = 'no-public-release' | 'prerelease-available' | 'stable';
 
 const hex = /^[0-9a-f]{7,40}$/;
 
@@ -61,12 +61,12 @@ export function latestIn(releases: readonly Release[], state: 'beta' | 'stable')
 }
 
 /**
- * What the Download page may show. `stable` wins over `preview-available`; withdrawn, draft and tag-only
+ * What the Download page may show. `stable` wins over `prerelease-available`; withdrawn, draft and tag-only
  * entries never count. With no data at all (no tags, no Git) the answer is `no-public-release`.
  */
 export function deriveDownloadState(releases: readonly Release[]): DownloadState {
   if (latestIn(releases, 'stable')) return 'stable';
-  if (latestIn(releases, 'beta')) return 'preview-available';
+  if (latestIn(releases, 'beta')) return 'prerelease-available';
   return 'no-public-release';
 }
 

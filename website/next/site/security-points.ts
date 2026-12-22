@@ -9,7 +9,7 @@ export type SecurityPoint = {
   readonly title: string;
   readonly body: string;
   readonly sources: readonly string[];
-  /** Id of the Preview claim in site/claims.ts: part of the text only holds for the development build. */
+  /** Id of the development-build claim in site/claims.ts: part of the text only holds for the development build. */
   readonly claim?: string;
 };
 

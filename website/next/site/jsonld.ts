@@ -7,6 +7,7 @@ import { LICENSE_URL, REPO_URL } from './nav.ts';
 import type { Release } from './releases-schema.ts';
 import { isPublic } from './releases-schema.ts';
 import { absoluteUrl, type SiteUrls } from './seo.ts';
+import { PRODUCT_DESCRIPTION } from './product.ts';
 
 export type JsonValue = string | number | boolean | null | readonly JsonValue[] | { readonly [k: string]: JsonValue };
 export type JsonNode = { readonly [k: string]: JsonValue };
@@ -35,7 +36,7 @@ export function softwareApplication(u: SiteUrls, releases: readonly Release[]): 
     '@type': 'SoftwareApplication',
     '@id': id(u, 'software'),
     name: 'Seyal',
-    description: 'A native terminal for Apple Silicon Macs. Shells, coding agents and test runs live in a local background service.',
+    description: PRODUCT_DESCRIPTION,
     url: absoluteUrl(u, '/'),
     applicationCategory: 'DeveloperApplication',
     operatingSystem: 'macOS',

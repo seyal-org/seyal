@@ -71,12 +71,6 @@
   box-shadow: inset 2px 0 0 var(--accent);
 }
 
-.start {
-  margin-bottom: 4px;
-  padding-bottom: 8px;
-  border-bottom: 1px solid var(--line);
-}
-
 .toc a {
   color: var(--text-secondary);
   font-size: 0.8125rem;

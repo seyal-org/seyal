@@ -10,7 +10,7 @@ const ctx: ClaimsContext = { docsRoot: DOCS_ROOT, pinTag: null, docsRelease: DOC
 const base: Claim = {
   id: 'fixture',
   text: 'A fixture claim.',
-  status: 'preview',
+  status: 'development',
   source: 'terminal/notifications.md#check-the-bell',
 };
 const errorsFor = (c: Partial<Claim>, over: Partial<typeof ctx> = {}) =>
@@ -76,7 +76,7 @@ describe('claims registry', () => {
   });
 
   it('chip labels and lookup', () => {
-    expect(claimChipLabel(claim('jump-to-blocked'))).toBe('Preview');
+    expect(claimChipLabel(claim('jump-to-blocked'))).toBe('Development build');
     expect(claimChipLabel({ ...base, status: 'shipped', since: 'v2026.12.16' })).toBe('Shipped in v2026.12.16');
     expect(() => claim('ghost')).toThrow(/unknown claim/);
   });

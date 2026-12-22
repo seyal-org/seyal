@@ -37,7 +37,7 @@ export default function PrivacyPage() {
         <p>
           <strong>The Seyal app collects no telemetry or analytics.</strong> It sends no usage numbers, no crash
           reports and no identifiers anywhere. Bug reports use local diagnostics that stay on your machine until you
-          share them. This is independent of the website analytics described below. See{' '}
+          share them. {model.state === 'off' ? 'This website counts nothing either (see below). ' : 'This is independent of the website analytics described below. '}See{' '}
           <Link href="/docs/help/support/">Support and diagnostics</Link> and the{' '}
           <a href={APP_PRIVACY_URL}>security and data reference</a>.
         </p>
@@ -111,10 +111,14 @@ export default function PrivacyPage() {
         <h2 id="not">What is not collected</h2>
         <ul>
           <li>No cookies, and no identifiers in local storage. The only values this site keeps in your browser are your own choices, listed below. They stay on your device and are never sent.</li>
-          <li>No fingerprinting, no advertising and no tracking across other sites. Events go only to the provider named on this page, and to nobody else from this site.</li>
-          <li>No text you type. Opening search is counted; the words are never read.</li>
+          <li>No fingerprinting, no advertising and no tracking across other sites. {model.state === 'off' ? 'This site sends no events to anybody.' : 'Events go only to the provider named on this page, and to nobody else from this site.'}</li>
+          <li>No text you type. {model.state === 'off' ? 'The words in the search box are never read.' : 'Opening search is counted; the words are never read.'}</li>
           <li>No query strings or fragments from addresses, no names, no email addresses, no account data.</li>
-          <li>Any web request necessarily shows your IP address and User-Agent to the server that receives it, and that includes the provider&apos;s server when counting is on. Our code never reads or stores them; the provider handles them as described below.</li>
+          <li>
+            {model.state === 'on'
+              ? 'Any web request necessarily shows your IP address and User-Agent to the server that receives it, and that includes the provider’s server when counting is on. Our code never reads or stores them; the provider handles them as described below.'
+              : 'Any web request necessarily shows your IP address and User-Agent to the server that serves this site. Our code never reads or stores them.'}
+          </li>
         </ul>
         <h3 className={styles.h3}>Kept in your browser</h3>
         <ul>

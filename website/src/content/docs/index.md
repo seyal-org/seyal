@@ -1,9 +1,9 @@
 ---
 title: Seyal documentation
-description: A native terminal workspace for running coding agents next to your own shells, with a service that can run in the background.
+description: A native terminal for everyday command-line work, with a background service that keeps your sessions running. Agents are optional.
 ---
 
-Seyal is a native terminal for macOS that keeps your shells, tests, and coding agents in one workspace. Keep the background service running to return to the same shells after closing the window. See [session state](/terminal/session-state/).
+Seyal is a native terminal for macOS for everyday command-line work. It keeps your shells and the programs in them in one workspace, and agents are optional. Keep the background service running to return to the same shells after closing the window. See [session state](/terminal/session-state/).
 
 :::caution[No public release yet: Apple Silicon Mac only]
 There is no public release available: the v2026.12.16 download was withdrawn, and this site documents that build plus the development branch (see [Install](/start/install/)). That build runs on Apple Silicon Macs (the app declares macOS 12 as its minimum; it was tested on macOS 27), is ad-hoc signed, and is **not notarized**, so macOS is expected to block it when it is downloaded through a browser or Homebrew. Intel Macs, Linux desktop, and Windows have no supported desktop build. Seyal has no remote network transport yet. [See exactly what this release does and doesn’t include](/help/release-status/).
@@ -15,7 +15,7 @@ There is no public release available: the v2026.12.16 download was withdrawn, an
 
 ## Start in five minutes
 
-1. [Install Seyal](/start/install/): check your Mac, download the app, and compare its checksum. Read the signing limits first.
+1. [Read the install guide](/start/install/): check your Mac, learn the signing limits, and see how a download will be verified. There is no public download yet.
 2. [Follow the quick start](/start/quick-start/): run a command, split the pane, find an action, and close and reopen the window without losing your shell.
 3. [Learn the workspace model](/start/concepts/): workspaces, tabs, panes, and what keeps running.
 

@@ -24,7 +24,7 @@ export default function FeaturesPage() {
         </p>
         <div className={styles.legend}>
           <span>
-            <ClaimChip id="feature-persistence" surface="features" /> on the development build, not in a public release
+            <ClaimChip id="feature-persistence" surface="features" /> the part described is on the development build only, not in a public release
           </span>
           <span>
             <ClaimChip id="feature-attention" surface="features" /> present, with stated limits

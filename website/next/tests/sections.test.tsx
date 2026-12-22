@@ -120,10 +120,10 @@ describe('closing view, actions and follow sections', () => {
     const text = how.textContent ?? '';
     expect(text).toMatch(/A diagram, not a live view/);
     expect(text).toMatch(/Close the window:.*shells keep running in the background service/);
-    expect(text).toMatch(/Close the window:.*quit\.behavior = "ask".*development branch|development branch.*quit\.behavior = "ask"/);
+    expect(text).toMatch(/Close the window:.*quit\.behavior = "ask"/);
     expect(text).toMatch(/Close a pane:.*10 seconds by default.*mux\.undo_close_secs.*Cmd\+Shift\+T/);
     expect(text).not.toMatch(/Close a pane and confirm/);
-    expect(text).toMatch(/--local.*shells end when it closes/);
+    expect(text).not.toMatch(/On the development branch/); // one status line on the hero, not a caveat per paragraph
     expect(text).toMatch(/Quit Seyal and End All Shells/);
     expect(text).toMatch(/Restart the service or the Mac:.*fresh shells/);
     expect(text).not.toMatch(/scrollback|handoff|seyald|socket/i);
@@ -173,8 +173,8 @@ describe('needs-you section copy and chips', () => {
 
   it('renders the claim chip through ClaimChip, and the rules stop an unknown or misplaced claim', () => {
     renderHome();
-    const chip = document.querySelector('[data-claim="jump-to-blocked"]')!;
-    expect(chip).toHaveTextContent('Preview');
+    const chip = document.querySelector('[data-claim="feature-attention"]')!;
+    expect(chip).toHaveTextContent('Experimental');
     expect(chip.tagName).toBe('SPAN'); // text, not a link
     expect(() => renderToStaticMarkup(<ClaimChip id="no-such-claim" surface="home" />)).toThrow(/unknown claim/);
   });

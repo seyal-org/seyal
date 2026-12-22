@@ -59,8 +59,8 @@ export function checkClaims(claims: readonly Claim[], ctx: ClaimsContext): strin
     if (c.status === 'experimental' && (!c.tested || !c.notTested)) {
       errors.push(`${c.id}: an experimental claim needs both tested and notTested`);
     }
-    if (c.status === 'preview' && section !== null && !section.includes(`Not in release ${ctx.docsRelease}`)) {
-      errors.push(`${c.id}: a preview claim's source section must say "Not in release ${ctx.docsRelease}"`);
+    if (c.status === 'development' && section !== null && !section.includes(`Not in release ${ctx.docsRelease}`)) {
+      errors.push(`${c.id}: a development-build claim's source section must say "Not in release ${ctx.docsRelease}"`);
     }
   }
   return errors;

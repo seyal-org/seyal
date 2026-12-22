@@ -48,7 +48,7 @@ describe.each<FixtureEnv>([
   it('reports forbidden JSON-LD, a FAQ answer that differs from the page, a skipped heading and an image without alt', () => {
     const p = broken((d) => {
       edit(d, 'download/index.html', (s) => s.replace('"@graph":[', '"@graph":[{"@type":"SoftwareApplication","name":"x","applicationCategory":"A","operatingSystem":"macOS","offers":{"price":0}},'));
-      edit(d, 'faq/index.html', (s) => s.replace('A native terminal for Apple Silicon Macs.', 'Something else entirely.'));
+      edit(d, 'faq/index.html', (s) => s.replace('A native terminal for Apple Silicon Macs for everyday command-line work.', 'Something else entirely.'));
       edit(d, 'about/index.html', (s) => s.replace('</h1>', '</h1><h4>x</h4>'));
       edit(d, 'features/index.html', (s) => s.replace('</body>', '<img src="/x.png"/></body>'));
     });

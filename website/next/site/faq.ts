@@ -1,5 +1,6 @@
 import type { DownloadState } from './releases-schema.ts';
 import { doc } from './sources.ts';
+import { PRODUCT_DESCRIPTION } from './product.ts';
 
 // FAQ answers, from website/CONTENT.md section 4. Each answer is plain text (backticks mark code) so a
 // later slice can emit the same strings as FAQPage JSON-LD: the markup must equal the visible text.
@@ -22,7 +23,7 @@ export const FAQ: readonly FaqItem[] = [
     id: 'what-is-seyal',
     question: 'What is Seyal?',
     answer:
-      'A native terminal for Apple Silicon Macs. Your shells, coding agents and test runs live in a local background service, and the window is a client of it. Close the window and the shells keep running.',
+      `${PRODUCT_DESCRIPTION} The window is a client of the service: close it and the shells keep running.`,
     sources: [doc('start/overview.md'), 'docs/status.md'],
   },
   {
@@ -43,7 +44,7 @@ export const FAQ: readonly FaqItem[] = [
     id: 'close-the-window',
     question: 'What happens when I close the window?',
     answer:
-      'The service keeps your shells running. Reopen the window and you are in the same live shells. If the service itself stops (`seyal --stop-all`, a crash or a reboot), Seyal restores the layout and working directories with fresh shells. Preview: `quit.behavior` sets whether Cmd+Q asks, keeps the shells or stops them.',
+      'The service keeps your shells running. Reopen the window and you are in the same live shells. If the service itself stops (`seyal --stop-all`, a crash or a reboot), Seyal restores the layout and working directories with fresh shells. On the development build, `quit.behavior` sets whether Cmd+Q asks, keeps the shells or stops them.',
     sources: [doc('terminal/session-state.md')],
   },
   {
@@ -77,14 +78,14 @@ export const FAQ: readonly FaqItem[] = [
   {
     id: 'can-i-download',
     question: 'Can I download it?',
-    answer: { 'no-public-release': NOT_YET, 'preview-available': AVAILABLE, stable: AVAILABLE },
+    answer: { 'no-public-release': NOT_YET, 'prerelease-available': AVAILABLE, stable: AVAILABLE },
     sources: [doc('start/install.md'), 'README.md'],
   },
   {
     id: 'data-collection',
     question: 'Does Seyal collect data?',
     answer:
-      'No telemetry, no analytics, no background network calls. Network traffic happens when something you run asks for it: your commands, agents, plugins, the agent browser, or an update check that you request. State lives in `~/.local/state/seyal-next` and config in `~/.config/seyal/config.toml`.',
+      'No telemetry, no analytics, no background network calls. Network traffic happens only when an action you or an agent calls asks for it: your commands and the agents you start, ssh to remote hosts, git push, the agent browser, and plugins or hooks that run their own programs. The `update.check` and `market.*` actions read local files and verify signatures; they never download. State lives in `~/.local/state/seyal-next` and config in `~/.config/seyal/config.toml`.',
     sources: [doc('help/support.md'), 'docs/security.md'],
   },
   {

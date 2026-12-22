@@ -1,9 +1,9 @@
 import Link from 'next/link';
-import { DOCS_SIDEBAR, START_HERE, docsPath } from '@site/docs-nav.ts';
+import { DOCS_SIDEBAR, docsPath } from '@site/docs-nav.ts';
 import { docsPage } from '@site/docs-content.ts';
 import styles from './docs.module.css';
 
-/** Grouped docs navigation with the "Start here" shortcuts first; collapsible on narrow screens. */
+/** Grouped docs navigation (one "Start here" group first, no second shortcut list); collapsible on narrow screens. */
 export function Sidebar({ slug, title }: { readonly slug: string; readonly title: string }) {
   const link = (s: string) => (
     <li key={s}>
@@ -21,13 +21,9 @@ export function Sidebar({ slug, title }: { readonly slug: string; readonly title
         Docs pages: {title}
       </label>
       <nav aria-label="Docs" id="docs-nav">
-        <div className={styles.start}>
-          <p className={styles.gl}>Start here</p>
-          <ul>{START_HERE.map(link)}</ul>
-        </div>
         {DOCS_SIDEBAR.map((g) => (
           <div key={g.label}>
-            <p className={styles.gl}>{g.display ?? g.label}</p>
+            <p className={styles.gl}>{g.label}</p>
             <ul>{g.items.map(link)}</ul>
           </div>
         ))}
