@@ -945,3 +945,63 @@ fn a_row_says_so_when_its_shortcut_does_something_else_in_another_context() {
     let other = app.filtered.iter().find(|r| r["name"] == "pane.reopen");
     assert!(other.is_none_or(|r| r["conflict"].is_null()));
 }
+
+/// Median and worst of the sorted samples, in milliseconds.
+fn spread(mut ms: Vec<f64>) -> (f64, f64) {
+    ms.sort_by(f64::total_cmp);
+    (ms[ms.len() / 2], ms[ms.len() - 1])
+}
+
+/// Palette latency at scale (#145). Prints the figures (`--nocapture`); the budgets are loose
+/// multiples of the reference run, so a loaded host passes and an order-of-magnitude regression
+/// fails. Figures and hardware are recorded in `docs/perf-harness.md`.
+#[test]
+fn the_palette_stays_responsive_with_many_panes_and_many_rows() {
+    // 40 panes: the jump list holds every tab, and each typed letter asks Core again.
+    let (mut app, _) = app_with_real_tabs(40);
+    app.snapshot_mode = true;
+    app.animations = false;
+    app.set_overlay(Overlay::Palette);
+    let mut keystroke = Vec::new();
+    for query in ["", "s", "sp", "spl", "split", "t3", "rename tab", "ssh"] {
+        for _ in 0..5 {
+            app.query = query.into();
+            let start = Instant::now();
+            app.refilter_now();
+            keystroke.push(start.elapsed().as_secs_f64() * 1000.0);
+        }
+    }
+    let (p50, worst) = spread(keystroke);
+    eprintln!("palette 40 tabs: keystroke to rows p50 {p50:.2} ms, worst {worst:.2} ms");
+    assert!(
+        worst < 500.0,
+        "40-tab palette worst {worst:.1} ms (budget 500)"
+    );
+
+    // 1 000 and 10 000 rows: ranking and arranging what Core returned.
+    for n in [1_000usize, 10_000] {
+        let rows: Vec<Value> = (0..n)
+            .map(|i| {
+                json!({"name": format!("plug.action_{i}"), "title": format!("Plugin Action {i}"),
+                    "description": format!("Does thing {i} for you."),
+                    "group": format!("Group {}", i % 12), "advanced": i % 3 == 0,
+                    "available": true, "chips": []})
+            })
+            .collect();
+        let mut samples = Vec::new();
+        for _ in 0..5 {
+            let mut work = rows.clone();
+            let start = Instant::now();
+            work.sort_by_key(|row| crate::app::palette::title_rank(row, "action 9"));
+            let (arranged, _) = palette_rows::arrange(work, "action 9", &[], true);
+            samples.push(start.elapsed().as_secs_f64() * 1000.0);
+            assert_eq!(arranged.len(), n);
+        }
+        let (p50, worst) = spread(samples);
+        eprintln!("palette {n} rows: rank + arrange p50 {p50:.2} ms, worst {worst:.2} ms");
+        assert!(
+            worst < if n > 1_000 { 500.0 } else { 100.0 },
+            "{n} rows worst {worst:.1} ms (budget 100 at 1k, 500 at 10k)"
+        );
+    }
+}

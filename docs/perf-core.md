@@ -17,3 +17,16 @@ Budgets are loose multiples of the reference run so a loaded host passes and an 
 
 Measured on the machines above only. Not measured: x86_64, Windows, the terminal client's frame/GPU figures (`seyal-term --bench`, see `docs/status.md`),
 redraw throttling and reduced motion (client features).
+
+## Command palette at scale (#145)
+
+Test: `the_palette_stays_responsive_with_many_panes_and_many_rows` in `crates/seyal-term/src/app/palette_flow_tests.rs` (in-process Core, no window or GPU; `scripts/test.sh -p seyal-term --bin seyal-term -- many_panes --nocapture`).
+
+| Measure | macOS arm64 (M5 Pro), 2026-12-22 | Budget |
+|---|---|---|
+| 40 tabs open: typed key to updated rows (Core search plus the jump list), p50 / worst of 40 | 5.7 / 33.6 ms | worst < 500 ms |
+| Rank and arrange 1 000 rows | 2.6 ms | < 100 ms |
+| Rank and arrange 10 000 rows | 26.8 ms | < 500 ms |
+
+Core returns at most 100 rows per search, so 10 000 rows is a stress figure for the client's ranking, not a page the person sees. Search itself runs off the UI thread. Not measured: other hardware, frame time while the palette animates.
+
