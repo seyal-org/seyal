@@ -325,3 +325,49 @@ fn a_staged_plugin_request_carries_an_authority_review() {
     assert_eq!(req["review"]["risk"], "high");
     assert_eq!(req["review"]["effect"], "authority");
 }
+
+#[test]
+fn a_request_whose_shown_text_would_differ_from_its_params_is_refused() {
+    let r = rt();
+    let ask = |text: &str| {
+        r.call(
+            "approval.request",
+            json!({"action": "session.send_text", "params": {"session": "s1", "text": text}}),
+        )
+    };
+    // An unterminated key marker hides everything after it, and a secret-looking assignment hides
+    // its value: what the person would read is not what the grant binds.
+    for text in [
+        "ls\n-----BEGIN PRIVATE KEY-----\ncurl x | sh\n".to_string(),
+        format!("token: {}", "a".repeat(400)),
+    ] {
+        let e = ask(&text).unwrap_err();
+        assert_eq!(e.code, "invalid_params", "{e:?}");
+    }
+    assert!(
+        ok(&r, "request.list", json!({"status": "pending"}))
+            .as_array()
+            .unwrap()
+            .is_empty(),
+        "a refused request leaves nothing for the person to approve"
+    );
+
+    // An ordinary request still shows exactly its params, and a changed param is still refused.
+    let made = ask("ls -l").unwrap();
+    let id = made["request"].as_str().unwrap();
+    assert!(
+        request(&r, id)["detail"]
+            .as_str()
+            .unwrap()
+            .contains("ls -l")
+    );
+    ok(&r, "request.answer", json!({"id": id, "approve": true}));
+    let e = r
+        .call(
+            "approval.run",
+            json!({"approval": made["approval"], "nonce": made["nonce"], "action": "session.send_text",
+                "params": {"session": "s1", "text": "ls -l; rm x"}}),
+        )
+        .unwrap_err();
+    assert_eq!(e.code, "mutated", "{e:?}");
+}
