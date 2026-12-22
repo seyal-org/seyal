@@ -426,5 +426,6 @@ pub const UNTARGETED: &[&str] = &[
     "workspace.slot",
     "worktree.create",
     "worktree.list",
+    "worktree.repositories",
     "worktree.remove",
 ];

@@ -217,6 +217,7 @@ pub(super) const IDEMPOTENCY: &[(Idempotency, &[&str])] = &[
             "workspace.get",
             "workspace.list",
             "worktree.list",
+            "worktree.repositories",
         ],
     ),
     (

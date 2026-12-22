@@ -1,0 +1,243 @@
+//! `worktree.repositories`: the repositories offered for a new or removed worktree (#523).
+mod common;
+
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+    sync::Arc,
+    thread,
+    time::{Duration, Instant},
+};
+
+use serde_json::{Value, json};
+use seyal_core::{client::Client, runtime::Runtime, server};
+
+fn tmp(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!(
+        "swr{}-{name}-{:x}",
+        std::process::id(),
+        common::unique_id()
+    ));
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::set_permissions(&d, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    std::fs::canonicalize(d).unwrap()
+}
+
+fn git(dir: &Path, args: &[&str]) {
+    let o = Command::new("git")
+        .current_dir(dir)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "git {args:?}");
+}
+
+fn repo(name: &str) -> PathBuf {
+    let d = tmp(name);
+    git(&d, &["init", "-q", "--template=", "-b", "main"]);
+    git(&d, &["config", "user.name", "t"]);
+    git(&d, &["config", "user.email", "t@t"]);
+    std::fs::write(d.join("a"), "a").unwrap();
+    git(&d, &["add", "."]);
+    git(&d, &["commit", "-qm", "init"]);
+    d
+}
+
+fn open_pane(rt: &Arc<Runtime>, ws: &str, dir: &Path) -> String {
+    rt.call(
+        "tab.create",
+        json!({"workspace": ws, "cwd": dir, "argv": ["/bin/sh", "-c", "sleep 60"]}),
+    )
+    .unwrap()["pane"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+fn listed(rt: &Arc<Runtime>, p: Value) -> Vec<Value> {
+    rt.call("worktree.repositories", p).unwrap()["repositories"]
+        .as_array()
+        .unwrap()
+        .clone()
+}
+
+/// Repeats the listing until `want` of the repositories are there (a pane's folder is read
+/// from its process, which can lag the pane's creation).
+fn listed_until(rt: &Arc<Runtime>, p: Value, want: usize) -> Vec<Value> {
+    let end = Instant::now() + Duration::from_secs(10);
+    loop {
+        let rows = listed(rt, p.clone());
+        if rows.len() >= want || Instant::now() > end {
+            return rows;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+fn workspace(rt: &Arc<Runtime>) -> String {
+    rt.call("workspace.create", json!({"name": "w"})).unwrap()["workspace"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+fn paths(rows: &[Value]) -> Vec<String> {
+    rows.iter()
+        .map(|r| r["path"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn two_repositories_are_listed_once_each_however_many_panes_and_worktrees() {
+    let (a, b) = (repo("a"), repo("b"));
+    let rt = Runtime::new();
+    let ws = workspace(&rt);
+    std::fs::create_dir_all(a.join("src/deep")).unwrap();
+    let made = rt
+        .call("worktree.create", json!({"repo": a, "name": "wt"}))
+        .unwrap();
+    let linked = PathBuf::from(made["path"].as_str().unwrap());
+    // Two panes in A (the root and a subfolder), one in A's linked worktree, one in B.
+    open_pane(&rt, &ws, &a);
+    open_pane(&rt, &ws, &a.join("src/deep"));
+    open_pane(&rt, &ws, &linked);
+    open_pane(&rt, &ws, &b);
+    let rows = listed_until(&rt, json!({}), 2);
+    let mut got = paths(&rows);
+    got.sort();
+    let mut want = vec![
+        a.to_str().unwrap().to_owned(),
+        b.to_str().unwrap().to_owned(),
+    ];
+    want.sort();
+    assert_eq!(got, want, "each repository once, by its main root");
+    // B holds the focused pane (the last tab opened), and comes first.
+    assert_eq!(rows[0]["path"], b.to_str().unwrap());
+    assert_eq!(rows[0]["focused"], true);
+    assert_eq!(rows[0]["name"], b.file_name().unwrap().to_str().unwrap());
+    assert_eq!(rows[1]["focused"], false);
+}
+
+#[test]
+fn a_repository_with_a_created_worktree_stays_listed_without_any_pane() {
+    let a = repo("known");
+    let rt = Runtime::new();
+    assert!(listed(&rt, json!({})).is_empty());
+    rt.call("worktree.create", json!({"repo": a, "name": "wt"}))
+        .unwrap();
+    let rows = listed(&rt, json!({}));
+    assert_eq!(paths(&rows), vec![a.to_str().unwrap().to_owned()]);
+    assert_eq!(rows[0]["sources"], json!(["worktree"]));
+    // Created from inside its own linked worktree it is still the one main root.
+    let wt = a.join("worktrees/wt");
+    rt.call("worktree.create", json!({"repo": wt, "name": "wt2"}))
+        .unwrap();
+    assert_eq!(listed(&rt, json!({})).len(), 1);
+}
+
+#[test]
+fn a_repository_that_no_longer_exists_is_left_out() {
+    let a = repo("gone");
+    let rt = Runtime::new();
+    rt.call("worktree.create", json!({"repo": a, "name": "wt"}))
+        .unwrap();
+    common::remove_own(&a).unwrap();
+    assert!(listed(&rt, json!({})).is_empty());
+}
+
+#[test]
+fn worktrees_are_added_on_request_and_never_include_the_main_checkout() {
+    let a = repo("rows");
+    let rt = Runtime::new();
+    rt.call("worktree.create", json!({"repo": a, "name": "wt"}))
+        .unwrap();
+    assert!(listed(&rt, json!({}))[0].get("worktrees").is_none());
+    let rows = listed(&rt, json!({"worktrees": true}));
+    let wts = rows[0]["worktrees"].as_array().unwrap();
+    assert_eq!(wts.len(), 1);
+    assert_eq!(wts[0]["name"], "wt");
+}
+
+#[test]
+fn a_folder_that_is_not_a_repository_is_refused_in_plain_words() {
+    let plain = tmp("plain");
+    let rt = Runtime::new();
+    for (method, params) in [
+        ("worktree.create", json!({"repo": plain, "name": "x"})),
+        ("worktree.list", json!({"repo": plain})),
+        ("worktree.remove", json!({"repo": plain, "name": "x"})),
+    ] {
+        let e = rt.call(method, params).unwrap_err();
+        assert!(
+            e.message.contains("is not a Git repository"),
+            "{method}: {}",
+            e.message
+        );
+    }
+    let e = rt
+        .call(
+            "worktree.create",
+            json!({"repo": plain.join("missing"), "name": "x"}),
+        )
+        .unwrap_err();
+    assert!(
+        e.message.contains("is not a folder that exists"),
+        "{}",
+        e.message
+    );
+}
+
+#[test]
+fn repo_arguments_are_described_as_repositories() {
+    let rt = Runtime::new();
+    let list = rt.call("actions.list", json!({})).unwrap();
+    for name in ["worktree.create", "worktree.remove", "worktree.list"] {
+        let row = list
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["name"] == name)
+            .unwrap();
+        let arg = row["args"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["name"] == "repo")
+            .unwrap();
+        assert_eq!(arg["kind"], "repository", "{name}");
+    }
+}
+
+#[test]
+fn a_connection_limited_to_targets_learns_no_repository() {
+    let a = repo("hidden");
+    let rt = Runtime::new();
+    let ws = workspace(&rt);
+    let pane = open_pane(&rt, &ws, &a);
+    let session = rt.call("session.list", json!({})).unwrap()[0]["session"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(listed_until(&rt, json!({}), 1).len(), 1);
+    let sock = tmp("sock").join("core.sock");
+    let s = sock.clone();
+    let served = rt.clone();
+    thread::spawn(move || server::serve_with(served, &s, &[]).unwrap());
+    common::wait_ready(&sock);
+    // Even when the connection is limited to the very pane and session the repository is in.
+    let mut limited = Client::connect(&sock).unwrap();
+    limited
+        .call(
+            "core.restrict",
+            json!({"target": {"panes": [pane], "sessions": [session]}}),
+        )
+        .unwrap();
+    for p in [json!({}), json!({"worktrees": true})] {
+        let e = limited.call("worktree.repositories", p).unwrap_err();
+        assert!(e.to_string().starts_with("denied"), "{e}");
+    }
+    // An unrestricted connection of the same user is answered.
+    let mut open = Client::connect(&sock).unwrap();
+    let rows = open.call("worktree.repositories", json!({})).unwrap();
+    assert_eq!(rows["repositories"][0]["path"], a.to_str().unwrap());
+}

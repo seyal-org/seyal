@@ -352,6 +352,9 @@ pub fn reference_kind(action: &str, name: &str) -> Option<&'static str> {
             .find(|(a, n, _)| *a == action && *n == name)
             .map(|(_, _, kind)| *kind);
     }
+    if name == "repo" && action.starts_with("worktree.") {
+        return Some("repository");
+    }
     match name {
         "pane" | "anchor" => Some("pane"),
         "tab" => Some("tab"),

@@ -56,6 +56,9 @@ pub struct Data {
     pub tools: tools::Data,
     #[serde(default)]
     pub gittrust: gittrust::Data,
+    /// Repositories where a worktree was created, newest first (`worktree_repos`).
+    #[serde(default)]
+    pub worktree_repos: Vec<String>,
 }
 
 pub struct State {

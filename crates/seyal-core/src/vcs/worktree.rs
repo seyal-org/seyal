@@ -48,6 +48,9 @@ fn read_prov(common: &Path, name: &str) -> Option<Value> {
 }
 
 fn top_of(repo: &Path, trust: &[PathBuf]) -> R<PathBuf> {
+    if !repo.is_dir() {
+        return Err(format!("{} is not a folder that exists", repo.display()));
+    }
     // Checked before git runs: git itself refuses a repository owned by someone else.
     if !owner_ok(repo) && !trust.iter().any(|t| t == repo) {
         return Err(format!(
@@ -55,7 +58,13 @@ fn top_of(repo: &Path, trust: &[PathBuf]) -> R<PathBuf> {
             repo.display()
         ));
     }
-    let top = PathBuf::from(git(repo, &["rev-parse", "--show-toplevel"], None)?);
+    let top = PathBuf::from(git(repo, &["rev-parse", "--show-toplevel"], None).map_err(|e| {
+        if e.contains("not a git repository") {
+            format!("{} is not a Git repository", repo.display())
+        } else {
+            e
+        }
+    })?);
     if !owner_ok(&top) && !trust.iter().any(|t| t == &top || t == repo) {
         return Err(format!(
             "untrusted_ownership: {} is not owned by you; pass trust:[path] for exactly that path to override",
@@ -63,6 +72,19 @@ fn top_of(repo: &Path, trust: &[PathBuf]) -> R<PathBuf> {
         ));
     }
     Ok(top)
+}
+
+/// The main repository's root for any folder inside it or inside one of its linked worktrees,
+/// so every checkout of one repository names the same root. `None` for a folder that is no
+/// repository, or one owned by someone else (refused, as everywhere else here).
+pub(crate) fn main_root(path: &Path) -> Option<PathBuf> {
+    let top = top_of(path, &[]).ok()?;
+    let common = std::fs::canonicalize(common_dir(&top).ok()?).ok()?;
+    let root = match common.file_name() {
+        Some(n) if n == ".git" => common.parent().map(Path::to_path_buf),
+        _ => None,
+    };
+    std::fs::canonicalize(root.unwrap_or(top)).ok()
 }
 
 /// Worktrees of a repository with validity, ownership and provenance. The first entry is the
