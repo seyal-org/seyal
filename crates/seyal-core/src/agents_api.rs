@@ -210,7 +210,7 @@ impl Runtime {
     /// that the input answers), refuses with `person_draft` and sends nothing.
     pub(crate) fn guard_session_input(&self, session: &str) -> Result<(), crate::proto::ErrorBody> {
         let caller = crate::access::current();
-        if !(caller.is_grant() || caller.restricted()) {
+        if !(caller.is_grant() || caller.restricted() || !caller.has("approve")) {
             return Ok(());
         }
         let Some(name) = self

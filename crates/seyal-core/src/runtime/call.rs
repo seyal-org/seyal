@@ -352,7 +352,7 @@ impl Runtime {
                 self.guard_session_input(&a.session)?;
                 let s = self.get(&a.session)?;
                 // A token or grant is automation: its text is not a person typing.
-                if crate::access::current().is_grant() || crate::access::current().restricted() {
+                if automated_caller() {
                     s.write_raw(a.text.into_bytes());
                 } else {
                     s.type_text(a.text);
@@ -379,7 +379,7 @@ impl Runtime {
                 let a: Text = params(p)?;
                 self.guard_session_input(&a.session)?;
                 let s = self.get(&a.session)?;
-                if crate::access::current().is_grant() || crate::access::current().restricted() {
+                if automated_caller() {
                     s.paste_automated(a.text);
                 } else {
                     s.paste(a.text);
@@ -442,7 +442,7 @@ impl Runtime {
                     text,
                 };
                 let automated =
-                    crate::access::current().is_grant() || crate::access::current().restricted();
+                    automated_caller();
                 let session = self.get(&a.session)?;
                 if automated {
                     session.key_automated(press);
@@ -688,4 +688,11 @@ pub(crate) fn call_low(
         ));
     }
     rt.call(action, params)
+}
+
+/// Whether the ambient caller is automation (a token, a grant, a pane's token or anything
+/// without `approve`), whose input is not a person typing.
+fn automated_caller() -> bool {
+    let c = crate::access::current();
+    c.is_grant() || c.restricted() || !c.has("approve")
 }
