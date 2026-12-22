@@ -123,6 +123,7 @@ impl Runtime {
                 // the outcome uncertain and the command is not repeated.
                 let digest =
                     crate::remote::op_digest(&format!("remote.exec\0{}", a.host), &command);
+                // census: remote.exec
                 let (o, key) = self.run_keyed(&a.host, &raw, digest, || {
                     crate::remote::settle_ssh(crate::remote::exec(&a.host, &command, t))
                 })?;
@@ -131,6 +132,7 @@ impl Runtime {
                 )
             }
             "remote.read_file" => {
+                // census: remote.read_file
                 let b =
                     crate::remote::read_file(&a.host, &need(&a.path, "path")?, t).map_err(fail)?;
                 if b.len() > crate::remote::READ_FILE_REPLY_MAX {
@@ -151,6 +153,7 @@ impl Runtime {
                     &format!("remote.write_file\0{}\0{}", a.host, path),
                     &crate::work::sha256_hex(text.as_bytes()),
                 );
+                // census: remote.write_file
                 self.run_keyed(&a.host, &raw, digest, || {
                     let o = crate::remote::settle_ssh(crate::remote::write_file_run(
                         &a.host,
@@ -173,6 +176,7 @@ impl Runtime {
                 Ok(Value::Null)
             }
             "remote.session" => {
+                // census: remote.session
                 let argv = crate::remote::session_argv(&a.host).map_err(fail)?;
                 let session = self.new_session_for_with_meta(
                     &argv,

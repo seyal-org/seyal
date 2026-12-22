@@ -130,13 +130,9 @@ impl Runtime {
                     }
                     r
                 } else {
-                    // Unmanaged: no shared connection; this is only a link test.
-                    let t = self.transport(&prof, to.as_secs())?;
-                    match t.run("true", None, to) {
-                        Ok(o) if o.status == Some(0) => Ok(()),
-                        Ok(o) => Err((ssh::classify(&o.stderr), o.stderr)),
-                        Err(e) => Err((Fail::Timeout, e)),
-                    }
+                    // Unmanaged: no shared connection; this is only a sign-in test, and it runs
+                    // no remote command (#446).
+                    self.link_test(&prof, to)
                 };
                 match r {
                     Ok(()) => {
@@ -191,6 +187,7 @@ impl Runtime {
             "host.ports" => {
                 let prof = self.host(need(&p, "host_id")?)?;
                 self.guard_blocked(&prof.id, p["force"].as_bool().unwrap_or(false))?;
+                // census: host.ports
                 let o = self.host_run(&prof, ports::DISCOVER_CMD, None, dur(&p, 15_000))?;
                 Self::ports_result(&o)
             }
@@ -235,6 +232,7 @@ impl Runtime {
                 };
                 let prof = self.host(&x.host_id)?;
                 if let Ok(Some(c)) = self.rx.ctl_path(&prof) {
+                    // census: forward.close
                     let mut cmd = crate::childenv::command(ssh::program());
                     cmd.args(ssh::argv_forward(
                         &prof,
@@ -257,6 +255,7 @@ impl Runtime {
                 let prof = self.host(need(&p, "host_id")?)?;
                 self.guard_blocked(&prof.id, p["force"].as_bool().unwrap_or(false))?;
                 let to = dur(&p, 120_000);
+                // census: host.copy_to, host.copy_from
                 let t = self.transport(&prof, 20)?;
                 let o = copy::Opts {
                     overwrite: p["overwrite"].as_bool().unwrap_or(false),
@@ -644,6 +643,7 @@ impl Runtime {
         let port_route = prof
             .port
             .map_or_else(|| "ssh-config".to_string(), |port| port.to_string());
+        // census: remote.open_session
         let result = self.spawn_saved_host_session(
             &session,
             &ssh::pane_argv(&prof),

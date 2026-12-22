@@ -11,6 +11,7 @@ pub type R<T> = Result<T, String>;
 
 /// The ssh program; `SEYAL_SSH` overrides it (tests and unusual installs).
 pub fn program() -> String {
+    // census: helper
     crate::remote::ssh_program()
 }
 
@@ -231,6 +232,7 @@ pub struct SshTransport {
 
 impl Transport for SshTransport {
     fn run(&self, command: &str, input: Option<&[u8]>, timeout: Duration) -> R<Output> {
+        // census: helper (SshTransport: its callers carry the action)
         let mut c = crate::childenv::command(program());
         c.args(&self.args).arg(command);
         run(c, input, timeout)
