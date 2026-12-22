@@ -1040,8 +1040,7 @@ impl App {
                 json!({"action":"agent.focus","params":{"agent":agent["agent"]}}),
             ));
         }
-        // Every saved host: open a pane on it beside the focused one, as the Connections
-        // popover's Open Pane does (same typed action).
+        // Every saved host: Open Pane beside the focused one, as in the Connections popover.
         for host in &self.conn.hosts {
             out.push(palette_rows::open_ssh_row(host, &self.focused));
         }
