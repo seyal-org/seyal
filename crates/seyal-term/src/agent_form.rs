@@ -43,9 +43,9 @@ fn permission_field(preset: &Value) -> Option<Field> {
         .filter_map(|m| {
             let name = m["name"].as_str()?;
             let mut c = Choice::new(name, humanize(name));
-            if m["weakens_approvals"] == true {
-                c.detail = Some("Skips some approval prompts".into());
-            }
+            c.detail = m["about"].as_str().map(str::to_owned).or_else(|| {
+                (m["weakens_approvals"] == true).then(|| "Skips some approval prompts".into())
+            });
             Some(c)
         })
         .collect();

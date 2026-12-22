@@ -64,6 +64,9 @@ pub struct Perm {
     /// Lowers or removes approval prompts. Needs explicit confirmation to select.
     #[serde(default)]
     pub weakens: bool,
+    /// One line on what the mode lets the agent do, shown under the choice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<String>,
 }
 
 /// What a blocked hook rule waits for.
@@ -286,11 +289,12 @@ fn r(id: &str, state: &str, contains: &[&str], approve: &[&str], deny: &[&str]) 
     }
 }
 
-fn perm(name: &str, args: &[&str], weakens: bool) -> Perm {
+fn perm(name: &str, args: &[&str], weakens: bool, about: &str) -> Perm {
     Perm {
         name: name.into(),
         args: args.iter().map(|s| s.to_string()).collect(),
         weakens,
+        about: Some(about.into()),
     }
 }
 
@@ -491,10 +495,30 @@ impl Manifest {
             order: 1,
             model_args: vec!["--model".into(), "{}".into()],
             permissions: vec![
-                perm("default", &[], false),
-                perm("plan", &["--permission-mode", "plan"], false),
-                perm("accept-edits", &["--permission-mode", "acceptEdits"], true),
-                perm("bypass", &["--dangerously-skip-permissions"], true),
+                perm(
+                    "default",
+                    &[],
+                    false,
+                    "Asks before editing files or running commands",
+                ),
+                perm(
+                    "plan",
+                    &["--permission-mode", "plan"],
+                    false,
+                    "Reads and plans; changes nothing until you approve",
+                ),
+                perm(
+                    "accept-edits",
+                    &["--permission-mode", "acceptEdits"],
+                    true,
+                    "Edits files without asking; still asks before commands",
+                ),
+                perm(
+                    "bypass",
+                    &["--dangerously-skip-permissions"],
+                    true,
+                    "Never asks: edits files and runs any command",
+                ),
             ],
             default_permission: Some("default".into()),
             hooks: Some(hooks_claude()),
@@ -532,9 +556,24 @@ impl Manifest {
             effort_args: vec!["-c".into(), "model_reasoning_effort={}".into()],
             efforts: vec!["low".into(), "medium".into(), "high".into()],
             permissions: vec![
-                perm("read-only", &["--sandbox", "read-only"], false),
-                perm("workspace-write", &["--sandbox", "workspace-write"], false),
-                perm("full-access", &["--sandbox", "danger-full-access"], true),
+                perm(
+                    "read-only",
+                    &["--sandbox", "read-only"],
+                    false,
+                    "Reads files only; asks before any change",
+                ),
+                perm(
+                    "workspace-write",
+                    &["--sandbox", "workspace-write"],
+                    false,
+                    "Edits and runs commands inside this folder only",
+                ),
+                perm(
+                    "full-access",
+                    &["--sandbox", "danger-full-access"],
+                    true,
+                    "No sandbox: may change anything on this computer",
+                ),
             ],
             default_permission: Some("workspace-write".into()),
             hooks: Some(hooks_codex()),

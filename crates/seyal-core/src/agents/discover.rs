@@ -306,7 +306,7 @@ impl Runtime {
             json!({"kind": k, "installed": installed, "command": km.command,
             "models": km.models, "efforts": km.efforts,
             "permissions": km.permissions.iter().map(|p| {
-                let mut o = json!({"name": p.name, "weakens_approvals": p.weakens});
+                let mut o = json!({"name": p.name, "weakens_approvals": p.weakens, "about": p.about});
                 if verify { o["verified"] = check(&p.args); }
                 o
             }).collect::<Vec<_>>(),

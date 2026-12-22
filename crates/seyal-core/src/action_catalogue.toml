@@ -416,6 +416,7 @@ visibility = "advanced"
 ["layout.template.save"]
 title = "Save Layout…"
 description = "Save this tab's arrangement to reuse later."
+submit = "Save"
 group = "Layout"
 visibility = "primary"
 

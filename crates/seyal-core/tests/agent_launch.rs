@@ -308,9 +308,7 @@ fn a_preset_start_makes_the_worktree_it_asks_for() {
         "models": ["m1"], "model_args": ["{}"],
     }}});
     ok(&r, "agent.manifest_load", json!({"json": m.to_string()}));
-    let repo = std::env::temp_dir().join(format!("seyal-preset-wt-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&repo);
-    std::fs::create_dir_all(&repo).unwrap();
+    let repo = common::unique_dir("preset-wt");
     let git = |args: &[&str]| {
         let out = std::process::Command::new("git")
             .args(["-c", "user.email=t@example.invalid", "-c", "user.name=t"])
@@ -339,7 +337,7 @@ fn a_preset_start_makes_the_worktree_it_asks_for() {
     let listed = ok(&r, "worktree.list", json!({"repo": path}));
     assert!(listed.to_string().contains("add-retries"), "{listed}");
     let _ = r.call("agent.stop", json!({"agent": "add-retries"}));
-    let _ = std::fs::remove_dir_all(&repo);
+    let _ = common::remove_own(&repo);
 }
 
 /// `worktree` is documented as a name or `{repo, name}`; the parameter check accepts both on

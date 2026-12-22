@@ -523,6 +523,12 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
             x += hint(scene, x, mid, &cap, label, chrome);
         }
     }
+    // While choosing, Esc goes back rather than closing, which nobody can guess; the caption
+    // makes way for it.
+    if app.pick.is_some() {
+        hint(scene, x, mid, "esc", "back", chrome);
+        return;
+    }
     // The caption sits at the right, under the list, and never reaches the key hints.
     let caption_x = x + 12.0;
     scene.text(UiText {
