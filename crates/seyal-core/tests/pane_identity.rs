@@ -123,14 +123,14 @@ fn a_wrapper_is_remote_only_when_the_list_names_it() {
 #[test]
 fn an_unlisted_launcher_is_not_called_remote() {
     let rt = Runtime::new();
-    let kubectl = stand_in("kubectl");
+    let mytool = stand_in("mytool");
     let (pane, session) = shell(&rt, None);
-    type_line(&rt, &session, &format!("{} 30", kubectl.display()));
-    let id = row_when(&rt, &pane, |i| i["program"] == "kubectl");
+    type_line(&rt, &session, &format!("{} 30", mytool.display()));
+    let id = row_when(&rt, &pane, |i| i["program"] == "mytool");
     assert_eq!(id["connection"], "local", "not in the default list: {id}");
     rt.call(
         "settings.set",
-        json!({"key": "ui.remote_programs", "value": "ssh,kubectl"}),
+        json!({"key": "ui.remote_programs", "value": "ssh,mytool"}),
     )
     .unwrap();
     row_when(&rt, &pane, |i| i["connection"] == "remote");

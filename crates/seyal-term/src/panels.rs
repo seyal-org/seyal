@@ -268,6 +268,50 @@ impl std::fmt::Debug for Argv {
 const ARGV_WORDS: usize = 8;
 const ARGV_WORD_CHARS: usize = 64;
 
+/// Whether a pane works on this machine, as Core's `identity` says. `Unknown` stays unknown: it
+/// is never drawn as local.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) enum Connection {
+    Local,
+    Remote,
+    #[default]
+    Unknown,
+}
+
+/// What Core knows about a pane's identity and how it knows it (`panel.state` row `identity`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct Identity {
+    pub connection: Connection,
+    /// Why Core says so: `session_host`, `program_name`, `shell_prompt`, ...
+    pub basis: Option<String>,
+    /// `Some(false)`: only the shell reported the directory, the process table did not vouch.
+    pub cwd_verified: Option<bool>,
+    /// The pane's process exited; what is shown is the last known.
+    pub stale: bool,
+}
+
+impl Identity {
+    /// A guess from the program's name, not a certainty: said as "likely".
+    pub(super) fn likely_remote(&self) -> bool {
+        self.connection == Connection::Remote && self.basis.as_deref() == Some("program_name")
+    }
+
+    /// Plain words for what is inferred or unverified, for a tooltip and a spoken label.
+    pub(super) fn note(&self) -> Option<String> {
+        let mut notes: Vec<&str> = Vec::new();
+        if self.likely_remote() {
+            notes.push("Likely working on another machine, judged by the program's name");
+        }
+        if self.stale {
+            notes.push("Process has exited");
+        }
+        if self.cwd_verified == Some(false) && self.connection != Connection::Remote {
+            notes.push("Folder reported by the shell, not verified");
+        }
+        (!notes.is_empty()).then(|| notes.join(". "))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct PaneRow {
     pub pane: String,
@@ -298,6 +342,7 @@ pub(super) struct PaneRow {
     /// Saved profile identity retained as historical display metadata after a cold restore.
     /// This does not imply that the restored process is remote or connected.
     pub saved_host: Option<super::connections::SavedLocation>,
+    pub identity: Identity,
 }
 
 impl PaneRow {
@@ -379,7 +424,19 @@ pub(super) fn pane_rows(state: &Value) -> Vec<PaneRow> {
                 source: opt(&row["agent"]["source"], 24).unwrap_or_else(|| "unknown".into()),
                 message: opt(&row["agent"]["message"], 160),
             });
+            let id = &row["identity"];
+            let identity = Identity {
+                connection: match id["connection"].as_str() {
+                    Some("local") => Connection::Local,
+                    Some("remote") => Connection::Remote,
+                    _ => Connection::Unknown,
+                },
+                basis: opt(&id["connection_basis"], 32),
+                cwd_verified: id["cwd_source"].as_str().map(|s| s == "process"),
+                stale: id["stale"] == true,
+            };
             Some(PaneRow {
+                identity,
                 tab: opt(&row["tab"], 64).unwrap_or_default(),
                 workspace: opt(&row["workspace"], 64).unwrap_or_default(),
                 cwd: opt(&row["cwd"], 4096),

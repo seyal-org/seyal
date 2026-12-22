@@ -72,8 +72,8 @@ pub const DEFS: &[Def] = &[
     Def {
         key: "ui.remote_programs",
         kind: Kind::Text,
-        default: || json!("ssh,mosh,et,telnet"),
-        description: "Program names (comma-separated or JSON array) that, in front of a pane's shell, mark the pane as working on another machine. The match is by name only, so panes report it with medium confidence; add launchers such as kubectl for your own tools",
+        default: || json!("ssh,mosh,et,telnet,kubectl"),
+        description: "Program names (comma-separated or JSON array) that, in front of a pane's shell, mark the pane as working on another machine. The match is by name only, so panes report it with medium confidence; add launchers of your own",
     },
     Def {
         key: "ui.tabs",

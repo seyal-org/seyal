@@ -87,7 +87,7 @@ mod tests {
     use super::*;
 
     fn defaults() -> HashSet<String> {
-        parse_programs("ssh,mosh,et,telnet")
+        parse_programs("ssh,mosh,et,telnet,kubectl")
     }
 
     fn facts<'a>() -> Facts<'a> {
@@ -147,8 +147,10 @@ mod tests {
     #[test]
     fn the_wrapper_list_is_data() {
         let id = identity(&Facts { program: Some("kubectl"), ..facts() }, &defaults());
-        assert_eq!(id["connection"], "local", "not listed by default");
-        let id = identity(&Facts { program: Some("kubectl"), ..facts() }, &parse_programs("ssh,kubectl"));
+        assert_eq!(id["connection"], "remote", "listed by default");
+        let id = identity(&Facts { program: Some("mytool"), ..facts() }, &defaults());
+        assert_eq!(id["connection"], "local", "not listed");
+        let id = identity(&Facts { program: Some("mytool"), ..facts() }, &parse_programs("ssh,mytool"));
         assert_eq!(id["connection"], "remote");
         let id = identity(&Facts { program: Some("ssh"), ..facts() }, &parse_programs(""));
         assert_eq!(id["connection"], "local", "an empty list lists nothing");

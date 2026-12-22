@@ -756,6 +756,7 @@ fn busy(agents: usize, bg: usize) -> PanelsState {
             wait: None,
             host: None,
             saved_host: None,
+            identity: Default::default(),
         })
         .collect();
     state
@@ -763,3 +764,41 @@ fn busy(agents: usize, bg: usize) -> PanelsState {
 
 #[path = "tests/sidebar_tests.rs"]
 mod sidebar_tests;
+
+#[test]
+fn a_pane_row_carries_core_identity_and_keeps_unknown_unknown() {
+    use super::{Connection, pane_rows};
+    let rows = pane_rows(&json!({"rows": [
+        {"pane": "p1", "identity": {"connection": "remote", "connection_basis": "program_name",
+            "cwd_source": "process", "stale": false}},
+        {"pane": "p2", "identity": {"connection": "local", "connection_basis": "shell_prompt",
+            "cwd_source": "shell_report", "stale": true}},
+        {"pane": "p3", "identity": {"connection": "unknown", "connection_basis": null}},
+        {"pane": "p4"},
+        {"pane": "p5", "identity": {"connection": "elsewhere"}},
+        {"pane": "p6", "identity": {"connection": "remote", "connection_basis": "session_host",
+            "cwd_source": "shell_report"}},
+    ]}));
+    assert_eq!(rows[0].identity.connection, Connection::Remote);
+    assert!(rows[0].identity.likely_remote());
+    assert!(
+        rows[0]
+            .identity
+            .note()
+            .unwrap()
+            .contains("Likely working on another machine")
+    );
+    assert_eq!(rows[1].identity.connection, Connection::Local);
+    let note = rows[1].identity.note().unwrap();
+    assert!(
+        note.contains("exited") && note.contains("not verified"),
+        "{note}"
+    );
+    for unknown in [&rows[2], &rows[3], &rows[4]] {
+        assert_eq!(unknown.identity.connection, Connection::Unknown);
+        assert!(unknown.identity.note().is_none());
+    }
+    // A pane opened over ssh is remote for certain: no "likely", no folder caveat.
+    assert!(!rows[5].identity.likely_remote());
+    assert!(rows[5].identity.note().is_none());
+}
