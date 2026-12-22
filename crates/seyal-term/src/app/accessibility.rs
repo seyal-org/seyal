@@ -115,6 +115,9 @@ pub(super) enum AccessibleOverlay<'a> {
         selected: usize,
         /// The Show advanced switch.
         advanced: bool,
+        /// Choosing one thing in place: "Open Saved Layout, choosing a saved layout". The list
+        /// is then that thing's choices and there is no advanced switch.
+        choosing: Option<String>,
     },
     /// The palette's parameter form.
     Form(&'a super::form::Form),
@@ -256,11 +259,15 @@ pub(super) fn accessibility_tree(
             actions,
             selected,
             advanced,
+            choosing,
         } => {
             let input_id = NodeId::from(2u64);
             let list_id = NodeId::from(3u64);
             let mut input = Node::new(Role::TextInput);
-            input.set_label("Action search");
+            input.set_label(match &choosing {
+                Some(words) => safe_text(words, 200),
+                None => "Action search".to_owned(),
+            });
             input.set_value(safe_text(query, 200));
             nodes.push((input_id, input));
             children.push(input_id);
@@ -268,7 +275,11 @@ pub(super) fn accessibility_tree(
                 .map(|index| NodeId::from(16 + index as u64))
                 .collect();
             let mut list = Node::new(Role::ListBox);
-            list.set_label("Action results");
+            list.set_label(if choosing.is_some() {
+                "Choices"
+            } else {
+                "Action results"
+            });
             list.set_children(option_ids.clone());
             nodes.push((list_id, list));
             children.push(list_id);
@@ -316,6 +327,11 @@ pub(super) fn accessibility_tree(
                 } else {
                     format!("{detail} Shortcut {keys}")
                 };
+                // A choice may carry a state of its own ("Ready", "Not installed").
+                let detail = match action["badge"].as_str().filter(|b| !b.is_empty()) {
+                    Some(badge) => format!("{badge}. {detail}"),
+                    None => detail,
+                };
                 option.set_description(safe_text(&detail, 400));
                 option.set_selected(i == selected);
                 if !available {
@@ -323,16 +339,18 @@ pub(super) fn accessibility_tree(
                 }
                 nodes.push((id, option));
             }
-            let switch_id = NodeId(A11Y_FORM + 1);
-            let mut switch = Node::new(Role::Switch);
-            switch.set_label("Show advanced commands");
-            switch.set_toggled(if advanced {
-                Toggled::True
-            } else {
-                Toggled::False
-            });
-            nodes.push((switch_id, switch));
-            children.push(switch_id);
+            if choosing.is_none() {
+                let switch_id = NodeId(A11Y_FORM + 1);
+                let mut switch = Node::new(Role::Switch);
+                switch.set_label("Show advanced commands");
+                switch.set_toggled(if advanced {
+                    Toggled::True
+                } else {
+                    Toggled::False
+                });
+                nodes.push((switch_id, switch));
+                children.push(switch_id);
+            }
             focus = input_id;
         }
         AccessibleOverlay::Form(form) => {

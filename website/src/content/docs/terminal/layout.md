@@ -86,6 +86,6 @@ Drag a divider to resize panes. On the development branch, press **Tab** in the 
 
 ## Restore or reuse a layout
 
-In the release palette, choose `layout.template.save` to save a template or `layout.template.load` to apply one. Type the template name and press **Enter**, then enter the source or destination tab ID and press **Enter** again. The destination needs at least as many tiled panes as the template has slots. A template arranges panes. See [session state and restore](/terminal/session-state/) for what happens to the programs inside them.
+In the release palette, choose `layout.template.save` to save a template or `layout.template.load` to apply one. Type the template name and press **Enter**, then enter the source or destination tab ID and press **Enter** again. The destination needs at least as many tiled panes as the template has slots. A template arranges panes. See [session state and restore](/terminal/session-state/) for what happens to the programs inside them. On the development branch, **Open Saved Layout…** lists your saved layouts in the palette to filter and choose from, with no name to type, and **Delete Saved Layout…** does the same. (**Not in release 2026.12.16**)
 
 See [keyboard shortcuts](/start/keyboard/) for focus, zoom, and split controls.

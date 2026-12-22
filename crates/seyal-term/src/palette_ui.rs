@@ -122,6 +122,7 @@ fn first_line(lines: &[Line], selected: usize, room: f32) -> usize {
 /// A search that found nothing.
 fn no_results(app: &App) -> bool {
     app.filtered.is_empty()
+        && app.pick.is_none()
         && !app.query.trim().is_empty()
         && !app.palette_pending
         && app.form_prep.is_none()
@@ -129,7 +130,9 @@ fn no_results(app: &App) -> bool {
 
 /// Nothing to show yet and the answer is on its way.
 fn searching(app: &App) -> bool {
-    app.filtered.is_empty() && (app.palette_pending || app.form_prep.is_some())
+    app.filtered.is_empty()
+        && app.pick.is_none()
+        && (app.palette_pending || app.form_prep.is_some())
 }
 
 /// Whether a row is a jump to a tab.
@@ -138,7 +141,7 @@ pub(super) fn is_jump(row: &Value) -> bool {
 }
 
 fn note(app: &App) -> Note {
-    if no_results(app) || searching(app) {
+    if no_results(app) || searching(app) || app.pick_empty().is_some() {
         Note::Empty
     } else if app.filtered.iter().any(|r| r["section"] == "Popular")
         && !app.filtered.iter().any(is_jump)
@@ -291,6 +294,12 @@ fn draw_row(
             .as_u64()
             .map(|n| kit::format_chord(&format!("cmd+{n}"), kit::MAC));
     }
+    if hint.is_none() {
+        hint = row["badge"]
+            .as_str()
+            .filter(|b| !b.is_empty())
+            .map(str::to_owned);
+    }
     let described = if available {
         let text = row["description"].as_str().unwrap_or("");
         match row["conflict"].as_str() {
@@ -310,7 +319,9 @@ fn draw_row(
         status,
         ..RowSpec::new(row["title"].as_str().unwrap_or(""))
     };
-    let state = if !available {
+    // A choice that cannot be picked is still a row the keyboard can rest on: the lens shows
+    // where it is and the line under it says why it will not run.
+    let state = if !available && !(selected && row["pick"].is_u64()) {
         RowState::Disabled
     } else if selected {
         RowState::Selected
@@ -354,10 +365,22 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
         tokens::text_tertiary(chrome.dark),
     );
     let esc_w = kit::keycap_width("esc");
+    // Choosing in place: the command's title as a token ("Open Saved Layout ›") before the filter.
+    let token_w = app.pick.as_ref().map_or(0.0, |chosen| {
+        let token = format!("{} \u{203a}", chosen.title());
+        kit::keycap(
+            scene,
+            hx + 44.0,
+            hy + hh * 0.5,
+            &token,
+            kit::CapSurface::Plain,
+            chrome,
+        ) + 8.0
+    });
     let field = [
-        hx + 44.0,
+        hx + 44.0 + token_w,
         hy,
-        (hw - 44.0 - 18.0 - esc_w - 12.0).max(0.0),
+        (hw - 44.0 - token_w - 18.0 - esc_w - 12.0).max(0.0),
         hh,
     ];
     let value = format!("{}{}", app.query, app.preedit);
@@ -370,11 +393,11 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
         ..Default::default()
     };
     if value.is_empty() {
-        scene.caret_and_hint(
-            input,
-            "Jump to a tab, pane or action\u{2026}",
-            tokens::text_tertiary(chrome.dark),
+        let placeholder = app.pick.as_ref().map_or_else(
+            || "Jump to a tab, pane or action\u{2026}".to_owned(),
+            |chosen| chosen.placeholder(),
         );
+        scene.caret_and_hint(input, &placeholder, tokens::text_tertiary(chrome.dark));
     } else {
         scene.text(input);
     }
@@ -395,7 +418,9 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
     if let Some(n) = l.notice {
         match l.note {
             Note::Empty => {
-                let (title, detail) = if searching(app) {
+                let (title, detail) = if let Some(words) = app.pick_empty() {
+                    words
+                } else if searching(app) {
                     (
                         if app.form_prep.is_some() {
                             "Loading\u{2026}"
@@ -488,7 +513,8 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
     let mid = l.footer[1] + FOOT * 0.5;
     let mut x = l.footer[0] + 16.0;
     if !app.filtered.is_empty() {
-        for (cap, label) in [("\u{2191}\u{2193}", "move"), ("\u{21b5}", "open")] {
+        let go = if app.pick.is_some() { "choose" } else { "open" };
+        for (cap, label) in [("\u{2191}\u{2193}", "move"), ("\u{21b5}", go)] {
             x += hint(scene, x, mid, cap, label, chrome);
         }
         // The favorite key, from the live `palette.favorite_key`, while the row can be one.
@@ -516,6 +542,9 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
 
 /// "favorite" or "unfavorite" for the selected row, or None when it cannot be a favorite.
 fn favorite_hint(app: &App) -> Option<&'static str> {
+    if app.pick.is_some() {
+        return None;
+    }
     let row = app.filtered.get(app.selected)?;
     let key = crate::app::palette_rows::favorite_key(row)?;
     Some(if app.palette_favorites.iter().any(|f| f == key) {
