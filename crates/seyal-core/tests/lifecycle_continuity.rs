@@ -908,3 +908,54 @@ fn over_the_service_socket_a_plain_connection_ends_the_offer_and_an_mcp_one_does
     person.call("core.stop", json!({})).ok();
     let _ = daemon.wait();
 }
+
+/// Only a program that ended with the restart is "not running, can be resumed". One that reports
+/// after the restore runs in the pane now: its record never turns the pane `agent_unavailable`, and
+/// `restore.summary` counts what `session.list` says.
+#[test]
+fn a_record_reported_after_the_restore_or_the_first_input_does_not_make_the_pane_unavailable() {
+    let (d, with_record, _) = restored_with_record("continuity-late-report");
+    let rt = rt_in(&d);
+    rt.cold_restore();
+    let without = continuity(&rt)
+        .into_iter()
+        .map(|(s, _)| s)
+        .find(|s| *s != with_record)
+        .unwrap();
+    let consistent = |rt: &Arc<Runtime>| {
+        let got = continuity(rt);
+        let n = |c: &str| got.iter().filter(|(_, x)| x == c).count();
+        let sum = rt.call("restore.summary", json!({})).unwrap();
+        assert_eq!(
+            sum["resumable_agents"],
+            n("agent_unavailable"),
+            "{sum} {got:?}"
+        );
+        assert_eq!(sum["fresh_shells"], n("restored_layout"), "{sum} {got:?}");
+        got
+    };
+
+    // A pane that came back with no record: a program started there later reports.
+    report(&rt, &d, &without);
+    let got = consistent(&rt);
+    assert_eq!(of_in(&got, &without), "restored_layout", "{got:?}");
+    assert_eq!(of_in(&got, &with_record), "agent_unavailable", "{got:?}");
+
+    // The pane that had one: the person types (the old record goes), then a program reports.
+    rt.call(
+        "session.type_text",
+        json!({"session": with_record, "text": "x"}),
+    )
+    .unwrap();
+    report(&rt, &d, &with_record);
+    assert_eq!(
+        records_for(&rt, &with_record).len(),
+        1,
+        "the new record is kept"
+    );
+    let got = consistent(&rt);
+    assert_eq!(of_in(&got, &with_record), "restored_layout", "{got:?}");
+    let sum = rt.call("restore.summary", json!({})).unwrap();
+    assert_eq!(sum["resumable_agents"], 0, "{sum}");
+    rt.shutdown(Duration::from_secs(5));
+}
