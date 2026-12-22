@@ -1,0 +1,6 @@
+Host=eq1
+	HostName = eq1.example
+	User=eq
+Host = eq2
+  Port=2201
+  HostName eq2.example

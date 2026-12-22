@@ -1,0 +1,5 @@
+Host web-* !web-legacy
+    User www
+
+Host web-1 web-2 web-legacy
+    HostName %h.cluster.example

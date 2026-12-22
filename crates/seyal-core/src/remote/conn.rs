@@ -84,6 +84,11 @@ impl Runtime {
             "identity_file": p.identity_file, "proxy_jump": p.proxy_jump, "forward_agent": p.forward_agent,
             "keepalive_secs": p.keepalive_secs, "managed_control": p.managed_control,
             "transport": "ssh", "state": Self::state_name(c)});
+        // An imported host: ssh is given the alias, so settings not saved here come from that file.
+        if let Some(alias) = &p.ssh_alias {
+            v["ssh_alias"] = json!(alias);
+            v["source"] = json!(p.source);
+        }
         if let Some(o) = self.host_freshness(&p.id).as_object() {
             for (k, x) in o {
                 v[k] = x.clone();

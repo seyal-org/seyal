@@ -1,0 +1,12 @@
+# Personal machines
+Host nas
+    HostName nas.home.example
+    User admin
+
+Host build
+    HostName build.example.net
+    User ci
+    Port 2222
+
+Host pi
+    HostName 192.168.1.40

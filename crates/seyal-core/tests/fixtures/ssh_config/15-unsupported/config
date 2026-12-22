@@ -1,0 +1,9 @@
+# Aliases that cannot become saved hosts as they are.
+Host this-alias-name-is-much-longer-than-the-sixty-four-characters-a-saved-host-name-allows
+    HostName long.example
+
+Host odd-target
+    HostName "bad host"
+
+Host good-one
+    HostName good.example

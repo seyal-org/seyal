@@ -482,7 +482,7 @@ const META: &[Meta] = &[
     m("timeline.total_bytes", "advanced", "Timeline limits", "History memory, all panes", "The most memory all saved history may use. The oldest goes first. Typical: 32 MB.").c(Control::Select).o(BYTES_TOTAL),
     // advanced: Remote and jobs
     m("remote.stale_secs", "advanced", "Remote and jobs", "Mark a remote host stale after", "A remote host not heard from for this long is shown as stale. Typical: 1 minute.").u("s").hidden(),
-    m("remote.ssh_config_path", "advanced", "Remote and jobs", "SSH config to import from", "The OpenSSH config file that Import from SSH config reads. Empty uses ~/.ssh/config.").f(),
+    m("remote.ssh_config_path", "advanced", "Configuration file only", "SSH config to import from", "The OpenSSH config file that Import from SSH config reads. Empty uses ~/.ssh/config.").f(),
     m("jobs.retention_secs", "advanced", "Remote and jobs", "Keep finished jobs for", "How long a finished job and its log are kept. A job can set its own time. Typical: 1 hour.").u("s").hidden(),
     // advanced: Configuration file only
     m("update.release_source", "advanced", "Configuration file only", "Update address", "The https address Seyal checks for newer releases. Empty uses the project's GitHub releases.").f(),
