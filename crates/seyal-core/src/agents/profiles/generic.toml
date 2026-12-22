@@ -1,0 +1,279 @@
+# Built-in profile for the `generic` kind (ADR-0006). Edit a copy in <config>/agents/generic.toml to override it.
+
+id = "generic"
+version = "2026.12.23.1"
+engine = 1
+display = "Generic"
+
+[detect]
+wrappers = [
+    "docker",
+    "podman",
+    "ssh",
+    "sandbox-exec",
+    "bwrap",
+    "firejail",
+    "nix",
+    "limactl",
+    "lima",
+    "multipass",
+    "devcontainer",
+    "kubectl",
+    "nsenter",
+    "chroot",
+    "colima",
+    "orbctl",
+]
+
+[[detect.rules]]
+id = "yn-prompt"
+state = "blocked"
+contains = ["(y/n)"]
+approve_keys = ["y", "Enter"]
+deny_keys = ["n", "Enter"]
+
+[[detect.rules]]
+id = "yn-prompt-brackets"
+state = "blocked"
+contains = ["[y/n]"]
+approve_keys = ["y", "Enter"]
+deny_keys = ["n", "Enter"]
+
+[[detect.rules]]
+id = "do-you-want"
+state = "blocked"
+contains = ["do you want to"]
+approve_keys = ["Enter"]
+deny_keys = ["Escape"]
+
+[[detect.rules]]
+id = "allow-this"
+state = "blocked"
+contains = ["allow this"]
+approve_keys = ["Enter"]
+deny_keys = ["Escape"]
+
+[[detect.rules]]
+id = "approve"
+state = "blocked"
+contains = ["approve"]
+approve_keys = ["Enter"]
+deny_keys = ["Escape"]
+
+[[detect.rules]]
+id = "confirm"
+state = "blocked"
+contains = ["press enter to confirm"]
+approve_keys = ["Enter"]
+deny_keys = ["Escape"]
+
+[[detect.rules]]
+id = "dont-ask-again"
+state = "blocked"
+contains = ["yes, and don't ask again"]
+approve_keys = ["Enter"]
+deny_keys = ["Escape"]
+
+[[detect.rules]]
+id = "permission"
+state = "blocked"
+contains = ["permission to"]
+approve_keys = ["Enter"]
+deny_keys = ["Escape"]
+
+[[detect.rules]]
+id = "requires-permission"
+state = "blocked"
+contains = ["requires permission"]
+approve_keys = ["Enter"]
+deny_keys = ["Escape"]
+
+[[detect.rules]]
+id = "esc-interrupt"
+state = "working"
+contains = ["esc to interrupt"]
+
+[[detect.rules]]
+id = "ctrlc-interrupt"
+state = "working"
+contains = ["ctrl+c to interrupt"]
+
+[[detect.rules]]
+id = "ctrlc-interrupt-dash"
+state = "working"
+contains = ["ctrl-c to interrupt"]
+
+[[detect.rules]]
+id = "esc-cancel"
+state = "working"
+contains = ["press esc to cancel"]
+
+[[detect.rules]]
+id = "working-paren"
+state = "working"
+contains = ["working ("]
+
+[[detect.rules]]
+id = "thinking"
+state = "working"
+contains = ["thinking"]
+
+[[detect.rules]]
+id = "password-colon"
+state = "blocked"
+contains = ["password:"]
+
+[[detect.rules]]
+id = "enter-password"
+state = "blocked"
+contains = ["enter your password"]
+
+[[detect.rules]]
+id = "please-authenticate"
+state = "blocked"
+contains = ["please authenticate"]
+
+[[detect.rules]]
+id = "authentication-required"
+state = "blocked"
+contains = ["authentication required"]
+
+[[detect.rules]]
+id = "sign-in-to"
+state = "blocked"
+contains = ["sign in to"]
+
+[[detect.rules]]
+id = "sign-in-with"
+state = "blocked"
+contains = ["sign in with"]
+
+[[detect.rules]]
+id = "sign-in-required"
+state = "blocked"
+contains = ["sign-in required"]
+
+[[detect.rules]]
+id = "log-in-to"
+state = "blocked"
+contains = ["log in to"]
+
+[[detect.rules]]
+id = "log-in-with"
+state = "blocked"
+contains = ["log in with"]
+
+[[detect.rules]]
+id = "login-required"
+state = "blocked"
+contains = ["login required"]
+
+[[detect.rules]]
+id = "login-colon"
+state = "blocked"
+contains = ["login:"]
+
+[[detect.rules]]
+id = "api-key-colon"
+state = "blocked"
+contains = ["api key:"]
+
+[[detect.rules]]
+id = "enter-api-key"
+state = "blocked"
+contains = ["enter your api key"]
+
+[[detect.rules]]
+id = "enter-api-key-underscore"
+state = "blocked"
+contains = ["enter your api_key"]
+
+[[detect.rules]]
+id = "enter-code"
+state = "blocked"
+contains = ["enter your code"]
+
+[[detect.rules]]
+id = "enter-2fa"
+state = "blocked"
+contains = ["enter your 2fa"]
+
+[[detect.rules]]
+id = "enter-two-factor"
+state = "blocked"
+contains = ["enter your two-factor"]
+
+[[detect.rules]]
+id = "enter-verification-code"
+state = "blocked"
+contains = ["enter your verification code"]
+
+[[detect.rules]]
+id = "verification-code-colon"
+state = "blocked"
+contains = ["verification code:"]
+
+[[detect.rules]]
+id = "code-required"
+state = "blocked"
+contains = ["code required"]
+
+[[detect.rules]]
+id = "choose-theme"
+state = "blocked"
+contains = ["choose theme"]
+
+[[detect.rules]]
+id = "select-theme"
+state = "blocked"
+contains = ["select theme"]
+
+[[detect.rules]]
+id = "choose-a-theme"
+state = "blocked"
+contains = ["choose a theme"]
+
+[[detect.rules]]
+id = "select-a-theme"
+state = "blocked"
+contains = ["select a theme"]
+
+[[detect.rules]]
+id = "select-a-color-scheme"
+state = "blocked"
+contains = ["select a color scheme"]
+
+[[detect.rules]]
+id = "select-language"
+state = "blocked"
+contains = ["select language"]
+
+[[detect.rules]]
+id = "choose-a-language"
+state = "blocked"
+contains = ["choose a language"]
+
+[[detect.rules]]
+id = "press-enter"
+state = "blocked"
+contains = ["press enter"]
+
+[[detect.rules]]
+id = "press-any-key"
+state = "blocked"
+contains = ["press any key"]
+
+[[detect.rules]]
+id = "enter-bracket"
+state = "blocked"
+contains = ["[enter]"]
+
+[[detect.rules]]
+id = "yn-prompt-open"
+state = "blocked"
+contains = ["[y/n"]
+
+[[detect.rules]]
+id = "prompt-mark"
+state = "idle"
+last_line = [">", "❯", "›"]

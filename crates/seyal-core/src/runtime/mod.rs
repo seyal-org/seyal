@@ -386,6 +386,13 @@ impl Runtime {
             .map(|d| d.join("work"));
         let state_dir: Option<std::path::PathBuf> =
             state_file.as_ref().and_then(|f| f.parent()).map(Into::into);
+        // The bundled agent profiles, then the person's own: saved loads and `<config>/agents/*.toml`.
+        let agent_profiles = crate::agents::manifest::Store::with_overrides(
+            state_dir.as_deref(),
+            crate::userconfig::path()
+                .and_then(|p| p.parent().map(|d| d.join("agents")))
+                .as_deref(),
+        );
         let data_dir = state_file
             .as_ref()
             .and_then(|f| f.parent())
@@ -512,7 +519,7 @@ impl Runtime {
             }),
             agents: Mutex::new(HashMap::new()),
             alerts: crate::lockrank::Ranked::with_default(crate::lockrank::rank::ALERTS, "alerts"),
-            ext: Default::default(),
+            ext: crate::agents::Ext::new(agent_profiles),
             rx: crate::remote::hosts::State::new(data_dir.clone()),
             sx: crate::runtime::scripting::State::new(data_dir),
             more: Arc::new(crate::runtime::families::State::new(state_dir)),

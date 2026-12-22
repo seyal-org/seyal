@@ -1,0 +1,14 @@
+# Built-in profile for the `opencode` kind (ADR-0006). Edit a copy in <config>/agents/opencode.toml to override it.
+
+id = "opencode"
+version = "2026.12.23.1"
+engine = 1
+display = "OpenCode"
+
+order = 4
+
+[detect]
+
+[launch]
+command = ["opencode"]
+hide_presets = true

@@ -262,6 +262,10 @@ pub struct KindManifest {
     /// Where this kind's transcript may be read from and which lines are assistant text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transcript: Option<TranscriptProfile>,
+    /// What the profile this entry came from declares and the engine only stores (`profile.rs`);
+    /// `None` for an entry written as JSON.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<super::profile::ProfileMeta>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -947,6 +951,26 @@ pub struct Loaded {
 pub struct Store {
     pub active: Loaded,
     pub history: Vec<Loaded>,
+    /// TOML profiles loaded through the action, kept across restarts (`profile_store.rs`).
+    pub persisted: super::profile_store::Persisted,
+    /// Startup files and saved loads that were not accepted, with why.
+    pub problems: Vec<String>,
+}
+
+/// Why manifest text was not read: it is neither JSON nor an acceptable profile.
+#[derive(Debug)]
+pub enum IncomingError {
+    Json(serde_json::Error),
+    Profile(super::profile::ProfileError),
+}
+
+impl std::fmt::Display for IncomingError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Json(e) => e.fmt(f),
+            Self::Profile(e) => e.fmt(f),
+        }
+    }
 }
 
 impl Default for Store {
@@ -961,6 +985,8 @@ impl Default for Store {
                 loaded_ms: now_ms(),
             },
             history: vec![],
+            persisted: Default::default(),
+            problems: vec![],
         }
     }
 }
@@ -1089,9 +1115,37 @@ impl Store {
     /// manifest written before they existed would otherwise replace the whole record and silently
     /// drop them after an upgrade. A field the text does name, even emptied, is taken as written.
     /// MCP registration is kept only for an entry that has a launch command, which it needs.
-    fn parse_incoming(&self, text: &str) -> Result<Manifest, serde_json::Error> {
-        let mut incoming: Manifest = serde_json::from_str(text)?;
-        let raw: Value = serde_json::from_str(text)?;
+    fn parse_incoming(&self, text: &str) -> Result<Manifest, IncomingError> {
+        // JSON is a manifest; anything else must be one TOML agent profile (`profile.rs`).
+        let (mut incoming, named): (Manifest, Box<dyn Fn(&str, &str) -> bool>) = if text
+            .trim_start()
+            .starts_with('{')
+        {
+            let incoming: Manifest = serde_json::from_str(text).map_err(IncomingError::Json)?;
+            let raw: Value = serde_json::from_str(text).map_err(IncomingError::Json)?;
+            (
+                incoming,
+                Box::new(move |name, field| raw["kinds"][name].get(field).is_some()),
+            )
+        } else {
+            let p = super::profile::parse(text).map_err(IncomingError::Profile)?;
+            let n = p.named;
+            let incoming = Manifest {
+                version: 1,
+                kinds: HashMap::from([(p.id, p.kind)]),
+                wrappers: p.wrappers,
+            };
+            (
+                incoming,
+                Box::new(move |_, field| match field {
+                    "resume" => n.resume,
+                    "mcp_list" | "mcp_add" => n.mcp,
+                    "hooks" => n.hooks,
+                    "legacy_hooks" => n.legacy_hooks,
+                    _ => n.transcript,
+                }),
+            )
+        };
         let stock = Manifest::builtin();
         for (name, kind) in incoming.kinds.iter_mut() {
             let Some(active) = stock
@@ -1102,7 +1156,7 @@ impl Store {
             else {
                 continue;
             };
-            let named = |field: &str| raw["kinds"][name.as_str()].get(field).is_some();
+            let named = |field: &str| named(name.as_str(), field);
             let [resume, mcp_list, mcp_add, hooks, legacy_hooks, transcript] = CAPABILITY_FIELDS;
             if !named(resume) {
                 kind.resume = active.resume.clone();
@@ -1221,7 +1275,9 @@ impl Store {
     }
 
     pub fn rollback(&mut self) -> Result<(), String> {
+        let undone = self.active.sha256.clone();
         self.active = self.history.pop().ok_or("nothing to roll back to")?;
+        self.persisted.forget(&undone);
         Ok(())
     }
 
@@ -1229,7 +1285,8 @@ impl Store {
         let mut kinds: Vec<String> = self.active.manifest.kinds.keys().cloned().collect();
         kinds.sort();
         json!({"source": self.active.source, "sha256": self.active.sha256, "version": self.active.manifest.version,
-            "loaded_ms": self.active.loaded_ms, "kinds": kinds, "rollback_depth": self.history.len()})
+            "loaded_ms": self.active.loaded_ms, "kinds": kinds, "rollback_depth": self.history.len(),
+            "saved_profiles": self.persisted.entries().len(), "problems": self.problems})
     }
 }
 

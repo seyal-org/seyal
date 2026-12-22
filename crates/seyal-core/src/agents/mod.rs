@@ -35,6 +35,8 @@ pub mod manifest;
 mod meta;
 mod ops;
 mod orch;
+pub mod profile;
+mod profile_store;
 mod ship;
 pub(crate) mod spawn;
 pub(crate) mod transcript;
@@ -386,6 +388,19 @@ pub(crate) struct Inner {
 pub struct Ext {
     pub(crate) inner: Mutex<Inner>,
     pump: std::sync::atomic::AtomicBool,
+}
+
+impl Ext {
+    /// Agent state that starts from `manifest` (the bundled profiles plus the person's own).
+    pub(crate) fn new(manifest: manifest::Store) -> Ext {
+        Ext {
+            inner: Mutex::new(Inner {
+                manifest,
+                ..Default::default()
+            }),
+            pump: Default::default(),
+        }
+    }
 }
 
 impl Runtime {
