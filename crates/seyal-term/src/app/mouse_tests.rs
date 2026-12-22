@@ -729,9 +729,9 @@ fn a_press_on_the_scrim_keeps_and_is_used_up() {
 #[test]
 fn a_click_on_another_panes_close_button_only_cancels_the_open_dialog() {
     let mut app = window();
-    // Tall enough that the centred dialog sits clear of the pane headers: in the 800x480 test
-    // window its top edge falls on the header's close buttons, where a click is inside the
-    // dialog and correctly used up, and how tall it is depends on the face text is measured in.
+    // In the 800x480 test window the centred dialog's top edge (y=70) covers the header close
+    // buttons (the click lands at y=71), so the click is inside the dialog and correctly used
+    // up. At 800x720 the dialog's top sits at y=190, clear of the headers.
     app.viewport_size = (800, 720);
     let (left, right) = two_panes(&mut app);
     app.strip = Some(
