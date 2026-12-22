@@ -33,6 +33,9 @@ pub(super) use sidebar_layout::{SidebarHit, SidebarMetrics, sidebar_hit};
 use sidebar_layout::{SidebarLayout, sidebar_layout_shaped};
 #[path = "panels/agents.rs"]
 pub(in crate::app) mod agents;
+
+/// What separates the parts of a row's detail line.
+pub(super) const SEPARATOR: &str = " \u{b7} ";
 #[path = "panels/bell.rs"]
 mod bell;
 pub(super) use agents::{

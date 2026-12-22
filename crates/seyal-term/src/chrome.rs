@@ -548,12 +548,24 @@ pub(super) fn status_pill(
     status: Status,
     colors: ChromeColors,
 ) -> f32 {
-    let word = status.label();
-    let size = 10.5;
     let width = status_pill_width(status);
     if width > w {
         return 0.0;
     }
+    status_tag(scene, [x, y, w, h], status, &status.label(), colors)
+}
+
+/// A state tag with `word`, drawn whole at the right edge of `[x, y, w, h]` (centred on its
+/// height). The width is the word's own (`panels::agents::tag_width`): the caller reserves it.
+pub(super) fn status_tag(
+    scene: &mut UiScene,
+    [x, y, w, h]: Rect,
+    status: Status,
+    word: &str,
+    colors: ChromeColors,
+) -> f32 {
+    let size = 10.5;
+    let width = super::panels::agents::tag_width(word);
     let rect = [x + w - width, y + (h - 18.0) * 0.5, width, 18.0];
     let base = colors.status_color(status);
     let mut tint = base;
@@ -570,7 +582,7 @@ pub(super) fn status_pill(
     label(
         scene,
         [rect[0] + 17.0, rect[1], width - 20.0, 18.0],
-        &word,
+        word,
         size,
         text,
         true,

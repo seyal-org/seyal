@@ -60,23 +60,31 @@ pub(super) fn tile(
     );
 }
 
-/// The tab row's subtitle: the tilde path, then the program.
+/// The tab row's subtitle: the program, the branch, then the last folder of the path (the tab's
+/// workspace is not named: the tab list is one workspace's).
 pub(super) fn tab_subtitle(
     tab: &navigator::TabRow,
     appearance: &super::super::appearance::Appearance,
 ) -> Option<String> {
-    let cwd = tab.directory.as_deref().filter(|_| appearance.show_cwd);
+    let folder = tab
+        .directory
+        .as_deref()
+        .filter(|_| appearance.show_cwd)
+        .map(super::folder_name);
     let process = tab
         .process
         .as_deref()
         .map(|process| crate::app::process_tile::shown_program(process, tab.tile.as_deref()))
         .filter(|process| appearance.show_process && !process.is_empty());
-    match (cwd, process) {
-        (Some(cwd), Some(process)) => Some(format!("{cwd} \u{b7} {process}")),
-        (Some(text), None) => Some(text.to_owned()),
-        (None, Some(text)) => Some(text),
-        (None, None) => None,
-    }
+    let parts: Vec<String> = [
+        process,
+        tab.branch.clone().filter(|b| !b.is_empty()),
+        folder,
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    (!parts.is_empty()).then(|| parts.join(super::SEPARATOR))
 }
 
 /// Where a tab row draws its tile, and where its text starts. The hold-key hints and the tests
@@ -126,33 +134,23 @@ pub(super) fn draw_tab_row_with(
     };
     let text_x = tab_row_text_x(r);
     let mut right = x + w - 10.0;
-    // The state is a chip, or (where the chip has no room) the tile's dot: never both.
+    // The state is always a tag with its word: it takes its width first and the title gives way.
     let status = tab.status.filter(|_| appearance.show_status);
-    let room = right - text_x - 64.0;
-    let chip = status.filter(|status| {
-        let word = status.label().chars().count() as f32;
-        (word * 10.5 * 0.56 + 26.0).min(132.0) <= room
-    });
     tile(
         scene,
         [tile_x, mid - tile_size * 0.5],
         tile_size,
         tab.tile.as_deref().or(tab.process.as_deref()),
-        status.filter(|_| chip.is_none()),
+        None,
         surface,
         colors,
         appearance,
     );
-    if let Some(status) = chip {
-        let used = crate::app::chrome::status_pill(
-            scene,
-            [right - room.max(0.0), y, room.max(0.0), h],
-            status,
-            colors,
-        );
-        if used > 0.0 {
-            right -= used + 6.0;
-        }
+    if let Some(status) = status {
+        let word = status.tag();
+        let width = super::agents::tag_width(&word);
+        crate::app::chrome::status_tag(scene, [right - width, y, width, h], status, &word, colors);
+        right -= width + 6.0;
     }
     let text_w = (right - text_x).max(0.0);
     let subtitle = tab_subtitle(tab, appearance);

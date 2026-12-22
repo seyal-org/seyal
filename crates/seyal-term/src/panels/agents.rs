@@ -140,7 +140,7 @@ impl PanelsState {
                 .into_iter()
                 .flatten()
                 .collect::<Vec<_>>()
-                .join(" \u{b7} ")
+                .join(super::SEPARATOR)
         };
         let label = with_tab(agent);
         let still_same = self.activity.agents.iter().any(|other| {
@@ -149,7 +149,7 @@ impl PanelsState {
                 && with_tab(other) == label
         });
         match folder(agent).filter(|_| still_same) {
-            Some(folder) => format!("{label} \u{b7} {folder}"),
+            Some(folder) => format!("{label}{}{folder}", super::SEPARATOR),
             None => label,
         }
     }
@@ -404,7 +404,7 @@ impl PanelsState {
             1 => parts.push("1 subagent".into()),
             n => parts.push(format!("{n} subagents")),
         }
-        parts.join(" \u{b7} ")
+        parts.join(super::SEPARATOR)
     }
 
     /// The third line of an agent row: the folder it works in, cut in the middle when long.
@@ -441,7 +441,7 @@ impl PanelsState {
             .and_then(|row| row.cwd.as_deref())
             .map(tabstrip::tilde_path);
         match (tab.is_empty(), path) {
-            (false, Some(path)) => format!("{tab} \u{b7} {path}"),
+            (false, Some(path)) => format!("{tab}{}{path}", super::SEPARATOR),
             (true, Some(path)) => path,
             (false, None) => tab.to_owned(),
             (true, None) => String::new(),
@@ -487,7 +487,7 @@ impl PanelsState {
         .into_iter()
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
-        .join(" \u{b7} ")
+        .join(super::SEPARATOR)
     }
 
     /// What the agent says its state is: the chip's word and status.
@@ -509,8 +509,9 @@ impl PanelsState {
         match item {
             Item::Agent(index) => {
                 let agent = self.activity.agents.get(index)?;
-                let state = Self::agent_status(agent).map_or_else(String::new, |s| s.label());
+                let state = chip_word(agent).0;
                 let detail = self.agent_detail(agent);
+                let path = self.agent_path(agent);
                 let parent = agent
                     .parent
                     .as_deref()
@@ -523,6 +524,7 @@ impl PanelsState {
                         parent.as_str(),
                         state.as_str(),
                         detail.as_str(),
+                        path.as_str(),
                     ]
                     .into_iter()
                     .filter(|part| !part.is_empty())
@@ -533,8 +535,9 @@ impl PanelsState {
             Item::Process(index) => {
                 let item = self.activity.owned.get(index)?;
                 Some(format!(
-                    "Process {}, {}",
+                    "Process {}, {}, {}",
                     item.label,
+                    Status::Running.tag(),
                     self.process_detail(item)
                 ))
             }
@@ -549,7 +552,13 @@ impl PanelsState {
     }
 }
 
-/// A chip: the word in a tinted capsule, with a dot (a ring for background work).
+/// The width a state tag needs: it is reserved before anything else on its line.
+pub(in crate::app) fn tag_width(word: &str) -> f32 {
+    crate::app::kit::text_width_w(word, 10.5, crate::app::kit::Weight::Semibold) + 26.0
+}
+
+/// A state tag: the word in a tinted capsule, with a dot (a ring for background work). It is
+/// drawn whole at the right edge of `rect` whatever the room: the name gives way, never the tag.
 fn chip(
     scene: &mut UiScene,
     [x, y, w, h]: Rect,
@@ -558,12 +567,7 @@ fn chip(
     colors: ChromeColors,
 ) -> f32 {
     let size = 10.5;
-    let width = (crate::app::kit::text_width_w(word, size, crate::app::kit::Weight::Semibold)
-        + 26.0)
-        .min(w);
-    if width < 40.0 {
-        return 0.0;
-    }
+    let width = tag_width(word);
     let rect = [x + w - width, y + (h - 18.0) * 0.5, width, 18.0];
     let base = colors.status_color(status);
     let mut tint = base;
@@ -587,17 +591,13 @@ fn chip(
     width
 }
 
-/// The words a state chip shows. Done work reads "Done", as in the inbox.
-fn chip_word(agent: &AgentNode) -> Option<(String, Status)> {
-    let status = PanelsState::agent_status(agent)?;
-    let word = match agent.dot {
-        Dot::Unseen => "Done".to_owned(),
-        Dot::Idle => return None,
-        Dot::Approval => "Needs you".to_owned(),
-        Dot::Blocked => "Needs input".to_owned(),
-        _ => status.label(),
-    };
-    Some((word, status))
+/// The state tag of an agent row: always a word, for every state. Done work reads "Done", as in
+/// the inbox; an agent at rest says "Idle" and one whose state is not known says "Unknown".
+fn chip_word(agent: &AgentNode) -> (String, Status) {
+    match PanelsState::agent_status(agent) {
+        Some(status) => (status.tag(), status),
+        None => ("Unknown".to_owned(), Status::Idle),
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -842,7 +842,7 @@ fn draw_row(
                 bg.label.clone(),
                 state.process_detail(bg),
                 None,
-                Some(("Running".to_owned(), Status::Running)),
+                (Status::Running.tag(), Status::Running),
                 Some(process_tile(state, bg)),
             )
         }
@@ -869,21 +869,18 @@ fn draw_row(
     );
     let text_x = tile_x + tile_size + 10.0;
     let mut right = x + w - 8.0;
-    // The state word is on every row, hovered or not; it sits on the name's line.
+    // The state word is on every row, hovered or not, and takes its width first: the name and
+    // the lines under it get what is left.
     let name_h = if path.is_some() { 30.0 } else { h };
-    if let Some((word, status)) = chip_info {
-        let room = (right - text_x - 56.0).max(0.0);
-        let used = chip(
-            scene,
-            [right - room, y, room, name_h],
-            &word,
-            status,
-            colors,
-        );
-        if used > 0.0 {
-            right -= used + 6.0;
-        }
-    }
+    let tag_w = tag_width(&chip_info.0);
+    chip(
+        scene,
+        [right - tag_w, y, tag_w, name_h],
+        &chip_info.0,
+        chip_info.1,
+        colors,
+    );
+    right -= tag_w + 6.0;
     let text_w = (right - text_x).max(0.0);
     // The action of the row (the whole row does the same on a click) shows on its last line.
     let full_w = (x + w - 8.0 - text_x).max(0.0);

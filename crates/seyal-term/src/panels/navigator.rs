@@ -43,6 +43,8 @@ pub(in crate::app) struct TabRow {
     pub process: Option<String>,
     /// What the tile stands for when that is not `process` (see `PaneRow::tile`).
     pub tile: Option<String>,
+    /// The git branch of the tab's focused pane.
+    pub branch: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -281,6 +283,7 @@ impl Source<'_> {
                     .map(tabstrip::tilde_path),
                 process: lead.and_then(|id| live.get(id)?.process.clone()),
                 tile: lead.and_then(|id| live.get(id)?.tile.clone()),
+                branch: lead.and_then(|id| live.get(id)?.branch.clone()),
             }));
             if !tab_expanded {
                 continue;

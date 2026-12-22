@@ -273,6 +273,7 @@ fn a_tab_row_draws_its_process_tile_with_a_status_dot_and_a_word() {
         directory: Some("~/api".into()),
         process: process.map(str::to_owned),
         tile: None,
+        branch: None,
     };
     let text_of = |tab: &navigator::TabRow| {
         let mut scene = UiScene::default();
@@ -299,7 +300,7 @@ fn a_tab_row_draws_its_process_tile_with_a_status_dot_and_a_word() {
     );
     assert!(words.contains(&"api".to_owned()));
     assert!(words.iter().any(|t| t.contains("Needs input")), "{words:?}");
-    assert!(words.iter().any(|t| t == "~/api \u{b7} node"), "{words:?}");
+    assert!(words.iter().any(|t| t == "node \u{b7} api"), "{words:?}");
     let unknown = text_of(&tab(None, None));
     assert!(
         !unknown.iter().any(|t| t == ">_"),
@@ -308,7 +309,7 @@ fn a_tab_row_draws_its_process_tile_with_a_status_dot_and_a_word() {
 }
 
 #[test]
-fn the_tab_subtitle_is_the_tilde_path_elided_from_the_start_then_the_program() {
+fn the_tab_subtitle_is_the_program_then_the_branch_then_the_last_folder() {
     use crate::app::appearance::Appearance;
     let colors = Appearance::default().colors(false, false);
     let appearance = Appearance::default();
@@ -324,10 +325,11 @@ fn the_tab_subtitle_is_the_tilde_path_elided_from_the_start_then_the_program() {
         directory: Some("~/code/a/very/deep/path/seyal".into()),
         process: Some("/usr/bin/cargo".into()),
         tile: None,
+        branch: Some("main".into()),
     };
     assert_eq!(
         draw::tab_subtitle(&tab, &appearance).as_deref(),
-        Some("~/code/a/very/deep/path/seyal \u{b7} cargo")
+        Some("cargo \u{b7} main \u{b7} seyal")
     );
     let mut scene = UiScene::default();
     draw::draw_tab_row_with(
@@ -345,7 +347,7 @@ fn the_tab_subtitle_is_the_tilde_path_elided_from_the_start_then_the_program() {
         .into_iter()
         .find(|t| t.text.contains("seyal"))
         .expect("a subtitle");
-    // The path ends in an ellipsis, never starts in one, and stops short of the chip.
+    // The line ends in an ellipsis, never starts in one, and stops short of the tag.
     assert!(!subtitle.ellipsize_start && !subtitle.ellipsize_middle);
 }
 
@@ -381,6 +383,7 @@ fn plain_tab(panes: usize, status: Option<Status>) -> navigator::TabRow {
         directory: Some("~/api".into()),
         process: Some("cargo".into()),
         tile: None,
+        branch: None,
     }
 }
 
@@ -410,24 +413,25 @@ fn a_tab_row_has_no_chevron_gutter_and_a_22_point_tile_at_the_same_x() {
 }
 
 #[test]
-fn a_tab_shows_its_state_as_a_chip_or_a_tile_dot_never_both() {
+fn a_tab_row_always_shows_its_state_word_and_never_a_tile_dot() {
     // Shapes on the tile (the leading 34 pt): a state dot adds some.
     let on_tile = |scene: &UiScene| scene.shapes().iter().filter(|s| s.rect[0] < 34.0).count();
     let words = |scene: &UiScene| scene.texts().iter().filter(|t| t.text == "Working").count();
     let wide = drawn_tab(&plain_tab(1, Some(Status::Working)), 256.0);
     let wide_plain = drawn_tab(&plain_tab(1, None), 256.0);
-    let narrow = drawn_tab(&plain_tab(1, Some(Status::Working)), 112.0);
-    let narrow_plain = drawn_tab(&plain_tab(1, None), 112.0);
+    let narrow = drawn_tab(&plain_tab(1, Some(Status::Working)), 210.0);
+    let narrow_plain = drawn_tab(&plain_tab(1, None), 210.0);
     assert_eq!(words(&wide), 1, "a wide row shows the chip");
     assert_eq!(
         on_tile(&wide),
         on_tile(&wide_plain),
         "and the tile has no dot"
     );
-    assert_eq!(words(&narrow), 0, "a narrow row has no chip");
-    assert!(
-        on_tile(&narrow) > on_tile(&narrow_plain),
-        "so the tile carries the dot"
+    assert_eq!(words(&narrow), 1, "a narrow row still has the whole word");
+    assert_eq!(
+        on_tile(&narrow),
+        on_tile(&narrow_plain),
+        "and never a dot on the tile"
     );
 }
 
@@ -899,6 +903,7 @@ fn a_tab_row_shows_the_resolved_tile_and_never_a_command_line() {
         directory: Some("~/work".into()),
         process: Some("uv".into()),
         tile: tile.map(str::to_owned),
+        branch: None,
     };
     let draw_with = |tab: &navigator::TabRow| {
         let mut scene = UiScene::default();
@@ -922,7 +927,7 @@ fn a_tab_row_shows_the_resolved_tile_and_never_a_command_line() {
         .collect::<Vec<_>>()
         .join("|");
     assert!(
-        text.contains("~/work \u{b7} uv"),
+        text.contains("uv \u{b7} work"),
         "the subtitle is the process: {text}"
     );
     for secret in ["hunter2", "--token", "pytest"] {
@@ -989,7 +994,7 @@ fn a_program_in_front_of_a_pane_is_a_running_process_row() {
         state
             .item_description(crate::app::panels::agents::Item::Process(0))
             .as_deref(),
-        Some("Process sleep, helper \u{b7} 7s ago")
+        Some("Process sleep, Running, helper \u{b7} 7s ago")
     );
     let rows = right::act_background(&state.activity);
     assert_eq!(rows[0].tile.as_deref(), Some("sleep"));
@@ -1850,5 +1855,54 @@ fn an_agent_row_has_three_lines_and_its_state_word_stays_when_hovered() {
             words.iter().any(|w| w == "Needs input"),
             "the state word stays on a hovered row: {words:?}"
         );
+    }
+}
+
+#[test]
+fn every_agent_state_word_is_drawn_whole_at_the_minimum_width_nested_and_hovered() {
+    use crate::app::agent_ui::Dot;
+    let mut state = agents_across_tabs();
+    state.activity = parse_activity(&json!({"activity":{"agents":[
+        {"agent":"a","kind":"claude","state":"idle","pane":"p1","tab":"t1","workspace":"w1"},
+        {"agent":"b","kind":"claude","state":"idle","parent":"a","pane":"p2","tab":"t1","workspace":"w1"},
+        {"agent":"c","kind":"claude","state":"idle","parent":"b","pane":"p3","tab":"t2","workspace":"w1"},
+        {"agent":"d","kind":"claude","state":"idle","parent":"c","pane":"p4","tab":"t2","workspace":"w1"}],
+        "background":[]}}));
+    let rect = [0.0, 0.0, 210.0, 700.0];
+    let cases = [
+        (Dot::Approval, "Needs you"),
+        (Dot::Blocked, "Needs input"),
+        (Dot::Working, "Working"),
+        (Dot::Background, "Background"),
+        (Dot::Failed, "Failed"),
+        (Dot::Unseen, "Done"),
+        (Dot::Idle, "Idle"),
+        (Dot::Unknown, "Unknown"),
+    ];
+    for (dot, word) in cases {
+        for agent in &mut state.activity.agents {
+            agent.dot = dot;
+        }
+        assert_eq!(state.activity.agents[3].depth, 3);
+        let layout = state.sidebar_view(rect);
+        let deepest = layout
+            .agents
+            .rows
+            .iter()
+            .find(|(_, item)| *item == super::agents::Item::Agent(state.activity.tree[3]))
+            .expect("the deepest agent is listed")
+            .0;
+        for pointer in [[-1.0, -1.0], [deepest[0] + 60.0, deepest[1] + 10.0]] {
+            let scene = drawn_sidebar(&state, rect, pointer);
+            let drawn = words_of(&scene).iter().filter(|w| *w == word).count();
+            assert_eq!(drawn, 4, "{word} on all four rows at 210 pt, {pointer:?}");
+            // The whole capsule fits inside the row it is drawn on.
+            for text in scene.texts().iter().filter(|t| t.text == word) {
+                assert!(
+                    text.rect[0] + text.rect[2] <= rect[2] + 0.01,
+                    "{word} is cut off"
+                );
+            }
+        }
     }
 }
