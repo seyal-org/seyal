@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// An app on a private runtime with `programs` panes running a program and `idle` idle shells.
 /// `app.quit_all` is a stand-in that counts how often it was called with `confirm: true`.
-fn app_with(
+pub(super) fn app_with(
     programs: usize,
     idle: usize,
     state: Option<std::path::PathBuf>,

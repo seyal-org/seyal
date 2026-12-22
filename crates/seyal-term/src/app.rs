@@ -95,6 +95,9 @@ mod macos_menu;
 mod cancel_audit_tests;
 #[path = "connections.rs"]
 mod connections;
+#[cfg(test)]
+#[path = "app/decision_keys_tests.rs"]
+mod decision_keys_tests;
 #[cfg(target_os = "macos")]
 #[path = "macos_status.rs"]
 mod macos_status;

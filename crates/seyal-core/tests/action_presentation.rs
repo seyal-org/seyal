@@ -431,3 +431,53 @@ fn plain_words_find_start_agent_without_advanced_commands() {
         }
     }
 }
+
+const INVENTORY: &str = include_str!("../../../docs/design/palette-and-decisions.md");
+
+/// `| Title | Group | Aliases | Shortcut | \`id\` |` rows of the inventory's palette table.
+fn inventory_palette_rows() -> Vec<(String, String)> {
+    let table = INVENTORY
+        .split("## Palette entries")
+        .nth(1)
+        .and_then(|rest| rest.split("\n## ").next())
+        .expect("the inventory has a Palette entries section");
+    table
+        .lines()
+        .filter_map(|line| {
+            let cells: Vec<&str> = line.trim().trim_matches('|').split(" | ").collect();
+            let id = cells.last()?.trim().strip_prefix('`')?.strip_suffix('`')?;
+            Some((cells[0].trim().to_owned(), id.to_owned()))
+        })
+        .collect()
+}
+
+/// The written palette inventory (#145) cannot drift from the catalogue: every primary command
+/// (and each of its variants) is listed with its title, and every listed row is a primary command
+/// with that title.
+#[test]
+fn the_palette_inventory_lists_exactly_the_primary_commands_by_title() {
+    let r = Runtime::new();
+    let all = ok(&r, "actions.list", json!({"presentation": true}));
+    let mut want: Vec<(String, String)> = Vec::new();
+    for a in all.as_array().unwrap() {
+        let p = &a["presentation"];
+        if p["visibility"] != "primary" || a["plugin"].is_string() {
+            continue;
+        }
+        let id = a["id"].as_str().unwrap();
+        want.push((p["title"].as_str().unwrap().to_owned(), id.to_owned()));
+        for v in p["variants"].as_array().into_iter().flatten() {
+            let title = v["title"].as_str().unwrap();
+            want.push((title.to_owned(), format!("{id}#{title}")));
+        }
+    }
+    let mut got = inventory_palette_rows();
+    want.sort();
+    got.sort();
+    let missing: Vec<_> = want.iter().filter(|w| !got.contains(w)).collect();
+    let extra: Vec<_> = got.iter().filter(|g| !want.contains(g)).collect();
+    assert!(
+        missing.is_empty() && extra.is_empty(),
+        "docs/design/palette-and-decisions.md is out of date.\nmissing: {missing:?}\nnot primary or renamed: {extra:?}"
+    );
+}
