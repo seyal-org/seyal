@@ -164,11 +164,26 @@ fn schema(method: &str) -> Option<&'static [(&'static str, Kind)]> {
         "pane.attach" => SP,
         "remote.open_session" => HP,
         "pane.retile" => PT,
-        "host.status" | "host.check" | "host.ports" | "host.connect" | "host.disconnect"
-        | "host.exec" | "host.api" | "forward.list" | "forward.open" | "host.edit"
-        | "forward.rule_add" | "forward.rule_edit" | "forward.rule_remove" | "forward.rule_list"
-        | "host.remove" | "host.copy_to" | "host.copy_from" | "forward.socket"
-        | "remote.fetch_open" | "remote.open_url" => H,
+        "host.status"
+        | "host.check"
+        | "host.ports"
+        | "host.connect"
+        | "host.disconnect"
+        | "host.exec"
+        | "host.api"
+        | "forward.list"
+        | "forward.open"
+        | "host.edit"
+        | "forward.rule_add"
+        | "forward.rule_edit"
+        | "forward.rule_remove"
+        | "forward.rule_list"
+        | "host.remove"
+        | "host.copy_to"
+        | "host.copy_from"
+        | "forward.socket"
+        | "remote.fetch_open"
+        | "remote.open_url" => H,
         "remote.exec" | "remote.read_file" | "remote.write_file" | "remote.session"
         | "compose.attach" => HH,
         _ => return None,
