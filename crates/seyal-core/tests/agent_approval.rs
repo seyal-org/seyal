@@ -793,3 +793,56 @@ fn a_child_made_by_agent_task_is_routed_like_any_started_child() {
             .is_err()
     );
 }
+
+#[test]
+fn an_orchestrator_cannot_type_the_yes_for_its_child() {
+    let rt = Runtime::new();
+    roomy(&rt);
+    let sock = tmp_sock(rt.clone());
+    let (_pane, mut c) = orchestrator(&rt, &sock);
+    start_child(
+        &mut c,
+        "typed",
+        "gemini",
+        "printf 'Bash: ls\\nDo you want to proceed? (y/n)\\n'; while read a; do echo GOT:$a; done; sleep 60",
+    );
+    let req = until("request", || pending_for(&rt, "typed").pop());
+    let session = ok(&rt, "agent.get", json!({"agent": "typed"}))["session"].clone();
+    for (m, p) in [
+        ("session.send_key", json!({"session": session, "key": "y"})),
+        (
+            "session.send_text",
+            json!({"session": session, "text": "y\n"}),
+        ),
+        (
+            "session.type_text",
+            json!({"session": session, "text": "y"}),
+        ),
+        ("session.paste", json!({"session": session, "text": "y\n"})),
+        (
+            "agent.keys",
+            json!({"agent": "typed", "keys": ["y", "Enter"]}),
+        ),
+        ("agent.prompt", json!({"agent": "typed", "text": "y"})),
+    ] {
+        let e = c.call(m, p).unwrap_err().to_string();
+        assert!(e.contains("denied") || e.contains("blocked"), "{m}: {e}");
+    }
+    thread::sleep(Duration::from_millis(800));
+    assert_eq!(typed(&rt, "typed"), 0, "nothing reached the child");
+    assert_eq!(
+        pending_for(&rt, "typed").len(),
+        1,
+        "the person is still asked"
+    );
+    // The person answers as before, and a child with no open prompt takes input again.
+    ok(
+        &rt,
+        "request.answer",
+        json!({"id": req["id"], "approve": true}),
+    );
+    wait_text(&rt, "typed", "GOT:y");
+    until("prompt gone", || {
+        (!screen(&rt, "typed").contains("(y/n)\n\n")).then_some(())
+    });
+}

@@ -36,6 +36,16 @@ const MAX_GRANT_USES: u32 = 100;
 const MAX_LIST: usize = 16;
 /// Most decisions one listing returns (newest first), so a reply stays a small, fixed shape.
 const MAX_SHOWN: usize = 16;
+/// Actions that put keystrokes or text into a session.
+const INPUT_METHODS: [&str; 7] = [
+    "session.send_text",
+    "session.send_key",
+    "session.type_text",
+    "session.paste",
+    "session.paste_image",
+    "session.insert_path",
+    "agent.keys",
+];
 const SHOWN_LINES: usize = 6;
 const MAX_WORD: usize = 64;
 
@@ -818,6 +828,56 @@ impl Runtime {
                 Ok(())
             }
         }
+    }
+
+    /// Input that could answer a child's prompt (keys, text, paste) is refused to a caller without
+    /// `approve` while that child's prompt is open or still showing: a pane token with `input` could
+    /// otherwise type the yes itself. Called from the gate; reads state only.
+    pub(crate) fn route_input_gate(
+        &self,
+        caller: &crate::access::Caller,
+        method: &str,
+        p: &Value,
+    ) -> Option<crate::proto::ErrorBody> {
+        if !INPUT_METHODS.contains(&method) || caller.has("approve") {
+            return None;
+        }
+        let session = match (
+            p["session"].as_str(),
+            p["agent"].as_str(),
+            p["pane"].as_str(),
+        ) {
+            (Some(s), ..) => s.to_string(),
+            (None, Some(a), _) => self.agents.locked().get(a)?.session.clone(),
+            (None, None, Some(pane)) => self.pane_session(pane)?,
+            _ => return None,
+        };
+        self.route_open(&session).then(|| {
+            err(
+                "denied",
+                format!(
+                    "{method}: that agent is waiting on an approval prompt; only a person decides it (ask them to answer the request, see blocked_request in agent.get)"
+                ),
+            )
+        })
+    }
+
+    /// Whether a prompt of this session is open for a person: a route that is not over, or a child
+    /// that reads as blocked before its route exists.
+    fn route_open(&self, session: &str) -> bool {
+        let routed = self.x_inner(|i| {
+            i.approvals
+                .routes
+                .get(session)
+                .is_some_and(|r| r.phase != Phase::Closed)
+        });
+        routed
+            || (self
+                .agents
+                .locked()
+                .values()
+                .any(|a| a.session == session && a.last_display_state == State::Blocked)
+                && !self.pane_tree.locked().ancestors_of(session).is_empty())
     }
 
     /// The request a person answers for this blocked agent, so an orchestrator that cannot call
