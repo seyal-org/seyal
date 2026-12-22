@@ -60,7 +60,7 @@ impl Runtime {
     // ---- config -------------------------------------------------------------------------
 
     /// The file a config action reads: an explicit absolute `path`, else the user's TOML config
-    /// (`$SEYAL_CONFIG` or `~/.config/seyal/config.toml`), else a legacy `config.conf` in the
+    /// (`$SEYAL_CONFIG`, else `$XDG_CONFIG_HOME` or `~/.config` + `seyal/config.toml`), else a legacy `config.conf` in the
     /// state directory when that exists. The bool is true for a default location.
     pub(crate) fn config_path(&self, p: &Value) -> Result<(PathBuf, bool), ErrorBody> {
         match p["path"].as_str() {
@@ -107,8 +107,14 @@ impl Runtime {
             return Err(err("too_large", "config file too large"));
         }
         let mut t = String::new();
-        std::io::Read::read_to_string(&mut file, &mut t)
-            .map_err(|e| err("invalid_params", format!("{}: {e}", path.display())))?;
+        std::io::Read::read_to_string(
+            &mut std::io::Read::take(&mut file, config::MAX_BYTES as u64 + 1),
+            &mut t,
+        )
+        .map_err(|e| err("invalid_params", format!("{}: {e}", path.display())))?;
+        if t.len() > config::MAX_BYTES {
+            return Err(err("too_large", "config file too large"));
+        }
         Ok(Some((
             t,
             path.display().to_string(),
@@ -373,7 +379,23 @@ impl Runtime {
     }
 
     fn reload_config(self: &Arc<Self>, p: &Value, apply_keys: bool) -> CallResult {
-        let input = self.config_text(p)?;
+        let input = match self.config_text(p) {
+            Ok(input) => input,
+            Err(e) if e.code == "too_large" => {
+                // Rejected before parsing, but still shown to clients through `config.issues`.
+                let src = self
+                    .config_path(p)
+                    .map(|(path, _)| path.display().to_string());
+                let problem = config::Problem {
+                    line: 0,
+                    field: String::new(),
+                    message: format!("config larger than {} bytes", config::MAX_BYTES),
+                };
+                self.remember_issues(&src.unwrap_or_default(), &[problem]);
+                return Err(e);
+            }
+            Err(e) => return Err(e),
+        };
         let (src, parsed) = match input {
             Some((text, src, true)) => (src, crate::userconfig::parse(&text)),
             Some((text, src, false)) => (src, config::parse(&text)),
