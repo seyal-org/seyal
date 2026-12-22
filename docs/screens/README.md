@@ -1,13 +1,13 @@
 # Terminal screenshots
 
-Every image here is 3840×2160 (4K UHD): a 1280×720 window rendered at scale 3, so text stays sharp on high-density displays and in website or marketing use. Regenerate them all, including the two website images in `website/public/images/release-2026-12-16/` (the docs check keeps site images in the folder of the release the site describes), from the repository root:
+Every image the capture script makes is 3840×2160 (4K UHD), a 1280×720 window rendered at scale 3, except `panels/narrow.png` (a 640×500 window, 1920×1500). The captures in `ux-approval/` are earlier review evidence and are not regenerated. The resolution is chosen so text stays sharp on high-density displays and in website or marketing use. Regenerate them all, including the two website images in `website/public/images/release-2026-12-16/` (the docs check keeps site images in the folder of the release the site describes), from the repository root:
 
 ```sh
 cargo build --release -p seyal-term
 docs/screens/capture.sh
 ```
 
-The script gives the scene runner a private `HOME` with a neutral `seyal$` prompt and `/bin/sh` as the login shell, so no account name, machine name, terminal config or font from the capturing machine appears. `SEYAL_SHOT_SIZE` and `SEYAL_SHOT_SCALE` override the logical size and scale (the runner caps each side at 4096 pixels). `12-hidpi-scale-2.png` is a 1920×1080 window at a true 2× device scale. A single scene: `target/release/seyal-term --snapshot out.png --size 1280x720 --scale 3 --script docs/screens/scenes.json`; the output path must not exist yet.
+The script gives the scene runner a private `HOME` with a neutral `seyal$` prompt and `/bin/sh` as the login shell, and clears `SEYAL_CONFIG`, `XDG_CONFIG_HOME` and `SEYAL_SNAPSHOT_FONT`, so no account name, machine name, terminal config or font setting from the capturing machine appears. Fonts still come from those installed on the machine. `SEYAL_SHOT_SIZE` and `SEYAL_SHOT_SCALE` override the logical size and scale (the runner caps each side at 4096 pixels). `12-hidpi-scale-2.png` is a 1920×1080 window at a true 2× device scale. A single scene: `target/release/seyal-term --snapshot out.png --size 1280x720 --scale 3 --script docs/screens/scenes.json`.
 
 Scenes that are not committed baselines (run from the repository root, at the same size):
 
@@ -49,7 +49,7 @@ cargo test --release -p seyal-term --test mcp_stdio live_window_presents_saved_l
 | [07 approval](07-approval-toast.png) | Approval request while terminal sessions remain visible. |
 | [09 tab agent](09-tabs-agent.png), [10 client pane](10-client-pane.png) | Agent state in the sidebar and a pane opened through the client socket. |
 | [11 light theme](11-light-theme.png), [12 HiDPI](12-hidpi-scale-2.png) | Light theme with a selected terminal line, and 2× scale. |
-| [25 session switcher](25-session-switcher.png), [26 activity sidebar](26-activity-sidebar.png) | Host-grouped session picker and activity states with claimed/observed labels. |
+| [25 session switcher](25-session-switcher.png), [26 activity sidebar](26-activity-sidebar.png) | Tab switcher (⌘⇧S) with a filter and New Tab, and the Activity panel with blocked, working and finished agents. |
 | Service reattach and restore | Live window attached to a service: a window killed with `kill -9` and reopened shows the same panes, scrollback and a running `sleep 300`; after the service itself was killed, the layout (titles, split sizes) returns with fresh shells. |
 
 ## Pointer and keyboard interactions

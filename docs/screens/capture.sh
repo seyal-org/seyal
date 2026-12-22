@@ -14,15 +14,16 @@ export HOME="$work/home"
 # Neutral shell and prompt in every pane, login or not: no account or machine name.
 printf "PS1='seyal\$ '\n" > "$HOME/.profile"
 export SHELL=/bin/sh ENV="$HOME/.profile"
+# Settings that would load the capturing machine's own config or font.
+unset SEYAL_CONFIG XDG_CONFIG_HOME SEYAL_SNAPSHOT_FONT
 cd "$root"
-shot() { rm -f "$work/last.png"; "$term" --snapshot "$work/last.png" --size "$size" --scale "$scale" --script "$1"; }
+shot() { "$term" --snapshot "$work/last.png" --size "$size" --scale "$scale" --script "$1"; }
 for script in scenes interactions session-switcher activity light-theme \
   keys-find keys-font keys-broadcast keys-tabs keys-links keys-move; do
   echo "== $script"
   shot "docs/screens/$script.json"
 done
 # The same window at a true 2x device scale (3840x2160 pixels).
-rm -f "$work/last.png"
 "$term" --snapshot "$work/last.png" --size 1920x1080 --scale 2 --script docs/screens/hidpi.json
 "$root/docs/screens/panels/capture.sh"
 # The website's activity image is the activity scene.

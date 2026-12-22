@@ -12,6 +12,8 @@ mkdir -p "$work/home"
 export HOME="$work/home"
 printf "PS1='seyal\$ '\n" > "$HOME/.profile"
 export SHELL=/bin/sh ENV="$HOME/.profile"
+# Settings that would load the capturing machine's own config or font.
+unset SEYAL_CONFIG XDG_CONFIG_HOME SEYAL_SNAPSHOT_FONT
 repo="$HOME/demo"
 mkdir -p "$repo/src" && cd "$repo"
 git init -q -b main
@@ -53,9 +55,9 @@ JSON
 cat > "$work/e.json" <<JSON
 [ $(start working), {"snapshot":"$out/narrow.png"} ]
 JSON
-rm -f "$work/x.png"; "$term" --snapshot "$work/x.png" --size 1280x720 --scale 3 --script "$work/a.json"
-rm -f "$work/x.png"; "$term" --snapshot "$work/x.png" --size 1280x720 --scale 3 --script "$work/b.json"
-rm -f "$work/x.png"; "$term" --snapshot "$work/x.png" --size 1280x720 --scale 3 --script "$work/c.json"
-rm -f "$work/x.png"; "$term" --snapshot "$work/x.png" --size 1280x720 --scale 3 --script "$work/d.json"
-rm -f "$work/x.png"; "$term" --snapshot "$work/x.png" --size 640x500 --scale 3 --script "$work/e.json"
-rm -f "$work/x.png"; "$term" --snapshot "$work/x.png" --size 1280x720 --scale 3 --script "$work/f.json"
+"$term" --snapshot "$work/x.png" --size 1280x720 --scale 3 --script "$work/a.json"
+"$term" --snapshot "$work/x.png" --size 1280x720 --scale 3 --script "$work/b.json"
+"$term" --snapshot "$work/x.png" --size 1280x720 --scale 3 --script "$work/c.json"
+"$term" --snapshot "$work/x.png" --size 1280x720 --scale 3 --script "$work/d.json"
+"$term" --snapshot "$work/x.png" --size 640x500 --scale 3 --script "$work/e.json"
+"$term" --snapshot "$work/x.png" --size 1280x720 --scale 3 --script "$work/f.json"
