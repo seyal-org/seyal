@@ -580,10 +580,17 @@ impl Model {
                         button: "Use theme colours".to_owned(),
                     });
                 }
-                items.push(Item::Note(
-                    "The theme for the system's appearance is marked In use now. Seyal switches to the other when the system does. The terminal follows the theme too."
-                        .to_owned(),
-                ));
+                let pinned = self
+                    .settings
+                    .iter()
+                    .find(|s| s.key == "ui.appearance")
+                    .and_then(|s| s.value.as_str());
+                let note = match pinned {
+                    Some("light") => "Light is pinned until you choose System or Dark.",
+                    Some("dark") => "Dark is pinned until you choose System or Light.",
+                    _ => "System follows the operating system.",
+                };
+                items.push(Item::Note(note.to_owned()));
             }
             if section == "general" && title == "Updates" {
                 items.push(Item::Card("Configuration file".to_owned()));

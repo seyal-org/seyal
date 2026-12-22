@@ -457,6 +457,9 @@ impl ApplicationHandler<UserEvent> for App {
                     self.force_dirty = true;
                 }
             }
+            UserEvent::OsAppearance(dark) => {
+                self.apply_os_appearance(dark);
+            }
             UserEvent::TileContext(cwd, glyph) => {
                 self.tile_context.store(cwd, glyph);
                 self.retile_panels();
@@ -687,6 +690,7 @@ impl ApplicationHandler<UserEvent> for App {
                 let _ = proxy.send_event(UserEvent::Health(health));
             });
         }
+        self.poll_os_appearance();
         if self.last_announcement_at.elapsed() >= Duration::from_millis(500)
             && let Some(announcement) = self.pending_announcement.take()
         {
@@ -873,6 +877,10 @@ impl ApplicationHandler<UserEvent> for App {
                     .next_due()
                     .map_or(next, |due| next.min(due.max(now)))
             };
+            // A pin stops macOS theme-change events, so an idle window still asks the desktop.
+            let next = self
+                .os_appearance_poll_due()
+                .map_or(next, |due| next.min(due.max(now)));
             el.set_control_flow(ControlFlow::WaitUntil(next))
         }
     }

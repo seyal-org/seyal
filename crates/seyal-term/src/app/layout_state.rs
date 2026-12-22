@@ -204,6 +204,7 @@ impl App {
                 // Events were missed (the window stalled, or the service dropped them): reload
                 // everything events would have told it.
                 self.settings();
+                self.settings_reload();
                 self.user_bindings = self.call("keys.list", json!({}))["bindings"]
                     .as_array()
                     .cloned()
@@ -216,6 +217,8 @@ impl App {
                 Some("settings.changed" | "theme.preview" | "theme.reverted")
             ) {
                 self.settings();
+                // Palette, CLI, MCP and the config file can change a value while the sheet is open.
+                self.settings_reload();
             }
             if e["kind"] == "config.reloaded" {
                 self.config_note();

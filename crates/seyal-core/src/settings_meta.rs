@@ -280,7 +280,7 @@ const BYTES_TOTAL: &[(&str, &str)] = &[
     ("536870912", "512 MB"),
 ];
 
-const APPEARANCE: &[(&str, &str)] = &[("system", "Auto"), ("light", "Light"), ("dark", "Dark")];
+const APPEARANCE: &[(&str, &str)] = &[("system", "System"), ("light", "Light"), ("dark", "Dark")];
 const LIGHT_PALETTE: &[(&str, &str)] = &[("light", "Porcelain"), ("sand", "Sand")];
 const DARK_PALETTE: &[(&str, &str)] = &[("graphite", "Graphite"), ("aurora", "Aurora")];
 const SIGNALS: &[(&str, &str)] = &[("classic", "Classic"), ("quiet", "Quiet"), ("full", "Full")];
@@ -379,9 +379,9 @@ const META: &[Meta] = &[
     m("term.focus_follows_pointer", "interface", "Pointer", "Focus follows pointer", "Focus the pane under the pointer when it moves."),
     // themes: one theme for light appearance and one for dark; the one for the appearance in
     // force is marked. A theme colours the sidebar, title bar, pane cards and the terminal.
-    m("ui.appearance", "themes", "Theme", "Appearance", "Follow the system, or always use light or dark. Settings shows one theme for each appearance instead.").o(APPEARANCE).hidden(),
-    m("ui.light_palette", "themes", "Theme", "Theme for light appearance", "Used while the system is light. Colours the whole app.").o(LIGHT_PALETTE).c(Control::Tiles),
-    m("ui.dark_palette", "themes", "Theme", "Theme for dark appearance", "Used while the system is dark. Colours the whole app.").o(DARK_PALETTE).c(Control::Tiles),
+    m("ui.appearance", "themes", "Theme", "Appearance", "Follow the system, or always use light or dark.").o(APPEARANCE),
+    m("ui.light_palette", "themes", "Theme", "Theme for light appearance", "Used while appearance is light. Colours the whole app.").o(LIGHT_PALETTE).c(Control::Tiles),
+    m("ui.dark_palette", "themes", "Theme", "Theme for dark appearance", "Used while appearance is dark. Colours the whole app.").o(DARK_PALETTE).c(Control::Tiles),
     // themes: Imported themes
     m("term.theme_file", "themes", "Imported themes", "Theme file", "Path to a colour theme file in a format Seyal can import.").c(Control::File).hidden(),
     // themes: Accent and workspace colours

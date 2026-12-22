@@ -135,6 +135,14 @@ enum Mode {
     Dark,
 }
 
+/// Native window chrome requested by Appearance.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum NativeAppearance {
+    System,
+    Light,
+    Dark,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Appearance {
     mode: Mode,
@@ -266,12 +274,38 @@ impl Appearance {
         }
     }
 
-    pub(super) fn colors(self, os_dark: bool, _high_contrast: bool) -> ChromeColors {
-        let dark = match self.mode {
+    /// System follows the operating system. Light and Dark pin the app.
+    pub(super) fn follows_system(self) -> bool {
+        self.mode == Mode::System
+    }
+
+    /// Native window chrome for this setting. System asks the platform to follow
+    /// the operating system; Light and Dark pin that side.
+    pub(super) fn native_appearance(self) -> NativeAppearance {
+        match self.mode {
+            Mode::System => NativeAppearance::System,
+            Mode::Light => NativeAppearance::Light,
+            Mode::Dark => NativeAppearance::Dark,
+        }
+    }
+
+    /// macOS can clear a native pin with `None`. Other platforms must not: X11
+    /// writes Dark for that value.
+    pub(super) fn system_resets_native_theme() -> bool {
+        cfg!(target_os = "macos")
+    }
+
+    /// Whether chrome and the terminal should be dark: the pin, or the operating system.
+    pub(super) fn resolved_dark(self, os_dark: bool) -> bool {
+        match self.mode {
             Mode::System => os_dark,
             Mode::Light => false,
             Mode::Dark => true,
-        };
+        }
+    }
+
+    pub(super) fn colors(self, os_dark: bool, _high_contrast: bool) -> ChromeColors {
+        let dark = self.resolved_dark(os_dark);
         let palette = match (dark, self.sand, self.aurora) {
             (false, false, _) => LIGHT,
             (false, true, _) => SAND,
@@ -643,6 +677,14 @@ mod tests {
     #[test]
     fn appearance_follows_the_system_and_explicit_presets_and_accents_take_precedence() {
         let defaults = Appearance::default();
+        assert!(defaults.follows_system());
+        assert_eq!(defaults.native_appearance(), NativeAppearance::System);
+        assert_eq!(
+            Appearance::system_resets_native_theme(),
+            cfg!(target_os = "macos")
+        );
+        assert!(defaults.resolved_dark(true));
+        assert!(!defaults.resolved_dark(false));
         assert_eq!(defaults.colors(false, false).sidebar, color(0xf1f1f4));
         assert_eq!(defaults.colors(true, false).surface, color(0x1d1e22));
         let configured = Appearance::from_settings(&json!([
@@ -652,6 +694,12 @@ mod tests {
             {"key": "ui.workspace_colors", "value": "#112233,#223344,#334455,#445566"},
             {"key": "ui.status_failed", "value": "#cc0000"},
         ]));
+        assert!(!configured.follows_system());
+        assert_eq!(configured.native_appearance(), NativeAppearance::Light);
+        assert!(!configured.resolved_dark(true));
+        let dark = Appearance::from_settings(&json!([{"key": "ui.appearance", "value": "dark"}]));
+        assert_eq!(dark.native_appearance(), NativeAppearance::Dark);
+        assert!(dark.resolved_dark(false));
         let colors = configured.colors(true, false);
         assert!(!colors.dark);
         assert_eq!(colors.surface, color(0xfffcf6));
