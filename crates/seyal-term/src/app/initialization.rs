@@ -159,6 +159,8 @@ impl App {
             health: Default::default(),
             health_pending: false,
             restore_notices: Default::default(),
+            restore_offer: None,
+            restore_offered: false,
             layout_notice: None,
             layout_boot: None,
             update_notice: None,

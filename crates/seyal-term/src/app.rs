@@ -181,11 +181,15 @@ mod request_ui;
 mod request_ui_tests;
 #[path = "requests.rs"]
 mod requests;
+#[path = "app/restore_flow.rs"]
+mod restore_flow;
 #[path = "restore_notice.rs"]
 mod restore_notice;
 #[cfg(test)]
 #[path = "app/restore_notice_tests.rs"]
 mod restore_notice_tests;
+#[path = "restore_offer.rs"]
+mod restore_offer;
 #[path = "scene.rs"]
 mod scene;
 #[path = "service.rs"]
@@ -606,6 +610,9 @@ struct App {
     health_pending: bool,
     /// Strips for panes whose original process ended (#147), from `session.list` continuity.
     restore_notices: restore_notice::Notices,
+    /// The programs offered for resuming and the card now shown; asked once per window.
+    restore_offer: Option<(restore_offer::Offer, usize)>,
+    restore_offered: bool,
     /// The layout could not be read, or the service is slow to start: shown on the banner line until a read works.
     layout_notice: Option<String>,
     /// The start-up layout bootstrap running on a thread (service-backed windows), until

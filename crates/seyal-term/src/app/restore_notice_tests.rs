@@ -76,3 +76,128 @@ fn a_pane_started_in_this_window_has_no_restored_strip() {
         );
     }
 }
+
+/// A window over a runtime that cold-restored a pane with an allowlisted resume record. The
+/// program writes `ran` when (and only when) something starts it.
+fn window_with_resume_record() -> (App, String, std::path::PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = crate::test_support::unique_dir("restore-offer");
+    let ran = dir.join("ran.txt");
+    let prog = dir.join("prog");
+    std::fs::write(
+        &prog,
+        format!(
+            "#!/bin/sh\necho started >> {}\nexec sleep 600\n",
+            ran.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&prog, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let (prog, cwd) = (
+        prog.display().to_string(),
+        std::fs::canonicalize(&dir).unwrap().display().to_string(),
+    );
+    let session = {
+        let seed = Runtime::with_state(Some(dir.join("layout.json")));
+        let ws = seed.call("workspace.create", json!({"name":"W"})).unwrap()["workspace"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        seed.call("tab.create", json!({"workspace":ws,"argv":["/bin/sh"]}))
+            .unwrap();
+        let session = seed.call("session.list", json!({})).unwrap()[0]["session"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        seed.call("resume.allow", json!({"set":[{"exe":prog,"flags":[]}]}))
+            .unwrap();
+        seed.call(
+            "resume.report",
+            json!({"session":session,"exe":prog,"cwd":cwd,"args":[]}),
+        )
+        .unwrap();
+        seed.shutdown(Duration::from_secs(5));
+        session
+    };
+    let rt = Runtime::with_state(Some(dir.join("layout.json")));
+    rt.cold_restore();
+    (App::with_runtime(None, rt), session, ran)
+}
+
+/// What the window's poll reads, through the client.
+fn poll(app: &mut App) -> Value {
+    let sessions = app.call("session.list", json!({}));
+    app.restore_notices.update(&sessions);
+    json!({
+        "sessions": sessions,
+        "summary": app.call("restore.summary", json!({})),
+        "records": app.call("resume.list", json!({})),
+    })
+}
+
+#[test]
+fn the_startup_card_asks_per_program_and_nothing_starts_until_resume_is_chosen() {
+    let (mut app, session, ran) = window_with_resume_record();
+    let data = poll(&mut app);
+    app.offer_resume(&data);
+    let card = app.confirm.as_ref().expect("the card is shown");
+    assert_eq!(card.action, "resume.run");
+    assert!(card.rich.as_ref().unwrap().lead.contains("can be resumed"));
+    assert_eq!(app.overlay, Overlay::Confirm);
+    assert!(!ran.exists(), "showing the question started the program");
+
+    // Cancel: nothing runs, the questions end, the pane keeps its fresh shell.
+    app.close_confirm(false);
+    assert!(app.confirm.is_none() && app.restore_offer.is_none());
+    assert!(!ran.exists());
+    let again = poll(&mut app);
+    app.offer_resume(&again);
+    assert!(app.confirm.is_none(), "asked once per window");
+    let listed = app.call("session.list", json!({}));
+    assert_eq!(listed[0]["continuity"], "agent_unavailable");
+    assert_eq!(listed[0]["session"], session);
+}
+
+#[test]
+fn resume_runs_exactly_the_accepted_record_and_the_pane_becomes_a_restarted_shell() {
+    let (mut app, session, ran) = window_with_resume_record();
+    let data = poll(&mut app);
+    app.offer_resume(&data);
+    app.close_confirm(true);
+    let end = Instant::now() + Duration::from_secs(10);
+    while !ran.exists() {
+        assert!(Instant::now() < end, "the accepted resume never started");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(app.restore_offer.is_none(), "the last item was answered");
+    let listed = app.call("session.list", json!({}));
+    let row = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["session"] == session)
+        .unwrap();
+    assert_eq!(row["continuity"], "restarted_shell", "{row}");
+}
+
+#[test]
+fn the_card_can_be_turned_off_and_a_pane_already_typed_into_is_not_offered() {
+    let (mut app, session, _) = window_with_resume_record();
+    app.call(
+        "settings.set",
+        json!({"key":"core.restore_card","value":false}),
+    );
+    let data = poll(&mut app);
+    app.offer_resume(&data);
+    assert!(app.confirm.is_none(), "the setting is off");
+    app.call(
+        "settings.set",
+        json!({"key":"core.restore_card","value":true}),
+    );
+    app.terminal_input(
+        "session.type_text",
+        json!({"session": session, "text": "x"}),
+    );
+    app.offer_resume(&data);
+    assert!(app.confirm.is_none(), "the person already took the pane");
+}

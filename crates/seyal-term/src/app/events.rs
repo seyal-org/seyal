@@ -465,11 +465,12 @@ impl ApplicationHandler<UserEvent> for App {
                     self.force_dirty = true;
                 }
             }
-            UserEvent::Continuity(sessions) => {
-                if let Some(sessions) = sessions
-                    && self.restore_notices.update(&sessions)
-                {
-                    self.force_dirty = true;
+            UserEvent::Continuity(data) => {
+                if let Some(data) = data {
+                    if self.restore_notices.update(&data["sessions"]) {
+                        self.force_dirty = true;
+                    }
+                    self.offer_resume(&data);
                 }
             }
             UserEvent::TileContext(cwd, glyph) => {
@@ -699,8 +700,7 @@ impl ApplicationHandler<UserEvent> for App {
             let rt = self.rt.clone();
             std::thread::spawn(move || {
                 let health = rt.call_background("core.health", json!({})).ok();
-                let sessions = rt.call_background("session.list", json!({})).ok();
-                let _ = proxy.send_event(UserEvent::Continuity(sessions));
+                let _ = proxy.send_event(UserEvent::Continuity(restore_poll(&rt)));
                 let _ = proxy.send_event(UserEvent::Health(health));
             });
         }
@@ -1014,4 +1014,24 @@ mod announcement_tests {
             "An agent changed state."
         );
     }
+}
+
+/// One read for the restored strips and the resume offer: the sessions' continuity, and, only
+/// when a program is waiting to be resumed, the counts and the resume records.
+fn restore_poll(rt: &Backend) -> Option<Value> {
+    let sessions = rt.call_background("session.list", json!({})).ok()?;
+    let waiting = sessions
+        .as_array()
+        .is_some_and(|l| l.iter().any(|s| s["continuity"] == "agent_unavailable"));
+    let (summary, records) = if waiting {
+        (
+            rt.call_background("restore.summary", json!({}))
+                .unwrap_or_default(),
+            rt.call_background("resume.list", json!({}))
+                .unwrap_or_default(),
+        )
+    } else {
+        (Value::Null, Value::Null)
+    };
+    Some(json!({"sessions": sessions, "summary": summary, "records": records}))
 }
