@@ -742,7 +742,7 @@ fn owned_processes(all: &[BgItem], agents: &[AgentNode], tree: &[usize]) -> Vec<
         |item: &BgItem| manifest.is_shell(&crate::app::process_tile::program_name(&item.program));
     let mut out: Vec<BgItem> = Vec::new();
     for item in all {
-        let mut item = item.clone();
+        let item = item.clone();
         if item.owner.is_none() {
             continue;
         }
