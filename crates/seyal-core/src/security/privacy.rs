@@ -185,6 +185,9 @@ impl Runtime {
                         status.note_write(&r);
                         r.map_err(|e| err("internal", e.to_string()))?;
                     }
+                    self.st
+                        .redact_unloaded
+                        .store(false, std::sync::atomic::Ordering::SeqCst);
                     crate::redact::set_panic_literals(list.clone());
                     *self.st.redact.lock().unwrap_or_else(|e| e.into_inner()) = list;
                 }

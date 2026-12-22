@@ -732,6 +732,11 @@ fn damaged_privacy_and_keys_files_are_set_aside_and_reported() {
         "{q}"
     );
 
+    // A successful `privacy.config` makes the patterns active again: the note goes.
+    rt.call("privacy.config", json!({"redact": ["fresh-pattern"]}))
+        .unwrap();
+    assert!(health(&rt)["privacy_note"].is_null());
+
     let d = dir("rel03-newer");
     let newer = r#"{"store_schema":99,"saved_by":"x","data":["abcd"]}"#;
     std::fs::write(d.join("privacy.json"), newer).unwrap();
@@ -804,6 +809,8 @@ fn privacy_and_keys_roll_back_to_the_bare_file() {
         frozen.contains(&("keys".into(), "rolled_back".into())),
         "{frozen:?}"
     );
+    // The patterns in memory are still applied after a rollback: no "inactive" note.
+    assert!(health(&rt)["privacy_note"].is_null());
     let info = rt.call("state.info", json!({})).unwrap();
     assert!(info["stores"]["keys"]["frozen"].is_string(), "{info}");
 }

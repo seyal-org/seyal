@@ -473,12 +473,13 @@ impl Runtime {
                 // state directory and the stores' subdirectories. Nothing bounds how many pile up;
                 // see docs/recovery.md.
                 let aside = self.quarantined_files();
-                let privacy_note = {
-                    let r = self.st.redact_store.locked();
-                    (r.frozen.is_some() || r.quarantined.is_some()).then_some(
+                let privacy_note = self
+                    .st
+                    .redact_unloaded
+                    .load(std::sync::atomic::Ordering::SeqCst)
+                    .then_some(
                         "privacy.json could not be used: your own redaction patterns are inactive (built-in masking of credential shapes still runs)",
-                    )
-                };
+                    );
                 let degraded = !faults.is_empty()
                     || !poisoned.is_empty()
                     || !frozen.is_empty()

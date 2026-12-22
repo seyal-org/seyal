@@ -65,7 +65,7 @@ pub const SPECS: &[ActionSpec] = &[
     ),
     spec(
         "state.rollback",
-        "Put a supported pre-migration state file back for an older build; token-store rollback is fenced because it can erase ownership data. Freezes saving until restart. store: layout (default), settings, work or more",
+        "Put a supported pre-migration state file back for an older build; token-store rollback is fenced because it can erase ownership data. Freezes saving until restart. store: layout (default), settings, work, more, keys or privacy",
         "admin",
         "{store?}",
     ),
@@ -275,6 +275,9 @@ pub struct State {
     pub redact: Mutex<Vec<String>>,
     /// How `privacy.json` loaded and saved (frozen, set aside, last write error).
     pub redact_store: Mutex<crate::store_schema::StoreStatus>,
+    /// The user's patterns failed to load and have not been replaced since (`privacy.config`
+    /// clears it): `core.health.privacy_note` says so.
+    pub redact_unloaded: AtomicBool,
     pub host_seen: Mutex<HashMap<String, u64>>,
     pub clipboard: Mutex<Option<String>>,
     /// The theme a client is previewing (not saved).
@@ -318,6 +321,7 @@ impl State {
             keys: Mutex::new(keys::Registry::load(dir.as_deref())),
             redact: Mutex::new(redact_loaded.clone().unwrap_or_default()),
             redact_store: Mutex::new(redact_status),
+            redact_unloaded: AtomicBool::new(redact_loaded.is_none()),
             host_seen: Mutex::new(HashMap::new()),
             clipboard: Mutex::new(None),
             preview: Mutex::new(None),
