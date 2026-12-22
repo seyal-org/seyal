@@ -66,7 +66,7 @@ impl Runtime {
             let active = m.drain().collect::<Vec<_>>();
             let mut closing = self.closing_sessions.locked();
             let closing = closing.drain().flat_map(|(_, sessions)| sessions).collect();
-            self.orphaned_sessions.locked().clear();
+            *self.orphans.locked() = crate::runtime::Orphans::default();
             (active, closing)
         };
         for s in active.iter().map(|(_, s)| s).chain(&closing) {

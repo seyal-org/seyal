@@ -108,8 +108,9 @@ pub(crate) fn foreground_executable(_pid: u32, _group: u32) -> Option<String> {
     None
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
-fn session_of(pid: i32) -> Option<i32> {
+/// The terminal-session id of `pid`, from the system (no process started). `None` for a
+/// process that is gone or cannot be asked.
+pub(crate) fn session_of(pid: i32) -> Option<i32> {
     let pid = rustix::process::Pid::from_raw(pid)?;
     Some(
         rustix::process::getsid(Some(pid))
@@ -119,11 +120,10 @@ fn session_of(pid: i32) -> Option<i32> {
     )
 }
 
-/// The terminal-session ids of every process this one can see, or `None` when the process
-/// table cannot be read here. The pids come from one bounded `ps` run (no foreign call); each
-/// pid's session is then asked of the system.
+/// Every process id this one can see, or `None` when the process table cannot be read here.
+/// From one bounded `ps` run (no foreign call).
 #[cfg(target_os = "macos")]
-pub(crate) fn session_ids() -> Option<std::collections::HashSet<i32>> {
+pub(crate) fn pids() -> Option<Vec<i32>> {
     const CAP: usize = 4 << 20;
     let ps = if std::path::Path::new("/bin/ps").exists() {
         "/bin/ps"
@@ -142,27 +142,24 @@ pub(crate) fn session_ids() -> Option<std::collections::HashSet<i32>> {
     Some(
         ran.out
             .split_whitespace()
-            .filter_map(|pid| pid.parse::<i32>().ok())
-            .filter_map(session_of)
+            .filter_map(|pid| pid.parse().ok())
             .collect(),
     )
 }
 
-/// The terminal-session ids of every process this one can see, or `None` when the process
-/// table cannot be read here.
+/// Every process id this one can see, or `None` when the process table cannot be read here.
 #[cfg(target_os = "linux")]
-pub(crate) fn session_ids() -> Option<std::collections::HashSet<i32>> {
+pub(crate) fn pids() -> Option<Vec<i32>> {
     Some(
         std::fs::read_dir("/proc")
             .ok()?
-            .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse::<i32>().ok())
-            .filter_map(session_of)
+            .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse().ok())
             .collect(),
     )
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-pub(crate) fn session_ids() -> Option<std::collections::HashSet<i32>> {
+pub(crate) fn pids() -> Option<Vec<i32>> {
     None
 }
 

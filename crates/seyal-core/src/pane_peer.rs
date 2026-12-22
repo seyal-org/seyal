@@ -343,18 +343,11 @@ fn roots(rt: &Arc<Runtime>) -> Vec<Root> {
     let mut roots: Vec<Root> = vec![];
     // `end_session` holds the session-table lock while transferring an entry to the closing
     // table. Taking that same lock before the closing table makes the two snapshots gap-free.
-    // The sweep moves an exited closing session to the orphaned table under both of their
-    // locks, taken in this order.
+    // The orphan table is read last, in the same order as the sweep that fills it.
     type Tracked = (String, Arc<crate::session::Session>, bool);
-    let (sessions, orphaned): (Vec<Tracked>, Vec<(i32, String)>) = {
+    let (sessions, orphans, read): (Vec<Tracked>, Vec<(i32, String)>, Vec<i32>) = {
         let active = rt.sessions.locked();
         let closing = rt.closing_sessions.locked();
-        let orphaned = rt
-            .orphaned_sessions
-            .locked()
-            .iter()
-            .map(|(sid, id)| (*sid, id.clone()))
-            .collect::<Vec<_>>();
         let sessions = active
             .iter()
             .map(|(id, session)| (id.clone(), Arc::clone(session), false))
@@ -364,40 +357,57 @@ fn roots(rt: &Arc<Runtime>) -> Vec<Root> {
                     .map(move |session| (id.clone(), Arc::clone(session), true))
             }))
             .collect();
-        (sessions, orphaned)
+        let o = rt.orphans.locked();
+        let orphans = o
+            .tracked
+            .iter()
+            .map(|(sid, o)| (*sid, o.session.clone()))
+            .collect();
+        // Exited leaders whose terminal session the sweep has read (or given up on): what
+        // remains there, if anything, is in `orphans`.
+        let read = o
+            .exits
+            .iter()
+            .filter(|(_, failures)| failures.is_none())
+            .map(|(sid, _)| *sid)
+            .collect();
+        (sessions, orphans, read)
     };
-    if !sessions.is_empty() {
+    if !sessions.is_empty() || !orphans.is_empty() {
         // A pane that is still being created has its id reserved already.
-        let panes: Vec<Option<String>> = {
+        let (panes, orphan_panes): (Vec<Option<String>>, Vec<Option<String>>) = {
             let m = rt.model.locked();
-            sessions
-                .iter()
-                .map(|(sid, _, _)| {
-                    m.panes
-                        .iter()
-                        .find(|p| p.session == *sid)
-                        .map(|p| p.id.as_str())
-                        .or_else(|| m.reserved_pane(sid))
-                        .map(str::to_owned)
-                })
-                .collect()
+            let pane_of = |sid: &str| {
+                m.panes
+                    .iter()
+                    .find(|p| p.session == sid)
+                    .map(|p| p.id.as_str())
+                    .or_else(|| m.reserved_pane(sid))
+                    .map(str::to_owned)
+            };
+            (
+                sessions.iter().map(|(sid, _, _)| pane_of(sid)).collect(),
+                orphans.iter().map(|(_, sid)| pane_of(sid)).collect(),
+            )
         };
         for ((sid, s, closing), pane) in sessions.into_iter().zip(panes) {
             let (child, tty) = s.process_identity();
             let origin = Origin::Pane { pane, session: sid };
             let exited = s.exit_info().is_some();
+            let leader = child.and_then(|c| i32::try_from(c).ok());
+            // Processes an exited child left in its terminal session are placed by session id
+            // until the sweep has read that session and handed what remains to `orphans`.
+            if exited && let Some(leader) = leader.filter(|leader| !read.contains(leader)) {
+                roots.push(Root {
+                    origin: origin.clone(),
+                    pid: leader,
+                    tty: None,
+                    session_only: true,
+                });
+            }
             // A closing session's terminal may be reused once its child exits, so its tty no
-            // longer places anyone. Processes the child left in its terminal session still do,
-            // until the sweep hands them to the orphaned table.
+            // longer places anyone.
             if closing && exited {
-                if let Some(leader) = child.and_then(|c| i32::try_from(c).ok()) {
-                    roots.push(Root {
-                        origin,
-                        pid: leader,
-                        tty: None,
-                        session_only: true,
-                    });
-                }
                 continue;
             }
             // A pid of an exited shell may be someone else's now: only a live one is a root.
@@ -411,6 +421,17 @@ fn roots(rt: &Arc<Runtime>) -> Vec<Root> {
                 });
             }
         }
+        roots.extend(
+            orphans
+                .into_iter()
+                .zip(orphan_panes)
+                .map(|((sid, session), pane)| Root {
+                    origin: Origin::Pane { pane, session },
+                    pid: sid,
+                    tty: None,
+                    session_only: true,
+                }),
+        );
     }
     let job_roots: Vec<i32> = rt
         .jobs
@@ -427,15 +448,6 @@ fn roots(rt: &Arc<Runtime>) -> Vec<Root> {
         pid,
         tty: None,
         session_only: false,
-    }));
-    roots.extend(orphaned.into_iter().map(|(sid, session)| Root {
-        origin: Origin::Pane {
-            pane: None,
-            session,
-        },
-        pid: sid,
-        tty: None,
-        session_only: true,
     }));
     roots
 }
@@ -825,26 +837,34 @@ mod tests {
         );
         rt.sweep_closing_sessions();
         assert!(!rt.closing_sessions.locked().contains_key(&session_id));
-        assert!(
-            roots(&rt)
-                .iter()
-                .all(|root| !matches!(&root.origin, Origin::Pane { session, .. } if session == &session_id)),
-            "an empty session of a closed pane remained classifiable"
-        );
+        // Once the sweep has read the empty session (reads are rate limited), nothing of the
+        // closed pane is placed any more.
+        while roots(&rt).iter().any(
+            |root| matches!(&root.origin, Origin::Pane { session, .. } if session == &session_id),
+        ) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "an empty session of a closed pane remained classifiable"
+            );
+            rt.sweep_closing_sessions();
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
         *rt.session_end_checkpoint
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
         let _ = rt.shutdown(std::time::Duration::from_secs(1));
     }
 
-    #[test]
-    fn a_job_left_by_a_closed_pane_stays_restricted_until_it_exits() {
+    /// A shell leaves a job that ignores the terminal's hangup (as `nohup` does) and then ends,
+    /// either by itself with its pane left open, or because the pane is closed. The job stays in
+    /// that session's pane, before and after the sweep, until it exits.
+    fn a_left_job_stays_in_its_pane_until_it_exits(close: bool) {
         use std::time::{Duration, Instant};
-        let dir = crate::test_support::unique_dir("closed-pane-orphan");
+        let dir = crate::test_support::unique_dir("left-job");
         let pidfile = dir.join("job.pid");
-        // The job ignores the hangup the terminal sends when its shell dies, as `nohup` does.
+        let end = if close { "wait" } else { "exit 0" };
         let script = format!(
-            "trap '' HUP; sleep 300 </dev/null >/dev/null 2>&1 & echo $! > '{}'; wait",
+            "trap '' HUP; sleep 300 </dev/null >/dev/null 2>&1 & echo $! > '{}'; {end}",
             pidfile.display()
         );
         let rt = Runtime::new();
@@ -867,15 +887,24 @@ mod tests {
             assert!(Instant::now() < until, "the job never started");
             std::thread::sleep(Duration::from_millis(10));
         };
-        let in_closed_pane = |rt: &Arc<Runtime>| {
+        let in_pane = |rt: &Arc<Runtime>| {
             matches!(
                 classify(rt, u32::try_from(job).ok()),
                 Some(Origin::Pane { ref session, .. }) if session == &session_id
             )
         };
-        assert!(in_closed_pane(&rt));
+        let tracked = |rt: &Arc<Runtime>| {
+            rt.orphans
+                .locked()
+                .tracked
+                .values()
+                .any(|o| o.session == session_id)
+        };
+        assert!(in_pane(&rt));
 
-        rt.end_session(&session_id);
+        if close {
+            rt.end_session(&session_id);
+        }
         while session.exit_info().is_none() {
             assert!(Instant::now() < until, "the pane shell did not exit");
             std::thread::sleep(Duration::from_millis(10));
@@ -884,41 +913,43 @@ mod tests {
             crate::platform::sys::exists(job),
             "the job did not outlive its shell"
         );
-        assert!(
-            in_closed_pane(&rt),
-            "job lost its restriction before the sweep"
+        assert_eq!(
+            rt.sessions.locked().contains_key(&session_id),
+            !close,
+            "an exited shell's pane stays open unless it is closed"
         );
-        rt.sweep_closing_sessions();
+        assert!(in_pane(&rt), "job lost its restriction before the sweep");
+        // Table reads are rate limited, and the supervisor sweeps too.
+        while !tracked(&rt) {
+            assert!(Instant::now() < until, "the job was never tracked");
+            rt.sweep_closing_sessions();
+            std::thread::sleep(Duration::from_millis(50));
+        }
         assert!(!rt.closing_sessions.locked().contains_key(&session_id));
-        assert!(
-            rt.orphaned_sessions
-                .locked()
-                .values()
-                .any(|id| id == &session_id)
-        );
         assert_eq!(rt.occupied_session_count(), rt.sessions.locked().len());
-        assert!(
-            in_closed_pane(&rt),
-            "job lost its restriction after the sweep"
-        );
+        assert!(in_pane(&rt), "job lost its restriction after the sweep");
 
         crate::platform::sys::signal(job, rustix::process::Signal::KILL).unwrap();
         while crate::platform::sys::exists(job) {
             assert!(Instant::now() < until, "the job was not reaped");
             std::thread::sleep(Duration::from_millis(10));
         }
-        // Rechecks are rate limited: the record goes within about a second of the last exit.
-        while rt
-            .orphaned_sessions
-            .locked()
-            .values()
-            .any(|id| id == &session_id)
-        {
+        while tracked(&rt) {
             assert!(Instant::now() < until, "the empty session stayed tracked");
             rt.sweep_closing_sessions();
             std::thread::sleep(Duration::from_millis(50));
         }
         let _ = rt.shutdown(Duration::from_secs(1));
         let _ = crate::test_support::remove_own(&dir);
+    }
+
+    #[test]
+    fn a_job_left_by_a_closed_pane_stays_restricted_until_it_exits() {
+        a_left_job_stays_in_its_pane_until_it_exits(true);
+    }
+
+    #[test]
+    fn a_job_left_by_an_exited_shell_in_an_open_pane_stays_restricted_until_it_exits() {
+        a_left_job_stays_in_its_pane_until_it_exits(false);
     }
 }

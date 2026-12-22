@@ -110,14 +110,10 @@ pub struct Runtime {
     /// Peer classification preserves their restriction; creation counts these against the session
     /// cap while their child is alive; the supervisor sweep drops them once it has exited.
     pub(crate) closing_sessions: Mutex<HashMap<String, Vec<Arc<Session>>>>,
-    /// Closed sessions whose shell has exited while other processes remain in its terminal
-    /// session (background jobs it left running): terminal-session id (the shell's pid) to session
-    /// id. Those processes stay classified as the closed pane until the last one exits; the OS
-    /// does not reuse a pid while it names a live session. Bounded by `MAX_SESSIONS`. Taken after
+    /// Processes a session's exited child left in its terminal session (background jobs), kept
+    /// classified as that session's pane until the last one exits. Taken after
     /// `closing_sessions`.
-    pub(crate) orphaned_sessions: Mutex<HashMap<i32, String>>,
-    /// When the sweep last read the process table for `orphaned_sessions`.
-    pub(crate) orphans_checked: Mutex<Option<Instant>>,
+    pub(crate) orphans: Mutex<Orphans>,
     pub(crate) requests: Mutex<crate::requests::Requests>,
     pub(crate) pane_tree: crate::lockrank::Ranked<crate::pane_spawn::Tree>,
     pub(crate) pane_spawn_serial: Mutex<()>,
@@ -188,6 +184,30 @@ pub struct Runtime {
 #[cfg(test)]
 pub(crate) type SessionStartHook =
     Arc<dyn Fn(&Runtime, SessionStartCheckpoint, Option<i32>) + Send + Sync>;
+
+/// What the sweep knows about terminal sessions whose leader (a session's child) has exited.
+/// A terminal session's id is its leader's pid, and the OS does not reuse a pid while it still
+/// names a live session, so a process in that session is one the child left behind.
+#[derive(Default)]
+pub(crate) struct Orphans {
+    /// Terminal-session id to what is tracked there. Bounded by `MAX_SESSIONS`.
+    pub(crate) tracked: HashMap<i32, Orphaned>,
+    /// Exited leaders whose terminal session has been read (`None`), or how many reads of the
+    /// process table failed so far. Until read, peer classification still places that session's
+    /// processes (fail closed); it gives up after `ORPHAN_READ_ATTEMPTS` failures.
+    pub(crate) exits: HashMap<i32, Option<u8>>,
+    /// When the process table was last read: at most once a second.
+    pub(crate) read_at: Option<Instant>,
+}
+
+pub(crate) struct Orphaned {
+    pub(crate) session: String,
+    /// Processes last seen in the terminal session. Checked each sweep without starting a
+    /// process; the table is read again only once none of them is left.
+    pub(crate) members: Vec<i32>,
+}
+
+pub(crate) const ORPHAN_READ_ATTEMPTS: u8 = 10;
 
 #[cfg(test)]
 pub(crate) type SessionEndHook = Arc<dyn Fn(&Runtime, &str) + Send + Sync>;
@@ -445,8 +465,7 @@ impl Runtime {
                 HashMap::new(),
             ),
             closing_sessions: Mutex::new(HashMap::new()),
-            orphaned_sessions: Mutex::new(HashMap::new()),
-            orphans_checked: Mutex::new(None),
+            orphans: Mutex::new(Orphans::default()),
             requests: Mutex::new(Default::default()),
             pane_tree: crate::lockrank::Ranked::with_default(
                 crate::lockrank::rank::PANE_TREE,

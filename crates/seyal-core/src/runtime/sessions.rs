@@ -59,7 +59,8 @@ impl Runtime {
     ) -> usize {
         // A closing session whose child has exited holds no process: it only waits for the
         // supervisor sweep to drop it, so it must not refuse a new session in the meantime.
-        // Copy the entries first so the child check runs without the closing table held.
+        // Callers may hold the session table: the check never waits on a child lock, and a
+        // child being signalled right now still counts.
         let closing: Vec<Arc<Session>> = self
             .closing_sessions
             .locked()
@@ -70,7 +71,7 @@ impl Runtime {
         active.len()
             + closing
                 .iter()
-                .filter(|session| session.exit_info().is_none())
+                .filter(|session| !session.exited_now())
                 .count()
     }
 
@@ -478,9 +479,7 @@ impl Runtime {
             ));
         }
         let occupied = self.occupied_session_count_with_active(&m);
-        let replacing_live = m
-            .get(id)
-            .is_some_and(|session| session.exit_info().is_none());
+        let replacing_live = m.get(id).is_some_and(|session| !session.exited_now());
         if occupied >= MAX_SESSIONS && (!m.contains_key(id) || replacing_live) {
             drop(m);
             drop(layout_gate);
@@ -575,11 +574,11 @@ impl Runtime {
             }
         };
         let replaced = m.insert(id.to_string(), Arc::new(s));
-        if let Some(old) = &replaced
-            && old.exit_info().is_none()
-        {
+        if let Some(old) = &replaced {
             // A replacement can publish a new process under the same session id. Keep the old
-            // process identity alongside it until its child exits, just like an explicit close.
+            // process identity alongside it until its child exits, just like an explicit close;
+            // one that has exited already is handed on by the sweep to anything it left running
+            // (and no longer counts against the cap).
             self.closing_sessions
                 .locked()
                 .entry(id.to_string())
@@ -734,50 +733,161 @@ impl Runtime {
     /// Releases closed-session identities only after the child is confirmed exited. The session
     /// is dropped outside the map lock because its destructor joins the PTY engine thread.
     ///
-    /// A child that exits leaving other processes in its terminal session (background jobs) hands
-    /// its identity to `orphaned_sessions`, which keeps those processes classified as the closed
-    /// pane until the last one exits. Both tables change under their locks together, so peer
-    /// classification never sees the identity in neither.
+    /// Any session's child (open, replaced or closed) that exits leaving other processes in its
+    /// terminal session (background jobs) hands them to `orphans`, which keeps them classified as
+    /// that session's pane until the last one exits. Peer classification places an exited
+    /// child's terminal session until the sweep has read it, so the hand-off has no gap.
     pub(crate) fn sweep_closing_sessions(&self) {
+        let (active, closing) = {
+            let active = self.sessions.locked();
+            let closing = self.closing_sessions.locked();
+            let active: Vec<(String, Arc<Session>)> = active
+                .iter()
+                .map(|(id, s)| (id.clone(), Arc::clone(s)))
+                .collect();
+            let closing: Vec<(String, Arc<Session>)> = closing
+                .iter()
+                .flat_map(|(id, sessions)| {
+                    sessions.iter().map(move |s| (id.clone(), Arc::clone(s)))
+                })
+                .collect();
+            (active, closing)
+        };
+        let leader = |s: &Session| {
+            s.process_identity()
+                .0
+                .and_then(|pid| i32::try_from(pid).ok())
+        };
         // Exit checks take each session's child lock, which `terminate` holds while it signals
-        // the child: check a copy, never with the closing table held.
-        let closing: Vec<(String, Arc<Session>)> = self
-            .closing_sessions
-            .locked()
+        // the child: they run with no table lock held.
+        let exited_closing: Vec<(String, Arc<Session>)> = closing
             .iter()
-            .flat_map(|(id, sessions)| sessions.iter().map(move |s| (id.clone(), Arc::clone(s))))
+            .filter(|(_, s)| s.exit_info().is_some())
+            .cloned()
             .collect();
-        let exited: Vec<(String, Arc<Session>, Option<i32>)> = closing
+        let leaders: Vec<i32> = active
+            .iter()
+            .chain(&closing)
+            .filter_map(|(_, s)| leader(s))
+            .collect();
+        let exited: Vec<(i32, String)> = active
+            .iter()
+            .filter(|(_, s)| s.exit_info().is_some())
+            .chain(&exited_closing)
+            .filter_map(|(id, s)| Some((leader(s)?, id.clone())))
+            .collect();
+
+        // Tracked members are rechecked with one system call each; the process table is read
+        // only for a leader that has just exited or a session whose known members are all gone,
+        // at most once a second.
+        let (tracked, unread, due) = {
+            let orphans = self.orphans.locked();
+            let tracked: Vec<(i32, Vec<i32>)> = orphans
+                .tracked
+                .iter()
+                .map(|(sid, o)| (*sid, o.members.clone()))
+                .collect();
+            let unread: Vec<(i32, String)> = exited
+                .iter()
+                .filter(|(sid, _)| !matches!(orphans.exits.get(sid), Some(None)))
+                .cloned()
+                .collect();
+            let due = orphans
+                .read_at
+                .is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(1));
+            (tracked, unread, due)
+        };
+        let tracked: Vec<(i32, Vec<i32>)> = tracked
             .into_iter()
-            .filter(|(_, session)| session.exit_info().is_some())
-            .map(|(id, session)| {
-                let leader = session
-                    .process_identity()
-                    .0
-                    .and_then(|pid| i32::try_from(pid).ok());
-                (id, session, leader)
+            .map(|(sid, members)| {
+                let members = members
+                    .into_iter()
+                    .filter(|&pid| crate::platform::process::session_of(pid) == Some(sid))
+                    .collect();
+                (sid, members)
             })
             .collect();
-        // Reading the process table starts a process on some systems: read it when a child has
-        // just exited, and otherwise recheck tracked sessions at most once a second.
-        let recheck = !self.orphaned_sessions.locked().is_empty()
-            && self
-                .orphans_checked
-                .locked()
-                .is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(1));
-        if exited.is_empty() && !recheck {
-            return;
-        }
-        // An unreadable process table keeps what is tracked (fail closed); the table is bounded.
-        let live = crate::platform::process::session_ids();
-        *self.orphans_checked.locked() = Some(std::time::Instant::now());
-        let in_use = |sid: i32| live.as_ref().is_none_or(|live| live.contains(&sid));
+        let wanted: std::collections::HashSet<i32> = unread
+            .iter()
+            .map(|(sid, _)| *sid)
+            .chain(
+                tracked
+                    .iter()
+                    .filter(|(_, members)| members.is_empty())
+                    .map(|(sid, _)| *sid),
+            )
+            .collect();
+        let read = (due && !wanted.is_empty()).then(|| {
+            crate::platform::process::pids().map(|pids| {
+                let mut found: HashMap<i32, Vec<i32>> = HashMap::new();
+                for pid in pids {
+                    if let Some(sid) = crate::platform::process::session_of(pid)
+                        && wanted.contains(&sid)
+                    {
+                        found.entry(sid).or_default().push(pid);
+                    }
+                }
+                found
+            })
+        });
+
         let retired = {
             let mut closing = self.closing_sessions.locked();
-            let mut orphaned = self.orphaned_sessions.locked();
-            orphaned.retain(|sid, _| in_use(*sid));
-            let mut retired = Vec::with_capacity(exited.len());
-            for (id, session, leader) in exited {
+            let mut orphans = self.orphans.locked();
+            if read.is_some() {
+                orphans.read_at = Some(std::time::Instant::now());
+            }
+            let found = read.as_ref().and_then(Option::as_ref);
+            for (sid, members) in tracked {
+                let members = if members.is_empty() {
+                    match &read {
+                        Some(Some(found)) => found.get(&sid).cloned().unwrap_or_default(),
+                        // Every process it knew of is gone, and the table cannot be read to
+                        // find ones they started since: stop tracking rather than keep a stale
+                        // session id indefinitely.
+                        Some(None) => Vec::new(),
+                        // Not due yet: keep it until the next read.
+                        None => continue,
+                    }
+                } else {
+                    members
+                };
+                if members.is_empty() {
+                    orphans.tracked.remove(&sid);
+                } else if let Some(o) = orphans.tracked.get_mut(&sid) {
+                    o.members = members;
+                }
+            }
+            if let Some(read) = &read {
+                for (sid, session) in unread {
+                    match read {
+                        Some(_) => {
+                            let members = found
+                                .and_then(|found| found.get(&sid).cloned())
+                                .unwrap_or_default();
+                            if !members.is_empty() && orphans.tracked.len() < MAX_SESSIONS {
+                                orphans.tracked.insert(sid, Orphaned { session, members });
+                            }
+                            orphans.exits.insert(sid, None);
+                        }
+                        None => {
+                            let failures = orphans.exits.entry(sid).or_insert(Some(0));
+                            *failures = match *failures {
+                                Some(n) if n + 1 < ORPHAN_READ_ATTEMPTS => Some(n + 1),
+                                // Give up: the session's processes are no longer placed.
+                                _ => None,
+                            };
+                        }
+                    }
+                }
+            }
+            // Forget leaders that no longer belong to any session and track nothing.
+            let Orphans { exits, tracked, .. } = &mut *orphans;
+            exits.retain(|sid, _| leaders.contains(sid) || tracked.contains_key(sid));
+            drop(orphans);
+
+            let mut retired = Vec::with_capacity(exited_closing.len());
+            for (id, session) in exited_closing {
                 let Some(sessions) = closing.get_mut(&id) else {
                     continue;
                 };
@@ -787,11 +897,6 @@ impl Runtime {
                 retired.push(sessions.swap_remove(at));
                 if sessions.is_empty() {
                     closing.remove(&id);
-                }
-                if let Some(sid) = leader.filter(|sid| in_use(*sid))
-                    && orphaned.len() < MAX_SESSIONS
-                {
-                    orphaned.insert(sid, id);
                 }
             }
             retired

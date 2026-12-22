@@ -966,6 +966,21 @@ impl Session {
             .map(|s| (s.exit_code(), s.signal().map(bounded_signal)))
     }
 
+    /// Whether the child has exited, without waiting: `false` while the child lock is held
+    /// (`terminate` holds it while it signals the child, up to about 200 ms). For callers that
+    /// hold a runtime table lock and may only count a child as gone once that is certain.
+    pub(crate) fn exited_now(&self) -> bool {
+        if self.shared.0.locked().exit.is_some() {
+            return true;
+        }
+        let mut child = match self.child.try_lock() {
+            Ok(child) => child,
+            Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => return false,
+        };
+        matches!(child.try_wait(), Ok(Some(_)))
+    }
+
     /// Ends the child and the session's threads without waiting for them: the child is killed
     /// (a second call, or one after exit, does nothing) and the engine is told to stop. The
     /// threads are joined when the last reference is dropped.
