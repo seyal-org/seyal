@@ -17,6 +17,7 @@ pub mod ports;
 pub mod profile;
 mod specs;
 pub mod ssh;
+pub mod sshkeys;
 pub mod version;
 
 use std::{

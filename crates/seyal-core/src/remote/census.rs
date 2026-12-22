@@ -214,8 +214,14 @@ pub const REMOTE_COMMANDS: &[RemoteCommand] = &[
     row(
         "remote.open_session",
         Session,
-        "ssh -tt [-p <port>] [-i <identity>] [-J <jump>] -a|-A [-o ServerAliveInterval=<n>] -- <dest>",
+        "ssh -tt [-p <port>] [-i <identity>] [-o IdentitiesOnly=yes] [-J <jump>] -a|-A [-o ServerAliveInterval=<n>] -- <dest>",
         "",
+    ),
+    row(
+        "sshkey.list",
+        NoCommand,
+        "ssh -G [-p <port>] [-i <identity>] [-o IdentitiesOnly=yes] [-J <jump>] -- <dest>",
+        "once per saved host: prints what your local ssh config gives the host; connects to nothing",
     ),
     row(
         "remote.session",
@@ -248,7 +254,7 @@ pub const REMOTE_COMMANDS: &[RemoteCommand] = &[
 pub const PLACEHOLDERS: &[(&str, &str)] = &[
     (
         "<base>",
-        "-o BatchMode=yes -o ConnectTimeout=<s> [-o ServerAliveInterval=<n> -o ServerAliveCountMax=3] [-p <port>] [-i <identity> -o IdentitiesOnly=yes] [-J <jump>] -a|-A -x -o ForwardX11=no [-o ClearAllForwardings=yes] [-o ControlPath=<private socket>]",
+        "-o BatchMode=yes -o ConnectTimeout=<s> [-o ServerAliveInterval=<n> -o ServerAliveCountMax=3] [-p <port>] [-i <identity>] [-o IdentitiesOnly=yes] [-J <jump>] -a|-A -x -o ForwardX11=no [-o ClearAllForwardings=yes] [-o ControlPath=<private socket>]",
     ),
     (
         "<user-base>",

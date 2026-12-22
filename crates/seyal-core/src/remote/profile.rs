@@ -39,6 +39,10 @@ pub struct Profile {
     /// When a pane was last opened from this profile (Unix ms); set by Core only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_opened_ms: Option<u64>,
+    // ---- keys (CONN-010)
+    /// Offer only the identity files ssh is given (`-o IdentitiesOnly=yes`), not every agent key.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub identities_only: bool,
 }
 
 pub const MAX_TAGS: usize = 8;
@@ -194,6 +198,9 @@ pub fn patch(p: &mut Profile, fields: &Value) -> Result<(), String> {
                 p.tags = tags;
             }
             "favorite" => p.favorite = v.as_bool().ok_or("favorite must be bool")?,
+            "identities_only" => {
+                p.identities_only = v.as_bool().ok_or("identities_only must be bool")?
+            }
             other => return Err(format!("unknown field {other}")),
         }
     }
@@ -253,6 +260,7 @@ pub fn connection_changed(a: &Profile, b: &Profile) -> bool {
         || a.forward_agent != b.forward_agent
         || a.managed_control != b.managed_control
         || a.keepalive_secs != b.keepalive_secs
+        || a.identities_only != b.identities_only
 }
 
 #[cfg(test)]

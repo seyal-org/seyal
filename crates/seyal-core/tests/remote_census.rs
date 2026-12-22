@@ -47,8 +47,20 @@ const TERM_CALLS: &[(&str, &str, usize, &str)] = &[
     (
         "connections.rs",
         "remote.open_session",
+        2,
+        "Open Pane pressed on a row, or Command-Enter on a row (new tab)",
+    ),
+    (
+        "palette_rows.rs",
+        "remote.open_session",
         1,
-        "Open Pane pressed on a row",
+        "palette row `Open SSH: <host>` chosen",
+    ),
+    (
+        "app/snapshot_cli.rs",
+        "remote.open_session",
+        1,
+        "snapshot fixture steps: fills in the focused pane, calls nothing",
     ),
     (
         "connections.rs",
@@ -137,10 +149,10 @@ const CORE_LITERALS: &[(&str, usize, &str)] = &[
     ("src/policy.rs", 1, "dispatch rule for remote.open_session"),
     (
         "src/policy_retry.rs",
-        34,
+        35,
         "idempotency and cancellation tables",
     ),
-    ("src/policy_table.rs", 18, "effect and sensitivity tables"),
+    ("src/policy_table.rs", 19, "effect and sensitivity tables"),
     ("src/presentation.rs", 1, "action description"),
     ("src/profiles.rs", 2, "grant profile data"),
     (
@@ -148,10 +160,15 @@ const CORE_LITERALS: &[(&str, usize, &str)] = &[
         3,
         "delegates: remote.open_url, remote.fetch_open, compose.call",
     ),
-    ("src/remote/specs.rs", 13, "action specs"),
+    ("src/remote/specs.rs", 14, "action specs"),
+    (
+        "src/remote/sshkeys.rs",
+        1,
+        "sshkey.list dispatch (its ssh -G runs carry the census marker)",
+    ),
     ("src/runtime/sessions.rs", 1, "event payload"),
     ("src/runtime/specs/tools.rs", 4, "action specs"),
-    ("src/untargeted.rs", 1, "untargeted action list"),
+    ("src/untargeted.rs", 2, "untargeted action list"),
     ("src/work/flow.rs", 1, "delegates: files.* with host_id"),
     (
         "src/work_review.rs",

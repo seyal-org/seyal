@@ -189,6 +189,7 @@ pub const UNTARGETED: &[&str] = &[
     "host.add",
     "host.discover",
     "host.list",
+    "sshkey.list",
     "inbox.dismiss",
     "inbox.list",
     "inbox.restore",

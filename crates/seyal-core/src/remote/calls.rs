@@ -31,6 +31,7 @@ impl Runtime {
     pub(crate) fn remote_ext_call(self: &Arc<Self>, m: &str, p: Value) -> CallResult {
         match m {
             "remote.open_session" => self.remote_open_session(p),
+            m if m.starts_with("sshkey.") => self.sshkey_call(m, p),
             "host.add" => {
                 let mut prof = Profile {
                     id: String::new(),
