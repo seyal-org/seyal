@@ -168,6 +168,32 @@ fn option_width(label: &str) -> f32 {
     label.chars().count() as f32 * GLYPH + 26.0
 }
 
+/// The height a field may take within `room`, the space for all fields. A picker that must be
+/// windowed gets what the other fields leave (they keep their rows, so the repository stays in
+/// view), but never less than three rows; only then does the form fall back to scrolling fields.
+fn budget(form: &Form, index: usize, room: f32) -> f32 {
+    if !matches!(form.fields[index].control, Control::Pick(_)) {
+        return room;
+    }
+    let least = LABEL + NOTE + GAP + 3.0 * OPTION;
+    let others: f32 = form
+        .fields
+        .iter()
+        .enumerate()
+        .filter(|(j, _)| *j != index)
+        .map(|(_, f)| match f.control {
+            Control::Pick(_) => field_height(f, least),
+            _ => field_height(f, room),
+        })
+        .sum();
+    (room - others).max(least)
+}
+
+/// The height of field `index` of `form` within `room`.
+fn field_h(form: &Form, index: usize, room: f32) -> f32 {
+    field_height(&form.fields[index], budget(form, index, room))
+}
+
 /// The first field to draw so the focused one is visible within `room`.
 fn first_field(form: &Form, room: f32) -> usize {
     let at = form.focus.min(form.fields.len().saturating_sub(1));
@@ -175,19 +201,13 @@ fn first_field(form: &Form, room: f32) -> usize {
         return 0;
     }
     let mut first = at;
-    let mut used = field_height(&form.fields[at], room);
-    while first > 0 && used + field_height(&form.fields[first - 1], room) <= room {
+    let mut used = field_h(form, at, room);
+    while first > 0 && used + field_h(form, first - 1, room) <= room {
         first -= 1;
-        used += field_height(&form.fields[first], room);
+        used += field_h(form, first, room);
     }
     // From the top whenever everything above fits too.
-    if form.fields[..first]
-        .iter()
-        .map(|f| field_height(f, room))
-        .sum::<f32>()
-        + used
-        <= room
-    {
+    if (0..first).map(|i| field_h(form, i, room)).sum::<f32>() + used <= room {
         first = 0;
     }
     first
@@ -205,13 +225,14 @@ pub(super) fn layout(form: &Form, width: f32, height: f32) -> Layout {
     let mut used = 0.0;
     let mut fields = Vec::new();
     for (index, field) in form.fields.iter().enumerate().skip(first) {
-        if used + field_height(field, room) > room {
+        let share = budget(form, index, room);
+        if used + field_height(field, share) > room {
             break;
         }
         let top = y;
         let label = [x, top, inner, LABEL];
         let control_y = top + LABEL;
-        let control_h = control_height(field, room);
+        let control_h = control_height(field, share);
         let mut options = Vec::new();
         let mut first_option = 0;
         let mut aux = None;
@@ -228,7 +249,7 @@ pub(super) fn layout(form: &Form, width: f32, height: f32) -> Layout {
                 control[2] = (at - x).min(inner);
             }
             Control::Pick(_) => {
-                let (first, shown) = list_window(field, room);
+                let (first, shown) = list_window(field, share);
                 first_option = first;
                 for i in 0..shown {
                     options.push([x, control_y + i as f32 * OPTION, inner, OPTION]);
@@ -237,7 +258,7 @@ pub(super) fn layout(form: &Form, width: f32, height: f32) -> Layout {
             Control::Folder => aux = Some([x + inner - 96.0, control_y, 96.0, INPUT]),
             Control::Repository(_) => {
                 aux = Some([x + inner - 96.0, control_y, 96.0, INPUT]);
-                let (first, shown) = list_window(field, room);
+                let (first, shown) = list_window(field, share);
                 first_option = first;
                 for i in 0..shown {
                     options.push([x, control_y + INPUT + i as f32 * OPTION, inner, OPTION]);
@@ -261,8 +282,8 @@ pub(super) fn layout(form: &Form, width: f32, height: f32) -> Layout {
             aux2,
             note: [x, control_y + control_h + 2.0, inner, NOTE],
         });
-        y += field_height(field, room);
-        used += field_height(field, room);
+        y += field_height(field, share);
+        used += field_height(field, share);
     }
     let body = used.max(40.0);
     let panel_h = head + body + GAP + FOOTER;

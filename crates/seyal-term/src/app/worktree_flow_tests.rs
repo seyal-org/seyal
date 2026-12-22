@@ -402,7 +402,12 @@ fn many_worktrees(app: &mut App, n: usize) {
         .collect();
     let mut name = form::Field::new("name", "Name", Control::Pick(rows));
     name.optional = false;
-    let repo = form::Field::new("repo", "Repository", Control::Text);
+    let choices = vec![
+        form::Choice::new("/work/demo", "demo"),
+        form::Choice::new("/work/notes", "notes"),
+    ];
+    let mut repo = form::Field::new("repo", "Repository", Control::Repository(choices));
+    repo.text = "/work/demo".into();
     app.form = Some(form::Form::new(
         "worktree.remove",
         "Remove Worktree",
@@ -461,6 +466,12 @@ fn a_long_worktree_picker_scrolls_and_the_buttons_stay_in_the_window() {
             assert!(
                 all.iter().any(|(_, h)| *h == FormHit::Cancel),
                 "{width}x{height}: Cancel on screen at step {step}"
+            );
+            // The repository being removed from stays on screen with the picker.
+            assert!(
+                all.iter()
+                    .any(|(_, h)| matches!(h, FormHit::Field(0, _) | FormHit::Choose(0))),
+                "{width}x{height}: repository field on screen at step {step}"
             );
             // Only a window of rows is drawn, and the chosen one is inside it.
             let rows = rows_drawn(&app, width, height);
