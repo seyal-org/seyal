@@ -514,7 +514,7 @@ fn a_corrupt_layout_fixture_restores_what_it_can_and_says_so() {
         }
         std::fs::write(&layout, CORRUPT_LAYOUT).unwrap();
         // The resume store is cut off too: it is set aside, never read as an offer.
-        let more = d.join("more/more.json");
+        let more = d.join("more/core.json");
         let bytes = std::fs::read(&more).unwrap();
         std::fs::write(&more, &bytes[..bytes.len() / 2]).unwrap();
 

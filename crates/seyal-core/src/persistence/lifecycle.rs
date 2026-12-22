@@ -52,7 +52,7 @@ impl Runtime {
             return Default::default();
         }
         let now = crate::platform::now_ms();
-        let d = self.more.d.locked();
+        let d = self.more.core.d.locked();
         let live: std::collections::HashSet<&str> = d
             .restore
             .records
@@ -146,8 +146,12 @@ impl Runtime {
         told.extend(work.map(|w| ("work", w)));
         let tokens = self.st.tokens.locked().store.take_drop_report();
         told.extend(tokens.map(|w| ("tokens", w)));
-        let more = self.more.store.locked().take_drop_report();
-        told.extend(more.map(|w| ("more", w)));
+        told.extend(
+            self.more
+                .take_drop_reports()
+                .into_iter()
+                .map(|w| ("more", w)),
+        );
         let hosts = &self.rx.hosts_drop;
         if hosts[0].load(SeqCst)
             && !hosts[1].swap(true, SeqCst)
@@ -378,7 +382,7 @@ impl Runtime {
                     ("jobs", self.jobs.is_poisoned()),
                     ("settings", self.settings.is_poisoned()),
                     ("work", self.work.is_poisoned()),
-                    ("more", self.more.d.is_poisoned()),
+                    ("more", self.more.poisoned()),
                     ("hosts", self.rx.hosts.is_poisoned()),
                     ("keys", self.st.keys.is_poisoned()),
                     ("plugins", self.px.table.is_poisoned()),
@@ -399,7 +403,6 @@ impl Runtime {
                 let settings_frozen = self.settings.locked().store.frozen.clone();
                 let tokens_frozen = self.tokens().store.frozen.clone();
                 let work_frozen = self.work.locked().store.frozen.clone();
-                let more_frozen = self.more.store.locked().frozen.clone();
                 let keys_frozen = self.st.keys.locked().frozen.clone();
                 let frozen: Vec<Value> = [
                     (
@@ -409,7 +412,6 @@ impl Runtime {
                     ("settings", settings_frozen),
                     ("tokens", tokens_frozen),
                     ("work", or_poisoned(self.work.is_poisoned(), work_frozen)),
-                    ("more", or_poisoned(self.more.d.is_poisoned(), more_frozen)),
                     (
                         "hosts",
                         or_poisoned(self.rx.hosts.is_poisoned(), self.rx.hosts_frozen.clone()),
@@ -420,6 +422,10 @@ impl Runtime {
                 .filter_map(|(store, why)| {
                     why.map(|why| json!({"store": store, "reason": frozen_reason_code(&why)}))
                 })
+                // One entry per frozen `more/` file: a damaged file freezes that file only.
+                .chain(self.more.frozen_files().into_iter().map(|(file, why)| {
+                    json!({"store": "more", "file": file, "reason": frozen_reason_code(&why)})
+                }))
                 .collect();
                 // A save that failed: memory holds state the disk does not (it is retried by the
                 // next change). The reason is an error kind (StorageFull, PermissionDenied ...).
@@ -427,16 +433,20 @@ impl Runtime {
                 let settings_error = self.settings.locked().store.write_error.clone();
                 let tokens_error = self.tokens().store.write_error.clone();
                 let work_error = self.work.locked().store.write_error.clone();
-                let more_error = self.more.store.locked().write_error.clone();
                 let failing: Vec<Value> = [
                     ("layout", layout_error),
                     ("settings", settings_error),
                     ("tokens", tokens_error),
                     ("work", work_error),
-                    ("more", more_error),
                 ]
                 .into_iter()
                 .filter_map(|(store, e)| e.map(|e| json!({"store": store, "error": e})))
+                .chain(
+                    self.more
+                        .write_errors()
+                        .into_iter()
+                        .map(|e| json!({"store": "more", "error": e})),
+                )
                 .collect();
                 // The smaller files: hosts, keys, the capture index, job logs (error kind only).
                 let mut failing = failing;
@@ -489,7 +499,7 @@ impl Runtime {
                 let settings_store = self.settings.locked().store.clone();
                 let tokens_store = self.tokens().store.clone();
                 let work_store = self.work.locked().store.clone();
-                let more_store = self.more.store.locked().clone();
+                let more_store = self.more.status_json();
                 Ok(
                     json!({"schema": crate::persistence::persist::SCHEMA, "found": s.found,
                     "migrated_from": s.migrated_from, "backup": s.backup,
@@ -740,7 +750,7 @@ mod tests {
             assert_eq!(h.join().unwrap().unwrap_err().code, "not_found", "{store}");
         }
         assert!(rt.st.persist.locked().frozen.is_none());
-        assert!(rt.more.store.locked().frozen.is_none());
+        assert!(rt.more.core.store.locked().frozen.is_none());
     }
 
     /// `core.stop {discard}` and `privacy.delete {layout}` freeze the layout store and remove its
@@ -854,10 +864,10 @@ mod tests {
             .issue("a", "device", "x", vec!["read".into()], None, 600)
             .unwrap();
         rt.work.locked().store.frozen = Some("rolled back".into());
-        rt.more.store.locked().frozen = Some("rolled back".into());
+        rt.more.core.store.locked().frozen = Some("rolled back".into());
         rt.st.tokens.locked().store.frozen = Some("rolled back".into());
         rt.call("task.create", json!({"title": "a"})).unwrap();
-        rt.more.save();
+        rt.more.core.save();
         rt.rx.save_hosts(&rt.rx.hosts.locked());
         rt.tokens().revoke(&id);
         rt.retry_failed_saves();

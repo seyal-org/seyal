@@ -38,6 +38,7 @@ mod layout_call;
 mod layout_id_tests;
 mod layout_ids;
 pub(crate) mod lifecycle;
+pub(crate) mod more_store;
 pub mod scripting;
 mod scripting_specs;
 mod sessions;
@@ -818,6 +819,7 @@ impl Runtime {
     pub(crate) fn retry_failed_saves(&self) {
         self.tokens().retry_save();
         self.packs.retry_saves(self);
+        self.more.retry_saves();
         // A failed settings or work save left newer state in memory than on disk; write it again
         // (a frozen store never writes, so it is left alone).
         self.flush_stores();

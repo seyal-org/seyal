@@ -188,7 +188,7 @@ fn view_filter(f: &Value) -> Result<Value, crate::proto::ErrorBody> {
 
 /// The saved filter for `view`, if there is one.
 pub(crate) fn saved_view(rt: &Runtime, view: &str) -> Option<Value> {
-    rt.more.d.locked().integ.views.get(view).cloned()
+    rt.more.core.d.locked().integ.views.get(view).cloned()
 }
 
 #[derive(Default)]
@@ -209,7 +209,7 @@ pub fn intercept(rt: &Arc<Runtime>, m: &str) -> Option<CallResult> {
         || m.starts_with("fan.")
         || matches!(m, "review.comment" | "review.list" | "review.send")
         || m.starts_with("gate.");
-    (agentish && rt.more.d.locked().integ.disabled)
+    (agentish && rt.more.core.d.locked().integ.disabled)
         .then(|| Err(err("disabled", "agent features are disabled (agents.mode {enabled:true}); terminals and jobs still work")))
 }
 
@@ -705,36 +705,36 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             }
             let f = view_filter(&p["filter"])?;
             {
-                let mut g = rt.more.d.locked();
+                let mut g = rt.more.core.d.locked();
                 if !g.integ.views.contains_key(name) && g.integ.views.len() >= MAX_VIEWS {
                     return Err(err("limit", "too many saved views"));
                 }
                 g.integ.views.insert(name.to_string(), f.clone());
             }
-            rt.more.save();
+            rt.more.core.save();
             Ok(json!({"name": name, "filter": f}))
         }
         "agent.view_list" => {
-            let g = rt.more.d.locked();
+            let g = rt.more.core.d.locked();
             Ok(
                 json!({"views": g.integ.views.iter().map(|(k, v)| json!({"name": k, "filter": v})).collect::<Vec<_>>()}),
             )
         }
         "agent.view_delete" => {
             let name = str_arg(&p, "name")?;
-            let had = rt.more.d.locked().integ.views.remove(name).is_some();
+            let had = rt.more.core.d.locked().integ.views.remove(name).is_some();
             if !had {
                 return Err(err("not_found", format!("no view {name}")));
             }
-            rt.more.save();
+            rt.more.core.save();
             Ok(json!({"deleted": name}))
         }
         "agents.mode" => {
             if let Some(e) = p["enabled"].as_bool() {
-                rt.more.d.locked().integ.disabled = !e;
-                rt.more.save();
+                rt.more.core.d.locked().integ.disabled = !e;
+                rt.more.core.save();
             }
-            Ok(json!({"enabled": !rt.more.d.locked().integ.disabled}))
+            Ok(json!({"enabled": !rt.more.core.d.locked().integ.disabled}))
         }
         "thread.append" => {
             let agent = str_arg(&p, "agent")?;
