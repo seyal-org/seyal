@@ -8,6 +8,7 @@
     "adapter.get": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true",
     "adapter.negotiate": "scope=task effect=mutate sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true",
     "agent.answer": "scope=approve effect=authority sens=normal idem=once cancel=none class=untargeted targets=[] approvable=false schedulable=false",
+    "agent.approvals": "scope=read effect=observe sens=content idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true",
     "agent.attach": "scope=control effect=mutate sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true",
     "agent.auto_detect": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true",
     "agent.await": "scope=read effect=observe sens=content idem=safe cancel=deadline class=untargeted targets=[] approvable=true schedulable=true",
@@ -24,6 +25,7 @@
     "agent.explain": "scope=read effect=observe sens=content idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true",
     "agent.focus": "scope=control effect=mutate sens=normal idem=repeatable cancel=none class=untargeted targets=[] approvable=true schedulable=true",
     "agent.get": "scope=read effect=observe sens=content idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true",
+    "agent.grant": "scope=approve effect=authority sens=normal idem=once cancel=none class=untargeted targets=[] approvable=false schedulable=false",
     "agent.guide": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true",
     "agent.handover": "scope=control effect=execute sens=normal idem=once cancel=deadline class=untargeted targets=[] approvable=true schedulable=true",
     "agent.handovers": "scope=read effect=observe sens=content idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true",
@@ -553,5 +555,5 @@
     "worktree.list": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true",
     "worktree.remove": "scope=control effect=destroy sens=normal idem=repeatable cancel=none class=untargeted targets=[] approvable=true schedulable=true"
   },
-  "policy_revision": 13
+  "policy_revision": 14
 }

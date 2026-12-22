@@ -769,3 +769,27 @@ fn the_recorded_identity_is_the_connection_and_configured_secrets_are_masked() {
         "record leaks a secret: {d}"
     );
 }
+
+#[test]
+fn a_child_made_by_agent_task_is_routed_like_any_started_child() {
+    let rt = Runtime::new();
+    roomy(&rt);
+    let sock = tmp_sock(rt.clone());
+    let (_pane, mut c) = orchestrator(&rt, &sock);
+    // Routing follows the spawn tree (pane_tree); task budgets follow agent.parent. A child that
+    // agent.task starts must be in the first, or its prompts would be nobody's.
+    let t = c
+        .call(
+            "agent.task",
+            json!({"new": {"name": "tk", "kind": "claude", "argv": ["/bin/sh", "-c", ASK],
+                "placement": "split"}, "task": "go"}),
+        )
+        .unwrap_or_else(|e| panic!("agent.task: {e}"));
+    assert_eq!(t["to"], "tk");
+    let req = until("request", || pending_for(&rt, "tk").pop());
+    assert_eq!(req["review"]["rule"], "yn-prompt");
+    assert!(
+        c.call("request.answer", json!({"id": req["id"], "approve": true}))
+            .is_err()
+    );
+}
