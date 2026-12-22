@@ -97,9 +97,33 @@ pub const SPECS: &[ActionSpec] = &[
     ),
     spec(
         "forward.open",
-        "Open a local (-L) or reverse (-R) forward over the host connection; loopback unless expose:true",
+        "Open a local (-L), reverse (-R) or dynamic SOCKS (-D) forward over the host connection, or a saved rule by rule_id (then give no other forward fields); without rule_id, direction and listen_port are required, and target_port unless dynamic. Loopback unless expose:true. The local port is checked first: a taken one is port_in_use, naming the holder when known",
         "control",
-        "{host_id, direction:'local'|'reverse', listen_port, target_port, target_host?='127.0.0.1', expose?=false}",
+        "{host_id, direction?:'local'|'reverse'|'dynamic', listen_port?, target_port?, target_host?='127.0.0.1', expose?=false, rule_id?}",
+    ),
+    spec(
+        "forward.rule_add",
+        "Save a forward rule on a host (local -L, reverse -R or dynamic SOCKS -D; loopback unless expose:true, which needs the approve scope). auto_start rules open when the host is connected with host.connect",
+        "control",
+        "{host_id, kind:'local'|'reverse'|'dynamic', listen_port, target_host?='127.0.0.1', target_port?, label?, auto_start?=false, expose?=false}",
+    ),
+    spec(
+        "forward.rule_edit",
+        "Change a saved forward rule; an open forward keeps its settings until reopened. label, target_host and target_port take null to clear",
+        "control",
+        "{host_id, rule_id, kind?, listen_port?, target_host?, target_port?, label?, auto_start?, expose?}",
+    ),
+    spec(
+        "forward.rule_remove",
+        "Delete a saved forward rule and close its open forward",
+        "control",
+        "{host_id, rule_id}",
+    ),
+    spec(
+        "forward.rule_list",
+        "A host's saved forward rules with their state: open (forward_id), failed (last_error) or closed (no network access)",
+        "read",
+        "{host_id}",
     ),
     spec(
         "forward.socket",
@@ -109,9 +133,9 @@ pub const SPECS: &[ActionSpec] = &[
     ),
     spec(
         "forward.list",
-        "Open forwards with owner and exposure",
+        "Open forwards with owner (opened_by), rule and exposure; include_ended adds the ones that lately closed or failed, with the reason and last error",
         "read",
-        "{host_id?}",
+        "{host_id?, include_ended?=false}",
     ),
     spec(
         "forward.close",

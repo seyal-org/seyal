@@ -951,3 +951,32 @@ description = "Write a bridge descriptor file you name."
 group = "Advanced tools"
 visibility = "advanced"
 consequence = "A bridge descriptor is written to the file you named. The previous file is kept as a backup."
+
+# Saved forward rules and SOCKS forwards (#450). The Connections popover has its own Forwards section.
+["forward.rule_add"]
+title = "Save Forward Rule…"
+description = "Save a port forward or SOCKS proxy on a host to open again later."
+group = "Connections"
+visibility = "automation"
+keywords = ["port forward", "socks", "tunnel", "forward rule"]
+
+["forward.rule_edit"]
+title = "Edit Forward Rule…"
+description = "Change a saved port forward."
+group = "Connections"
+visibility = "automation"
+keywords = ["port forward", "socks", "tunnel", "forward rule"]
+
+["forward.rule_remove"]
+title = "Remove Forward Rule…"
+description = "Delete a saved port forward and close it if open."
+group = "Connections"
+visibility = "automation"
+keywords = ["port forward", "socks", "tunnel", "forward rule"]
+
+["forward.rule_list"]
+title = "Forward Rules"
+description = "Show a host's saved port forwards and whether each is open."
+group = "Connections"
+visibility = "automation"
+keywords = ["port forward", "socks", "tunnel", "forward rule"]

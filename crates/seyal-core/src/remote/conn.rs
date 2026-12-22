@@ -78,13 +78,23 @@ impl Runtime {
     }
 
     pub(crate) fn host_view(&self, p: &Profile) -> Value {
+        // Counted before the hosts lock is taken (no lock order between the two).
+        let forwards_open = self
+            .rx
+            .fwd
+            .locked()
+            .items
+            .iter()
+            .filter(|x| x.host_id == p.id)
+            .count();
         let h = self.rx.hosts.locked();
         let c = h.conns.get(&p.id).unwrap_or(&Conn::Down);
         let mut v = json!({"host_id": p.id, "label": p.label, "host": p.host, "user": p.user, "port": p.port,
             "identity_file": p.identity_file, "proxy_jump": p.proxy_jump, "forward_agent": p.forward_agent,
             "keepalive_secs": p.keepalive_secs, "managed_control": p.managed_control,
             "group": p.group, "tags": p.tags, "favorite": p.favorite, "last_opened_ms": p.last_opened_ms,
-            "transport": "ssh", "state": Self::state_name(c)});
+            "transport": "ssh", "state": Self::state_name(c),
+            "forward_rules": p.forward_rules.len(), "forwards_open": forwards_open});
         if let Some(o) = self.host_freshness(&p.id).as_object() {
             for (k, x) in o {
                 v[k] = x.clone();
@@ -269,25 +279,7 @@ impl Runtime {
             g
         };
         for x in gone {
-            if let (Some(p), Ok(Some(c))) = (p, p.map(|p| self.rx.ctl_path(p)).unwrap_or(Ok(None)))
-            {
-                // census: host.disconnect
-                let mut cmd = crate::childenv::command(ssh::program());
-                cmd.args(ssh::argv_forward(
-                    p,
-                    Some(&c),
-                    5,
-                    &["-O", "cancel", x.flag(), &x.spec],
-                ));
-                let _ = crate::remote::run(cmd, None, Duration::from_secs(8));
-            }
-            if let Some(s) = &x.socket {
-                let _ = std::fs::remove_file(s);
-            }
-            self.emit(
-                "forward.closed",
-                json!({"forward_id": x.id, "host_id": host_id, "reason": "host_disconnected"}),
-            );
+            self.end_forward(x, p, "host_disconnected");
         }
     }
 

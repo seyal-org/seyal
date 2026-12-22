@@ -42,12 +42,13 @@ The first table lists each action that can touch a remote machine and exactly wh
 | `host.connect` | no command | `ssh <base> -o ControlMaster=yes -o ControlPersist=900 -N -f -- <dest>` | managed profile |
 | `host.connect` | no command | `ssh <user-base> -O check -- <dest>` | unmanaged profile: is your own ssh connection sharing (ControlMaster) already up for it |
 | `host.connect` | no command | `ssh <base> -o ControlMaster=yes -o ControlPersist=5 -N -f -- <dest>, then ssh <base> -O exit -- <dest>` | unmanaged profile otherwise: a sign-in test on a private, temporary control path |
+| `host.connect` | no command | `ssh -F /dev/null <base> -O forward -L\|-R\|-D <spec> -- <dest>` | managed profile: each saved forward rule marked auto_start that is not open yet; the ssh control connection only |
 | `host.status` | no command | `ssh <base> -O check -- <dest>` | managed profile marked connected |
-| `host.disconnect` | no command | `ssh -F /dev/null <base> -O cancel -L\|-R <spec> -- <dest>` | each open forward; also host.remove, a connection change by host.edit and revoking the grant that owns the connection |
+| `host.disconnect` | no command | `ssh -F /dev/null <base> -O cancel -L\|-R\|-D <spec> -- <dest>` | each open forward; also host.remove, a connection change by host.edit and revoking the grant that owns the connection |
 | `host.disconnect` | no command | `ssh <base> -O exit -- <dest>` | managed profile; also host.remove, a connection change by host.edit, revoking the owning grant and Seyal shutting down |
-| `forward.open` | no command | `ssh -F /dev/null <base> -O forward -L\|-R <spec> -- <dest>` |  |
+| `forward.open` | no command | `ssh -F /dev/null <base> -O forward -L\|-R\|-D <spec> -- <dest>` | also for a saved rule (rule_id); the ssh control connection only |
 | `forward.socket` | no command | `ssh -F /dev/null <base> -O forward -L <local socket>:<remote socket> -- <dest>` |  |
-| `forward.close` | no command | `ssh -F /dev/null <base> -O cancel -L\|-R <spec> -- <dest>` | also when the grant that opened the forward ends |
+| `forward.close` | no command | `ssh -F /dev/null <base> -O cancel -L\|-R\|-D <spec> -- <dest>` | also when the grant that opened the forward ends, and at start for forwards a run that crashed left open (through that run's control socket) |
 | `host.check` | runs this command | `uname -sm 2>/dev/null; echo @; command -v seyalctl 2>/dev/null; echo @; command -v seyald 2>/dev/null` |  |
 | `host.check` | runs this command | `seyalctl core.info '{}'` | only when the probe found seyalctl and seyald |
 | `host.exec` | runs this command | `<command>` | exactly the command given |
@@ -72,6 +73,7 @@ The first table lists each action that can touch a remote machine and exactly wh
 | Action | Reaches the host through | When |
 |---|---|---|
 | `remote.open_url` | `forward.open` | a URL on a saved host: opens a loopback forward |
+| `forward.rule_remove` | `forward.close` | the removed rule's forward, when it is open |
 | `remote.fetch_open` | `host.copy_from` | downloads the file, then opens it here |
 | `compose.call` | `host.api` | an item that lives on another host |
 | `files.list` | `host.api` | with host_id |

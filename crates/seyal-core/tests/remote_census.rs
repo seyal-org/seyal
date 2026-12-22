@@ -47,8 +47,20 @@ const TERM_CALLS: &[(&str, &str, usize, &str)] = &[
     (
         "connections.rs",
         "remote.open_session",
+        2,
+        "Open Pane pressed on a row, or Cmd-Enter on it for a new tab",
+    ),
+    (
+        "palette_rows.rs",
+        "remote.open_session",
         1,
-        "Open Pane pressed on a row",
+        "an Open SSH palette row the person picks",
+    ),
+    (
+        "app/snapshot_cli.rs",
+        "remote.open_session",
+        1,
+        "scripted snapshot step: adds the focused pane to the params, calls nothing",
     ),
     (
         "connections.rs",

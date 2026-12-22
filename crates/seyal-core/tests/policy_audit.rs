@@ -243,6 +243,7 @@ const OBSERVE_REVIEWED: Reviewed = &[
         "local records only: names a host, forward or link but contacts nothing",
         &[
             "forward.list",
+            "forward.rule_list",
             "host.list",
             "link.validate",
             "receipt.list",

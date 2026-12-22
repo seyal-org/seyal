@@ -39,6 +39,9 @@ pub struct Profile {
     /// When a pane was last opened from this profile (Unix ms); set by Core only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_opened_ms: Option<u64>,
+    // ---- saved forwards (CONN-005): non-secret; changed only by the forward.rule_* actions.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub forward_rules: Vec<super::forward_rules::ForwardRule>,
 }
 
 pub const MAX_TAGS: usize = 8;
@@ -125,6 +128,7 @@ impl Profile {
                 "tags: at most {MAX_TAGS}, each 1..{MAX_TAG_CHARS} letters, digits or - _ . : /"
             ));
         }
+        super::forward_rules::validate_all(&self.forward_rules).map_err(|e| e.0)?;
         Ok(())
     }
 }
