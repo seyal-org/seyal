@@ -1,0 +1,215 @@
+//! Choosing in place through the window: a command that is one choice shows its choices under a
+//! token, filters as you type, and runs the chosen one. The model's own rules are in `pick.rs`.
+
+use super::*;
+use crate::app::keyboard::KeyInput;
+use crate::app::ui_tests::app_with_real_tabs;
+
+fn key(app: &mut App, key: WinitKey) {
+    app.handle_key(&KeyInput {
+        logical: key.clone(),
+        bare: key,
+        text: None,
+        repeat: false,
+    });
+    app.settle_palette();
+}
+
+fn named(app: &mut App, k: NamedKey) {
+    key(app, WinitKey::Named(k));
+}
+
+fn type_text(app: &mut App, text: &str) {
+    for c in text.chars() {
+        let k = WinitKey::Character(c.to_string().into());
+        app.handle_key(&KeyInput {
+            logical: k.clone(),
+            bare: k,
+            text: Some(c.to_string()),
+            repeat: false,
+        });
+    }
+    app.settle_palette();
+}
+
+fn titles(app: &App) -> Vec<String> {
+    app.filtered
+        .iter()
+        .filter_map(|r| r["title"].as_str().map(str::to_owned))
+        .collect()
+}
+
+/// An app with two saved layouts and the palette showing "Open Saved Layout".
+fn with_layouts(names: &[&str]) -> App {
+    let (mut app, _) = app_with_real_tabs(1);
+    app.snapshot_mode = true;
+    app.animations = false;
+    let tab = app.tab.clone();
+    for name in names {
+        app.call("layout.template.save", json!({"name": name, "tab": tab}));
+    }
+    app.set_overlay(Overlay::Palette);
+    app.query = "open saved layout".into();
+    app.refilter_now();
+    app
+}
+
+fn enter_open_saved_layout(app: &mut App) {
+    let at = app
+        .filtered
+        .iter()
+        .position(|r| r["name"] == "layout.template.load")
+        .expect("Open Saved Layout is listed");
+    app.selected = at;
+    named(app, NamedKey::Enter);
+}
+
+#[test]
+fn open_saved_layout_lists_the_saved_layouts_in_place_and_enter_opens_the_chosen_one() {
+    let mut app = with_layouts(&["dev", "review"]);
+    enter_open_saved_layout(&mut app);
+    assert!(app.form.is_none(), "no form screen");
+    let chosen = app.pick.as_ref().expect("the choices are shown in place");
+    assert_eq!(
+        chosen.announcement(),
+        "Open Saved Layout, choosing a saved layout"
+    );
+    assert_eq!(titles(&app), ["dev", "review"]);
+    assert!(app.query.is_empty(), "the filter starts empty");
+    type_text(&mut app, "rev");
+    assert_eq!(titles(&app), ["review"]);
+    named(&mut app, NamedKey::Enter);
+    assert!(app.pick.is_none() && app.form.is_none());
+    assert_eq!(
+        app.overlay,
+        Overlay::None,
+        "the action ran and the palette closed"
+    );
+}
+
+#[test]
+fn arrows_move_and_enter_runs_the_highlighted_choice() {
+    let mut app = with_layouts(&["a", "b", "c"]);
+    enter_open_saved_layout(&mut app);
+    assert_eq!(app.selected, 0);
+    named(&mut app, NamedKey::ArrowDown);
+    named(&mut app, NamedKey::ArrowDown);
+    named(&mut app, NamedKey::ArrowDown);
+    assert_eq!(app.selected, 2, "stops at the last choice");
+    named(&mut app, NamedKey::ArrowUp);
+    assert_eq!(app.selected, 1);
+    let option = app.filtered[app.selected]["pick"].as_u64().unwrap() as usize;
+    let form = app.pick.as_ref().unwrap().choose(option).unwrap();
+    assert_eq!(form.values()["name"], "b");
+}
+
+#[test]
+fn escape_and_backspace_on_an_empty_filter_go_back_to_the_command_list() {
+    let mut app = with_layouts(&["dev"]);
+    let list = titles(&app);
+    enter_open_saved_layout(&mut app);
+    type_text(&mut app, "d");
+    named(&mut app, NamedKey::Backspace);
+    assert!(app.pick.is_some(), "Backspace first erases the filter");
+    named(&mut app, NamedKey::Backspace);
+    assert!(app.pick.is_none(), "and on an empty filter goes back");
+    assert_eq!(app.overlay, Overlay::Palette);
+    assert_eq!(app.query, "open saved layout", "the list is as it was");
+    assert_eq!(titles(&app), list);
+    enter_open_saved_layout(&mut app);
+    named(&mut app, NamedKey::Escape);
+    assert!(app.pick.is_none() && app.overlay == Overlay::Palette);
+    named(&mut app, NamedKey::Escape);
+    assert_eq!(app.overlay, Overlay::None, "a second Escape closes");
+}
+
+#[test]
+fn a_pick_opened_by_name_closes_on_escape() {
+    let mut app = with_layouts(&["dev"]);
+    app.open_palette_for("layout.template.load");
+    app.settle_palette();
+    assert!(app.pick.is_some());
+    named(&mut app, NamedKey::Escape);
+    assert!(app.pick.is_none());
+    assert_eq!(app.overlay, Overlay::None);
+}
+
+#[test]
+fn with_no_saved_layouts_the_list_says_so_and_nothing_runs() {
+    let mut app = with_layouts(&[]);
+    enter_open_saved_layout(&mut app);
+    assert!(app.pick.is_some() && app.filtered.is_empty());
+    assert_eq!(app.pick_empty().unwrap().0, "No saved layouts yet");
+    named(&mut app, NamedKey::Enter);
+    assert!(
+        app.pick.is_some() && app.overlay == Overlay::Palette,
+        "nothing ran"
+    );
+}
+
+#[test]
+fn tab_on_a_command_that_is_one_choice_opens_its_choices_and_any_other_keeps_its_old_meaning() {
+    let mut app = with_layouts(&["dev"]);
+    let at = app
+        .filtered
+        .iter()
+        .position(|r| r["name"] == "layout.template.load")
+        .unwrap();
+    app.selected = at;
+    named(&mut app, NamedKey::Tab);
+    assert!(app.pick.is_some(), "Tab does what Enter does");
+    named(&mut app, NamedKey::Escape);
+    // A command that is not one choice: Tab still switches advanced commands.
+    app.query = "split pane".into();
+    app.refilter_now();
+    let advanced = app.palette_advanced;
+    app.selected = app
+        .filtered
+        .iter()
+        .position(|r| r["name"] == "pane.split")
+        .unwrap();
+    named(&mut app, NamedKey::Tab);
+    assert!(app.pick.is_none() && app.form.is_none());
+    assert_ne!(app.palette_advanced, advanced);
+    assert_eq!(app.overlay, Overlay::Palette, "the command did not run");
+}
+
+#[test]
+fn stop_agent_chooses_among_live_agents_with_the_focused_one_highlighted() {
+    let (mut app, _) = app_with_real_tabs(1);
+    app.snapshot_mode = true;
+    for name in ["bot", "other"] {
+        app.call(
+            "agent.start",
+            json!({"name":name,"kind":"shell","argv":["/bin/sh","-c","sleep 30"],"placement":"split"}),
+        );
+    }
+    let focused = app.focused.clone();
+    app.agent_status
+        .insert(focused, ("other".into(), "running".into(), String::new()));
+    app.set_overlay(Overlay::Palette);
+    app.query = "stop agent".into();
+    app.refilter_now();
+    let at = app
+        .filtered
+        .iter()
+        .position(|r| r["title"] == "Stop Agent")
+        .expect("Stop Agent is listed");
+    app.selected = at;
+    named(&mut app, NamedKey::Enter);
+    assert!(app.form.is_none() && app.pick.is_some());
+    let row = &app.filtered[app.selected];
+    assert_eq!(
+        row["title"], "other",
+        "the agent in this pane starts highlighted"
+    );
+}
+
+#[test]
+fn the_hover_and_click_of_a_row_use_the_choices_too() {
+    let mut app = with_layouts(&["dev", "review"]);
+    enter_open_saved_layout(&mut app);
+    app.run_palette_entry(1);
+    assert!(app.pick.is_none(), "a click on a choice runs it");
+    assert_eq!(app.overlay, Overlay::None);
+}

@@ -324,7 +324,7 @@ pub fn keywords(spec: &ActionSpec) -> Vec<String> {
 
 /// Names that mean different things on different actions (`agent.rename {to}` is the new name,
 /// `pane.split {pane, ...}` is the pane to split), so the action decides.
-const BY_ACTION: [(&str, &str, &str); 13] = [
+const BY_ACTION: [(&str, &str, &str); 16] = [
     ("agent.handover", "from", "agent"),
     ("agent.handover", "to", "agent"),
     ("agent.mail_send", "from", "agent"),
@@ -338,15 +338,19 @@ const BY_ACTION: [(&str, &str, &str); 13] = [
     ("context.pack", "from", "agent"),
     ("context.pack", "to", "agent"),
     ("pane.retile", "target", "pane"),
+    ("layout.template.load", "name", "layout"),
+    ("layout.template.delete", "name", "layout"),
+    ("layout.template.export", "name", "layout"),
 ];
 
 /// What a string argument refers to, by its name, so a client can offer the right control: a
-/// live pane, tab, workspace or session to choose from, or a folder to pick. `None` is plain text.
+/// live pane, tab, workspace or session to choose from, a saved layout, or a folder to pick.
+/// `None` is plain text.
 pub fn reference_kind(action: &str, name: &str) -> Option<&'static str> {
     if name == "agent" && matches!(action, "hooks.install" | "hooks.uninstall") {
         return None;
     }
-    if matches!(name, "from" | "to" | "parent" | "target") {
+    if matches!(name, "from" | "to" | "parent" | "target" | "name") {
         return BY_ACTION
             .iter()
             .find(|(a, n, _)| *a == action && *n == name)
@@ -528,6 +532,33 @@ mod tests {
         assert!(parse(receipt.params).iter().any(|a| a.name == "target"));
         assert_eq!(reference_kind("receipt.start", "target"), None);
         assert_eq!(reference_kind("agent.list", "parent"), None);
+    }
+
+    #[test]
+    fn a_saved_layout_name_is_a_layout_reference_only_where_it_names_an_existing_one() {
+        for action in [
+            "layout.template.load",
+            "layout.template.delete",
+            "layout.template.export",
+        ] {
+            assert_eq!(reference_kind(action, "name"), Some("layout"), "{action}");
+        }
+        // Saving names a new layout and any other `name` stays text.
+        assert_eq!(reference_kind("layout.template.save", "name"), None);
+        assert_eq!(reference_kind("workspace.create", "name"), None);
+        assert_eq!(reference_kind("layout.template.load", "tab"), Some("tab"));
+        let load = crate::runtime::ACTIONS
+            .iter()
+            .find(|a| a.name == "layout.template.load")
+            .unwrap();
+        let args = describe(load, "core")["args"].clone();
+        let name = args
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["name"] == "name")
+            .unwrap();
+        assert_eq!(name["kind"], "layout");
     }
 
     use super::*;

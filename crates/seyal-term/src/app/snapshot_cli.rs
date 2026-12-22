@@ -430,6 +430,8 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 let typed = step["text"].as_str().unwrap_or("");
                 if app.form.is_some() {
                     app.form_text(typed);
+                } else if app.pick.is_some() {
+                    app.pick_text(typed);
                 } else {
                     app.query.push_str(typed);
                     app.refilter_now();

@@ -12,6 +12,14 @@ use std::sync::atomic::Ordering;
 /// The longest search the palette sends to the service.
 const MAX_QUERY_CHARS: usize = 200;
 
+/// Whether a row's parameters include a saved layout to choose.
+fn names_a_layout(args: &Value) -> bool {
+    args.as_array()
+        .into_iter()
+        .flatten()
+        .any(|a| a["kind"] == "layout")
+}
+
 impl App {
     /// The thing each reference parameter means right now, for context-dependent availability.
     fn palette_scope(&self) -> Value {
@@ -183,6 +191,10 @@ impl App {
     }
 
     fn apply_palette_reply(&mut self, offset: usize, reply: &Value) {
+        // A search still in flight when a pick opened must not replace the choices.
+        if self.pick.is_some() {
+            return;
+        }
         let query = self.query.trim().to_owned();
         let mac = cfg!(target_os = "macos");
         if let Some(agents) = reply["agents"].as_array() {
@@ -358,6 +370,8 @@ impl App {
     /// Called when the palette goes away. The switch goes back to off unless the person keeps it.
     pub(super) fn palette_closed(&mut self) {
         self.form = None;
+        self.pick = None;
+        self.probing = false;
         self.pending_action = None;
         self.param_fields.clear();
         // Whatever a search still in flight finds is no longer wanted.
@@ -440,6 +454,9 @@ impl App {
     }
 
     pub(super) fn run_palette_entry(&mut self, index: usize) {
+        if self.pick.is_some() {
+            return self.pick_choose(index);
+        }
         let Some(row) = self.filtered.get(index).cloned() else {
             return;
         };
@@ -523,10 +540,16 @@ impl App {
             }
             return;
         }
+        self.list_before = pick::Saved {
+            query: self.query.clone(),
+            rows: self.filtered.clone(),
+            selected: self.selected,
+        };
         let need_presets = name == "agent.start";
         let need_args = !need_presets && row["args"].is_null();
         let need_agents = self.palette_agents.is_empty();
-        if !(need_presets || need_args || need_agents) {
+        let need_layouts = names_a_layout(&row["args"]);
+        if !(need_presets || need_args || need_agents || need_layouts) {
             return self.finish_palette_action(name, row.clone(), from_list, Value::Null);
         }
         self.prep_seq += 1;
@@ -534,6 +557,7 @@ impl App {
         let scope = self.palette_scope();
         let (tx, proxy) = (self.prep_tx.clone(), self.proxy.clone());
         let ask = name.clone();
+        let known_layout = names_a_layout(&row["args"]);
         let job = move |worker: &mut super::dispatch::ServiceWorker| {
             let mut out = json!({});
             if need_args {
@@ -542,6 +566,15 @@ impl App {
                         "actions.search",
                         json!({"query": ask, "limit": 30, "context": scope}),
                     )
+                    .unwrap_or(Value::Null);
+            }
+            // A saved layout is chosen from the ones that exist.
+            let found = need_args
+                && Self::row_in_search(&out["search"], &ask)
+                    .is_some_and(|r| names_a_layout(&r["args"]));
+            if known_layout || found {
+                out["layouts"] = worker
+                    .call("layout.template.list", json!({}))
                     .unwrap_or(Value::Null);
             }
             if need_presets {
@@ -585,8 +618,19 @@ impl App {
         if let Some(agents) = fetched["agents"].as_array() {
             self.palette_agents = agents.clone();
         }
-        let ctx = self.form_context();
+        let probing = std::mem::take(&mut self.probing);
+        let mut ctx = self.form_context();
+        ctx.layouts = fetched["layouts"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(|n| Choice::new(n, panels::plain(n, 60)))
+            .collect();
         if name == "agent.start" {
+            if probing {
+                return self.leave_probe();
+            }
             let presets = fetched["presets"].as_array().cloned().unwrap_or_default();
             let mut form = agent_form::start_agent(presets, &ctx);
             form.can_back = from_list;
@@ -630,6 +674,16 @@ impl App {
             }
             form.preset.insert("from".into(), json!(from));
         }
+        if pick::wants(&form) {
+            let saved = std::mem::take(&mut self.list_before);
+            if let Some(chosen) = pick::Pick::new(form, from_list, saved) {
+                return self.enter_pick(chosen);
+            }
+            return;
+        }
+        if probing {
+            return self.leave_probe();
+        }
         if form.fields.is_empty() && form.blocked.is_none() {
             self.run_form(form);
         } else {
@@ -640,7 +694,7 @@ impl App {
     }
 
     /// Runs a validated form: the confirmation card for a destructive action, else the action.
-    fn run_form(&mut self, form: form::Form) {
+    pub(super) fn run_form(&mut self, form: form::Form) {
         let (name, params) = if let Some(started) = agent_form::submit(&form) {
             started
         } else {
@@ -727,12 +781,12 @@ impl App {
     }
 
     /// Whether Cmd (macOS) or Ctrl (elsewhere) is held: a shortcut, never text.
-    fn chord_held(&self) -> bool {
+    pub(super) fn chord_held(&self) -> bool {
         self.modifiers.super_key() || self.modifiers.control_key()
     }
 
     /// The first line of the clipboard, cleaned and bounded.
-    fn clipboard_line(&self) -> Option<String> {
+    pub(super) fn clipboard_line(&self) -> Option<String> {
         // Tests read a stand-in, never the person's clipboard.
         #[cfg(test)]
         let text = self.fake_clipboard.clone();
@@ -796,6 +850,9 @@ impl App {
 
     /// Keys while the palette list is showing. Returns after handling.
     pub(super) fn palette_list_key(&mut self, key: &WinitKey, leader: bool) {
+        if self.pick.is_some() {
+            return self.pick_key(key, leader);
+        }
         // While a chosen command's form loads there is no list: only Esc does anything.
         if self.form_prep.is_some() {
             if matches!(key, WinitKey::Named(NamedKey::Escape)) {
@@ -841,7 +898,7 @@ impl App {
             WinitKey::Named(NamedKey::ArrowUp) => {
                 self.selected = palette_rows::step_selection(&self.filtered, self.selected, -1)
             }
-            WinitKey::Named(NamedKey::Tab) => self.toggle_palette_advanced(),
+            WinitKey::Named(NamedKey::Tab) => self.palette_tab(),
             WinitKey::Named(NamedKey::Backspace) => {
                 self.query.pop();
                 self.refilter();

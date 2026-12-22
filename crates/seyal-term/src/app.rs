@@ -139,6 +139,11 @@ mod palette;
 mod palette_flow_tests;
 #[path = "app/palette_input.rs"]
 mod palette_input;
+#[path = "app/palette_pick.rs"]
+mod palette_pick;
+#[cfg(test)]
+#[path = "app/palette_pick_tests.rs"]
+mod palette_pick_tests;
 #[path = "palette_rows.rs"]
 mod palette_rows;
 #[path = "pane_close.rs"]
@@ -159,6 +164,8 @@ mod panels;
 mod param_cache;
 #[path = "paste_card.rs"]
 mod paste_card;
+#[path = "pick.rs"]
+mod pick;
 #[path = "place.rs"]
 mod place;
 #[path = "popover.rs"]
@@ -642,6 +649,12 @@ struct App {
     workspace_name_caret: usize,
     /// The parameter form of the palette's chosen action, when one is open.
     form: Option<form::Form>,
+    /// The palette choosing one thing in place (see `pick.rs`), instead of a form.
+    pick: Option<pick::Pick>,
+    /// The command list as it was when a command was chosen, for going back from a pick.
+    list_before: pick::Saved,
+    /// Tab chose the command: it opens only if it is a pick, otherwise Tab does what it did.
+    probing: bool,
     /// Show advanced: lists the advanced commands too. Off again when the palette closes.
     palette_advanced: bool,
     /// Names of the commands run from the palette, newest first.

@@ -601,6 +601,45 @@ fn overlay_nodes(overlay: AccessibleOverlay<'_>) -> Vec<(NodeId, Node)> {
 }
 
 #[test]
+fn a_pick_names_the_command_and_the_thing_chosen_and_reads_each_choice() {
+    let rows = vec![
+        json!({"name":"dev","title":"dev","badge":"Ready","description":"","available":true,"pick":0}),
+        json!({"name":"old","title":"old","description":"","reason":"Not installed","available":false,"pick":1}),
+    ];
+    let nodes = overlay_nodes(AccessibleOverlay::Palette {
+        query: "",
+        actions: &rows,
+        selected: 0,
+        advanced: false,
+        choosing: Some("Open Saved Layout, choosing a saved layout".into()),
+    });
+    let find = |role: Role| nodes.iter().map(|(_, n)| n).find(|n| n.role() == role);
+    assert_eq!(
+        find(Role::TextInput).unwrap().label(),
+        Some("Open Saved Layout, choosing a saved layout")
+    );
+    assert!(
+        find(Role::Switch).is_none(),
+        "no advanced switch while choosing"
+    );
+    let option = |label: &str| {
+        nodes
+            .iter()
+            .map(|(_, n)| n)
+            .find(|n| n.role() == Role::ListBoxOption && n.label() == Some(label))
+            .unwrap()
+    };
+    assert!(option("dev").description().unwrap().starts_with("Ready"));
+    assert!(option("old").is_disabled());
+    assert!(
+        option("old")
+            .description()
+            .unwrap()
+            .contains("Not installed")
+    );
+}
+
+#[test]
 fn palette_options_say_title_description_shortcut_and_why_one_is_unavailable() {
     let rows = vec![
         json!({"name":"pane.split","title":"Split Pane","description":"Divide the pane.","chips":["\u{2318}","D"],"available":true}),
@@ -611,6 +650,7 @@ fn palette_options_say_title_description_shortcut_and_why_one_is_unavailable() {
         actions: &rows,
         selected: 0,
         advanced: true,
+        choosing: None,
     });
     let option = |label: &str| {
         nodes
@@ -901,6 +941,7 @@ fn every_overlay_names_its_controls_and_puts_the_reader_focus_inside_it() {
             actions: &actions,
             selected: 0,
             advanced: false,
+            choosing: None,
         },
         "approval" => AccessibleOverlay::Attention {
             approval_text: "Allow the agent to run `make`?",

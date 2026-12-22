@@ -386,20 +386,18 @@ fn stop_agent_picks_from_live_agents_and_hand_over_asks_only_what_it_needs() {
     let at = row_titled(&app, "Stop Agent");
     app.run_palette_entry(at);
     app.settle_palette();
-    let form = app.form.as_ref().expect("which agent is asked");
-    let keys: Vec<_> = form.fields.iter().map(|f| f.key.as_str()).collect();
-    assert_eq!(keys, ["agent"], "no free-text id, no detach box");
-    let names: Vec<_> = form.fields[0]
-        .options()
+    // Which agent is one choice: it is asked in place, with no form and no free-text id.
+    assert!(app.form.is_none(), "no form screen for one choice");
+    let names: Vec<_> = app
+        .filtered
         .iter()
-        .map(|c| c.value.as_str())
+        .filter_map(|r| r["name"].as_str())
         .collect();
     assert!(
         names.contains(&"bot") && names.contains(&"other"),
         "{names:?}"
     );
-    assert!(matches!(form.fields[0].control, form::Control::Pick(_)));
-    app.form = None;
+    app.pick = None;
     app.set_overlay(Overlay::Palette);
     // The pane in focus runs "bot", so "bot" is the agent handing over.
     let focused = app.focused.clone();
@@ -678,7 +676,8 @@ fn choosing_a_command_never_waits_on_the_ui_thread_and_shows_loading() {
     assert!(app.filtered.is_empty());
     app.settle_palette();
     assert!(app.form_prep.is_none());
-    assert!(app.form.is_some() || app.overlay == Overlay::None);
+    // One choice is asked in place; more than one value is a form.
+    assert!(app.pick.is_some() || app.form.is_some() || app.overlay == Overlay::None);
 }
 
 #[test]

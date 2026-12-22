@@ -1077,6 +1077,8 @@ impl App {
     /// Opens the palette: the form and query are cleared and the list is asked for.
     pub(super) fn reset_palette_items(&mut self) {
         self.form = None;
+        self.pick = None;
+        self.probing = false;
         self.pending_action = None;
         self.param_fields.clear();
         self.palette_presets = self.preset_rows();
