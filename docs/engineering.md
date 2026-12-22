@@ -37,7 +37,7 @@ Prerequisites: Rust 1.100.1 (rust-toolchain.toml; installs rustfmt and clippy), 
 [CI](../.github/workflows/ci.yml) runs on pull requests and pushes to `main`. Each run uses one
 macOS Arm64 job for workspace unit/binary tests, the workspace-name action regression tests and
 shipped-code lints, alongside Linux hygiene and supply-chain checks. The required check names are
-`hygiene` and `test (macos-15)`. A newer commit cancels the previous run for that PR or branch.
+`hygiene` and `test (macos-15)`. A newer commit cancels the previous run for that pull request; runs for pushes to `main` are never cancelled. The release workflow refuses to build unless both checks succeeded for the released commit (`REQUIRED_CHECKS` in `release.yml`).
 
 [Extended CI](../.github/workflows/ci-extended.yml) runs Mondays at 03:23 UTC and on manual dispatch.
 It calls the reusable native-test and security workflows. It runs the hosted hermetic suite on

@@ -7,7 +7,8 @@ on:
 
 concurrency:
   group: ci-quick-${{ github.ref }}
-  cancel-in-progress: true
+  # Only superseded pull request runs are cancelled; every main commit keeps a finished result.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
