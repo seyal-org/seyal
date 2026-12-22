@@ -8,7 +8,7 @@ use crate::remote::valid_host;
 
 pub const MAX_PROFILES: usize = 64;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Profile {
     /// Stable id (`h1`, `h2`, ...); labels may change, ids do not.
     pub id: String,
@@ -27,6 +27,29 @@ pub struct Profile {
     /// Use a private ssh ControlMaster for connection reuse; `false` disables managed config.
     #[serde(default = "yes")]
     pub managed_control: bool,
+    // ---- organisation (CONN-003): non-secret, never part of how the connection is made.
+    /// One optional group name the Connections popover lists the host under.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    /// Short labels to find the host by (at most [`MAX_TAGS`] of [`MAX_TAG_CHARS`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub favorite: bool,
+    /// When a pane was last opened from this profile (Unix ms); set by Core only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_opened_ms: Option<u64>,
+}
+
+pub const MAX_TAGS: usize = 8;
+pub const MAX_TAG_CHARS: usize = 24;
+pub const MAX_GROUP_CHARS: usize = 48;
+
+fn tag_ok(t: &str) -> bool {
+    let n = t.chars().count();
+    (1..=MAX_TAG_CHARS).contains(&n)
+        && t.chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.' | ':' | '/'))
 }
 
 fn yes() -> bool {
@@ -87,6 +110,21 @@ impl Profile {
         if self.keepalive_secs.is_some_and(|k| k > 300) {
             return Err("keepalive_secs must be 0..=300".into());
         }
+        if let Some(g) = &self.group
+            && (g.trim() != g
+                || g.is_empty()
+                || g.chars().count() > MAX_GROUP_CHARS
+                || g.chars().any(char::is_control))
+        {
+            return Err(format!(
+                "group must be 1..{MAX_GROUP_CHARS} printable characters"
+            ));
+        }
+        if self.tags.len() > MAX_TAGS || !self.tags.iter().all(|t| tag_ok(t)) {
+            return Err(format!(
+                "tags: at most {MAX_TAGS}, each 1..{MAX_TAG_CHARS} letters, digits or - _ . : /"
+            ));
+        }
         Ok(())
     }
 }
@@ -138,10 +176,74 @@ pub fn patch(p: &mut Profile, fields: &Value) -> Result<(), String> {
             "managed_control" => {
                 p.managed_control = v.as_bool().ok_or("managed_control must be bool")?
             }
+            "group" => {
+                // Surrounding space is not part of the name; an empty one clears it.
+                p.group = opt(v)?
+                    .map(|g| g.trim().to_string())
+                    .filter(|g| !g.is_empty())
+            }
+            "tags" => {
+                let list = v.as_array().ok_or("tags must be a list of text")?;
+                let mut tags: Vec<String> = Vec::new();
+                for t in list {
+                    let t = t.as_str().ok_or("tags must be a list of text")?.trim();
+                    if !tags.iter().any(|x| x.to_lowercase() == t.to_lowercase()) {
+                        tags.push(t.to_string());
+                    }
+                }
+                p.tags = tags;
+            }
+            "favorite" => p.favorite = v.as_bool().ok_or("favorite must be bool")?,
             other => return Err(format!("unknown field {other}")),
         }
     }
     p.validate()
+}
+
+/// `host.list`'s optional filters; every one given must match.
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ListFilter {
+    group: Option<String>,
+    tag: Option<String>,
+    favorite: Option<bool>,
+    text: Option<String>,
+}
+
+impl ListFilter {
+    pub(crate) fn parse(p: Value) -> Result<Self, crate::proto::ErrorBody> {
+        if p.is_null() {
+            return Ok(Self::default());
+        }
+        crate::runtime::params(p)
+    }
+
+    /// Group and tag compare without case; text is found, without case, in the label, host,
+    /// user, group or a tag.
+    pub fn keeps(&self, p: &Profile) -> bool {
+        let same = |a: &str, b: &str| a.to_lowercase() == b.trim().to_lowercase();
+        self.group
+            .as_deref()
+            .is_none_or(|g| p.group.as_deref().is_some_and(|x| same(x, g)))
+            && self
+                .tag
+                .as_deref()
+                .is_none_or(|t| p.tags.iter().any(|x| same(x, t)))
+            && self.favorite.is_none_or(|f| p.favorite == f)
+            && self.text.as_deref().is_none_or(|t| {
+                let t = t.trim().to_lowercase();
+                [
+                    Some(&p.label),
+                    Some(&p.host),
+                    p.user.as_ref(),
+                    p.group.as_ref(),
+                ]
+                .into_iter()
+                .flatten()
+                .chain(&p.tags)
+                .any(|x| x.to_lowercase().contains(&t))
+            })
+    }
 }
 
 /// Fields that change how the connection itself is made; editing one drops a live connection.
@@ -170,6 +272,7 @@ mod tests {
             forward_agent: false,
             keepalive_secs: Some(15),
             managed_control: true,
+            ..Profile::default()
         }
     }
 

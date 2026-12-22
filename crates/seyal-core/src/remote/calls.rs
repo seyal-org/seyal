@@ -43,6 +43,7 @@ impl Runtime {
                     forward_agent: false,
                     keepalive_secs: Some(15),
                     managed_control: true,
+                    ..Profile::default()
                 };
                 profile::patch(&mut prof, &p).map_err(|e| err("invalid_params", e))?;
                 let mut h = self.rx.hosts.locked();
@@ -108,9 +109,13 @@ impl Runtime {
                 Ok(Value::Null)
             }
             "host.list" => {
+                let filter = profile::ListFilter::parse(p)?;
                 let ps = self.rx.hosts.locked().profiles.clone();
                 Ok(json!(
-                    ps.iter().map(|x| self.host_view(x)).collect::<Vec<_>>()
+                    ps.iter()
+                        .filter(|x| filter.keeps(x))
+                        .map(|x| self.host_view(x))
+                        .collect::<Vec<_>>()
                 ))
             }
             "host.connect" => {
@@ -662,6 +667,7 @@ impl Runtime {
                 ..Default::default()
             },
         )?;
+        self.stamp_opened(&prof.id);
         self.emit(
             "remote.session_opened",
             json!({"session": session, "pane": result.pane, "tab": result.tab,
@@ -673,6 +679,15 @@ impl Runtime {
             "host_id": prof.id, "label": prof.label, "endpoint": endpoint,
             "placement": a.placement}),
         )
+    }
+
+    /// Records that a pane was opened from this profile (the Recent section, CONN-003).
+    fn stamp_opened(&self, id: &str) {
+        let mut h = self.rx.hosts.locked();
+        if let Some(x) = h.profiles.iter_mut().find(|x| x.id == id) {
+            x.last_opened_ms = Some(crate::work::util::now_ms());
+            self.rx.save_hosts(&h);
+        }
     }
 
     /// Whether a token is still valid (not revoked, not expired).
