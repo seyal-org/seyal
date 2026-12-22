@@ -121,9 +121,7 @@ impl ApplicationHandler<UserEvent> for App {
         // the tool server is registered; `integrations.auto_register` is the finer TOML control.
         if auto_register_allowed(|key| self.rt.call("settings.get", json!({ "key": key })).ok()) {
             let proxy = proxy.clone();
-            match std::env::current_exe()
-                .map_err(|e| e.to_string())
-                .and_then(|exe| seyal_core::integrations::app_launch(&exe))
+            match std::env::current_exe().and_then(|exe| seyal_core::integrations::app_launch(&exe))
             {
                 Ok(launch) => {
                     std::thread::spawn(move || {

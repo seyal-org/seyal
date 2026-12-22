@@ -43,9 +43,13 @@ fn mcp_binary() -> Option<PathBuf> {
 /// `exe` plus `--mcp`. `current_exe` can be relative or reach the binary through a worktree
 /// (`worktrees/x/../../target/debug/..`); a path stored in an agent's config must not, so it is
 /// resolved now and a binary that is gone is reported instead of registered.
-pub fn app_launch(exe: &std::path::Path) -> Result<Vec<String>, String> {
-    let path = std::fs::canonicalize(exe)
-        .map_err(|e| format!("the Seyal binary {} cannot be resolved: {e}", exe.display()))?;
+pub fn app_launch(exe: &std::path::Path) -> std::io::Result<Vec<String>> {
+    let path = std::fs::canonicalize(exe).map_err(|e| {
+        std::io::Error::new(
+            e.kind(),
+            format!("the Seyal binary {} cannot be resolved: {e}", exe.display()),
+        )
+    })?;
     Ok(vec![path.to_string_lossy().into_owned(), "--mcp".into()])
 }
 
@@ -668,6 +672,6 @@ mod app_launch_tests {
         assert_eq!(launch[0], bin.join("seyal-term").to_string_lossy());
         assert_eq!(launch[1], "--mcp");
         let err = app_launch(&root.join("worktrees/gone/../../target/debug/none")).unwrap_err();
-        assert!(err.contains("cannot be resolved"), "{err}");
+        assert!(err.to_string().contains("cannot be resolved"), "{err}");
     }
 }
