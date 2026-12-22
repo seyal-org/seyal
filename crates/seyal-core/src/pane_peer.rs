@@ -728,7 +728,7 @@ mod tests {
         let rt = Runtime::new();
         let argv = ["/bin/sh".to_string(), "-c".into(), "sleep 30".into()];
         let session = rt.new_session(&argv, None, None).unwrap();
-        let reserved = rt.model.locked().reserve_pane(&session);
+        let reserved = rt.model.locked().reserve_pane(&session).unwrap();
         let origins: Vec<Origin> = roots(&rt).into_iter().map(|r| r.origin).collect();
         assert!(origins.contains(&Origin::Pane {
             session: session.clone(),
