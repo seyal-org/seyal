@@ -362,6 +362,7 @@ const META: &[Meta] = &[
     // interface: Pane header
     m("ui.show_pane_header", "interface", "Pane header", "Show pane headers", "Show each pane's header and its controls."),
     m("ui.pane_header", "interface", "Pane header", "Pane header detail", "How much each pane header shows.").c(Control::Segmented),
+    m("ui.pane_header_lines", "interface", "Pane header", "Pane header rows", "How many rows each pane header uses, 1 to 3.").u("rows").hidden(),
     m("ui.show_pane_cwd", "interface", "Pane header", "Show folder in pane details", "Show the working directory in pane details."),
     m("ui.show_process", "interface", "Pane header", "Show running program", "Show the name of the program running in a pane."),
     m("ui.show_process_icon", "interface", "Pane header", "Show program icon", "Show a coloured tile with a glyph for the program on sidebar rows and pane headers."),

@@ -93,6 +93,8 @@ version = 1
 # status_idle = "#97a2b6"
 # What the one-row pane header shows after the title: minimal the folder, compact the program, detailed both (one of minimal, compact, detailed)
 # pane_header = "minimal"
+# How many rows a pane header uses: 1 puts the folder or program after the title; 2 moves them to a second row; 3 puts the folder on the second row and the program and status on the third. The terminal starts below the last row (whole number 1 to 3)
+# pane_header_lines = 1
 # Show the pane header and its controls (true or false)
 # show_pane_header = true
 # Show the working directory in pane details (true or false)

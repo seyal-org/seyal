@@ -59,11 +59,13 @@ Image 3 also samples a light window bar of `#eaedf2`, workspace heading surface 
 
 Workspace, tab and pane context menus and configurable keyboard shortcuts open the existing rename interaction for the respective resource. Persist custom names through the existing layout state. Release 2026.12.16 uses workspace order for unnamed tabs. The development branch labels an unnamed tab with the focused pane’s project or folder when known. (**Not in release 2026.12.16**) Keep tab labels on one line. In the tree, an unnamed pane uses its directory as the primary label, with the foreground executable on the second line. Header titles use the directory name and keep the full path available as metadata.
 
-| Header density | First line | Second line | Third line |
+Header rows come from `ui.pane_header_lines` (TOML only, 1 to 3, default 1). `ui.pane_header` still chooses what the detail shows: the folder, the program or both.
+
+| Header rows | First line | Second line | Third line |
 | --- | --- | --- | --- |
-| Minimal (default) | Terminal icon, pane name, working directory, process when distinct, existing controls | | |
-| Compact | Terminal icon, pane name, existing controls | Working directory and active process | |
-| Detailed | Terminal icon, pane name, existing controls | Working directory | Active process and verified status |
+| 1 (default) | Terminal icon, pane name, detail (working directory, process or both), status, existing controls | | |
+| 2 | Terminal icon, pane name, status, existing controls | Detail (working directory, process or both) | |
+| 3 | Terminal icon, pane name, existing controls | Working directory | Active process and verified status |
 
 Expose working directory, process label, process icon and status visibility. Show status and dots for agents with verified lifecycle signals. Keep ordinary shell status out of the navigation and header. The one exception is a pane with no agent whose shell stated a failed command or whose program ended. It already carries a colour mark (the failed command's bar or the exit notice), so its header chip puts that outcome in words, such as **Failed (exit 2)** or **Exited**. Running and idle shells get no chip. The directory remains available through the pane tooltip. Elide long metadata before it reaches controls. Retain complete labels in accessibility text and rename fields.
 

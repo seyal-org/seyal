@@ -220,6 +220,12 @@ pub const DEFS: &[Def] = &[
         description: "What the one-row pane header shows after the title: minimal the folder, compact the program, detailed both",
     },
     Def {
+        key: "ui.pane_header_lines",
+        kind: Kind::Int(1, 3),
+        default: || json!(1),
+        description: "How many rows a pane header uses: 1 puts the folder or program after the title; 2 moves them to a second row; 3 puts the folder on the second row and the program and status on the third. The terminal starts below the last row",
+    },
+    Def {
         key: "ui.show_pane_header",
         kind: Kind::Bool,
         default: || json!(true),

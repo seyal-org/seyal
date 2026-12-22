@@ -5,8 +5,8 @@ use super::{
     gpu::{Motion, UiColor, UiScene, UiShape, UiText},
     kit, motion, process_tile,
     scene::{
-        HEADER_HEIGHT, PANE_CONTROL_COUNT, PANE_CONTROL_SIZE, POP_OUT_MIN_WIDTH, Point, Rect,
-        TITLE_HEIGHT, contains, pane_control_count,
+        HEADER_EXTRA_LINE, HEADER_HEIGHT, PANE_CONTROL_COUNT, PANE_CONTROL_SIZE, POP_OUT_MIN_WIDTH,
+        Point, Rect, TITLE_HEIGHT, contains, pane_control_count,
     },
     tab_jump, tabstrip,
     tabstrip::{CLOSE_SIZE, TAB_GAP, TAB_MAX_WIDTH, TAB_MIN_ACTIVE, TAB_MIN_WIDTH},
@@ -768,6 +768,20 @@ pub(super) fn header(
     // (the folder, the program, or both), elided first by `allocate_header`. It never adds rows
     // or moves the terminal down.
     let detail = header_detail(appearance.header, cwd, process, likely_remote);
+    // With more rows (`ui.pane_header_lines`) the detail leaves the title's row: two rows put it
+    // on the second; three put the folder on the second and the program, a "likely remote"
+    // note and the status chip on the third. Controls and the grab handle stay on the first.
+    let lines = appearance.header_lines.clamp(1, 3);
+    let (detail, second, third) = match lines {
+        1 => (detail, None, None),
+        2 => (None, detail, None),
+        _ => (
+            None,
+            cwd.map(str::to_owned),
+            header_detail(HeaderDensity::Compact, None, process, likely_remote),
+        ),
+    };
+    let chip_on_first = lines < 3;
     // Every width is measured in the face it is drawn in.
     let title_weight = if focused {
         super::kit::Weight::Semibold
@@ -782,7 +796,10 @@ pub(super) fn header(
             path: detail
                 .as_deref()
                 .map_or(0.0, |text| super::kit::text_width(text, HEADER_PATH_SIZE)),
-            chip: words.as_deref().map(status_pill_width_for),
+            chip: words
+                .as_deref()
+                .filter(|_| chip_on_first)
+                .map(status_pill_width_for),
         },
     );
     scene.text(UiText {
@@ -824,7 +841,21 @@ pub(super) fn header(
         });
         cursor += alloc.path + 8.0;
     }
-    if let Some(status) = status {
+    if lines > 1 {
+        header_rows(
+            scene,
+            [
+                title_x,
+                y + first_line,
+                x + w - 14.0 - title_x,
+                h - first_line,
+            ],
+            [second, third],
+            status.zip(words.clone()).filter(|_| !chip_on_first),
+            colors,
+        );
+    }
+    if let Some(status) = status.filter(|_| chip_on_first) {
         match alloc.chip {
             ChipForm::Full => {
                 let words = words.unwrap_or_default();
@@ -838,6 +869,67 @@ pub(super) fn header(
             }
             ChipForm::Dot => status_dot(scene, [cursor, mid], status, colors),
             ChipForm::None => {}
+        }
+    }
+}
+
+/// Header rows after the first, inside `[x, y, w, h]` (`y` is where the first row ends): each
+/// row's muted text, its start elided so the end stays visible, and on the last row the status
+/// chip after it, a dot when the row is short of room. A row that does not fit is not drawn.
+fn header_rows(
+    scene: &mut UiScene,
+    [x, y, w, h]: Rect,
+    rows: [Option<String>; 2],
+    chip: Option<(Status, String)>,
+    colors: ChromeColors,
+) {
+    // The rows sit a little into the first row's lower padding, under the title.
+    let lift = 8.0;
+    let count = rows.len();
+    for (i, text) in rows.into_iter().enumerate() {
+        let top = y - lift + i as f32 * HEADER_EXTRA_LINE;
+        if w <= 0.0 || top + HEADER_EXTRA_LINE > y + h + 0.5 {
+            return;
+        }
+        let row_chip = chip.as_ref().filter(|_| i + 1 == count);
+        let chip_w = row_chip.map_or(0.0, |(_, words)| status_pill_width_for(words) + 8.0);
+        let room = if chip_w > 0.0 && chip_w > w * 0.5 {
+            w - STATUS_DOT - 8.0
+        } else {
+            w - chip_w
+        };
+        let mut cursor = x;
+        if let Some(text) = text.filter(|_| room > PATH_MIN) {
+            let width = super::kit::text_width(&text, HEADER_PATH_SIZE).min(room);
+            scene.text(UiText {
+                rect: [x, top, width, HEADER_EXTRA_LINE],
+                text,
+                color: super::tokens::text_secondary(colors.dark),
+                size: HEADER_PATH_SIZE,
+                ellipsize_start: true,
+                ..UiText::default()
+            });
+            cursor += width + 8.0;
+        }
+        if let Some((status, words)) = row_chip {
+            let left = x + w - cursor;
+            let full = status_pill_width_for(words);
+            if full <= left {
+                status_pill_words(
+                    scene,
+                    [cursor, top, full, HEADER_EXTRA_LINE],
+                    *status,
+                    words,
+                    colors,
+                );
+            } else if STATUS_DOT <= left {
+                status_dot(
+                    scene,
+                    [cursor, top + HEADER_EXTRA_LINE * 0.5],
+                    *status,
+                    colors,
+                );
+            }
         }
     }
 }

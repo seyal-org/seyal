@@ -192,3 +192,143 @@ fn a_plain_pane_header_chip_carries_its_words_and_adds_no_mark() {
     assert!(plain.texts().iter().any(|t| t.text == "Failed"));
     assert_eq!(worded.shapes().len(), plain.shapes().len());
 }
+
+fn lined_app(lines: u8) -> (App, PaneView) {
+    let mut app = super::ui_tests::app_with_tabs(1);
+    app.appearance.header_lines = lines;
+    app.focused = "p0".into();
+    let view = PaneView {
+        pane: "p0".into(),
+        session: "s0".into(),
+        rect: [0.0, 0.0, 1.0, 1.0],
+        floating: false,
+    };
+    (app, view)
+}
+
+#[test]
+fn extra_header_rows_take_exactly_their_height_from_the_terminal_and_keep_the_controls() {
+    let (one, view) = lined_app(1);
+    let base = one.geometry().pane(view.rect);
+    let base_buttons: Vec<_> = chrome::header_buttons(base.header, false).collect();
+    for lines in [2u8, 3] {
+        let (app, _) = lined_app(lines);
+        let g = app.geometry().pane(view.rect);
+        let added = f32::from(lines - 1) * super::scene::HEADER_EXTRA_LINE;
+        assert_eq!(g.header[3], base.header[3] + added, "{lines} rows");
+        assert_eq!(g.card, base.card);
+        assert_eq!(
+            g.content[1] - base.content[1],
+            added,
+            "the terminal starts exactly the added height lower"
+        );
+        assert!(g.size[1] < base.size[1] && g.size[0] == base.size[0]);
+        // The buttons and the grab handle stay on the first row; the whole header is a header.
+        let buttons: Vec<_> = chrome::header_buttons(g.header, false).collect();
+        assert_eq!(buttons, base_buttons);
+        assert_eq!(
+            chrome::header_handle(g.header),
+            chrome::header_handle(base.header)
+        );
+        let low = [g.header[0] + 40.0, g.header[1] + g.header[3] - 2.0];
+        assert!(contains(g.header, low) && !contains(base.header, low));
+    }
+    // Out of range values from an older or hand-edited file are clamped.
+    let (mut app, _) = lined_app(9);
+    assert_eq!(
+        app.geometry().pane(view.rect).header[3],
+        base.header[3] + 32.0
+    );
+    app.appearance.header_lines = 0;
+    assert_eq!(app.geometry().pane(view.rect).header[3], base.header[3]);
+}
+
+#[test]
+fn header_rows_place_folder_program_and_status_and_elide_long_text() {
+    let long = format!("~/{}/end", "deep/".repeat(60));
+    let draw = |lines: u8, cwd: &str| {
+        let (app, view) = lined_app(lines);
+        let mut app = app;
+        app.appearance.header = appearance::HeaderDensity::Detailed;
+        let colors = app.appearance.colors(true, false);
+        let header = app.geometry().pane(view.rect).header;
+        let mut scene = gpu::UiScene::default();
+        chrome::header(
+            &mut scene,
+            &app,
+            &view,
+            header,
+            chrome::HeaderText {
+                title: "work",
+                cwd: Some(cwd),
+                process: Some("cargo"),
+                status: Some(appearance::Status::Failed),
+                status_words: Some("Failed (exit 2)"),
+                ..Default::default()
+            },
+            colors,
+        );
+        let texts: Vec<(String, [f32; 4], bool)> = scene
+            .texts()
+            .iter()
+            .map(|t| (t.text.clone(), t.rect, t.ellipsize_start))
+            .collect();
+        (texts, header)
+    };
+    let row_of = |texts: &[(String, [f32; 4], bool)], needle: &str| {
+        texts
+            .iter()
+            .find(|(t, _, _)| t.contains(needle))
+            // The row a text sits on is its vertical centre (a chip's label has its own box).
+            .map(|(_, r, _)| (r[1] + r[3] * 0.5).round())
+            .unwrap_or_else(|| panic!("{needle} not drawn: {texts:?}"))
+    };
+    let (one, _) = draw(1, "~/src");
+    let title_y = row_of(&one, "work");
+    assert_eq!(
+        row_of(&one, "~/src"),
+        title_y,
+        "one row: all on the title's row"
+    );
+    assert_eq!(row_of(&one, "Failed (exit 2)"), title_y);
+
+    let (two, _) = draw(2, "~/src");
+    assert!(
+        row_of(&two, "~/src") > title_y,
+        "two rows: the detail moves down"
+    );
+    assert_eq!(row_of(&two, "~/src"), row_of(&two, "cargo"));
+    assert_eq!(
+        row_of(&two, "Failed (exit 2)"),
+        title_y,
+        "status stays by the title"
+    );
+
+    let (three, header) = draw(3, "~/src");
+    let (cwd_y, process_y) = (row_of(&three, "~/src"), row_of(&three, "cargo"));
+    assert!(title_y < cwd_y && cwd_y < process_y, "folder, then program");
+    assert_eq!(
+        row_of(&three, "Failed (exit 2)"),
+        process_y,
+        "status on the last row"
+    );
+    for (_, rect, _) in &three {
+        assert!(
+            rect[1] + rect[3] <= header[1] + header[3] + 0.5,
+            "inside the header"
+        );
+    }
+
+    // A path too long for the row is elided from its start inside the header's width (the
+    // full path stays in the header tooltip and the spoken label).
+    let (elided, header) = draw(3, &long);
+    let (_, rect, from_start) = elided
+        .iter()
+        .find(|(t, _, _)| t == &long)
+        .expect("the long path is drawn");
+    assert!(*from_start);
+    assert!(
+        rect[0] + rect[2] <= header[0] + header[2],
+        "{rect:?} in {header:?}"
+    );
+}
