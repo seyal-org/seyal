@@ -17,7 +17,6 @@ use sha2::{Digest, Sha256};
 use crate::childenv::run_bounded;
 use crate::platform::Os;
 use crate::platform::clip;
-use crate::redact::scrub;
 use crate::runtime::str_arg;
 use crate::runtime::{ActionSpec, CallResult, Runtime, err};
 use crate::work::now_ms;
@@ -967,7 +966,7 @@ fn file_sha256(p: &Path) -> Option<String> {
     )
 }
 
-fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
+pub(super) fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
     match m {
         "secret.set" => {
             let name = str_arg(&p, "name")?.to_string();
@@ -1180,69 +1179,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 "note": "a measurement of this moment on this host, not a guarantee"}),
             )
         }
-        "diagnostics.bundle" => {
-            let literals = rt.redactions();
-            let health = rt.call("core.health", json!({})).unwrap_or(Value::Null);
-            let mut settings = rt.call("settings.list", json!({})).unwrap_or(Value::Null);
-            // The bundle is one frame: the schema text (`allowed`, `example`) is in settings.list.
-            if let Some(rows) = settings.as_array_mut() {
-                for row in rows.iter_mut().filter_map(Value::as_object_mut) {
-                    row.remove("allowed");
-                    row.remove("example");
-                }
-            }
-            let hosts = rt.call("host.list", json!({})).ok().map(|v| {
-                json!(
-                    v.as_array()
-                        .map(|a| a.iter().map(|h| h["name"].clone()).collect::<Vec<_>>())
-                )
-            });
-            let agents: Vec<Value> = rt.call("agent.list", json!({})).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default().iter().map(|a| json!({"agent": a["agent"], "kind": a["kind"], "state": a["state"], "source": a["source"]})).collect();
-            // Why each agent was classified as it was: rule, evidence (already redacted) and the
-            // manifest it came from; and where each setting came from.
-            let detections: Vec<Value> = agents
-                .iter()
-                .filter_map(|a| a["agent"].as_str())
-                .filter_map(|n| rt.call("agent.explain", json!({"agent": n})).ok())
-                .collect();
-            let config: Vec<Value> = settings
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|s| s["key"].as_str())
-                .filter_map(|k| {
-                    rt.call("config.origin", json!({"key": k}))
-                        .ok()
-                        .map(|o| json!({"key": k, "origin": o}))
-                })
-                .collect();
-            let doc = json!({"schema": "seyal.diagnostics/1", "connections": rt.st.conns.view(), "detections": detections, "config_sources": config, "at_ms": now_ms(), "version": env!("CARGO_PKG_VERSION"), "protocol": crate::proto::VERSION, "platform": std::env::consts::OS, "arch": std::env::consts::ARCH,
-                "state_dir_set": rt.st.dir.is_some(), "health": health, "settings": settings, "hosts": hosts, "agents": agents, "sessions": rt.sessions.locked().len(),
-                "agent_detection": "per-agent state shows its source (observed or reported); see agent.explain for the reasoning",
-                "resources": dispatch(rt, "resource.sessions", json!({})).ok(), "redaction": "likely credentials and the configured patterns are removed; home directory paths are shortened"});
-            let mut text = scrub(&doc.to_string(), &literals);
-            if let Some(h) = std::env::var_os("HOME")
-                .and_then(|h| h.into_string().ok())
-                .filter(|h| h.len() > 1)
-            {
-                text = text.replace(&h, "~");
-            }
-            let doc: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
-            match p["path"].as_str() {
-                Some(path) => {
-                    if p["confirm"] != true || !Path::new(path).is_absolute() {
-                        return Err(err(
-                            "confirm_required",
-                            "give an absolute path and confirm:true to write the bundle",
-                        ));
-                    }
-                    crate::private::write_durable(Path::new(path), text.as_bytes())
-                        .map_err(|e| err("io", e.to_string()))?;
-                    Ok(json!({"written": path, "bytes": text.len()}))
-                }
-                None => Ok(doc),
-            }
-        }
+        "diagnostics.bundle" => super::diag_bundle::bundle(rt, &p),
         "update.channel" => {
             if let Some(c) = p["set"].as_str() {
                 if !matches!(c, "stable" | "preview") {

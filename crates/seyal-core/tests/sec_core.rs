@@ -1412,4 +1412,46 @@ fn diagnostics_include_connection_history_and_detection_reasons_without_secrets(
         !text.contains("topsecret") && !text.contains("hunter2-lit"),
         "{text}"
     );
+    // Every section says what it kept; here the whole registry fits, and the reply is read under
+    // the metadata frame class (it is far beyond a control frame, by design).
+    let cut = &b["truncation"];
+    let limit = cut["limit_bytes"].as_u64().unwrap() as usize;
+    assert!(
+        limit < seyal_protocol::limits::METADATA_FRAME_BYTES
+            && limit > seyal_protocol::limits::CONTROL_FRAME_BYTES,
+        "{limit}"
+    );
+    assert_eq!(cut["truncated"], false, "{cut}");
+    let settings = &cut["sections"]["settings"];
+    assert_eq!(settings["kept"], settings["total"], "{settings}");
+    assert_eq!(
+        b["settings"].as_array().unwrap().len() as u64,
+        settings["kept"].as_u64().unwrap()
+    );
+    assert!(text.len() < seyal_protocol::limits::METADATA_FRAME_BYTES);
+    assert!(
+        text.len() > seyal_protocol::limits::CONTROL_FRAME_BYTES,
+        "the socket delivered a reply larger than a control frame ({} bytes), which only the metadata class allows",
+        text.len()
+    );
+    // Written to a file, nothing is cut and the inline budgets do not apply.
+    let path = common::root().join("bundle-written.json");
+    let w = admin
+        .call(
+            "diagnostics.bundle",
+            json!({"path": path.display().to_string(), "confirm": true}),
+        )
+        .unwrap();
+    assert_eq!(w["written"], path.display().to_string());
+    let file: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(
+        file["truncation"]["truncated"], false,
+        "{}",
+        file["truncation"]
+    );
+    assert_eq!(
+        file["settings"].as_array().unwrap().len(),
+        b["settings"].as_array().unwrap().len()
+    );
+    let _ = common::remove_own(&path);
 }
