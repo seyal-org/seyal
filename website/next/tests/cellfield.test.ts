@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { LANGS } from '@site/langs.ts';
 import { atlasKey, BASE, BASE_INDEX, GAP, graphemes, planUnits, WORD_MODE, type Script } from '@/components/scenes/cellfield/atlas';
-import { cellFontPx, decideMode, dprCap, wordFill } from '@/components/scenes/cellfield/decide';
+import { decideMode, dprCap, heroProfile } from '@/components/scenes/cellfield/decide';
 import { fitWord, inkBounds, MASK_THRESHOLD, sampleCoverage } from '@/components/scenes/cellfield/mask';
 import { Buf, paintHero, PROMPT, scriptOrder, tint } from '@/components/scenes/cellfield/scene';
 
@@ -15,13 +15,17 @@ describe('fallback decision', () => {
     expect(decideMode({ webgl2: true, motion: 'off', lost: false })).toBe('still');
     expect(decideMode({ webgl2: true, motion: 'on', lost: false })).toBe('live');
   });
-  it('uses finer cells and a lower DPR cap where the plan says', () => {
-    expect(cellFontPx(1440)).toBe(13);
-    expect(cellFontPx(820)).toBe(10);
-    expect(cellFontPx(390)).toBe(10);
+  it('profiles: desktop 13 px, tablet 10 px, phones a fine silhouette grid', () => {
+    expect(heroProfile(1440, 900, false)).toMatchObject({ fontPx: 13, silhouette: false, fill: 0.9, radius: 8 });
+    expect(heroProfile(1024, 768, false).fontPx).toBe(13);
+    expect(heroProfile(768, 1024, false)).toMatchObject({ fontPx: 10, silhouette: false });
+    for (const w of [360, 390, 412, 600]) expect(heroProfile(w, 844, true)).toMatchObject({ fontPx: 7, silhouette: true });
+    // landscape phone
+    expect(heroProfile(844, 390, true).silhouette).toBe(true);
+    expect(heroProfile(1180, 820, true).silhouette).toBe(false);
+    expect(heroProfile(390, 844, true).fill).toBeGreaterThan(0.95);
     expect(dprCap(false)).toBe(2);
     expect(dprCap(true)).toBe(1.5);
-    expect(wordFill(true)).toBeGreaterThan(wordFill(false));
   });
 });
 
@@ -118,7 +122,7 @@ describe('hero scene', () => {
   const cov = new Float32Array(cols * rows);
   for (let y = 3; y < 9; y++) for (let x = 4; x < 36; x++) cov[y * cols + x] = 1;
   const mask = sampleCoverage(new Uint8Array(1), 1, 1, 1, 1, 1, 1);
-  const input = { mask: { ...mask, cols, rows, cov, start: new Int16Array(cols * rows).fill(4) }, scripts, order: scriptOrder(scripts), cw: 8, ch: 13, mobile: false, hp: null, tick: 0 };
+  const input = { mask: { ...mask, cols, rows, cov, start: new Int16Array(cols * rows).fill(4) }, scripts, order: scriptOrder(scripts), cw: 8, ch: 13, radius: 8, silhouette: false, hp: null, tick: 0 };
 
   it('orders Tamil first and tints it amber', () => {
     expect(scripts[scriptOrder(scripts)[0] ?? 0]?.code).toBe('ta');
@@ -152,6 +156,18 @@ describe('hero scene', () => {
     const back = (10 * cols + 20) * 4;
     expect(hot.bg[back]).toBe(plain.bg[back]);
     expect(hot.g[10 * cols + 20]).toBe(plain.g[10 * cols + 20]);
+  });
+  it('silhouette mode: letter cells are solid and the backdrop is sparser', () => {
+    const sil = { ...input, silhouette: true };
+    const a = new Buf(cols, rows);
+    paintHero(a, 1, sil);
+    const bodies = new Set<number>();
+    for (let y = 4; y < 8; y++) for (let x = 6; x < 34; x++) bodies.add(a.bg[(y * cols + x) * 4] ?? 0);
+    expect(Math.min(...bodies)).toBeGreaterThan(40); // every interior cell is a lit block
+    const count = (b: Buf) => Array.from({ length: cols * 2 }, (_, i) => b.g[(10 * cols) + i]).filter((g) => g).length;
+    const d = new Buf(cols, rows);
+    paintHero(d, 1, input);
+    expect(count(a)).toBeLessThan(count(d));
   });
   it('is deterministic', () => {
     const a = new Buf(cols, rows);

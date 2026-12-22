@@ -70,7 +70,10 @@ export type HeroInput = {
   /** CSS pixel size of one cell. */
   cw: number;
   ch: number;
-  mobile: boolean;
+  /** Pointer light radius in cells. */
+  radius: number;
+  /** Phones: solid tinted letter blocks, micro glyphs, sparse dim backdrop. */
+  silhouette: boolean;
   /** Pointer cell inside the hero, or null. */
   hp: readonly [number, number] | null;
   /** Counter that moves the shimmer when the pointer enters a new cell. */
@@ -90,18 +93,20 @@ export function paintHero(b: Buf, q: number, X: HeroInput): HeroResult {
   b.fill(C.panel);
   if (n === 0) return { hovered: null };
   // Texture only: a sparse, dim, static field of the name behind the word. No glow.
-  const dimFg = mix(C.panel, C.t2, 0.13);
+  const sil = X.silhouette;
+  const dimFg = mix(C.panel, C.t2, sil ? 0.07 : 0.13);
+  const density = sil ? 0.1 : 0.5;
   for (let y = 1; y < rows; y++) {
     const sc = S[Math.floor(hash(y, 5, 11) * n) % n];
     const off = Math.floor(hash(y, 9, 1) * 60);
     if (!sc) continue;
-    for (let x = 0; x < cols; x++) if (hash(x, y, 4) < 0.5) b.set(x, y, sc.map[(x + off) % sc.map.length] ?? 0, dimFg, null);
+    for (let x = 0; x < cols; x++) if (hash(x, y, 4) < density) b.set(x, y, sc.map[(x + off) % sc.map.length] ?? 0, dimFg, null);
   }
   const typed = Math.floor(segment01(q, 0.02, 0.12) * PROMPT.length);
   for (let i = 0; i < typed; i++) b.set(1 + i, 0, PROMPT[i] ?? ' ', C.t1, C.panel);
   if (segment01(q, 0.02, 0.12) >= 1) b.set(2 + PROMPT.length, 0, ' ', null, C.t1);
   const lead = segment01(q, 0.12, 1) * 1.08;
-  const R = X.mobile ? 6 : 8;
+  const R = X.radius;
   let hovered: Script | null = null;
   const on = (x: number, y: number) => x >= 0 && y >= 0 && x < cols && y < rows && (M.cov[y * cols + x] ?? 0) > MASK_THRESHOLD;
   for (let y = 0; y < rows; y++) {
@@ -124,9 +129,10 @@ export function paintHero(b: Buf, q: number, X: HeroInput): HeroResult {
       if (!sc) continue;
       if (hp && x === hp[0] && y === hp[1]) hovered = sc;
       const edge = !(on(x - 1, y) && on(x + 1, y) && on(x, y - 1) && on(x, y + 1));
-      const body = mix(mix(C.panel, C.acc, 0.46 + hot * 0.12), sc.col, 0.22 + (sc.origin ? 0.12 : 0));
-      const bg = edge ? mix(body, C.t1, 0.3) : body;
-      const fg = mix(mix(sc.col, C.t1, 0.72), C.t1, hot * 0.6);
+      const body = mix(mix(C.panel, C.acc, (sil ? 0.7 : 0.46) + hot * 0.12), sc.col, 0.22 + (sc.origin ? 0.12 : 0));
+      const bg = edge ? mix(body, C.t1, sil ? 0.5 : 0.3) : body;
+      // Silhouette: the glyph is only a hint a little lighter than the block, so the letter shape stays the signal.
+      const fg = sil ? mix(body, C.t1, 0.28 + hot * 0.5) : mix(mix(sc.col, C.t1, 0.72), C.t1, hot * 0.6);
       b.set(x, y, sc.map[(x - start + y * 3) % sc.map.length] ?? 0, fg, bg);
     }
   }

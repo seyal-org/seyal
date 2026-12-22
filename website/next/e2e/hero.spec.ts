@@ -1,6 +1,9 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
+import { heroProfile } from '../src/components/scenes/cellfield/decide';
 import { gotoReady, storePrefs, watchViolations } from './helpers';
+
+const SANS_STACK = 'ui-sans-serif,-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif';
 
 const live = (page: Page) => page.locator('[data-layer="canvas"]');
 const idle = (page: Page) => page.locator('[data-hero-state="idle"]');
@@ -235,5 +238,105 @@ test.describe('hero accessibility with the canvas live', () => {
         expect(results.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`)).toEqual([]);
       });
     }
+  }
+});
+
+test.describe('drawn silhouette matches the intended letters', () => {
+  const VIEWPORTS = [
+    [360, 740],
+    [390, 844],
+    [412, 915],
+    [768, 1024],
+    [1440, 900],
+  ] as const;
+  for (const [width, height] of VIEWPORTS) {
+    test(`IoU of the drawn letter cells and a plain black-on-white 'Seyal' at ${width}px is at least 0.9`, async ({ browser }) => {
+      const ctx = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1, hasTouch: width < 600, isMobile: width < 600 });
+      const page = await ctx.newPage();
+      await page.addInitScript(() => ((window as unknown as { __cellfieldDebug: boolean }).__cellfieldDebug = true));
+      await gotoReady(page, '/');
+      await expect(idle(page)).toBeAttached({ timeout: 15_000 });
+      const profile = heroProfile(width, height, width < 600);
+      const png = (await page.locator('canvas').screenshot()).toString('base64');
+      const iou = await page.evaluate(
+        async ({ b64, face, sans }) => {
+          const info = (window as unknown as { __cellfield: { inspect(): { cols: number; rows: number; cw: number; ch: number; dpr: number; cov: number[] } } }).__cellfield.inspect();
+          const { cols, rows, cw, ch, cov } = info;
+          let ci = 0, cu = 0, cd = 0, cdu = 0;
+          const img = new Image();
+          img.src = `data:image/png;base64,${b64}`;
+          await img.decode();
+          const shot = document.createElement('canvas');
+          shot.width = img.width;
+          shot.height = img.height;
+          const sg = shot.getContext('2d', { willReadFrequently: true })!;
+          sg.drawImage(img, 0, 0);
+          // Independent intended mask: plain black text on white, fitted to the cell grid, sampled per cell.
+          const W = cols * cw;
+          const H = rows * ch;
+          const probe = document.createElement('canvas');
+          probe.width = W;
+          probe.height = H;
+          const g = probe.getContext('2d', { willReadFrequently: true })!;
+          g.fillStyle = '#fff';
+          g.fillRect(0, 0, W, H);
+          g.fillStyle = '#000';
+          g.strokeStyle = '#000';
+          g.lineJoin = 'round';
+          g.font = `900 200px ${sans}`;
+          (g as unknown as { letterSpacing: string }).letterSpacing = `${face.letterSpacing}px`;
+          g.lineWidth = face.stroke;
+          // find ink bounds of the word at the reference size
+          const ref = document.createElement('canvas');
+          ref.width = 1400;
+          ref.height = 420;
+          const rg = ref.getContext('2d', { willReadFrequently: true })!;
+          rg.font = g.font;
+          (rg as unknown as { letterSpacing: string }).letterSpacing = `${face.letterSpacing}px`;
+          rg.lineWidth = face.stroke;
+          rg.lineJoin = 'round';
+          rg.strokeStyle = '#000';
+          rg.fillStyle = '#000';
+          rg.strokeText('Seyal', 100, 300);
+          rg.fillText('Seyal', 100, 300);
+          const rd = rg.getImageData(0, 0, 1400, 420).data;
+          let x0 = 1400, x1 = 0, y0 = 420, y1 = 0;
+          for (let y = 0; y < 420; y++) for (let x = 0; x < 1400; x++) if ((rd[(y * 1400 + x) * 4 + 3] ?? 0) > 0) { x0 = Math.min(x0, x); x1 = Math.max(x1, x + 1); y0 = Math.min(y0, y); y1 = Math.max(y1, y + 1); }
+          const gw = x1 - x0, gh = y1 - y0;
+          const areaTop = ch, areaH = H - ch - ch * 1.6;
+          const k = Math.min((W * face.fill) / gw, areaH / gh);
+          g.setTransform(k, 0, 0, k, (W - gw * k) / 2 + (100 - x0) * k, areaTop + (areaH - gh * k) / 2 + (300 - y0) * k);
+          g.strokeText('Seyal', 0, 0);
+          g.fillText('Seyal', 0, 0);
+          const pd = g.getImageData(0, 0, W, H).data;
+          let inter = 0, uni = 0, want = 0, drawnN = 0;
+          for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+            const px = c * cw, py = r * ch;
+            if (px + cw > shot.width || py + ch > shot.height) continue; // partly outside the canvas
+            let sum = 0, n = 0;
+            for (let y = py; y < py + ch; y++) for (let x = px; x < px + cw; x++) { sum += 255 - (pd[(y * W + x) * 4] ?? 255); n++; }
+            const intended = sum / n / 255 > 0.5;
+            const p = sg.getImageData(px, py, 1, 1).data; // top-left pixel of the cell: its background colour
+            // a letter cell has a lit background; the panel is (22,23,27) and the backdrop only draws dim glyphs on it
+            const drawn = Math.abs((p[0] ?? 0) - 22) + Math.abs((p[1] ?? 0) - 23) + Math.abs((p[2] ?? 0) - 27) > 90;
+            const m = (cov[r * cols + c] ?? 0) > 0.5;
+            if (m && intended) ci++;
+            if (m || intended) cu++;
+            if (m && drawn) cd++;
+            if (m || drawn) cdu++;
+            if (intended && drawn) inter++;
+            if (intended || drawn) uni++;
+            if (intended) want++;
+            if (drawn) drawnN++;
+          }
+          return { iou: inter / uni, intended: want, drawn: drawnN, covVsIntended: ci / cu, covVsDrawn: cd / cdu, dims: `${cols}x${rows} cell ${cw}x${ch} shot ${shot.width}x${shot.height}` };
+        },
+        { b64: png, face: profile, sans: SANS_STACK },
+      );
+      console.log(`IoU ${width}px: ${iou.iou.toFixed(4)} (intended cells ${iou.intended}, drawn ${iou.drawn}; mask-vs-plain ${iou.covVsIntended.toFixed(4)}, mask-vs-drawn ${iou.covVsDrawn.toFixed(4)}; ${iou.dims})`);
+      expect(iou.intended).toBeGreaterThan(100);
+      expect(iou.iou).toBeGreaterThanOrEqual(0.9);
+      await ctx.close();
+    });
   }
 });

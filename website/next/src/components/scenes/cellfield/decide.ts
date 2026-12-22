@@ -8,11 +8,27 @@ export function decideMode(input: { webgl2: boolean; motion: 'on' | 'off'; lost:
   return input.motion === 'off' ? 'still' : 'live';
 }
 
-/** Cell font size in CSS px: finer cells on small screens. */
-export const cellFontPx = (viewportWidth: number): number => (viewportWidth <= 820 ? 10 : 13);
+/** How the hero is drawn for a viewport. Phones get a fine grid and silhouette mode. */
+export type HeroProfile = {
+  /** Cell font size in CSS px (the cell is about 0.6 of it wide). */
+  readonly fontPx: number;
+  /** Solid tinted letter cells with micro glyphs, and a sparse dim backdrop. */
+  readonly silhouette: boolean;
+  /** Share of the window width the word fills. */
+  readonly fill: number;
+  /** Mask face: letter spacing and extra stroke, in units of the 200 px reference size. */
+  readonly letterSpacing: number;
+  readonly stroke: number;
+  /** Pointer light radius in cells. */
+  readonly radius: number;
+};
+
+export function heroProfile(width: number, height: number, coarse: boolean): HeroProfile {
+  const phone = width <= 600 || (coarse && height <= 500);
+  if (phone) return { fontPx: 7, silhouette: true, fill: 0.96, letterSpacing: 1, stroke: 2, radius: 10 };
+  if (width <= 820) return { fontPx: 10, silhouette: false, fill: 0.93, letterSpacing: -4, stroke: 6, radius: 6 };
+  return { fontPx: 13, silhouette: false, fill: 0.9, letterSpacing: -4, stroke: 6, radius: 8 };
+}
 
 /** DPR cap: 2 on desktop, 1.5 on coarse pointers. */
 export const dprCap = (coarse: boolean): number => (coarse ? 1.5 : 2);
-
-/** Share of the window width the word fills: a little more on phones, where the word is a single short line. */
-export const wordFill = (mobile: boolean): number => (mobile ? 0.93 : 0.9);

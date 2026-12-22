@@ -312,7 +312,7 @@
   }
   .tbody {
     flex: none;
-    height: clamp(180px, 52vw, 250px);
+    height: clamp(176px, 52vw, 235px);
   }
   .tfoot {
     font-size: 0.78rem;

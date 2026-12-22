@@ -5,7 +5,7 @@
 // callback is pending and nothing is drawn.
 import type { LangEntry } from '@site/langs.ts';
 import { atlasKey, makeAtlas, SANS, TCOLS, type Atlas, type Script } from './atlas';
-import { cellFontPx, dprCap, wordFill } from './decide';
+import { dprCap, heroProfile } from './decide';
 import { makeMask } from './mask';
 import { C, clamp } from './palette';
 import { Buf, paintHero, scriptOrder, tint, type HeroInput } from './scene';
@@ -102,6 +102,8 @@ export class CellFieldRenderer {
     options.host.addEventListener('pointercancel', this.onLeave);
     this.layout();
     this.startIntro();
+    // Test hook: lets the e2e silhouette check read the mask and grid. Set only by the tests.
+    if ((window as unknown as { __cellfieldDebug?: unknown }).__cellfieldDebug === true) (window as unknown as { __cellfield: unknown }).__cellfield = this;
   }
 
   /** Switch between the animated and the still final frame without reloading. */
@@ -115,6 +117,12 @@ export class CellFieldRenderer {
       this.o.host.dataset.heroState = 'idle';
     } else if (!this.introDone) this.startIntro();
     this.schedule();
+  }
+
+  /** Mask and grid of the current layout (read by tests). */
+  inspect(): { cols: number; rows: number; cw: number; ch: number; dpr: number; cov: number[] } | null {
+    if (!this.atlas || !this.input) return null;
+    return { cols: this.input.mask.cols, rows: this.input.mask.rows, cw: this.atlas.cw, ch: this.atlas.ch, dpr: this.dpr, cov: Array.from(this.input.mask.cov) };
   }
 
   dispose(): void {
@@ -187,8 +195,8 @@ export class CellFieldRenderer {
     if (w < 2 || h < 2) return;
     const coarse = matchMedia('(pointer: coarse)').matches;
     this.dpr = Math.min(window.devicePixelRatio || 1, dprCap(coarse));
-    const mobile = window.innerWidth <= 820;
-    const fontPx = cellFontPx(window.innerWidth);
+    const profile = heroProfile(window.innerWidth, window.innerHeight, coarse);
+    const fontPx = profile.fontPx;
     const line = 1.02;
     const wanted = atlasKey({ dpr: this.dpr, fontPx, lineHeight: line, langs: this.o.langs });
     if (this.atlas?.key !== wanted) {
@@ -200,17 +208,22 @@ export class CellFieldRenderer {
     const atlas = this.atlas;
     canvas.width = Math.max(1, Math.round(w * this.dpr));
     canvas.height = Math.max(1, Math.round(h * this.dpr));
+    // Show the backing store 1:1: a CSS box a fraction of a pixel off would resample (blur) every cell edge.
+    // The strip left over is under a pixel and has the terminal's own colour.
+    canvas.style.width = `${canvas.width / this.dpr}px`;
+    canvas.style.height = `${canvas.height / this.dpr}px`;
     this.gl.viewport(0, 0, canvas.width, canvas.height);
     const cols = Math.ceil(canvas.width / atlas.cw);
     const rows = Math.ceil(canvas.height / atlas.ch);
     this.buf = new Buf(cols, rows);
     this.input = {
-      mask: makeMask(cols, rows, atlas.cw, atlas.ch, 'Seyal', 1, SANS, wordFill(mobile)),
+      mask: makeMask(cols, rows, atlas.cw, atlas.ch, 'Seyal', 1, SANS, profile),
       scripts: atlas.scripts,
       order: scriptOrder(atlas.scripts),
       cw: atlas.cw / this.dpr,
       ch: atlas.ch / this.dpr,
-      mobile,
+      radius: profile.radius,
+      silhouette: profile.silhouette,
       hp: this.hp,
       tick: this.tick,
     };
