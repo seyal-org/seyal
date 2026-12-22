@@ -1,6 +1,6 @@
 # Leadership roadmap — plan of record for later sessions
 
-**Status:** proposal for owner review. A plan, not a status report: nothing here is implemented by this document. It does not add a release requirement, move a milestone or reorder the Foundation queue; #2 and #3 stay authoritative for the first public beta. Companion: [core and packs](core-packs.md).
+**Status:** proposal for owner review. A plan, not a status report: nothing here is implemented by this document. It does not add a release requirement, move a milestone or reorder the Foundation queue; #2 and #3 stay authoritative for the first public beta. Companions: [core and packs](core-packs.md), [frozen formats](frozen-formats.md).
 
 **Baseline:** `main` at `1603c5005`, read on 2026-12-23. Every "today" statement below is from reading code and docs at that commit. **Nothing was run live or with a stand-in for this document.** Where a row cites earlier evidence, it says which kind.
 
@@ -48,7 +48,7 @@ Never ask the owner to paste a credential. Secrets go into the keychain or the r
 
 ## 4. Priorities
 
-A1 and A2 are existing first-beta gates in #2. A2b is the reliability work the A2 journey depends on; #89 and #134 are already beta gates. Group E (adoption by organisations) is ordered inside its own section. A3 is proposed here and is not in #2; the owner decides whether it gates the beta or the first stable release. B follows the beta. C follows B. Inside a group, order is top to bottom.
+A1 and A2 are existing first-beta gates in #2. A2b is the agent platform and the reliability work the A2 journey depends on; #89 and #134 are already beta gates. Group E (adoption by organisations) is ordered inside its own section. A3 is proposed here and is not in #2; the owner decides whether it gates the beta or the first stable release. B follows the beta. C follows B. Inside a group, order is top to bottom.
 
 ### A1. Public build: signed, notarized, one-command install
 
@@ -88,37 +88,50 @@ Acceptance:
 
 Needs from the owner: Claude Code and Codex signed in by the owner on a test profile; a spending limit for the runs; agreement on which program versions count.
 
-### A2b. Multi-agent work that can be trusted
+### A2b. Agent platform delivery
 
-Issues: #134, #388, #89, #418, #424, #469, #471, #472, #493, and the orchestration requirements #273, #274, #275, #283, #289, #282.
+Issues: #134, #388, #89, #418, #424, #469, #471, #472, #493, #265, #266, #287, #474, #95 to #113, #279, #263, #267, and the orchestration requirements #273, #274, #275, #283, #289, #282. Design: [agent-platform.md](agent-platform.md), [agent-profiles.md](agent-profiles.md), [agent-acp.md](agent-acp.md), [agent-runs.md](agent-runs.md), [agent-orchestration.md](agent-orchestration.md), [agent-teams.md](agent-teams.md); ADR-0005 to ADR-0008. Placement between core and packs: [core-packs.md](core-packs.md) section 11.
 
-Today: delegation, handover, mail, fan-out, tasks and waits are merged and pass with stand-ins. The newer single task model, the structured driver and teams are design only. A separate December 2026 review, from reading the code and not from running it, reports these weaknesses; **each must be reproduced before it is fixed**:
+Today: delegation, handover, mail, fan-out, older tasks and waits are merged and pass with stand-ins. The profile engine, `run.*`, the `agent.task` family, the structured driver and teams are design only (each doc says "Not in release 2026.12.16"). Replaces the former items B4, B5 and the agent parts of the earlier A2b.
 
-- A task counts as delivered once input is queued, not once the agent has received and submitted it.
-- A child that never reports leaves its task waiting; there is no default deadline.
-- A result is matched only by an id the child quotes, in any state, and can replace an earlier answer.
-- Agent state rests mostly on screen text; a working agent can read as idle (observed once live, #134).
-- Waits are polls; long-lived tables for delegation and fan-out are never pruned, so orchestration degrades until a restart.
-- A caller with input authority can type into another agent's permission prompt, and a caller can assert state on another agent's behalf.
-- A new child shares the parent's folder by default.
+**Order, as already designed:** A1 domain boundary (the agents crate, ADR-0005), A3 frozen formats, A2 profile engine, A5, A4, A6, then the run and overview views in the window. Gated on #388 and the Foundation queue. These letters are the platform design's own slice names, not the priority letters of this file, except that the live-testing gate below stays this file's A2.
 
-Work, in order: reproduce each with the stand-in and then live (A2); one task path with the other verbs as thin wrappers; evidence of delivery and a default deadline; a result bound to its task and accepted once; state from the strongest evidence available (process facts, output activity, the agent's own report) with screen text last and "unknown" preferred to a guess; waits as subscriptions; pruned tables; no input to a pane waiting on a person's approval; a separate worktree for a new child by default.
+**First slice: the profile engine.** TOML schema v1 with unknown keys an error; a loader; embedded built-ins for the 9 current kinds with a parity test against today's behaviour; a user override directory that persists across restart; and a made-up kind added with no Rust, end to end. **In flight now** on branch `core/packs-profiles`.
+
+**Reliability findings to reproduce before fixing.** A separate December 2026 review, from reading the code and not from running it, reports: a task counts as delivered once input is queued; a silent child leaves its task waiting with no default deadline; a result is matched by a quoted id in any state and can replace an earlier answer; state rests mostly on screen text (a working agent read as idle once, #134); waits are polls and delegation tables are never pruned; a caller with input authority can type into another agent's permission prompt and can assert state for another agent; a new child shares the parent's folder. Each is reproduced with the stand-in, then live (A2), then fixed by the designed path: one task path, evidence of delivery and a default deadline, a result bound to its task and accepted once, evidence-ordered state with "unknown" preferred to a guess, waits as subscriptions, no input to a pane awaiting approval, a separate worktree by default. A default deadline and a separate worktree are default changes and need the owner.
 
 Acceptance:
+- The profile slice: the parity test passes; the made-up kind is detected, launched and reports state with no Rust change; a user override survives restart.
 - The mixed journey in A2 (a lead and two workers of different kinds) completes **live** ten times in a row with correct, correlated results.
-- A child that is killed, asks a question or hits a usage limit ends its task with a labelled outcome inside the deadline. Never silence.
-- A late or replayed result is refused.
-- 100 concurrent stand-in agents: no false idle, a waiting call does not delay an unrelated call, and orchestration still works after 1,000 tasks without a restart.
-- A managed caller cannot answer another agent's permission prompt.
+- A child that is killed, asks a question or hits a usage limit ends its task with a labelled outcome inside the deadline. A late or replayed result is refused.
+- 100 concurrent stand-in agents: no false idle; orchestration works after 1,000 tasks without a restart.
 
-Two of these change behaviour people may rely on (a default deadline, a separate worktree by default). Both are default changes and need the owner.
+#### Agent integration kit
+
+The owner wants more agents integrated. Profiles as data is what makes that scale: one file per kind, no per-kind Rust.
+
+An agent maker or contributor provides:
+1. A profile file (detect, launch, resume, integration, capabilities).
+2. Recorded fixtures of the program's real output and hook payloads.
+3. A conformance run against the shared scenarios, recording program version and date.
+4. A docs row in the supported-agents page.
+
+A kind is marked **qualified** only when its recorded fixture tests pass; until then it still detects and launches, and is shown as unqualified. A kind counts as supported only with a conformance row, at the level that row states.
+
+Targets: the 9 built-ins; IBM Bob (AGT-066, first new built-in, task `docs/tasks/agents-bob.md`); the 19 provider issues #95 to #113 (their bodies redact the names; the first task of each is a feasibility go or no-go, so some will end as no-go); and any others people ask for. A self-check command an author runs on their own program reuses the A2 scenarios (#474). Detection reads the command line and unwraps launchers, so a kind started through a wrapper is still recognised.
+
+#### Orchestration front end
+
+The design has no mandatory chief. Any profiled agent, a person or an MCP client can orchestrate (ADR-0007); Core is the deterministic coordinator, not another model. An overview surface (run tree, inbox, per-root rollups, adapter health) is planned and optional.
+
+**Decision to confirm with the owner:** whether to add an optional conversational orchestrator experience over the same typed actions, delivered as a data or skill plugin and not as Core. It is a later, separate decision: it adds no authority, depends on the run model and overview existing first, and can be answered once people use those.
 
 ### A3. Compatibility baseline between window and service (proposed)
 
 Issues: #485, #306, #305; F05 and F06 are closed and define the mechanism. A new issue is needed for the baseline itself.
 
 Work:
-1. Write down what is frozen: protocol major and negotiation, action names, parameters and result shapes, error codes, event kinds, screen-sync version, store schema versions, CLI commands and exit codes, environment variables given to panes, config keys.
+1. Write down what is frozen, starting from [frozen-formats.md](frozen-formats.md): protocol major and negotiation, action names, parameters and result shapes, error codes, event kinds, screen-sync version, store schema versions, CLI commands and exit codes, environment variables given to panes, config keys.
 2. A checked-in snapshot of the schema output, and a test that fails on any incompatible change without a deliberate version bump.
 3. Every shipped client negotiates at connect: window, CLI, MCP bridge.
 4. A cross-version test: the baseline window against the current service, and the current window against the baseline service.
@@ -153,22 +166,6 @@ Acceptance: export on one machine, import on another, same arrangement and folde
 
 Note: this reverses an earlier deliberate "no automatic resume" decision, as an opt-in. Turning it on by default later is a default change and needs the owner.
 
-### B4. A simple path for agent makers
-
-Issues: #86, #87, #265, #266, #287, #474.
-
-Work: one customer page that takes an author from nothing to a reported state in minutes; document the in-band status sequence and answer its support query; persist user-added kinds across restart; a self-check command an author runs against their own program, reusing the A2 scenarios.
-
-Acceptance: a person outside the project integrates a small sample program using only the page, with no source reading; the self-check reports which capabilities pass; a user-added kind survives a restart.
-
-### B5. More built-in kinds, to the owner-set target
-
-Issues: #95 to #113, #279, #263, #267.
-
-Each kind is data plus fixtures. A kind is listed as supported only with an A2 matrix row. Detection must read the command line and unwrap launchers and interpreters, so a kind started through a wrapper is still recognised.
-
-Acceptance: the matrix shows the target number of kinds with their tested level stated; no kind is claimed beyond its row.
-
 ### B6. Signed, opt-in updates for detection rules
 
 Issues: ADR-0006; #265 is the data model it builds on. A new issue is needed for the signed channel.
@@ -198,6 +195,10 @@ Work: fetch a repository at a pinned commit into the staging area, compute the d
 Acceptance: install by address and commit; the approval card shows the same permissions, hooks and commands as a local install; a moved tag or changed bytes needs approval again; nothing runs before approval.
 
 Ask first: a network fetch from Core, and whether an unpinned branch is ever allowed (recommendation: no).
+
+### C2b. Plugin kinds
+
+Design: `plugin-kinds.md` in this folder (to be written by the Plugins wave; not yet present). Three tiers, each declared in the manifest: **data** (files only: profiles, themes, skills, no code), **command** (runs a program, with today's approval), and **declarative status** (a status or panel fed by declared data and a command). Install sources: a local folder, a hash-pinned index and, after C2, a Git host at a pinned commit. Agent kinds are data plugins. Approval stays; nothing runs before it.
 
 ### C3. Linux, then Windows
 
@@ -334,4 +335,5 @@ Until a proof exists, public copy describes the capability and its tested level,
 - Never name a competing or reference product in a tracked file, commit, issue or pull request.
 - Batch ready work into fewer pull requests while the macOS runner is scarce.
 - Open pull requests; do not merge without the owner.
+- **Breaking-change avoidance.** No format listed in [frozen-formats.md](frozen-formats.md) ships without a version and an unknown-field policy. Any change to a listed format needs a design note. The A3 baseline starts from that registry.
 - Update this file when a priority is finished, blocked or reordered, with the date and the evidence level.
