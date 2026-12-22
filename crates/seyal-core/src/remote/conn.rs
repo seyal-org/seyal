@@ -140,6 +140,7 @@ impl Runtime {
         input: Option<&[u8]>,
         to: Duration,
     ) -> Result<Output, ErrorBody> {
+        // census: helper (its callers carry the action)
         let t = self.transport(p, to.as_secs())?;
         match t.run(cmd, input, to) {
             Ok(o) if o.status == Some(255) => {
@@ -163,6 +164,7 @@ impl Runtime {
         let Ok(Some(c)) = self.rx.ctl_path(p) else {
             return false;
         };
+        // census: host.connect, host.status
         let mut cmd = crate::childenv::command(ssh::program());
         cmd.args(ssh::argv(p, Some(&c), 5, &["-O", "check"]));
         matches!(crate::remote::run(cmd, None, Duration::from_secs(8)), Ok(o) if o.status == Some(0))
@@ -174,20 +176,52 @@ impl Runtime {
             .ctl_path(p)
             .map_err(|e| (Fail::Other, e))?
             .ok_or((Fail::Other, "no control path".into()))?;
-        let _ = std::fs::remove_file(&ctl); // stale socket from a dead master
+        self.open_master(p, &ctl, &format!("{}.err", p.id), "900", to)
+    }
+
+    /// The sign-in test for an unmanaged profile: a master on a private control path used only
+    /// for this call, opened with `-N` (no remote command) and closed again at once. It proves
+    /// the link, the host key and authentication without leaving anything in a remote audit log
+    /// beyond the sign-in itself.
+    pub(crate) fn link_test(&self, p: &Profile, to: Duration) -> Result<(), (Fail, String)> {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let ctl = self
+            .rx
+            .ctl_dir()
+            .map_err(|e| (Fail::Other, e))?
+            .join(format!("{}.t{n}.sock", p.id));
+        let r = self.open_master(p, &ctl, &format!("{}.t{n}.err", p.id), "no", to);
+        if r.is_ok() {
+            let _ = exit_master(p, &ctl);
+        }
+        let _ = std::fs::remove_file(&ctl);
+        r
+    }
+
+    fn open_master(
+        &self,
+        p: &Profile,
+        ctl: &std::path::Path,
+        err_name: &str,
+        persist: &str,
+        to: Duration,
+    ) -> Result<(), (Fail, String)> {
+        let _ = std::fs::remove_file(ctl); // stale socket from a dead master
         let errf = self
             .rx
             .ctl_dir()
             .map_err(|e| (Fail::Other, e))?
-            .join(format!("{}.err", p.id));
+            .join(err_name);
         let sink = std::fs::File::create(&errf).map_err(|e| (Fail::Other, e.to_string()))?;
+        // census: host.connect
         let mut c = crate::childenv::command(ssh::program());
-        c.args(ssh::base_args(p, Some(&ctl), to.as_secs()))
+        c.args(ssh::base_args(p, Some(ctl), to.as_secs()))
             .args([
                 "-o",
                 "ControlMaster=yes",
                 "-o",
-                "ControlPersist=900",
+                &format!("ControlPersist={persist}"),
                 "-N",
                 "-f",
                 "--",
@@ -228,6 +262,7 @@ impl Runtime {
         for x in gone {
             if let (Some(p), Ok(Some(c))) = (p, p.map(|p| self.rx.ctl_path(p)).unwrap_or(Ok(None)))
             {
+                // census: host.disconnect
                 let mut cmd = crate::childenv::command(ssh::program());
                 cmd.args(ssh::argv_forward(
                     p,

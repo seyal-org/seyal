@@ -11,6 +11,7 @@ pub type R<T> = Result<T, String>;
 
 /// The ssh program; `SEYAL_SSH` overrides it (tests and unusual installs).
 pub fn program() -> String {
+    // census: helper
     crate::remote::ssh_program()
 }
 
