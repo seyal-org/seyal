@@ -117,6 +117,28 @@ Use `host.connect` to reconnect after a drop. When you finish, `seyal --ctl host
 
 `remote.exec` takes an SSH destination, not a saved host ID. It does not use the saved port or key, so it reaches the default port 22 of whatever name you give. Use a saved host for `host.connect` and the forwards below, and test `remote.exec` against a host that SSH can reach with plain settings.
 
+## Environment labels and protected targets
+
+The development branch labels a pane with the environment it works on and protects the ones that matter. (**Not in release 2026.12.16**)
+
+- **Labels.** Seyal ships `dev`, `staging` and `prod`. Give a saved host its own label with `"environment":"prod"` in `host.add` or `host.edit`, or label whole groups and Kubernetes contexts in your configuration file. The pane header shows the label in its colour with its name. An SSH pane on the same destination as a saved host takes that host's label.
+- **Protected targets.** Only `prod` is protected out of the box. A protected pane shows a lock and the word **Protected** in its header. There, a paste of several lines always asks first and names the label, even inside a program that takes pasted text as data. Turning broadcast on in a tab with a protected pane, or adding one to a broadcast, opens a check that names each protected pane. Typing is never intercepted, and a single line pastes as usual.
+- **Agents.** An agent's or token's input and commands on a protected pane or host are refused with `protected_target`, unless you issued its grant with `"protected":true` (for example `seyal --ctl token.issue '{"label":"release agent","kind":"agent","subject":"release","scopes":["read","input","control"],"ttl_secs":3600,"protected":true}'`). A pane's own agent can still work in its own pane.
+- **One switch.** Turn all of this off under **Settings > General > Connections > Protect production targets** (`connections.protection`); the labels still show.
+
+```toml
+[environments.prod]
+display = "Production"
+groups = ["Production"]
+contexts = ["prod-eu"]
+
+[environments.dr]
+color = "#225588"
+protected = true
+```
+
+A table with a bad value is left out whole and listed by `seyal --ctl config check`. See the [Connections settings](/configure/config-reference/#connections).
+
 ## Preview a service on that machine
 
 If a development server on the remote machine listens on port 3000, you can open a local loopback forward and view it at `http://127.0.0.1:4300`. Use a free local listen port.

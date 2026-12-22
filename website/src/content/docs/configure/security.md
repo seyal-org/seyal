@@ -29,6 +29,10 @@ Tools started inside an ordinary pane, such as an MCP server for an agent, must 
 
 Key bindings run with your own authority when you press the key, so only you can change them (in the window, or with `seyal --ctl` from a terminal outside Seyal): a token or an agent cannot. A key binding, or a `[keys]` line in the configuration file, for a settings, approval or access action is refused; the config line is listed by `seyal --ctl config check` as not allowed and ignored. A binding saved by an earlier version for such an action is ignored too, and `seyal --ctl keys.doctor` lists it. (Not in release 2026.12.16)
 
+## Protected targets
+
+On the development branch, panes and hosts with a protected environment label (only `prod` by default) need more than an ordinary grant. A token or agent can send input to them, or run commands on them, only when you issued its grant with `"protected":true`; otherwise the call is refused with `protected_target`. A grant of another machine never can. You are asked before a paste of several lines, broadcast input or a broadcast reaches such a pane. One switch, `connections.protection`, turns this off. See [Environment labels](/terminal/connecting-machines/#environment-labels-and-protected-targets). (**Not in release 2026.12.16**)
+
 ## Where these checks apply
 
 - Release 2026.12.16 checks the `approve` scope on direct `settings.set` calls for the three keys above. Reload applies valid configuration values for those keys without an approval request.

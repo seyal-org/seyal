@@ -367,3 +367,16 @@ version = 1
 [shell]
 # Shell to start (empty: login shell) (text)
 # program = ""
+
+[connections]
+# Protect panes opened on a protected label (shipped: only `prod`; labels are the `[environments.<name>]` tables of the config file): a multi-line paste or broadcast into one asks first, and an agent's input or commands there need a grant that includes protected targets (`token.issue {protected:true}`). Ordinary typing is never intercepted. Off turns every protection off; labels still show (true or false)
+# protection = true
+#
+# Environment labels: one [environments.<name>] table each, over the shipped dev, staging
+# and prod (only prod protected). A saved host's own environment wins over its group.
+# [environments.prod]
+#   display = "Production"
+#   color = "#C8463D"
+#   protected = true
+#   groups = ["Production"]
+#   contexts = ["prod-eu"]

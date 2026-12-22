@@ -31,6 +31,8 @@ On the development branch, a new window checks the running service's `workspace.
 
 When upgrading from release 2026.12.16 to the development branch, reissue tokens from the older policy revision and recreate schedules and subscriptions tied to them. The service refuses tokens from an older policy revision and stops work stored under them. (**Not in release 2026.12.16** applies to this upgrade.)
 
+Protected targets are on by default on the development branch, and only `prod` is protected. An agent that must send input to, or run commands on, a pane or saved host labelled `prod` needs a grant issued with `"protected":true`; without it the call is refused with `protected_target`. Nothing is labelled until you label a saved host, group or Kubernetes context. See [Environment labels](/terminal/connecting-machines/#environment-labels-and-protected-targets). (**Not in release 2026.12.16**)
+
 Older pane credentials do not have a runtime ownership marker. Seyal preserves unmarked records for inspection and refuses one that exactly matches the former pane credential shape, since that exact shape could also have been a user grant. Restart the pane session to issue a marked replacement. Ordinary user grants are preserved even when they use a `pane-session:` subject.
 
 The token store now uses schema 2 to preserve pane-credential ownership. Older builds freeze this file without rewriting it. Do not use `state.rollback {"store":"tokens"}` or restore the old backup over `tokens.json`. For a cold downgrade, keep the schema 2 file intact, use a separate state copy with the older build, and reissue the grants needed there; mixed-version live handoff is unavailable for this store. (**Not in release 2026.12.16** applies to this change.)
