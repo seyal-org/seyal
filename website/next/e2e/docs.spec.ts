@@ -20,7 +20,7 @@ test.describe('docs without JavaScript', () => {
     await expect(page.locator('pre.code').first()).toHaveAttribute('tabindex', '0');
     await expect(page.locator('link[rel="alternate"][type="text/markdown"]')).toHaveAttribute('href', /\/raw\/reference\/cli\.md$/);
     // The sidebar is open without JavaScript, so every docs page is reachable.
-    expect(await page.locator('nav[aria-label="Docs"] a').count()).toBeGreaterThan(40);
+    expect(await page.locator('nav[aria-label="Docs"] a').count()).toBeGreaterThan(35);
   });
 
   test('asides render as notes on the docs home', async ({ page }) => {

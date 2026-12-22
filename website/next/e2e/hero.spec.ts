@@ -61,7 +61,7 @@ test.describe('hero without JavaScript', () => {
     await page.goto('/');
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('The terminal that keeps your work running.');
     await expect(page.getByText('Seyal is a native terminal for everyday command-line work.')).toBeVisible();
-    await expect(page.getByText('Preview. macOS Apple Silicon. No public release yet.')).toBeVisible();
+    await expect(page.getByText('Preview. macOS Apple Silicon. No public release yet: this page describes the development build.')).toBeVisible();
     await expect(page.getByText('Seyal is Tamil for action')).toBeVisible();
     await page.getByText('Seyal in 64 languages').click();
     await expect(page.locator('details li')).toHaveCount(64);

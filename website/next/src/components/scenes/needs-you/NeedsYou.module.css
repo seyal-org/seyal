@@ -45,9 +45,11 @@
   min-width: 0;
   max-width: 640px;
   padding: 14px;
-  border-radius: 16px;
+  /* Terminal-panel look of the earlier design: a thin ruled box, small corners, monospace labels. */
+  border-radius: 6px;
   background: var(--surface-card);
-  border: 1px solid var(--line);
+  border: 1px solid var(--text-secondary);
+  font-family: var(--mono);
   box-shadow: 0 18px 44px rgb(0 0 0 / 22%);
 }
 
@@ -74,8 +76,11 @@
 
 .hint {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 4px 8px;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .hint kbd {
@@ -107,7 +112,7 @@
   align-items: center;
   gap: 4px 12px;
   padding: 12px 14px;
-  border-radius: 12px;
+  border-radius: 4px;
   background: var(--surface-tray);
   outline: 2px solid transparent;
   outline-offset: -2px;

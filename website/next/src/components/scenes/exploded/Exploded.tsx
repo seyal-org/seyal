@@ -49,8 +49,8 @@ export function Exploded() {
               <li>
                 <h3>Close the window. The work stays.</h3>
                 <p>
-                  The service keeps running with no window, and reopening Seyal puts you back in the same panes. On the
-                  development branch closing may ask first; see below.
+                  The service keeps running with no window, and reopening Seyal puts you back in the same panes. Closing
+                  may ask first; see below.
                 </p>
               </li>
             </ol>
@@ -89,7 +89,7 @@ export function Exploded() {
         <ul>
           <li>
             <strong>Close the window:</strong> the shells keep running in the background service. Reopen Seyal to
-            return to them. On the development branch the default setting, <code>quit.behavior = &quot;ask&quot;</code>,
+            return to them. The default setting, <code>quit.behavior = &quot;ask&quot;</code>,
             asks when something is running: choose <em>Keep running in background and close</em>, or set it to{' '}
             <code>keep</code>.
           </li>
@@ -100,12 +100,8 @@ export function Exploded() {
           </li>
           <li>
             <strong>Stop the service</strong> (<em>Quit Seyal and End All Shells</em> in the palette&rsquo;s advanced
-            commands): the service ends its shells and keeps the saved layout. On the development branch Cmd+Q does
-            the same without asking when nothing is running.
-          </li>
-          <li>
-            <strong>A window started with <code>--local</code>:</strong> it hosts its own runtime, so its shells end
-            when it closes.
+            commands): the service ends its shells and keeps the saved layout. Cmd+Q does the same without asking
+            when nothing is running.
           </li>
           <li>
             <strong>Restart the service or the Mac:</strong> Seyal can restore the layout and working directories, with

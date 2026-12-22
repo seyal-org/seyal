@@ -54,7 +54,7 @@ export function Hero() {
               Read the docs
             </Link>
           </p>
-          <p className={styles.fine}>Preview. macOS Apple Silicon. No public release yet.</p>
+          <p className={styles.fine}>Preview. macOS Apple Silicon. No public release yet: this page describes the development build.</p>
         </div>
         <details className={styles.names}>
           <summary>Seyal in {langs.length} languages</summary>

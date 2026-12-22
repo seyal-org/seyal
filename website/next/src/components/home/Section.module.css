@@ -31,3 +31,25 @@
   font-size: 0.9rem;
   color: var(--text-secondary);
 }
+
+/* The '+' ruler of the earlier design, behind every section below the hero (the hero keeps its language field only).
+   One 72 px tile, a data: image (the policy allows img-src data:); dark and light have their own stroke colour. */
+.field {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='72' height='72'%3E%3Cpath d='M12 9v6M9 12h6' stroke='%23ffffff' stroke-opacity='.1' stroke-width='1' fill='none'/%3E%3C/svg%3E");
+  background-size: 72px 72px;
+}
+
+:global(:root[data-theme='light']) .field {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='72' height='72'%3E%3Cpath d='M12 9v6M9 12h6' stroke='%23000000' stroke-opacity='.14' stroke-width='1' fill='none'/%3E%3C/svg%3E");
+}
+
+@media (forced-colors: active) {
+  .field {
+    background-image: none;
+  }
+}
+
+/* Less empty space between the hero's disclosure and the first section. */
+.field > :first-child {
+  padding-top: clamp(24px, 5vh, 56px);
+}

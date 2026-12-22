@@ -35,7 +35,7 @@
   color: var(--i-done);
 }
 
-.chip[data-status='preview'] {
+.chip[data-status='development'] {
   color: var(--i-work);
 }
 

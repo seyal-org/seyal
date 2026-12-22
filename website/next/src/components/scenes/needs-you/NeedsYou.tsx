@@ -20,7 +20,7 @@ export function NeedsYou() {
         <h2 id="needs-title">Know which one needs you.</h2>
         <p>
           A build, a deploy, a log, a test, an agent: the programs you run are listed in one place. Very short-lived programs
-          and any you hide by name with <code>activity.ignore</code> are left out; on the development branch a foreground
+          and any you hide by name with <code>activity.ignore</code> are left out; a foreground
           program appears after it has run for 2 seconds. When Seyal can tell
           what an agent is doing, its row says so in words, and <kbd>⌘J</kbd> jumps to the next agent that is blocked.
         </p>
@@ -34,7 +34,7 @@ export function NeedsYou() {
         rows={rows}
         hint={
           <>
-            <kbd>⌘J</kbd> next blocked agent <ClaimChip id="jump-to-blocked" surface="home" />
+            <kbd>⌘J</kbd> next blocked agent <ClaimChip id="feature-attention" surface="home" />
           </>
         }
       />

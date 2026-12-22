@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
+import { docTitle } from '../site/docs-content.ts';
 import { FEATURES } from '../site/features.ts';
 import { gotoReady, storePrefs, watchViolations } from './helpers';
 
@@ -17,7 +18,7 @@ test.describe('features without JavaScript', () => {
       await expect(sec).toBeVisible();
       if (f.claim) await expect(sec.locator(`[data-claim="${f.claim}"]`)).toBeVisible();
       else await expect(sec.locator('[data-claim]')).toHaveCount(0);
-      await expect(sec.getByRole('link', { name: `Source: ${f.docsPath}` })).toHaveAttribute('href', new RegExp(`^/docs/.+/$`));
+      await expect(sec.getByRole('link', { name: `Source: ${docTitle(f.docsPath)}` })).toHaveAttribute('href', new RegExp(`^/docs/.+/$`));
     }
     const persist = page.locator('[data-demo="persist"]');
     await expect(persist).toContainText('export SEYAL_QUICKSTART=ready');

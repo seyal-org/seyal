@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { loadEnv } from '@/lib/env';
 import { DEMO_BY_ID } from '@site/feature-demos.ts';
 import { PLATFORM_ROWS, SHOT_COMMIT, docsHref, type Feature } from '@site/features.ts';
+import { docTitle } from '@site/docs-content.ts';
 import { DemoPlayer } from './DemoPlayer';
 import { ClaimChip } from '@/components/ClaimChip';
 import { AppPicture } from '@/components/scenes/AppPicture';
@@ -22,7 +23,7 @@ export function FeatureSection({ feature: f }: { feature: Feature }) {
           <div className={styles.featHead}>
             {f.claim ? <ClaimChip id={f.claim} surface="features" /> : null}
             <Link className={styles.textlink} href={docsHref(f.docsPath)}>
-              Source: {f.docsPath}
+              Source: {docTitle(f.docsPath)}
             </Link>
           </div>
           <h2 id={`${f.id}-h`}>
@@ -60,7 +61,7 @@ export function FeatureSection({ feature: f }: { feature: Feature }) {
               {sources.map((s, i) => (
                 <span key={s}>
                   {i > 0 ? ', ' : ''}
-                  <Link href={docsHref(s)}>{s}</Link>
+                  <Link href={docsHref(s)}>{docTitle(s)}</Link>
                 </span>
               ))}
             </p>
