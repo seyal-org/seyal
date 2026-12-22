@@ -264,7 +264,7 @@ fn shell_quote(path: &Path) -> String {
 fn upgrade_failure(error: &ClientError, exe: &Path, session: Option<&str>) -> String {
     let next = match error {
         ClientError::Service(e) if e.code == "busy" => {
-            "Resolve the reported handoff blocker, then relaunch.".to_owned()
+            "Finish or stop the running job, then relaunch. Stopping or restarting the older service ends its shells, so do that only if it is acceptable.".to_owned()
         }
         ClientError::Service(e)
             if e.code == "not_found" && e.message.contains("no live sessions") =>
@@ -682,7 +682,11 @@ mod tests {
         let busy = ClientError::Service(seyal_protocol::ErrorBody::new("busy", "1 job(s) running"));
         let busy = upgrade_failure(&busy, exe, None);
         assert!(
-            busy.contains("Resolve the reported handoff blocker"),
+            busy.contains("Finish or stop the running job, then relaunch."),
+            "{busy}"
+        );
+        assert!(
+            busy.contains("ends its shells, so do that only if it is acceptable"),
             "{busy}"
         );
         assert!(!busy.contains("--stop-all"), "{busy}");
