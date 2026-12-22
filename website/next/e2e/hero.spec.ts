@@ -78,12 +78,12 @@ test.describe('hero canvas', () => {
     await gotoReady(page, '/');
     await expect(live(page)).toBeAttached({ timeout: 15_000 });
     await expect(idle(page)).toBeAttached({ timeout: 15_000 });
-    const png = await page.locator('canvas[aria-hidden="true"]').screenshot();
+    const png = await page.locator('canvas[aria-hidden="true"]').first().screenshot();
     const ink = await inkOf(page, png);
     expect(ink.colours).toBeGreaterThan(40);
     expect(ink.lit).toBeGreaterThan(0.1);
     await expect(page.locator('[data-word]')).toBeHidden();
-    await expect(page.locator('canvas')).toHaveAttribute('aria-hidden', 'true');
+    await expect(page.locator('canvas').first()).toHaveAttribute('aria-hidden', 'true');
     expect(await watch.violations()).toEqual([]);
   });
 
@@ -118,7 +118,7 @@ test.describe('hero canvas', () => {
     const frames = await countFrames(page);
     await gotoReady(page, '/');
     await expect(idle(page)).toBeAttached({ timeout: 15_000 });
-    const box = (await page.locator('canvas').boundingBox())!;
+    const box = (await page.locator('canvas').first().boundingBox())!;
     const tip = page.locator('[aria-hidden="true"][data-show]');
     await frames.reset();
     let found = false;
@@ -166,7 +166,7 @@ test.describe('hero canvas', () => {
     await expect(page.locator('[data-layer="static"]')).toBeAttached();
     await page.waitForTimeout(2500);
     await expect(page.locator('[data-word]')).toBeVisible();
-    expect(await page.locator('canvas').evaluate((c) => ((c as HTMLCanvasElement).getContext('webgl2') as WebGL2RenderingContext).isContextLost())).toBe(true);
+    expect(await page.locator('canvas').first().evaluate((c) => ((c as HTMLCanvasElement).getContext('webgl2') as WebGL2RenderingContext).isContextLost())).toBe(true);
     // the pointer listeners are gone: moving over the window never shows a tooltip
     const box = (await page.locator('[data-layer]').boundingBox())!;
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
@@ -207,7 +207,7 @@ test.describe('hero canvas', () => {
   test('the tooltip goes away when the page scrolls', async ({ page }) => {
     await gotoReady(page, '/');
     await expect(idle(page)).toBeAttached({ timeout: 15_000 });
-    const box = (await page.locator('canvas').boundingBox())!;
+    const box = (await page.locator('canvas').first().boundingBox())!;
     let found = false;
     for (let x = box.x + box.width * 0.12; x < box.x + box.width * 0.9 && !found; x += 17) {
       await page.mouse.move(x, box.y + box.height * 0.5);
@@ -241,14 +241,14 @@ test.describe('hero canvas', () => {
     await page.setViewportSize({ width: 1200, height: 800 });
     await gotoReady(page, '/');
     await expect(idle(page)).toBeAttached({ timeout: 15_000 });
-    const css = await page.locator('canvas').evaluate((c) => c.clientWidth);
-    const before = await page.locator('canvas').evaluate((c) => (c as HTMLCanvasElement).width);
+    const css = await page.locator('canvas').first().evaluate((c) => c.clientWidth);
+    const before = await page.locator('canvas').first().evaluate((c) => (c as HTMLCanvasElement).width);
     expect(before).toBe(css);
     const cdp = await page.context().newCDPSession(page);
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1200, height: 800, deviceScaleFactor: 2, mobile: false });
     await expect.poll(() => page.evaluate(() => window.devicePixelRatio)).toBe(2);
     await page.evaluate(() => (window as unknown as { __fireDpr: () => void }).__fireDpr());
-    await expect.poll(() => page.locator('canvas').evaluate((c) => (c as HTMLCanvasElement).width), { timeout: 15_000 }).toBeGreaterThan(before * 1.8);
+    await expect.poll(() => page.locator('canvas').first().evaluate((c) => (c as HTMLCanvasElement).width), { timeout: 15_000 }).toBeGreaterThan(before * 1.8);
     await expect(page.locator('[data-layer="canvas"]')).toBeAttached();
   });
 
@@ -256,7 +256,7 @@ test.describe('hero canvas', () => {
     await page.emulateMedia({ forcedColors: 'active' });
     await gotoReady(page, '/');
     await expect(live(page)).toBeAttached({ timeout: 15_000 });
-    await expect(page.locator('canvas')).toBeHidden();
+    await expect(page.locator('canvas').first()).toBeHidden();
     await expect(page.locator('[data-word]')).toBeVisible();
     const color = await page.locator('[data-word]').evaluate((e) => getComputedStyle(e, '::after').color);
     expect(color).not.toBe('rgba(0, 0, 0, 0)');
@@ -286,12 +286,12 @@ test.describe('hero canvas', () => {
     await expect(idle(page)).toBeAttached();
     await page.waitForTimeout(300);
     await frames.reset();
-    const box = (await page.locator('canvas').boundingBox())!;
+    const box = (await page.locator('canvas').first().boundingBox())!;
     for (let x = box.x + 40; x < box.x + box.width - 40; x += 60) await page.mouse.move(x, box.y + box.height * 0.5);
     await page.waitForTimeout(500);
     expect(await frames.read()).toEqual({ raf: 0, draws: 0 });
     await expect(page.locator('[data-show]')).toHaveCount(0);
-    const ink = await inkOf(page, await page.locator('canvas').screenshot());
+    const ink = await inkOf(page, await page.locator('canvas').first().screenshot());
     expect(ink.lit).toBeGreaterThan(0.1); // the final frame, not the empty first frame of the intro
   });
 
@@ -301,7 +301,7 @@ test.describe('hero canvas', () => {
     await expect(live(page)).toBeAttached({ timeout: 15_000 });
     await page.getByRole('button', { name: 'Motion' }).click();
     await expect(page.locator('html')).toHaveAttribute('data-motion', 'on');
-    const box = (await page.locator('canvas').boundingBox())!;
+    const box = (await page.locator('canvas').first().boundingBox())!;
     let found = false;
     for (let x = box.x + box.width * 0.12; x < box.x + box.width * 0.9 && !found; x += 17) {
       await page.mouse.move(x, box.y + box.height * 0.5);
@@ -313,12 +313,12 @@ test.describe('hero canvas', () => {
   test('keyboard: the canvas takes no focus and Tab reaches the buttons', async ({ page }) => {
     await gotoReady(page, '/');
     await expect(live(page)).toBeAttached({ timeout: 15_000 });
-    expect(await page.locator('canvas').evaluate((c) => c.tabIndex)).toBe(-1);
+    expect(await page.locator('canvas').first().evaluate((c) => c.tabIndex)).toBe(-1);
     await page.getByRole('link', { name: 'See the difference' }).focus();
     await page.keyboard.press('Tab');
-    await expect(page.getByRole('link', { name: 'Read the docs' })).toBeFocused();
+    await expect(page.getByRole('link', { name: 'Read the docs' }).first()).toBeFocused();
     await page.keyboard.press('Tab');
-    await expect(page.getByRole('link', { name: 'Read the docs' })).not.toBeFocused();
+    await expect(page.getByRole('link', { name: 'Read the docs' }).first()).not.toBeFocused();
   });
 
   test('resizing keeps the canvas filled and idle afterwards', async ({ page }) => {
@@ -329,7 +329,7 @@ test.describe('hero canvas', () => {
     await page.setViewportSize({ width: 700, height: 900 });
     await expect.poll(async () => (await frames.read()).draws, { timeout: 5000 }).toBeGreaterThan(1);
     await page.waitForTimeout(600);
-    const ink = await inkOf(page, await page.locator('canvas').screenshot());
+    const ink = await inkOf(page, await page.locator('canvas').first().screenshot());
     expect(ink.lit).toBeGreaterThan(0.1);
     await frames.reset();
     await page.waitForTimeout(1500);
@@ -368,7 +368,7 @@ test.describe('drawn silhouette matches the intended letters', () => {
       await gotoReady(page, '/');
       await expect(idle(page)).toBeAttached({ timeout: 15_000 });
       const profile = heroProfile(width, height, width < 600);
-      const png = (await page.locator('canvas').screenshot()).toString('base64');
+      const png = (await page.locator('canvas').first().screenshot()).toString('base64');
       const iou = await page.evaluate(
         async ({ b64, face, sans }) => {
           const info = (window as unknown as { __cellfield: { inspect(): { cols: number; rows: number; cw: number; ch: number; dpr: number; cov: number[] } } }).__cellfield.inspect();

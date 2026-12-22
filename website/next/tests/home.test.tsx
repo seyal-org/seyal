@@ -28,7 +28,7 @@ describe('Home hero (server-rendered content)', () => {
     renderHome();
     expect(screen.getByText('Preview. macOS Apple Silicon. No public release yet.')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'See the difference' })).toHaveAttribute('href', '#compare');
-    expect(screen.getByRole('link', { name: 'Read the docs' })).toHaveAttribute('href', expect.stringMatching(/^\/docs\/?$/));
+    expect(screen.getAllByRole('link', { name: 'Read the docs' })[0]).toHaveAttribute('href', expect.stringMatching(/^\/docs\/?$/));
     expect(document.getElementById('compare')).not.toBeNull();
   });
 

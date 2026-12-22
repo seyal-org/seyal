@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test';
 import { PAGES } from '../site/nav.ts';
+import { PENDING_ROUTES } from '../site/pending-routes.ts';
 
 // Routes that the registry lists but later slices build: the router prefetches them and gets a 404 until then.
 const PENDING = new Set(PAGES.map((p) => p.href));
@@ -18,7 +19,8 @@ export async function watchViolations(page: Page, selfPath?: string) {
     if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) errors.push(m.text());
   });
   page.on('response', (r) => {
-    if (r.status() >= 400 && !PENDING.has(new URL(r.url()).pathname) && new URL(r.url()).pathname !== selfPath) {
+    if (r.status() >= 400 && !PENDING.has(new URL(r.url()).pathname) &&
+      !PENDING_ROUTES.some((p) => new URL(r.url()).pathname.startsWith(p.prefix)) && new URL(r.url()).pathname !== selfPath) {
       errors.push(`${r.status()} ${r.url()}`);
     }
   });
