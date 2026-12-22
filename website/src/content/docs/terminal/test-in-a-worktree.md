@@ -25,7 +25,7 @@ git add . && git commit -qm "first commit"
 seyal --ctl worktree.create '{"repo":"'"$PWD"'","name":"fix-login"}'
 ```
 
-Expected result: a JSON reply with `"branch": "seyal/fix-login"` and a `"path"` ending in `worktrees/fix-login`. The checkout lives inside the repository, on a new branch named `seyal/<name>`. Add `"open":true` to also open a tab in it.
+Expected result: a JSON reply with `"branch": "seyal/fix-login"` and a `"path"` ending in `worktrees/fix-login`. The checkout lives inside the repository, on a new branch named `seyal/<name>`. Add `"open":true` to also open a tab in it. **Not in release 2026.12.16:** for a bare repository the checkout goes beside it as `<parent>/<name>` (a folder that must not exist yet, your home folder if the bare repository sits there), and `worktree.remove` only takes worktrees Seyal created there.
 
 Check it with `worktree.list`:
 

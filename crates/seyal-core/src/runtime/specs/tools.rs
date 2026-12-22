@@ -70,8 +70,14 @@ pub(super) const SPECS: &[ActionSpec] = &[
         params: "{task, result, token?}",
     },
     ActionSpec {
+        name: "worktree.repositories",
+        description: "Repositories to choose from for a worktree: those of the local panes and those where Seyal created a worktree, each listed once by its main root, with the focused pane's first; worktrees:true adds each one's linked worktrees; truncated is true when the list was capped or the read ran out of time. Refused to a caller limited to certain panes, sessions or hosts",
+        scope: "read",
+        params: "{worktrees?:bool}",
+    },
+    ActionSpec {
         name: "worktree.create",
-        description: "Create a git worktree (default <repo>/worktrees/<name> on new branch seyal/<name>); an explicit branch that exists is used as it is, an explicit path must be new or empty; records provenance (group, by, base); open:true also opens a tab in it (focus:true activates it)",
+        description: "Create a git worktree (default <repo>/worktrees/<name> on new branch seyal/<name>; for a bare repository the folder beside it, <parent>/<name>, which must not exist yet and can be your home folder if the bare repository sits there; remove only takes worktrees Seyal recorded in a bare repository); an explicit branch that exists is used as it is, an explicit path must be new or empty; records provenance (group, by, base); open:true also opens a tab in it (focus:true activates it)",
         scope: "control",
         params: "{repo, name, base?, branch?, path?, group?, by?, open?, workspace?, focus?}",
     },

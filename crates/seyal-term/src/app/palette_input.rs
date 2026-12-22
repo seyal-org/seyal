@@ -526,7 +526,8 @@ impl App {
         let need_presets = name == "agent.start";
         let need_args = !need_presets && row["args"].is_null();
         let need_agents = self.palette_agents.is_empty();
-        if !(need_presets || need_args || need_agents) {
+        let need_repositories = worktree_flow::is_worktree_form(&name);
+        if !(need_presets || need_args || need_agents || need_repositories) {
             return self.finish_palette_action(name, row.clone(), from_list, Value::Null);
         }
         self.prep_seq += 1;
@@ -551,6 +552,16 @@ impl App {
             }
             if need_agents {
                 out["agents"] = worker.call("agent.list", json!({})).unwrap_or(Value::Null);
+            }
+            // Read on the worker, never on the event thread: a missing folder or a slow disk
+            // only delays this form. Remove also needs each repository's worktrees.
+            if need_repositories {
+                out["repositories"] = worker
+                    .call(
+                        "worktree.repositories",
+                        json!({"worktrees": ask == "worktree.remove"}),
+                    )
+                    .unwrap_or(Value::Null);
             }
             let _ = tx.send((id, out));
             if let Some(proxy) = proxy {
@@ -585,7 +596,8 @@ impl App {
         if let Some(agents) = fetched["agents"].as_array() {
             self.palette_agents = agents.clone();
         }
-        let ctx = self.form_context();
+        let mut ctx = self.form_context();
+        worktree_flow::add_repositories(&mut ctx, &fetched["repositories"]);
         if name == "agent.start" {
             let presets = fetched["presets"].as_array().cloned().unwrap_or_default();
             let mut form = agent_form::start_agent(presets, &ctx);
@@ -614,6 +626,9 @@ impl App {
         }
         let row = &full;
         let mut form = form_build::generic(row, &ctx);
+        if name == "worktree.remove" {
+            worktree_flow::shape_remove(&mut form, &fetched["repositories"]);
+        }
         form.confirm = row["args"]
             .as_array()
             .into_iter()
@@ -659,6 +674,19 @@ impl App {
             }
             (name.clone(), agent_ui::shape_params(&name, values))
         };
+        if form.kind == form::Kind::Created {
+            self.open_created_worktree(&form);
+            return;
+        }
+        if worktree_flow::is_worktree_form(&name) && !form.confirm {
+            // The form stays up, with what was typed, until Core answers.
+            if let Some(open) = self.form.as_mut() {
+                open.busy = true;
+            }
+            self.launch_action(name, params);
+            self.force_dirty = true;
+            return;
+        }
         self.form = None;
         if form.confirm {
             self.open_confirm(&name, params);
@@ -670,7 +698,7 @@ impl App {
     }
 
     fn submit_form(&mut self) {
-        if let Some(form) = self.form.clone() {
+        if let Some(form) = self.form.clone().filter(|f| !f.busy) {
             self.run_form(form);
         }
     }
@@ -722,6 +750,9 @@ impl App {
         {
             field.text = path;
             field.error = None;
+            if let Some(form) = self.form.as_mut() {
+                form.field_changed(at);
+            }
         }
         self.force_dirty = true;
     }

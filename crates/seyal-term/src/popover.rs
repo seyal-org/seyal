@@ -282,6 +282,16 @@ mod palette_ui;
 pub(super) use form_ui::Hit as FormHit;
 pub(super) use palette_ui::Hit as PaletteHit;
 
+/// The long list of the open form under the pointer: field, first row drawn, rows drawn.
+pub(super) fn form_wheel_target(
+    app: &App,
+    width: f32,
+    height: f32,
+    pointer: super::scene::Point,
+) -> Option<(usize, usize, usize)> {
+    form_ui::wheel_target(app, width, height, pointer)
+}
+
 pub(super) fn form_hit(
     app: &App,
     width: f32,

@@ -205,6 +205,7 @@ pub(super) const EFFECTS: &[(Effect, &[&str])] = &[
             "workspace.get",
             "workspace.list",
             "worktree.list",
+            "worktree.repositories",
             "browser.list",
             "browser.snapshot",
             "browser.wait",

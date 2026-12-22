@@ -23,6 +23,64 @@ const OPTION: f32 = 30.0;
 const NOTE: f32 = 18.0;
 const GAP: f32 = 10.0;
 const GLYPH: f32 = 7.4;
+/// Average advance of the 13 pt text a path and a badge are drawn in (GLYPH is for 14 pt labels).
+const SMALL_GLYPH: f32 = 6.4;
+/// Known repositories shown under a repository box; the list scrolls to keep the chosen one in view.
+const REPOSITORY_ROWS: usize = 5;
+
+/// A path as a person reads it: under the home folder as `~/...`, and when still too long for
+/// `width` pixels cut in the middle, so the end (the part that tells folders apart) stays.
+fn fit_path(path: &str, width: f32) -> String {
+    let shown = crate::app::tabstrip::tilde_path(path);
+    let room = (width / SMALL_GLYPH).max(8.0) as usize;
+    let chars: Vec<char> = shown.chars().collect();
+    if chars.len() <= room {
+        return shown;
+    }
+    let tail = room * 2 / 3;
+    let head = room - tail - 1;
+    let start: String = chars[..head].iter().collect();
+    let end: String = chars[chars.len() - tail..].iter().collect();
+    format!("{start}\u{2026}{end}")
+}
+
+/// The options to draw of a list of `count` with `at` chosen: the first one shown, and how many.
+/// A list that fits `room` (the height the whole field may take) and is under `cap` rows is shown
+/// whole; a longer one shows a window that keeps `at` in view, or stays where the person
+/// scrolled it (`browsing`). `held` is where the window was.
+fn option_window(
+    count: usize,
+    at: usize,
+    cap: usize,
+    room: f32,
+    fixed: f32,
+    (held, browsing): (usize, bool),
+) -> (usize, usize) {
+    let fits = ((room - fixed - LABEL - NOTE - GAP) / OPTION)
+        .floor()
+        .max(1.0) as usize;
+    let shown = count.min(cap).min(fits);
+    let first = if browsing {
+        held
+    } else {
+        crate::app::kit::keep_in_view(held, at, count, shown)
+    };
+    (first.min(count - shown), shown)
+}
+
+/// The rows of a repository list or a picker to draw: the first one shown, and how many. The
+/// window is kept on the field so the next draw starts from it.
+fn list_window(field: &Field, room: f32) -> (usize, usize) {
+    let count = field.options().len();
+    let (at, cap, fixed) = match &field.control {
+        Control::Repository(_) => (field.repository_at().unwrap_or(0), REPOSITORY_ROWS, INPUT),
+        _ => (if field.unset { 0 } else { field.index }, usize::MAX, 0.0),
+    };
+    let held = (field.window.get(), field.browsing);
+    let (first, shown) = option_window(count, at, cap, room, fixed, held);
+    field.window.set(first);
+    (first, shown)
+}
 
 /// Where one field's parts are.
 pub(super) struct FieldBox {
@@ -31,6 +89,8 @@ pub(super) struct FieldBox {
     pub control: UiRect,
     /// One rect per option of a choice or picker.
     pub options: Vec<UiRect>,
+    /// The option the first rect is for (a repository list shows a window of its options).
+    pub first_option: usize,
     /// Choose… for a folder, or the minus of a number stepper.
     pub aux: Option<UiRect>,
     /// The plus of a number stepper.
@@ -67,10 +127,13 @@ fn header(form: &Form) -> f32 {
         }
 }
 
-fn control_height(field: &Field) -> f32 {
+fn control_height(field: &Field, room: f32) -> f32 {
     match &field.control {
         Control::Choice(_) => OPTION,
-        Control::Pick(options) => OPTION * options.len().max(1) as f32,
+        Control::Pick(options) => {
+            OPTION * list_window(field, room).1.max(1).min(options.len().max(1)) as f32
+        }
+        Control::Repository(_) => INPUT + OPTION * list_window(field, room).1 as f32,
         Control::Toggle => 28.0,
         _ => INPUT,
     }
@@ -92,12 +155,43 @@ fn note_height(field: &Field) -> f32 {
     }
 }
 
-fn field_height(field: &Field) -> f32 {
-    LABEL + control_height(field) + note_height(field) + GAP
+fn field_height(field: &Field, room: f32) -> f32 {
+    LABEL + control_height(field, room) + note_height(field) + GAP
+}
+
+/// What a badge (12 pt, right-aligned) takes from the row.
+fn badge_width(label: &str) -> f32 {
+    label.chars().count() as f32 * SMALL_GLYPH + 16.0
 }
 
 fn option_width(label: &str) -> f32 {
     label.chars().count() as f32 * GLYPH + 26.0
+}
+
+/// The height a field may take within `room`, the space for all fields. A picker that must be
+/// windowed gets what the other fields leave (they keep their rows, so the repository stays in
+/// view), but never less than three rows; only then does the form fall back to scrolling fields.
+fn budget(form: &Form, index: usize, room: f32) -> f32 {
+    if !matches!(form.fields[index].control, Control::Pick(_)) {
+        return room;
+    }
+    let least = LABEL + NOTE + GAP + 3.0 * OPTION;
+    let others: f32 = form
+        .fields
+        .iter()
+        .enumerate()
+        .filter(|(j, _)| *j != index)
+        .map(|(_, f)| match f.control {
+            Control::Pick(_) => field_height(f, least),
+            _ => field_height(f, room),
+        })
+        .sum();
+    (room - others).max(least)
+}
+
+/// The height of field `index` of `form` within `room`.
+fn field_h(form: &Form, index: usize, room: f32) -> f32 {
+    field_height(&form.fields[index], budget(form, index, room))
 }
 
 /// The first field to draw so the focused one is visible within `room`.
@@ -107,13 +201,13 @@ fn first_field(form: &Form, room: f32) -> usize {
         return 0;
     }
     let mut first = at;
-    let mut used = field_height(&form.fields[at]);
-    while first > 0 && used + field_height(&form.fields[first - 1]) <= room {
+    let mut used = field_h(form, at, room);
+    while first > 0 && used + field_h(form, first - 1, room) <= room {
         first -= 1;
-        used += field_height(&form.fields[first]);
+        used += field_h(form, first, room);
     }
     // From the top whenever everything above fits too.
-    if form.fields[..first].iter().map(field_height).sum::<f32>() + used <= room {
+    if (0..first).map(|i| field_h(form, i, room)).sum::<f32>() + used <= room {
         first = 0;
     }
     first
@@ -131,14 +225,16 @@ pub(super) fn layout(form: &Form, width: f32, height: f32) -> Layout {
     let mut used = 0.0;
     let mut fields = Vec::new();
     for (index, field) in form.fields.iter().enumerate().skip(first) {
-        if used + field_height(field) > room {
+        let share = budget(form, index, room);
+        if used + field_height(field, share) > room {
             break;
         }
         let top = y;
         let label = [x, top, inner, LABEL];
         let control_y = top + LABEL;
-        let control_h = control_height(field);
+        let control_h = control_height(field, share);
         let mut options = Vec::new();
+        let mut first_option = 0;
         let mut aux = None;
         let mut aux2 = None;
         let mut control = [x, control_y, inner, control_h];
@@ -152,31 +248,42 @@ pub(super) fn layout(form: &Form, width: f32, height: f32) -> Layout {
                 }
                 control[2] = (at - x).min(inner);
             }
-            Control::Pick(list) => {
-                for i in 0..list.len() {
+            Control::Pick(_) => {
+                let (first, shown) = list_window(field, share);
+                first_option = first;
+                for i in 0..shown {
                     options.push([x, control_y + i as f32 * OPTION, inner, OPTION]);
                 }
             }
             Control::Folder => aux = Some([x + inner - 96.0, control_y, 96.0, INPUT]),
+            Control::Repository(_) => {
+                aux = Some([x + inner - 96.0, control_y, 96.0, INPUT]);
+                let (first, shown) = list_window(field, share);
+                first_option = first;
+                for i in 0..shown {
+                    options.push([x, control_y + INPUT + i as f32 * OPTION, inner, OPTION]);
+                }
+            }
             Control::Number { .. } => {
                 control[2] = 160.0;
                 aux = Some([x + 164.0, control_y, INPUT, INPUT]);
                 aux2 = Some([x + 164.0 + INPUT + 4.0, control_y, INPUT, INPUT]);
             }
             Control::Toggle => control[2] = 48.0,
-            Control::Text => {}
+            Control::Text | Control::Value => {}
         }
         fields.push(FieldBox {
             index,
             label,
             control,
             options,
+            first_option,
             aux,
             aux2,
             note: [x, control_y + control_h + 2.0, inner, NOTE],
         });
-        y += field_height(field);
-        used += field_height(field);
+        y += field_height(field, share);
+        used += field_height(field, share);
     }
     let body = used.max(40.0);
     let panel_h = head + body + GAP + FOOTER;
@@ -214,6 +321,27 @@ pub(super) fn layout(form: &Form, width: f32, height: f32) -> Layout {
     }
 }
 
+/// The long list under `p`, for the wheel: its field, the first row drawn and how many are drawn.
+pub(super) fn wheel_target(
+    app: &App,
+    width: f32,
+    height: f32,
+    p: crate::app::scene::Point,
+) -> Option<(usize, usize, usize)> {
+    let form = app.form.as_ref()?;
+    let l = layout(form, width, height);
+    l.fields.iter().find_map(|f| {
+        let (top, last) = (f.options.first()?, f.options.last()?);
+        let area = [top[0], top[1], top[2], last[1] + last[3] - top[1]];
+        let long = f.options.len() < form.fields[f.index].options().len();
+        (long && crate::app::scene::contains(area, p)).then_some((
+            f.index,
+            f.first_option,
+            f.options.len(),
+        ))
+    })
+}
+
 pub(super) fn hit(app: &App, width: f32, height: f32, p: crate::app::scene::Point) -> Option<Hit> {
     let form = app.form.as_ref()?;
     let l = layout(form, width, height);
@@ -230,7 +358,7 @@ pub(super) fn hit(app: &App, width: f32, height: f32, p: crate::app::scene::Poin
     for f in &l.fields {
         if f.aux.is_some_and(inside) {
             return Some(match form.fields[f.index].control {
-                Control::Folder => Hit::Choose(f.index),
+                Control::Folder | Control::Repository(_) => Hit::Choose(f.index),
                 _ => Hit::Minus(f.index),
             });
         }
@@ -238,7 +366,7 @@ pub(super) fn hit(app: &App, width: f32, height: f32, p: crate::app::scene::Poin
             return Some(Hit::Plus(f.index));
         }
         if let Some(o) = f.options.iter().position(|r| inside(*r)) {
-            return Some(Hit::Field(f.index, Some(o)));
+            return Some(Hit::Field(f.index, Some(f.first_option + o)));
         }
         if inside(f.control) {
             return Some(Hit::Field(f.index, None));
@@ -362,6 +490,86 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
         text(scene, f.label, label, colors.primary, 13.0, true);
         match &field.control {
             Control::Text => input_box(scene, f.control, field, focused, &app.preedit, colors),
+            Control::Value => {
+                let shown = if field.key == "path" {
+                    fit_path(&field.text, f.control[2])
+                } else {
+                    field.text.clone()
+                };
+                text(scene, f.control, shown, colors.primary, 14.0, false)
+            }
+            Control::Repository(options) => {
+                let mut box_rect = [f.control[0], f.control[1], f.control[2], INPUT];
+                box_rect[2] -= 104.0;
+                // Not being edited, the folder reads as a short path that keeps its end.
+                if focused {
+                    input_box(scene, box_rect, field, focused, &app.preedit, colors);
+                } else {
+                    let mut shown = field.clone();
+                    shown.text = fit_path(&field.text, box_rect[2] - 2.0 * GUTTER);
+                    input_box(scene, box_rect, &shown, focused, &app.preedit, colors);
+                }
+                if let Some(a) = f.aux {
+                    if focused && form.on_choose {
+                        shape(scene, a, CLEAR, colors.chrome.accent, 8.0, 0.0);
+                    }
+                    paint_text(
+                        scene,
+                        UiText {
+                            rect: a,
+                            text: "Choose\u{2026}".into(),
+                            color: colors.chrome.accent,
+                            size: 14.0,
+                            weight: true,
+                            align_center: true,
+                            ..Default::default()
+                        },
+                    );
+                }
+                let chosen = field.repository_at();
+                for (k, r) in f.options.iter().enumerate() {
+                    let i = f.first_option + k;
+                    let Some(o) = options.get(i) else { break };
+                    let on = chosen == Some(i);
+                    if on {
+                        shape(
+                            scene,
+                            *r,
+                            tokens::accent_tint(colors.surface, colors.chrome.accent),
+                            CLEAR,
+                            7.0,
+                            0.0,
+                        );
+                    }
+                    let label = [r[0] + 10.0, r[1], 150.0, r[3]];
+                    text(scene, label, o.label.as_str(), colors.primary, 14.0, true);
+                    let badge_w = o.badge.as_ref().map_or(0.0, |b| badge_width(b));
+                    if let Some(detail) = &o.detail {
+                        let room = (r[2] - 10.0 - 150.0 - badge_w - 12.0).max(0.0);
+                        text(
+                            scene,
+                            [label[0] + 150.0, r[1], room, r[3]],
+                            fit_path(detail, room),
+                            colors.muted,
+                            13.0,
+                            false,
+                        );
+                    }
+                    if let Some(badge) = &o.badge {
+                        paint_text(
+                            scene,
+                            UiText {
+                                rect: [r[0] + r[2] - badge_w - 8.0, r[1], badge_w, r[3]],
+                                text: badge.clone(),
+                                color: colors.chrome.accent,
+                                size: 12.0,
+                                align_right: true,
+                                ..Default::default()
+                            },
+                        );
+                    }
+                }
+            }
             Control::Folder => {
                 let mut box_rect = f.control;
                 box_rect[2] -= 104.0;
@@ -424,7 +632,9 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
                 );
             }
             Control::Choice(options) => {
-                for (i, (o, r)) in options.iter().zip(&f.options).enumerate() {
+                for (k, r) in f.options.iter().enumerate() {
+                    let i = f.first_option + k;
+                    let Some(o) = options.get(i) else { break };
                     let on = i == field.index && !field.unset;
                     let fill = if on {
                         tokens::accent_tint(colors.surface, colors.chrome.accent)
@@ -466,7 +676,9 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
                         false,
                     );
                 }
-                for (i, (o, r)) in options.iter().zip(&f.options).enumerate() {
+                for (k, r) in f.options.iter().enumerate() {
+                    let i = f.first_option + k;
+                    let Some(o) = options.get(i) else { break };
                     let on = i == field.index && !field.unset;
                     if on {
                         shape(
@@ -508,7 +720,7 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
                     }
                     let label = [r[0] + 34.0, r[1], 150.0, r[3]];
                     text(scene, label, o.label.as_str(), ink, 14.0, true);
-                    let badge_w = o.badge.as_ref().map_or(0.0, |b| option_width(b));
+                    let badge_w = o.badge.as_ref().map_or(0.0, |b| badge_width(b));
                     if let Some(detail) = &o.detail {
                         text(
                             scene,
@@ -518,7 +730,11 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
                                 (r[2] - 34.0 - 150.0 - badge_w - 12.0).max(0.0),
                                 r[3],
                             ],
-                            detail.as_str(),
+                            &if detail.starts_with('/') {
+                                fit_path(detail, (r[2] - 34.0 - 150.0 - badge_w - 12.0).max(0.0))
+                            } else {
+                                detail.clone()
+                            },
                             colors.muted,
                             13.0,
                             false,
@@ -543,6 +759,22 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
                     }
                 }
             }
+        }
+        // A list with rows beyond the ones drawn shows it, as the palette does.
+        let total = field.options().len();
+        if let (Some(top), Some(last)) = (f.options.first(), f.options.last())
+            && f.options.len() < total
+            && !matches!(field.control, Control::Choice(_))
+        {
+            crate::app::kit::scroll_affordance(
+                scene,
+                [top[0], top[1], top[2], last[1] + last[3] - top[1]],
+                f.first_option,
+                f.options.len(),
+                total,
+                crate::app::kit::surface_fill(colors.chrome),
+                colors.chrome,
+            );
         }
         if let Some(err) = &field.error {
             text(
@@ -582,7 +814,7 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
     super::button(
         scene,
         l.cancel,
-        "Cancel",
+        form.cancel.as_str(),
         ButtonKind::Secondary,
         form.focus == form.cancel_stop(),
         false,
@@ -594,13 +826,16 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
         &run_label(form),
         ButtonKind::Primary,
         form.focus == form.submit_stop(),
-        form.blocked.is_some(),
+        form.blocked.is_some() || form.busy,
         colors,
     );
 }
 
 /// "Start claude" style: the submit word plus the chosen agent, when the form picks one.
 fn run_label(form: &Form) -> String {
+    if form.busy {
+        return "Working\u{2026}".into();
+    }
     match form.kind {
         crate::app::form::Kind::StartAgent { .. } => {
             form.fields.first().and_then(Field::picked).map_or_else(

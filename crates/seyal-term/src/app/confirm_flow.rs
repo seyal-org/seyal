@@ -23,6 +23,9 @@ impl App {
             .rt
             .call(name, params)
             .unwrap_or_else(|e| json!({"error":{"code":e.code,"message":e.message}}));
+        if self.worktree_form_complete(name, &reply) {
+            return;
+        }
         if name == "worktree.remove" {
             self.worktree_removed(&reply);
         }

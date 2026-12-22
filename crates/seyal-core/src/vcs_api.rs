@@ -55,6 +55,7 @@ struct At {
 fn ge(e: String) -> crate::proto::ErrorBody {
     match e.split_once(": ") {
         Some(("untrusted_ownership", m)) => err("untrusted_ownership", m),
+        Some(("not_a_repository", m)) => err("not_a_repository", m),
         Some(("excluded_overwrite", m)) => err("excluded_overwrite", m),
         Some(("checkpoint_root_mismatch", m)) => err("checkpoint_root_mismatch", m),
         Some(("checkpoint_root_unproven", m)) => err("checkpoint_root_unproven", m),
@@ -88,6 +89,7 @@ fn active_writers(rt: &Arc<Runtime>, path: &std::path::Path) -> Vec<String> {
 
 pub(crate) fn call(rt: &Arc<Runtime>, method: &str, p: Value) -> CallResult {
     match method {
+        "worktree.repositories" => crate::worktree_repos::call(rt, &p),
         "worktree.create" => {
             let a: Repo = params(p)?;
             let name = need(&a.name, "name")?;
@@ -106,6 +108,7 @@ pub(crate) fn call(rt: &Arc<Runtime>, method: &str, p: Value) -> CallResult {
                 },
             )
             .map_err(ge)?;
+            crate::worktree_repos::remember(rt, &a.repo);
             let mut out = json!({"name": w.name, "path": w.path, "branch": w.branch, "baseline": w.baseline,
                 "existing_branch": w.existing_branch, "group": a.group, "by": a.by});
             if a.open {

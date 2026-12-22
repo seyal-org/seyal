@@ -590,6 +590,37 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 app.reload_pending(false);
                 app.open_attention(true);
                 app.attention_shown_at = Some(Instant::now() - Duration::from_secs(5));
+            } else if app.overlay == Overlay::Palette
+                && app.form.is_some()
+                && matches!(
+                    key,
+                    "Tab"
+                        | "Shift+Tab"
+                        | "Up"
+                        | "Down"
+                        | "Backspace"
+                        | "Cmd+A"
+                        | "Enter"
+                        | "Escape"
+                )
+            {
+                // A key for the open parameter form: the path a real key takes.
+                app.modifiers = match key {
+                    "Shift+Tab" => ModifiersState::SHIFT,
+                    "Cmd+A" => ModifiersState::SUPER,
+                    _ => ModifiersState::empty(),
+                };
+                let named = match key {
+                    "Tab" | "Shift+Tab" => WinitKey::Named(NamedKey::Tab),
+                    "Up" => WinitKey::Named(NamedKey::ArrowUp),
+                    "Down" => WinitKey::Named(NamedKey::ArrowDown),
+                    "Backspace" => WinitKey::Named(NamedKey::Backspace),
+                    "Enter" => WinitKey::Named(NamedKey::Enter),
+                    "Escape" => WinitKey::Named(NamedKey::Escape),
+                    _ => WinitKey::Character("a".into()),
+                };
+                app.form_key(&named);
+                app.modifiers = ModifiersState::empty();
             } else if key.eq_ignore_ascii_case("Enter") && app.overlay == Overlay::Palette {
                 app.run_palette_entry(app.selected);
             } else if key.eq_ignore_ascii_case("CopyMode") {

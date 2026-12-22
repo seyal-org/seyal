@@ -839,12 +839,14 @@ title = "New Worktree…"
 description = "Create a separate checkout for parallel work."
 group = "Files"
 visibility = "advanced"
+labels = { repo = "Repository" }
 
 ["worktree.remove"]
 title = "Remove Worktree…"
 description = "Delete a worktree you created."
 group = "Files"
 visibility = "advanced"
+labels = { repo = "Repository" }
 
 ["browser.open"]
 title = "Open Agent Browser…"

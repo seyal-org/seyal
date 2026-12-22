@@ -48,6 +48,12 @@ fn read_prov(common: &Path, name: &str) -> Option<Value> {
 }
 
 fn top_of(repo: &Path, trust: &[PathBuf]) -> R<PathBuf> {
+    if !repo.is_dir() {
+        return Err(format!(
+            "not_a_repository: {} is not a folder that exists",
+            repo.display()
+        ));
+    }
     // Checked before git runs: git itself refuses a repository owned by someone else.
     if !owner_ok(repo) && !trust.iter().any(|t| t == repo) {
         return Err(format!(
@@ -55,7 +61,18 @@ fn top_of(repo: &Path, trust: &[PathBuf]) -> R<PathBuf> {
             repo.display()
         ));
     }
-    let top = PathBuf::from(git(repo, &["rev-parse", "--show-toplevel"], None)?);
+    let top = match git(repo, &["rev-parse", "--show-toplevel"], None) {
+        Ok(top) => PathBuf::from(top),
+        // A bare repository has no working tree: its own folder stands for it.
+        Err(_) if is_bare(repo) => std::fs::canonicalize(repo).map_err(|e| e.to_string())?,
+        Err(e) if e.contains("not a git repository") => {
+            return Err(format!(
+                "not_a_repository: {} is not a Git repository",
+                repo.display()
+            ));
+        }
+        Err(e) => return Err(e),
+    };
     if !owner_ok(&top) && !trust.iter().any(|t| t == &top || t == repo) {
         return Err(format!(
             "untrusted_ownership: {} is not owned by you; pass trust:[path] for exactly that path to override",
@@ -63,6 +80,58 @@ fn top_of(repo: &Path, trust: &[PathBuf]) -> R<PathBuf> {
         ));
     }
     Ok(top)
+}
+
+pub(crate) fn is_bare(dir: &Path) -> bool {
+    git(dir, &["rev-parse", "--is-bare-repository"], None).is_ok_and(|v| v == "true")
+}
+
+/// Where a worktree named `name` goes by default: `<repo>/worktrees/<name>`, and for a bare
+/// repository (whose own `worktrees` folder is git's) beside it as `<name>`.
+fn default_path(top: &Path, name: &str) -> Option<PathBuf> {
+    if is_bare(top) {
+        Some(top.parent()?.join(name))
+    } else {
+        Some(top.join("worktrees").join(name))
+    }
+}
+
+/// Whether `remove` accepts this entry of `list` for the repository at `root`: one Seyal
+/// recorded, or (not for a bare repository, where siblings are the user's own) one at the default
+/// `<repo>/worktrees/<name>`. What a picker offers and what remove accepts are the same.
+pub(crate) fn removable(root: &Path, bare: bool, entry: &Value) -> bool {
+    if entry["provenance"].is_object() {
+        return true;
+    }
+    let (Some(path), Some(name)) = (entry["path"].as_str(), entry["name"].as_str()) else {
+        return false;
+    };
+    !bare
+        && std::fs::canonicalize(path).ok()
+            == std::fs::canonicalize(root.join("worktrees").join(name)).ok()
+}
+
+/// The main repository's root for any folder inside it or inside one of its linked worktrees,
+/// so every checkout of one repository names the same root. `None` for a folder that is no
+/// repository, or one owned by someone else (refused, as everywhere else here).
+pub(crate) fn main_root(path: &Path) -> Option<PathBuf> {
+    let top = top_of(path, &[]).ok()?;
+    let common = std::fs::canonicalize(common_dir(&top).ok()?).ok()?;
+    // The main checkout is the common git directory's parent.
+    if common.file_name().is_some_and(|n| n == ".git") {
+        return std::fs::canonicalize(common.parent()?).ok();
+    }
+    // The git directory lives elsewhere. A checkout that owns it is the main one.
+    let own = git(&top, &["rev-parse", "--git-dir"], None).ok()?;
+    let own = std::fs::canonicalize(top.join(own)).ok()?;
+    if own == common {
+        return std::fs::canonicalize(&top).ok();
+    }
+    // A linked worktree of a bare repository is named by the bare folder. With a separate git
+    // directory, git does not record where the main checkout is, so such a linked worktree
+    // stands as itself.
+    let bare = git(&common, &["rev-parse", "--is-bare-repository"], None).ok()? == "true";
+    std::fs::canonicalize(if bare { common } else { top }).ok()
 }
 
 /// Worktrees of a repository with validity, ownership and provenance. The first entry is the
@@ -167,9 +236,20 @@ pub fn create(repo: &Path, c: &Create<'_>) -> R<Made> {
     }
     let top = top_of(repo, &[])?;
     let common = common_dir(&top)?;
-    ensure_excluded(&top, &common)?;
+    if !is_bare(&top) {
+        ensure_excluded(&top, &common)?;
+    }
     let path = match c.path {
-        None => top.join("worktrees").join(c.name),
+        None => {
+            let path = default_path(&top, c.name)
+                .ok_or("a bare repository at the root has no folder beside it")?;
+            // Beside a bare repository the folder must be new: never an existing empty folder or
+            // a link someone left there.
+            if is_bare(&top) && std::fs::symlink_metadata(&path).is_ok() {
+                return Err(format!("{} already exists", path.display()));
+            }
+            path
+        }
         Some(p) => {
             let p = PathBuf::from(p);
             if !p.is_absolute() || p.components().any(|c| c.as_os_str() == "..") {
@@ -272,7 +352,14 @@ pub fn remove(repo: &Path, name: &str, force: bool) -> R<Value> {
     let path = prov
         .as_ref()
         .and_then(|p| p["path"].as_str().map(PathBuf::from))
-        .unwrap_or_else(|| top.join("worktrees").join(name));
+        // Only Seyal's own record names a worktree of a bare repository: its siblings are the
+        // user's checkouts, never removed by a guess at their folder.
+        .or_else(|| (!is_bare(&top)).then(|| top.join("worktrees").join(name)))
+        .ok_or_else(|| {
+            format!(
+                "no worktree {name} recorded by Seyal in this bare repository; remove it with git"
+            )
+        })?;
     if !path.exists() {
         return Err(format!("no worktree {name}"));
     }

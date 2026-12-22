@@ -222,6 +222,9 @@ mod tabstrip;
 mod text_safe;
 #[path = "tile_context.rs"]
 mod tile_context;
+#[cfg(test)]
+#[path = "app/titlebar_jump_tests.rs"]
+mod titlebar_jump_tests;
 #[path = "tokens.rs"]
 mod tokens;
 #[cfg(test)]
@@ -236,6 +239,8 @@ mod wake;
 mod windows;
 #[path = "workspaces.rs"]
 mod workspaces;
+#[path = "app/worktree_flow.rs"]
+mod worktree_flow;
 use self::accessibility::*;
 use self::appearance::{Appearance, PaneSignals};
 use self::backend::Backend;
