@@ -15,10 +15,26 @@ Status: **partially implemented, not qualified.** No screen-reader, zoom or cont
 | Text output of screen, agents, inbox, requests | verified (unit/integration tests) | `tests/daemon.rs`, `tests/work.rs` |
 | Ids stable within a state file | verified by tests of persistence; reuse across a state wipe not claimed | `tests/state.rs` |
 | Views validated, control characters removed | verified | `tests/final.rs`, `views.rs` tests |
-| Keyboard-only use of every client feature | partial: bindings in `docs/term-keys.md`; not audited feature by feature | |
+| Keyboard-only use of every client feature | partial: bindings in `docs/term-keys.md`; every overlay's controls are named and the reader focus is inside it (tested); not audited by a person | `accessibility_tests.rs`, `docs/qualification-input-matrix.md` |
 | AccessKit tree in `seyal-term` (window, tabs, pane text and state, panels, palette, approval, confirm; program text escaped) | implemented, tree-building unit tests only | `cargo test -p seyal-term` |
 | Screen reader (VoiceOver, NVDA, Orca) reading the client | **unverified** | none |
 | Zoom / font scaling at large sizes | **unverified** (font size is a setting) | none |
 | Contrast / high-contrast mode | **unverified** (client reads the macOS increase-contrast preference) | none |
 | Reduced motion | setting honoured by the renderer; not visually verified | |
 | Live-region announcements for errors, approvals, questions and risky pastes. On the development branch, `ui.toasts = off` hides pop-ups and prevents automatic request cards. Risky-paste prompts and manually opened request cards still announce. (**Not in release 2026.12.16** applies to the setting.) | implemented, **unverified** with a real reader | |
+
+## VoiceOver runbook (for a person at a Mac; not yet run)
+
+Use a throwaway Seyal instance (private `HOME`, `SEYAL_STATE_DIR` and `SEYAL_SOCKET`), not your running app. Turn VoiceOver on with Cmd+F5, then record the result, macOS version and commit in `docs/qualification-input-matrix.md`.
+
+| Step | Expect VoiceOver to announce |
+|---|---|
+| Move to the tab strip | A tab list; each tab by name, "selected" on the current one, and the agent state in words |
+| Move into a pane | The pane's title, its tab, whether it has focus, zoom state, and the agent state if any |
+| Press Cmd+Shift+P | The palette as a list; each action with its description, shortcut, and a reason when unavailable |
+| Trigger an approval request | An alert dialog "Approval needed" with the request text; Allow (Y), Deny (N) and Not now (Escape) as buttons that VoiceOver can press |
+| Expand and restore a pane | The control named "Expand pane", then "Restore split view" |
+| Run a command that prints | New output as a polite announcement, without repeating the whole screen |
+| Close a tab with a running agent | A confirmation dialog; Cancel is focused first |
+
+Pass only if every row is announced as described and operable without the pointer. Anything else is a bug: file an issue with the row and what was heard.
