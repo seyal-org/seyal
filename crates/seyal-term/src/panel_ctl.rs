@@ -593,7 +593,11 @@ impl App {
 
     fn request_changes(&mut self, repo: String) {
         self.panels.loading = Some(repo.clone());
-        let params = json!({"path":repo});
+        self.request_changes_with(repo.clone(), json!({"path":repo}));
+    }
+
+    /// Asks Core for changes (`params`); the answer comes back under `repo`.
+    fn request_changes_with(&mut self, repo: String, params: Value) {
         if let Some(proxy) = self.proxy.clone() {
             let rt = self.rt.clone();
             std::thread::spawn(move || {

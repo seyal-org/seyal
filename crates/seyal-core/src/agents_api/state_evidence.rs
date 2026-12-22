@@ -151,6 +151,7 @@ impl Runtime {
     ) -> CallResult {
         let sid = self.x_session(name)?;
         self.check_agent_session(name, &sid, expected)?;
+        self.observe_agent_dir(name, &sid);
         match self.retry_agent_sample(name, Some(&sid), |sid| {
             self.agent_json_with_evidence(name, with_text, Some(sid))
                 .map(|(view, _)| view)

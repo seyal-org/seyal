@@ -16,6 +16,8 @@ pub(crate) const MAX_REPOS: usize = 8;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Home {
     pub path: String,
+    /// The repository `path` is in (a worktree is its own), when it is in one.
+    pub repo: Option<String>,
     /// The worktree Core created for the agent: its name and branch.
     pub worktree: Option<(String, String)>,
 }
@@ -42,6 +44,7 @@ impl Places {
         if self.home.is_none() {
             self.home = Some(Home {
                 path: dir.to_owned(),
+                repo: root.map(str::to_owned),
                 worktree: None,
             });
         }
@@ -58,10 +61,22 @@ impl Places {
         }
     }
 
+    /// Sets the home known at start and lists its repository first.
+    fn set_home(&mut self, home: Home) {
+        if let Some(repo) = &home.repo
+            && !self.repos.contains(repo)
+        {
+            self.repos.insert(0, repo.clone());
+            self.repos.truncate(MAX_REPOS);
+        }
+        self.home = Some(home);
+    }
+
+    /// The bounded view clients read: the home and the repositories entered.
     pub(crate) fn view(&self) -> Value {
         json!({
             "home": self.home.as_ref().map(|h| json!({
-                "path": h.path,
+                "path": h.path, "repo": h.repo,
                 "worktree": h.worktree.as_ref().map(|(name, branch)| json!({"name": name, "branch": branch})),
             })),
             "repos": self.repos,
@@ -76,9 +91,14 @@ impl Runtime {
         let path = p["worktree_created"]["path"]
             .as_str()
             .or_else(|| p["cwd"].as_str());
-        let Some(path) = path else {
+        // Resolved, so a link to the folder and the folder are one place.
+        let Some(path) = path
+            .and_then(|p| std::fs::canonicalize(p).ok())
+            .map(|p| p.display().to_string())
+        else {
             return;
         };
+        let path = path.as_str();
         let worktree = p["worktree_created"].as_object().map(|w| {
             let text = |k: &str| {
                 w.get(k)
@@ -88,19 +108,15 @@ impl Runtime {
             };
             (text("name"), text("branch"))
         });
+        // Its repository is known from the start, even if the process has left it by the time
+        // anyone looks.
+        let repo = crate::panel_api::repo_of(Path::new(path)).map(|(r, _)| r.display().to_string());
         let home = Home {
             path: path.to_owned(),
+            repo,
             worktree,
         };
-        // Its repository is listed from the start, even if the process has left it by the time
-        // anyone looks.
-        let root = crate::panel_api::repo_of(Path::new(path)).map(|(r, _)| r.display().to_string());
-        self.x_per(name, session, |per| {
-            per.places.home = Some(home);
-            if let Some(root) = root {
-                per.places.repos.push(root);
-            }
-        });
+        self.x_per(name, session, |per| per.places.set_home(home));
     }
 
     /// Notes where an agent's process is now (its verified directory). Reading the repository
@@ -117,6 +133,26 @@ impl Runtime {
         }
         let root = crate::panel_api::repo_of(Path::new(dir)).map(|(r, _)| r.display().to_string());
         self.x_per_of(name, session, |per| per.places.enter(dir, root.as_deref()));
+    }
+
+    /// Looks at where the agent's process is now, for a caller with no panel to ask (the CLI,
+    /// a tool): the same verified folder `panel.state` reads. A remote session has none.
+    pub(crate) fn observe_agent_dir(&self, name: &str, session: &str) {
+        let remote = self
+            .st
+            .meta
+            .locked()
+            .get(session)
+            .is_some_and(|m| m.host.is_some());
+        if remote {
+            return;
+        }
+        if let Some(dir) = self
+            .session(session)
+            .and_then(|s| crate::runtime::state::verified_cwd(&s))
+        {
+            self.note_agent_dir(name, session, &dir);
+        }
     }
 
     /// An agent's places for its view; empty when it has none yet.

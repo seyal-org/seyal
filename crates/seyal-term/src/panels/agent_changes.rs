@@ -9,6 +9,8 @@ use super::*;
 pub(in crate::app) const LIMIT_NOTE: &str = "Changes made by path outside these folders are not tracked. Other repositories show all their uncommitted changes, which may include work that is not this agent's.";
 /// Rows of one section shown, so one huge repository cannot crowd out the rest.
 const MAX_SECTION_FILES: usize = 200;
+/// Repositories one agent's view lists.
+const MAX_SECTIONS: usize = 16;
 
 // What one repository's changes read as.
 #[derive(Clone, Debug, PartialEq)]
@@ -57,13 +59,9 @@ pub(in crate::app) fn parse_changes(repo: &str, value: &Value) -> Changes {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(in crate::app) struct Section {
     pub repo: String,
-    /// The repository the agent belongs to: its worktree or start folder is in it.
+    /// The repository Core names as the agent's home.
     pub home: bool,
     pub changes: Changes,
-    /// A reading arrived (an error counts).
-    pub loaded: bool,
-    /// A reading is on its way.
-    pub requested: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -73,6 +71,12 @@ pub(in crate::app) struct AgentChanges {
     pub sections: Vec<Section>,
     /// Repositories entered after Core's list filled.
     pub more: u64,
+    /// Why the whole reading failed, if it did.
+    pub error: Option<String>,
+    /// A reading arrived.
+    pub loaded: bool,
+    /// A reading is on its way.
+    pub requested: bool,
     /// The pane that had focus when the view opened; another one closes the view.
     pub opened_from: Option<String>,
 }
@@ -88,49 +92,17 @@ pub(in crate::app) enum AgentRow<'a> {
 
 impl AgentChanges {
     pub(in crate::app) fn new(node: &AgentNode, opened_from: Option<String>) -> Self {
-        let mut view = Self {
+        Self {
             agent: node.name.clone(),
             title: node.title.clone(),
             opened_from,
             ..Self::default()
-        };
-        view.sync(node);
-        view
+        }
     }
 
-    /// Takes the repositories the agent has entered by now, keeping what was already read.
-    pub(in crate::app) fn sync(&mut self, node: &AgentNode) {
-        let home = node.home.as_deref();
-        let is_home = |repo: &str| {
-            home.is_some_and(|h| {
-                h == repo || h.strip_prefix(repo).is_some_and(|r| r.starts_with('/'))
-            })
-        };
-        let mut sections: Vec<Section> = node
-            .repos
-            .iter()
-            .map(|repo| {
-                self.sections
-                    .iter()
-                    .find(|s| s.repo == *repo)
-                    .cloned()
-                    .map_or_else(
-                        || Section {
-                            repo: repo.clone(),
-                            home: is_home(repo),
-                            ..Section::default()
-                        },
-                        |s| Section {
-                            home: is_home(repo),
-                            ..s
-                        },
-                    )
-            })
-            .collect();
-        // The home repository leads; the others keep the order they were entered in.
-        sections.sort_by_key(|s| !s.home);
-        self.sections = sections;
-        self.more = node.repos_more;
+    /// What routes a reading of this agent's repositories back here.
+    pub(in crate::app) fn key(&self) -> String {
+        format!("agent:{}", self.agent)
     }
 
     /// How many lines the list has.
@@ -145,15 +117,8 @@ impl AgentChanges {
         let mut rows = Vec::with_capacity(self.row_count());
         for section in &self.sections {
             rows.push(AgentRow::Header(section));
-            if let Some(error) = section
-                .changes
-                .error
-                .as_ref()
-                .map(|_| "Changes unavailable")
-            {
-                rows.push(AgentRow::Note(error));
-            } else if !section.loaded {
-                rows.push(AgentRow::Note("Reading changes"));
+            if section.changes.error.is_some() {
+                rows.push(AgentRow::Note("Changes unavailable"));
             } else if section.changes.files.is_empty() {
                 rows.push(AgentRow::Note("No changes"));
             } else {
@@ -170,28 +135,55 @@ impl AgentChanges {
         rows
     }
 
-    /// A reading of `repo` arrived. False when this view does not list it.
-    pub(in crate::app) fn apply(&mut self, repo: &str, value: &Value) -> bool {
-        let Some(section) = self.sections.iter_mut().find(|s| s.repo == repo) else {
-            return false;
-        };
-        section.changes = parse_changes(repo, value);
-        section.loaded = true;
-        section.requested = false;
-        true
-    }
-
-    /// The repositories to read now: those never read, or all when `again`.
-    pub(in crate::app) fn take_requests(&mut self, again: bool) -> Vec<String> {
-        self.sections
-            .iter_mut()
-            .filter(|s| !s.requested && (again || !s.loaded))
-            .map(|s| {
-                s.requested = true;
-                s.repo.clone()
+    /// Takes Core's answer to `changes.get {agent}`: the home repository first, then the rest.
+    pub(in crate::app) fn apply(&mut self, value: &Value) {
+        self.requested = false;
+        self.loaded = true;
+        self.error = value["error"]
+            .as_str()
+            .or_else(|| value["error"]["message"].as_str())
+            .map(|m| plain(m, 160));
+        self.more = value["repos_more"].as_u64().unwrap_or(0);
+        self.sections = value["repos"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .take(MAX_SECTIONS)
+            .filter_map(|entry| {
+                let repo = plain(entry["repo"].as_str()?, 1024);
+                let mut changes = parse_changes(&repo, &entry["changes"]);
+                if let Some(message) = entry["error"]["message"].as_str() {
+                    changes.error = Some(plain(message, 160));
+                }
+                // The diff is not shown here; none is kept.
+                changes.diff.clear();
+                Some(Section {
+                    home: entry["home"] == true,
+                    repo,
+                    changes,
+                })
             })
-            .collect()
+            .collect();
     }
+}
+
+/// `path` with the middle cut (`~/…/web`) until it fits `budget` wide, so the last folder, the
+/// part that tells two checkouts apart, always shows.
+fn cut_middle(path: &str, size: f32, budget: f32) -> String {
+    let fits = |s: &str| kit::text_width_w(s, size, kit::Weight::Medium) <= budget;
+    if fits(path) {
+        return path.to_owned();
+    }
+    let parts: Vec<&str> = path.split('/').collect();
+    let head = parts.first().copied().unwrap_or_default();
+    for keep in (1..parts.len()).rev() {
+        let tail = parts[parts.len() - keep..].join("/");
+        let text = format!("{head}/\u{2026}/{tail}");
+        if fits(&text) {
+            return text;
+        }
+    }
+    format!("\u{2026}/{}", parts.last().copied().unwrap_or_default())
 }
 
 /// `text` cut into lines no wider than `width` at `size`, at spaces.
@@ -234,14 +226,20 @@ pub(super) fn draw_agent_changes(
         kit::HeaderStyle::Group,
         colors,
     );
-    if view.sections.is_empty() {
-        empty(
-            scene,
-            layout,
-            "No repository yet",
-            "This agent has not been in a git repository.",
-            colors,
-        );
+    if let Some(error) = &view.error {
+        empty(scene, layout, "Changes unavailable", error, colors);
+        return;
+    }
+    if !view.loaded || view.sections.is_empty() {
+        let (title, detail) = if view.loaded {
+            (
+                "No repository yet",
+                "This agent has not been in a git repository.",
+            )
+        } else {
+            ("Reading changes", "Looking at the agent's repositories.")
+        };
+        empty(scene, layout, title, detail, colors);
         return;
     }
     let rows = view.rows();
@@ -262,17 +260,26 @@ pub(super) fn draw_agent_changes(
         let lit = n == state.selected || contains(r, pointer);
         match row {
             AgentRow::Header(section) => {
-                let shown = section.changes.files.len();
+                let title = if section.home {
+                    "Home"
+                } else {
+                    "Also worked in"
+                };
+                let count = section.changes.files.len();
+                let used = kit::text_width_w(title, 11.5, kit::Weight::Semibold)
+                    + kit::text_width_w(&count.to_string(), 11.5, kit::Weight::Medium)
+                    + 48.0;
+                let path = cut_middle(
+                    &crate::app::tabstrip::tilde_path(&section.repo),
+                    11.5,
+                    (r[2] - used).max(0.0),
+                );
                 kit::section_header(
                     scene,
                     r,
-                    if section.home {
-                        "Home"
-                    } else {
-                        "Also worked in"
-                    },
-                    section.loaded.then_some(shown),
-                    Some(&crate::app::tabstrip::cwd_name(&section.repo)),
+                    title,
+                    Some(count),
+                    Some(&path),
                     kit::HeaderStyle::Group,
                     colors,
                 );

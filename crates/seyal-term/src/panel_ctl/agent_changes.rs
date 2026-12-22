@@ -52,40 +52,29 @@ impl App {
             self.close_agent_changes();
             return false;
         }
-        let name = view.agent.clone();
-        let node = self
-            .panels
-            .activity
-            .agents
-            .iter()
-            .find(|agent| agent.name == name)
-            .cloned();
-        let due = self
-            .panels
-            .changes_at
-            .is_none_or(|at| at.elapsed() >= REFRESH_SHOWN);
-        let Some(view) = self.panels.agent_changes.as_mut() else {
-            return false;
-        };
-        // An agent that has ended keeps what was read last: Core no longer lists it.
-        if let Some(node) = &node {
-            view.sync(node);
-        }
-        let repos = view.take_requests(due);
-        if due {
+        let due = !view.loaded
+            || self
+                .panels
+                .changes_at
+                .is_none_or(|at| at.elapsed() >= REFRESH_SHOWN);
+        if due && !view.requested {
+            let key = view.key();
+            let agent = view.agent.clone();
+            if let Some(view) = self.panels.agent_changes.as_mut() {
+                view.requested = true;
+            }
             self.panels.changes_at = Some(Instant::now());
-        }
-        for repo in repos {
-            self.request_changes(repo);
+            self.request_changes_with(key, json!({"agent": agent}));
         }
         true
     }
 
-    /// A reading of one of the agent's repositories arrived.
-    pub(super) fn apply_agent_changes(&mut self, repo: &str, value: &Value) {
+    /// Core's reading of the agent's repositories arrived (`key` is [`AgentChanges::key`]).
+    pub(super) fn apply_agent_changes(&mut self, key: &str, value: &Value) {
         if let Some(view) = self.panels.agent_changes.as_mut()
-            && view.apply(repo, value)
+            && view.key() == key
         {
+            view.apply(value);
             self.force_dirty = true;
             self.clamp_panel_scroll();
         }

@@ -520,11 +520,6 @@ pub(super) struct AgentNode {
     pub subagents: Vec<String>,
     /// Finished and not looked at yet.
     pub unseen: bool,
-    /// Where Core recorded the agent as at home (its worktree or start folder).
-    pub home: Option<String>,
-    /// The repositories its process entered, oldest first, and how many more were not kept.
-    pub repos: Vec<String>,
-    pub repos_more: u64,
 }
 
 /// A background job or process.
@@ -600,15 +595,6 @@ pub(super) fn parse_activity(state: &Value) -> Activity {
                 parent: opt(&x["parent"], 48),
                 unseen: x["unseen"] == true,
                 place: place(x),
-                home: opt(&x["home"]["path"], 1024),
-                repos: x["repos"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|repo| opt(repo, 1024))
-                    .take(16)
-                    .collect(),
-                repos_more: x["repos_more"].as_u64().unwrap_or(0),
                 subagents: x["subagents"]
                     .as_array()
                     .into_iter()

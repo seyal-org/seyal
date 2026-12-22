@@ -737,7 +737,6 @@ fn a_panel_asked_for_in_a_narrow_window_opens_and_the_other_gives_way() {
 #[test]
 fn show_changes_on_an_agent_row_lists_its_repositories_and_escape_goes_back() {
     use crate::app::panels::{AgentNode, SidebarMenuAction::ShowAgentChanges};
-    let (home, away) = (repo("home"), repo("away"));
     let mut app = sidebar_app();
     app.panels.activity.agents.push(AgentNode {
         name: "fixer".into(),
@@ -748,9 +747,6 @@ fn show_changes_on_an_agent_row_lists_its_repositories_and_escape_goes_back() {
         place: None,
         subagents: vec![],
         unseen: false,
-        home: Some(home.display().to_string()),
-        repos: vec![away.display().to_string(), home.display().to_string()],
-        repos_more: 0,
     });
     let rect = app.geometry().left_panel.unwrap();
     let layout = app.panels.sidebar_view(rect);
@@ -759,41 +755,19 @@ fn show_changes_on_an_agent_row_lists_its_repositories_and_escape_goes_back() {
     app.open_workspace_row_menu();
     assert_eq!(menu_actions(&app), [ShowAgentChanges]);
     app.finish_workspace_menu(Some(0));
-    let view = app.panels.agent_changes.as_ref().expect("the agent's view");
-    let repos: Vec<_> = view
-        .sections
-        .iter()
-        .map(|s| (s.repo.clone(), s.home))
-        .collect();
-    assert_eq!(
-        repos,
-        [
-            (home.display().to_string(), true),
-            (away.display().to_string(), false)
-        ],
-        "the home repository leads"
+    assert!(
+        app.panels.agent_changes.is_some(),
+        "the agent's view opened"
     );
+    // No agent by that name in Core: the view says the reading failed instead of guessing.
     let deadline = Instant::now() + Duration::from_secs(5);
-    while !app
-        .panels
-        .agent_changes
-        .as_ref()
-        .unwrap()
-        .sections
-        .iter()
-        .all(|s| s.loaded)
-        && Instant::now() < deadline
-    {
+    while !app.panels.agent_changes.as_ref().unwrap().loaded && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(50));
         app.refresh_panels();
     }
-    for section in &app.panels.agent_changes.as_ref().unwrap().sections {
-        assert_eq!(section.changes.files.len(), 1, "{}", section.repo);
-    }
+    assert!(app.panels.agent_changes.as_ref().unwrap().error.is_some());
     // Escape returns to the focused pane's own changes.
     app.panels.focus = Some(PanelFocus::Right);
     assert!(app.panel_key(&WinitKey::Named(NamedKey::Escape)));
     assert!(app.panels.agent_changes.is_none());
-    let _ = crate::test_support::remove_own(&home);
-    let _ = crate::test_support::remove_own(&away);
 }
