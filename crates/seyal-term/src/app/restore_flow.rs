@@ -104,8 +104,10 @@ impl App {
 
     /// Takes out of the offer each program whose pane is no longer waiting to be resumed: the
     /// person typed in it (Core dropped the record, in this or another window), or it ended. A
-    /// card already showing for such a program closes and the next one, if any, is shown, so a
-    /// window never asks about an offer that has ended. Reads the strips the last poll updated.
+    /// resume card showing for such a program closes and the next one, if any, is shown, so a
+    /// window never asks about an offer that has ended. Another question on screen is never
+    /// replaced: then only the items go, and the offer is shown again once nothing else is asking.
+    /// Reads the strips the last poll updated.
     fn prune_resume_offer(&mut self) {
         let notices = &self.restore_notices;
         let Some((offer, at)) = self.restore_offer.as_mut() else {
@@ -113,18 +115,21 @@ impl App {
         };
         let shown = offer.items.get(*at).map(|i| i.session.clone());
         drop_ended(offer, *at, notices);
-        if shown.is_none() || offer.items.get(*at).map(|i| &i.session) == shown.as_ref() {
-            return;
+        let moved = offer.items.get(*at).map(|i| &i.session) != shown.as_ref();
+        match self.confirm.as_ref().map(|c| c.action == "resume.run") {
+            // Its own card asks about a program that is no longer offered: ask about the next.
+            Some(true) if moved => {
+                self.confirm = None;
+                self.set_overlay(Overlay::None);
+                self.show_resume_card();
+            }
+            // Its own card is current, or another question is on screen: leave it.
+            Some(_) => {}
+            // Nothing asks (another card took the resume card's place and was answered): ask
+            // again about the program still waiting, once no overlay is open or closing.
+            None if self.overlay == Overlay::None => self.show_resume_card(),
+            None => {}
         }
-        if self
-            .confirm
-            .as_ref()
-            .is_some_and(|c| c.action == "resume.run")
-        {
-            self.confirm = None;
-            self.set_overlay(Overlay::None);
-        }
-        self.show_resume_card();
     }
 
     fn show_resume_card(&mut self) {

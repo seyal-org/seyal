@@ -347,3 +347,52 @@ fn an_open_card_closes_when_its_program_is_typed_into_in_another_window() {
     assert_eq!(b.notices.open_errors(), 0);
     assert!(!ran.exists());
 }
+
+#[test]
+fn pruning_the_offer_never_replaces_another_question_on_screen() {
+    let (rt, sessions, ran) = runtime_with_resume_records(2);
+    let (mut a, mut b) = (
+        App::with_runtime(None, rt.clone()),
+        App::with_runtime(None, rt),
+    );
+    let data = poll(&mut b);
+    b.offer_resume(&data);
+    let first = b.confirm.as_ref().unwrap().params["session"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let second = sessions.iter().find(|s| **s != first).unwrap().clone();
+    // Another question takes the card's place before the person answers.
+    let tab = b.call("layout.get", json!({}))["model"]["workspaces"][0]["tabs"][0]["id"].clone();
+    b.open_confirm("tab.close", json!({"tab": tab}));
+    assert_eq!(b.confirm.as_ref().unwrap().action, "tab.close");
+
+    // The first program is typed into in A; B's poll drops it but leaves B's question alone.
+    poll(&mut a);
+    a.terminal_input("session.type_text", json!({"session": first, "text": "x"}));
+    let data = poll(&mut b);
+    b.offer_resume(&data);
+    assert_eq!(
+        b.confirm.as_ref().map(|c| c.action.as_str()),
+        Some("tab.close"),
+        "the poll replaced the person's question"
+    );
+    let offer = &b.restore_offer.as_ref().unwrap().0;
+    assert_eq!(offer.items.len(), 1);
+    assert_eq!(offer.items[0].session, second);
+
+    // That question is answered (Cancel) and has closed: the next poll asks about the program
+    // still waiting.
+    b.close_confirm(false);
+    b.overlay = Overlay::None;
+    b.popover_transition = None;
+    let data = poll(&mut b);
+    b.offer_resume(&data);
+    let card = b
+        .confirm
+        .as_ref()
+        .expect("the remaining program is asked about");
+    assert_eq!(card.action, "resume.run");
+    assert_eq!(card.params["session"], second.as_str());
+    assert!(!ran.exists());
+}
