@@ -6,7 +6,7 @@ Windows are 1280×1100 at scale 2 (the narrow one 640×900). **Before** is the s
 | Fixture | Contents |
 |---|---|
 | `small` | 6 agents (claude, codex, gemini, copilot, an unknown kind), two lineage links, one agent whose pane ran three `/bin/sh -c` tool shells and a `sleep` |
-| `states` | 11 agents in 3 workspaces (one in a git repo on branch `feature/sidebar-rows`, folder 8 levels deep): a 4-deep lineage chain, and every state word: Needs you (approval, also shown as Needs input for an input wait), Working, Failed, Idle, Unknown; sidebar at its minimum width (210 pt) |
+| `states` | 11 agents in 3 workspaces (one in a git repo on branch `feature/sidebar-rows`, folder 8 levels deep): a 4-deep lineage chain, and every state word: Needs input, Working, Failed, Idle, Unknown; sidebar at its minimum width (210 pt) |
 | `big` | 60 agents of 8 kinds, 12 lineage links, one process each (120 rows) |
 
 Files: `after-states-{sidebar,titlebar}.png` (every word, minimum width) and `after-states-{sidebar,titlebar}-hover.png` (pointer over a row; the word stays). `{before,after}-{small,big}-{sidebar,rail,titlebar}.png` (the three tab placements). After only: `after-scroll-big-*.png` (wheel over the tab list in each placement) and `after-narrow-small-sidebar.png` (the `small` sidebar scene in a 640×900 window). Regenerate with `BIN=<seyal-term> OUT=<dir> fixtures/capture.sh before|after` (`before` needs a binary built from the base).
