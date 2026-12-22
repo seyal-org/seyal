@@ -218,7 +218,11 @@ mod tests {
         blocked.blocked = Some("nothing installed".into());
         assert!(!wants(&blocked));
         let mut start = layouts(&["a"]);
-        start.kind = Kind::StartAgent { presets: vec![] };
+        start.kind = Kind::StartAgent {
+            presets: vec![],
+            repo: None,
+            branch_edited: false,
+        };
         assert!(!wants(&start));
         assert!(!wants(&Form::new("x", "X", "Run", vec![])));
     }
