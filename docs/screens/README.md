@@ -22,6 +22,10 @@ term=target/release/seyal-term
 
 Each script uses a fresh in-memory runtime. Pointer coordinates are logical pixels for the 1280×720 window and are scaled with the viewport. The interaction script checks pane counts and visible views through zoom and restore.
 
+## Golden scenes (visual regression)
+
+`crates/seyal-term/tests/golden.rs` renders nine small scenes through the same renderer (dark and light, 1× and 2×, one, two, ten and forty panes in the model, empty and busy, compact 420×280 and large 960×600) and compares them with the baselines in `crates/seyal-term/tests/golden/` within a tolerance. The baselines were generated on this Mac's hardware adapter (Apple M5 Pro, Metal); on another or a software adapter the scenes are skipped and counted as skipped. The same file checks that moving focus between two panes still changes brightness, so focus never rests on colour alone. How to regenerate and review baselines: `crates/seyal-term/tests/golden/README.md`. This is not GPU qualification.
+
 ## Capture the live window
 
 Call the running terminal's socket from CLI or the MCP tool `seyal_ui_screenshot`. Use a new absolute path for each capture.
