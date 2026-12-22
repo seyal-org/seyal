@@ -171,6 +171,13 @@ test.describe('console adapter', () => {
     await gotoReady(page, '/');
     await page.keyboard.press('Shift');
     await expect.poll(() => lines.length).toBeGreaterThan(0);
+    // On a loaded machine the first LCP entry can arrive after the first event: wait for it before the page is hidden.
+    await page.evaluate(
+      () =>
+        new Promise<void>((done) => {
+          new PerformanceObserver((l) => l.getEntries().length > 0 && done()).observe({ type: 'largest-contentful-paint', buffered: true });
+        }),
+    );
     await page.evaluate(() => {
       Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
       document.dispatchEvent(new Event('visibilitychange'));

@@ -94,11 +94,10 @@ agents read everything. No server-rendered `style` attribute anywhere; runtime v
   announces the final state once. After the last flap lands nothing runs. The flaps use the dark-theme status colours on dark faces in both
   page themes (checked by `tests/contrast.test.ts`).
 - **Claims.** `site/claims.ts` (schema, registry, chip labels) and `site/claims-check.ts` (the build-fail rules, Node only):
-  shipped needs `since` equal to the release pin (none while the pin is a development build), planned only on Release status and
+  shipped needs `since` equal to the release pin (the newest public release in the release data; none while there is none), planned only on Release status and
   Changelog, experimental needs `tested` and `notTested`, preview needs "Not in release <tag>" in the cited docs section, and the source
   file and anchor must exist. A chip reaches a page only through `components/ClaimChip.tsx`, which runs the rules for its claim and surface
-  when it renders (a test fails if anything else uses `claimChipLabel`). Today one claim is used: `jump-to-blocked`, a Preview chip next to
-  Cmd+J. It is text, not a link, until the docs pages exist (slice 7). `site/denylist.sha256` and `site/denylist.ts` are the hashed
+  when it renders (a test fails if anything else uses `claimChipLabel`). `jump-to-blocked` is a Preview chip next to Cmd+J; the Features, Security and Changelog pages add their own claims (`feature-*`, `security-*`, `planned-*`). It is text, not a link, until the docs pages exist (slice 7). `site/denylist.sha256` and `site/denylist.ts` are the hashed
   denylist of names that must not appear in copy or tests; the names stay private.
 - **Real app.** Two captures with sized `<picture>` (AVIF, WebP, JPEG, three widths each), lazy. `Parallax` loads a 0.6 KB chunk
   that writes `--py` on `[data-depth]` figures on scroll; the CSS makes it a transform, so layout never moves. Nothing runs while the

@@ -116,11 +116,11 @@ test.describe('previews', () => {
     await expect(page.locator('#platforms')).toBeInViewport();
   });
 
-  test('screenshots link to the full image and offer two sizes', async ({ page }) => {
+  test('screenshots link to the full image and offer three sizes', async ({ page }) => {
     await gotoReady(page, '/features/');
     const img = page.locator('#attention figure img').first();
-    await expect(img).toHaveAttribute('srcset', /-600\.jpg 600w, .*-1600\.jpg 1600w/);
-    await expect(page.locator('#attention figure a').first()).toHaveAttribute('href', /-1600\.jpg$/);
+    await expect(img).toHaveAttribute('srcset', /-640\.jpg 640w, .*-1280\.jpg 1280w, .*-1920\.jpg 1920w/);
+    await expect(page.locator('#attention figure a').first()).toHaveAttribute('href', /-1920\.jpg$/);
   });
 
   test('idle: no animation frames are scheduled once the page has loaded', async ({ page }) => {
