@@ -44,6 +44,9 @@ current=dev
 case "$first" in
   */pane-*.json) current=$(sed -n 's/.*"current-context" *: *"\([^"]*\)".*/\1/p' "$first") ;;
 esac
+case "$*" in
+  "config current-context") echo "$current (scene stub)"; exit 0 ;;
+esac
 cat <<JSON
 {"kind":"Config","current-context":"$current","contexts":[
  {"name":"dev","context":{"cluster":"dev-cluster","user":"dev-user","namespace":"team-a"}},
@@ -69,7 +72,14 @@ for scene in kubernetes kubernetes-panes activity; do
   echo "== $scene"
   mkdir -p "$work/state-$scene"
   (
-    case "$scene" in kubernetes*) export PATH="$work/bin:$PATH" KUBECONFIG="$work/kube/config" ;; esac
+    case "$scene" in
+      kubernetes*)
+        export PATH="$work/bin:$PATH" KUBECONFIG="$work/kube/config"
+        # A pane's login shell rebuilds PATH from the system's list, which would put an installed
+        # kubectl or k9s first: its startup file puts the stand-ins back in front.
+        printf "PS1='seyal\$ '\nPATH='%s':\"\$PATH\"\n" "$work/bin" > "$HOME/.profile"
+        ;;
+    esac
     SEYAL_SNAPSHOT_STATE="$work/state-$scene" "$term" --snapshot "$work/last.png" \
       --size 1280x720 --scale 3 --script "docs/screens/connections/$scene.json"
   )

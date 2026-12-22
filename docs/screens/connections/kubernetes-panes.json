@@ -5,7 +5,7 @@
   {"type": "text", "session": "focused", "text": "kubectl config current-context\n"},
   {"action": "pane.focus_directional", "params": {"direction": "left"}},
   {"wait_ms": 200},
-  {"type": "text", "session": "focused", "text": "env -i \"$(command -v k9s)\" 600\n"},
+  {"type": "text", "session": "focused", "text": "env -i \"$(command -v k9s)\" 600 # a stand-in, see capture.sh\n"},
   {"wait_ms": 800},
   {"snapshot": "docs/screens/connections/kubernetes-panes.png"}
 ]

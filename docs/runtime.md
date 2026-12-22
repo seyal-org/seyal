@@ -170,7 +170,7 @@ Seyal runs nothing on a remote machine unless a person, or an agent holding a gr
   1. A foreground program named in `kube.tools`, read through `platform::process::environment`. That is `/proc/<pid>/environ` on Linux, and `sysctl(KERN_PROCARGS2)` on macOS, whose `unsafe` invariants are documented at the call. Both are bounded to 4 MiB (on macOS, the system argument area size, ARG_MAX), and only the named variables are kept.
   2. Otherwise the launch record.
   3. Otherwise `unknown`.
-- **Pane rows.** `panel.state` adds `kube: {context, namespace}` (the launch record) and `kube_tool: true` (a `kube.tools` program holds the terminal, found as step 1 finds it) to a pane's row. Both come from what Core already holds plus one executable lookup for a pane with a program in front; kubectl is not run. A client asks `kube.pane_context` for a row with `kube_tool`, so nothing is asked while no such tool runs.
+- **Pane rows.** `panel.state` adds `kube: {context, namespace}` (the launch record, or `{changed: true}` when the front file no longer holds what Seyal wrote, which is what `kubectl config use-context` does to it; `kube.pane_context` then answers `unknown` too) and `kube_tool: true` (a `kube.tools` program holds the terminal, found as step 1 finds it) to a pane's row. Both come from what Core already holds, one read of a pane's own front file and one executable lookup for a pane with a program in front; kubectl is not run. A client asks `kube.pane_context` for a row with `kube_tool`, so nothing is asked while no such tool runs.
 
 ## 7. SSH keys (CONN-010)
 

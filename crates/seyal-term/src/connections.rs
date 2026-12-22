@@ -109,7 +109,7 @@ pub(super) struct State {
     pub kube: super::connections_kube::State,
     pub activity: super::connections_activity::State,
     /// Local reads this window asked for that have not answered (`ask_quietly`).
-    pub quiet: Vec<String>,
+    pub quiet: Vec<(String, std::time::Instant)>,
 }
 
 /// What a click or Enter on `action` of `item` asks Core for: the action and its parameters.
