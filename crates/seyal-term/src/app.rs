@@ -652,7 +652,8 @@ struct App {
     /// Parameter names per action, asked of the service once (`param_cache.rs`).
     portable_keys: std::sync::Mutex<Option<std::collections::HashSet<String>>>,
     param_cache: std::sync::Mutex<std::collections::HashMap<String, Vec<String>>>,
-    /// What a paste into the palette reads in tests: no test touches the system clipboard.
+    /// The clipboard in tests: what a paste into the palette reads and what Copy writes. No test
+    /// touches the system clipboard.
     #[cfg(test)]
     fake_clipboard: Option<String>,
     prep_seq: u64,

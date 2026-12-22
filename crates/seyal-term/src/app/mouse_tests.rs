@@ -884,6 +884,29 @@ fn dragging_across_cells_selects_exactly_that_text() {
 }
 
 #[test]
+fn copy_puts_exactly_the_selected_text_on_the_clipboard_and_nothing_without_a_selection() {
+    let mut app = window();
+    let pane = app.views[0].pane.clone();
+    let session = view(&app, &pane).session;
+    // Nothing selected yet: Copy leaves the clipboard as it was.
+    app.fake_clipboard = Some("before".into());
+    app.apply_menu_action(super::menu_model::MenuAction::Copy);
+    assert_eq!(app.fake_clipboard.as_deref(), Some("before"));
+    type_line(&mut app, "echo 0123456789abcdef");
+    wait_for(&mut app, "the echoed line", |a| {
+        screen_text_of(a).matches("0123456789abcdef").count() >= 2
+    });
+    let (col, row) = find_on_screen(&app, &pane, "0123456789abcdef").expect("output row");
+    mv!(app, cell_point(&app, &pane, col + 2, row));
+    press(&mut app);
+    mv!(app, cell_point(&app, &pane, col + 6, row));
+    release(&mut app);
+    expect_selection(&mut app, &session, "23456");
+    app.apply_menu_action(super::menu_model::MenuAction::Copy);
+    assert_eq!(app.fake_clipboard.as_deref(), Some("23456"));
+}
+
+#[test]
 fn a_click_with_pointer_jitter_inside_its_cell_selects_nothing() {
     let mut app = window();
     let pane = app.views[0].pane.clone();
