@@ -101,9 +101,9 @@ pub(super) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "changes.get",
-        description: "Observed changes since a baseline or a recorded start: added, modified, deleted, renamed and untracked files, commits made since, what was dirty at the start, bounded diff",
+        description: "Observed changes since a baseline or a recorded start: added, modified, deleted, renamed and untracked files, commits made since, what was dirty at the start, bounded diff. With `agent` instead of `path`: the changes of every repository that agent works in (its home first), each without the diff",
         scope: "read",
-        params: "{path, baseline?, begin?}",
+        params: "{path?, agent?, baseline?, begin?}",
     },
     ActionSpec {
         name: "checkpoint.create",

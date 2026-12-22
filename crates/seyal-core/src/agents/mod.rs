@@ -35,6 +35,7 @@ pub mod manifest;
 mod meta;
 mod ops;
 mod orch;
+pub(crate) mod places;
 mod ship;
 pub(crate) mod spawn;
 pub(crate) mod transcript;
@@ -236,6 +237,8 @@ pub(crate) struct Per {
     pub wake_budget: u32,
     pub last_wake: Option<Instant>,
     pub grants: HashSet<String>,
+    /// Where the agent works: its fixed home and the repositories its process entered.
+    pub places: places::Places,
 }
 
 impl Per {
@@ -278,6 +281,7 @@ impl Per {
             wake_budget: 5,
             last_wake: None,
             grants: HashSet::new(),
+            places: places::Places::default(),
         }
     }
 }
@@ -948,6 +952,7 @@ impl Runtime {
             per.control_path = Some(control);
             per.child_pid = child;
         });
+        self.note_agent_home(&name, &sid, &p);
         if ready_wait {
             r["ready"] = self.wait_ready(&name, &sid, ready_ms);
         }

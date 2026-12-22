@@ -317,6 +317,12 @@ impl Runtime {
                 .and_then(|c| Path::new(c).file_name())
                 .map(|n| n.to_string_lossy().into_owned());
             let pane_agent = agents_by_location.get(&(pane.as_str(), sid)).copied();
+            // Where an agent's process is now is part of where it works (its repository list).
+            if let (Some(a), Some(dir)) =
+                (pane_agent.and_then(|a| a["agent"].as_str()), &verified_dir)
+            {
+                self.note_agent_dir(a, sid, dir);
+            }
             let agent = pane_agent.map(|a| {
                 json!({"agent": a["agent"], "state": a["state"], "source": a["source"],
                     "message": a["reported_message"], "state_secs": a["state_secs"], "wait": a["wait"]})
@@ -465,6 +471,17 @@ impl Runtime {
             }
         }
         let focused = rows.iter().find(|r| r["focused"] == true).cloned();
+        // The places noted above are part of this reading, not the next one.
+        let mut agents = agents;
+        for agent in &mut agents {
+            let places = self.agent_places(
+                agent["agent"].as_str().unwrap_or(""),
+                agent["session"].as_str().unwrap_or(""),
+            );
+            if let (Some(agent), Value::Object(places)) = (agent.as_object_mut(), places) {
+                agent.extend(places);
+            }
+        }
         let activity = self.activity_view_with_table(&agents, background.then_some(table));
         Ok(json!({"tab": tab, "focused": focused, "rows": rows, "activity": activity}))
     }
