@@ -604,8 +604,8 @@ impl Runtime {
                     },
                     Some(&incumbent),
                 )?;
-                // The person chose to start the program: typing in it later must not drop a
-                // record the resumed program reports.
+                // The person chose to start the program: the record it was started from now
+                // describes what runs there, so typing in it must not drop that record.
                 self.st.restored_untouched.locked().remove(&a.session);
                 for pane in self.model.locked().panes.iter_mut() {
                     if pane.session == a.session {

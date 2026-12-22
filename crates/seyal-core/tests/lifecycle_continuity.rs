@@ -787,6 +787,7 @@ fn a_record_reported_after_the_restore_survives_the_first_keystroke() {
     let (d, session, _) = restored_with_record("continuity-report-type");
     let rt = rt_in(&d);
     rt.cold_restore();
+    let old = records_for(&rt, &session)[0]["record"].clone();
     rt.call(
         "session.send_text",
         json!({"session": session, "text": "true\n"}),
@@ -804,5 +805,106 @@ fn a_record_reported_after_the_restore_survives_the_first_keystroke() {
             .any(|r| r["record"] == fresh.as_str()),
         "typing dropped a record reported after the restore"
     );
+    // The record of the program that ended with the restart is gone: no window offers it over
+    // the one running now.
+    assert!(
+        records_for(&rt, &session)
+            .iter()
+            .all(|r| r["record"] != old),
+        "the record from before the restart survived the person's first keystroke"
+    );
     rt.shutdown(Duration::from_secs(5));
+}
+
+/// The production path: windows and the CLI type over the service socket as a plain connection,
+/// and that ends the offer; an MCP adapter's connection (profile `mcp`) does not.
+#[test]
+fn over_the_service_socket_a_plain_connection_ends_the_offer_and_an_mcp_one_does_not() {
+    use seyal_client::Client;
+    use std::os::unix::fs::PermissionsExt;
+    let d = common::unique_dir("continuity-socket-input");
+    let sock = d.join("core.sock");
+    let prog = d.join("prog");
+    std::fs::write(&prog, "#!/bin/sh\nexec sleep 600\n").unwrap();
+    std::fs::set_permissions(&prog, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let prog_s = prog.display().to_string();
+    let cwd = std::fs::canonicalize(&d).unwrap().display().to_string();
+    let records = |c: &mut Client, session: &str| -> usize {
+        c.call("resume.list", json!({}))
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["session"] == session)
+            .count()
+    };
+
+    let mut daemon = start_daemon(&sock, &d);
+    common::wait_ready(&sock);
+    let mut c = Client::connect(&sock).unwrap();
+    let ws = c.call("workspace.create", json!({"name": "w"})).unwrap()["workspace"].clone();
+    let sessions: Vec<String> = (0..2)
+        .map(|_| {
+            c.call("tab.create", json!({"workspace": ws, "argv": ["/bin/sh"]}))
+                .unwrap()["session"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        })
+        .collect();
+    c.call(
+        "resume.allow",
+        json!({"set": [{"exe": prog_s, "flags": []}]}),
+    )
+    .unwrap();
+    for s in &sessions {
+        c.call(
+            "resume.report",
+            json!({"session": s, "exe": prog_s, "cwd": cwd, "args": []}),
+        )
+        .unwrap();
+    }
+    c.call("core.stop", json!({})).unwrap();
+    daemon.wait().unwrap();
+
+    let mut daemon = start_daemon(&sock, &d);
+    common::wait_ready(&sock);
+    let mut person = Client::connect(&sock).unwrap();
+    for s in &sessions {
+        assert_eq!(
+            records(&mut person, s),
+            1,
+            "{s} came back without its record"
+        );
+    }
+    person
+        .call("settings.set", json!({"key": "mcp.grant", "value": true}))
+        .unwrap();
+    let mut mcp = Client::connect(&sock).unwrap();
+    mcp.call("core.restrict", json!({"profile": "mcp"}))
+        .unwrap();
+    mcp.call(
+        "session.send_key",
+        json!({"session": sessions[1], "key": "a"}),
+    )
+    .unwrap();
+    assert_eq!(
+        records(&mut person, &sessions[1]),
+        1,
+        "an MCP connection's keystroke ended the person's offer"
+    );
+    person
+        .call(
+            "session.type_text",
+            json!({"session": sessions[0], "text": "x"}),
+        )
+        .unwrap();
+    assert_eq!(
+        records(&mut person, &sessions[0]),
+        0,
+        "the person's typing over the socket kept the offer"
+    );
+    assert_eq!(records(&mut person, &sessions[1]), 1);
+    person.call("core.stop", json!({})).ok();
+    let _ = daemon.wait();
 }

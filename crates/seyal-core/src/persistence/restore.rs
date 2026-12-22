@@ -368,37 +368,49 @@ pub fn show(rt: &Arc<Runtime>, session: &str, from: &str) -> CallResult {
 
 /// Called after a cold restart re-created a pane: show its history if the policy allows.
 pub fn on_restored(rt: &Arc<Runtime>, session: &str) {
-    rt.st
-        .restored_untouched
+    // The records this pane came back with: the programs that ended with the restart.
+    let ids: Vec<String> = rt
+        .more
+        .d
         .locked()
-        .insert(session.to_string());
+        .restore
+        .records
+        .iter()
+        .filter(|r| r.session.as_deref() == Some(session))
+        .map(|r| r.id.clone())
+        .collect();
+    if !ids.is_empty() {
+        rt.st
+            .restored_untouched
+            .locked()
+            .insert(session.to_string(), ids);
+    }
     if rt.more.d.locked().restore.policy.enabled {
         let _ = show(rt, session, session);
     }
 }
 
 /// Called after human input (typing, keys, paste, dropped paths). The first one in a restored
-/// pane means the person carried on in the new shell: its resume records are dropped for every
-/// window and saved, so no later window offers them. Only a person counts: the app or the CLI
+/// pane means the person carried on in the new shell: the resume records it came back with are
+/// dropped for every window and saved, so no later window offers them. A record reported after
+/// the restore (a program running there now) is kept. Only a person counts: the app or the CLI
 /// (an unlimited caller, see [`crate::access::acts_for_person`]). `session.send_text`, agent
 /// prompts, and MCP, plugin, grant or pane-token callers of the same actions leave the offer. After
-/// the first input every keystroke costs one set lookup.
+/// the first input every keystroke costs one map lookup.
 pub fn on_first_input(rt: &Runtime, session: &str) {
-    {
+    let ids = {
         let mut untouched = rt.st.restored_untouched.locked();
-        if !untouched.contains(session)
+        if !untouched.contains_key(session)
             || !crate::access::acts_for_person(&crate::access::current())
         {
             return;
         }
-        untouched.remove(session);
-    }
+        untouched.remove(session).unwrap_or_default()
+    };
     let records = {
         let mut g = rt.more.d.locked();
         let before = g.restore.records.len();
-        g.restore
-            .records
-            .retain(|r| r.session.as_deref() != Some(session));
+        g.restore.records.retain(|r| !ids.contains(&r.id));
         before - g.restore.records.len()
     };
     if records == 0 {
@@ -677,9 +689,6 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 },
             );
             drop(g);
-            // A program running in the pane now reported how to resume it: that record is
-            // current, so the person's first keystroke there must not drop it.
-            rt.st.restored_untouched.locked().remove(session);
             rt.more.save();
             Ok(
                 json!({"record": r.id, "source": "claimed", "expires_ms": r.expires_ms, "validated": true}),
