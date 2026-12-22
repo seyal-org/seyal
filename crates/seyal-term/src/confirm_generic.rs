@@ -37,6 +37,13 @@ pub(crate) fn kind(entry: Option<&Value>) -> Kind {
     }
 }
 
+/// Whether the registry entry lists a `confirm` parameter.
+fn declares_confirm(entry: &Value) -> bool {
+    entry["inputs"]
+        .as_array()
+        .is_some_and(|inputs| inputs.iter().any(|a| a["name"] == "confirm"))
+}
+
 /// Text from outside, safe to show on a card (see `text_safe`).
 pub(crate) fn clean(text: &str) -> String {
     super::text_safe::clean(text)
@@ -209,7 +216,8 @@ pub(crate) fn generic(action: &str, params: &Value, entry: Option<&Value>) -> Co
         focus: 0,
         remember: None,
         dont_ask: false,
-        confirm_value: Some(value),
+        // An action with no `confirm` parameter takes none: the card itself is the question.
+        confirm_value: entry.is_none_or(declares_confirm).then_some(value),
         rich: Some(Rich {
             lead,
             rows: rows(params),

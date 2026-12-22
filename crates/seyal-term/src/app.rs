@@ -206,6 +206,13 @@ mod restore_notice;
 mod restore_notice_tests;
 #[path = "restore_offer.rs"]
 mod restore_offer;
+#[path = "row_actions.rs"]
+mod row_actions;
+#[path = "app/row_actions_flow.rs"]
+mod row_actions_flow;
+#[cfg(test)]
+#[path = "app/row_actions_tests.rs"]
+mod row_actions_tests;
 #[path = "scene.rs"]
 mod scene;
 #[path = "service.rs"]
@@ -702,6 +709,9 @@ struct App {
     palette_favorites: Vec<String>,
     /// `palette.favorite_key`: the chord that toggles the selected row as a favorite.
     palette_favorite_key: String,
+    /// `palette.actions_key`, with the platform's own when none is set: the chord that opens the
+    /// actions menu of the highlighted row.
+    palette_actions_key: String,
     /// The row to select again when the next search arrives (after a favorite toggle).
     palette_reselect: Option<String>,
     /// A folder chooser is open: no second one starts.

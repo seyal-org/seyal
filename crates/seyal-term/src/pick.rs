@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 
 use super::form::{Choice, Control, Form, Kind};
 use super::palette;
+use super::row_actions::{Menu, Subject};
 
 /// What the list under the palette held when the command was chosen, so going back restores it.
 #[derive(Clone, Debug, Default)]
@@ -26,6 +27,10 @@ pub(super) struct Pick {
     /// it); otherwise Esc closes the palette.
     pub can_back: bool,
     pub saved: Saved,
+    /// Set when the choices are the actions of a row (⌘K): choosing runs one of them.
+    pub menu: Option<Menu>,
+    /// The pick the menu was opened from; Esc returns to it.
+    pub previous: Option<Box<Pick>>,
 }
 
 /// Whether `form` is one choice and nothing else: its only field is a required pick or choice.
@@ -58,6 +63,32 @@ impl Pick {
             at: 0,
             can_back,
             saved,
+            menu: None,
+            previous: None,
+        })
+    }
+
+    /// The actions menu of a row. `saved` is the list the row was in (Esc returns to it) and
+    /// `previous` the pick that list was, if it was one.
+    pub(super) fn for_menu(menu: Menu, saved: Saved, previous: Option<Pick>) -> Option<Self> {
+        let mut chosen = Self::new(menu.form(), true, saved)?;
+        chosen.menu = Some(menu);
+        chosen.previous = previous.map(Box::new);
+        Some(chosen)
+    }
+
+    /// The row `row` of this list stands for, when the list chooses a thing that has a menu.
+    /// The actions menu itself has none.
+    pub(super) fn subject(&self, row: &Value) -> Option<Subject> {
+        if self.menu.is_some() {
+            return None;
+        }
+        let field = &self.form.fields[self.at];
+        let chosen = self.choices().get(row["pick"].as_u64()? as usize)?;
+        Some(Subject {
+            kind: field.kind.clone()?,
+            id: chosen.value.clone(),
+            label: chosen.label.clone(),
         })
     }
 

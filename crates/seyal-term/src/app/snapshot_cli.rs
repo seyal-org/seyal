@@ -475,6 +475,16 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 "PageDown" => Some(NamedKey::PageDown),
                 _ => None,
             };
+            if key == "Cmd+K" && app.overlay == Overlay::Palette && app.form.is_none() {
+                // The row-actions key of a list, as the keyboard sends it.
+                app.modifiers = ModifiersState::SUPER;
+                app.palette_list_key(&WinitKey::Character("k".into()), false);
+                app.modifiers = ModifiersState::empty();
+                app.settle_palette();
+                app.force_dirty = true;
+                app.sync();
+                continue;
+            }
             if app.settings_open() {
                 let named = named.or(match key {
                     "Space" => Some(NamedKey::Space),

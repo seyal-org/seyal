@@ -21,7 +21,7 @@ fn names_a_layout(args: &Value) -> bool {
 
 impl App {
     /// The thing each reference parameter means right now, for context-dependent availability.
-    fn palette_scope(&self) -> Value {
+    pub(super) fn palette_scope(&self) -> Value {
         let mut context = serde_json::Map::new();
         for (key, value) in [
             ("pane", self.focused.as_str()),
@@ -143,6 +143,9 @@ impl App {
                         "favorite_key": worker
                             .call("settings.get", json!({"key": "palette.favorite_key"}))
                             .unwrap_or(Value::Null),
+                        "actions_key": worker
+                            .call("settings.get", json!({"key": "palette.actions_key"}))
+                            .unwrap_or(Value::Null),
                         "agents": worker.call("agent.list", json!({})).unwrap_or(Value::Null),
                         "conflicts": worker.call("keys.conflicts", json!({})).unwrap_or(Value::Null),
                     })
@@ -214,6 +217,9 @@ impl App {
         }
         if let Some(chord) = reply["favorite_key"]["value"].as_str() {
             self.palette_favorite_key = chord.to_owned();
+        }
+        if let Some(chord) = reply["actions_key"]["value"].as_str() {
+            self.palette_actions_key = row_actions::actions_key(chord, mac);
         }
         let claimed = |chord: &str| {
             !matches!(
@@ -951,6 +957,10 @@ impl App {
             if matches!(key, WinitKey::Named(NamedKey::Escape)) {
                 self.set_overlay(Overlay::None);
             }
+            return;
+        }
+        if self.is_actions_key(key) {
+            self.open_row_actions();
             return;
         }
         if keyboard::key_chord(key, self.modifiers).as_deref()

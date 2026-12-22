@@ -123,6 +123,7 @@ fn field_for(arg: &Value, ctx: &Context) -> Field {
         _ => Control::Text,
     };
     let mut field = Field::new(name, &humanize(name), control);
+    field.kind = arg["kind"].as_str().map(str::to_owned);
     if arg["kind"] == "layout" {
         // `name` alone says nothing about what is chosen.
         field.label = "Saved layout".into();

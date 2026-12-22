@@ -16,7 +16,7 @@ and each variant it defines. Aliases are the catalogue's `keywords`; a user adds
 own binding wins. Advanced commands (found only by typing; no switch, Tab opens a row's choices and nothing else), actions the catalogue does not list, and the rows only the window runs (tabs, appearance presets,
 **Settings…**, **Keyboard Shortcuts…**) are not listed. With nothing typed the palette lists
 **Favorites** (`palette.favorites`, toggled with `palette.favorite_key`, default Ctrl+D, shown on the palette's bottom line), then
-**Recent**, then these commands.
+**Recent**, then these commands. A highlighted row's own actions (saved layout, agent, tab) are in its **⌘K** menu (`palette.actions_key`), not in this list: Delete Saved Layout and Show Changes are menu items, and their typed actions stay for CLI and MCP.
 
 | Title | Group | Aliases | Default shortcut | Id (developers) |
 | --- | --- | --- | --- | --- |

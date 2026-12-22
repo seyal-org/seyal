@@ -507,6 +507,11 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
             let cap = kit::format_chord(&app.palette_favorite_key, cfg!(target_os = "macos"));
             x += hint(scene, x, mid, &cap, label, chrome);
         }
+        // The row's own actions, from the live `palette.actions_key`, while the row has some.
+        if app.highlighted_subject().is_some() {
+            let cap = kit::format_chord(&app.palette_actions_key, cfg!(target_os = "macos"));
+            x += hint(scene, x, mid, &cap, "actions", chrome);
+        }
     }
     // While choosing, Esc goes back rather than closing, which nobody can guess; the caption
     // makes way for it.

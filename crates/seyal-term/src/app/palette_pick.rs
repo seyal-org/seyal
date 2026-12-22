@@ -85,6 +85,9 @@ impl App {
         else {
             return;
         };
+        if let Some(menu) = self.pick.as_ref().and_then(|p| p.menu.clone()) {
+            return self.run_row_item(&menu, option as usize);
+        }
         let Some(form) = self.pick.as_ref().and_then(|p| p.choose(option as usize)) else {
             return;
         };
@@ -105,6 +108,12 @@ impl App {
         self.query = saved.query;
         self.filtered = saved.rows;
         self.selected = saved.selected;
+        // A menu opened from a pick list returns to that list, as it was.
+        if let Some(previous) = chosen.previous {
+            self.pick = Some(*previous);
+            self.force_dirty = true;
+            return;
+        }
         if self.filtered.is_empty() {
             self.refilter();
         }
@@ -118,6 +127,11 @@ impl App {
     }
 
     pub(super) fn pick_key(&mut self, key: &WinitKey, leader: bool) {
+        if self.is_actions_key(key) {
+            self.open_row_actions();
+            self.force_dirty = true;
+            return;
+        }
         if self.chord_held() {
             // A shortcut is never text; V pastes the first line into the filter.
             if matches!(key, WinitKey::Character(c) if c.eq_ignore_ascii_case("v"))

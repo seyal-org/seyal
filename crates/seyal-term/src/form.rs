@@ -82,6 +82,8 @@ pub(super) struct Field {
     /// The person scrolled the list with the wheel: the window stays put, the chosen row may
     /// be out of it, until the next key or click chooses a row.
     pub browsing: bool,
+    /// What the parameter refers to (`layout`, `agent`, `tab`, ...), as Core declares it.
+    pub kind: Option<String>,
 }
 
 impl Field {
@@ -97,6 +99,7 @@ impl Field {
             on: false,
             index: 0,
             unset: false,
+            kind: None,
             error: None,
             hint: None,
             must_be_on: false,
