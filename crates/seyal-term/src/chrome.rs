@@ -782,7 +782,8 @@ pub(super) fn header(
     let detail = header_detail(appearance.header, cwd, process, likely_remote);
     // With more rows (`ui.pane_header_lines`) the detail leaves the title's row: two rows put it
     // on the second; three put the folder on the second and the program, a "likely remote"
-    // note and the status chip on the third. Controls and the grab handle stay on the first.
+    // note and the status chip on the third, moving up when a row above has nothing to say.
+    // Controls and the grab handle stay on the first.
     let lines = appearance.header_lines.clamp(1, 3);
     let (detail, second, third) = match lines {
         1 => (detail, None, None),
@@ -856,12 +857,7 @@ pub(super) fn header(
     if lines > 1 {
         header_rows(
             scene,
-            [
-                title_x,
-                y + first_line,
-                x + w - 14.0 - title_x,
-                h - first_line,
-            ],
+            [title_x, mid, x + w - 14.0 - title_x, y + h - mid],
             [second, third],
             status.zip(words.clone()).filter(|_| !chip_on_first),
             colors,
@@ -885,22 +881,30 @@ pub(super) fn header(
     }
 }
 
-/// Header rows after the first, inside `[x, y, w, h]` (`y` is where the first row ends): each
-/// row's muted text, its start elided so the end stays visible, and on the last row the status
-/// chip after it, a dot when the row is short of room. A row that does not fit is not drawn.
+/// Header rows after the first, below the title's row centre `mid`, in `[x, mid, w, h]` (`h`
+/// reaches the header's bottom). Each row is one row-height below the one before, the title's
+/// included, so the spacing is even. What there is fills the rows from the top: a row with
+/// nothing to say is skipped, never left blank between the title and the text under it (the
+/// header keeps its height, so panes side by side stay level). Each text is muted, its start
+/// elided so the end stays visible; the status chip follows the last text (or has a row of its
+/// own when there is none), a dot when the row is short of room. A row that does not fit is not
+/// drawn.
 fn header_rows(
     scene: &mut UiScene,
-    [x, y, w, h]: Rect,
+    [x, mid, w, h]: Rect,
     rows: [Option<String>; 2],
     chip: Option<(Status, String)>,
     colors: ChromeColors,
 ) {
-    // The rows sit a little into the first row's lower padding, under the title.
-    let lift = 8.0;
+    let mut rows: Vec<Option<String>> = rows.into_iter().flatten().map(Some).collect();
+    if rows.is_empty() && chip.is_some() {
+        rows.push(None);
+    }
     let count = rows.len();
+    let pitch = HEADER_EXTRA_LINE;
     for (i, text) in rows.into_iter().enumerate() {
-        let top = y - lift + i as f32 * HEADER_EXTRA_LINE;
-        if w <= 0.0 || top + HEADER_EXTRA_LINE > y + h + 0.5 {
+        let top = mid + (i + 1) as f32 * pitch - pitch * 0.5;
+        if w <= 0.0 || top + pitch > mid + h + 0.5 {
             return;
         }
         let row_chip = chip.as_ref().filter(|_| i + 1 == count);
@@ -914,7 +918,7 @@ fn header_rows(
         if let Some(text) = text.filter(|_| room > PATH_MIN) {
             let width = super::kit::text_width(&text, HEADER_PATH_SIZE).min(room);
             scene.text(UiText {
-                rect: [x, top, width, HEADER_EXTRA_LINE],
+                rect: [x, top, width, pitch],
                 text,
                 color: super::tokens::text_secondary(colors.dark),
                 size: HEADER_PATH_SIZE,
@@ -927,20 +931,9 @@ fn header_rows(
             let left = x + w - cursor;
             let full = status_pill_width_for(words);
             if full <= left {
-                status_pill_words(
-                    scene,
-                    [cursor, top, full, HEADER_EXTRA_LINE],
-                    *status,
-                    words,
-                    colors,
-                );
+                status_pill_words(scene, [cursor, top, full, pitch], *status, words, colors);
             } else if STATUS_DOT <= left {
-                status_dot(
-                    scene,
-                    [cursor, top + HEADER_EXTRA_LINE * 0.5],
-                    *status,
-                    colors,
-                );
+                status_dot(scene, [cursor, top + pitch * 0.5], *status, colors);
             }
         }
     }

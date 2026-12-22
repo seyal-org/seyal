@@ -195,6 +195,9 @@ fn a_plain_pane_header_chip_carries_its_words_and_adds_no_mark() {
 
 #[test]
 fn a_status_chip_fits_its_words_with_the_same_room_either_side() {
+    // Measure in the face the process installs once, so another test cannot change the face
+    // between drawing a chip and measuring its words.
+    let _ = gpu::text_measure::install_system_ui_for_tests();
     let colors = super::ui_tests::app_with_tabs(1)
         .appearance
         .colors(true, false);
@@ -372,5 +375,73 @@ fn header_rows_place_folder_program_and_status_and_elide_long_text() {
     assert!(
         rect[0] + rect[2] <= header[0] + header[2],
         "{rect:?} in {header:?}"
+    );
+}
+
+#[test]
+fn header_rows_are_evenly_spaced_and_never_leave_a_blank_row_between_text() {
+    // Each drawn text and its vertical centre, with the header's rect.
+    let draw = |lines: u8, cwd: Option<&str>, process: Option<&str>| {
+        let (mut app, view) = lined_app(lines);
+        app.appearance.header = appearance::HeaderDensity::Detailed;
+        let colors = app.appearance.colors(true, false);
+        let header = app.geometry().pane(view.rect).header;
+        let mut scene = gpu::UiScene::default();
+        chrome::header(
+            &mut scene,
+            &app,
+            &view,
+            header,
+            chrome::HeaderText {
+                title: "work",
+                cwd,
+                process,
+                status: Some(appearance::Status::Exited),
+                status_words: Some("Exited"),
+                ..Default::default()
+            },
+            colors,
+        );
+        let texts: Vec<(String, f32)> = scene
+            .texts()
+            .iter()
+            .map(|t| (t.text.clone(), t.rect[1] + t.rect[3] * 0.5))
+            .collect();
+        (texts, header)
+    };
+    let at = |texts: &[(String, f32)], needle: &str| {
+        texts
+            .iter()
+            .find(|(t, _)| t.contains(needle))
+            .map(|(_, y)| *y)
+            .unwrap_or_else(|| panic!("{needle} not drawn: {texts:?}"))
+    };
+    let pitch = super::scene::HEADER_EXTRA_LINE;
+    let close = |a: f32, b: f32| (a - b).abs() < 0.5;
+
+    // Every row one row-height below the one before, the title's row included.
+    let (texts, header) = draw(3, Some("~/src"), Some("cargo"));
+    let (title, folder, program) = (at(&texts, "work"), at(&texts, "~/src"), at(&texts, "cargo"));
+    assert!(close(folder - title, pitch), "{title} {folder}");
+    assert!(close(program - folder, pitch), "{folder} {program}");
+    // The last row has as much room below it as the title has above it.
+    assert!(
+        close(header[1] + header[3] - program, title - header[1]),
+        "{header:?} {title} {program}"
+    );
+    let (texts, _) = draw(2, Some("~/src"), Some("cargo"));
+    assert!(close(at(&texts, "~/src") - at(&texts, "work"), pitch));
+
+    // No folder known: the program and status move up to the second row, so no blank row sits
+    // between the title and the text under it.
+    let (texts, _) = draw(3, None, Some("cargo"));
+    let title = at(&texts, "work");
+    assert!(close(at(&texts, "cargo") - title, pitch), "{texts:?}");
+    assert!(close(at(&texts, "Exited") - title, pitch), "{texts:?}");
+    // Nothing but the status: it sits on the second row.
+    let (texts, _) = draw(3, None, None);
+    assert!(
+        close(at(&texts, "Exited") - at(&texts, "work"), pitch),
+        "{texts:?}"
     );
 }
