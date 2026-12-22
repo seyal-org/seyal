@@ -8,7 +8,8 @@ the window actually rendered with, and recent crashes. Core already has `diagnos
 has no view of the client: the GPU belongs to Term, and a panic outside Core's containment (the
 renderer, the window's event loop) leaves no record. The bundle is one 64 KiB protocol frame, so
 its settings carry values and sources only, without the registry's text (`allowed`, `example`,
-`description`), which `settings.list` returns; `sec_core` keeps it under 85% of the frame.
+`description`), which `settings.list` returns; Core caps it below the frame (see One reply) and
+`sec_core` also checks it stays under 85% of the frame.
 
 ## Options
 1. **Opt-out telemetry** (anonymous events by default): the most data, but contradicts ADR-11
