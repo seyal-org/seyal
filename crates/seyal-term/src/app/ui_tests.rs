@@ -1431,6 +1431,40 @@ fn a_shell_takes_its_tile_from_the_folder_and_a_launcher_from_what_it_runs() {
 }
 
 #[test]
+fn an_agents_pane_takes_its_kinds_tile_whatever_program_it_runs() {
+    use crate::app::panels::{AgentChip, PaneRow};
+    let mut app = App::with_runtime(None, Runtime::new());
+    let chip = |kind: Option<&str>| AgentChip {
+        name: "a".into(),
+        kind: kind.map(str::to_owned),
+        state: "idle".into(),
+        source: "observed".into(),
+        message: None,
+    };
+    let mut rows: Vec<PaneRow> = ["node", "node", "node", "zsh"]
+        .iter()
+        .map(|p| tile_row(p, "/nonexistent-seyal-dir", ""))
+        .collect();
+    rows[0].agent = Some(chip(Some("claude")));
+    rows[1].agent = Some(chip(Some("a-custom-kind")));
+    rows[2].agent = Some(chip(None));
+    for (i, row) in rows.iter_mut().enumerate() {
+        row.tab = format!("t{i}");
+    }
+    app.retile(&mut rows);
+    let tiles: Vec<_> = rows.iter().map(|r| r.tile.as_deref()).collect();
+    // With no kind reported, a program the list knows keeps its own tile (the older rule).
+    assert_eq!(
+        tiles,
+        [Some("claude"), Some(":agent"), Some("node"), Some("zsh")]
+    );
+    // Tabs, pane headers and toasts read the pane's tile, so they follow.
+    let tab = rows[0].tab.clone();
+    app.panels.replace_pane_rows(rows);
+    assert_eq!(app.panels.tab_tile(&tab), Some("claude"));
+}
+
+#[test]
 fn a_command_line_stays_out_of_debug_prints() {
     let mut app = App::with_runtime(None, Runtime::new());
     let mut rows = vec![tile_row(

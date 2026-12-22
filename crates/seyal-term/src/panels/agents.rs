@@ -175,15 +175,18 @@ impl PanelsState {
         });
         // A process key names its owner and program and counts repeats, so it does not change
         // when a folded row's label goes from `zsh` to `2 shells`.
-        let mut seen: std::collections::HashMap<(String, String), usize> = Default::default();
         let processes = self.activity.owned.iter().enumerate().map(|(i, bg)| {
-            let key = (bg.owner.clone().unwrap_or_default(), bg.program.clone());
-            let nth = seen.entry(key.clone()).or_default();
-            *nth += 1;
-            (
-                format!("process:{}:{}:{}", key.0, key.1, nth),
-                Item::Process(i),
-            )
+            // Core's own id keeps the key through reordering; a row with none falls back to
+            // its place among its agent's rows.
+            let key = match &bg.id {
+                Some(id) => format!("process:{id}"),
+                None => format!(
+                    "process:{}:{}:{i}",
+                    bg.owner.as_deref().unwrap_or(""),
+                    bg.program
+                ),
+            };
+            (key, Item::Process(i))
         });
         agents.chain(processes).collect()
     }
@@ -880,7 +883,10 @@ fn draw_row(
 
 /// The tile token of an agent kind: the kind's own name when `manifest` has an entry for it, else
 /// the common agent glyph.
-pub(super) fn kind_tile(manifest: &crate::app::process_manifest::Manifest, kind: &str) -> String {
+pub(in crate::app) fn kind_tile(
+    manifest: &crate::app::process_manifest::Manifest,
+    kind: &str,
+) -> String {
     let kind = kind.to_lowercase();
     if manifest.lookup(&kind).is_some() {
         kind

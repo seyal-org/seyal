@@ -72,7 +72,7 @@ pub(crate) const GLYPHS: [&str; 33] = [
     "run",
     "arch",
     "chevrons",
-    "rings",
+    "steps",
     "brackets",
     "pillars",
     "zigzag",
@@ -151,11 +151,14 @@ fn strokes(name: &str) -> Vec<Stroke> {
             Line(8.5, 4.0, 12.5, 8.0),
             Line(12.5, 8.0, 8.5, 12.0),
         ],
-        // Two rings side by side, joined.
-        "rings" => vec![
-            Ring(5.0, 8.0, 2.6),
-            Ring(11.0, 8.0, 2.6),
-            Line(7.6, 8.0, 8.4, 8.0),
+        // A rising staircase.
+        "steps" => vec![
+            Line(3.0, 13.0, 6.0, 13.0),
+            Line(6.0, 13.0, 6.0, 9.5),
+            Line(6.0, 9.5, 9.0, 9.5),
+            Line(9.0, 9.5, 9.0, 6.0),
+            Line(9.0, 6.0, 12.0, 6.0),
+            Line(12.0, 6.0, 12.0, 3.0),
         ],
         // Square brackets round a dot.
         "brackets" => vec![

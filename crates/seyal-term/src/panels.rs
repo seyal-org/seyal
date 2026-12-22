@@ -32,7 +32,7 @@ use sidebar_layout::sidebar_layout_with;
 pub(super) use sidebar_layout::{SidebarHit, SidebarMetrics, sidebar_hit};
 use sidebar_layout::{SidebarLayout, sidebar_layout_shaped};
 #[path = "panels/agents.rs"]
-mod agents;
+pub(in crate::app) mod agents;
 #[path = "panels/bell.rs"]
 mod bell;
 pub(super) use agents::{
@@ -248,6 +248,8 @@ pub(super) fn right_visible(pref: RightPref, has_agent: bool, has_changes: bool)
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct AgentChip {
     pub name: String,
+    /// The kind Core reports for the agent (`claude`, `codex`, a custom one), which picks its tile.
+    pub kind: Option<String>,
     pub state: String,
     /// `observed` (read from the screen) or `claimed` (the agent said so).
     pub source: String,
@@ -401,6 +403,7 @@ pub(super) fn pane_rows(state: &Value) -> Vec<PaneRow> {
             let wait = Wait::parse(&row["agent"]["wait"]);
             let agent = row["agent"].is_object().then(|| AgentChip {
                 name: opt(&row["agent"]["agent"], 48).unwrap_or_else(|| "agent".into()),
+                kind: opt(&row["agent"]["kind"], 48),
                 state: opt(&row["agent"]["state"], 24).unwrap_or_else(|| "unknown".into()),
                 source: opt(&row["agent"]["source"], 24).unwrap_or_else(|| "unknown".into()),
                 message: opt(&row["agent"]["message"], 160),
@@ -527,6 +530,8 @@ pub(super) struct BgItem {
     /// In front of its shell (the pane's running program), not left behind a prompt.
     pub foreground: bool,
     pub owner: Option<String>,
+    /// Core's id for the row (the process id, or the job id), to key it for assistive tech.
+    pub id: Option<String>,
     pub secs: u64,
     pub place: Option<Place>,
     /// How many identical shells of one agent this row stands for (1 for any other row).
@@ -625,6 +630,10 @@ pub(super) fn parse_activity(state: &Value) -> Activity {
             program: plain(x["program"].as_str().unwrap_or(""), 48),
             foreground: x["foreground"].as_bool().unwrap_or(false),
             owner: opt(&x["agent"], 48),
+            id: x["id"]
+                .as_u64()
+                .map(|n| n.to_string())
+                .or_else(|| opt(&x["id"], 64)),
             secs: x["secs"].as_u64().unwrap_or(0),
             place: place(x),
             count: 1,
