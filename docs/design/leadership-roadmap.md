@@ -48,7 +48,7 @@ Never ask the owner to paste a credential. Secrets go into the keychain or the r
 
 ## 4. Priorities
 
-A1 and A2 are existing first-beta gates in #2. A3 is proposed here and is not in #2; the owner decides whether it gates the beta or the first stable release. B follows the beta. C follows B. Inside a group, order is top to bottom.
+A1 and A2 are existing first-beta gates in #2. Group E (adoption by organisations) is ordered inside its own section. A3 is proposed here and is not in #2; the owner decides whether it gates the beta or the first stable release. B follows the beta. C follows B. Inside a group, order is top to bottom.
 
 ### A1. Public build: signed, notarized, one-command install
 
@@ -180,6 +180,76 @@ Issues: #33, #367, #213.
 
 Linux acceptance: the window run on real GPU hardware, required CI on Linux, packaging and signature verification per #26. Windows starts only after Linux is supported and needs a console adapter and a local transport; it is a design task first.
 
+### E. Adoption by organisations
+
+An organisation that wants to allow Seyal on managed machines asks three things: can we restrict it centrally, what does it send and where, and what is the state of its security work. Today, from reading `main`:
+
+| Question | Today |
+|---|---|
+| Central restriction | **Nothing exists.** No administrator-owned policy, no managed-preferences support. Every restriction is a user setting the same user can change |
+| What leaves the machine | No telemetry, no listener, and outbound requests only on request or opt-in. This is true in code and asserted in part by a test, but no customer page lists the requests |
+| Security status in one place | A private vulnerability-reporting policy and a customer security page exist. No single page states signing, review, data handling and known limits together |
+
+Order: E2 and E3 are documentation of facts and belong with the first public beta (#158 is already a beta documentation gate). E1 follows the pack switch (B1 slice P1); its network and consent locks do not need packs and can come first.
+
+#### E1. Administrator device policy
+
+Issues: #173, #169; builds on #27.
+
+A machine administrator restricts what Seyal may do on that machine. The person using it, and any agent running as that person, cannot lift the restriction.
+
+Requirements:
+1. **Where it lives.** A policy file in a system location writable only by an administrator, and on macOS the same content delivered as a managed preference by a configuration profile. Linux uses a system configuration path when Linux is supported.
+2. **Restrict only.** A policy can lock a capability off. It can never turn something on or grant authority. With several sources, the strictest value wins. No flag, environment variable, user setting or user-level preference can point at another policy or weaken one.
+3. **What it can lock**, as data so the list can grow: each pack off; remote attach and any network listener; the default agent grant; plugin installation and its allowed sources; the update check and the detection-rule fetch (or an allowed source for each); a minimum build for remote features; the authorized file roots.
+4. **Tamper rules.** The file and its directory must be administrator-owned and not writable by others; symbolic links are refused. A policy that is present but invalid or wrongly owned locks every policy-controlled capability off.
+5. **Forward compatible.** An unknown key is ignored with a warning, so a newer policy still applies to an older build. A known key with a wrong type makes the policy invalid.
+6. **Visible.** A locked capability refuses with its own stable code, distinct from `disabled`, on every surface, naming the capability, the policy key and the organisation. Settings shows the row as managed and locked. A read-only `policy.status` action and CLI command report each capability as allowed or locked and each source as absent, valid or untrusted, need no administrator rights, and exit non-zero on an untrusted source so a fleet check can use it.
+7. **When it applies.** Stated per key: which take effect at once and which at the next service start. A capability already running when it becomes locked is stopped through its normal shutdown path.
+
+Why it matters beyond enterprise: an administrator-owned file is a boundary a same-user agent cannot cross. The consent mechanism cannot give that (see the pack design, section 3.2). On a managed machine, "an agent cannot turn Remote back on" becomes true without qualification.
+
+Acceptance:
+- Each lockable capability is refused from the window, the CLI, MCP and a pane agent, with the managed code and organisation name; it stays refused across restart and across a user config edit.
+- A user-owned or symlinked policy file is treated as untrusted and locks everything policy-controlled; `policy.status` says why and exits non-zero.
+- Two sources with different values give the stricter result.
+- Removing the policy restores the person's own settings unchanged.
+- A policy with an unknown key still applies its known keys.
+- On macOS, delivery by a configuration profile is run **live** on a machine with a real profile installed; a user-level preference of the same name is ignored.
+
+Ask first: the policy schema is a compatibility surface, so it is approved before the first release that reads it. No identity server, account or hosted service is part of this.
+
+#### E2. Published network and data inventory
+
+Issues: #158, #22, #153.
+
+One customer page for a security reviewer:
+- Every outbound request Seyal itself can make: destination, purpose, what triggers it, whether it is on by default, how to turn it off, and whether a policy can lock it. At the baseline that list is short: the release check (off by default), a detection-rule fetch (only on an approved request), and programs Seyal runs for the person on request (the system SSH client, the version-control and hosting tools, a locally installed browser for the Browser pack). The service opens no network listener.
+- What is stored on disk, where, and for how long; what is never collected. No telemetry, no usage analytics, no crash reporting, no account.
+- A plain statement that programs running inside a pane are not covered.
+- Host names to allow, by name, for networks that filter egress.
+
+The page is backed by a test, not maintained by hand alone: a census run of a default idle service and window records zero outbound connections, and each listed request has a test showing it is made only under its stated trigger. A new outbound request without a row on the page fails the census.
+
+Acceptance: the census passes on the release candidate (**stand-in** network observation is acceptable; one **live** run with a packet capture on a clean machine before the page is published). The page states its tested level.
+
+#### E3. One page for organisations evaluating Seyal
+
+Issues: #158, #169, #153.
+
+A status page for security, IT and procurement, each line marked done, in progress or planned, with its evidence level:
+- signed and notarized builds and how to verify one (A1);
+- how to report a vulnerability and the response times (exists);
+- the network and data inventory (E2) and administrator policy (E1);
+- the permission model and its stated limit: a same-user process is not contained;
+- independent review status and what it covered;
+- licence, supported versions and support window;
+- restricted deployment: one build, with packs locked off by policy, instead of separate limited builds.
+
+It makes no certification or compliance claim that has not been earned, and says what is not supported.
+
+Acceptance: every line links to its evidence; a reviewer outside the project can answer "what does it send, what can we lock, how do we verify the binary" from this page alone.
+
 ### L. Keep and prove the lead
 
 | Lead | Proof still missing | Issues |
@@ -199,13 +269,14 @@ Until a proof exists, public copy describes the capability and its tested level,
 3. **Caller and device identity** is a precondition for C1 and for any cloud feature. It is unbuilt.
 4. **Crash survival.** A service crash ends every running program. "Persistent workspace" is the promise; decide whether a small terminal-holder process is in scope and when.
 5. **Truthful public claims.** The install and release-status pages, the conformance matrix and the lead table must agree with evidence at every release (#22, #153, #158, #369). Two internal documents currently disagree about what gates a merge.
-6. **Network inventory.** Core shells out to fetch a rule file while a comment elsewhere says Core makes no network calls. Before B6 and C2 add fetches, publish one list of every outbound request and test it.
+6. **Network inventory.** Core shells out to fetch a rule file while a comment elsewhere says Core makes no network calls. Before B6 and C2 add fetches, publish one list of every outbound request and test it (now item E2).
 7. **Switching cost.** Config, key and font import and a compatibility shim are tracked (#311, #310) and unscheduled; they affect adoption more than most features here.
 8. **Reaching the person.** No notification when an agent needs you and the window is closed (#536, #537).
-9. **Vulnerability reporting and support.** A public build needs a published way to report a security issue and a stated support window per release.
+9. **Support window.** A private vulnerability-reporting policy exists. A public build also needs a stated support window per release (part of E3).
 10. **Scope of the first beta.** Apple Silicon only; say so, and say that Intel Macs are not tested.
 11. **Date risk.** The first-beta target is 2027-01-01 and is recorded as no-go while signing is blocked. If enrollment is not complete, the date needs an explicit decision.
-12. **Evidence labels.** Adopt live, stand-in and not tested as fixed words in status, release notes and the website.
+12. **Central restriction for managed machines.** Nothing exists today; organisations cannot adopt a tool they cannot restrict (item E1).
+13. **Evidence labels.** Adopt live, stand-in and not tested as fixed words in status, release notes and the website.
 
 ## 6. Needs from the owner, in one place
 
@@ -220,6 +291,9 @@ Until a proof exists, public copy describes the capability and its tested level,
 | Whether crash survival is in scope before stable | Section 5.4 | Sequencing of B and C |
 | A second release signer | A1, B6 | Signed rule updates |
 | Access to a Linux machine with a GPU, later a Windows machine | C3 | Platform work |
+| A Mac where a configuration profile can be installed for testing | E1 | Live policy test |
+| Confirm that a policy may only restrict, never enable | E1 | Policy schema |
+| Whether E2 and E3 gate the first public beta | E2, E3 | Beta documentation scope |
 
 ## 7. First unblocked work
 
@@ -227,6 +301,7 @@ Until a proof exists, public copy describes the capability and its tested level,
 - **A2 step 1** (the shared scenario matrix on stand-ins) continues pull requests #208 and #415 and needs no account.
 - **A1** is blocked on enrollment. Its negative tests with stand-in identities are not.
 - **B1 slice P0** is unblocked technically but waits for the beta freeze to end.
+- **E2** (the inventory page and its census test) needs nothing from the owner.
 
 ## 8. Rules for later sessions
 

@@ -196,6 +196,7 @@ Known core-to-pack edges at the baseline, grouped by fix:
 - **Default agent reach.** The shared agent grant is on by default and reaches most actions. Pack ownership gives a simple narrowing later (a grant per pack). This design does not change any default; narrowing is a separate owner decision.
 - **Remote attach.** A service should advertise its packs in negotiation so a window attached to another machine can show what is off there.
 - **Plugins.** Plugin actions belong to the Plugins pack. With it off, no plugin hook runs and no plugin action is callable; approvals and pins are kept.
+- **Administrator policy.** A machine administrator will be able to lock a pack off (roadmap item E1). That lock sits above the person's setting, can only restrict, and refuses with its own code so a person can tell "I turned this off" from "my organisation did". `packs.list` reports it. One build with packs locked off replaces any need for separate limited builds.
 - **Named sessions.** Pack state is per service state directory, so a named session can differ. Confirm this is wanted (section 9).
 - **Security review in progress.** A separate December 2026 review covers approval authority and agent identity. Packs do not replace those fixes and should not be scheduled ahead of them.
 
