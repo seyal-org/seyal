@@ -60,7 +60,14 @@ impl Runtime {
     fn close_sessions(&self) -> usize {
         let all: Vec<(String, Arc<Session>)> = {
             let mut m = self.sessions.locked();
-            m.drain().collect()
+            let mut all = m.drain().collect::<Vec<_>>();
+            let mut closing = self.closing_sessions.locked();
+            all.extend(closing.drain().flat_map(|(id, sessions)| {
+                sessions
+                    .into_iter()
+                    .map(move |session| (id.clone(), session))
+            }));
+            all
         };
         for (_, s) in &all {
             s.terminate();

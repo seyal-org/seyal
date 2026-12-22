@@ -49,6 +49,22 @@ pub(crate) struct SavedHostPlacementResult {
 }
 
 impl Runtime {
+    pub(crate) fn occupied_session_count(&self) -> usize {
+        self.occupied_session_count_with_active(&self.sessions.locked())
+    }
+
+    fn occupied_session_count_with_active(
+        &self,
+        active: &std::collections::HashMap<String, Arc<Session>>,
+    ) -> usize {
+        let closing = self.closing_sessions.locked();
+        active.len()
+            + closing
+                .values()
+                .map(|sessions| sessions.len())
+                .sum::<usize>()
+    }
+
     /// Why `action` cannot do anything right now because of what exists (not who asks): a
     /// machine-readable code and a sentence for a person. `None` when it can run. Only actions
     /// whose effect is empty by the current state are listed; every other action is left to its
@@ -184,7 +200,7 @@ impl Runtime {
         metadata: crate::runtime::state::SessMeta,
     ) -> Result<String, ErrorBody> {
         self.refuse_layout_if_handed_off()?;
-        if self.sessions.locked().len() >= MAX_SESSIONS {
+        if self.occupied_session_count() >= MAX_SESSIONS {
             return Err(err("busy", "too many sessions"));
         }
         self.grant_kind_admit("session")?;
@@ -452,7 +468,11 @@ impl Runtime {
                 format!("restored session {id} was closed before it could be resumed"),
             ));
         }
-        if m.len() >= MAX_SESSIONS && !m.contains_key(id) {
+        let occupied = self.occupied_session_count_with_active(&m);
+        let replacing_live = m
+            .get(id)
+            .is_some_and(|session| session.exit_info().is_none());
+        if occupied >= MAX_SESSIONS && (!m.contains_key(id) || replacing_live) {
             drop(m);
             drop(layout_gate);
             self.cleanup_unpublished_session(id, pane_token.as_deref());
@@ -546,6 +566,17 @@ impl Runtime {
             }
         };
         let replaced = m.insert(id.to_string(), Arc::new(s));
+        if let Some(old) = &replaced
+            && old.exit_info().is_none()
+        {
+            // A replacement can publish a new process under the same session id. Keep the old
+            // process identity alongside it until its child exits, just like an explicit close.
+            self.closing_sessions
+                .locked()
+                .entry(id.to_string())
+                .or_default()
+                .push(Arc::clone(old));
+        }
         let retired_credentials =
             tokens.replace_pane_credentials_in_memory(id, pane_token.as_deref());
         // The metadata table is unranked and never takes the session lock. Publish metadata in
@@ -656,11 +687,30 @@ impl Runtime {
         let (ended, retired_credentials) = {
             let mut sessions = self.sessions.locked();
             let ended = sessions.remove(id);
+            if let Some(session) = &ended {
+                // Publish the process identity before it leaves the table read by peer
+                // classification. The session lock makes this transfer atomic to that reader.
+                self.closing_sessions
+                    .locked()
+                    .entry(id.to_string())
+                    .or_default()
+                    .push(Arc::clone(session));
+            }
             let retired = self
                 .tokens()
                 .remove_pane_sessions_in_memory(&[id.to_string()]);
             (ended, retired)
         };
+        #[cfg(test)]
+        if ended.is_some()
+            && let Some(checkpoint) = self
+                .session_end_checkpoint
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone()
+        {
+            checkpoint(id);
+        }
         if let Some(session) = &ended {
             session.terminate();
         }
@@ -674,6 +724,32 @@ impl Runtime {
             self.emit("session.closed", json!({"session": id}));
         }
         self.prune_session_meta(id);
+    }
+
+    /// Releases closed-session identities only after the child is confirmed exited. The session
+    /// is dropped outside the map lock because its destructor joins the PTY engine thread.
+    pub(crate) fn sweep_closing_sessions(&self) {
+        let retired = {
+            let mut closing = self.closing_sessions.locked();
+            let mut retired = Vec::new();
+            closing.retain(|_, sessions| {
+                sessions.retain(|session| {
+                    if session.exit_info().is_some() {
+                        retired.push(Arc::clone(session));
+                        false
+                    } else {
+                        true
+                    }
+                });
+                !sessions.is_empty()
+            });
+            retired
+        };
+        if !retired.is_empty() {
+            let _ = std::thread::Builder::new()
+                .name("seyal-close-reap".into())
+                .spawn(move || drop(retired));
+        }
     }
 
     pub(super) fn cleanup_ended_session_env(&self, id: &str) {

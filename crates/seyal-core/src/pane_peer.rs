@@ -328,19 +328,28 @@ fn by_group(roots: &[Root], pid: i32, sid: i32, pgid: i32) -> Option<&Root> {
 
 fn roots(rt: &Arc<Runtime>) -> Vec<Root> {
     let mut roots: Vec<Root> = vec![];
-    let sessions: Vec<(String, Arc<crate::session::Session>)> = rt
-        .sessions
-        .locked()
-        .iter()
-        .map(|(id, s)| (id.clone(), s.clone()))
-        .collect();
+    // `end_session` holds the session-table lock while transferring an entry to the closing
+    // table. Taking that same lock before the closing table makes the two snapshots gap-free.
+    let sessions: Vec<(String, Arc<crate::session::Session>, bool)> = {
+        let active = rt.sessions.locked();
+        let closing = rt.closing_sessions.locked();
+        active
+            .iter()
+            .map(|(id, session)| (id.clone(), Arc::clone(session), false))
+            .chain(closing.iter().flat_map(|(id, sessions)| {
+                sessions
+                    .iter()
+                    .map(move |session| (id.clone(), Arc::clone(session), true))
+            }))
+            .collect()
+    };
     if !sessions.is_empty() {
         // A pane that is still being created has its id reserved already.
         let panes: Vec<Option<String>> = {
             let m = rt.model.locked();
             sessions
                 .iter()
-                .map(|(sid, _)| {
+                .map(|(sid, _, _)| {
                     m.panes
                         .iter()
                         .find(|p| p.session == *sid)
@@ -350,11 +359,17 @@ fn roots(rt: &Arc<Runtime>) -> Vec<Root> {
                 })
                 .collect()
         };
-        for ((sid, s), pane) in sessions.into_iter().zip(panes) {
+        for ((sid, s, closing), pane) in sessions.into_iter().zip(panes) {
             let (child, tty) = s.process_identity();
             let origin = Origin::Pane { pane, session: sid };
+            let exited = s.exit_info().is_some();
+            // A closing session is retained only while its child is confirmed alive. Unlike an
+            // active session, its terminal identity must not outlive the child it protects.
+            if closing && exited {
+                continue;
+            }
             // A pid of an exited shell may be someone else's now: only a live one is a root.
-            let alive = child.filter(|_| s.exit_info().is_none());
+            let alive = child.filter(|_| !exited);
             if alive.is_some() || tty.is_some() {
                 roots.push(Root {
                     origin,
@@ -643,5 +658,112 @@ mod tests {
             pane: Some(reserved),
         }));
         rt.end_session(&session);
+    }
+
+    #[test]
+    fn a_closing_pane_stays_restricted_until_its_child_exits_and_cannot_be_attached() {
+        let rt = Runtime::new();
+        let target = rt
+            .call(
+                "pane.new",
+                serde_json::json!({"argv":["/bin/sh","-c","exec sleep 300"]}),
+            )
+            .unwrap();
+        let detached = rt
+            .call(
+                "pane.new",
+                serde_json::json!({"argv":["/bin/sh","-c","exec sleep 300"]}),
+            )
+            .unwrap();
+        let target_pane = target["pane"].as_str().unwrap().to_owned();
+        let session_id = detached["session"].as_str().unwrap().to_owned();
+        let detached_pane = detached["pane"].as_str().unwrap();
+        rt.call("pane.detach", serde_json::json!({"pane":detached_pane}))
+            .unwrap();
+        let session = rt.session(&session_id).unwrap();
+        let peer = session.process_identity().0.unwrap();
+
+        // Pause after removal from `sessions` and publication in `closing_sessions`, but before
+        // terminate signals the process. Dropping the release sender also frees the closer if an
+        // assertion fails.
+        let entered = Arc::new(std::sync::Barrier::new(2));
+        let (resume_tx, resume_rx) = std::sync::mpsc::channel::<()>();
+        let resume_rx = std::sync::Mutex::new(resume_rx);
+        *rt.session_end_checkpoint
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::new({
+            let entered = Arc::clone(&entered);
+            move |_| {
+                entered.wait();
+                let _ = resume_rx
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .recv();
+            }
+        }));
+        let closing_rt = Arc::clone(&rt);
+        let closing_id = session_id.clone();
+        let closer = std::thread::spawn(move || closing_rt.end_session(&closing_id));
+        entered.wait();
+
+        assert!(!rt.sessions.locked().contains_key(&session_id));
+        assert!(rt.closing_sessions.locked().contains_key(&session_id));
+        assert_eq!(
+            rt.occupied_session_count(),
+            2,
+            "closing sessions still consume the session limit"
+        );
+        assert!(
+            session.exit_info().is_none(),
+            "child exited before teardown resumed"
+        );
+        rt.sweep_closing_sessions();
+        assert!(
+            rt.closing_sessions.locked().contains_key(&session_id),
+            "live closing identity was released"
+        );
+        let origin = classify(&rt, Some(peer)).expect("closing child must be placed");
+        assert_eq!(
+            origin,
+            Origin::Pane {
+                session: session_id.clone(),
+                pane: None,
+            }
+        );
+        assert_eq!(origin.scopes(), ["read", "input"]);
+        let attach = rt
+            .call(
+                "pane.attach",
+                serde_json::json!({
+                    "session":session_id,
+                    "pane":target_pane,
+                    "dir":"right"
+                }),
+            )
+            .unwrap_err();
+        assert_eq!(attach.code, "not_found");
+
+        drop(resume_tx);
+        closer.join().unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while session.exit_info().is_none() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "terminated pane child did not exit"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(
+            roots(&rt)
+                .iter()
+                .all(|root| !matches!(&root.origin, Origin::Pane { session, .. } if session == &session_id)),
+            "exited closing identity remained classifiable"
+        );
+        rt.sweep_closing_sessions();
+        assert!(!rt.closing_sessions.locked().contains_key(&session_id));
+        *rt.session_end_checkpoint
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        let _ = rt.shutdown(std::time::Duration::from_secs(1));
     }
 }

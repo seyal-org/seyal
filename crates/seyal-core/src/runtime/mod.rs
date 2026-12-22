@@ -106,6 +106,10 @@ pub struct Runtime {
     pub(crate) life: Arc<lifecycle::Lifecycle>,
     pub(crate) extension_actions: Mutex<crate::runtime::embedder::ExtensionActions>,
     pub(crate) sessions: crate::lockrank::Ranked<HashMap<String, Arc<Session>>>,
+    /// Sessions removed from the public table whose child has not yet been confirmed exited.
+    /// Peer classification preserves their restriction; creation counts these against the session
+    /// cap until cleanup confirms exit.
+    pub(crate) closing_sessions: Mutex<HashMap<String, Vec<Arc<Session>>>>,
     pub(crate) requests: Mutex<crate::requests::Requests>,
     pub(crate) pane_tree: crate::lockrank::Ranked<crate::pane_spawn::Tree>,
     pub(crate) pane_spawn_serial: Mutex<()>,
@@ -114,6 +118,8 @@ pub struct Runtime {
     /// Serializes replacements of an existing session id while its next process is prepared.
     #[cfg(test)]
     pub(crate) session_start_checkpoint: Mutex<Option<SessionStartHook>>,
+    #[cfg(test)]
+    pub(crate) session_end_checkpoint: Mutex<Option<SessionEndHook>>,
     #[cfg(test)]
     pub(crate) test_session_quota: std::sync::atomic::AtomicUsize,
     #[cfg(test)]
@@ -174,6 +180,9 @@ pub struct Runtime {
 #[cfg(test)]
 pub(crate) type SessionStartHook =
     Arc<dyn Fn(&Runtime, SessionStartCheckpoint, Option<i32>) + Send + Sync>;
+
+#[cfg(test)]
+pub(crate) type SessionEndHook = Arc<dyn Fn(&str) + Send + Sync>;
 
 #[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -427,6 +436,7 @@ impl Runtime {
                 "sessions",
                 HashMap::new(),
             ),
+            closing_sessions: Mutex::new(HashMap::new()),
             requests: Mutex::new(Default::default()),
             pane_tree: crate::lockrank::Ranked::with_default(
                 crate::lockrank::rank::PANE_TREE,
@@ -436,6 +446,8 @@ impl Runtime {
             saved_host_handoff: Mutex::default(),
             #[cfg(test)]
             session_start_checkpoint: Mutex::new(None),
+            #[cfg(test)]
+            session_end_checkpoint: Mutex::new(None),
             #[cfg(test)]
             test_session_quota: std::sync::atomic::AtomicUsize::new(0),
             #[cfg(test)]
@@ -538,6 +550,7 @@ impl Runtime {
                     crate::system_theme::refresh_system_is_dark();
                 }
                 runtime.expire_closed();
+                runtime.sweep_closing_sessions();
                 runtime.sweep_jobs();
                 runtime.sweep_requests();
                 runtime.sweep_auto_detect();
