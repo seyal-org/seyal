@@ -1262,6 +1262,45 @@ fn the_subject_revoke_action_reports_a_refused_save_and_a_retry_saves_it() {
 }
 
 #[test]
+fn when_the_set_aside_rename_fails_too_the_token_returns_after_a_restart_and_the_reply_says_so() {
+    use seyal_core::security::token::Tokens;
+    // Table level: a read-only directory refuses the write and the set-aside rename alike.
+    let d = dir("tok-rename-fails");
+    let (mut t, id, secret) = armed_tokens(&d, Plan::default());
+    let ext = d.join("ext");
+    {
+        let _ro = ReadOnly::new(&ext);
+        assert!(t.revoke(&id), "no panic");
+        assert!(!t.durable(), "the reply path reports persisted:false");
+        assert!(t.verify(&secret).is_err(), "still revoked in memory");
+        assert!(t.store.quarantined.is_none(), "nothing was set aside");
+        assert!(ext.join("tokens.json").exists());
+        drop(t); // crash before any retry
+    }
+    let back = Tokens::load(Some(ext.join("tokens.json")))
+        .verify(&secret)
+        .is_ok();
+    eprintln!(
+        "F11 | revoke save and set-aside rename both fail, then crash | documented residual: token returns | observed usable_after_restart={back}"
+    );
+    assert!(
+        back,
+        "the documented residual no longer holds: update the docs"
+    );
+    // Runtime level: the action replies persisted:false and health is degraded.
+    let d = dir("rt-rename-fails");
+    let rt = rt_in(&d);
+    let id = issue(&rt).unwrap()["token_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let _ro = ReadOnly::new(&d.join("ext"));
+    let r = rt.call("token.revoke", json!({"token_id": id})).unwrap();
+    assert_eq!(r["persisted"], false);
+    assert_eq!(health(&rt)["status"], "degraded");
+}
+
+#[test]
 fn a_corrupt_job_log_is_set_aside_and_listed_in_health() {
     let d = dir("rt-jobs");
     fs::create_dir_all(d.join("jobs")).unwrap();
