@@ -310,6 +310,8 @@ impl PaneRow {
     pub(super) fn agent_status(&self) -> Option<Status> {
         self.agent.as_ref()?;
         match self.status_source.as_deref() {
+            // The agent's process ended with code 0: over, not proof the work succeeded.
+            Some("session_exit") if self.attention.class == "exited" => Some(Status::Exited),
             Some("agent_report" | "runtime_approval" | "session_exit") => self.status,
             // No stated status: only an ended process or a lapsed report is worth a word, and
             // neither claims the work went well. A guess at working or asking is not shown.

@@ -838,3 +838,19 @@ fn attention_gives_an_ended_or_lapsed_agent_a_word_and_never_shows_a_guess_as_a_
     .collect();
     assert_eq!(words.len(), 5);
 }
+
+#[test]
+fn an_agent_whose_process_exited_zero_is_exited_not_succeeded() {
+    use super::pane_rows;
+    let agent = json!({"agent": "a", "state": "done", "source": "observed"});
+    let rows = pane_rows(&json!({"rows": [
+        {"pane": "p1", "agent": agent, "process_status": "succeeded",
+            "process_status_source": "session_exit",
+            "attention": {"class": "exited", "inferred": false}},
+        {"pane": "p2", "agent": agent, "process_status": "failed",
+            "process_status_source": "session_exit",
+            "attention": {"class": "failed", "inferred": false}},
+    ]}));
+    assert_eq!(rows[0].agent_status(), Some(Status::Exited));
+    assert_eq!(rows[1].agent_status(), Some(Status::Failed));
+}

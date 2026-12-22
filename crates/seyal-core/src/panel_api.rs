@@ -339,9 +339,6 @@ impl Runtime {
             if let Some(session) = session {
                 let (child, foreground) = if remote { (None, None) } else { session.pids() };
                 inspected = inspect && !remote && foreground.is_some();
-                at_prompt = foreground
-                    .zip(child)
-                    .is_some_and(|(g, c)| i64::from(g) == i64::from(c));
                 exited = !remote && session.process_evidence().1.is_some();
                 if inspect
                     && let Some(name) = foreground
@@ -383,6 +380,20 @@ impl Runtime {
                         }
                     }
                 }
+                // The shell holds the terminal: the login shell, or a pane's own command that is
+                // a shell (by its executable) not running a command (`sh -c`). Any other program
+                // started as the pane's command is the program, not a prompt.
+                at_prompt = foreground
+                    .zip(child)
+                    .is_some_and(|(g, c)| i64::from(g) == i64::from(c))
+                    && (session.is_login_shell()
+                        || row["process"].as_str().is_some_and(|name| {
+                            crate::activity::is_shell(name)
+                                && !table.into_iter().flatten().any(|r| {
+                                    Some(r.pid as i64) == child.map(i64::from)
+                                        && crate::activity::shell_wrapper(&r.args)
+                                })
+                        }));
                 let approval = !approvals.is_empty() && approvals.contains(&(pane, sid.to_owned()));
                 if let Some((status, source)) =
                     lifecycle_status(&session, remote, (child, foreground), pane_agent, approval)

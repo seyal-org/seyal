@@ -213,3 +213,15 @@ fn an_exited_pane_is_stale_and_claims_no_program() {
     assert!(id["program"].is_null(), "{id}");
     assert_eq!(id["connection"], "local");
 }
+
+#[test]
+fn a_pane_started_with_a_wrapper_as_its_own_command_is_not_at_a_prompt() {
+    let rt = Runtime::new();
+    let ssh = stand_in("ssh");
+    let pane = rt.call("pane.new", json!({"argv": [ssh, "30"]})).unwrap();
+    let id = row_when(&rt, pane["pane"].as_str().unwrap(), |i| {
+        i["program"] == "ssh"
+    });
+    assert_eq!(id["connection"], "remote", "{id}");
+    assert_ne!(id["connection_basis"], "shell_prompt");
+}
