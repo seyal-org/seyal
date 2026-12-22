@@ -25,6 +25,8 @@ const GAP: f32 = 10.0;
 const GLYPH: f32 = 7.4;
 /// Known repositories shown under a repository box; the list scrolls to keep the chosen one in view.
 const REPOSITORY_ROWS: usize = 5;
+/// Rows a picker shows at once; a longer list scrolls to keep the chosen row in view.
+const PICK_ROWS: usize = 6;
 
 /// A path as a person reads it: under the home folder as `~/...`, and when still too long for
 /// `width` pixels cut in the middle, so the end (the part that tells folders apart) stays.
@@ -42,16 +44,39 @@ fn fit_path(path: &str, width: f32) -> String {
     format!("{start}\u{2026}{end}")
 }
 
-/// The listed repositories to draw: the first one shown, and how many.
-fn repository_window(field: &Field) -> (usize, usize) {
-    let count = field.options().len();
-    let shown = count.min(REPOSITORY_ROWS);
-    let at = field.repository_at().unwrap_or(0);
+/// The options to draw of a list of `count`, with `at` chosen: the first one shown, and how
+/// many, so the chosen one stays in view. `room` is the height the whole field may take.
+fn option_window(count: usize, at: usize, rows: usize, room: f32, fixed: f32) -> (usize, usize) {
+    let fits = ((room - fixed - LABEL - NOTE - GAP) / OPTION)
+        .floor()
+        .max(1.0) as usize;
+    let shown = count.min(rows).min(fits);
     (
         at.saturating_sub(shown.saturating_sub(1))
             .min(count - shown),
         shown,
     )
+}
+
+/// The rows of a repository list or a picker to draw: the first one shown, and how many.
+fn list_window(field: &Field, room: f32) -> (usize, usize) {
+    let count = field.options().len();
+    match &field.control {
+        Control::Repository(_) => option_window(
+            count,
+            field.repository_at().unwrap_or(0),
+            REPOSITORY_ROWS,
+            room,
+            INPUT,
+        ),
+        _ => option_window(
+            count,
+            if field.unset { 0 } else { field.index },
+            PICK_ROWS,
+            room,
+            0.0,
+        ),
+    }
 }
 
 /// Where one field's parts are.
@@ -99,11 +124,13 @@ fn header(form: &Form) -> f32 {
         }
 }
 
-fn control_height(field: &Field) -> f32 {
+fn control_height(field: &Field, room: f32) -> f32 {
     match &field.control {
         Control::Choice(_) => OPTION,
-        Control::Pick(options) => OPTION * options.len().max(1) as f32,
-        Control::Repository(_) => INPUT + OPTION * repository_window(field).1 as f32,
+        Control::Pick(options) => {
+            OPTION * list_window(field, room).1.max(1).min(options.len().max(1)) as f32
+        }
+        Control::Repository(_) => INPUT + OPTION * list_window(field, room).1 as f32,
         Control::Toggle => 28.0,
         _ => INPUT,
     }
@@ -125,8 +152,8 @@ fn note_height(field: &Field) -> f32 {
     }
 }
 
-fn field_height(field: &Field) -> f32 {
-    LABEL + control_height(field) + note_height(field) + GAP
+fn field_height(field: &Field, room: f32) -> f32 {
+    LABEL + control_height(field, room) + note_height(field) + GAP
 }
 
 fn option_width(label: &str) -> f32 {
@@ -140,13 +167,19 @@ fn first_field(form: &Form, room: f32) -> usize {
         return 0;
     }
     let mut first = at;
-    let mut used = field_height(&form.fields[at]);
-    while first > 0 && used + field_height(&form.fields[first - 1]) <= room {
+    let mut used = field_height(&form.fields[at], room);
+    while first > 0 && used + field_height(&form.fields[first - 1], room) <= room {
         first -= 1;
-        used += field_height(&form.fields[first]);
+        used += field_height(&form.fields[first], room);
     }
     // From the top whenever everything above fits too.
-    if form.fields[..first].iter().map(field_height).sum::<f32>() + used <= room {
+    if form.fields[..first]
+        .iter()
+        .map(|f| field_height(f, room))
+        .sum::<f32>()
+        + used
+        <= room
+    {
         first = 0;
     }
     first
@@ -164,13 +197,13 @@ pub(super) fn layout(form: &Form, width: f32, height: f32) -> Layout {
     let mut used = 0.0;
     let mut fields = Vec::new();
     for (index, field) in form.fields.iter().enumerate().skip(first) {
-        if used + field_height(field) > room {
+        if used + field_height(field, room) > room {
             break;
         }
         let top = y;
         let label = [x, top, inner, LABEL];
         let control_y = top + LABEL;
-        let control_h = control_height(field);
+        let control_h = control_height(field, room);
         let mut options = Vec::new();
         let mut first_option = 0;
         let mut aux = None;
@@ -186,15 +219,17 @@ pub(super) fn layout(form: &Form, width: f32, height: f32) -> Layout {
                 }
                 control[2] = (at - x).min(inner);
             }
-            Control::Pick(list) => {
-                for i in 0..list.len() {
+            Control::Pick(_) => {
+                let (first, shown) = list_window(field, room);
+                first_option = first;
+                for i in 0..shown {
                     options.push([x, control_y + i as f32 * OPTION, inner, OPTION]);
                 }
             }
             Control::Folder => aux = Some([x + inner - 96.0, control_y, 96.0, INPUT]),
             Control::Repository(_) => {
                 aux = Some([x + inner - 96.0, control_y, 96.0, INPUT]);
-                let (first, shown) = repository_window(field);
+                let (first, shown) = list_window(field, room);
                 first_option = first;
                 for i in 0..shown {
                     options.push([x, control_y + INPUT + i as f32 * OPTION, inner, OPTION]);
@@ -218,8 +253,8 @@ pub(super) fn layout(form: &Form, width: f32, height: f32) -> Layout {
             aux2,
             note: [x, control_y + control_h + 2.0, inner, NOTE],
         });
-        y += field_height(field);
-        used += field_height(field);
+        y += field_height(field, room);
+        used += field_height(field, room);
     }
     let body = used.max(40.0);
     let panel_h = head + body + GAP + FOOTER;
@@ -547,7 +582,9 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
                 );
             }
             Control::Choice(options) => {
-                for (i, (o, r)) in options.iter().zip(&f.options).enumerate() {
+                for (k, r) in f.options.iter().enumerate() {
+                    let i = f.first_option + k;
+                    let Some(o) = options.get(i) else { break };
                     let on = i == field.index && !field.unset;
                     let fill = if on {
                         tokens::accent_tint(colors.surface, colors.chrome.accent)
@@ -589,7 +626,9 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
                         false,
                     );
                 }
-                for (i, (o, r)) in options.iter().zip(&f.options).enumerate() {
+                for (k, r) in f.options.iter().enumerate() {
+                    let i = f.first_option + k;
+                    let Some(o) = options.get(i) else { break };
                     let on = i == field.index && !field.unset;
                     if on {
                         shape(

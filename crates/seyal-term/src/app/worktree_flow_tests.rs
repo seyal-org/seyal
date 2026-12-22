@@ -394,3 +394,120 @@ fn from_a_pane_in_a_linked_worktree_of_a_bare_repository_a_name_alone_creates_an
     assert!(app.form.is_none());
     assert!(!scratch.0.join("feat").exists());
 }
+
+/// A Remove-like form: a repository box over a picker of `n` worktrees.
+fn many_worktrees(app: &mut App, n: usize) {
+    let rows = (0..n)
+        .map(|i| form::Choice::new(format!("w{i:02}"), format!("worktree-{i:02}")))
+        .collect();
+    let mut name = form::Field::new("name", "Name", Control::Pick(rows));
+    name.optional = false;
+    let repo = form::Field::new("repo", "Repository", Control::Text);
+    app.form = Some(form::Form::new(
+        "worktree.remove",
+        "Remove Worktree",
+        "Run",
+        vec![repo, name],
+    ));
+    app.form.as_mut().expect("form").focus_field(1);
+}
+
+/// Every pointer position (on a coarse grid) that hits something, with what it hits.
+fn hits(app: &App, width: f32, height: f32) -> Vec<([f32; 2], super::popover::FormHit)> {
+    let mut found = Vec::new();
+    let mut y = 0.0;
+    while y < height {
+        let mut x = 0.0;
+        while x < width {
+            if let Some(h) = super::popover::form_hit(app, width, height, [x, y]) {
+                found.push(([x, y], h));
+            }
+            x += 6.0;
+        }
+        y += 6.0;
+    }
+    found
+}
+
+#[test]
+fn a_long_worktree_picker_scrolls_and_the_buttons_stay_in_the_window() {
+    use super::popover::FormHit;
+    let mut app = app_in(&[]);
+    for (width, height) in [(1280.0_f32, 720.0_f32), (640.0, 500.0)] {
+        many_worktrees(&mut app, 30);
+        let mut seen = std::collections::BTreeSet::new();
+        for step in 0..30 {
+            let all = hits(&app, width, height);
+            // Run and Cancel are both reachable inside the window.
+            assert!(
+                all.iter().any(|(_, h)| *h == FormHit::Run),
+                "{width}x{height}: Run on screen at step {step}"
+            );
+            assert!(
+                all.iter().any(|(_, h)| *h == FormHit::Cancel),
+                "{width}x{height}: Cancel on screen at step {step}"
+            );
+            // Only a bounded window of rows is drawn, and the chosen one is inside it.
+            let rows: std::collections::BTreeSet<usize> = all
+                .iter()
+                .filter_map(|(_, h)| match h {
+                    FormHit::Field(1, Some(i)) => Some(*i),
+                    _ => None,
+                })
+                .collect();
+            assert!(rows.len() <= 6, "{width}x{height}: {} rows", rows.len());
+            let chosen = app.form.as_ref().expect("form").fields[1].index;
+            if step > 0 {
+                assert!(rows.contains(&chosen), "row {chosen} in view: {rows:?}");
+            }
+            seen.extend(rows);
+            app.form.as_mut().expect("form").key(form::FormKey::Down);
+        }
+        assert_eq!(seen.len(), 30, "every row reachable by keyboard scrolling");
+    }
+}
+
+#[test]
+fn every_row_of_a_long_picker_can_be_clicked_after_scrolling() {
+    use super::popover::FormHit;
+    let mut app = app_in(&[]);
+    many_worktrees(&mut app, 30);
+    let (width, height) = (1280.0_f32, 720.0_f32);
+    for want in [0usize, 5, 17, 29, 12] {
+        // Scroll by keyboard until the row is drawn, then click it.
+        let mut at = None;
+        for _ in 0..30 {
+            at = hits(&app, width, height)
+                .into_iter()
+                .find_map(|(p, h)| (h == FormHit::Field(1, Some(want))).then_some(p));
+            if at.is_some() {
+                break;
+            }
+            let form = app.form.as_mut().expect("form");
+            let key = if form.fields[1].index > want {
+                form::FormKey::Up
+            } else {
+                form::FormKey::Down
+            };
+            form.key(key);
+        }
+        let at = at.unwrap_or_else(|| panic!("row {want} never drawn"));
+        assert!(app.palette_click(width, height, at));
+        assert_eq!(app.form.as_ref().expect("form").fields[1].index, want);
+    }
+}
+
+#[test]
+fn a_long_picker_still_tells_a_screen_reader_about_every_row() {
+    let mut app = app_in(&[]);
+    many_worktrees(&mut app, 30);
+    for _ in 0..7 {
+        app.form.as_mut().expect("form").key(form::FormKey::Down);
+    }
+    let form = app.form.as_ref().expect("form");
+    let Control::Pick(options) = &form.fields[1].control else {
+        panic!("picker")
+    };
+    assert_eq!(options.len(), 30, "all options stay in the model");
+    assert!(form.fields[1].index < 30 && !form.fields[1].unset);
+}
