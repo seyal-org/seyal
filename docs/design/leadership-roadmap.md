@@ -48,7 +48,7 @@ Never ask the owner to paste a credential. Secrets go into the keychain or the r
 
 ## 4. Priorities
 
-A1 and A2 are existing first-beta gates in #2. A2b is the agent platform and the reliability work the A2 journey depends on; #89 and #134 are already beta gates. Group E (adoption by organisations) is ordered inside its own section. A3 is proposed here and is not in #2; the owner decides whether it gates the beta or the first stable release. B follows the beta. C follows B. Inside a group, order is top to bottom.
+A1 and A2 are existing first-beta gates in #2. A2b is the agent platform and the reliability work the A2 journey depends on; #89 and #134 are already beta gates. Group E (adoption by organisations) is ordered inside its own section. A3 is proposed here and is not in #2; the owner decides whether it gates the beta or the first stable release. B follows the beta. C follows B. D is later and gated on A2b and B7. Inside a group, order is top to bottom.
 
 ### A1. Public build: signed, notarized, one-command install
 
@@ -92,7 +92,7 @@ Needs from the owner: Claude Code and Codex signed in by the owner on a test pro
 
 Issues: #134, #388, #89, #418, #424, #469, #471, #472, #493, #265, #266, #287, #474, #95 to #113, #279, #263, #267, and the orchestration requirements #273, #274, #275, #283, #289, #282. Design: [agent-platform.md](agent-platform.md), [agent-profiles.md](agent-profiles.md), [agent-acp.md](agent-acp.md), [agent-runs.md](agent-runs.md), [agent-orchestration.md](agent-orchestration.md), [agent-teams.md](agent-teams.md); ADR-0005 to ADR-0008. Placement between core and packs: [core-packs.md](core-packs.md) section 11.
 
-Today: delegation, handover, mail, fan-out, older tasks and waits are merged and pass with stand-ins. The profile engine, `run.*`, the `agent.task` family, the structured driver and teams are design only (each doc says "Not in release 2026.12.16"). Replaces the former items B4, B5 and the agent parts of the earlier A2b.
+Today, **on `main`** (`1603c5005`): delegation, handover, mail, fan-out, older tasks and waits, passing with stand-ins. **Built on the unmerged integration branch `feat/agent-orchestration`** (pull request #526 merged into it on 2026-12-22; stacked branches `feat/orch-approval`, `feat/orch-374`, `feat/orch-sidebar`, `feat/agent-rows-561`, `feat/agent-task-pick`), tested with stand-in agents only: pane-token orchestrator rights, `agent.task`, `agent.await`, `agent.task_cancel`, `after`, `context.results`, deadlines, budgets, deadlock refusal, wake, `close: when_clean`, per-kind detection, `$SEYAL_CLI` in every pane, `agent.guide`, MCP registration per kind; approval routing only on `feat/orch-approval`. **Designed only, built nowhere:** `agent.reply`, `agent.grant`, the task `verify` gate, the run store and tree (`run.*`), the structured driver and takeover, cross-folder handover, teams and recipes, the usage ledger. The `agent-orchestration.md` line "proposed interfaces" is accurate for `main` only. Replaces the former items B4, B5 and the agent parts of the earlier A2b.
 
 **Order, as already designed:** A1 domain boundary (the agents crate, ADR-0005), A3 frozen formats, A2 profile engine, A5, A4, A6, then the run and overview views in the window. Gated on #388 and the Foundation queue. These letters are the platform design's own slice names, not the priority letters of this file, except that the live-testing gate below stays this file's A2.
 
@@ -105,6 +105,10 @@ Acceptance:
 - The mixed journey in A2 (a lead and two workers of different kinds) completes **live** ten times in a row with correct, correlated results.
 - A child that is killed, asks a question or hits a usage limit ends its task with a labelled outcome inside the deadline. A late or replayed result is refused.
 - 100 concurrent stand-in agents: no false idle; orchestration works after 1,000 tasks without a restart.
+
+#### Land the orchestration stack
+
+Decide how and when `feat/agent-orchestration` and its stacked branches reach `main` (squash policy, order, one combined pull request while the macOS runner is scarce). The Teamwork conversion on `core/packs` must not collide with it: the owner table makes any new unowned action fail startup, which is the intended guard, so each landed action gets a pack owner in the same change. Needs the owner (merge decision). Everything in D1 waits on this.
 
 #### Agent integration kit
 
@@ -124,7 +128,7 @@ Targets: the 9 built-ins; IBM Bob (AGT-066, first new built-in, task `docs/tasks
 
 The design has no mandatory chief. Any profiled agent, a person or an MCP client can orchestrate (ADR-0007); Core is the deterministic coordinator, not another model. An overview surface (run tree, inbox, per-root rollups, adapter health) is planned and optional.
 
-**Decision to confirm with the owner:** whether to add an optional conversational orchestrator experience over the same typed actions, delivered as a data or skill plugin and not as Core. It is a later, separate decision: it adds no authority, depends on the run model and overview existing first, and can be answered once people use those.
+**Decided (owner, 2026-12-23): no mandatory coordinator.** Orchestration can be delegated to a selected agent or done by the person, and Seyal forces no predefined multi-agent workflow. **Workflows and Team Packs** are the longer-term capability: user-defined teams of any agents and people, workflows (predefined, dynamic, ad hoc), bounded context packets, a usage ledger with budgets, independent review and portable packs. It is documentation first, built incrementally on reliable sessions, task awareness and lifecycle (this item), and is **not a prerequisite for the first public beta**; no Foundation or beta scope is added. Definition and requirements TW-001 to TW-029: [agent-teams.md](agent-teams.md). Staging: D1 below. An optional conversational orchestrator experience stays a later data or skill plugin over the same typed actions and adds no authority.
 
 ### A3. Compatibility baseline between window and service (proposed)
 
@@ -176,6 +180,16 @@ Acceptance: a tampered or wrongly signed update is refused; rollback restores th
 
 Ask first: this adds a network fetch and a signing key. It needs the A1 signing decision.
 
+### B7. Usage and cost ledger
+
+Design: [agent-teams.md](agent-teams.md) TW-009 to TW-012 (planned). Starts after the run ledger exists (A2b; designed only, built nowhere). It is also what organisations ask for (E).
+
+Work: a per-machine ledger of usage per run, role, model and day, every figure labelled `reported`, `estimated` or `unknown` (an unknown is never summed into a complete-looking total); budgets at run, team and day with an explicit enforcement choice `warn`, `ask` or `stop`; no default budget values; a stop never kills work silently and leaves a recoverable state. Settings namespace `budget.*`.
+
+Acceptance: fixtures with a replayed event, a cumulative snapshot and an unknown source give the expected labelled totals; each enforcement choice behaves as stated at its limit; usage that no agent reports is shown as not enforceable.
+
+Ask first: any hosted or shared rollup (network and data); the ledger is per machine first.
+
 ### C1. Remote attach: many machines, one window, one agent list
 
 Issues: #37, #43, #49, #38, #295, #299; design note `f21-remote-connectivity.md`.
@@ -205,6 +219,19 @@ Design: `plugin-kinds.md` in this folder (to be written by the Plugins wave; not
 Issues: #33, #367, #213.
 
 Linux acceptance: the window run on real GPU hardware, required CI on Linux, packaging and signature verification per #26. Windows starts only after Linux is supported and needs a console adapter and a local transport; it is a design task first.
+
+### D1. Workflows and Team Packs (later)
+
+Issues: #164, #170, #89. Design and requirements: [agent-teams.md](agent-teams.md). Longer-term, after the beta and after A2b and B7; not a beta prerequisite. Documentation first; no orchestration framework now.
+
+- T1 reliable sessions, task awareness, lifecycle (A2b, #388, #134).
+- T2 run ledger and task model (agent-runs, agent-orchestration).
+- T3 team definition and workflows as local data, no sharing.
+- T4 context packets: references and bounded excerpts, never transcripts.
+- T5 usage ledger and budgets (B7); T6 export and import with redaction preview and approval.
+- T7 optional overview views over the same typed state.
+
+Acceptance: the shared scenario in agent-teams.md section 8 passes unchanged for four sample teams, with no team, role or vendor name in Rust.
 
 ### E. Adoption by organisations
 
