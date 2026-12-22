@@ -128,7 +128,6 @@ fn a_second_identical_call_does_what_the_registry_says() {
             "layout.template.cycle",
             |b| json!({"tab": b.tabs[0], "direction": "next"}),
         ),
-        ("layout.template.delete", |_| json!({"name": "t1"})),
         ("pane.balance", |b| json!({"tab": b.tabs[0]})),
         (
             "pane.cycle",
@@ -164,7 +163,10 @@ fn a_second_identical_call_does_what_the_registry_says() {
         ),
         ("pane.swap", |b| json!({"a": b.panes[0], "b": b.panes[1]})),
         ("pane.title", |b| json!({"pane": b.panes[0], "title": "T"})),
-        ("tab.activate", |b| json!({"tab": b.tabs[2]})),
+        (
+            "tab.activate",
+            |b| json!({"tab": b.tabs[2], "confirm": true}),
+        ),
         (
             "tab.move",
             |b| json!({"tab": b.tabs[1], "workspace": b.ws2}),
@@ -284,6 +286,8 @@ fn a_repeatable_action_announces_and_records_itself_once() {
         .status();
     assert!(git.unwrap().success());
 
+    // `plugin.disable` only announces a plugin that is on.
+    ok(&rt, "plugin.activate", json!({"name": "pl"}));
     let cases = [
         ("agent.focus", json!({"agent": "a"}), "agent.seen"),
         (
@@ -292,18 +296,11 @@ fn a_repeatable_action_announces_and_records_itself_once() {
             "task.attachment",
         ),
         (
-            "git.trust",
-            json!({"path": repo, "confirm": "trust"}),
-            "git.trust",
-        ),
-        (
             "keys.bind",
             json!({"chord": "ctrl+alt+9", "action": "session.list"}),
             "keys.changed",
         ),
         ("keys.preset", json!({"name": "prefix"}), "keys.changed"),
-        ("keys.reset", json!({}), "keys.changed"),
-        ("plugin.activate", json!({"name": "pl"}), "plugin.activated"),
         ("plugin.disable", json!({"name": "pl"}), "plugin.disabled"),
         (
             "review.link",
@@ -323,16 +320,6 @@ fn a_repeatable_action_announces_and_records_itself_once() {
         (
             "settings.set",
             json!({"key": "term.font_size", "value": 18, "client": "c"}),
-            "settings.changed",
-        ),
-        (
-            "settings.reset",
-            json!({"key": "term.font_size", "client": "c"}),
-            "settings.changed",
-        ),
-        (
-            "settings.reset",
-            json!({"all": true, "confirm": true}),
             "settings.changed",
         ),
         (
@@ -415,6 +402,35 @@ fn applying_the_stored_theme_ends_a_preview() {
     assert_eq!(kinds, ["theme.reverted"]);
 }
 
+/// A late retry of a close by id must not touch what was made after the first call, and a close
+/// that did something always changes the layout (the "nothing changed" answer is for repeatables).
+#[test]
+fn a_late_retry_of_tab_close_leaves_a_newer_tab_alone() {
+    let b = bench();
+    let (rt, ws) = (&b.rt, &b.ws);
+    let layout = |rt: &Arc<Runtime>| ok(rt, "layout.get", json!({})).to_string();
+    let before = layout(rt);
+    ok(rt, "tab.close", json!({"tab": b.tabs[2], "confirm": true}));
+    let closed = layout(rt);
+    assert_ne!(before, closed, "closing a tab changes the layout");
+    let argv = json!(["/bin/sleep", "60"]);
+    let new = ok(rt, "tab.create", json!({"workspace": ws, "argv": argv}));
+    let after_create = layout(rt);
+    let _ = rt.call("tab.close", json!({"tab": b.tabs[2], "confirm": true}));
+    assert_eq!(layout(rt), after_create, "the retry left the new tab alone");
+    assert!(after_create.contains(new["tab"].as_str().unwrap()));
+    ok(
+        rt,
+        "pane.close",
+        json!({"pane": b.panes[2], "confirm": true}),
+    );
+    assert_ne!(
+        layout(rt),
+        after_create,
+        "closing a pane changes the layout"
+    );
+}
+
 /// What erases, asks a person, writes a file or can resolve to newer state on retry is not for a
 /// client to resend blindly.
 #[test]
@@ -422,6 +438,26 @@ fn actions_that_are_unsafe_to_retry_are_once() {
     for a in [
         "agent.close",
         "agent.release",
+        "artifact.remove",
+        "buffer.delete",
+        "capture.prune",
+        "capture.stop",
+        "git.trust",
+        "history.clear",
+        "host.remove",
+        "keys.reset",
+        "layout.template.delete",
+        "pane.close",
+        "pane.terminate",
+        "pane.timeline_clear",
+        "plugin.activate",
+        "plugin.remove",
+        "plugin.unlink",
+        "session.close",
+        "settings.reset",
+        "tab.close",
+        "workspace.close",
+        "worktree.remove",
         "attachment.gc",
         "browser.pick",
         "browser.screenshot",
