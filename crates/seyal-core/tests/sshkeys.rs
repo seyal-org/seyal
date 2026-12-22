@@ -100,15 +100,10 @@ fn key_named<'a>(list: &'a Value, file: &Path) -> &'a Value {
 }
 
 fn screen(r: &Arc<Runtime>, session: &str) -> String {
-    let v = ok(r, "session.read", json!({"session": session}));
-    match &v["rows"] {
-        Value::Array(rows) => rows
-            .iter()
-            .map(|x| x.as_str().map_or_else(|| x.to_string(), str::to_string))
-            .collect::<Vec<_>>()
-            .join("\n"),
-        _ => v.to_string(),
-    }
+    ok(r, "session.read", json!({"session": session}))["text"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string()
 }
 
 fn wait_for(what: &str, mut f: impl FnMut() -> bool) {
