@@ -1,3 +1,4 @@
+import { BLOG_ENABLED } from '@site/flags.ts';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -12,7 +13,7 @@ describe('page metadata helper', () => {
   it('canonical, robots, Open Graph, Twitter and alternates for a docs page', () => {
     const m = pageMetadata({ route: '/docs/start/install/', title: 'Install Seyal', description: 'a'.repeat(60), ogImage: 'docs', raw: '/raw/start/install.md' }, u);
     expect(m.alternates?.canonical).toBe('https://example.org/seyal/docs/start/install/');
-    expect(m.alternates?.types).toMatchObject({ 'text/markdown': 'https://example.org/seyal/raw/start/install.md', 'application/atom+xml': 'https://example.org/seyal/blog/feed.xml' });
+    expect(m.alternates?.types).toMatchObject({ 'text/markdown': 'https://example.org/seyal/raw/start/install.md', ...(BLOG_ENABLED ? { 'application/atom+xml': 'https://example.org/seyal/blog/feed.xml' } : {}) });
     expect(m.robots).toEqual({ index: true, follow: true });
     expect(m.openGraph).toMatchObject({ url: 'https://example.org/seyal/docs/start/install/', siteName: 'Seyal', type: 'website' });
     expect(JSON.stringify(m.openGraph?.images)).toContain('https://example.org/seyal/og/docs.png');

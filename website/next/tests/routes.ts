@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { blogPosts } from '../site/blog-content.ts';
+import { BLOG_ENABLED } from '../site/flags.ts';
 import { docsPages } from '../site/docs-content.ts';
 import { PENDING_ROUTES } from '../site/pending-routes.ts';
 
@@ -10,6 +11,7 @@ const appDir = join(process.cwd(), 'src', 'app');
 export function routeBuilt(route: string): boolean {
   const parts = route.split('/').filter(Boolean);
   if (existsSync(join(appDir, ...parts, 'page.tsx'))) return true;
+  if (BLOG_ENABLED && existsSync(join(appDir, ...parts, 'page.blog.tsx'))) return true; // route files of the blog (site/flags.ts)
   if (parts[0] === 'docs') {
     const slug = parts.slice(1).join('/');
     return docsPages().some((p) => (p.slug === '' || p.slug === 'index' ? slug === '' : p.slug === slug));

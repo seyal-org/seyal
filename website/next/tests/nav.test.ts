@@ -1,3 +1,4 @@
+import { BLOG_ENABLED } from '@site/flags.ts';
 import { describe, expect, it } from 'vitest';
 import { FOOTER_NAV, PAGES, PRIMARY_NAV, isCurrent } from '@site/nav.ts';
 
@@ -17,7 +18,7 @@ describe('nav registry', () => {
     expect(FOOTER_NAV.map((l) => l.label)).toEqual([
       'Docs',
       'Release status',
-      'Blog',
+      ...(BLOG_ENABLED ? ['Blog'] : []),
       'Security',
       'Privacy',
       'Changelog',

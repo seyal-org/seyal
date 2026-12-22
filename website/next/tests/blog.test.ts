@@ -4,6 +4,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { loadBlog, blogPosts } from '@site/blog-content.ts';
+import { BLOG_ENABLED } from '@site/flags.ts';
+import { FOOTER_NAV, PAGES, PRIMARY_NAV } from '@site/nav.ts';
+import { pageMetadata } from '@site/seo.ts';
 import { atomFeed } from '@site/feed.ts';
 import { repoRoot } from '@site/repo.ts';
 
@@ -51,7 +54,7 @@ describe('blog rules', () => {
   });
 });
 
-describe('the real blog', () => {
+describe.skipIf(!BLOG_ENABLED)('the real blog', () => {
   it('has the first post with every source present', () => {
     const posts = blogPosts();
     const first = posts.find((p) => p.slug === 'why-the-window-is-only-a-client');
@@ -60,7 +63,7 @@ describe('the real blog', () => {
   });
 });
 
-describe('the first post is pinned to a real commit', () => {
+describe.skipIf(!BLOG_ENABLED)('the first post is pinned to a real commit', () => {
   const post = blogPosts().find((p) => p.slug === 'why-the-window-is-only-a-client');
   const git = (...args: string[]) => execFileSync('git', args, { cwd: repoRoot(), stdio: 'ignore' });
   const hasHistory = (() => {
@@ -76,7 +79,7 @@ describe('the first post is pinned to a real commit', () => {
   });
 });
 
-describe('Atom feed', () => {
+describe.skipIf(!BLOG_ENABLED)('Atom feed', () => {
   const posts = blogPosts();
   const xml = atomFeed({ siteUrl: 'https://example.org', basePath: '/seyal', posts });
   it('is well-formed Atom with the required elements', () => {
@@ -94,5 +97,24 @@ describe('Atom feed', () => {
     const odd = atomFeed({ siteUrl: 'https://e.org', basePath: '', posts: [{ ...posts[0]!, title: 'A & <b>' }] });
     expect(odd).toContain('A &amp; &lt;b&gt;');
     expect(xml).not.toMatch(/draft/i);
+  });
+});
+
+// The blog is out of the launch (site/flags.ts). These two run in both states; the blog tests above run with BLOG_ENABLED=1.
+describe('BLOG_ENABLED switch', () => {
+  it('shows no post, no Blog link and no feed alternate when off, and all of them when on', () => {
+    const labels = [...PRIMARY_NAV, ...FOOTER_NAV].map((l) => l.label);
+    const m = pageMetadata({ route: '/docs/x/', title: 'x', description: 'a'.repeat(60) }, { siteUrl: 'https://example.org', basePath: '' });
+    if (BLOG_ENABLED) {
+      expect(blogPosts().length).toBeGreaterThan(0);
+      expect(labels).toContain('Blog');
+      expect(PAGES.some((p) => p.href === '/blog/')).toBe(true);
+      expect(m.alternates?.types).toHaveProperty('application/atom+xml');
+    } else {
+      expect(blogPosts()).toEqual([]);
+      expect(labels).not.toContain('Blog');
+      expect(PAGES.some((p) => p.href.startsWith('/blog'))).toBe(false);
+      expect(m.alternates?.types).not.toHaveProperty('application/atom+xml');
+    }
   });
 });

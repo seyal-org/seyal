@@ -5,13 +5,15 @@
 export const REPO_URL = 'https://github.com/seyal-org/seyal';
 export const LICENSE_URL = `${REPO_URL}/blob/main/LICENSE`;
 
+import { BLOG_ENABLED } from './flags.ts';
+
 export type NavLink = { readonly label: string; readonly href: string };
 
 /** Primary links in the title bar, in display order. */
 export const PRIMARY_NAV: readonly NavLink[] = [
   { label: 'Features', href: '/features/' },
   { label: 'Docs', href: '/docs/' },
-  { label: 'Blog', href: '/blog/' },
+  ...(BLOG_ENABLED ? [{ label: 'Blog', href: '/blog/' }] : []),
   { label: 'Download', href: '/download/' },
 ];
 
@@ -21,7 +23,7 @@ export type FooterLink = NavLink & { readonly external?: true };
 export const FOOTER_NAV: readonly FooterLink[] = [
   { label: 'Docs', href: '/docs/' },
   { label: 'Release status', href: '/docs/help/release-status/' },
-  { label: 'Blog', href: '/blog/' },
+  ...(BLOG_ENABLED ? [{ label: 'Blog', href: '/blog/' }] : []),
   { label: 'Security', href: '/security/' },
   { label: 'Privacy', href: '/privacy/' },
   { label: 'Changelog', href: '/changelog/' },
@@ -50,7 +52,7 @@ export const PAGES: readonly PageEntry[] = [
   { title: 'Release status', href: '/docs/help/release-status/', keywords: ['build', 'verified', 'preview'], featured: true },
   { title: 'Security', href: '/security/', keywords: ['privacy', 'sandbox', 'tokens'], featured: true },
   { title: 'Changelog', href: '/changelog/', keywords: ['releases', 'tags', 'notes'], featured: false },
-  { title: 'Blog', href: '/blog/', keywords: ['posts', 'engineering'], featured: false },
+  ...(BLOG_ENABLED ? [{ title: 'Blog', href: '/blog/', keywords: ['posts', 'engineering'], featured: false }] : []),
   { title: 'FAQ', href: '/faq/', keywords: ['questions'], featured: false },
   { title: 'Privacy', href: '/privacy/', keywords: ['analytics', 'cookies', 'data', 'telemetry'], featured: false },
   { title: 'About', href: '/about/', keywords: ['open source', 'license', 'contributing'], featured: false },

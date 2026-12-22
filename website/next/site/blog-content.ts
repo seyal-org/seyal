@@ -4,6 +4,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { BLOG_FILE, blogFrontmatter, type BlogFrontmatter } from './blog-schema.ts';
+import { BLOG_ENABLED } from './flags.ts';
 import { splitFrontmatter } from './frontmatter.ts';
 import { blogDir, lastCommitDate, repoRoot } from './repo.ts';
 
@@ -32,7 +33,8 @@ export function loadBlog(root: string = blogDir(), opts: { drafts?: boolean; rep
 }
 
 let cache: BlogPost[] | undefined;
-export const blogPosts = (): BlogPost[] => (cache ??= loadBlog());
+/** The published posts; none while BLOG_ENABLED is off (site/flags.ts), so nothing downstream sees the post. */
+export const blogPosts = (): BlogPost[] => (BLOG_ENABLED ? (cache ??= loadBlog()) : []);
 
 /** Last git change of the post, or its own date outside a checkout; used for `updated` in feeds. */
 export const postUpdated = (p: BlogPost): string => p.updated ?? lastCommitDate(p.file)?.slice(0, 10) ?? p.date;

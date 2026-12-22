@@ -2,6 +2,7 @@
 // Twitter tags, theme colour and alternate links (the Markdown twin, the feed) come out of `pageMetadata`;
 // nothing else in the app writes them. Canonicals are SITE_URL + BASE_PATH + route, always with a trailing slash.
 import type { Metadata } from 'next';
+import { BLOG_ENABLED } from './flags.ts';
 import { OG_HEIGHT, OG_IMAGES, OG_WIDTH, type OgId } from './og.ts';
 import { PRODUCT_DESCRIPTION } from './product.ts';
 
@@ -86,10 +87,14 @@ export const MARKETING_SEO: Readonly<Record<string, Omit<PageSeo, 'route'>>> = {
     title: 'Changelog',
     description: 'Seyal release tags and their states, generated at build time, with the planned work that has no release yet.',
   },
-  '/blog/': {
-    title: 'Blog',
-    description: 'How Seyal works, written from the repository documents and tests. Every post names its sources.',
-  },
+  ...(BLOG_ENABLED
+    ? {
+        '/blog/': {
+          title: 'Blog',
+          description: 'How Seyal works, written from the repository documents and tests. Every post names its sources.',
+        },
+      }
+    : {}),
 };
 
 /** Location of the blog feed (site path). */
@@ -107,7 +112,7 @@ export function pageMetadata(seo: PageSeo, urls: SiteUrls): Metadata {
   const og = OG_IMAGES[seo.ogImage ?? 'default'];
   const canonical = absoluteUrl(urls, seo.route);
   const image = { url: absoluteUrl(urls, og.path), width: OG_WIDTH, height: OG_HEIGHT, alt: og.alt };
-  const types: Record<string, string> = { 'application/atom+xml': absoluteUrl(urls, FEED_PATH) };
+  const types: Record<string, string> = BLOG_ENABLED ? { 'application/atom+xml': absoluteUrl(urls, FEED_PATH) } : {};
   if (seo.raw !== undefined) types['text/markdown'] = absoluteUrl(urls, seo.raw);
   return {
     title: { absolute: title },

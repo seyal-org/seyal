@@ -1,3 +1,4 @@
+import { BLOG_ENABLED } from '../site/flags';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
 import { gotoReady, storePrefs, watchViolations } from './helpers';
@@ -164,6 +165,7 @@ test.describe('legacy URLs and twins', () => {
 });
 
 test.describe('blog', () => {
+  test.skip(!BLOG_ENABLED, 'BLOG_ENABLED is off: the blog is not built (site/flags.ts)');
   test('index features the post, the post cites its sources and the feed is valid Atom', async ({ page, request }) => {
     await gotoReady(page, '/blog/');
     await expect(page.locator('h1')).toHaveText('Blog');
@@ -188,7 +190,7 @@ test.describe('blog', () => {
 });
 
 test.describe('csp and accessibility', () => {
-  for (const route of ['/docs/', DOCS, '/docs/terminal/layout/', '/blog/', POST]) {
+  for (const route of ['/docs/', DOCS, '/docs/terminal/layout/', ...(BLOG_ENABLED ? ['/blog/', POST] : [])]) {
     test(`no CSP violations or errors on ${route}`, async ({ page }) => {
       const watch = await watchViolations(page);
       await gotoReady(page, route);

@@ -2,6 +2,7 @@
 // .well-known/security.txt. Pure string builders (the emitter in site/discovery-emit.ts gathers the data and writes
 // them), deterministic for the same inputs. llms.txt follows the llmstxt.org proposal (a proposal, not a standard);
 // llms-full.txt is a community convention that the proposal does not define.
+import { BLOG_ENABLED } from './flags.ts';
 import { CRAWLERS, DISALLOWED_PATHS, type Crawler } from './crawlers.ts';
 import { DOCS_SIDEBAR, docsPath, rawPath } from './docs-nav.ts';
 import type { DocsPage } from './docs-content.ts';
@@ -92,9 +93,12 @@ export function llmsTxt(i: LlmsInput): string {
   out.push('');
   out.push('## Optional', '');
   out.push(item('Changelog', absoluteUrl(u, '/changelog/'), 'Release tags and their states.'));
-  out.push(item('Blog', absoluteUrl(u, '/blog/'), 'Engineering posts written from the repository documents and tests.'));
-  for (const p of i.posts) out.push(item(p.title, absoluteUrl(u, `/blog/${p.slug}/`), p.description));
-  out.push(item('Blog feed', absoluteUrl(u, '/blog/feed.xml'), 'Atom feed of the blog.'), '');
+  if (BLOG_ENABLED) {
+    out.push(item('Blog', absoluteUrl(u, '/blog/'), 'Engineering posts written from the repository documents and tests.'));
+    for (const p of i.posts) out.push(item(p.title, absoluteUrl(u, `/blog/${p.slug}/`), p.description));
+    out.push(item('Blog feed', absoluteUrl(u, '/blog/feed.xml'), 'Atom feed of the blog.'));
+  }
+  out.push('');
   return out.join('\n');
 }
 

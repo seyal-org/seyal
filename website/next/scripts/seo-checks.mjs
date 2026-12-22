@@ -1,6 +1,7 @@
 // Structural SEO and agent-surface checks over a built out/ directory. Returns a list of problems (empty when clean).
 // Used by scripts/check-seo.mjs (after `npm run build`, in make site-next-check and CI) and tests/seo-out.test.ts.
 // Word rules (banned words, names, install lines) live in scripts/truth-lint.mjs and cover the same artifacts.
+import { BLOG_ENABLED } from '../site/flags.ts';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { CRAWLERS } from '../site/crawlers.ts';
@@ -89,7 +90,7 @@ export function checkSeo(dir, env, { publicRelease = false, now = new Date() } =
     if (/<meta name="robots" content="[^"]*noindex/.test(html)) bad(`${at}: indexable page marked noindex`);
     if (!meta(html, 'theme-color')) bad(`${at}: theme-color missing`);
     if (!linkHref(html, 'manifest')) bad(`${at}: manifest link missing`);
-    if (!/<link rel="alternate" type="application\/atom\+xml"/.test(html)) bad(`${at}: feed autodiscovery link missing`);
+    if (BLOG_ENABLED && !/<link rel="alternate" type="application\/atom\+xml"/.test(html)) bad(`${at}: feed autodiscovery link missing`);
     // Open Graph and Twitter
     if (meta(html, 'og:title') !== title) bad(`${at}: og:title differs from title`);
     if (meta(html, 'og:description') !== description) bad(`${at}: og:description differs from description`);

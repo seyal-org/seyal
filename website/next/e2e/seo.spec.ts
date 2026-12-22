@@ -1,3 +1,4 @@
+import { BLOG_ENABLED } from '../site/flags';
 import { expect, test } from '@playwright/test';
 import { watchViolations } from './helpers';
 
@@ -29,7 +30,7 @@ test('robots.txt names the sitemap and llms.txt starts with the H1', async ({ re
   expect((await (await request.get('/llms.txt')).text()).split('\n')[0]).toBe('# Seyal');
 });
 
-for (const path of ['/', '/faq/', '/docs/start/install/', '/blog/why-the-window-is-only-a-client/']) {
+for (const path of ['/', '/faq/', '/docs/start/install/', ...(BLOG_ENABLED ? ['/blog/why-the-window-is-only-a-client/'] : [])]) {
   test(`${path}: metadata, one JSON-LD block, no violation`, async ({ page }) => {
     const watch = await watchViolations(page);
     await page.goto(path);
