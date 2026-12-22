@@ -34,7 +34,7 @@ A pane opened from a saved profile shows the saved name as its location; the sep
 
 (**Not in release 2026.12.16**) With nothing typed, the popover lists:
 
-1. **Live**: this Mac and hosts with an active managed connection.
+1. **Live**: this Mac and hosts whose managed connection is up, starting or just lost.
 2. **Favorites**: hosts you marked.
 3. **Recent**: the last five hosts you opened a pane from.
 4. One section per group, in name order.
@@ -42,7 +42,7 @@ A pane opened from a saved profile shows the saved name as its location; the sep
 
 Each host appears once, in the first of these that fits.
 
-Type to search. Hosts that match the label rank first, then those matching the SSH alias, `user@host`, group or tags. A few letters are enough: the start of a word, or the first letters of several words in order (`frk` finds `edge-frankfurt`), work too. When two matches rank the same, a favorite comes first, then the host you opened most recently.
+Type to search. Hosts that match the label rank first, then those matching `user@host` (an OpenSSH alias saved as the host is found here), the group or a tag. A few letters are enough: the start of a word, or the first letters of several words in order (`frk` finds `edge-frankfurt`), work too. When two matches rank the same, a favorite comes first, then the host you opened most recently.
 
 | Key | Does |
 | --- | --- |
@@ -64,7 +64,7 @@ seyal --ctl host.list '{"tag":"web","favorite":true}'
 seyal --ctl host.list '{"text":"eu-"}'
 ```
 
-`host.list` filters ignore case. Every filter you give must match. `"group": null` removes the group. Opening a pane from a saved host records the time for **Recent**. Organizing a host is local data in `hosts.json`: it connects to nothing and never drops a live connection.
+`host.list` filters ignore case. Every filter you give must match. `text` looks in the label, host, user, group and tags. Group names that differ only in case are one group. `"group": null` removes the group. Opening a pane from a saved host records the time for **Recent**. Organizing a host is local data in `hosts.json`: it connects to nothing and never drops a live connection.
 
 ### Open a saved profile from the CLI
 

@@ -209,3 +209,14 @@ fn hosts_saved_before_organisation_migrate_without_loss() {
     assert_eq!(saved[0]["tags"], json!(["ci"]));
     assert_eq!(saved[0]["label"], "build box 2");
 }
+
+#[test]
+fn tag_duplicates_collapse_without_case_beyond_ascii() {
+    let (r, _d) = rt_in("organize-unicode");
+    let h = add(&r, "u", "u.example", json!({"tags": ["Été", "été", "x"]}));
+    assert_eq!(
+        ok(&r, "host.list", json!({}))[0]["tags"],
+        json!(["Été", "x"])
+    );
+    assert_eq!(ok(&r, "host.list", json!({"tag": "ÉTÉ"}))[0]["host_id"], h);
+}

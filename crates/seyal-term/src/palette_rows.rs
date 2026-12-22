@@ -430,7 +430,7 @@ pub(super) fn jump_row(tab: &super::tab_jump::TabEntry) -> Value {
 }
 
 /// The palette row that opens a pane on a saved host (`remote.open_session`, split beside
-/// `pane`). Its keywords carry the destination, alias, group and tags, so a typed query finds the
+/// `pane`). Its keywords carry the group and tags (the description is the destination), so a typed query finds the
 /// host by any of them.
 pub(super) fn open_ssh_row(host: &super::connections::HostEntry, pane: &str) -> Value {
     let mut row = local_row(
@@ -442,9 +442,8 @@ pub(super) fn open_ssh_row(host: &super::connections::HostEntry, pane: &str) -> 
     );
     row["key"] = json!(format!("remote.open_session:{}", host.id));
     row["keywords"] = json!(
-        host.alias
+        host.group
             .iter()
-            .chain(&host.group)
             .chain(&host.tags)
             .cloned()
             .collect::<Vec<_>>()

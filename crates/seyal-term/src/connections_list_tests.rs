@@ -11,7 +11,7 @@ fn app_with(hosts: &Value) -> App {
 }
 
 /// 64 saved hosts as a person with a real estate might keep them: groups, tags, a favorite, a
-/// recent one, an alias and an address-only host.
+/// recent one and an address-only host.
 fn sixty_four() -> Value {
     let labels = [
         "web-prod-01",
@@ -102,8 +102,7 @@ fn sixty_four() -> Value {
                 "state": "disconnected", "transport": "ssh", "group": group,
                 "tags": if *label == "backup-vault" { json!(["zfs", "offsite"]) } else { json!([]) },
                 "favorite": *label == "gpu-trainer-b",
-                "last_opened_ms": if *label == "ci-linux" { json!(1_766_000_000_000u64) } else { Value::Null },
-                "ssh_alias": if *label == "media-server" { json!("plex") } else { Value::Null }})
+                "last_opened_ms": if *label == "ci-linux" { json!(1_766_000_000_000u64) } else { Value::Null }})
         })
         .collect();
     json!(hosts)
@@ -129,7 +128,6 @@ fn two_or_three_characters_put_the_intended_host_first_among_sixty_four() {
         ("ci", "ci-linux"),         // tie: the recently opened first
         ("10.", "office printer"),  // the address
         ("zfs", "backup-vault"),    // a tag
-        ("ple", "media-server"),    // the ssh alias
         ("lab", "pi-garden"),       // the group named exactly, in Core order
         ("sta", "staging-sandbox"), // a label start beats "stage" further in
     ] {
@@ -323,24 +321,24 @@ fn command_enter_opens_the_selected_saved_host_in_a_new_tab() {
             json!({"host_id": beta, "pane": "p7", "placement": "new_tab"})
         ))
     );
-    let tabs = |app: &App| {
-        app.call("layout.get", json!({}))["model"]["workspaces"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|w| w["tabs"].as_array().map_or(0, Vec::len))
-            .sum::<usize>()
-    };
-    let before = tabs(&app);
+    // Dispatch through the real path without starting any process: the anchor pane does not
+    // exist, so Core refuses before it would spawn ssh (no test here runs ssh or reads ~/.ssh).
     app.selected = items(&app)
         .iter()
         .position(|i| i.id.as_deref() == Some(beta.as_str()))
         .unwrap();
+    app.focused = "missing-pane".into();
     app.modifiers = primary();
     app.connections_key(&Key::Named(NamedKey::Enter), None);
     app.modifiers = ModifiersState::empty();
-    assert_eq!(app.overlay, Overlay::None);
-    assert_eq!(tabs(&app), before + 1, "a new tab runs the saved host");
+    assert_eq!(app.overlay, Overlay::None, "the open was dispatched");
+    assert_eq!(
+        app.notices
+            .latest()
+            .and_then(|notice| notice.detail.as_deref()),
+        Some("Error code: not_found"),
+        "Core received remote.open_session and refused the missing anchor"
+    );
     // This Mac has no saved profile: the chord does nothing there.
     app.toggle_connections();
     app.selected = 0;
@@ -423,4 +421,26 @@ fn hosts_from_a_core_without_organisation_fields_still_list() {
         (false, &None, 0)
     );
     assert_eq!(items(&app)[1].section.title, SAVED);
+}
+
+#[test]
+fn groups_that_differ_only_in_case_are_one_section() {
+    let app = app_with(&json!([
+        {"host_id":"h1","label":"a","host":"a.example","group":"Prod"},
+        {"host_id":"h2","label":"b","host":"b.example","group":"dev"},
+        {"host_id":"h3","label":"c","host":"c.example","group":"prod"}
+    ]));
+    let titles: Vec<(String, String)> = items(&app)
+        .into_iter()
+        .skip(1)
+        .map(|i| (i.label, i.section.title))
+        .collect();
+    assert_eq!(
+        titles,
+        [
+            ("b".into(), "dev".into()),
+            ("a".into(), "Prod".into()),
+            ("c".into(), "Prod".into())
+        ]
+    );
 }

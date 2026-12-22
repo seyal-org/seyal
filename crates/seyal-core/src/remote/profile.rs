@@ -187,7 +187,7 @@ pub fn patch(p: &mut Profile, fields: &Value) -> Result<(), String> {
                 let mut tags: Vec<String> = Vec::new();
                 for t in list {
                     let t = t.as_str().ok_or("tags must be a list of text")?.trim();
-                    if !tags.iter().any(|x| x.eq_ignore_ascii_case(t)) {
+                    if !tags.iter().any(|x| x.to_lowercase() == t.to_lowercase()) {
                         tags.push(t.to_string());
                     }
                 }

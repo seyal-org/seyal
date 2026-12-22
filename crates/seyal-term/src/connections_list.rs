@@ -29,8 +29,6 @@ pub(super) struct HostEntry {
     pub favorite: bool,
     /// When a pane was last opened from the profile (Unix ms).
     pub last_opened: Option<u64>,
-    /// The OpenSSH `Host` alias the profile names, when Core reports one.
-    pub alias: Option<String>,
 }
 
 /// The short reason a typed failure code stands for.
@@ -107,7 +105,6 @@ pub(super) fn parse_hosts(list: &Value) -> Vec<HostEntry> {
                     .collect(),
                 favorite: host["favorite"].as_bool().unwrap_or(false),
                 last_opened: host["last_opened_ms"].as_u64(),
-                alias: text("ssh_alias", 255),
             })
         })
         .collect()
@@ -165,7 +162,8 @@ pub(super) struct Item {
     pub favorite: bool,
     pub group: Option<String>,
     pub last_opened: Option<u64>,
-    /// What a search finds the row by besides its label: alias, destination, group, tags.
+    /// What a search finds the row by besides its label: destination (an OpenSSH alias saved as
+    /// the host is found here), group, tags.
     pub keywords: Vec<String>,
 }
 
@@ -269,10 +267,8 @@ fn pool(app: &App) -> Vec<Item> {
         } else {
             subtitle.push_str(&count_word(panes.len(), "pane", "panes"));
         }
-        let keywords = host
-            .alias
-            .iter()
-            .chain([&host.destination])
+        let keywords = [&host.destination]
+            .into_iter()
             .chain(&host.group)
             .chain(&host.tags)
             .cloned()
@@ -357,19 +353,30 @@ fn recent(pool: &mut Vec<Item>, out: &mut Vec<Item>) {
     claim(pool, out, RECENT, |item| ids.contains(&item.id));
 }
 
-/// One section per group name, in name order (without case).
+/// One section per group, in name order; names that differ only in case are one group (as in
+/// `host.list {group}`), titled as the first host spells it.
 fn groups(pool: &mut Vec<Item>, out: &mut Vec<Item>) {
-    let mut names: Vec<String> = pool.iter().filter_map(|item| item.group.clone()).collect();
+    let mut names: Vec<String> = Vec::new();
+    for name in pool.iter().filter_map(|item| item.group.as_ref()) {
+        if !names
+            .iter()
+            .any(|seen| seen.to_lowercase() == name.to_lowercase())
+        {
+            names.push(name.clone());
+        }
+    }
     names.sort_by_key(|name| name.to_lowercase());
-    names.dedup();
     for name in names {
+        let key = name.to_lowercase();
         claim(pool, out, &name, |item| {
-            item.group.as_deref() == Some(&name)
+            item.group
+                .as_deref()
+                .is_some_and(|g| g.to_lowercase() == key)
         });
     }
 }
 
-/// The rows a lowercased query matches, best first. The label counts most; the alias,
+/// The rows a lowercased query matches, best first. The label counts most; the
 /// destination, group and tags find a row too. Within a rank favorites come first, then the most
 /// recently opened, then Core's order.
 fn ranked(pool: Vec<Item>, query: &str) -> Vec<Item> {
