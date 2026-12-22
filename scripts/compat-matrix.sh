@@ -41,8 +41,8 @@ ver git git --version
 ver bash bash --version
 ver zsh zsh --version
 ver fish fish --version
-HOME=$(mktemp -d) ver "claude (not run live: needs an account)" claude --version
-HOME=$(mktemp -d) ver "codex (not run live: needs an account)" codex --version
+( HOME=$(mktemp -d); ver "claude (not run live: needs an account)" claude --version ) # subshell: a POSIX sh keeps HOME= before a function call
+( HOME=$(mktemp -d); ver "codex (not run live: needs an account)" codex --version ) # subshell: a POSIX sh keeps HOME= before a function call
 echo
 out=$(mktemp)
 status=0
