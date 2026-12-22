@@ -434,6 +434,7 @@ const META: &[Meta] = &[
     m("agents.autodetect", "agents", "Agent panes", "Recognise agents in panes", "Notice an agent you start in a pane, so it shows its status and appears in the sidebar."),
     m("agents.auto_tab_cap", "agents", "Agent panes", "Panes per tab for new agents", "New agents split the pane until the tab holds this many, then open a tab. 0 never opens one."),
     m("agents.auto_scheme", "agents", "Agent panes", "Where new agents split", "Split the longer side of the focused pane, or follow the tab's own scheme.").o(&[("longest_side", "Longer side"), ("tab", "Tab scheme")]).hidden(),
+    m("agents.command_path", "agents", "Agent panes", "Where to find agent programs", "Folders searched first for the program of an agent you start. Seyal also uses this app's folders and the ones your login shell reports.").hidden(),
     m("agents.spawn_max_children", "agents", "Limits for tools inside a pane", "Panes an agent may start", "Most panes a tool inside a pane may start below it. More needs your approval.").hidden(),
     m("agents.spawn_max_depth", "agents", "Limits for tools inside a pane", "Agent nesting depth", "Deepest spawn tree a tool may create. Deeper needs your approval.").hidden(),
     m("agent.human_grace_secs", "agents", "Limits for tools inside a pane", "Wait after you type", "Automation waits this long after you last typed.").u("s").hidden(),

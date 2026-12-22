@@ -196,3 +196,45 @@ fn an_orchestrator_in_a_plain_pane_drives_the_agent_it_started() {
         .is_err()
     );
 }
+
+#[test]
+fn an_agent_program_is_found_on_the_users_own_path_and_a_refusal_says_where_it_looked() {
+    use std::os::unix::fs::PermissionsExt;
+    let rt = Runtime::new();
+    let dir = common::root().join("agent-bin");
+    std::fs::create_dir_all(&dir).unwrap();
+    let tool = dir.join("orch-fake-agent");
+    std::fs::write(&tool, "#!/bin/sh\necho fake-agent-up; sleep 30\n").unwrap();
+    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let e = rt
+        .call(
+            "agent.start",
+            json!({"name":"nf","kind":"x","argv":["orch-fake-agent"],"placement":"tab"}),
+        )
+        .unwrap_err();
+    assert_eq!(e.code, "not_installed");
+    assert!(
+        e.message.contains("searched") && e.message.contains("agents.command_path"),
+        "{}",
+        e.message
+    );
+
+    ok(
+        &rt,
+        "settings.set",
+        json!({"key":"agents.command_path","value": dir.display().to_string()}),
+    );
+    let r = ok(
+        &rt,
+        "agent.start",
+        json!({"name":"found","kind":"x","argv":["orch-fake-agent"],"placement":"tab"}),
+    );
+    assert!(r["pane"].is_string(), "{r}");
+    until("program ran", || {
+        ok(&rt, "agent.get", json!({"agent":"found"}))["text"]
+            .as_str()?
+            .contains("fake-agent-up")
+            .then_some(())
+    });
+}
