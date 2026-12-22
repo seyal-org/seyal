@@ -233,9 +233,11 @@ fn queries_get_the_documented_replies_and_unsupported_ones_get_none() {
     p.wait_len(60);
     let want = "\x1b[?62;22c\x1b[>1;1;0c\x1b[0n\x1b[5;7R\x1b[?2004;2$y\x1b[?0u\x1bP>|libghostty\x1b\\\x1b[?25;1$y\x1b[?1049;2$y";
     assert_eq!(show(&p.received()), show(want.as_bytes()));
-    // Window size and pixel reports are not answered: silence is the safe fallback.
+    // Size reports need the pixel size of a cell, which a session without a window does not have:
+    // silence is the safe fallback, and 19 t (screen size) is not answered at all. The exact
+    // replies once a cell size is known are in `engine::vt::tests`.
     let q = Probe::new("\\033[14t\\033[16t\\033[18t\\033[19t");
-    assert_eq!(show(&q.received()), "", "size reports are not implemented");
+    assert_eq!(show(&q.received()), "", "no cell size, no size report");
 }
 
 #[test]

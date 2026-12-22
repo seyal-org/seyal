@@ -1,7 +1,7 @@
 # Compatibility run
 
-- Date (UTC): 2026-12-13T21:35Z
-- Commit: 27e35d42b5a106c0215c264b43b2fa101772d1a9
+- Date (UTC): 2026-12-22T09:10Z
+- Commit: 07de54e60fd7667d05df234a32ee29eaad4a2022
 - Platform: Linux 7.2.12-orbstack-00394-gbecdd6130068 aarch64
 - rustc: rustc 1.100.1 (20ddd0171 2026-11-25)
 - VT engine: libghostty-vt 0.2.2 (Cargo.lock)
@@ -30,11 +30,14 @@ A test of a program that is not installed reports ok but is listed as not-availa
 | --- | --- |
 | `a_large_multiline_paste_arrives_complete_and_one_over_the_limit_is_refused` | ok |
 | `a_wide_character_that_does_not_fit_wraps_whole_and_backspace_steps_over_it` | ok |
-| `alt_letter_through_send_key_sends_escape_prefixed_character` | removed in #167 (fixed; replaced by `alt_plain_characters_through_send_key_send_escape_prefixed_bytes`, not part of this recorded run) |
+| `alt_letter_through_send_key_follows_the_keyboard_protocol_the_program_asked_for` | ok |
+| `alt_plain_characters_through_send_key_send_escape_prefixed_bytes` | ok |
+| `alt_with_typed_text_through_send_key_follows_the_platform_and_mode_1036` | ok |
 | `alternate_screen_1049_restores_the_primary_screen_and_cursor` | ok |
 | `an_image_that_claims_absurd_dimensions_is_refused_and_the_session_keeps_working` | ok |
 | `app::compat_tests::every_interactive_accessibility_node_has_a_role_and_a_text_name_and_state_is_text` | ok |
 | `app::compat_tests::ime_commit_sends_each_committed_text_once_in_order_and_preedit_never_reaches_the_program` | ok |
+| `app::compat_tests::option_and_alt_keys_from_the_window_reach_the_program_as_typed_or_escape_prefixed` | ok |
 | `application_cursor_keys_mode_changes_arrow_bytes_and_resets` | ok |
 | `bash_interactive_session` | ok |
 | `bracketed_paste_wraps_exactly_and_an_embedded_end_marker_is_removed` | ok |
@@ -61,6 +64,8 @@ A test of a program that is not installed reports ok but is listed as not-availa
 | `queries_get_the_documented_replies_and_unsupported_ones_get_none` | ok |
 | `raw_mode_receives_ctrl_d_as_a_byte_and_exit_codes_and_signals_are_reported` | ok |
 | `resize_reaches_the_program_with_sigwinch_and_exact_dimensions_and_zero_sizes_are_survived` | ok |
+| `resize_reports_cell_pixels_through_the_real_pty` | ok |
+| `send_key_text_over_16_bytes_is_refused_not_dropped` | ok |
 | `the_cell_text_of_a_cluster_is_one_cell_and_spacers_follow_wide_cells` | ok |
 | `the_kitty_keyboard_protocol_is_negotiated_per_program_and_popped_again` | ok |
 | `tmux_runs_inside_the_terminal_and_a_command_in_it_works` | ok |
@@ -86,8 +91,8 @@ A test of a program that is not installed reports ok but is listed as not-availa
 | tui-tmux | pass | tmux 3.5a |
 | tui-top | pass | top from procps-ng 4.0.4 |
 
-- test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 16.55s
-- test result: ok. 15 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.57s
-- test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.21s
-- test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.54s
-- test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 126 filtered out; finished in 0.12s
+- test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.57s
+- test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.74s
+- test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.25s
+- test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.60s
+- test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 979 filtered out; finished in 0.12s

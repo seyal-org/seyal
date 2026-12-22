@@ -25,7 +25,7 @@ use libghostty_vt::{
     terminal::{
         ConformanceLevel, CursorStyle, DeviceAttributeFeature, DeviceAttributes, DeviceType, Mode,
         Point, PointCoordinate, PointSpace, PrimaryDeviceAttributes, ScrollViewport,
-        SecondaryDeviceAttributes, TertiaryDeviceAttributes,
+        SecondaryDeviceAttributes, SizeReportSize, TertiaryDeviceAttributes,
     },
 };
 
@@ -86,6 +86,9 @@ pub struct VtEngine {
     /// Columns and rows, and the pixels in a cell, which images are sized by.
     grid: (u16, u16),
     cell_px: (u32, u32),
+    /// What the engine answers for window size queries (CSI 14/16/18 t); `None` while the pixel
+    /// size of a cell is unknown, so a program gets silence rather than a made-up answer.
+    size_report: Rc<Cell_<Option<SizeReportSize>>>,
     placements: PlacementIterator<'static>,
 }
 
@@ -195,6 +198,10 @@ impl VtEngine {
                 tertiary: TertiaryDeviceAttributes { unit_id: 0 },
             })
         })?;
+        // Window size queries answer from the grid and the cell size the window last reported.
+        let size_report = Rc::new(Cell_::new(None));
+        let size = Rc::clone(&size_report);
+        terminal.on_size(move |_| size.get())?;
         // The decoder and storage limit switch the kitty graphics protocol on.
         graphics::set_png_decoder(Some(Box::new(PngDecoder)))?;
         terminal.set_kitty_image_storage_limit(IMAGE_STORAGE)?;
@@ -210,6 +217,7 @@ impl VtEngine {
             option_as_alt: false,
             grid: (cols.max(1), rows.max(1)),
             cell_px: (0, 0),
+            size_report,
             placements: PlacementIterator::new()?,
             bell,
             clipboard,
