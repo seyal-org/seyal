@@ -69,8 +69,11 @@ window side; both have tests).
   Title Bar** (`ui.tabs`). With the tabs in the title bar they are capsules in a tray after the
   workspace button; the active one is raised. The tabs are in the title bar too whenever the sidebar is
   hidden or has given way to the right panel in a narrow window. Either way the pane grid starts right under the title bar. (**Not in release 2026.12.16**)
-- **Agents & processes.** The visible sidebar lists agents and running programs. Select a row
-  with a pane location to go there. With tabs in the full sidebar, click the section header to fold or
+- **Agents & processes.** The visible sidebar lists every agent in every workspace and tab,
+  including agents started by another agent and agents Seyal only observes, in any state. A row is
+  named by the agent's own name, else the title of its pane. Programs an agent or person left
+  running (language servers, tool shells, jobs) are listed separately and name their agent; a pane
+  that hosts an agent is never a process row. Select a row with a pane location to go there. With tabs in the full sidebar, click the section header to fold or
   open it and drag the divider above the open section to resize it. Seyal remembers the height
   (`ui.agents_height`) and folded state. With `ui.tabs = titlebar`, the section fills the sidebar.
   On the rail, agents and processes are small tiles and **+N** counts items that do not fit.
