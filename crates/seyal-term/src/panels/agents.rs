@@ -108,14 +108,39 @@ impl PanelsState {
             .map_or_else(|| agent.title.clone(), str::to_owned)
     }
 
+    /// How many agents share each base label.
+    fn base_counts(&self) -> std::collections::HashMap<String, usize> {
+        let mut counts = std::collections::HashMap::new();
+        for agent in &self.activity.agents {
+            *counts.entry(self.agent_base_label(agent)).or_insert(0) += 1;
+        }
+        counts
+    }
+
+    /// Every agent's row label, in `activity.agents` order, in one pass: the sidebar draws from
+    /// this instead of asking per row.
+    pub(in crate::app) fn agent_labels(&self) -> Vec<String> {
+        let counts = self.base_counts();
+        self.activity
+            .agents
+            .iter()
+            .map(|agent| self.label_with(agent, &counts))
+            .collect()
+    }
+
     /// The row's label. Two agents that would read the same (two Claude sessions whose program
     /// sets one constant title) get their tab, then their folder, added so they differ.
     pub(in crate::app) fn agent_label(&self, agent: &AgentNode) -> String {
+        self.label_with(agent, &self.base_counts())
+    }
+
+    fn label_with(
+        &self,
+        agent: &AgentNode,
+        counts: &std::collections::HashMap<String, usize>,
+    ) -> String {
         let base = self.agent_base_label(agent);
-        let same = |other: &&AgentNode| {
-            !std::ptr::eq(*other, agent) && self.agent_base_label(other) == base
-        };
-        if !self.activity.agents.iter().any(|other| same(&other)) {
+        if counts.get(&base).copied().unwrap_or(0) <= 1 {
             return base;
         }
         let tab = |a: &AgentNode| {
@@ -470,14 +495,20 @@ impl PanelsState {
     }
 
     pub(in crate::app) fn process_detail(&self, item: &BgItem) -> String {
+        self.process_detail_with(item, &self.agent_labels())
+    }
+
+    /// `process_detail` with the agents' row labels already worked out (`agent_labels`).
+    fn process_detail_with(&self, item: &BgItem, labels: &[String]) -> String {
         let age = super::bell::age_text(item.secs);
         // Whose it is, as the agent's own row names it.
         let owner = item.owner.as_deref().map(|name| {
             self.activity
                 .agents
                 .iter()
-                .find(|agent| agent.name == name)
-                .map_or_else(|| name.to_owned(), |agent| self.agent_label(agent))
+                .position(|agent| agent.name == name)
+                .and_then(|at| labels.get(at).cloned())
+                .unwrap_or_else(|| name.to_owned())
         });
         [
             owner.unwrap_or_default(),
@@ -711,8 +742,11 @@ pub(in crate::app) fn draw_agents(
             false,
         );
     }
+    let labels = state.agent_labels();
     for &(rect, item) in &layout.rows {
-        draw_row(scene, rect, item, state, pointer, colors, appearance);
+        draw_row(
+            scene, rect, item, state, &labels, pointer, colors, appearance,
+        );
     }
     if let Some((rect, hidden)) = layout.more {
         label(
@@ -799,11 +833,13 @@ fn draw_rail_agent(
     );
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_row(
     scene: &mut UiScene,
     rect: Rect,
     item: Item,
     state: &PanelsState,
+    labels: &[String],
     pointer: Point,
     colors: ChromeColors,
     appearance: &super::super::appearance::Appearance,
@@ -827,7 +863,7 @@ fn draw_row(
                 return;
             };
             (
-                state.agent_label(agent),
+                labels.get(index).cloned().unwrap_or_default(),
                 state.agent_detail(agent),
                 Some(state.agent_path(agent)),
                 chip_word(agent),
@@ -840,7 +876,7 @@ fn draw_row(
             };
             (
                 bg.label.clone(),
-                state.process_detail(bg),
+                state.process_detail_with(bg, labels),
                 None,
                 (Status::Running.tag(), Status::Running),
                 Some(process_tile(state, bg)),
