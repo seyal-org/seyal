@@ -12,6 +12,7 @@ Budgets are loose multiples of the reference run so a loaded host passes and an 
 | 64 MiB PTY flood (API polled meanwhile) | 27.5 MiB/s, p99 0.10 ms | 121 MiB/s, p99 0.13 ms | > 2 MiB/s, p99 < 200 ms |
 | 64 sessions: RSS per session / create p99 | 216 KiB / 4.6 ms | 223 KiB / 3.3 ms | < 3 MiB / < 100 ms |
 | Idle CPU with 64 sessions, 16 idle clients, 1 long poll | 0.00 % | not measured | < 2 % |
+| Under load (F10): `core.info` p50 / p99, typed key to screen echo p50 / p99, while 8 slow readers, 8 slow frame writers, back-to-back 1 MiB `bulk.transfer` pastes and 96 held waits run (20 s, slow clients cut by the 15 s deadlines meanwhile) | 0.036 / 0.067 ms, 0.14 / 0.28 ms (three runs, 2026-12-22) | not measured | same as idle: < 2 / < 50 ms, < 20 / < 250 ms |
 
 Measured on the machines above only. Not measured: x86_64, Windows, the terminal client's frame/GPU figures (`seyal-term --bench`, see `docs/status.md`),
 redraw throttling and reduced motion (client features).

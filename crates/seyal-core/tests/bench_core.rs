@@ -248,3 +248,222 @@ fn the_daemon_meets_its_startup_latency_idle_flood_and_many_session_budgets() {
     drop(idle);
     let _: Value = c.call("core.health", json!({})).unwrap();
 }
+
+/// A raw connection to the daemon's socket (no negotiation), retrying a full listen queue.
+fn raw(sock: &std::path::Path) -> std::os::unix::net::UnixStream {
+    let t = Instant::now();
+    loop {
+        match std::os::unix::net::UnixStream::connect(sock) {
+            Ok(c) => return c,
+            Err(e) => {
+                assert!(t.elapsed() < Duration::from_secs(30), "connect: {e}");
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        }
+    }
+}
+
+fn frame(id: u64, method: &str, params: Value) -> Vec<u8> {
+    let body = serde_json::to_vec(&json!({"id": id, "method": method, "params": params})).unwrap();
+    let mut w = (body.len() as u32).to_be_bytes().to_vec();
+    w.extend_from_slice(&body);
+    w
+}
+
+/// Time from typing `tag` into `s` (a `cat`) to seeing it on screen, observed by reading the
+/// screen (a control request) rather than `session.wait`, whose wait slots are all taken here.
+fn echo_ms(c: &mut Client, s: &str, tag: &str) -> f64 {
+    let t = Instant::now();
+    // A line each, so a tag never wraps across the screen edge.
+    c.call(
+        "session.send_text",
+        json!({"session": s, "text": format!("{tag}\n")}),
+    )
+    .unwrap();
+    loop {
+        let r = c.call("session.read", json!({"session": s})).unwrap();
+        if r["text"].as_str().is_some_and(|x| x.contains(tag)) {
+            return t.elapsed().as_secs_f64() * 1000.0;
+        }
+        assert!(t.elapsed() < Duration::from_secs(10), "{tag} never showed");
+    }
+}
+
+/// F10 fairness: a small control request and terminal output stay inside the same budgets as on
+/// an idle daemon (`RPC_P50_MS`/`RPC_P99_MS`, `ECHO_P50_MS`/`ECHO_P99_MS`) while, all at once,
+/// 8 clients pipeline `actions.list` (about 340 KiB each) and never read, 8 clients trickle a
+/// frame one byte at a time, a client pastes 1 MiB through `bulk.transfer` in a loop, and every
+/// waiting slot (96) holds a screen wait. `docs/perf-core.md` records the reference run.
+#[test]
+fn control_and_terminal_output_keep_their_budgets_under_slow_bulk_and_waiting_clients() {
+    use std::{
+        io::Write,
+        sync::{
+            Arc,
+            atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
+        },
+    };
+    let (d, _) = start("fair");
+    let stop = Arc::new(AtomicBool::new(false));
+    let pastes = Arc::new(AtomicU64::new(0));
+    let mut load = vec![];
+    // Slow readers: their replies fill the socket and wait on the write deadline.
+    for _ in 0..8 {
+        let (sock, stop) = (d.sock.clone(), stop.clone());
+        load.push(std::thread::spawn(move || {
+            while !stop.load(Relaxed) {
+                let mut c = raw(&sock);
+                for id in 0..64u64 {
+                    if stop.load(Relaxed)
+                        || c.write_all(&frame(id, "actions.list", json!({}))).is_err()
+                    {
+                        break;
+                    }
+                }
+                // Held unread until just after the service's write deadline (15 s) cuts it, then
+                // a fresh one, so the load lasts the whole run.
+                let held = Instant::now();
+                while !stop.load(Relaxed) && held.elapsed() < Duration::from_secs(16) {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                drop(c);
+            }
+        }));
+    }
+    // Slow frame writers: a header, then one byte every 100 ms, until the frame deadline.
+    for _ in 0..8 {
+        let (sock, stop) = (d.sock.clone(), stop.clone());
+        load.push(std::thread::spawn(move || {
+            while !stop.load(Relaxed) {
+                let mut c = raw(&sock);
+                let whole = frame(1, "core.info", json!({"pad": "x".repeat(900)}));
+                for b in whole.iter().take(whole.len() - 1) {
+                    if stop.load(Relaxed) || c.write_all(std::slice::from_ref(b)).is_err() {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+            }
+        }));
+    }
+    // Every waiting slot: screen waits on a quiet session for text that never comes (an event
+    // poll would be answered by the first event the load emits).
+    let quiet = Client::connect(&d.sock)
+        .unwrap()
+        .call(
+            "session.create",
+            json!({"argv": ["/bin/sh", "-c", "sleep 600"]}),
+        )
+        .unwrap()["session"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let mut pollers = vec![];
+    for i in 0..96u64 {
+        let mut c = raw(&d.sock);
+        c.write_all(&frame(
+            i,
+            "session.wait",
+            json!({"session": quiet, "contains": "never-shown", "timeout_ms": 60_000}),
+        ))
+        .unwrap();
+        pollers.push(c);
+    }
+    // Bulk: 1 MiB pastes through chunked transfers, one after another.
+    let mut setup = Client::connect(&d.sock).unwrap();
+    let sink = setup
+        .call(
+            "session.create",
+            json!({"argv": ["/bin/sh", "-c", "cat > /dev/null"]}),
+        )
+        .unwrap()["session"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    {
+        let (sock, stop, pastes) = (d.sock.clone(), stop.clone(), pastes.clone());
+        load.push(std::thread::spawn(move || {
+            let mut c = Client::connect(&sock).unwrap();
+            let text = "p".repeat(1024 * 1024 - 64);
+            while !stop.load(Relaxed) {
+                let r = seyal_client::bulk::paste(
+                    &mut |m, p| {
+                        c.call(m, p).map_err(|e| match e {
+                            seyal_client::ClientError::Service(b) => b,
+                            other => seyal_protocol::ErrorBody::new("link", other.to_string()),
+                        })
+                    },
+                    &sink,
+                    &text,
+                    true,
+                );
+                if r.is_ok() {
+                    pastes.fetch_add(1, Relaxed);
+                }
+            }
+        }));
+    }
+    let echo_s = setup
+        .call("session.create", json!({"argv": ["/bin/cat"]}))
+        .unwrap()["session"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    // Let the load settle: the waiting pool is full and the slow clients hold their slots.
+    let t = Instant::now();
+    loop {
+        let h = setup.call("core.health", json!({})).unwrap();
+        let waiting = h["limits"]["in_flight"]["waiting_now"]
+            .as_u64()
+            .unwrap_or(0);
+        if waiting >= 96 && pastes.load(Relaxed) >= 1 {
+            break;
+        }
+        assert!(
+            t.elapsed() < Duration::from_secs(60),
+            "load did not build: {h}"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // Sample for 20 s, past the service's 15 s write and frame deadlines, so the slow clients'
+    // connections are cut and replaced while measuring.
+    let mut c = Client::connect(&d.sock).unwrap();
+    let (mut l, mut echo, window) = (vec![], vec![], Instant::now());
+    let mut i = 0;
+    while window.elapsed() < Duration::from_secs(20) {
+        l.extend(rpc_latencies(&mut c, 100));
+        echo.push(echo_ms(&mut c, &echo_s, &format!("e{i:05}")));
+        i += 1;
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let health = c.call("core.health", json!({})).unwrap();
+    let frames = &health["limits"]["frames"];
+    // The load was real: slow writers hit the frame deadline, slow readers the write deadline,
+    // and the wait slots stayed full.
+    assert!(frames["read_timeouts"].as_u64() > Some(0), "{health}");
+    assert!(frames["write_timeouts"].as_u64() > Some(0), "{health}");
+    assert_eq!(health["limits"]["in_flight"]["waiting_now"], 96, "{health}");
+    stop.store(true, Relaxed);
+    drop(pollers);
+    let (p50, p99) = (pct(&mut l, 0.5), pct(&mut l, 0.99));
+    let (e50, e99) = (pct(&mut echo, 0.5), pct(&mut echo, 0.99));
+    println!(
+        "under_load rpc_p50_ms {p50:.3} rpc_p99_ms {p99:.3} (n {}) echo_p50_ms {e50:.2} echo_p99_ms {e99:.2} (n {}) pastes {} limits {}",
+        l.len(),
+        echo.len(),
+        pastes.load(Relaxed),
+        health["limits"]
+    );
+    assert!(
+        p50 < RPC_P50_MS && p99 < RPC_P99_MS,
+        "rpc under load {p50} / {p99}"
+    );
+    assert!(
+        e50 < ECHO_P50_MS && e99 < ECHO_P99_MS,
+        "echo under load {e50} / {e99}"
+    );
+    drop(d);
+    for h in load {
+        let _ = h.join();
+    }
+}
