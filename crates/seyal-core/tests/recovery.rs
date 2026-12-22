@@ -864,7 +864,7 @@ fn an_unreadable_id_mark_stops_new_sessions_instead_of_guessing() {
     assert!(
         e.message.contains("layout-id-hwm is corrupt")
             && e.message
-                .contains("repair or remove it in the state directory"),
+                .contains("repair it in the state directory with a number at least as high"),
         "{}",
         e.message
     );

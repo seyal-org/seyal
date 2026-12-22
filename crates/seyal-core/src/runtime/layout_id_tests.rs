@@ -145,6 +145,16 @@ fn a_layout_action_refused_for_its_id_leaves_no_trace() {
         )
         .unwrap();
     let pane = first["pane"].as_str().unwrap().to_string();
+    // Every program started from here on: a refused action must start none.
+    let started = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    *rt.session_start_checkpoint.lock().unwrap() = Some(Arc::new({
+        let started = Arc::clone(&started);
+        move |_, point, _| {
+            if point == crate::runtime::SessionStartCheckpoint::ProcessStarted {
+                started.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+    }));
     // Leave exactly one id under the mark, then make the next mark write fail.
     while rt.model.locked().id_mark() < LAYOUT_ID_BLOCK - 1 {
         create(&rt, "filler").unwrap();
@@ -192,6 +202,8 @@ fn a_layout_action_refused_for_its_id_leaves_no_trace() {
             "{method} advertised an id"
         );
     }
+    // A saved-host new tab needs a tab and a pane id: refused before ssh would start.
+    saved_host_refused(&rt, new_tab(&pane));
     // The last id under the mark is still issued; then a split, which needs one more, is refused.
     let last = create(&rt, "last").unwrap();
     assert_eq!(number(&last), LAYOUT_ID_BLOCK);
@@ -206,4 +218,49 @@ fn a_layout_action_refused_for_its_id_leaves_no_trace() {
     assert_eq!(e.code, "unavailable", "{}", e.message);
     assert_eq!(rt.call("layout.get", json!({})).unwrap()["model"], model);
     assert_eq!(sessions(&rt), running, "the split started a program");
+    saved_host_refused(
+        &rt,
+        crate::runtime::SavedHostPlacement::Split {
+            anchor: pane.clone(),
+            dir: crate::layout::Dir::Right,
+        },
+    );
+    assert_eq!(
+        started.load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "a refused action started a program"
+    );
+}
+
+fn new_tab(anchor: &str) -> crate::runtime::SavedHostPlacement {
+    crate::runtime::SavedHostPlacement::NewTab {
+        anchor: anchor.into(),
+    }
+}
+
+/// A saved-host launch refused for its layout ids: nothing placed, published or started.
+fn saved_host_refused(rt: &Arc<Runtime>, placement: crate::runtime::SavedHostPlacement) {
+    let model = rt.call("layout.get", json!({})).unwrap()["model"].clone();
+    let running = sessions(rt);
+    let session = rt.reserve_session_id().unwrap();
+    let e = rt
+        .spawn_saved_host_session(
+            &session,
+            &["/bin/sh".into(), "-c".into(), "exec sleep 30".into()],
+            placement,
+            crate::runtime::state::SessMeta {
+                saved_host_id: Some("h1".into()),
+                host: Some("me@host".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+    assert_eq!(e.code, "unavailable", "{}", e.message);
+    assert_eq!(rt.call("layout.get", json!({})).unwrap()["model"], model);
+    assert_eq!(
+        sessions(rt),
+        running,
+        "the saved-host launch started a program"
+    );
+    assert!(!rt.sessions.locked().contains_key(&session));
 }

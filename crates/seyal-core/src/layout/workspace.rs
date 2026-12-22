@@ -54,6 +54,12 @@ impl Model {
         Ok((self.id("t")?, pane))
     }
 
+    /// Issues a pane id for a pane whose program starts before the pane is placed (held for its
+    /// session with `hold_pane` when it is).
+    pub fn issue_pane_id(&mut self) -> R<String> {
+        self.id("p")
+    }
+
     /// Holds an id from `issue_tab_ids` for the pane that will be created for `session`.
     pub(crate) fn hold_pane(&mut self, session: &str, pane: &str) {
         self.reserved.insert(session.into(), pane.into());

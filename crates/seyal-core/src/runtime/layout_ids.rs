@@ -71,7 +71,7 @@ impl Runtime {
         let refused = |why: String| LayoutError::Unavailable(why);
         if let Some(why) = &self.layout_ids_blocked {
             return Err(refused(format!(
-                "{why}; repair or remove it in the state directory, then restart"
+                "{why}; repair it in the state directory with a number at least as high as any pane, tab or workspace id you have seen, then restart (removing it can let recently issued ids be issued again)"
             )));
         }
         let to = need.checked_add(LAYOUT_ID_BLOCK - 1).ok_or_else(|| {

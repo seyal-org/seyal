@@ -282,8 +282,13 @@ impl Runtime {
                 // Before the program starts: a refused name must not have run anything.
                 crate::layout::check_name(a.name.as_deref().unwrap_or("tab")).map_err(le)?;
                 // Nor may one whose tab and pane ids cannot be issued.
-                // Both ids are taken together before the program starts (refused as a pair).
-                let (tab_id, pane_id) = self.model.locked().issue_tab_ids().map_err(le)?;
+                // Both ids are taken together before the program starts (refused as a pair), and
+                // only for a workspace that exists.
+                let (tab_id, pane_id) = {
+                    let mut model = self.model.locked();
+                    model.ws_mut(&a.workspace).map_err(le)?;
+                    model.issue_tab_ids().map_err(le)?
+                };
                 let sid = self.new_session_for(
                     &a.argv,
                     a.cols,
