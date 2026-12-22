@@ -307,6 +307,16 @@ impl Model {
         Ok(serde_json::json!({"pane": pane, "tab": tab_id, "unzoomed": unzoomed}))
     }
 
+    /// Whether `pane` is in the tab that is showing now (the active tab of the active workspace).
+    pub fn pane_is_shown(&self, pane: &str) -> bool {
+        let shown = self
+            .workspaces
+            .get(self.active_workspace)
+            .and_then(|w| w.tabs.get(w.active_tab))
+            .map(|t| t.id.as_str());
+        shown.is_some() && self.tab_id_of_pane(pane).as_deref() == shown
+    }
+
     /// All workspaces as a summary.
     pub fn workspace_summaries(&self) -> Vec<serde_json::Value> {
         self.workspaces
