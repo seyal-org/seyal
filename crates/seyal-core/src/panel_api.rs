@@ -245,13 +245,14 @@ impl Runtime {
             .iter()
             .filter_map(|t| Some((t["pane"].as_str()?, t)))
             .collect();
-        // The destination of each session opened with `remote.session`.
-        let remote_sessions: HashMap<String, String> = self
+        // Where each session runs: the destination of one opened with `remote.session`, and
+        // whether it is not known (#431). A session with no metadata is not known to be local.
+        let endpoints: HashMap<String, (&'static str, Option<String>)> = self
             .st
             .meta
             .locked()
             .iter()
-            .filter_map(|(session, metadata)| Some((session.clone(), metadata.host.clone()?)))
+            .map(|(session, m)| (session.clone(), (m.endpoint(), m.host.clone())))
             .collect();
         let agents = self
             .call("agent.list", json!({}))
@@ -282,8 +283,10 @@ impl Runtime {
             };
             // What the shell reported, else (for a local program) where its process is.
             let sid = t["session"].as_str().unwrap_or("");
-            let remote_host = remote_sessions.get(sid);
-            let remote = remote_host.is_some();
+            let (endpoint, remote_host) = endpoints
+                .get(sid)
+                .map_or(("unknown", None), |(e, h)| (*e, h.as_ref()));
+            let remote = endpoint != "local";
             let session = self.session(sid);
             // Only the process-verified directory is trusted to find a repository (SEC-F19-01):
             // what the shell reports is output, so a program could point this at any clone.
@@ -331,6 +334,10 @@ impl Runtime {
             if let Some(host) = remote_host {
                 // Where this pane runs: the ssh destination it was opened with.
                 row["host"] = json!(host);
+            }
+            if endpoint == "unknown" {
+                // Not known to be this machine: a client must not show or inspect it as local.
+                row["endpoint"] = json!("unknown");
             }
             if !t["saved_host"].is_null() {
                 row["saved_host"] = t["saved_host"].clone();

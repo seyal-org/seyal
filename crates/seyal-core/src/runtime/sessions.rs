@@ -662,9 +662,9 @@ impl Runtime {
             .meta
             .locked()
             .get(&session)
-            .is_some_and(|m| m.host.is_some())
+            .is_none_or(crate::runtime::state::SessMeta::off_this_machine)
         {
-            return None; // a remote path means nothing here
+            return None; // a remote (or unknown) path means nothing here
         }
         let cwd = PathBuf::from(crate::runtime::state::verified_cwd(
             &*self.session(&session)?,

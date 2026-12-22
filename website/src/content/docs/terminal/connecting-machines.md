@@ -11,7 +11,7 @@ Use your usual SSH command in a pane. Closing the Seyal window leaves the local 
 
 In release 2026.12.16, click **Connections** in the title bar when there is room for it. It opens the action palette filtered to `host.*`. If the button is hidden, open the palette with **Cmd+Shift+P** and type `host.`.
 
-On the development branch, click the host chip at the foot of the visible sidebar or press **Cmd+Shift+K** (**Ctrl+Shift+K** on Linux) to open the dedicated **Connections** popover. The chip names this Mac or the focused pane’s location. The popover lists this Mac and your saved hosts, with active connections first. (**Not in release 2026.12.16**)
+On the development branch, click the host chip at the foot of the visible sidebar or press **Cmd+Shift+K** (**Ctrl+Shift+K** on Linux) to open the dedicated **Connections** popover. The chip names this Mac or the focused pane’s location. The popover lists this Mac and your saved hosts, with active connections first. After a live service handoff, a pane whose location Seyal cannot confirm shows **Location unknown**. It is not listed under this Mac, Seyal doesn't read its folder, processes or repository on this Mac, and a broadcast that reaches it asks first. (**Not in release 2026.12.16**)
 
 The development popover offers these actions. (**Not in release 2026.12.16**)
 

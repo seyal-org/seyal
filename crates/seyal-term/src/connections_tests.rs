@@ -313,6 +313,33 @@ fn cold_restored_saved_location_is_historical_and_does_not_become_a_route() {
     assert_eq!(chip.link, None, "history makes no managed-state claim");
 }
 
+/// #431: the `panel.state` rows a live handoff leaves. A pane whose location Core does not know
+/// is neither listed under this Mac nor labelled local; a handed-off remote pane keeps its host.
+#[test]
+fn after_a_handoff_an_unknown_location_is_never_this_mac() {
+    let mut app = app();
+    let mut rows = crate::app::panels::pane_rows(&json!({"rows":[
+        {"pane":"p1","title":"local","focused":false},
+        {"pane":"p2","title":"unknown","focused":true,"endpoint":"unknown"},
+        {"pane":"p3","title":"remote","focused":false,"host":"me@alpha.example"}]}));
+    app.panels.rows.append(&mut rows);
+    assert!(app.panels.rows[1].endpoint_unknown);
+    let listed = items(&app);
+    let this_mac = listed.iter().find(|i| i.link == Link::Local).unwrap();
+    assert_eq!(
+        this_mac.panes,
+        ["p1"],
+        "the unknown pane is not grouped as local"
+    );
+    let alpha = listed.iter().find(|i| i.label == "alpha").unwrap();
+    assert_eq!(alpha.panes, ["p3"]);
+    assert!(listed.iter().all(|i| !i.panes.contains(&"p2".to_owned())));
+    let chip = app.host_chip();
+    assert_eq!(chip.label, UNKNOWN_LOCATION);
+    assert_eq!(chip.link, None, "no Local state for an unknown location");
+    assert!(!chip.historical);
+}
+
 #[test]
 fn the_popover_opens_selects_and_runs_with_the_keyboard() {
     let mut app = App::with_runtime(None, super::super::Runtime::new());
