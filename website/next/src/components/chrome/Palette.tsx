@@ -27,6 +27,11 @@ export default function Palette({ onClose, sources = DEFAULT_SOURCES }: Props) {
 
   useEffect(() => inputRef.current?.focus(), []);
 
+  // Tells the analytics runtime (when it is loaded) that search was opened. It never sees the query.
+  useEffect(() => {
+    document.dispatchEvent(new CustomEvent('seyal:evt', { detail: { name: 'docs_search_open' } }));
+  }, []);
+
   // A press outside the dialog closes it (the backdrop is not a control, so no handler on it).
   useEffect(() => {
     const onDown = (e: MouseEvent) => {

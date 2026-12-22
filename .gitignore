@@ -9,6 +9,8 @@ __pycache__/
 /website/next/node_modules/
 /website/next/.next/
 /website/next/out/
+/website/next/out-console/
+/website/next/out-plausible/
 /website/next/deploy/
 /website/next/test-results/
 /website/next/playwright-report/

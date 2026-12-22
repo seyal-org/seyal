@@ -11,7 +11,7 @@ For a vulnerability, use the [private reporting instructions](https://github.com
 
 ## Local data and privacy
 
-The default runtime state directory is `~/.local/state/seyal-next`. The default configuration file is `~/.config/seyal/config.toml`. Seyal does not collect telemetry or analytics. A window update check uses `update.release_source` or the project’s GitHub address. A CLI check uses the built-in GitHub address unless you pass a `source` argument. See [Update Seyal](/help/updates/). Commands, agents, plugins, hooks, browser sessions, and configured integrations can make network requests. See the [security and data reference](https://github.com/seyal-org/seyal/blob/v2026.12.16/docs/security.md).
+The default runtime state directory is `~/.local/state/seyal-next`. The default configuration file is `~/.config/seyal/config.toml`. The app collects no telemetry or analytics. The website has its own privacy page, `/privacy/`, which describes the website's visit counting separately from the app. A window update check uses `update.release_source` or the project’s GitHub address. A CLI check uses the built-in GitHub address unless you pass a `source` argument. See [Update Seyal](/help/updates/). Commands, agents, plugins, hooks, browser sessions, and configured integrations can make network requests. See the [security and data reference](https://github.com/seyal-org/seyal/blob/v2026.12.16/docs/security.md).
 
 Check [troubleshooting](/help/troubleshooting/) and [updates](/help/updates/) for recovery steps.
 

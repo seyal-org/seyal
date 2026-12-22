@@ -4,11 +4,13 @@ import { Footer } from '@/components/chrome/Footer';
 import { PaletteProvider } from '@/components/chrome/PaletteProvider';
 import { PrefsProvider } from '@/components/chrome/PrefsProvider';
 import { TitleBar } from '@/components/chrome/TitleBar';
+import { loadAnalytics } from '@/lib/analytics';
 import { loadEnv } from '@/lib/env';
 import { THEME_COLORS, PREFS_SCRIPT } from '@site/prefs-script.ts';
 import './globals.css';
 
 const env = loadEnv();
+const analytics = loadAnalytics();
 
 export const metadata: Metadata = {
   metadataBase: new URL(env.siteUrl),
@@ -33,7 +35,8 @@ export const viewport: Viewport = {
   themeColor: THEME_COLORS.dark,
 };
 
-export default function RootLayout({ children }: { children: ReactNode }) {
+export default async function RootLayout({ children }: { children: ReactNode }) {
+  const Trigger = analytics.provider === 'none' ? null : (await import('@/components/chrome/AnalyticsTrigger')).AnalyticsTrigger;
   return (
     // data-theme and data-motion are set by the head script before paint, so React must not
     // treat the difference from the server defaults as a mismatch.
@@ -52,6 +55,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
               {children}
             </main>
             <Footer />
+            {Trigger && analytics.provider !== 'none' && <Trigger config={analytics} />}
           </PaletteProvider>
         </PrefsProvider>
       </body>

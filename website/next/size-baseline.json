@@ -8,17 +8,19 @@
   },
   "measured": {
     "turbopack": {
-      "sharedGz": 142662,
+      "sharedGz": 142862,
       "sharedScripts": 6,
       "routeGz": {
-        "/404.html": 3729,
-        "/": 8516
+        "/404.html": 3637,
+        "/": 8434,
+        "/privacy/": 6657
       },
       "lazyChunksGz": [
         7425,
         3516,
+        3273,
         1697,
-        1519
+        1572
       ]
     },
     "webpack": {

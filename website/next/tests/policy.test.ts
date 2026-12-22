@@ -14,7 +14,7 @@ import {
   vercelJson,
   type EmitInput,
 } from '@site/emit.ts';
-import { META_CSP_UNSUPPORTED, REDIRECTS, SECURITY_HEADERS, metaCsp } from '@site/policy.ts';
+import { META_CSP_UNSUPPORTED, REDIRECTS, SECURITY_HEADERS, headerCsp, metaCsp } from '@site/policy.ts';
 
 const fixture: EmitInput = {
   siteUrl: 'https://example.org',
@@ -25,6 +25,7 @@ const fixture: EmitInput = {
   ],
 };
 const based: EmitInput = { ...fixture, basePath: '/seyal' };
+const withAnalytics: EmitInput = { ...fixture, connectSrc: ['https://stats.example.test'] };
 const golden = (name: string) => `./golden/${name}`;
 
 describe('CSP', () => {
@@ -47,6 +48,15 @@ describe('CSP', () => {
     expect(metaCsp([], { upgradeInsecure: false, connectSrc: ['https://stats.example'] })).toContain(
       "connect-src 'self' https://stats.example",
     );
+  });
+
+  it('lists the analytics origin in connect-src of both the meta and the header policy, only when configured', () => {
+    const origin = ['https://stats.example.test'];
+    expect(metaCsp([], { upgradeInsecure: false, connectSrc: origin })).toContain("connect-src 'self' https://stats.example.test;");
+    expect(metaCsp([], { upgradeInsecure: false })).toContain("connect-src 'self';");
+    expect(headerCsp({ connectSrc: origin })).toContain("connect-src 'self' https://stats.example.test;");
+    expect(headerCsp()).toContain("connect-src 'self';");
+    expect(headerCsp()).not.toMatch(/script-src|default-src/);
   });
 
   it('sends frame-ancestors in the header policy only', () => {
@@ -121,6 +131,18 @@ describe('golden files per host format', () => {
   it('nginx include under a base path', async () => {
     await expect(nginxConf(based)).toMatchFileSnapshot(golden('nginx-base.conf'));
   });
+  it('configured analytics: connect-src in every host format (golden)', async () => {
+    await expect(headersFile(withAnalytics)).toMatchFileSnapshot(golden('headers-analytics.txt'));
+    await expect(vercelJson(withAnalytics)).toMatchFileSnapshot(golden('vercel-analytics.json'));
+    await expect(nginxConf(withAnalytics)).toMatchFileSnapshot(golden('nginx-analytics.conf'));
+  });
+  it('unconfigured analytics: connect-src is self only, in every host format', () => {
+    for (const out of [headersFile(fixture), vercelJson(fixture), nginxConf(fixture)]) {
+      expect(out).toContain("connect-src 'self';");
+      expect(out).not.toContain('stats.example.test');
+      expect(out).not.toContain('plausible');
+    }
+  });
   it('omits HSTS on http sites', () => {
     expect(headersFile({ ...fixture, siteUrl: 'http://127.0.0.1:8767' })).not.toContain('Strict-Transport-Security');
     expect(headersFile(fixture)).toContain('Strict-Transport-Security');
@@ -152,6 +174,19 @@ describe('emitSite', () => {
     expect(stub).toContain('rel="canonical" href="https://example.org/docs/start/overview/"');
     expect(stub).not.toMatch(/<script/);
     expect(readFileSync(join(outDir, 'data.txt'), 'utf8')).toBe('untouched');
+  });
+
+  it('puts the analytics origin into every page\'s meta policy only when configured', () => {
+    const root = mkdtempSync(join(tmpdir(), 'seyal-emit-'));
+    for (const [name, connectSrc] of [['on', ['https://stats.example.test']], ['off', []]] as const) {
+      const outDir = join(root, name);
+      mkdirSync(outDir, { recursive: true });
+      writeFileSync(join(outDir, 'index.html'), '<html><head><meta charSet="utf-8"/></head></html>');
+      emitSite({ ...fixture, redirects: [], connectSrc, outDir, deployDir: join(root, 'deploy'), hostTarget: 'generic' });
+      const html = readFileSync(join(outDir, 'index.html'), 'utf8');
+      expect(html.includes("connect-src 'self' https://stats.example.test;")).toBe(name === 'on');
+      expect(html).toContain("connect-src 'self'");
+    }
   });
 
   it.each([

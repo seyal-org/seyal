@@ -22,6 +22,7 @@
     "size": "node scripts/check-js-size.mjs",
     "size:record": "node scripts/check-js-size.mjs --record",
     "postbuild": "node scripts/postbuild.mjs",
+    "e2e:variants": "node scripts/e2e-variants.mjs",
     "e2e": "playwright test"
   },
   "dependencies": {

@@ -71,7 +71,7 @@ docs-check:
 	@node scripts/check-site-links.mjs website/dist --base /seyal --lockfile website/package-lock.json
 
 site-next-check:
-	@cd website/next && export NEXT_TELEMETRY_DISABLED=1 SITE_URL=$${SITE_URL:-https://example.org} && npm ci --no-audit --no-fund && npm run licenses:self-test && npm run licenses && npm run audit:prod && npm run typecheck && npm run lint && npm test && npm run build && npm run size && SITE_URL=http://127.0.0.1:8768 npm run build && npx playwright install chromium && npm run e2e
+	@cd website/next && export NEXT_TELEMETRY_DISABLED=1 SITE_URL=$${SITE_URL:-https://example.org} && npm ci --no-audit --no-fund && npm run licenses:self-test && npm run licenses && npm run audit:prod && npm run typecheck && npm run lint && npm test && npm run build && npm run size && SITE_URL=http://127.0.0.1:8768 npm run e2e:variants && SITE_URL=http://127.0.0.1:8768 npm run build && npx playwright install chromium && npm run e2e
 
 verify-release-docs:
 	@test -n "$(RELEASE)" -a -n "$(APP)" || { echo 'usage: make verify-release-docs RELEASE=2026.12.16 APP=/path/Seyal.app [ZIP=archive.zip SHA256=hex]' >&2; exit 2; }

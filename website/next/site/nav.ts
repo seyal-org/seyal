@@ -16,11 +16,12 @@ export const PRIMARY_NAV: readonly NavLink[] = [
 
 export type FooterLink = NavLink & { readonly external?: true };
 
-/** CONTENT.md sitemap footer: Docs, Release status, Security, Changelog, GitHub, License. */
+/** CONTENT.md sitemap footer: Docs, Release status, Security, Privacy, Changelog, GitHub, License. */
 export const FOOTER_NAV: readonly FooterLink[] = [
   { label: 'Docs', href: '/docs/' },
   { label: 'Release status', href: '/docs/help/release-status/' },
   { label: 'Security', href: '/security/' },
+  { label: 'Privacy', href: '/privacy/' },
   { label: 'Changelog', href: '/changelog/' },
   { label: 'GitHub', href: REPO_URL, external: true },
   { label: 'License (Apache-2.0)', href: LICENSE_URL, external: true },
@@ -46,6 +47,7 @@ export const PAGES: readonly PageEntry[] = [
   { title: 'Changelog', href: '/changelog/', keywords: ['releases', 'tags', 'notes'], featured: false },
   { title: 'Blog', href: '/blog/', keywords: ['posts', 'engineering'], featured: false },
   { title: 'FAQ', href: '/faq/', keywords: ['questions'], featured: false },
+  { title: 'Privacy', href: '/privacy/', keywords: ['analytics', 'cookies', 'data', 'telemetry'], featured: false },
   { title: 'About', href: '/about/', keywords: ['open source', 'license', 'contributing'], featured: false },
 ];
 
