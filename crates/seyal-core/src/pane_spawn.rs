@@ -454,7 +454,7 @@ impl Runtime {
                     return Err(err(
                         "approval_required",
                         format!(
-                            "{method}: this connection (a pane token) may open up to {max_children} panes within depth {max_depth}{also}; approving request {request} lifts these limits for this one call; ask the user to approve it, then retry the same call"
+                            "{method}: this connection (a pane token) may open up to {max_children} panes within depth {max_depth}{also}; ask the user to approve more (request {request}), then retry the same call. The yes lifts these limits for that one call"
                         ),
                     ));
                 }

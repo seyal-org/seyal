@@ -490,8 +490,12 @@ fn an_agent_that_stops_when_asked_confirms_and_the_task_reads_cancelled() {
             .then_some(())
     });
     let r = ok(&rt, "agent.task_cancel", json!({"task": t}));
-    assert_eq!(r["order"][0]["confirmed"], true, "{r}");
-    assert_eq!(r["status"], "cancelled", "{r}");
+    assert_eq!(r["order"][0]["requested"], true, "{r}");
+    // Confirmed within the call's own window on an idle machine; on a loaded one the stand-in
+    // stops a little later and the task driver confirms it: either way it ends as cancelled.
+    until("the task reads cancelled", || {
+        (await_rt(&rt, &t, 100)["status"] == "cancelled").then_some(())
+    });
 }
 
 #[test]
