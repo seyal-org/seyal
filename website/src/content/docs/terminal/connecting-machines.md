@@ -53,6 +53,38 @@ seyal --ctl host.add '{"label":"Project server","host":"build.example.com","user
 
 The reply carries a `host_id` such as `h1`. Add `"port"`, `"identity_file"` or `"forward_agent":true` when you need them. For a saved-host pane, `forward_agent` controls agent forwarding. False (the default) passes `-a`, even if SSH config says `ForwardAgent yes`. True passes `-A`. Other applicable SSH config settings still apply. (**Not in release 2026.12.16**) Saving a host connects to nothing and trusts nothing. `host.list` shows saved hosts and their last known state without touching the network.
 
+### Import hosts from your SSH config
+
+**Import from SSH Config…** at the foot of the Connections popover lists the hosts in `~/.ssh/config`, or in the file the `remote.ssh_config_path` setting names. Seyal follows `Include` lines (globs and relative paths resolve under `~/.ssh`), skips wildcard and negated `Host` patterns and says how many it skipped, and asks your own `ssh -G <alias>` for each host's settings. Each host shows one of these statuses (**Not in release 2026.12.16**):
+
+| Status | Meaning |
+|---|---|
+| New | Not saved yet. Ticked by default; untick it to leave it out |
+| Already saved | A saved host has this alias, or points at the same host, user and port |
+| Not imported | A saved host already uses this alias or name for another machine. Seyal never overwrites it |
+| Skipped | ssh could not report it, or a value cannot be saved (the reason is shown) |
+
+Nothing is saved until you press **Import N Hosts**. A summary then says what was imported. Up and Down move, Space or Enter ticks a row, and Escape goes back to the host list. (**Not in release 2026.12.16**)
+
+An imported host keeps its alias. Its panes and connections run `ssh <alias>`, so your config, including `Match` rules, `ProxyCommand` and every `IdentityFile`, keeps applying, and a later change to the config takes effect without importing again. A host imported from a file other than `~/.ssh/config` connects with `ssh -F <file> <alias>`. A field you later set with `host.edit` (user, port, identity file, jump host, keepalive) is passed as well and wins. The saved **Forward agent** choice starts as the config's `ForwardAgent` value and stays explicit, as for any saved host. `host` holds the HostName at import time for display. To point the host somewhere else, clear the alias with `host.edit {"host_id":"h1","ssh_alias":null}` first. (**Not in release 2026.12.16**)
+
+Reading the config makes no SSH connection: `ssh -G` prints the settings and exits. It does evaluate your config the way `ssh` would, so a `Match exec` line runs its local command and `CanonicalizeHostname` can look a name up in DNS. (**Not in release 2026.12.16**)
+
+From the CLI, `host.import_ssh_config` is a dry run unless you pass `confirm` with the aliases you chose. Seyal keeps at most 256 saved hosts. An import that would go past that limit saves nothing and returns the error `limit`. (**Not in release 2026.12.16**)
+
+```sh
+seyal --ctl host.import_ssh_config '{}'
+seyal --ctl host.import_ssh_config '{"confirm":true,"select":["build","nas"]}'
+```
+
+### Export saved hosts as SSH config
+
+`host.export_ssh_config` writes saved hosts as an OpenSSH config snippet, each block marked with the saved host it came from. Without `path` the snippet is returned as text. With `path` it is written to a new file. Seyal refuses a file that exists and never writes `~/.ssh/config`, so you review the snippet and copy what you want. Pass `host_ids` to export only some hosts. Hosts exported and imported again point at the same machines with the same settings; their names become config-safe aliases, so `build box` comes back as `build-box`. (**Not in release 2026.12.16**)
+
+```sh
+seyal --ctl host.export_ssh_config '{"path":"/Users/me/seyal-hosts.conf"}'
+```
+
 ### Trust the host key yourself
 
 Seyal never trusts a host key for you. The first `host.check` or `host.connect` to a host your `~/.ssh/known_hosts` does not know fails with:
