@@ -30,6 +30,12 @@ impl App {
                         .navigator
                         .get(index)
                         .map_or(NavigationTarget::Sidebar, NavigatorRow::target),
+                    Some(SidebarHit::Agent(item)) => self
+                        .panels
+                        .activity_items()
+                        .into_iter()
+                        .find_map(|(key, i)| (i == item).then_some(NavigationTarget::Activity(key)))
+                        .unwrap_or(NavigationTarget::Sidebar),
                     // Empty space, the section's rows and header: the sidebar's own menu.
                     _ => NavigationTarget::Sidebar,
                 }
@@ -153,6 +159,7 @@ impl App {
                 },
             ],
             NavigationTarget::TabTray => vec![MoveTabsToSidebar],
+            NavigationTarget::Activity(key) if key.starts_with("agent:") => vec![ShowAgentChanges],
             NavigationTarget::Activity(_) => return,
         };
         self.panels.workspace_menu = Some(SidebarMenu {
@@ -321,6 +328,9 @@ impl App {
                         }
                     }
                 }
+                (ShowAgentChanges, NavigationTarget::Activity(key)) => {
+                    self.open_agent_changes(&key)
+                }
                 (RenameTab, NavigationTarget::Tab(id)) => self.rename_tab_at(&id),
                 (RenamePane, NavigationTarget::Pane(id)) => self.rename_pane_at(&id),
                 (ClearStatus | SnoozeStatus | RestoreStatus, NavigationTarget::Pane(id)) => {
@@ -457,7 +467,11 @@ impl App {
         match self.panels.mode {
             RightMode::Changes => {
                 let index = self.panels.first + row;
-                if index >= self.panels.changes.files.len() {
+                if index >= self.panels.changes_rows() {
+                    return;
+                }
+                if self.panels.agent_changes.is_some() {
+                    self.panels.selected = index;
                     return;
                 }
                 if self.panels.selected == index {
@@ -562,7 +576,7 @@ impl App {
         let (rows, page) = match focus {
             PanelFocus::Sidebar => (self.panels.navigator_len(), 4),
             PanelFocus::Right => match self.panels.mode {
-                RightMode::Changes => (self.panels.changes.files.len(), 4),
+                RightMode::Changes => (self.panels.changes_rows(), 4),
                 RightMode::Files => (self.panels.files.row_count(), 8),
                 RightMode::Activity => (self.panels.list_len(), 4),
             },
@@ -580,6 +594,7 @@ impl App {
                 self.sidebar_menu_for_target(row.target());
                 return true;
             }
+            NamedKey::Escape if focus == PanelFocus::Right && self.close_agent_changes() => {}
             NamedKey::Escape => self.panels.focus = None,
             NamedKey::ArrowDown => delta = 1,
             NamedKey::ArrowUp => delta = -1,

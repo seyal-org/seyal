@@ -46,6 +46,8 @@ pub(super) struct SidebarDrag {
     moved: bool,
 }
 
+#[path = "panel_ctl/agent_changes.rs"]
+mod agent_changes;
 #[path = "panel_ctl/outcomes.rs"]
 mod outcomes;
 #[path = "panel_ctl/preferences.rs"]
@@ -383,6 +385,11 @@ impl App {
         self.probe_focused_host();
         self.mark_focused_seen();
         let focus = self.panels.focused_row().cloned();
+        if self.refresh_agent_changes() {
+            self.panels_resized(before);
+            self.clamp_panel_scroll();
+            return;
+        }
         let repo = focus
             .as_ref()
             .and_then(|r| r.repo.clone())
@@ -604,6 +611,10 @@ impl App {
     /// A reading of the repository's changes arrived.
     pub(super) fn apply_changes(&mut self, repo: String, value: Value) {
         self.panels.loading = None;
+        if self.panels.agent_changes.is_some() {
+            self.apply_agent_changes(&repo, &value);
+            return;
+        }
         let current = self.panels.focused_row().and_then(|r| r.repo.as_deref());
         if current != Some(repo.as_str()) {
             return;
@@ -717,8 +728,8 @@ impl App {
         let layout = right_layout(rect, self.panels.mode, self.panels.list_len());
         let rows = layout.list_rows();
         let p = &mut self.panels;
-        p.selected = p.selected.min(p.changes.files.len().saturating_sub(1));
-        p.first = keep_visible(p.first, p.selected, rows, p.changes.files.len());
+        p.selected = p.selected.min(p.changes_rows().saturating_sub(1));
+        p.first = keep_visible(p.first, p.selected, rows, p.changes_rows());
         p.act_sel = p
             .act_sel
             .min((p.act_agents.len() + p.activity.background.len()).saturating_sub(1));

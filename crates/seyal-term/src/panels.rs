@@ -18,6 +18,7 @@ pub(super) mod draw;
 mod navigator;
 #[path = "panels/right.rs"]
 mod right;
+pub(super) use right::agent_changes::{AgentChanges, ChangedFile, Changes, parse_changes};
 pub(super) use right::{
     ACT_ROW, ActRow, DIFF_LINE, LIST_ROW, RightHit, act_agents, act_hit, act_keep_visible,
     right_hit, right_layout,
@@ -519,6 +520,11 @@ pub(super) struct AgentNode {
     pub subagents: Vec<String>,
     /// Finished and not looked at yet.
     pub unseen: bool,
+    /// Where Core recorded the agent as at home (its worktree or start folder).
+    pub home: Option<String>,
+    /// The repositories its process entered, oldest first, and how many more were not kept.
+    pub repos: Vec<String>,
+    pub repos_more: u64,
 }
 
 /// A background job or process.
@@ -594,6 +600,15 @@ pub(super) fn parse_activity(state: &Value) -> Activity {
                 parent: opt(&x["parent"], 48),
                 unseen: x["unseen"] == true,
                 place: place(x),
+                home: opt(&x["home"]["path"], 1024),
+                repos: x["repos"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|repo| opt(repo, 1024))
+                    .take(16)
+                    .collect(),
+                repos_more: x["repos_more"].as_u64().unwrap_or(0),
                 subagents: x["subagents"]
                     .as_array()
                     .into_iter()
@@ -635,49 +650,6 @@ pub(super) fn evidence_text(source: &str) -> &'static str {
 }
 
 // ---------------------------------------------------------------- changes
-
-#[derive(Clone, Debug, PartialEq)]
-pub(super) struct ChangedFile {
-    pub path: String,
-    pub status: char,
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub(super) struct Changes {
-    pub repo: String,
-    pub files: Vec<ChangedFile>,
-    pub diff: String,
-    pub truncated: bool,
-    pub error: Option<String>,
-}
-
-pub(super) fn parse_changes(repo: &str, value: &Value) -> Changes {
-    let error = value["error"]
-        .as_str()
-        .or_else(|| value["error"]["message"].as_str())
-        .map(|m| plain(m, 160));
-    Changes {
-        repo: repo.to_owned(),
-        files: value["files"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .take(MAX_FILES)
-            .filter_map(|f| {
-                Some(ChangedFile {
-                    path: plain(f["path"].as_str()?, 1024),
-                    status: f["status"]
-                        .as_str()
-                        .and_then(|s| s.chars().next())
-                        .unwrap_or('?'),
-                })
-            })
-            .collect(),
-        diff: value["diff"].as_str().unwrap_or("").to_owned(),
-        truncated: value["truncated"] == true,
-        error,
-    }
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum DiffKind {
@@ -822,6 +794,8 @@ pub(super) enum SidebarMenuAction {
     RevealDirectory,
     RenameTab,
     RenamePane,
+    /// Opens Changes for the agent: its home repository, then the others it entered.
+    ShowAgentChanges,
     /// Clears the pane's failed, exited or finished status (`inbox.dismiss`).
     ClearStatus,
     /// Hides it for `ui.attention_snooze_minutes` (`inbox.snooze`).
@@ -869,6 +843,7 @@ impl SidebarMenuAction {
             Self::RevealDirectory => "Show in File Manager",
             Self::RenameTab => "Rename Tab…",
             Self::RenamePane => "Rename Pane…",
+            Self::ShowAgentChanges => "Show Changes",
             Self::ClearStatus => "Clear Status",
             Self::SnoozeStatus => "Snooze Status",
             Self::RestoreStatus => "Show Status Again",
@@ -886,7 +861,7 @@ impl SidebarMenuAction {
             Self::RenameWorkspace | Self::RevealDirectory | Self::CopyWorkspaceId => 0,
             Self::Color(_) | Self::CustomColor => 1,
             Self::CloseWorkspace => 2,
-            Self::RenameTab | Self::RenamePane | Self::NewTab => 0,
+            Self::RenameTab | Self::RenamePane | Self::NewTab | Self::ShowAgentChanges => 0,
             Self::ClearStatus | Self::SnoozeStatus | Self::RestoreStatus => 2,
             Self::MoveTabsToTitleBar
             | Self::MoveTabsToSidebar
@@ -1098,6 +1073,9 @@ pub(super) struct PanelsState {
     pub sidebar_sel: usize,
     pub sidebar_first: usize,
     pub changes: Changes,
+    /// Changes of one agent's repositories, while the person asked for an agent's (else the
+    /// focused pane's `changes` show).
+    pub agent_changes: Option<AgentChanges>,
     pub selected: usize,
     pub first: usize,
     pub diff_first: usize,
@@ -1158,6 +1136,7 @@ impl PanelsState {
             sidebar_sel: 0,
             sidebar_first: 0,
             changes: Changes::default(),
+            agent_changes: None,
             selected: 0,
             first: 0,
             diff_first: 0,
@@ -1336,13 +1315,23 @@ impl PanelsState {
     }
 
     pub(crate) fn selected_file(&self) -> Option<&ChangedFile> {
-        self.changes.files.get(self.selected)
+        match self.agent_changes {
+            Some(_) => None,
+            None => self.changes.files.get(self.selected),
+        }
+    }
+
+    /// How many lines the Changes list has.
+    pub(crate) fn changes_rows(&self) -> usize {
+        self.agent_changes
+            .as_ref()
+            .map_or(self.changes.files.len(), AgentChanges::row_count)
     }
 
     /// How many rows the right panel's list wants.
     pub(crate) fn list_len(&self) -> usize {
         match self.mode {
-            RightMode::Changes => self.changes.files.len(),
+            RightMode::Changes => self.changes_rows(),
             RightMode::Files => self.files.row_count(),
             RightMode::Activity => self.act_agents.len() + self.activity.background.len(),
         }

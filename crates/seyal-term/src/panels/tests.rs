@@ -581,6 +581,91 @@ fn changes_show_file_tiles_and_a_diff_without_git_headers() {
     }
 }
 
+fn mover() -> AgentNode {
+    AgentNode {
+        name: "fix-login".into(),
+        title: "Fix the login test".into(),
+        message: None,
+        dot: Dot::Working,
+        parent: None,
+        place: None,
+        subagents: vec![],
+        unseen: false,
+        home: Some("/r/api/worktrees/fix-login".into()),
+        // Entered the other repository first, then the home worktree was read.
+        repos: vec!["/r/web".into(), "/r/api/worktrees/fix-login".into()],
+        repos_more: 0,
+    }
+}
+
+#[test]
+fn an_agents_changes_list_its_home_repository_first_then_the_others() {
+    let mut view = AgentChanges::new(&mover(), None);
+    let order: Vec<_> = view
+        .sections
+        .iter()
+        .map(|s| (s.repo.as_str(), s.home))
+        .collect();
+    assert_eq!(
+        order,
+        [("/r/api/worktrees/fix-login", true), ("/r/web", false)]
+    );
+    assert!(view.apply(
+        "/r/api/worktrees/fix-login",
+        &json!({"files":[{"path":"src/auth/login.rs","status":"M"}]}),
+    ));
+    assert!(view.apply(
+        "/r/web",
+        &json!({"files":[{"path":"src/api/client.ts","status":"M"}]})
+    ));
+    assert!(
+        !view.apply("/elsewhere", &json!({"files":[]})),
+        "an unlisted repository is ignored"
+    );
+    let mut state = PanelsState::new();
+    state.mode = RightMode::Changes;
+    state.agent_changes = Some(view);
+    assert_eq!(state.list_len(), 4, "two headers and one file each");
+    let mut scene = UiScene::default();
+    draw_right(
+        &mut scene,
+        [700.0, 52.0, 308.0, 560.0],
+        &state,
+        [0.0, 0.0],
+        colors(false),
+    );
+    let texts = texts_of(&scene);
+    for want in ["Home", "Also worked in", "login.rs", "client.ts"] {
+        assert!(has(&texts, want), "{want} missing from {texts:?}");
+    }
+    assert!(
+        texts
+            .iter()
+            .any(|t| t.starts_with("Changes made by path outside")),
+        "the limit is stated: {texts:?}"
+    );
+}
+
+#[test]
+fn a_repository_the_agent_enters_later_is_added_without_losing_what_was_read() {
+    let mut view = AgentChanges::new(&mover(), None);
+    view.apply("/r/web", &json!({"files":[{"path":"a.ts","status":"A"}]}));
+    let mut node = mover();
+    node.repos.push("/r/docs".into());
+    view.sync(&node);
+    assert_eq!(view.sections.len(), 3);
+    let web = view.sections.iter().find(|s| s.repo == "/r/web").unwrap();
+    assert!(web.loaded && web.changes.files.len() == 1);
+    assert_eq!(
+        view.take_requests(false),
+        ["/r/api/worktrees/fix-login", "/r/docs"]
+    );
+    assert!(
+        view.take_requests(false).is_empty(),
+        "a reading on its way is not asked again"
+    );
+}
+
 #[test]
 fn each_empty_state_names_what_is_missing() {
     let rect = [700.0, 52.0, 308.0, 560.0];

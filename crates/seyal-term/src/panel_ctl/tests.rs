@@ -733,3 +733,67 @@ fn a_panel_asked_for_in_a_narrow_window_opens_and_the_other_gives_way() {
         "{plan:?}"
     );
 }
+
+#[test]
+fn show_changes_on_an_agent_row_lists_its_repositories_and_escape_goes_back() {
+    use crate::app::panels::{AgentNode, SidebarMenuAction::ShowAgentChanges};
+    let (home, away) = (repo("home"), repo("away"));
+    let mut app = sidebar_app();
+    app.panels.activity.agents.push(AgentNode {
+        name: "fixer".into(),
+        title: "Fixer".into(),
+        message: None,
+        dot: crate::app::agent_ui::Dot::Working,
+        parent: None,
+        place: None,
+        subagents: vec![],
+        unseen: false,
+        home: Some(home.display().to_string()),
+        repos: vec![away.display().to_string(), home.display().to_string()],
+        repos_more: 0,
+    });
+    let rect = app.geometry().left_panel.unwrap();
+    let layout = app.panels.sidebar_view(rect);
+    let (row, _) = layout.agents.rows[0];
+    app.pointer = (f64::from(row[0] + 20.0), f64::from(row[1] + 10.0));
+    app.open_workspace_row_menu();
+    assert_eq!(menu_actions(&app), [ShowAgentChanges]);
+    app.finish_workspace_menu(Some(0));
+    let view = app.panels.agent_changes.as_ref().expect("the agent's view");
+    let repos: Vec<_> = view
+        .sections
+        .iter()
+        .map(|s| (s.repo.clone(), s.home))
+        .collect();
+    assert_eq!(
+        repos,
+        [
+            (home.display().to_string(), true),
+            (away.display().to_string(), false)
+        ],
+        "the home repository leads"
+    );
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !app
+        .panels
+        .agent_changes
+        .as_ref()
+        .unwrap()
+        .sections
+        .iter()
+        .all(|s| s.loaded)
+        && Instant::now() < deadline
+    {
+        std::thread::sleep(Duration::from_millis(50));
+        app.refresh_panels();
+    }
+    for section in &app.panels.agent_changes.as_ref().unwrap().sections {
+        assert_eq!(section.changes.files.len(), 1, "{}", section.repo);
+    }
+    // Escape returns to the focused pane's own changes.
+    app.panels.focus = Some(PanelFocus::Right);
+    assert!(app.panel_key(&WinitKey::Named(NamedKey::Escape)));
+    assert!(app.panels.agent_changes.is_none());
+    let _ = crate::test_support::remove_own(&home);
+    let _ = crate::test_support::remove_own(&away);
+}
