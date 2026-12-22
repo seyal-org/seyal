@@ -1,12 +1,15 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
+import { JsonLd } from '@/components/JsonLd';
 import { Breadcrumbs } from '@/components/content/Breadcrumbs';
 import { Prose } from '@/components/content/Prose';
 import { CopyActions } from '@/components/docs/CopyActions';
 import { Sidebar } from '@/components/docs/Sidebar';
 import { Toc } from '@/components/docs/Toc';
 import { loadEnv } from '@/lib/env';
+import { metaOf } from '@/lib/seo';
+import { breadcrumbList, techArticle } from '@site/jsonld.ts';
 import { docsPage, docsPages } from '@site/docs-content.ts';
 import { DOCS_HOME, docsPath, neighbours, rawPath } from '@site/docs-nav.ts';
 import { docsCrumbs, editUrl, formatDate, tocOf } from '@site/docs-view.ts';
@@ -29,15 +32,7 @@ export async function generateMetadata({ params }: { params: Promise<Params> }):
   const slug = slugOf(await params);
   const page = docsPages().find((p) => p.slug === slug);
   if (!page) return {};
-  const env = loadEnv();
-  return {
-    title: page.title,
-    description: page.description,
-    alternates: {
-      canonical: `${env.siteUrl}${env.basePath}${docsPath(slug)}`,
-      types: { 'text/markdown': `${env.basePath}${rawPath(slug)}` },
-    },
-  };
+  return metaOf({ route: docsPath(slug), title: page.title, description: page.description, ogImage: 'docs', raw: rawPath(slug) });
 }
 
 export default async function DocsPage({ params }: { params: Promise<Params> }) {
@@ -50,6 +45,13 @@ export default async function DocsPage({ params }: { params: Promise<Params> }) 
   const updated = lastCommitDate(page.file);
   return (
     <div className={styles.docs}>
+      <JsonLd
+        nodes={(u) => [
+          techArticle(u, { title: page.title, description: page.description, route: docsPath(slug), modified: updated }),
+          // The visible trail also names the section; sections have no page of their own, so the data lists only linkable steps.
+          breadcrumbList(u, slug === '' ? [{ name: 'Docs', route: '/docs/' }] : [{ name: 'Docs', route: '/docs/' }, { name: page.title, route: docsPath(slug) }]),
+        ]}
+      />
       <Sidebar slug={slug} title={page.title} />
       <article className={`${styles.card} ${styles.article}`} data-pagefind-body="">
         <div data-pagefind-ignore="">

@@ -107,6 +107,15 @@ export function securityHeaders(opts: Pick<CspOptions, 'connectSrc'> = {}): read
   ];
 }
 
+/**
+ * Points header-capable hosts' clients at the agent index (llms.txt, a proposal rather than a standard, so the
+ * relation is the generic registered `describedby`). Hosts that cannot send headers rely on the page links and robots.txt.
+ */
+export const discoveryHeaders = (basePath: string): readonly Header[] => [['Link', `<${basePath}/llms.txt>; rel=describedby`]];
+
+/** `Link: <canonical>; rel=canonical` for a Markdown twin, so the twin is not indexed as a duplicate of its page. */
+export const canonicalLink = (canonicalUrl: string): Header => ['Link', `<${canonicalUrl}>; rel=canonical`];
+
 /** The headers of a site with no analytics endpoint. */
 export const SECURITY_HEADERS: readonly Header[] = securityHeaders();
 

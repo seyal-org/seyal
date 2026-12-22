@@ -18,6 +18,6 @@ createServer((req, res) => {
   if (!file.startsWith(out)) { res.writeHead(403).end(); return; }
   if (existsSync(file) && statSync(file).isDirectory()) file = join(file, 'index.html');
   if (!existsSync(file)) { file = join(out, '404.html'); res.statusCode = 404; }
-  res.setHeader('content-type', types[extname(file)] ?? 'application/octet-stream');
+  res.setHeader('content-type', file.endsWith('sitemap.xml') ? 'application/xml; charset=utf-8' : (types[extname(file)] ?? 'application/octet-stream'));
   res.end(readFileSync(file));
 }).listen(port, '127.0.0.1', () => console.log(`http://127.0.0.1:${port}${base}/`));

@@ -1,21 +1,22 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { JsonLd } from '@/components/JsonLd';
+import { metaFor } from '@/lib/seo';
 import { Breadcrumbs } from '@/components/content/Breadcrumbs';
 import { loadEnv } from '@/lib/env';
 import { blogPosts } from '@site/blog-content.ts';
 import { formatDate } from '@site/docs-view.ts';
 import styles from '@/components/blog/blog.module.css';
 
-export const metadata: Metadata = {
-  title: 'Blog',
-  description: 'How Seyal works, written from the repository documents and tests. Every post names its sources.',
-  alternates: { types: { 'application/atom+xml': `${loadEnv().basePath}/blog/feed.xml` } },
-};
+export function generateMetadata(): Metadata {
+  return metaFor('/blog/');
+}
 
 export default function BlogIndex() {
   const [featured, ...rest] = blogPosts();
   return (
     <div className={styles.wrap}>
+      <JsonLd />
       <Breadcrumbs crumbs={[{ label: 'Blog' }]} />
       <h1>Blog</h1>
       <p className={styles.lead}>

@@ -13,13 +13,13 @@ deterministic: running the generator again produces identical bytes.
 | `public/icon-maskable-512.png` | same command | Full bleed; the glyph sits well inside the 80 percent safe zone. |
 | `public/wordmark.svg` | `node website/next/scripts/make-wordmark.mjs` (or `cd website/next && node scripts/make-wordmark.mjs`) | "Seyal" as cells on a 5 by 8 bitmap grid defined in the script. No font involved. |
 | `public/og-base.svg` | same command | 1200 by 630 base for the Open Graph image (slice 8 adds the per-page text). |
+| `public/og/default.png`, `docs.png`, `blog.png` | `node website/next/scripts/make-og.mjs` (`--check` verifies) | 1200 by 630 Open Graph images: the wordmark cells on the panel colour with an accent bar; the docs and blog images add DOCS or BLOG in cells from a 5 by 7 bitmap in `site/og-svg.ts`. No font. `site/og-sources.json` holds the SVG hashes. Rendered with sharp (macOS), PNG bytes are not checked on other platforms. |
 | `src/app/manifest.ts` | n/a | Emits `manifest.webmanifest`; colours are the dark tokens from `site/prefs-script.ts`. |
 
 The hero word is not an asset: it is drawn at runtime from `site/langs.ts` with the visitor's system fonts, so
 nothing is bundled. The 64 names are transliterations of the product name and still need native-speaker review
 (`reviewed: false`) before launch.
 
-Not yet generated: the per-page Open Graph images (slice 8).
 
 ## App screenshots (Home and Features)
 

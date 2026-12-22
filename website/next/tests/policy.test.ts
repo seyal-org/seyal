@@ -27,6 +27,7 @@ const fixture: EmitInput = {
 };
 const based: EmitInput = { ...fixture, basePath: '/seyal' };
 const withAnalytics: EmitInput = { ...fixture, connectSrc: ['https://stats.example.test'] };
+const withRaw: EmitInput = { ...fixture, rawCanonicals: [{ path: '/raw/start/overview.md', canonical: 'https://example.org/docs/start/overview/' }] };
 const golden = (name: string) => `./golden/${name}`;
 
 describe('CSP', () => {
@@ -148,6 +149,18 @@ describe('golden files per host format', () => {
   it('omits HSTS on http sites', () => {
     expect(headersFile({ ...fixture, siteUrl: 'http://127.0.0.1:8767' })).not.toContain('Strict-Transport-Security');
     expect(headersFile(fixture)).toContain('Strict-Transport-Security');
+  });
+});
+
+describe('discovery headers', () => {
+  it('every header-capable format points at llms.txt, with the base path', () => {
+    for (const out of [headersFile(fixture), vercelJson(fixture), nginxConf(fixture)]) expect(out).toContain('</llms.txt>; rel=describedby');
+    for (const out of [headersFile(based), vercelJson(based), nginxConf(based)]) expect(out).toContain('</seyal/llms.txt>; rel=describedby');
+  });
+  it('Markdown twins name their page as canonical (headers file and vercel; golden)', async () => {
+    await expect(headersFile(withRaw)).toMatchFileSnapshot(golden('headers-raw.txt'));
+    await expect(vercelJson(withRaw)).toMatchFileSnapshot(golden('vercel-raw.json'));
+    expect(headersFile(withRaw)).toContain('Link: <https://example.org/docs/start/overview/>; rel=canonical');
   });
 });
 

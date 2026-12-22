@@ -60,6 +60,45 @@ export function lintPage(name, html, { docs, state, deny }) {
   return problems;
 }
 
+/** Plain-text artifacts (llms*.txt, Markdown twins, robots, security.txt): the same word rules per line. "fast" needs baseline-perf on its own line. */
+export function lintText(name, text, { docs, state, deny }) {
+  const problems = [];
+  for (const line of text.split('\n')) {
+    const b = BANNED.exec(line);
+    if (b) problems.push(`${name}: banned word "${b[0]}"`);
+    const f = NEEDS_MEASUREMENT.exec(line);
+    if (f && !/baseline-perf/.test(line)) problems.push(`${name}: "${f[0]}" without a link to a measurement (baseline-perf)`);
+  }
+  for (const h of deniedHashes(text, deny)) problems.push(`${name}: denied name (hash ${h.slice(0, 12)})`);
+  if (!docs) {
+    if (SOCIAL.test(text)) problems.push(`${name}: testimonial or star-count wording`);
+    if (state === 'no-public-release' && INSTALL.test(text)) problems.push(`${name}: install command or archive link while no public release exists`);
+  }
+  return problems;
+}
+
+const unescape = (s) => s.replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#x27;|&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>');
+
+/** Strings a reader never sees on the page but a search result, a social card or an agent does: <title>, meta text, og alt and JSON-LD values. */
+export function metaStrings(html) {
+  const out = [];
+  const title = /<title>([\s\S]*?)<\/title>/.exec(html)?.[1];
+  if (title) out.push(unescape(title));
+  for (const m of html.matchAll(/<meta\s+(?:name|property)="(description|og:title|og:description|og:image:alt|twitter:title|twitter:description|twitter:image:alt)"\s+content="([^"]*)"/g)) out.push(unescape(m[2] ?? ''));
+  for (const m of html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)) {
+    try {
+      const walkJson = (v) => (typeof v === 'string' ? (/^https?:\/\//.test(v) ? [] : [v]) : v && typeof v === 'object' ? Object.values(v).flatMap(walkJson) : []);
+      out.push(...walkJson(JSON.parse(m[1] ?? '')));
+    } catch {
+      out.push('(unparseable JSON-LD)');
+    }
+  }
+  return out;
+}
+
+const SKIP_DIRS = /^\/(pagefind|_next|images)\//;
+const MARKETING_TWINS = /^\/raw\/(home|features|download|security|faq|about|privacy)\.md$/;
+
 export function lintDir(dir, state = DOWNLOAD_STATE, deny = loadDenylist()) {
   const problems = [];
   let pages = 0;
@@ -69,7 +108,15 @@ export function lintDir(dir, state = DOWNLOAD_STATE, deny = loadDenylist()) {
     const html = readFileSync(file, 'utf8');
     if (/http-equiv="refresh"/i.test(html) && html.length < 2000) continue; // redirect stub
     pages += 1;
-    problems.push(...lintPage(name, html, { docs: name.startsWith('/docs/') || name === '/docs/', state, deny }));
+    const ctx = { docs: name.startsWith('/docs/') || name === '/docs/', state, deny };
+    problems.push(...lintPage(name, html, ctx));
+    problems.push(...lintText(`${name} (metadata)`, metaStrings(html).join('\n'), { ...ctx, docs: true }));
+  }
+  for (const file of walk(dir).filter((f) => /\.(txt|md)$/.test(f))) {
+    const name = '/' + relative(dir, file);
+    if (SKIP_DIRS.test(name)) continue;
+    pages += 1;
+    problems.push(...lintText(name, readFileSync(file, 'utf8'), { docs: !(name === '/llms.txt' || MARKETING_TWINS.test(name) || name === '/robots.txt' || name.startsWith('/.well-known/')), state, deny }));
   }
   return { pages, problems };
 }
@@ -89,7 +136,21 @@ function selfTest() {
   for (const [what, html, re] of cases) if (!bad(html).some((p) => re.test(p))) throw new Error(`self-test: ${what} was not reported`);
   if (bad('<p>It is <a href="/docs/baseline-perf/">fast</a> on one machine.</p>').length) throw new Error('self-test: a measured "fast" was reported');
   if (bad('<p>Plain words.</p>').length) throw new Error('self-test: clean text was reported');
-  console.log('truth-lint self-test: 6 failing fixtures reported, 2 clean fixtures pass');
+  const text = (t, docs = false) => lintText('/x.txt', t, ctx2(docs));
+  function ctx2(docs) {
+    return { docs, state: 'no-public-release', deny };
+  }
+  const textCases = [
+    ['banned word in text', 'A seamless tool.'],
+    ['fast in text', 'It is fast.'],
+    ['denied name in text', 'Compare with ZzQuxel.'],
+    ['install in text', 'brew install seyal'],
+  ];
+  for (const [what, t] of textCases) if (text(t).length === 0) throw new Error(`self-test: ${what} was not reported`);
+  if (text('It is fast, see baseline-perf.').length) throw new Error('self-test: a measured "fast" in text was reported');
+  const metaHtml = '<head><title>Seamless | Seyal</title><meta name="description" content="Fine."/><script type="application/ld+json">{"a":{"b":"A robust thing"}}</script></head>';
+  if (lintText('/m', metaStrings(metaHtml).join('\n'), ctx2(true)).length < 2) throw new Error('self-test: banned words in metadata or JSON-LD were not reported');
+  console.log('truth-lint self-test: 11 failing fixtures reported, 3 clean fixtures pass');
 }
 import { createHash } from 'node:crypto';
 function sha(s) {

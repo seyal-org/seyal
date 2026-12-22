@@ -4,7 +4,8 @@ import { PaletteButton } from '@/components/chrome/PaletteButton';
 import { PRIMARY_NAV } from '@site/nav.ts';
 
 export const metadata: Metadata = {
-  title: 'Page not found',
+  title: { absolute: 'Page not found | Seyal' },
+  description: 'This address does not lead to a page on the Seyal website.',
   robots: { index: false, follow: false },
 };
 

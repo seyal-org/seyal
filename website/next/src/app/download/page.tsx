@@ -1,13 +1,19 @@
 import type { Metadata } from 'next';
+import { JsonLd } from '@/components/JsonLd';
+import { metaFor } from '@/lib/seo';
+import { softwareApplication } from '@site/jsonld.ts';
 import { DownloadBody } from '@/components/info/DownloadBody';
 import { DOWNLOAD_STATE, RELEASES } from '@site/releases.ts';
 
-export const metadata: Metadata = {
-  title: 'Download',
-  description:
-    'Seyal is a native terminal for Apple Silicon Macs. Check whether a public release exists, how to verify it, or how to build from source.',
-};
+export function generateMetadata(): Metadata {
+  return metaFor('/download/');
+}
 
 export default function DownloadPage() {
-  return <DownloadBody state={DOWNLOAD_STATE} releases={RELEASES.releases} />;
+  return (
+    <>
+      <JsonLd nodes={(u) => [softwareApplication(u, RELEASES.releases)]} />
+      <DownloadBody state={DOWNLOAD_STATE} releases={RELEASES.releases} />
+    </>
+  );
 }

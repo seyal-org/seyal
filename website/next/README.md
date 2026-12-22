@@ -70,7 +70,6 @@ The copy says "native terminal", not "fast": the plan requires an adjective like
   axe with the canvas live in both themes at two widths. Headless Chromium uses SwiftShader (software GL): no hardware-GPU
   claim is made.
 
-<<<<<<< HEAD
 ## Home sections (slice 4a)
 
 `components/home/sections.ts` is the ordered list of Home sections below the hero (`compare`, `needs-you`, `real-app`);
@@ -159,8 +158,6 @@ with no JavaScript every transcript is readable text. `DemoPlayer` (client) play
 Below 820 px, or with Motion off, it stays on the final state and the button says Play; switching Motion off during a replay stops it at the final state. While replaying, a hidden copy of the final transcript keeps the height
 steady. Marks like `[[g:text]]` become classed spans; nothing is set as HTML. Screenshots are the shared `<picture>` set in `public/images/app/` (one pipeline, `scripts/make-images.mjs`; see ASSETS.md).
 `FEATURE_SHOTS=<dir> npx playwright test e2e/features.spec.ts -g screenshots` writes review screenshots (not baselines).
-||||||| 9bdcb38be
-=======
 ## Release data, Download, Changelog, Security, FAQ, About (slice 6)
 
 - `scripts/make-releases.mjs` (run by `npm run releases` and by the `pre` hook of dev, build, typecheck, lint and test) writes
@@ -188,7 +185,28 @@ steady. Marks like `[[g:text]]` become classed spans; nothing is set as HTML. Sc
   supply-chain gate allows only `GITHUB_TOKEN`) and a generated, git-ignored file cannot drift from the tags. The cost is a manual
   edit when a release goes public, guarded by required evidence, the tag-agreement check and the Download tests. The plan's offline
   check that every `v*` tag has an entry is the build failure described above. Revisit if releases become frequent.
->>>>>>> origin/web-6-download
+
+## SEO and agent surface (slice 8)
+
+Everything below is generated from the typed registries at build time (no runtime JavaScript added; shared JS is unchanged).
+
+- **Metadata**: `site/seo.ts` is the one helper. `pageMetadata` writes the title (`<Page> | Seyal`, or the page title alone when the suffix would pass 60 characters),
+  description (50 to 160), canonical (`SITE_URL` + `BASE_PATH` + route, trailing slash), `robots: index, follow`, Open Graph, Twitter `summary_large_image`, the Atom feed
+  link and, where a twin exists, `<link rel=alternate type=text/markdown>`. Marketing pages come from `MARKETING_SEO`; docs and blog pages pass their frontmatter. Layout no longer sets `noindex`;
+  only `/404` and redirect stubs are noindex.
+- **Social images**: `public/og/{default,docs,blog}.png` (1200 by 630), one per page type, made by `node scripts/make-og.mjs` (sharp) from the wordmark cells and a 5 by 7 cell bitmap for the DOCS and BLOG labels, so no font is involved. `site/og-sources.json` records the SVG hash; `tests/og.test.ts` and `npm run og:check` verify it. Provenance: `ASSETS.md`.
+- **Generated at postbuild** (`site/discovery-emit.ts`): `robots.txt` (from `site/crawlers.ts`: search, retrieval and training crawlers all allowed, `/_next/` and `/404` disallowed, sitemap listed), `sitemap.xml`
+  (one file, about 50 URLs; docs `lastmod` is the git commit date, posts use their own date, other pages have none), `llms.txt` (llmstxt.org shape, status line from release data), `llms-full.txt`
+  (every docs twin in llms.txt order, each after a `Source:` URL; cap 1,000,000 bytes, build fails above it), `.well-known/security.txt` (RFC 9116; Contact is parsed from `SECURITY.md`; Expires is the build date + 300 days, `SOURCE_DATE_EPOCH` fixes it; Canonical is the host-root URL),
+  `.nojekyll`, and `/raw/{home,features,download,security,faq,about,privacy}.md` from the same data as the pages. The docs twins (`/raw/<path>.md`) are unchanged.
+  `robots.txt`, `llms.txt` and `security.txt` count only when served from the host root; under a `BASE_PATH` they are emitted but not effective.
+- **JSON-LD** (`site/jsonld.ts`, one `<script type="application/ld+json">` per page, one `@graph`): Organization and WebSite everywhere; SoftwareApplication on Home and Download (no offers, price, rating or download URL; `softwareVersion` only with a public release);
+  FAQPage on the FAQ (answers equal the visible text, checked); TechArticle and BreadcrumbList on docs; BlogPosting and BreadcrumbList on posts. No SearchAction: the site search is a palette, not a URL. `site/jsonld-validate.ts` has required and allowed properties per type and rejects anything else.
+  A JSON-LD block is data, not script: it is not hashed in the CSP and no violation occurs (e2e checks).
+- **Header-capable hosts** (`site/policy.ts`, `site/emit.ts`): every response gets `Link: </llms.txt>; rel=describedby`, and each docs Markdown twin gets `Link: <page URL>; rel=canonical` on Cloudflare, Netlify and Vercel (nginx gets the first only: per-file headers need a `map`). GitHub Pages cannot send headers; the HTML pages carry the canonical and the twin link, and robots.txt keeps the twins crawlable.
+- **Content negotiation**: static hosting cannot answer `Accept: text/markdown`. The convention is the `/raw/` twin: `/raw/<docs path>.md` for docs, `/raw/<page>.md` for the seven pages above, listed in `llms.txt`. Twins stay crawlable and indexable on purpose (agents and retrieval crawlers read them); duplicate-content risk is handled by the canonical `Link` header where a host supports it.
+- **Checks**: `npm run check-seo` (after a build; `scripts/seo-checks.mjs`) covers unique title, description and canonical, Open Graph, one h1, heading order, image alt, JSON-LD validity, sitemap equals the set of indexable pages, robots groups, llms.txt shape and links, security.txt, manifest and icons, no e-mail or local path in generated files. `tests/seo-out.test.ts` runs it in vitest over `out/` (skipped before a build) and breaks one thing at a time to prove each rule fails. `scripts/truth-lint.mjs` now also covers metadata, JSON-LD values, `llms*.txt` and every Markdown twin.
+- **Not built**: `docs/index.json`, sitemap index with child files, `humans.txt` (the plan skips it), `/agents.md` (not in the plan), per-post OG images, Search Console and Bing verification tags.
 
 ## Security policy and host files
 

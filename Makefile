@@ -14,7 +14,7 @@ help:
 	@echo "make test-full    full tier: every test binary of both products (hermetic)"
 	@echo "make check        fmt (every source file) + clippy -D warnings (+ unreachable_pub on shipped code) + file-size + licences + script syntax + perf-harness selftest + core independence + dependency boundaries + service-only term build + supply-chain static checks (CI's non-test checks)"
 	@echo "make docs-check  customer docs gate: release claims and examples, self-test, locked production build, rendered link/anchor/structure check (needs Node 22+; docs/engineering.md)"
-	@echo "make site-next-check  website/next scaffold (not deployed): licences, audit, typecheck, lint, tests, build, JS size, browser e2e + axe (installs Chromium) (needs Node 22+; website/next/README.md)"
+	@echo "make site-next-check  website/next scaffold (not deployed): licences, audit, typecheck, lint, tests, build, JS size, SEO and agent-surface check, browser e2e + axe (installs Chromium) (needs Node 22+; website/next/README.md)"
 	@echo "make verify-release-docs  replay the customer quick start and release-specific doc checks against a downloaded release (RELEASE, APP, ZIP, SHA256; isolated state, no install; docs/engineering.md)"
 	@echo "make test-cross-uid  ignored test: another OS user cannot reach the socket (needs a second user and passwordless sudo)"
 	@echo "make load-runs flake finder: the whole suite N times under CPU hogs (RUNS=5 HOGS=4); prints the failing tests of each run"
@@ -71,7 +71,7 @@ docs-check:
 	@node scripts/check-site-links.mjs website/dist --base /seyal --lockfile website/package-lock.json
 
 site-next-check:
-	@cd website/next && export NEXT_TELEMETRY_DISABLED=1 SITE_URL=$${SITE_URL:-https://example.org} && npm ci --no-audit --no-fund && npm run licenses:self-test && npm run licenses && npm run audit:prod && npm run typecheck && npm run lint && npm test && npm run build && npm run size && npm run truth-lint:self-test && npm run truth-lint && SITE_URL=http://127.0.0.1:8768 npm run e2e:variants && SITE_URL=http://127.0.0.1:8768 npm run build && npx playwright install chromium && npm run e2e && cd ../.. && node scripts/check-site-links.mjs --dir website/next/out --base ''
+	@cd website/next && export NEXT_TELEMETRY_DISABLED=1 SITE_URL=$${SITE_URL:-https://example.org} && npm ci --no-audit --no-fund && npm run licenses:self-test && npm run licenses && npm run audit:prod && npm run typecheck && npm run lint && npm test && npm run build && npm run size && npm run truth-lint:self-test && npm run truth-lint && npm run check-seo && SITE_URL=http://127.0.0.1:8768 npm run e2e:variants && SITE_URL=http://127.0.0.1:8768 npm run build && npx playwright install chromium && npm run e2e && cd ../.. && node scripts/check-site-links.mjs --dir website/next/out --base ''
 
 verify-release-docs:
 	@test -n "$(RELEASE)" -a -n "$(APP)" || { echo 'usage: make verify-release-docs RELEASE=2026.12.16 APP=/path/Seyal.app [ZIP=archive.zip SHA256=hex]' >&2; exit 2; }

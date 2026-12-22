@@ -1,4 +1,6 @@
 import type { Metadata } from 'next';
+import { JsonLd } from '@/components/JsonLd';
+import { metaFor } from '@/lib/seo';
 import { Inline } from '@/components/info/Inline';
 import { Page } from '@/components/info/Page';
 import { PageHead } from '@/components/info/PageHead';
@@ -9,15 +11,14 @@ import { REPO_URL } from '@site/nav.ts';
 import { DISCLOSURE, SECURITY_POINTS } from '@site/security-points.ts';
 import { sourceUrl } from '@site/sources.ts';
 
-export const metadata: Metadata = {
-  title: 'Security and privacy',
-  description:
-    'What Seyal protects, what it does not, and how to report a vulnerability. Every point links to the document it comes from.',
-};
+export function generateMetadata(): Metadata {
+  return metaFor('/security/');
+}
 
 export default function SecurityPage() {
   return (
     <Page>
+      <JsonLd />
       <PageHead title="Security and privacy." sub="Twelve points, each with its source.">
         Seyal runs programs with your privileges. This page states what it protects and what it does not.
       </PageHead>

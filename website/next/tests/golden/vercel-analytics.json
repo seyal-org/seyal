@@ -25,6 +25,10 @@
           "value": "same-origin"
         },
         {
+          "key": "Link",
+          "value": "</llms.txt>; rel=describedby"
+        },
+        {
           "key": "Strict-Transport-Security",
           "value": "max-age=31536000"
         }

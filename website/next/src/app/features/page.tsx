@@ -1,18 +1,19 @@
 import type { Metadata } from 'next';
+import { JsonLd } from '@/components/JsonLd';
+import { metaFor } from '@/lib/seo';
 import { ClaimChip } from '@/components/ClaimChip';
 import { FeatureSection } from '@/components/features/FeatureSection';
 import { FEATURES } from '@site/features.ts';
 import styles from '@/components/features/Features.module.css';
 
-export const metadata: Metadata = {
-  title: 'Features',
-  description:
-    'What Seyal does, with a status on every feature and a link to its docs. Previews are labelled samples. No public release yet.',
-};
+export function generateMetadata(): Metadata {
+  return metaFor('/features/');
+}
 
 export default function FeaturesPage() {
   return (
     <div className={styles.page}>
+      <JsonLd />
       <header className={`${styles.card} ${styles.pagehead}`}>
         <h1>
           Features.<span>What it does, and how far each part is proven.</span>

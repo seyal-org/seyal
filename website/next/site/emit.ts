@@ -7,6 +7,8 @@ import { dirname, join } from 'node:path';
 import {
   HSTS,
   HTML_CACHE,
+  canonicalLink,
+  discoveryHeaders,
   IMMUTABLE_CACHE,
   IMMUTABLE_PREFIX,
   securityHeaders,
@@ -93,10 +95,17 @@ export type EmitInput = {
   readonly redirects: readonly Redirect[];
   /** Analytics endpoint origins for connect-src; empty or absent when no provider is configured. */
   readonly connectSrc?: readonly string[];
+  /** Markdown twins and the page each one duplicates (site paths without BASE_PATH, absolute canonical URLs). */
+  readonly rawCanonicals?: readonly { readonly path: string; readonly canonical: string }[];
 };
 
 const https = (siteUrl: string) => siteUrl.startsWith('https://');
-const headerList = (i: EmitInput): Header[] => [...securityHeaders({ connectSrc: i.connectSrc ?? [] }), ...(https(i.siteUrl) ? [HSTS] : [])];
+const headerList = (i: EmitInput): Header[] => [
+  ...securityHeaders({ connectSrc: i.connectSrc ?? [] }),
+  ...discoveryHeaders(i.basePath),
+  ...(https(i.siteUrl) ? [HSTS] : []),
+];
+const rawList = (i: EmitInput) => [...(i.rawCanonicals ?? [])].sort((a, b) => a.path.localeCompare(b.path));
 const withBase = (i: EmitInput, p: string) => `${i.basePath}${p}`;
 const sortedRedirects = (i: EmitInput) => [...i.redirects].sort((a, b) => a.from.localeCompare(b.from));
 
@@ -111,6 +120,8 @@ export function headersFile(i: EmitInput): string {
     `${withBase(i, IMMUTABLE_PREFIX)}*`,
     `  Cache-Control: ${IMMUTABLE_CACHE}`,
     '',
+    // Each rule below adds to the catch-all above (Link is a list header, so the llms.txt link stays).
+    ...rawList(i).flatMap((r) => [withBase(i, r.path), `  ${canonicalLink(r.canonical)[0]}: ${canonicalLink(r.canonical)[1]}`, '']),
   ];
   return lines.join('\n');
 }
@@ -127,6 +138,7 @@ export function vercelJson(i: EmitInput): string {
     headers: [
       { source: `${withBase(i, '')}/(.*)`, headers: headerList(i).map(([key, value]) => ({ key, value })) },
       { source: `${withBase(i, IMMUTABLE_PREFIX)}(.*)`, headers: [{ key: 'Cache-Control', value: IMMUTABLE_CACHE }] },
+      ...rawList(i).map((r) => ({ source: withBase(i, r.path), headers: [{ key: 'Link', value: canonicalLink(r.canonical)[1] }] })),
     ],
     redirects: sortedRedirects(i).map((r) => ({
       source: withBase(i, r.from),

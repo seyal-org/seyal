@@ -6,6 +6,7 @@
   Permissions-Policy: camera=(), microphone=(), geolocation=(), usb=(), payment=(), browsing-topics=(), interest-cohort=()
   X-Content-Type-Options: nosniff
   Cross-Origin-Opener-Policy: same-origin
+  Link: </seyal/llms.txt>; rel=describedby
   Strict-Transport-Security: max-age=31536000
 
 /seyal/_next/static/*

@@ -1,4 +1,6 @@
 import type { Metadata } from 'next';
+import { JsonLd } from '@/components/JsonLd';
+import { metaFor } from '@/lib/seo';
 import { Inline } from '@/components/info/Inline';
 import { Page } from '@/components/info/Page';
 import { PageHead } from '@/components/info/PageHead';
@@ -8,14 +10,14 @@ import { ABOUT_SOURCES, BUILT_WITH, NAME_ORIGIN, PRINCIPLES, PRINCIPLES_SOURCE }
 import { LICENSE_URL, REPO_URL } from '@site/nav.ts';
 import { sourceUrl } from '@site/sources.ts';
 
-export const metadata: Metadata = {
-  title: 'About',
-  description: 'Seyal is open source under the Apache License 2.0, written in Rust. How it is built, where its name comes from, how to contribute.',
-};
+export function generateMetadata(): Metadata {
+  return metaFor('/about/');
+}
 
 export default function AboutPage() {
   return (
     <Page>
+      <JsonLd />
       <PageHead title="About." sub="Open source, in Rust.">
         Seyal is released under the <a href={LICENSE_URL}>Apache License 2.0</a>. The repository is{' '}
         <a href={REPO_URL}>github.com/seyal-org/seyal</a>.

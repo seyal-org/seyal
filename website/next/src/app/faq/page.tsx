@@ -1,4 +1,7 @@
 import type { Metadata } from 'next';
+import { JsonLd } from '@/components/JsonLd';
+import { metaFor } from '@/lib/seo';
+import { faqPage } from '@site/jsonld.ts';
 import { Inline } from '@/components/info/Inline';
 import { Page } from '@/components/info/Page';
 import { PageHead } from '@/components/info/PageHead';
@@ -7,15 +10,14 @@ import styles from '@/components/info/info.module.css';
 import { FAQ, answerFor } from '@site/faq.ts';
 import { DOWNLOAD_STATE } from '@site/releases.ts';
 
-export const metadata: Metadata = {
-  title: 'FAQ',
-  description:
-    'Questions about Seyal answered from its documentation: platforms, agents, sessions, security, scripting and updates.',
-};
+export function generateMetadata(): Metadata {
+  return metaFor('/faq/');
+}
 
 export default function FaqPage() {
   return (
     <Page>
+      <JsonLd nodes={(u) => [faqPage(u, FAQ.map((f) => ({ question: f.question, answer: answerFor(f, DOWNLOAD_STATE) })))]} />
       <PageHead title="Questions." sub="Answered from the docs.">
         Each answer names its source. Live agent sessions and real remote machines are not verified yet; the answers say so where
         it matters.

@@ -84,6 +84,7 @@ jobs:
           npm run size
           npm run truth-lint:self-test
           npm run truth-lint
+          npm run check-seo
           # Rendered link, anchor, alt text, title, lang and h1 check of the export: every internal link must resolve.
           node ../../scripts/check-site-links.mjs --dir out --base ''
 

@@ -3,6 +3,7 @@
 //   2. writes the Markdown twins /raw/<path>.md from website/src/content/docs (same paths as the old site)
 //   3. adds the per-page meta Content-Security-Policy (hashes of every inline script Next emitted), writes
 //      the legacy redirect stubs, and writes the host files named by HOST_TARGET
+//   3b. writes robots.txt, sitemap.xml, llms.txt, llms-full.txt, security.txt and the /raw/<page>.md twins (site/discovery-emit.ts)
 //   4. builds the Pagefind search index over out/ (index and script load only when the palette searches)
 // Usage: node scripts/postbuild.mjs   (build-time env: SITE_URL, BASE_PATH, HOST_TARGET)
 import { spawnSync } from 'node:child_process';
@@ -10,6 +11,7 @@ import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } fro
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { docsPages } from '../site/docs-content.ts';
+import { emitDiscovery, rawCanonicals } from '../site/discovery-emit.ts';
 import { emitSite } from '../site/emit.ts';
 import { REDIRECTS } from '../site/policy.ts';
 import { rawFile, rawTwin } from '../site/raw-twin.ts';
@@ -32,6 +34,11 @@ for (const page of pages) {
 console.log(`postbuild: ${pages.length} Markdown twins, docs images copied`);
 
 const analytics = parseAnalyticsEnv(process.env, env.siteUrl, 'production');
+const urls = { siteUrl: env.siteUrl, basePath: env.basePath };
+// SOURCE_DATE_EPOCH fixes the build time (security.txt Expires) so the same commit builds the same files.
+const epoch = process.env.SOURCE_DATE_EPOCH;
+const found = emitDiscovery(outDir, urls, analytics, epoch ? new Date(Number(epoch) * 1000) : new Date());
+console.log(`postbuild: ${found.files.length} discovery files and page twins (${found.rawPages} pages), llms-full.txt ${found.llmsFullBytes} bytes`);
 const result = emitSite({
   outDir,
   deployDir: join(root, 'deploy'),
@@ -40,6 +47,7 @@ const result = emitSite({
   hostTarget: env.hostTarget,
   redirects: REDIRECTS,
   connectSrc: connectOrigins(analytics),
+  rawCanonicals: rawCanonicals(urls),
 });
 console.log(`postbuild: CSP on ${result.pages} pages, ${result.stubs} redirect stubs, analytics: ${analytics.provider}, host files: ${result.files.join(', ') || 'none (meta tags only)'}`);
 

@@ -38,6 +38,7 @@ function scriptsOf(htmlFile) {
     const attrs = m[1] ?? '';
     const src = /\ssrc="([^"]+)"/.exec(attrs)?.[1];
     const path = src ? decodeURIComponent(src.replace(/^https?:\/\/[^/]+/, '').slice(base.length).split('?')[0] ?? '') : '';
+    if (/\btype="application\/(ld\+)?json"/i.test(attrs)) continue; // data blocks (JSON-LD) are not JavaScript
     if (/\bnoModule\b/i.test(attrs)) {
       if (path) legacy.push(path);
       continue;

@@ -1,12 +1,18 @@
 import type { Metadata } from 'next';
+import { JsonLd } from '@/components/JsonLd';
+import { metaFor } from '@/lib/seo';
 import { ChangelogBody } from '@/components/info/ChangelogBody';
 import { RELEASES } from '@site/releases.ts';
 
-export const metadata: Metadata = {
-  title: 'Changelog',
-  description: 'Seyal release tags and their states, generated at build time, with the planned work that has no release yet.',
-};
+export function generateMetadata(): Metadata {
+  return metaFor('/changelog/');
+}
 
 export default function ChangelogPage() {
-  return <ChangelogBody releases={RELEASES.releases} />;
+  return (
+    <>
+      <JsonLd />
+      <ChangelogBody releases={RELEASES.releases} />
+    </>
+  );
 }

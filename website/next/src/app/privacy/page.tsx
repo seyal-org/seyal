@@ -1,5 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { JsonLd } from '@/components/JsonLd';
+import { metaFor } from '@/lib/seo';
 import { loadAnalytics } from '@/lib/analytics';
 import { PRIVACY_LAST_UPDATED, STORED_KEYS, privacyModel } from '@site/analytics/privacy.ts';
 import { REPO_URL } from '@site/nav.ts';
@@ -8,12 +10,11 @@ import styles from './page.module.css';
 
 export function generateMetadata(): Metadata {
   const counting = privacyModel(loadAnalytics()).state === 'on';
-  return {
-    title: 'Privacy',
+  return metaFor('/privacy/', {
     description: counting
       ? 'What the Seyal app and this website collect: the app collects nothing; the website counts visits without cookies.'
       : 'What the Seyal app and this website collect: the app collects nothing, and this website does not count visits.',
-  };
+  });
 }
 
 const ISSUES_URL = `${REPO_URL}/issues`;
@@ -25,6 +26,7 @@ export default function PrivacyPage() {
   const { provider } = model;
   return (
     <article className={styles.page}>
+      <JsonLd />
       <h1>Privacy</h1>
       <p className={styles.lede}>
         The Seyal app collects nothing. This page is about the app and, separately, about this website.
