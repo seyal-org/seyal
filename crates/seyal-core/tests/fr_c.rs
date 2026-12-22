@@ -255,8 +255,10 @@ fn live_handoff_keeps_where_each_pane_runs() {
     let _ = c.call("core.stop", json!({}));
     wait_for("successor stop", 10, || Client::connect(&sock).is_err());
     for pid in pids {
-        // SAFETY: kill processes this test started.
-        unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+        // Processes this test started; `kill` keeps the test free of unsafe code.
+        let _ = std::process::Command::new("kill")
+            .args(["-9", &pid.to_string()])
+            .status();
     }
     wait_for("the successor to be gone", 10, || !alive(successor));
 }
