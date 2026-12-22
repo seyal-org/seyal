@@ -1132,6 +1132,174 @@ fn a_revocation_the_disk_refused_is_saved_by_the_retry_once_the_disk_works() {
     );
 }
 
+/// A token table in `d/ext/tokens.json` with one issued grant and the fault plan armed.
+fn armed_tokens(d: &Path, plan: Plan) -> (seyal_core::security::token::Tokens, String, String) {
+    use seyal_core::security::token::Tokens;
+    let ext = d.join("ext");
+    fs::create_dir_all(&ext).unwrap();
+    let mut t = Tokens::load(Some(ext.join("tokens.json")));
+    let (id, secret) = t
+        .issue("t", "agent", "s", vec!["read".into()], None, 600)
+        .unwrap();
+    t.inject = Some(Arc::new(plan));
+    (t, id, secret)
+}
+
+#[test]
+fn a_revocation_whose_save_fails_never_comes_back_after_a_crash() {
+    use Fault::Fail;
+    use seyal_core::security::token::Tokens;
+    for step in [
+        Step::Create,
+        Step::Write,
+        Step::Sync,
+        Step::Rename,
+        Step::DirSync,
+    ] {
+        let d = dir(&format!("tok-crash-{step:?}"));
+        let (mut t, id, secret) = armed_tokens(&d, Plan::at(step, Fail(ErrorKind::StorageFull)));
+        assert!(t.revoke(&id));
+        assert!(!t.durable(), "{step:?}: the failed save is reported");
+        assert!(t.verify(&secret).is_err(), "{step:?}: revoked in memory");
+        drop(t); // crash: no shutdown, no retry
+        let t2 = Tokens::load(Some(d.join("ext").join("tokens.json")));
+        let back = t2.verify(&secret).is_ok();
+        eprintln!(
+            "F11 | revoke save fails at {step:?}, then crash | revoked grant stays unusable | observed usable_after_restart={back}"
+        );
+        assert!(!back, "{step:?}: the revoked grant authenticates again");
+    }
+}
+
+#[test]
+fn a_failed_revocation_save_sets_the_stale_file_aside_and_the_retry_rewrites_it_whole() {
+    use Fault::Fail;
+    use seyal_core::security::token::Tokens;
+    let d = dir("tok-retry");
+    let (mut t, id, secret) =
+        armed_tokens(&d, Plan::at(Step::Create, Fail(ErrorKind::StorageFull)));
+    let file = d.join("ext").join("tokens.json");
+    assert!(t.revoke(&id));
+    let aside: Vec<_> = names(&d.join("ext"))
+        .into_iter()
+        .filter(|n| n.starts_with("tokens.json.revoke-pending-"))
+        .collect();
+    assert_eq!(aside.len(), 1, "{:?}", names(&d.join("ext")));
+    assert!(!file.exists(), "the stale table is not left live");
+    assert!(!t.durable());
+    assert!(
+        t.store.quarantined.is_some(),
+        "health lists the set-aside file"
+    );
+    // The disk works again: the retry writes the in-memory table whole.
+    t.inject = None;
+    t.retry_save();
+    assert!(t.durable());
+    drop(t);
+    let t2 = Tokens::load(Some(file));
+    assert!(t2.verify(&secret).is_err());
+    assert_eq!(t2.items.len(), 1);
+    assert!(t2.items[0].revoked);
+    eprintln!(
+        "F11 | revoke save fails, disk recovers, retry | normal file rewritten, grant revoked | observed ok"
+    );
+}
+
+#[test]
+fn a_save_that_only_failed_at_the_directory_sync_is_not_set_aside() {
+    use Fault::Fail;
+    let d = dir("tok-dirsync");
+    let (mut t, id, _secret) = armed_tokens(&d, Plan::at(Step::DirSync, Fail(ErrorKind::Other)));
+    assert!(t.revoke(&id));
+    assert!(!t.durable(), "the outcome is reported as not durable");
+    // The new whole file is in place already; nothing to set aside.
+    assert!(d.join("ext").join("tokens.json").exists());
+    assert!(
+        !names(&d.join("ext"))
+            .iter()
+            .any(|n| n.contains("revoke-pending"))
+    );
+}
+
+#[test]
+fn revoking_by_subject_under_a_failed_save_stays_revoked_after_a_crash() {
+    use Fault::Fail;
+    use seyal_core::security::token::Tokens;
+    let d = dir("tok-subject");
+    let (mut t, _id, secret) =
+        armed_tokens(&d, Plan::at(Step::Write, Fail(ErrorKind::StorageFull)));
+    assert_eq!(t.revoke_subject("s"), 1);
+    assert!(!t.durable());
+    drop(t);
+    let t2 = Tokens::load(Some(d.join("ext").join("tokens.json")));
+    assert!(t2.verify(&secret).is_err());
+}
+
+#[test]
+fn the_subject_revoke_action_reports_a_refused_save_and_a_retry_saves_it() {
+    let d = dir("rt-subject");
+    let rt = rt_in(&d);
+    let id = issue(&rt).unwrap()["token_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    {
+        let _ro = ReadOnly::new(&d.join("ext"));
+        let r = rt
+            .call("token.revoke_subject", json!({"subject": "s"}))
+            .unwrap();
+        assert_eq!(r["revoked"], 1);
+        assert_eq!(r["persisted"], false);
+    }
+    rt.shutdown(std::time::Duration::from_secs(5));
+    let rt2 = rt_in(&d);
+    let list = rt2.call("token.list", json!({})).unwrap();
+    assert_eq!(
+        list[0]["token_id"].as_str().or(list[0]["id"].as_str()),
+        Some(id.as_str())
+    );
+    assert_eq!(list[0]["revoked"], true);
+}
+
+#[test]
+fn when_the_set_aside_rename_fails_too_the_token_returns_after_a_restart_and_the_reply_says_so() {
+    use seyal_core::security::token::Tokens;
+    // Table level: a read-only directory refuses the write and the set-aside rename alike.
+    let d = dir("tok-rename-fails");
+    let (mut t, id, secret) = armed_tokens(&d, Plan::default());
+    let ext = d.join("ext");
+    {
+        let _ro = ReadOnly::new(&ext);
+        assert!(t.revoke(&id), "no panic");
+        assert!(!t.durable(), "the reply path reports persisted:false");
+        assert!(t.verify(&secret).is_err(), "still revoked in memory");
+        assert!(t.store.quarantined.is_none(), "nothing was set aside");
+        assert!(ext.join("tokens.json").exists());
+        drop(t); // crash before any retry
+    }
+    let back = Tokens::load(Some(ext.join("tokens.json")))
+        .verify(&secret)
+        .is_ok();
+    eprintln!(
+        "F11 | revoke save and set-aside rename both fail, then crash | documented residual: token returns | observed usable_after_restart={back}"
+    );
+    assert!(
+        back,
+        "the documented residual no longer holds: update the docs"
+    );
+    // Runtime level: the action replies persisted:false and health is degraded.
+    let d = dir("rt-rename-fails");
+    let rt = rt_in(&d);
+    let id = issue(&rt).unwrap()["token_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let _ro = ReadOnly::new(&d.join("ext"));
+    let r = rt.call("token.revoke", json!({"token_id": id})).unwrap();
+    assert_eq!(r["persisted"], false);
+    assert_eq!(health(&rt)["status"], "degraded");
+}
+
 #[test]
 fn a_corrupt_job_log_is_set_aside_and_listed_in_health() {
     let d = dir("rt-jobs");
