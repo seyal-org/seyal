@@ -267,7 +267,7 @@ impl Runtime {
         let denied = |reason: &str| Some(Err(err("denied", format!("{method}: {reason}"))));
         match method {
             "pane.new" | "session.create" => {
-                crate::orch_view::explicit_intent(method, p).map_or(Some(Ok(())), |why| denied(why))
+                crate::orch_view::explicit_intent(method, p).map_or(Some(Ok(())), denied)
             }
             "pane.split" if !p["env"].is_null() => {
                 denied("a pane token cannot set the split environment")
