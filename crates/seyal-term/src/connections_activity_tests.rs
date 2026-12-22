@@ -47,7 +47,8 @@ fn activity_rows(app: &App) -> Vec<Item> {
 #[test]
 fn records_say_who_ran_what_where_how_it_ended_and_when() {
     let records = parse(&answer(), NOW);
-    assert_eq!(records.len(), COUNT, "the newest five");
+    assert_eq!(records.len(), 6);
+    let records = &records[..5];
     let words: Vec<(&str, &str, &str, &str, Outcome)> = records
         .iter()
         .map(|r| {
@@ -161,12 +162,51 @@ fn typing_a_host_lists_what_ran_there_under_it() {
         [
             "uname -a",
             "seyalctl 'core.info' '{}'",
-            "ssh -O cancel -L 4300:localhost:3000"
+            "ssh -O cancel -L 4300:localhost:3000",
+            "id"
         ],
         "its records, newest first, and no other host's"
     );
     app.query = "copy_to".into();
     assert_eq!(items(&app).len(), 1, "an action name finds its records");
+}
+
+#[test]
+fn a_host_keeps_its_own_records_when_other_hosts_were_busier_since() {
+    // Thirty newer calls on another host, then two on bastion: none of bastion's is among the
+    // newest five overall.
+    let mut entries: Vec<Value> = (0..30)
+        .map(|i| {
+            json!({"seq": 100 - i, "time_ms": NOW - i * 1000, "action": "host.exec",
+                "host_label": "busy", "command": format!("job {i}"),
+                "caller": {"kind": "agent", "grant": "t-1"}, "outcome": {"status": 0}})
+        })
+        .collect();
+    for (seq, command) in [(2, "uptime"), (1, "id")] {
+        entries.push(
+            json!({"seq": seq, "time_ms": NOW - 3_600_000, "action": "host.exec",
+            "host_label": "bastion", "command": command, "caller": {"kind": "person"},
+            "outcome": {"status": 0}}),
+        );
+    }
+    let mut app = app();
+    app.conn
+        .activity
+        .listed(&json!({"entries": entries, "total": 32, "damaged": 0}));
+    let shown = activity_rows(&app);
+    assert_eq!(shown.len(), COUNT, "five with nothing typed");
+    assert!(shown.iter().all(|row| row.subtitle.starts_with("busy")));
+    app.query = "bastion".into();
+    let found: Vec<String> = items(&app).into_iter().map(|i| i.label).collect();
+    assert_eq!(found, ["uptime", "id"], "bastion's own records");
+    // A search never lists more than five of one host.
+    app.query = "busy".into();
+    assert_eq!(items(&app).len(), COUNT);
+    // The read is one bounded page.
+    assert_eq!(
+        parse(&json!({"entries": vec![entries[0].clone(); 500]}), NOW).len(),
+        PAGE
+    );
 }
 
 #[test]
@@ -249,8 +289,7 @@ fn the_screen_reader_gets_each_record_and_no_action_for_it() {
 fn opening_the_popover_reads_the_record_through_core() {
     // A runtime with a state directory keeps the record; a refused open is recorded too, and no
     // ssh runs for it.
-    let dir = std::env::temp_dir().join(format!("seyal-term-activity-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = crate::test_support::unique_dir("activity-popover");
     std::fs::create_dir_all(&dir).unwrap();
     let rt = crate::app::Runtime::with_state(Some(dir.join("layout.json")));
     let mut app = App::with_runtime(None, rt);
@@ -265,8 +304,7 @@ fn opening_the_popover_reads_the_record_through_core() {
     );
     app.toggle_connections();
     let rows = activity_rows(&app);
-    let listed = app.call("activity.remote_list", json!({}));
-    assert_eq!(rows.len(), 1, "{rows:?} {listed}");
+    assert_eq!(rows.len(), 1, "{rows:?}");
     assert!(
         rows[0].subtitle.contains("remote.open_session"),
         "{}",
@@ -281,5 +319,5 @@ fn opening_the_popover_reads_the_record_through_core() {
     assert!(rows[0].subtitle.ends_with("just now"));
     assert!(app.conn.quiet.is_empty());
     drop(app);
-    let _ = std::fs::remove_dir_all(dir);
+    let _ = crate::test_support::remove_own(&dir);
 }

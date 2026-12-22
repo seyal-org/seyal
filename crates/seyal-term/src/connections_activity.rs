@@ -16,8 +16,11 @@ use super::panels::plain;
 
 /// The section's caption.
 pub(super) const SECTION: &str = "Recent activity";
-/// How many records the section lists.
+/// How many records the section lists, and how many per host a search lists.
 pub(super) const COUNT: usize = 5;
+/// How many of the newest records are read when the popover opens, so a host's own records are
+/// there to find even when other hosts were busier since.
+pub(super) const PAGE: usize = 200;
 
 /// One record, in the words the row shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -95,7 +98,7 @@ pub(super) fn parse(value: &Value, now_ms: u64) -> Vec<Record> {
         .as_array()
         .into_iter()
         .flatten()
-        .take(COUNT)
+        .take(PAGE)
         .filter_map(|entry| {
             let action = plain(entry["action"].as_str()?, 48);
             let host = ["host_label", "host", "host_id"]
@@ -130,13 +133,32 @@ impl State {
     }
 }
 
-/// The activity rows, before sections or a search sort them. A row is found by its host, so
-/// typing a host's name lists what ran there under it.
+/// The activity rows, before sections or a search sort them: the newest [`COUNT`] when nothing
+/// is typed. A search looks through the newest [`COUNT`] of each host, so typing a host's name
+/// lists what ran there under it.
 pub(super) fn rows(app: &App) -> Vec<Item> {
-    app.conn
-        .activity
-        .records
-        .iter()
+    let records = &app.conn.activity.records;
+    let shown: Vec<&Record> = if app.query.trim().is_empty() {
+        records.iter().take(COUNT).collect()
+    } else {
+        let mut per_host: Vec<(&str, usize)> = Vec::new();
+        records
+            .iter()
+            .filter(|record| {
+                let at = match per_host.iter().position(|(host, _)| *host == record.host) {
+                    Some(at) => at,
+                    None => {
+                        per_host.push((&record.host, 0));
+                        per_host.len() - 1
+                    }
+                };
+                per_host[at].1 += 1;
+                per_host[at].1 <= COUNT
+            })
+            .collect()
+    };
+    shown
+        .into_iter()
         .map(|record| Item {
             kind: Kind::Record(record.outcome),
             id: Some(format!("record/{}", record.seq)),
@@ -178,7 +200,9 @@ pub(super) fn section(app: &App, pool: &mut Vec<Item>, out: &mut Vec<Item>) {
 impl App {
     /// Asks for the newest records when the popover opens.
     pub(super) fn ask_recent_activity(&mut self) {
-        self.ask_quietly("activity.remote_list", json!({"limit": COUNT}));
+        if !self.awaiting("activity.remote_list") {
+            self.ask_quietly("activity.remote_list", json!({"limit": PAGE}));
+        }
     }
 }
 
