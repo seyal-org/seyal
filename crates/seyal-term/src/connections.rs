@@ -99,6 +99,8 @@ pub(super) struct State {
     pub wheel: f32,
     /// The destination whose connection was last asked about because its pane took the focus.
     pub probed: Option<String>,
+    /// The Forwards view of one host, when it replaces the list (`connections_forwards.rs`).
+    pub forwards: Option<super::connections_forwards::View>,
 }
 
 /// What a click or Enter on `action` of `item` asks Core for: the action and its parameters.
@@ -109,7 +111,7 @@ pub(super) fn host_call(item: &Item, action: Action) -> Option<(&'static str, Va
         Action::Connect | Action::Reconnect => Some(("host.connect", json!({"host_id": id}))),
         // Only an explicit Retry says the person asked again after a failure.
         Action::Retry => Some(("host.connect", json!({"host_id": id, "force": true}))),
-        Action::Focus | Action::OpenPane => None,
+        Action::Focus | Action::OpenPane | Action::Forwards => None,
     }
 }
 
@@ -142,6 +144,8 @@ pub(super) struct Chip {
     pub link: Option<Link>,
     /// The pane has been restored locally; this is its last saved-host location, not a live route.
     pub historical: bool,
+    /// Forwards open on saved hosts (CONN-005): the chip shows the count while there are any.
+    pub forwards: usize,
 }
 
 impl Default for Chip {
@@ -150,6 +154,7 @@ impl Default for Chip {
             label: format!("{LOCAL_HOST} \u{b7} local"),
             link: Some(Link::Local),
             historical: false,
+            forwards: 0,
         }
     }
 }
@@ -157,7 +162,8 @@ impl Default for Chip {
 impl App {
     /// The focused pane's host, else this machine.
     pub(super) fn host_chip(&self) -> Chip {
-        match self.pane_location(self.panels.focused_row()) {
+        let forwards = self.conn.hosts.iter().map(|h| h.forwards_open).sum();
+        let chip = match self.pane_location(self.panels.focused_row()) {
             Some(mut chip) => {
                 if let Some(link) = chip.link {
                     chip.label = format!("{} \u{b7} {}", chip.label, link.word().to_lowercase());
@@ -167,7 +173,8 @@ impl App {
                 chip
             }
             None => Chip::default(),
-        }
+        };
+        Chip { forwards, ..chip }
     }
 
     /// When a pane on a saved, connected host takes the focus, asks Core whether that
@@ -221,12 +228,14 @@ impl App {
                 label,
                 link,
                 historical: false,
+                forwards: 0,
             });
         }
         row.saved_host.as_ref().map(|saved| Chip {
             label: saved.label.clone(),
             link: None,
             historical: true,
+            forwards: 0,
         })
     }
 
@@ -315,9 +324,10 @@ pub(super) fn draw_chip(
         return;
     }
     draw_dot(scene, [x + 16.0, y + h * 0.5], chip.link, colors);
+    let badge = super::connections_forwards::draw_chip_badge(scene, rect, chip.forwards, colors);
     chrome::label(
         scene,
-        [x + 30.0, y, (w - 30.0 - 26.0).max(0.0), h],
+        [x + 30.0, y, (w - 30.0 - 26.0 - badge).max(0.0), h],
         &chip.label,
         12.0,
         colors.sidebar_text,
@@ -646,6 +656,9 @@ fn fit(text: &str, size: f32, weight: kit::Weight, width: f32) -> String {
 }
 
 pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
+    if let Some(view) = &app.conn.forwards {
+        return super::connections_forwards::draw(app, view, scene, width, height);
+    }
     let colors = app.chrome_colors();
     let pop = Popover::new(app, width, height);
     kit::popover_surface(scene, pop.panel, kit::Radius::Popover, colors);
@@ -911,6 +924,7 @@ impl App {
         self.preedit.clear();
         self.conn.first = 0;
         self.conn.action = 0;
+        self.conn.forwards = None;
         self.refresh_hosts();
         // The palette's favorite chord also marks a host here; read the live setting.
         if let Some(chord) =
@@ -985,6 +999,11 @@ impl App {
                         let pane = self.focused.clone();
                         if let Some((name, params)) = open_saved_host_call(&item, &pane) {
                             self.action(name, params);
+                        }
+                    }
+                    Action::Forwards => {
+                        if let Some(id) = &item.id {
+                            self.open_forwards(id);
                         }
                     }
                     Action::Connect | Action::Reconnect | Action::Retry => {
@@ -1082,6 +1101,9 @@ impl App {
         if self.overlay != Overlay::Connections {
             return false;
         }
+        if self.conn.forwards.is_some() {
+            return true;
+        }
         let [_, _, width, height] = self.geometry().viewport;
         let pop = Popover::new(self, width, height);
         if !super::scene::contains(pop.panel, self.logical_pointer()) {
@@ -1144,6 +1166,10 @@ impl App {
     /// Keys while the popover is open. Always consumes the key.
     pub(super) fn connections_key(&mut self, key: &winit::keyboard::Key, text: Option<&str>) {
         use winit::keyboard::{Key as WinitKey, NamedKey};
+        if self.conn.forwards.is_some() {
+            self.forwards_key(key);
+            return self.sync();
+        }
         let count = self.connection_row_count();
         // ⌘ on macOS, Ctrl elsewhere: the popover's own chords.
         let primary = if cfg!(target_os = "macos") {
@@ -1211,6 +1237,11 @@ impl App {
 
     /// A press while the popover is open. True when it took the press.
     pub(super) fn connections_click(&mut self) -> bool {
+        if self.conn.forwards.is_some() {
+            let took = self.forwards_click();
+            self.sync();
+            return took;
+        }
         let point = self.logical_pointer();
         let [_, _, width, height] = self.geometry().viewport;
         let pop = Popover::new(self, width, height);
@@ -1230,6 +1261,9 @@ impl App {
 
     /// The accessibility rows: each row, then each of its actions, then Add Host.
     pub(super) fn accessible_connections(&self) -> super::panels::AccessiblePanel {
+        if let Some(view) = &self.conn.forwards {
+            return self.accessible_forwards(view);
+        }
         let all = items(self);
         let mut rows = Vec::new();
         for (index, item) in all.iter().enumerate() {
@@ -1258,7 +1292,7 @@ impl App {
             if !item.section.title.is_empty() {
                 name.push_str(&format!(", in {}", item.section.title));
             }
-            let base = A11Y_CONNECTIONS + 1 + (index as u64) * 4;
+            let base = A11Y_CONNECTIONS + 1 + (index as u64) * A11Y_STRIDE;
             rows.push((base, name, index == self.selected));
             for (k, action) in item.actions().into_iter().enumerate() {
                 rows.push((
@@ -1267,15 +1301,19 @@ impl App {
                     false,
                 ));
             }
-            // The fourth slot of a saved host's row is its favorite toggle (rows offer at most
-            // two actions).
+            // The last slot of a saved host's row is its favorite toggle (rows offer at most
+            // three actions).
             if item.id.is_some() {
                 let verb = if item.favorite {
                     "Remove from Favorites"
                 } else {
                     "Add to Favorites"
                 };
-                rows.push((base + 3, format!("{verb}: {}", item.label), false));
+                rows.push((
+                    base + FAVORITE_SLOT,
+                    format!("{verb}: {}", item.label),
+                    false,
+                ));
             }
         }
         rows.push((
@@ -1311,7 +1349,11 @@ impl App {
             label: "Host".into(),
             rows: vec![(
                 A11Y_HOST_CHIP,
-                format!("Host {}. Opens Connections", chip.label),
+                match chip.forwards {
+                    0 => format!("Host {}. Opens Connections", chip.label),
+                    1 => format!("Host {}, 1 forward open. Opens Connections", chip.label),
+                    n => format!("Host {}, {n} forwards open. Opens Connections", chip.label),
+                },
                 self.overlay == Overlay::Connections,
             )],
         }
@@ -1340,16 +1382,21 @@ impl App {
             self.sync();
             return true;
         }
+        if self.conn.forwards.is_some() {
+            let took = self.accessible_forwards_click(node);
+            self.sync();
+            return took;
+        }
         let Some(slot) = node.0.checked_sub(A11Y_CONNECTIONS + 1) else {
             return false;
         };
         let all = items(self);
-        let Some(item) = all.get((slot / 4) as usize) else {
+        let Some(item) = all.get((slot / A11Y_STRIDE) as usize) else {
             return false;
         };
         let actions = item.actions();
-        let k = (slot % 4) as usize;
-        if k == 3 {
+        let k = (slot % A11Y_STRIDE) as usize;
+        if k == FAVORITE_SLOT as usize {
             if let Some(id) = item.id.clone() {
                 self.toggle_connection_favorite(&id);
                 self.sync();
@@ -1377,6 +1424,9 @@ const A11Y_CONNECTIONS_ADD: u64 = A11Y_CONNECTIONS + 0x1000;
 const A11Y_CONNECTIONS_SSH: u64 = A11Y_CONNECTIONS + 0x1001;
 const A11Y_CONNECTIONS_SEARCH: u64 = A11Y_CONNECTIONS + 0x1002;
 pub(super) const A11Y_HOST_CHIP: u64 = 0x7801_0001;
+/// Accessibility ids per row: the row, up to three actions, the favorite toggle.
+const A11Y_STRIDE: u64 = 5;
+const FAVORITE_SLOT: u64 = 4;
 
 #[cfg(test)]
 #[path = "connections_tests.rs"]

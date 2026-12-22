@@ -51,6 +51,18 @@ const TERM_CALLS: &[(&str, &str, usize, &str)] = &[
         "Open Pane pressed on a row, or Cmd-Enter on it for a new tab",
     ),
     (
+        "connections_forwards.rs",
+        "forward.open",
+        1,
+        "Open pressed on a saved forward rule in the Forwards view",
+    ),
+    (
+        "connections_forwards.rs",
+        "forward.close",
+        1,
+        "Close pressed on an open forward in the Forwards view",
+    ),
+    (
         "palette_rows.rs",
         "remote.open_session",
         1,
