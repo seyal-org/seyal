@@ -1,6 +1,6 @@
 # Core and packs — proposed architecture
 
-**Status:** proposal for owner and independent design review. Nothing here is implemented. It changes authority (who may switch a pack), compatibility (a new refusal, a store layout) and recovery (per-pack stores), so it needs an accepted decision before code. Companion: [leadership roadmap](leadership-roadmap.md).
+**Status:** proposal for owner and independent design review. Nothing here is implemented. It changes authority (who may switch a pack), compatibility (a new refusal, a store layout) and recovery (per-pack stores), so it needs an accepted decision before code. Companions: [leadership roadmap](leadership-roadmap.md), [frozen formats](frozen-formats.md).
 
 **Baseline:** `main` at `1603c5005`, read on 2026-12-23. Findings below are from reading code and docs. Nothing was built, run or measured for this note.
 
@@ -55,7 +55,9 @@ Placements that need a decision are in section 9. The assignment is recorded per
 
 ### 3.1 Declaration
 
-Each action spec gains one field, its owner (`core` or a pack id). A registry check, run where the policy table is already validated at startup, fails if any action lacks an owner. One static table describes each pack:
+Ownership is declared by **one owner table**, not by a field on each action spec. The table lists exact action names and prefixes; an exact name wins over a prefix, which is how `agent.*` and `secret.job` split (section 2). A startup check, run where the policy table is already validated, fails both ways: an action with no owner, and a table rule that matches no action (stale). The reason is scale and review: at the baseline there are 548 specs spread over many files, and a field on each would touch all of them, conflict with every parallel change and be easy to forget on the next one. One table is one reviewable place.
+
+One static table also describes each pack:
 
 | Field | Meaning |
 |---|---|
@@ -63,13 +65,13 @@ Each action spec gains one field, its owner (`core` or a pack id). A registry ch
 | requires | Other packs this one needs. A pack cannot be on while one it requires is off |
 | stores | The files it owns under the state directory |
 | hooks | The core extension points it registers for (3.3) |
-
-This adds one more attribute to a registry that already keeps about a dozen parallel lists. It should be added as a field on the spec, not as another list, and it is a first user of the planned single action declaration.
+| default_state | `on` or `off`. The six packs in this design are all `on`. A future pack that opens a listener, calls a hosted service or needs an account defaults `off` (section 13) |
 
 ### 3.2 Switching
 
-- One setting per pack, `packs.<id>` with values `on` and `off`, default `on`. One human option per pack in Settings; no finer switch in the UI.
+- One setting per pack, `packs.<id>` with values `on` and `off`, default its `default_state` (`on` for all six). One human option per pack in Settings; no finer switch in the UI.
 - The keys join the consent settings and are written the way every setting is, through `settings.set`. The existing mechanism then applies as it does today: a change made in the config file is held until a person answers one approval request; a call from a caller without approval authority is refused with `denied` and creates no request.
+- Turning a pack **off** needs a person too, not only turning it on (decided, section 9 row 1). The same consent hold applies to both directions.
 - `packs.list` (read) reports each pack: state (`off`, `idle`, `running`), what it requires, live objects, and its store health. There is no second writer.
 - **Limit, stated plainly.** "Only a person" is as strong as the consent mechanism and no stronger. Its documented limits apply here unchanged: a same-user process that is not inside a pane or job tree, a plugin's own hook and action processes, and a direct edit of the settings store are not contained. Closing those belongs to the separate work on where approval authority lives; this design must not claim more than that work delivers.
 - Turning a pack off is refused while another enabled pack requires it; the answer names the dependants.
@@ -235,7 +237,7 @@ Each result is reported as run live, run with a stand-in, or not run.
 
 | # | Question | Recommendation |
 |---|---|---|
-| 1 | May an agent turn a pack **off**? | No. Off also needs a person: turning Review off removes a check on agent work |
+| 1 | May an agent turn a pack **off**? | **Decided: no.** Off also needs a person: turning Review off removes a check on agent work |
 | 2 | Where does the task table live? It is stored with review records and used by agent dispatch | Teamwork owns `task.*` and declares `requires: review` first. Splitting the file later is a migration to approve separately |
 | 3 | Timeline (`pane.timeline*`) and its recorder | Core for now; it already does nothing when its two settings are off. Revisit after P6 |
 | 4 | `worktree.*` | Review. The New Worktree command stays in the UI while Review is on |
@@ -253,3 +255,45 @@ Each result is reported as run live, run with a stand-in, or not run.
 ## 10. Not in scope
 
 Separate processes or sandboxes per pack, packs as downloadable units, a cargo feature per pack, any change to a default, and any removal of an action.
+
+## 11. Where the agent platform lives
+
+The repository already designs a larger agent platform than the pack split touches: [overview](agent-platform.md), [profiles](agent-profiles.md), [structured driver](agent-acp.md), [runs](agent-runs.md), [orchestration](agent-orchestration.md), [teams](agent-teams.md) and ADR-0005 to ADR-0008 (`docs/adr/`). This section places it. The packs must not cut across it.
+
+| Part | Owner | Built on `main` or designed only |
+|---|---|---|
+| Profiles as data (one TOML per kind, built-ins embedded, user directory), integration mechanisms, capability contract, evidence reducer, single hook entry point, conformance fixtures | **Core** | Designed only. Built today: the older manifest, hooks and report code (`crates/seyal-core/src/hooks.rs`, `crates/seyal-core/src/agents/`) and 9 built-in kinds. The profile engine is the first delivery slice (roadmap, "Agent platform delivery") |
+| Structured (ACP) driver | **Core** | Designed only (`agent-acp.md`, ADR-0008) |
+| MCP registration, basic agent control and status (start, list, report, detect) | **Core** | Built (`agent.*` per section 2; `hooks.install`, `integration.*`) |
+| Runs ledger (`run.*`), tasks, await, approval routing and inbox, grants, handover, mail, fan-out, teams and recipes | **Teamwork** | Built: delegation, handover, mail, fan-out, older tasks and waits. Designed only: `run.*`, `agent.task` family, `agent.grant`, ACP takeover, teams (each marked "Not in release 2026.12.16" in its doc) |
+
+**Rule.** No pack can be switched off to lose agent detection, status or hook reporting. Those stay in Core, so a person who turns Teamwork off still sees every agent's state. Teamwork **requires Review** for evidence and pinned refs (`refs/seyal/runs/<id>/{base,head,end}`).
+
+**Relation to plugin tiers.** An agent kind is a data plugin: a profile TOML. A kind shipped inside the app and a kind a person drops into the user agents directory load into the **same profile registry**; the user file overrides a built-in of the same name, and a plugin that carries a profile installs into that directory through the normal stage and approve flow. A kind that needs behaviour no mechanism provides adds a mechanism in code, never a branch per kind (ADR-0006). This is why more agents integrate without Rust and without a pack.
+
+## 12. Reservations: what is frozen before it ships
+
+Tomorrow's features stay additive only if their names and formats are versioned or reserved before first use. The standalone registry, one row per format, is [frozen-formats.md](frozen-formats.md); it is the input to the compatibility baseline (roadmap A3). Summary:
+
+| Item | Today | Freeze | When | Later change stays additive because |
+|---|---|---|---|---|
+| Pack ids, `packs.<id>` keys, `pack.changed` event | None | Ids `review remote plugins teamwork automation browser`; keys; event name | P0/P1 | New packs add ids; no id is reused or renamed |
+| `disabled` error detail; future `locked` | `disabled` is a stable code (`crates/seyal-core/src/api_schema.rs`) | Detail: `{pack, can_enable}`. `locked` reserved, distinct, for administrator policy | P1 | Clients branch on code; a new code is a new branch, not a changed one |
+| Policy file schema | None | Restrict-only; unknown keys ignored with a warning; wrong type invalidates | Before E1 ships | New lockable keys are new keys |
+| Profile schema v1, hook marker, env vars, report vocabulary | Marker `# seyal-hook` and `SEYAL_CLI`, `SEYAL_PANE` built (`hooks.rs`, `seyalctl.rs`); `SEYAL_RUN`, profile TOML designed only | Schema `v1` with unknown keys an error; marker; the three env names; the report words | Profile slice | A new schema is `v2` read beside `v1`; new words are added, none renamed |
+| `AgentEvent` kinds and fields | Designed only | Kinds, `{run, source, source_seq, kind, data}` | Reducer slice | New kinds ignored by old readers |
+| Run and task records, ids | Designed only | `run.json`, `timeline.jsonl`, `tasks.jsonl`, `index.json`; id `r-<base36 ms>-<4 rand>` | Runs slice | Each file carries a version; ids are never reused |
+| Task status enum, result-source labels | Designed only | Status names and the source order | Runs slice | New statuses are added with a documented fallback |
+| Action and event namespaces | 548 actions | `run.*`, `agent.task` family, `run.updated` reserved; **keep** `hooks.install`, `integration.*`, `agent.presets`, `agent.delegate`, `agent.handover` | Now | Nothing is renamed; wrappers delegate to new verbs |
+| Plugin manifest | Version and state version fields (`plugins.rs`) | Declared kind, schema version, unknown-field tolerance, context payload variable names | With plugin-kinds design | A new kind is a new declared value |
+| Per-owner stores | One `more.json` (section 4) | Each file: `version` and `store_id`; machine-local files split from shareable ones | P4 | A newer store opens read-only in an older build |
+| Protocol negotiation | `hello` negotiates (`server.rs`) | Add the pack list and feature flags to the reply | P1 | Clients ignore unknown flags |
+| Caller principal and device identity | Callers identified by token | Reserve a principal id carried by reference; no change to the token format | Before remote | Added as an optional field |
+| Hook points | In-process trait (3.3) | Written so a hook is a request and reply, not a shared pointer | P0 | A remote hook is another transport for the same calls |
+| Settings namespaces | Existing keys | `runs.*`, `agents.*`, `packs.*`, `policy.*`, `relay.*` reserved | Now | Unknown keys under a reserved prefix are kept |
+
+## 13. Later packs
+
+Relay, sync or cloud, and mobile are future packs, none designed here. Each would default `off`; need the owner's approval before any listener or hosted call; need caller identity first; and use per-owner stores and the negotiation list.
+
+This refactor must **not** block them. In particular: do not hardcode six as the number of packs; do not make the owner table, `packs.list` or `hello` closed enumerations; do not assume a pack's actions all run in-process (3.3); do not put the caller's identity in a form that cannot be added later; do not write a store format without a version.
