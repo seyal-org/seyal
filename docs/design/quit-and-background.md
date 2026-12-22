@@ -58,16 +58,18 @@ an opt-in "Start at login" toggle belongs to ACT-025). When Seyal next starts:
   original process ended" (STATE-004); commands are never re-run silently (proposed [ADR-03](../adr/proposed.md));
 - programs the person allowlisted can be re-run in restored panes (STATE-006/007 resume rules,
   e.g. a dev server);
-- agents are offered to resume their conversations (AGT-076, `agents.resume_on_restore = ask`);
+- agents are offered to resume their conversations (AGT-076): the startup card asks when `core.restore_card`
+  is on, and only an explicit `resume.run` starts one; nothing resumes on its own;
 - saved scrollback is shown only if history saving was turned on (STATE-003, off by default);
 - run records, timelines and pinned git evidence are intact (AGT-055..057); open orchestration
   tasks continue on resumed agents or end `orphaned`.
 The startup card summarises this once: "Restored 4 tabs. 2 programs can be resumed.". **Built (#147):**
 one confirm card per resumable program (Resume runs `resume.run` for exactly that record; Cancel
-runs nothing and ends the questions; asked once per open window, and the card says Resume replaces the shell now in the pane), `core.restore_card` turns it off, and each restored pane
+runs nothing and ends the questions; asked once per open window, typing in the pane ends the offer in every window, and the card says Resume replaces the shell now in the pane), `core.restore_card` turns it off, and each restored pane
 carries a window strip (not written into the pane's stream) until the first input or Dismiss.
-Not built: a single card with per-item buttons, and `agents.resume_on_restore` (no code reads it;
-only the explicit `session.resume`/`resume.run` paths exist).
+Not built: a single card with per-item buttons. There is no automatic resume: a setting that
+resumed on its own would re-run programs without a request, so only the explicit
+`session.resume`/`resume.run` paths exist.
 
 ## Tests
 Core: `app.quit_impact` counts with stand-in agents, programs and jobs. Term: card shown only when
