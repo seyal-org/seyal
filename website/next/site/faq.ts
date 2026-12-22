@@ -58,7 +58,7 @@ export const FAQ: readonly FaqItem[] = [
     question: 'Is it scriptable?',
     answer:
       "Yes. Every feature is a typed action in one registry. Use `seyal --ctl <action> '<json>'`, the framed JSON protocol over the local socket, or MCP. `actions.list` lists the actions and `api.schema` describes their inputs. The CLI exit codes are documented.",
-    sources: [doc('reference/cli.md'), doc('reference/socket-api.md'), 'docs/adr/0002-agent-native-api.md'],
+    sources: [doc('reference/cli.md'), doc('reference/socket-api.md'), doc('agents/configuration.md'), 'docs/adr/0002-agent-native-api.md'],
   },
   {
     id: 'without-a-window',
@@ -98,7 +98,7 @@ export const FAQ: readonly FaqItem[] = [
     id: 'safe-for-agents',
     question: 'Is it safe to give an agent access?',
     answer:
-      'Access is scoped. A program inside a pane can reach only its own pane unless you give it a token. Tokens expire and can be revoked. The shared MCP profile can never approve actions, read secrets, use the clipboard or reach remote hosts. Approvals cover one exact call. Seyal does not sandbox programs: they run as you.',
+      "Access is scoped, with limits. On the development build, a program that Seyal identifies as running inside a pane can reach only its own pane unless you give it a token, and a program in a managed job can only read. That holds only while Seyal can identify the program: a same-user program that Seyal does not recognise as inside a pane or job holds every scope, because the service trusts your account. Tokens expire and can be revoked. The shared MCP profile can never approve actions, read secrets, use the clipboard or reach remote hosts. Approvals cover one exact call. Seyal does not sandbox programs: they run as you.",
     sources: [doc('configure/security.md'), 'docs/security.md', doc('reference/mcp.md')],
   },
   {

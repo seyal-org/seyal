@@ -1,9 +1,14 @@
-import { PUBLIC_RELEASE_NOTES, RELEASE_STATE_BY_TAG } from './release-states.ts';
-import { TAG_PATTERN, parseReleases, type Release, type ReleaseState, type ReleasesData } from './releases-schema.ts';
+import { RELEASE_TABLE, parseStateTable, type StateTable } from './release-states.ts';
+import { TAG_PATTERN, parseReleases, type Release, type ReleasesData } from './releases-schema.ts';
 
 // Builds the release data from what Git reports. Pure: scripts/make-releases.mjs supplies the Git reader,
 // tests supply fakes. The output depends only on the tags, their commits and the committed state table,
 // never on the clock, so two builds of the same commit give the same bytes.
+//
+// The table and Git must agree. A listed tag that Git lacks usually means a shallow clone (tags not
+// fetched), which would silently drop releases from the page; a Git tag the table lacks would be shown
+// without anyone having stated whether it is public. Both stop the build. `allowShallow` skips the first
+// check for local scratch builds (RELEASES_ALLOW_SHALLOW=1) and never the second.
 
 export type GitReader = {
   /** Every tag name, any order. Empty when Git or the tags are missing. */
@@ -16,21 +21,34 @@ export type GitReader = {
 
 export function buildReleasesData(
   git: GitReader,
-  states: Readonly<Record<string, ReleaseState>> = RELEASE_STATE_BY_TAG,
-  notes: Readonly<Record<string, readonly string[]>> = PUBLIC_RELEASE_NOTES,
+  rawTable: StateTable = RELEASE_TABLE,
+  options: { allowShallow?: boolean } = {},
 ): ReleasesData {
+  const table = parseStateTable(rawTable);
+  const gitTags = new Set(git.tags().filter((t) => TAG_PATTERN.test(t)));
+  const unlisted = [...gitTags].filter((t) => !(t in table));
+  if (unlisted.length > 0) {
+    throw new Error(`release tag(s) not in site/release-states.ts: ${unlisted.sort().join(', ')}. State whether each is public.`);
+  }
+  const missing = Object.keys(table).filter((t) => !gitTags.has(t));
+  if (missing.length > 0 && !options.allowShallow) {
+    throw new Error(
+      `tag(s) in site/release-states.ts but not in Git: ${missing.sort().join(', ')}. Fetch tags (git fetch --tags, or fetch-depth: 0) ` +
+        'or set RELEASES_ALLOW_SHALLOW=1 for a local scratch build.',
+    );
+  }
   const releases: Release[] = [];
-  for (const tag of [...new Set(git.tags())].filter((t) => TAG_PATTERN.test(t)).sort().reverse()) {
+  for (const tag of [...gitTags].sort().reverse()) {
     const info = git.tagInfo(tag);
-    if (!info) continue;
-    const state = states[tag] ?? 'tag-only';
-    const lines = notes[tag];
+    if (!info) throw new Error(`cannot resolve tag ${tag}`);
+    const entry = table[tag];
+    if (!entry) continue;
     releases.push({
       tag,
       date: info.date,
       commit: info.commit,
-      state,
-      ...(lines && lines.length > 0 && (state === 'beta' || state === 'stable') ? { notes: [...lines] } : {}),
+      state: entry.state,
+      ...(entry.notes && entry.notes.length > 0 ? { notes: [...entry.notes] } : {}),
     });
   }
   return parseReleases({ schema: 1, buildCommit: git.head(), releases });

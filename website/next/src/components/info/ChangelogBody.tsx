@@ -48,6 +48,8 @@ export function ChangelogBody({ releases }: { releases: readonly Release[] }) {
               return (
                 <li key={r.tag} className={`${styles.card} ${styles.cl}`}>
                   <div>
+                    <span className={styles.note}>Commit date</span>
+                    <br />
                     <time dateTime={r.date}>{r.date}</time>
                     <br />
                     <code>{r.commit}</code>

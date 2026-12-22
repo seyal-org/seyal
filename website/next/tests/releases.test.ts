@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { buildReleasesData, type GitReader } from '@site/releases-build.ts';
-import { RELEASE_STATE_BY_TAG } from '@site/release-states.ts';
+import { RELEASE_TABLE, parseStateTable } from '@site/release-states.ts';
 import {
   deriveDownloadState,
   describeBuild,
@@ -78,15 +78,26 @@ function fakeGit(tags: Record<string, { commit: string; date: string }>, head: s
 
 describe('buildReleasesData', () => {
   const info = { commit: 'aaaaaaaaa', date: '2026-12-01' };
-  it('works without tags: empty list, no public release', () => {
-    const d = buildReleasesData(fakeGit({}, null));
+  const entry = (state: ReleaseState) => ({ state });
+  it('with no tags: fails (a shallow clone), unless scratch builds opt in', () => {
+    expect(() => buildReleasesData(fakeGit({}, null))).toThrow(/not in Git/);
+    const d = buildReleasesData(fakeGit({}, null), {}, {});
     expect(d).toEqual({ schema: 1, buildCommit: null, releases: [] });
     expect(deriveDownloadState(d.releases)).toBe('no-public-release');
   });
-  it('sorts newest first, ignores non-release tags and defaults unknown tags to tag-only', () => {
+  it('fails when a listed tag is missing from Git, and allowShallow tolerates it', () => {
+    const table = { 'v2026.12.16': entry('withdrawn'), 'v2026.12.22': entry('draft') };
+    expect(() => buildReleasesData(fakeGit({ 'v2026.12.22': info }), table)).toThrow(/v2026\.12\.16/);
+    const d = buildReleasesData(fakeGit({ 'v2026.12.22': info }), table, { allowShallow: true });
+    expect(d.releases.map((x) => x.tag)).toEqual(['v2026.12.22']);
+  });
+  it('fails when a Git tag is missing from the table, even with allowShallow', () => {
+    expect(() => buildReleasesData(fakeGit({ 'v2026.12.30': info }), {}, { allowShallow: true })).toThrow(/not in site\/release-states/);
+  });
+  it('sorts newest first and ignores non-release tags', () => {
     const d = buildReleasesData(
-      fakeGit({ 'v2026.12.16': info, 'v2026.12.22': info, latest: info, 'v1': info, 'v2026.12.30': info }),
-      { 'v2026.12.16': 'withdrawn', 'v2026.12.22': 'draft' },
+      fakeGit({ 'v2026.12.16': info, 'v2026.12.22': info, latest: info, v1: info, 'v2026.12.30': info }),
+      { 'v2026.12.16': entry('withdrawn'), 'v2026.12.22': entry('draft'), 'v2026.12.30': entry('tag-only') },
     );
     expect(d.releases.map((r) => [r.tag, r.state])).toEqual([
       ['v2026.12.30', 'tag-only'],
@@ -94,34 +105,46 @@ describe('buildReleasesData', () => {
       ['v2026.12.16', 'withdrawn'],
     ]);
   });
-  it('never makes a release public from a tag alone', () => {
-    expect(deriveDownloadState(buildReleasesData(fakeGit({ 'v2026.12.30': info })).releases)).toBe('no-public-release');
+  it('is not public unless the table says so with evidence', () => {
+    expect(deriveDownloadState(buildReleasesData(fakeGit({ 'v2026.12.30': info }), { 'v2026.12.30': entry('tag-only') }).releases)).toBe(
+      'no-public-release',
+    );
   });
-  it('drops notes that belong to a non-public tag and keeps public ones', () => {
-    const d = buildReleasesData(fakeGit({ 'v2026.12.22': info, 'v2027.01.10': info }), { 'v2026.12.22': 'draft', 'v2027.01.10': 'beta' }, {
-      'v2026.12.22': ['secret draft line'],
-      'v2027.01.10': ['public line'],
-    });
-    expect(d.releases.find((r) => r.tag === 'v2026.12.22')?.notes).toBeUndefined();
-    expect(d.releases.find((r) => r.tag === 'v2027.01.10')?.notes).toEqual(['public line']);
-  });
-  it('skips a tag Git cannot resolve', () => {
-    expect(buildReleasesData({ tags: () => ['v2026.12.22'], tagInfo: () => null, head: () => null }).releases).toEqual([]);
+  it('carries notes of public releases only', () => {
+    const ev = { url: 'https://github.com/seyal-org/seyal/releases/tag/v2027.01.10', checked: '2027-01-10' };
+    const d = buildReleasesData(fakeGit({ 'v2027.01.10': info }), { 'v2027.01.10': { state: 'beta', evidence: ev, notes: ['public line'] } });
+    expect(d.releases[0]?.notes).toEqual(['public line']);
+    expect(deriveDownloadState(d.releases)).toBe('preview-available');
   });
   it('is deterministic', () => {
+    const t = { 'v2026.12.16': entry('withdrawn'), 'v2026.12.22': entry('draft') };
     const g = fakeGit({ 'v2026.12.16': info, 'v2026.12.22': info });
-    expect(JSON.stringify(buildReleasesData(g))).toBe(JSON.stringify(buildReleasesData(g)));
+    expect(JSON.stringify(buildReleasesData(g, t))).toBe(JSON.stringify(buildReleasesData(g, t)));
   });
 });
 
 describe('committed state table', () => {
-  it('lists no public release today (no beta or stable until #26 closes)', () => {
-    expect(Object.values(RELEASE_STATE_BY_TAG).filter((s) => s === 'beta' || s === 'stable')).toEqual([]);
+  it('validates and lists no public release today (none until #26 closes)', () => {
+    expect(() => parseStateTable(RELEASE_TABLE)).not.toThrow();
+    expect(Object.values(RELEASE_TABLE).filter((e) => e.state === 'beta' || e.state === 'stable')).toEqual([]);
+  });
+  const evidence = { url: 'https://github.com/seyal-org/seyal/releases/tag/v2027.01.10', checked: '2027-01-10' };
+  it('cannot make a tag public by editing the state alone: evidence is required', () => {
+    expect(() => parseStateTable({ 'v2027.01.10': { state: 'beta' } })).toThrow(/evidence/);
+    expect(() => parseStateTable({ 'v2027.01.10': { state: 'stable' } })).toThrow(/evidence/);
+    expect(parseStateTable({ 'v2027.01.10': { state: 'beta', evidence } })['v2027.01.10']?.state).toBe('beta');
+  });
+  it('requires evidence that points at the same tag with a checked date', () => {
+    expect(() => parseStateTable({ 'v2027.01.11': { state: 'beta', evidence } })).toThrow(/evidence url/);
+    expect(() => parseStateTable({ 'v2027.01.10': { state: 'beta', evidence: { url: evidence.url, checked: 'today' } } })).toThrow();
+  });
+  it('refuses notes on a non-public state', () => {
+    expect(() => parseStateTable({ 'v2026.12.22': { state: 'draft', notes: ['x'] } })).toThrow(/public/);
   });
 });
 
 describe('make-releases script', () => {
-  it('writes valid, identical output twice and survives a directory with no Git history', () => {
+  it('writes valid, identical output twice', () => {
     const dir = mkdtempSync(join(tmpdir(), 'rel-'));
     const a = join(dir, 'a.json');
     const b = join(dir, 'b.json');

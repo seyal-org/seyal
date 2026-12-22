@@ -77,8 +77,10 @@ The copy says "native terminal", not "fast": the plan requires an adjective like
   `site/generated/releases.json` (git-ignored) from `git tag` and the commit each tag points to. It is deterministic (no clock),
   validated by `site/releases-schema.ts` (zod), and without Git or tags it writes an empty list, which the site reads as
   "no public release". **Git cannot say whether a tag is public**, so `site/release-states.ts` is the one hand-kept table
-  (tag to `tag-only | draft | withdrawn | beta | stable`); a tag not in it is `tag-only`. Public release notes go in the same
-  file and are refused by the schema for any other state (draft notes are not public text).
+  (tag to `tag-only | draft | withdrawn | beta | stable`). Table and Git must agree: the build fails for a `v*` tag missing from
+  the table and for a listed tag missing from Git (a shallow clone; CI checks out with `fetch-depth: 0`; set
+  `RELEASES_ALLOW_SHALLOW=1` for a local scratch build only). A public state needs `evidence` (the tag's release page and the date
+  checked) and only public entries may carry notes; the schema and tests enforce both.
 - `deriveDownloadState` gives `no-public-release | preview-available | stable`. `site/download.ts` `installOptions` is the only
   source of install commands and archive links and returns nothing without a public release; the Download page, a build-from-source
   pointer (README commands) and links to follow progress are what remains. Tests render all three states and grep the HTML.
@@ -87,6 +89,15 @@ The copy says "native terminal", not "fast": the plan requires an adjective like
   repository paths (`tests/sources.test.ts` checks they exist). FAQPage JSON-LD is a later slice and will reuse `FAQ`.
   Pages use a local `StateChip`; claim chips come from the claims registry in another slice.
 - Source links point at the default branch on GitHub until the docs routes exist (slice 7).
+
+## Plan deviations
+
+- 2026-12-22 (slice 6): PRODUCTION-PLAN section 2 has `scripts/site-releases.mjs` write a committed `website/data/releases.json` from
+  `git tag` plus `gh release view`. Here the build derives the list from Git alone and a small committed table
+  (`site/release-states.ts`) records the one thing Git cannot know, whether a tag is public. Reason: CI has no `gh` credential (the
+  supply-chain gate allows only `GITHUB_TOKEN`) and a generated, git-ignored file cannot drift from the tags. The cost is a manual
+  edit when a release goes public, guarded by required evidence, the tag-agreement check and the Download tests. The plan's offline
+  check that every `v*` tag has an entry is the build failure described above. Revisit if releases become frequent.
 
 ## Security policy and host files
 

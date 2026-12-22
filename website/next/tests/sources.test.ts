@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { ABOUT_SOURCES, NAME_ORIGIN, PRINCIPLES_SOURCE } from '@site/about.ts';
-import { DOWNLOAD_SOURCES } from '@site/download.ts';
+import { BUILD_COMMANDS, DOWNLOAD_SOURCES } from '@site/download.ts';
 import { FAQ, answerFor } from '@site/faq.ts';
 import { MILESTONES } from '@site/milestones.ts';
 import { DISCLOSURE, SECURITY_POINTS } from '@site/security-points.ts';
@@ -77,6 +77,12 @@ describe('security points', () => {
   });
   it('matches the 30-day token limit in docs/security.md', () => {
     expect(readFileSync(join(repo, 'docs/security.md'), 'utf8')).toMatch(/max 30 days/);
+  });
+});
+
+describe('download page text', () => {
+  it('uses no banned word in the build commands', () => {
+    expect(BUILD_COMMANDS).not.toMatch(BANNED);
   });
 });
 

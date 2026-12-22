@@ -1,5 +1,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { gotoReady, reloadReady, storePrefs, watchViolations } from './helpers';
 
 const WIDTHS = [390, 1440] as const;
@@ -133,7 +135,9 @@ test.describe('keyboard and structure', () => {
   test('every control is reachable by keyboard alone and shows a focus ring', async ({ page }) => {
     await gotoReady(page, '/');
     const seen: string[] = [];
-    for (let i = 0; i < 19; i += 1) {
+    const expected = ['Seyal home', 'Features', 'Docs', 'Download', 'Search', 'Light theme', 'Motion', 'GitHub'];
+    // Tab until every expected control has been reached; the bound only stops a runaway loop.
+    for (let i = 0; i < 60 && !expected.every((n) => seen.some((s) => s.includes(n))); i += 1) {
       await page.keyboard.press('Tab');
       const info = await page.evaluate(() => {
         const el = document.activeElement as HTMLElement;
@@ -142,8 +146,8 @@ test.describe('keyboard and structure', () => {
       seen.push(info.name);
       expect(info.outline).not.toBe('none');
     }
-    for (const n of ['Seyal home', 'Features', 'Docs', 'Download', 'Search', 'Light theme', 'Motion', 'GitHub']) {
-      expect(seen.some((s) => s.includes(n))).toBe(true);
+    for (const n of expected) {
+      expect(seen.some((s) => s.includes(n)), `${n} reached by Tab`).toBe(true);
     }
   });
 
@@ -154,7 +158,9 @@ test.describe('keyboard and structure', () => {
     await expect(page.getByRole('navigation', { name: 'Primary' })).toBeVisible();
     await expect(page.getByRole('navigation', { name: 'Footer' })).toBeVisible();
     await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
-    await expect(page.getByText(/^Describes build: main @ [0-9a-f]+$/)).toBeVisible();
+    // `main @ <sha>` when the build had Git metadata, the documented fallback `main` when it had none.
+    const { buildCommit } = JSON.parse(readFileSync(join(process.cwd(), 'site', 'generated', 'releases.json'), 'utf8')) as { buildCommit: string | null };
+    await expect(page.getByText(buildCommit ? `Describes build: main @ ${buildCommit}` : 'Describes build: main', { exact: true })).toBeVisible();
   });
 
   test('targets are at least 44px and nothing overflows at 390px', async ({ page }) => {
