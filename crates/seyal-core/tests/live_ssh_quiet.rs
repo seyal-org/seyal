@@ -184,8 +184,9 @@ fn live_saved_host_panes_honour_the_users_control_master() {
     let l = need_live!();
     let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     // The user's own ssh config, not Seyal, shares one sign-in across panes.
-    // A short path: a Unix socket path must stay under about 104 bytes, and the temp dir is long.
-    let cm = PathBuf::from(format!("/tmp/sycm-{}", std::process::id()));
+    // Directly in the test root: a Unix socket path must stay under about 104 bytes (ssh adds a
+    // 17-byte suffix while creating it), and the temp dir inside the root is too deep on macOS.
+    let cm = common::root().join("cm");
     std::fs::create_dir_all(&cm).unwrap();
     let config = l.dir.join("config");
     let base = std::fs::read_to_string(&config).unwrap();
@@ -233,5 +234,5 @@ fn live_saved_host_panes_honour_the_users_control_master() {
     let _ = std::process::Command::new("ssh")
         .args(["-F", config.to_str().unwrap(), "-O", "exit", "cmbox"])
         .output();
-    let _ = std::fs::remove_dir_all(&cm);
+    let _ = common::remove_own(&cm);
 }
