@@ -35,8 +35,9 @@ pub struct Def {
 /// what is recorded or how long it is kept (turning snapshots on exposes past screens, turning
 /// anything off or shrinking the age erases records). A caller without `approve` cannot set or
 /// reset them.
-pub(crate) const CONSENT_KEYS: [&str; 10] = [
+pub(crate) const CONSENT_KEYS: [&str; 11] = [
     "mcp.grant",
+    "agents.approval_rules",
     "update.auto_check",
     "update.release_source",
     "timeline.states",
@@ -54,9 +55,7 @@ pub(crate) fn is_consent_key(key: &str) -> bool {
 
 /// Refuses a consent key to a caller without `approve`.
 pub(crate) fn require_consent(key: &str) -> Result<(), crate::proto::ErrorBody> {
-    if (CONSENT_KEYS.contains(&key) || key == "agents.approval_rules")
-        && !crate::access::current().has("approve")
-    {
+    if CONSENT_KEYS.contains(&key) && !crate::access::current().has("approve") {
         return Err(err(
             "denied",
             format!("{key} is the user's opt-in; changing it needs scope approve"),
