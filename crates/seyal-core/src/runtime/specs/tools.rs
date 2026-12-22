@@ -71,7 +71,7 @@ pub(super) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "worktree.repositories",
-        description: "Repositories to choose from for a worktree: those of the local panes and those where Seyal created a worktree, each listed once by its main root, with the focused pane's first; worktrees:true adds each one's linked worktrees. Refused to a caller limited to certain panes, sessions or hosts",
+        description: "Repositories to choose from for a worktree: those of the local panes and those where Seyal created a worktree, each listed once by its main root, with the focused pane's first; worktrees:true adds each one's linked worktrees; truncated is true when the list was capped or the read ran out of time. Refused to a caller limited to certain panes, sessions or hosts",
         scope: "read",
         params: "{worktrees?:bool}",
     },

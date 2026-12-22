@@ -78,13 +78,31 @@ fn top_of(repo: &Path, trust: &[PathBuf]) -> R<PathBuf> {
 /// so every checkout of one repository names the same root. `None` for a folder that is no
 /// repository, or one owned by someone else (refused, as everywhere else here).
 pub(crate) fn main_root(path: &Path) -> Option<PathBuf> {
-    let top = top_of(path, &[]).ok()?;
-    let common = std::fs::canonicalize(common_dir(&top).ok()?).ok()?;
-    let root = match common.file_name() {
-        Some(n) if n == ".git" => common.parent().map(Path::to_path_buf),
-        _ => None,
+    let Ok(top) = top_of(path, &[]) else {
+        // A bare repository has no working tree: its own folder is the root.
+        let dir = std::fs::canonicalize(path).ok()?;
+        let bare = git(&dir, &["rev-parse", "--is-bare-repository"], None).ok()? == "true";
+        return (bare && owner_ok(&dir)).then(|| {
+            let common = common_dir(&dir).ok().and_then(|c| std::fs::canonicalize(c).ok());
+            common.unwrap_or(dir)
+        });
     };
-    std::fs::canonicalize(root.unwrap_or(top)).ok()
+    let common = std::fs::canonicalize(common_dir(&top).ok()?).ok()?;
+    // The main checkout is the common git directory's parent.
+    if common.file_name().is_some_and(|n| n == ".git") {
+        return std::fs::canonicalize(common.parent()?).ok();
+    }
+    // The git directory lives elsewhere. A checkout that owns it is the main one.
+    let own = git(&top, &["rev-parse", "--git-dir"], None).ok()?;
+    let own = std::fs::canonicalize(top.join(own)).ok()?;
+    if own == common {
+        return std::fs::canonicalize(&top).ok();
+    }
+    // A linked worktree of a bare repository is named by the bare folder. With a separate git
+    // directory, git does not record where the main checkout is, so such a linked worktree
+    // stands as itself.
+    let bare = git(&common, &["rev-parse", "--is-bare-repository"], None).ok()? == "true";
+    std::fs::canonicalize(if bare { common } else { top }).ok()
 }
 
 /// Worktrees of a repository with validity, ownership and provenance. The first entry is the

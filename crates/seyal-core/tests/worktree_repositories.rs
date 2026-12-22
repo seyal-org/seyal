@@ -243,3 +243,52 @@ fn a_connection_limited_to_targets_learns_no_repository() {
     let rows = open.call("worktree.repositories", json!({})).unwrap();
     assert_eq!(rows["repositories"][0]["path"], a.to_str().unwrap());
 }
+
+#[test]
+fn linked_worktrees_of_a_bare_repository_name_the_bare_folder_and_a_separate_git_dir_main_is_its_own_root()
+ {
+    let rt = Runtime::new();
+    // A bare repository with a linked worktree: both resolve to the bare folder.
+    let seed = repo("seed");
+    let bare = tmp("bare").join("r.git");
+    git(
+        bare.parent().unwrap(),
+        &["clone", "-q", "--bare", seed.to_str().unwrap(), "r.git"],
+    );
+    git(&bare, &["worktree", "add", "-q", "../linked", "-b", "work"]);
+    let linked = bare.parent().unwrap().join("linked");
+    let ws = workspace(&rt);
+    open_pane(&rt, &ws, &linked);
+    let rows = listed_until(&rt, json!({}), 1);
+    assert_eq!(paths(&rows), vec![bare.to_str().unwrap().to_owned()]);
+    // A repository whose git directory lives elsewhere, with a linked worktree of it.
+    let sep = tmp("sep");
+    let (work, gitdir) = (sep.join("work"), sep.join("gitdir"));
+    std::fs::create_dir_all(&work).unwrap();
+    git(
+        &work,
+        &[
+            "init",
+            "-q",
+            "-b",
+            "main",
+            "--separate-git-dir",
+            gitdir.to_str().unwrap(),
+        ],
+    );
+    git(&work, &["config", "user.name", "t"]);
+    git(&work, &["config", "user.email", "t@t"]);
+    std::fs::write(work.join("a"), "a").unwrap();
+    git(&work, &["add", "."]);
+    git(&work, &["commit", "-qm", "init"]);
+    let made = rt
+        .call("worktree.create", json!({"repo": work, "name": "w"}))
+        .unwrap();
+    open_pane(&rt, &ws, Path::new(made["path"].as_str().unwrap()));
+    open_pane(&rt, &ws, &work);
+    let rows = listed_until(&rt, json!({}), 2);
+    // The main checkout is its own root. Git does not say where it is from a linked worktree of
+    // such a layout, so that one stands as itself (a known limit).
+    let got = paths(&rows);
+    assert!(got.contains(&work.to_str().unwrap().to_owned()), "{got:?}");
+}

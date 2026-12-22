@@ -361,6 +361,8 @@ impl Form {
             field.text.clear();
         }
         let key = if matches!(key, FormKey::Backspace) && replacing {
+            // The field was emptied: whatever follows it follows the empty value too.
+            self.field_changed(at);
             return Outcome::Changed;
         } else {
             key

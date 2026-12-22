@@ -228,6 +228,25 @@ pub(super) fn generic(row: &Value, ctx: &Context) -> Form {
         .filter(|d| !d.is_empty())
         .map(str::to_owned);
     form.preset = preset;
+    // A repository already chosen for the person (the focused pane's) is not typed again: the
+    // form starts on the first thing still to be filled in.
+    if form
+        .fields
+        .iter()
+        .any(|f| matches!(f.control, Control::Repository(_)) && !f.text.trim().is_empty())
+        && let Some(at) = form.fields.iter().position(|f| {
+            !f.optional
+                && match &f.control {
+                    Control::Text | Control::Folder | Control::Repository(_) => {
+                        f.text.trim().is_empty()
+                    }
+                    Control::Pick(_) | Control::Choice(_) => f.picked().is_none(),
+                    _ => false,
+                }
+        })
+    {
+        form.focus = at;
+    }
     form
 }
 

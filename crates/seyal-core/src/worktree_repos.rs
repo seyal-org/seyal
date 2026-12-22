@@ -12,6 +12,7 @@ use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
     sync::Arc,
+    time::{Duration, Instant},
 };
 
 use serde_json::{Value, json};
@@ -27,6 +28,9 @@ pub(crate) const MAX_KNOWN: usize = 32;
 /// Repositories one answer lists, and worktrees listed for each.
 const MAX_REPOS: usize = 64;
 const MAX_WORKTREES: usize = 64;
+/// How long one listing may spend reading folders; what is found by then is returned, with
+/// `truncated: true`, so a slow disk never holds the palette's worker for long.
+const BUDGET: Duration = Duration::from_secs(5);
 
 /// Remembers the repository a worktree was just created in.
 pub(crate) fn remember(rt: &Runtime, repo: &Path) {
@@ -98,6 +102,9 @@ fn linked(root: &Path) -> Vec<Value> {
 
 pub(crate) fn call(rt: &Arc<Runtime>, p: &Value) -> CallResult {
     let with_worktrees = p["worktrees"].as_bool().unwrap_or(false);
+    let started = Instant::now();
+    let out_of_time = || started.elapsed() > BUDGET;
+    let mut truncated = false;
     let (dirs, focused) = pane_folders(rt);
     // Resolve each folder once; a folder that is no repository (or is not ours) is left out.
     let mut seen: BTreeMap<PathBuf, Vec<&'static str>> = BTreeMap::new();
@@ -110,6 +117,10 @@ pub(crate) fn call(rt: &Arc<Runtime>, p: &Value) -> CallResult {
     };
     let focus_root = focused.as_deref().and_then(&mut resolve);
     for dir in &dirs {
+        if out_of_time() {
+            truncated = true;
+            break;
+        }
         if let Some(root) = resolve(dir) {
             let sources = seen.entry(root).or_default();
             if !sources.contains(&"pane") {
@@ -117,8 +128,21 @@ pub(crate) fn call(rt: &Arc<Runtime>, p: &Value) -> CallResult {
             }
         }
     }
-    let known: Vec<String> = rt.more.d.locked().worktree_repos.clone();
+    // Only as many remembered repositories as are ever kept, whatever the file holds.
+    let known: Vec<String> = rt
+        .more
+        .d
+        .locked()
+        .worktree_repos
+        .iter()
+        .take(MAX_KNOWN)
+        .cloned()
+        .collect();
     for path in known {
+        if out_of_time() {
+            truncated = true;
+            break;
+        }
         // A repository that has gone away is simply not listed.
         if let Some(root) = resolve(Path::new(&path)) {
             let sources = seen.entry(root).or_default();
@@ -127,27 +151,36 @@ pub(crate) fn call(rt: &Arc<Runtime>, p: &Value) -> CallResult {
             }
         }
     }
-    let mut rows: Vec<(bool, Value)> = seen
-        .into_iter()
-        .take(MAX_REPOS)
-        .map(|(root, sources)| {
-            let name = root
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| root.display().to_string());
-            let mut row = json!({"path": root, "name": name, "sources": sources,
-                "focused": focus_root.as_ref() == Some(&root)});
-            if with_worktrees {
+    // The focused pane's repository first, then by name and path; the cap comes after, so the
+    // repository the person is in is never the one dropped.
+    let mut order: Vec<(PathBuf, Vec<&'static str>)> = seen.into_iter().collect();
+    order.sort_by(|(a, _), (b, _)| {
+        let focus = |p: &PathBuf| focus_root.as_ref() != Some(p);
+        focus(a)
+            .cmp(&focus(b))
+            .then_with(|| a.file_name().cmp(&b.file_name()))
+            .then_with(|| a.cmp(b))
+    });
+    if order.len() > MAX_REPOS {
+        order.truncate(MAX_REPOS);
+        truncated = true;
+    }
+    let mut rows = Vec::with_capacity(order.len());
+    for (root, sources) in order {
+        let name = root
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| root.display().to_string());
+        let mut row = json!({"path": root, "name": name, "sources": sources,
+            "focused": focus_root.as_ref() == Some(&root)});
+        if with_worktrees {
+            if out_of_time() {
+                truncated = true;
+            } else {
                 row["worktrees"] = Value::Array(linked(&root));
             }
-            (focus_root.as_ref() == Some(&root), row)
-        })
-        .collect();
-    // The focused pane's repository first, then by name and path.
-    rows.sort_by(|(fa, a), (fb, b)| {
-        fb.cmp(fa)
-            .then_with(|| a["name"].as_str().cmp(&b["name"].as_str()))
-            .then_with(|| a["path"].as_str().cmp(&b["path"].as_str()))
-    });
-    Ok(json!({"repositories": rows.into_iter().map(|(_, r)| r).collect::<Vec<_>>()}))
+        }
+        rows.push(row);
+    }
+    Ok(json!({"repositories": rows, "truncated": truncated}))
 }

@@ -135,9 +135,8 @@ fn a_worktree_is_created_from_a_pane_by_typing_only_its_name_and_is_shown_not_op
         .expect("two is listed");
     assert_eq!(two_row.label, "two");
     assert_eq!(two_row.detail.as_deref(), two.to_str(), "name beside path");
-    // Only the name is typed: Tab leaves the repository box, then Enter runs.
-    key(&mut app, WinitKey::Named(NamedKey::Tab));
-    key(&mut app, WinitKey::Named(NamedKey::Tab));
+    // Only the name is typed, with no Tab: the form starts on it.
+    assert_eq!(app.form.as_ref().expect("form").focus, 1);
     type_word(&mut app, "feat");
     let tabs = tab_count(&mut app);
     key(&mut app, WinitKey::Named(NamedKey::Enter));
@@ -163,8 +162,6 @@ fn done_leaves_the_result_without_opening_anything() {
     let repo = scratch.repo("r");
     let mut app = app_in(&[&repo]);
     open_form(&mut app, "worktree.create", 1);
-    key(&mut app, WinitKey::Named(NamedKey::Tab));
-    key(&mut app, WinitKey::Named(NamedKey::Tab));
     type_word(&mut app, "x");
     key(&mut app, WinitKey::Named(NamedKey::Enter));
     let tabs = tab_count(&mut app);
@@ -183,11 +180,7 @@ fn another_folder_can_be_typed_and_a_non_repository_keeps_the_form_with_a_clear_
     let mut app = app_in(&[&repo]);
     open_form(&mut app, "worktree.create", 1);
     // Type another folder over the default (select all, then the path).
-    let at = app.form.as_ref().expect("form").focus;
-    assert_eq!(at, 0);
     app.form.as_mut().expect("form").fields[0].text = plain.to_string_lossy().into_owned();
-    key(&mut app, WinitKey::Named(NamedKey::Tab));
-    key(&mut app, WinitKey::Named(NamedKey::Tab));
     type_word(&mut app, "keepme");
     key(&mut app, WinitKey::Named(NamedKey::Enter));
     let form = app.form.as_ref().expect("the form stays");
@@ -218,8 +211,6 @@ fn a_refusal_that_is_not_about_the_repository_marks_the_name() {
     let mut app = app_in(&[&repo]);
     app.call("worktree.create", json!({"repo": repo, "name": "dup"}));
     open_form(&mut app, "worktree.create", 1);
-    key(&mut app, WinitKey::Named(NamedKey::Tab));
-    key(&mut app, WinitKey::Named(NamedKey::Tab));
     type_word(&mut app, "dup");
     key(&mut app, WinitKey::Named(NamedKey::Enter));
     assert!(field(&app, "name").error.is_some());
@@ -245,6 +236,7 @@ fn remove_chooses_the_repository_then_its_worktrees() {
             .collect()
     };
     assert_eq!(names(&app), ["beta"]);
+    app.form.as_mut().expect("form").focus_field(0);
     // Down moves to the next repository; the worktrees follow it.
     key(&mut app, WinitKey::Named(NamedKey::ArrowDown));
     assert_eq!(field(&app, "repo").text, one.to_string_lossy());
@@ -256,8 +248,7 @@ fn remove_chooses_the_repository_then_its_worktrees() {
     // Back to a listed repository, choose its worktree and remove it.
     app.form.as_mut().expect("form").fields[0].text = one.to_string_lossy().into_owned();
     app.form.as_mut().expect("form").field_changed(0);
-    key(&mut app, WinitKey::Named(NamedKey::Tab));
-    key(&mut app, WinitKey::Named(NamedKey::Tab));
+    app.form.as_mut().expect("form").focus_field(1);
     key(&mut app, WinitKey::Named(NamedKey::ArrowDown));
     key(&mut app, WinitKey::Named(NamedKey::Enter));
     assert!(app.form.is_none(), "removed: the form is done");
@@ -309,4 +300,55 @@ fn clicking_a_listed_repository_chooses_it() {
     let at = row.expect("the second repository row is on screen");
     assert!(app.palette_click(width, height, at));
     assert_eq!(field(&app, "repo").text, one.to_string_lossy());
+}
+
+#[test]
+fn clearing_the_repository_box_clears_the_worktrees_offered() {
+    let scratch = Scratch::new("clear");
+    let repo = scratch.repo("r");
+    let mut app = app_in(&[&repo]);
+    app.call("worktree.create", json!({"repo": repo, "name": "w"}));
+    open_form(&mut app, "worktree.remove", 1);
+    assert!(matches!(field(&app, "name").control, Control::Pick(_)));
+    // Select all, then Backspace, in the repository box.
+    app.form.as_mut().expect("form").focus_field(0);
+    let form = app.form.as_mut().expect("form");
+    form.key(form::FormKey::SelectAll);
+    form.key(form::FormKey::Backspace);
+    assert_eq!(field(&app, "repo").text, "");
+    assert_eq!(
+        field(&app, "name").control,
+        Control::Text,
+        "no stale choices"
+    );
+}
+
+#[test]
+fn an_action_that_never_started_frees_the_form_with_what_was_typed() {
+    let scratch = Scratch::new("queue");
+    let repo = scratch.repo("r");
+    let mut app = app_in(&[&repo]);
+    open_form(&mut app, "worktree.create", 1);
+    type_word(&mut app, "kept");
+    app.form.as_mut().expect("form").busy = true;
+    app.launch_failed(
+        "worktree.create",
+        "busy",
+        "Window action queue is full".into(),
+    );
+    let form = app.form.as_ref().expect("form stays");
+    assert!(!form.busy);
+    assert_eq!(field(&app, "name").text, "kept");
+    assert_eq!(
+        field(&app, "name").error.as_deref(),
+        Some("Window action queue is full")
+    );
+}
+
+#[test]
+fn without_a_pane_repository_the_form_starts_on_the_repository() {
+    let mut app = App::with_runtime(None, Runtime::new());
+    app.snapshot_mode = true;
+    open_form(&mut app, "worktree.create", 0);
+    assert_eq!(app.form.as_ref().expect("form").focus, 0);
 }
