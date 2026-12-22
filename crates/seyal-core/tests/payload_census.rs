@@ -731,6 +731,9 @@ const WAIT_SITES: &[(&str, &[&str])] = &[
     // Test-only file (`#[cfg(test)]` at its declaration): coordinates a PTY tap with the test.
     ("agents_api/readiness_tests.rs", &[]),
     ("childenv.rs", &[]),
+    // A start that finds the login-shell PATH lookup running waits for it, at most 10 s (a condvar
+    // wait inside the program lookup); agent.start is not a waiting method and says so by its bound.
+    ("agent_path.rs", &[]),
     // A wait queued behind an earlier core.restrict waits (in 50 ms slices, cancellable) for that
     // routine request to finish before it takes its own connection.
     ("mcp.rs", &["agent.wait"]),
