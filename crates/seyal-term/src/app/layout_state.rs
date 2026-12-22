@@ -243,6 +243,11 @@ impl App {
             {
                 self.refresh_agent_status();
             }
+            // A shell that exited closed its pane inside the service: tidy up as for a close
+            // made here (empty tab, last tab closes the window).
+            if e["kind"] == "session.closed" {
+                self.reap_empty_tabs();
+            }
             if e["kind"] == "session.bell" {
                 self.bell_until = Some(Instant::now() + Duration::from_millis(900));
                 if let Some(window) = &self.window {

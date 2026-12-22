@@ -611,8 +611,9 @@ impl Runtime {
 
     /// Closes the pane of each session whose program has exited, as `mux.close_on_exit` says
     /// (typing `exit` at a shell prompt). It runs the typed `pane.terminate` action, so the layout,
-    /// events and the window's empty-tab handling are the same as for any other close. Agent
-    /// sessions are left alone: their lifecycle and result stay readable.
+    /// events are the same as for any other close. Only default interactive shells close: a
+    /// program started with an explicit command (`run_command`, `pane.new` with `argv`) stays
+    /// readable after it exits, and agent sessions are left alone too.
     pub(crate) fn close_exited_panes(
         self: &Arc<Self>,
         sessions: &[(String, Arc<crate::session::Session>)],
@@ -622,7 +623,7 @@ impl Runtime {
             return;
         }
         for (id, s) in sessions {
-            if !s.has_exited() || self.agent_of_session(id).is_some() {
+            if !s.is_login_shell() || !s.has_exited() || self.agent_of_session(id).is_some() {
                 continue;
             }
             let clean = matches!(s.exit_info(), Some((0, None)));

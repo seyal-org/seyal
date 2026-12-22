@@ -1121,40 +1121,54 @@ fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
     }
 }
 
-fn exit_fixture(rt: &std::sync::Arc<Runtime>, code: u32) -> (String, String) {
+/// A tab with a default shell that stays, a split beside it, and the split's session id. The
+/// shell is `/bin/sh` so the test needs no user rc files.
+fn shell_fixture(rt: &std::sync::Arc<Runtime>) -> (String, String, String) {
+    rt.call(
+        "settings.set",
+        json!({"key":"shell.program","value":"/bin/sh"}),
+    )
+    .unwrap();
     let ws = rt.call("workspace.create", json!({"name":"exit"})).unwrap()["workspace"]
         .as_str()
         .unwrap()
         .to_owned();
-    let keep = rt
-        .call(
-            "tab.create",
-            json!({"workspace":ws,"argv":["/bin/sh","-c","sleep 30"]}),
-        )
-        .unwrap()["pane"]
+    let keep = rt.call("tab.create", json!({"workspace":ws})).unwrap()["pane"]
         .as_str()
         .unwrap()
         .to_owned();
-    let script = format!("sleep 0.3; exit {code}");
-    let gone = rt
-        .call(
-            "pane.split",
-            json!({"pane":keep,"dir":"right","argv":["/bin/sh","-c",script]}),
-        )
-        .unwrap()["pane"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    (keep, gone)
+    let split = rt
+        .call("pane.split", json!({"pane":keep,"dir":"right"}))
+        .unwrap();
+    (
+        keep,
+        split["pane"].as_str().unwrap().to_owned(),
+        split["session"].as_str().unwrap().to_owned(),
+    )
+}
+
+fn type_exit(rt: &std::sync::Arc<Runtime>, session: &str, code: u32) {
+    // Let the shell reach its prompt first, so the line is read as input.
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    rt.call(
+        "session.send_text",
+        json!({"session":session,"text":format!("exit {code}\n")}),
+    )
+    .unwrap();
 }
 
 #[test]
-fn a_pane_closes_when_its_program_exits() {
+fn typing_exit_closes_the_pane_whatever_the_exit_code() {
     let rt = Runtime::new();
-    let (keep, gone) = exit_fixture(&rt, 0);
+    let (keep, gone, session) = shell_fixture(&rt);
+    type_exit(&rt, &session, 0);
     wait_until("the exited pane closes", || !pane_ids(&rt).contains(&gone));
     assert!(pane_ids(&rt).contains(&keep), "the other pane stays");
-    let (_keep2, failed) = exit_fixture(&rt, 3);
+    let failed = rt
+        .call("pane.split", json!({"pane":keep,"dir":"right"}))
+        .unwrap();
+    type_exit(&rt, failed["session"].as_str().unwrap(), 3);
+    let failed = failed["pane"].as_str().unwrap().to_owned();
     wait_until("a failed exit closes too", || {
         !pane_ids(&rt).contains(&failed)
     });
@@ -1163,12 +1177,13 @@ fn a_pane_closes_when_its_program_exits() {
 #[test]
 fn clean_mode_keeps_a_failed_pane_until_close_on_exit_is_always() {
     let rt = Runtime::new();
+    let (_keep, failed, session) = shell_fixture(&rt);
     rt.call(
         "settings.set",
         json!({"key":"mux.close_on_exit","value":"clean"}),
     )
     .unwrap();
-    let (_keep, failed) = exit_fixture(&rt, 3);
+    type_exit(&rt, &session, 3);
     std::thread::sleep(std::time::Duration::from_millis(1500));
     assert!(
         pane_ids(&rt).contains(&failed),
@@ -1187,12 +1202,36 @@ fn clean_mode_keeps_a_failed_pane_until_close_on_exit_is_always() {
 #[test]
 fn close_on_exit_never_keeps_the_pane() {
     let rt = Runtime::new();
+    let (_keep, done, session) = shell_fixture(&rt);
     rt.call(
         "settings.set",
         json!({"key":"mux.close_on_exit","value":"never"}),
     )
     .unwrap();
-    let (_keep, done) = exit_fixture(&rt, 0);
+    type_exit(&rt, &session, 0);
     std::thread::sleep(std::time::Duration::from_millis(1500));
     assert!(pane_ids(&rt).contains(&done));
+}
+
+#[test]
+fn a_command_started_with_its_own_program_stays_readable_after_it_exits() {
+    let rt = Runtime::new();
+    let (keep, _gone, _session) = shell_fixture(&rt);
+    let cmd = rt
+        .call(
+            "pane.split",
+            json!({"pane":keep,"dir":"down","argv":["/bin/sh","-c","echo marker-356; exit 0"]}),
+        )
+        .unwrap();
+    let (pane, session) = (
+        cmd["pane"].as_str().unwrap().to_owned(),
+        cmd["session"].as_str().unwrap().to_owned(),
+    );
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    assert!(
+        pane_ids(&rt).contains(&pane),
+        "an explicit command is not closed"
+    );
+    let read = rt.call("session.read", json!({"session":session})).unwrap();
+    assert!(read["text"].as_str().unwrap().contains("marker-356"));
 }
