@@ -1,7 +1,7 @@
 # Agents & processes sidebar: before and after
 
 Synthetic fixtures only (names like `agent-03`, `claude-7214`; stand-in panes run `sh`/`sleep`). Scene runner, private `HOME`, no live agent, no user config.
-Windows are 1280×1100 at scale 2 (the narrow one 640×900). **Before** is the same scenes on `origin/feat/agent-orchestration` (the PR base, built from its source); **after** is this branch. The candidate is the commit before the one that added these files (`git log -1 -- docs/screens/orch-sidebar`).
+Windows are 1280×1100 at scale 2 (the narrow one 640×900). **Before** is the same scenes on `origin/feat/agent-orchestration` (the PR base, built from its source); **after** is this branch, with agent rows in the owner's three-line layout (name and state word; workspace, kind, branch; folder). The `before-*` files were captured before that layout existed and are unchanged: they show the base. The candidate is the commit before the one that added these files (`git log -1 -- docs/screens/orch-sidebar`).
 
 | Fixture | Contents |
 |---|---|

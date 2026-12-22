@@ -887,7 +887,8 @@ fn draw_row(
     let text_w = (right - text_x).max(0.0);
     // The action of the row (the whole row does the same on a click) shows on its last line.
     let full_w = (x + w - 8.0 - text_x).max(0.0);
-    let mut last_w = full_w;
+    // A process row's chip is centred on the row, so its second line stops short of it.
+    let mut last_w = if path.is_some() { full_w } else { text_w };
     if hovered {
         let show = "Show";
         let show_w = crate::app::kit::text_width(show, 11.5) + 12.0;
@@ -901,7 +902,7 @@ fn draw_row(
             colors.sidebar_text,
             false,
         );
-        last_w = (full_w - show_w - 6.0).max(0.0);
+        last_w = (last_w - show_w - 6.0).max(0.0);
     }
     let muted = if hovered { t2 } else { colors.sidebar_muted };
     scene.text(UiText {
