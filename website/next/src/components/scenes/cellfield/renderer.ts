@@ -4,7 +4,7 @@
 // something changed: the 3.2 s intro, a pointer moving to another cell, a resize. At idle no requestAnimationFrame
 // callback is pending and nothing is drawn.
 import type { LangEntry } from '@site/langs.ts';
-import { atlasKey, makeAtlas, SANS, TCOLS, type Atlas, type Script } from './atlas';
+import { atlasFits, ATLAS_MAX, atlasKey, makeAtlas, SANS, TCOLS, type Atlas, type Script } from './atlas';
 import { dprCap, heroProfile } from './decide';
 import { makeMask } from './mask';
 import { C, clamp } from './palette';
@@ -50,13 +50,12 @@ export type RendererOptions = {
 export class CellFieldRenderer {
   private readonly o: RendererOptions;
   private readonly gl: WebGL2RenderingContext;
-  private readonly prog: WebGLProgram;
+  private readonly prog!: WebGLProgram;
   private readonly tex: WebGLTexture[] = [];
   private readonly uni = new Map<string, WebGLUniformLocation | null>();
   private readonly ro: ResizeObserver;
   private readonly io: IntersectionObserver | null;
   private atlas: Atlas | null = null;
-  private atlasTex: WebGLTexture | null = null;
   private input: HeroInput | null = null;
   private buf: Buf | null = null;
   private motion: 'on' | 'off';
@@ -77,6 +76,8 @@ export class CellFieldRenderer {
   private lastSize = '';
   private shown = false;
   private dpr = 1;
+  private dprQuery: MediaQueryList | null = null;
+  private maxTexture = 2048;
 
   constructor(options: RendererOptions) {
     this.o = options;
@@ -84,24 +85,34 @@ export class CellFieldRenderer {
     const gl = options.canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false });
     if (!gl) throw new Error('WebGL2 is unavailable');
     this.gl = gl;
-    this.prog = this.program();
-    gl.useProgram(this.prog);
-    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-    for (let unit = 0; unit < 4; unit++) this.tex.push(this.texture(unit));
-    ['uFg', 'uBg', 'uGl', 'uAtlas'].forEach((n, i) => gl.uniform1i(this.u(n), i));
-    gl.bindVertexArray(gl.createVertexArray());
-    options.canvas.addEventListener('webglcontextlost', this.onContextLost);
+    this.maxTexture = Math.min(ATLAS_MAX, Number(gl.getParameter(gl.MAX_TEXTURE_SIZE)) || ATLAS_MAX);
     this.ro = new ResizeObserver(() => this.onResize());
-    this.ro.observe(options.host);
     this.io = typeof IntersectionObserver === 'undefined' ? null : new IntersectionObserver((e) => this.onVisible(e), { threshold: 0 });
-    this.io?.observe(options.host);
-    options.host.addEventListener('pointermove', this.onMove, { passive: true });
-    options.host.addEventListener('pointerdown', this.onDown, { passive: true });
-    options.host.addEventListener('pointerleave', this.onLeave);
-    options.host.addEventListener('pointercancel', this.onLeave);
-    this.layout();
-    this.startIntro();
+    try {
+      this.prog = this.program();
+      gl.useProgram(this.prog);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+      for (let unit = 0; unit < 4; unit++) this.tex.push(this.texture(unit));
+      ['uFg', 'uBg', 'uGl', 'uAtlas'].forEach((n, i) => gl.uniform1i(this.u(n), i));
+      gl.bindVertexArray(gl.createVertexArray());
+      // The context-lost event is not cancelled: the context is not restored, the static word takes over.
+      options.canvas.addEventListener('webglcontextlost', this.onContextLost);
+      this.ro.observe(options.host);
+      this.io?.observe(options.host);
+      options.host.addEventListener('pointermove', this.onMove, { passive: true });
+      options.host.addEventListener('pointerdown', this.onDown, { passive: true });
+      options.host.addEventListener('pointerleave', this.onLeave);
+      options.host.addEventListener('pointercancel', this.onLeave);
+      window.addEventListener('scroll', this.onScroll, { passive: true });
+      this.watchDpr();
+      this.layout();
+      this.startIntro();
+    } catch (e) {
+      // Nothing may outlive a failed construction: observers, listeners and the GL context all go.
+      this.dispose();
+      throw e;
+    }
     // Test hook: lets the e2e silhouette check read the mask and grid. Set only by the tests.
     if ((window as unknown as { __cellfieldDebug?: unknown }).__cellfieldDebug === true) (window as unknown as { __cellfield: unknown }).__cellfield = this;
   }
@@ -139,12 +150,14 @@ export class CellFieldRenderer {
     host.removeEventListener('pointerleave', this.onLeave);
     host.removeEventListener('pointercancel', this.onLeave);
     canvas.removeEventListener('webglcontextlost', this.onContextLost);
+    window.removeEventListener('scroll', this.onScroll);
+    this.dprQuery?.removeEventListener('change', this.onDprChange);
+    this.dprQuery = null;
     this.showTip(null);
     if (!this.lost) {
       const gl = this.gl;
       this.tex.forEach((t) => gl.deleteTexture(t));
-      if (this.atlasTex) gl.deleteTexture(this.atlasTex);
-      gl.deleteProgram(this.prog);
+      if (this.prog) gl.deleteProgram(this.prog);
       gl.getExtension('WEBGL_lose_context')?.loseContext();
     }
     delete host.dataset.heroState;
@@ -201,6 +214,9 @@ export class CellFieldRenderer {
     const wanted = atlasKey({ dpr: this.dpr, fontPx, lineHeight: line, langs: this.o.langs });
     if (this.atlas?.key !== wanted) {
       const atlas = makeAtlas(this.o.langs, this.dpr, fontPx, line);
+      if (!atlasFits(atlas.canvas.width, atlas.canvas.height, this.maxTexture)) {
+        throw new Error(`glyph atlas ${atlas.canvas.width}x${atlas.canvas.height} exceeds the ${this.maxTexture} px limit`);
+      }
       tint(atlas.scripts);
       this.atlas = atlas;
       this.uploadAtlas(atlas);
@@ -231,11 +247,36 @@ export class CellFieldRenderer {
     this.drawnKey = '';
     this.schedule();
   }
+  /** Layout after construction: a failure here (atlas too large, no 2d canvas) hands over to the static word. */
+  private relayout(): void {
+    try {
+      this.layout();
+    } catch (e) {
+      console.info('Hero canvas stopped, the static word is shown:', e instanceof Error ? e.message : e);
+      this.dispose();
+      this.o.onLost();
+    }
+  }
+  /** The window moved to a screen with another pixel ratio (or the browser zoom changed). */
+  private watchDpr(): void {
+    this.dprQuery?.removeEventListener('change', this.onDprChange);
+    this.dprQuery = matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
+    this.dprQuery.addEventListener('change', this.onDprChange);
+  }
+  private readonly onDprChange = (): void => {
+    if (this.disposed) return;
+    this.watchDpr();
+    this.lastSize = '';
+    clearTimeout(this.resizeTimer);
+    this.resizeTimer = window.setTimeout(() => this.relayout(), RESIZE_DEBOUNCE_MS);
+  };
+  private readonly onScroll = (): void => {
+    if (this.hp || this.pc) this.clearPointer();
+  };
   private uploadAtlas(a: Atlas): void {
     const gl = this.gl;
-    if (!this.atlasTex) this.atlasTex = this.tex[3] ?? null;
     gl.activeTexture(gl.TEXTURE3);
-    gl.bindTexture(gl.TEXTURE_2D, this.atlasTex);
+    gl.bindTexture(gl.TEXTURE_2D, this.tex[3] ?? null);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, a.canvas);
   }
 
@@ -310,8 +351,7 @@ export class CellFieldRenderer {
   }
 
   // ---- events ----
-  private readonly onContextLost = (e: Event): void => {
-    e.preventDefault();
+  private readonly onContextLost = (): void => {
     this.lost = true;
     cancelAnimationFrame(this.raf);
     this.raf = 0;
@@ -321,7 +361,7 @@ export class CellFieldRenderer {
     const { host } = this.o;
     if (`${host.clientWidth}x${host.clientHeight}` === this.lastSize) return;
     clearTimeout(this.resizeTimer);
-    this.resizeTimer = window.setTimeout(() => this.layout(), RESIZE_DEBOUNCE_MS);
+    this.resizeTimer = window.setTimeout(() => this.relayout(), RESIZE_DEBOUNCE_MS);
   }
   private onVisible(entries: IntersectionObserverEntry[]): void {
     const last = entries[entries.length - 1];

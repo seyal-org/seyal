@@ -2,6 +2,11 @@
 // translations. Every entry needs a native-speaker review before launch (reviewed:false; slice 12 gates on it).
 // Tamil is special: செயல் is an ordinary Tamil word meaning action, and it is where the name comes from.
 // Bengali is left out on purpose: the usual spelling collides with the word for jackal.
+// Font risk: Syriac, Ol Chiki, N'Ko, Tifinagh, Javanese (and to a lesser degree Thaana and Tibetan) are not in every
+// system font stack. The hero atlas draws every name with the visitor's fonts and leaves out any name whose glyphs
+// come out as the missing-glyph box or as nothing (atlas.ts isMissingGlyph), so no empty box is ever baked into the
+// word. Left-out names stay in the page's list of names. The lang tag carries the script subtag whenever the text is
+// not in the language's usual script (jv-Java); tests/langs.test.ts checks every tag against the text.
 // This module is data only (it ships in the hero chunk); the zod schema lives in langs-schema.ts.
 
 export type LangEntry = {
@@ -82,5 +87,5 @@ export const LANGS: readonly LangEntry[] = [
   { code: "nqo", language: "N’Ko", script: "N’Ko", text: "ߛߋߦߊߟ", lang: "nqo", reviewed: false },
   { code: "syr", language: "Syriac", script: "Syriac", text: "ܣܝܐܠ", lang: "syr", reviewed: false },
   { code: "sat", language: "Santali", script: "Ol Chiki", text: "ᱥᱮᱭᱟᱞ", lang: "sat", reviewed: false },
-  { code: "jv", language: "Javanese", script: "Javanese", text: "ꦱꦺꦪꦭ꧀", lang: "jv", reviewed: false },
+  { code: "jv", language: "Javanese", script: "Javanese", text: "ꦱꦺꦪꦭ꧀", lang: "jv-Java", reviewed: false },
 ];

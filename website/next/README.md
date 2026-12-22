@@ -57,6 +57,12 @@ The copy says "native terminal", not "fast": the plan requires an adjective like
   frame once and ignores the pointer; switching it on at runtime enables the shimmer without a reload.
 - **Terminal colours.** The window keeps the Graphite terminal palette in both page themes (a real terminal keeps its own colours).
   The light page theme only changes what surrounds it. This is a decision for review; `palette.ts` is the one place to change it.
+- **Failure handling.** A failed start disposes everything it created (observers, listeners, textures, program, and the GL
+  context itself) and the static word stays. The same happens if a later layout fails: atlas larger than the GPU's
+  `MAX_TEXTURE_SIZE` (or 2048), no 2d canvas. A lost context is not restored (the event is not cancelled): the static word
+  takes over. A change of device pixel ratio (`resolution` media query) rebuilds the canvas; scrolling hides the tooltip.
+  Names whose glyphs this machine lacks (the missing-glyph box, or nothing) are left out of the drawing by
+  `isMissingGlyph` in `atlas.ts` and stay in the list. Forced colours: the canvas is hidden and the word is plain text.
 - **Names.** `site/langs.ts` is the only data (typed, 64 entries; the zod schema in `site/langs-schema.ts` runs when the page is
   built and in the unit tests, and is not shipped to the browser). The hero shows one `<details>` list with `lang` on every
   name and `dir="rtl"` for right-to-left scripts. It replaces the mockup's visually hidden list.
@@ -133,7 +139,7 @@ and 35,000 B gzip of route-specific JS (including inline scripts) for every rout
 values for turbopack and webpack are recorded beside them. Raising either limit needs a PR that
 edits the numbers and states why. Chunks loaded later (dynamic imports) do not appear in the HTML. `npm run size` finds them as the files in
 `out/_next/static/chunks/` that no page references (legacy `noModule` polyfills excluded) and caps each one at
-`limits.lazyChunkCapGz` (35,000 B gzip). Today: the hero renderer 6.5 KB, the names data 1.7 KB, the palette 1.5 KB and one 3.5 KB chunk.
+`limits.lazyChunkCapGz` (35,000 B gzip) and compared with the recorded sizes (largest to largest, +10 percent; re-record with `npm run size:record` in the PR that grows one). Today: the hero renderer 7.4 KB, the names data 1.7 KB, the palette 1.5 KB and one 3.5 KB chunk.
 
 ## Pinned on purpose
 

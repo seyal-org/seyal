@@ -288,6 +288,7 @@
   color: var(--text-secondary);
 }
 
+/* TABLET_MAX_WIDTH in cellfield/decide.ts */
 @media (max-width: 820px) {
   .term {
     height: clamp(300px, 46svh, 420px);
@@ -305,7 +306,8 @@
   }
 }
 
-@media (max-width: 560px) {
+/* PHONE_MAX_WIDTH in cellfield/decide.ts */
+@media (max-width: 600px) {
   /* The word is one short line on a phone: give the body a fixed tall box and let the captions add height. */
   .term {
     height: auto;
@@ -333,5 +335,30 @@ html[data-theme='light'] .term {
   .term,
   .tip {
     display: none;
+  }
+}
+
+/* Forced colours (Windows high contrast): backgrounds and clipped text paint are dropped, so the word is plain
+   system-coloured text, the canvas is hidden and the buttons get borders. */
+@media (forced-colors: active) {
+  .herogl,
+  .tip {
+    display: none !important;
+  }
+  .tbody[data-layer='canvas'] .staticWord {
+    display: grid;
+  }
+  .staticWord::before,
+  .staticWord::after {
+    color: CanvasText;
+    background: none;
+    -webkit-background-clip: border-box;
+    background-clip: border-box;
+  }
+  .term {
+    border-color: CanvasText;
+  }
+  .btn {
+    border: 1px solid ButtonText;
   }
 }

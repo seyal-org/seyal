@@ -58,7 +58,7 @@ export function Hero() {
           <p className={styles.fine}>Preview. macOS Apple Silicon. No public release yet.</p>
         </div>
         <details className={styles.names}>
-          <summary>Seyal in {langs.length} scripts</summary>
+          <summary>Seyal in {langs.length} languages</summary>
           <p>The name written in each language. These are transliterations of the name, not translations.</p>
           <ul>
             {langs.map((l) => (

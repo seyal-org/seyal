@@ -23,10 +23,14 @@ export type HeroProfile = {
   readonly radius: number;
 };
 
+/** Breakpoints. Hero.module.css repeats these two numbers in its media queries (a test keeps them equal). */
+export const PHONE_MAX_WIDTH = 600;
+export const TABLET_MAX_WIDTH = 820;
+
 export function heroProfile(width: number, height: number, coarse: boolean): HeroProfile {
-  const phone = width <= 600 || (coarse && height <= 500);
+  const phone = width <= PHONE_MAX_WIDTH || (coarse && height <= 500);
   if (phone) return { fontPx: 7, silhouette: true, fill: 0.96, letterSpacing: 1, stroke: 2, radius: 10 };
-  if (width <= 820) return { fontPx: 10, silhouette: false, fill: 0.93, letterSpacing: -4, stroke: 6, radius: 6 };
+  if (width <= TABLET_MAX_WIDTH) return { fontPx: 10, silhouette: false, fill: 0.93, letterSpacing: -4, stroke: 6, radius: 6 };
   return { fontPx: 13, silhouette: false, fill: 0.9, letterSpacing: -4, stroke: 6, radius: 8 };
 }
 

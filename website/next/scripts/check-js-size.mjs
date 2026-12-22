@@ -7,7 +7,7 @@
 // one, which slightly overstates them against a gzipped HTML document; that gap is accepted. Scripts
 // that load later (dynamic imports) are not in any HTML. Every chunk in out/_next/static/chunks that no page
 // references is a lazy chunk (home hero renderer, palette, ...); each one is capped separately
-// (`lazyChunkCapGz`), so the hero renderer cannot grow into the first load unnoticed.
+// (`lazyChunkCapGz`) and compared with the recorded sizes (+10 percent), so the hero renderer cannot grow unnoticed.
 // Usage: node scripts/check-js-size.mjs                       (after `npm run build`)
 //        node scripts/check-js-size.mjs --record [--bundler turbopack|webpack]
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
@@ -87,6 +87,16 @@ if (args.includes('--record')) {
   for (const [r, n] of Object.entries(routes)) if (n > perRouteCapGz) problems.push(`route ${r}: ${n} B gz of route-specific JS exceeds the ${perRouteCapGz} B cap`);
   for (const [p, n] of Object.entries(lazy)) if (n > lazyChunkCapGz) problems.push(`lazy chunk ${p}: ${n} B gz exceeds the ${lazyChunkCapGz} B cap`);
   if (lazyFiles.length === 0) problems.push('no lazy chunks found: the hero renderer and palette must load on demand');
+  // Loose check against the recorded numbers: chunk names are hashed, so compare largest to largest, +10 percent.
+  const recorded = prior.measured?.[process.env.SIZE_BUNDLER ?? 'turbopack']?.lazyChunksGz;
+  if (recorded) {
+    const now = Object.values(lazy).sort((a, b) => b - a);
+    now.forEach((n, i) => {
+      const r = recorded[i];
+      if (r === undefined) problems.push(`lazy chunk of ${n} B gz is not in the recorded baseline: run npm run size:record in this PR and say why`);
+      else if (n > Math.ceil(r * 1.1)) problems.push(`lazy chunk #${i + 1} is ${n} B gz, more than 10 percent over the recorded ${r} B: re-record in this PR and say why`);
+    });
+  }
   console.log(`lazy chunks (gz): ${Object.values(lazy).sort((a, b) => b - a).join(', ')} / ${lazyChunkCapGz} each`);
   console.log(`shared ${shared} B gz / ${sharedAllowanceGz}; ${Object.entries(routes).map(([r, n]) => `${r} ${n}`).join(', ')} / ${perRouteCapGz} per route (${pages.length} routes)`);
   if (problems.length) { console.error(`FAILED:\n  ${problems.join('\n  ')}`); process.exit(1); }

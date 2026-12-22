@@ -1,7 +1,9 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { LANGS } from '@site/langs.ts';
-import { atlasKey, BASE, BASE_INDEX, GAP, graphemes, planUnits, WORD_MODE, type Script } from '@/components/scenes/cellfield/atlas';
-import { decideMode, dprCap, heroProfile } from '@/components/scenes/cellfield/decide';
+import { ATLAS_MAX, atlasFits, atlasKey, BASE, BASE_INDEX, GAP, graphemes, isMissingGlyph, planUnits, TOFU_PROBES, WORD_MODE, type Script } from '@/components/scenes/cellfield/atlas';
+import { PHONE_MAX_WIDTH, TABLET_MAX_WIDTH, decideMode, dprCap, heroProfile } from '@/components/scenes/cellfield/decide';
 import { fitWord, inkBounds, MASK_THRESHOLD, sampleCoverage } from '@/components/scenes/cellfield/mask';
 import { Buf, paintHero, PROMPT, scriptOrder, tint } from '@/components/scenes/cellfield/scene';
 
@@ -176,5 +178,46 @@ describe('hero scene', () => {
     paintHero(b, 0.6, input);
     expect(Array.from(a.g)).toEqual(Array.from(b.g));
     expect(Array.from(a.bg)).toEqual(Array.from(b.bg));
+  });
+});
+
+describe('missing-glyph guard', () => {
+  // A fake rasteriser: each character has a "shape"; the font stack draws BOX for anything it has no glyph for.
+  const shapes: Record<string, string> = { ' ': 'blank', S: 'S', e: 'e', 'ܣ': 'syr1', 'ܝ': 'syr2' };
+  const BOXCH = (ch: string) => (ch in shapes ? shapes[ch] : 'BOX');
+  const raster = (t: string) => `${t.length}:${Array.from(t).map(BOXCH).join('+')}`;
+
+  it('flags a name that draws the box for any character', () => {
+    expect(isMissingGlyph('Se', raster)).toBe(false);
+    expect(isMissingGlyph('ܣܝ', raster)).toBe(false);
+    expect(isMissingGlyph('ꦱꦺ', raster)).toBe(true);
+    expect(isMissingGlyph('Seꦱ', raster)).toBe(true);
+  });
+  it('flags a name that draws nothing', () => {
+    const blank = (t: string) => (t.trim() === '' || t === 'x' ? 'blank' : 'ink');
+    expect(isMissingGlyph('x', blank)).toBe(true);
+  });
+  it('does nothing when the stack draws nothing for the probes (no box to compare against)', () => {
+    const silent = (t: string) => (Array.from(t).some((c) => c === '\u{10FFFF}' || c === '\uFFFF' || c === '\u{F0000}') || t === ' ' ? 'blank' : `ink:${t}`);
+    expect(isMissingGlyph('ꦱꦺ', silent)).toBe(false);
+  });
+  it('probes are code points that no font covers', () => {
+    expect(TOFU_PROBES.length).toBeGreaterThan(1);
+    for (const p of TOFU_PROBES) expect(/\p{Cn}|\p{Co}/u.test(p)).toBe(true);
+  });
+});
+
+describe('atlas limits and breakpoints', () => {
+  it('fits only within the texture limit', () => {
+    expect(atlasFits(512, 432, 2048)).toBe(true);
+    expect(atlasFits(2049, 100, 2048)).toBe(false);
+    expect(atlasFits(100, 4096, 2048)).toBe(false);
+    expect(ATLAS_MAX).toBe(2048);
+  });
+  it('the stylesheet uses the same breakpoints as the profile', () => {
+    const css = readFileSync(join(process.cwd(), 'src/components/scenes/Hero.module.css'), 'utf8');
+    expect(css).toContain(`@media (max-width: ${PHONE_MAX_WIDTH}px)`);
+    expect(css).toContain(`@media (max-width: ${TABLET_MAX_WIDTH}px)`);
+    expect(css).not.toContain('560px');
   });
 });

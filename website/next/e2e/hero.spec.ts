@@ -63,7 +63,7 @@ test.describe('hero without JavaScript', () => {
     await expect(page.getByText('Seyal is a native terminal for everyday command-line work.')).toBeVisible();
     await expect(page.getByText('Preview. macOS Apple Silicon. No public release yet.')).toBeVisible();
     await expect(page.getByText('Seyal is Tamil for action')).toBeVisible();
-    await page.getByText('Seyal in 64 scripts').click();
+    await page.getByText('Seyal in 64 languages').click();
     await expect(page.locator('details li')).toHaveCount(64);
     await expect(page.locator('li [lang="ta"]')).toHaveText('செயல்');
     const word = await page.locator('[data-word]').evaluate((e) => getComputedStyle(e, '::after').content);
@@ -102,7 +102,7 @@ test.describe('hero canvas', () => {
     expect(lcp.tag).toBe('H1');
   });
 
-  test('draws nothing and schedules no frames while idle', async ({ page }) => {
+  test('draws nothing and schedules no frames while idle (5 s)', async ({ page }) => {
     const frames = await countFrames(page);
     await gotoReady(page, '/');
     await expect(idle(page)).toBeAttached({ timeout: 15_000 });
@@ -110,7 +110,7 @@ test.describe('hero canvas', () => {
     const before = await frames.read();
     expect(before.draws).toBeGreaterThan(0);
     await frames.reset();
-    await page.waitForTimeout(3000);
+    await page.waitForTimeout(5000);
     expect(await frames.read()).toEqual({ raf: 0, draws: 0 });
   });
 
@@ -150,6 +150,117 @@ test.describe('hero canvas', () => {
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
     expect(watch.errors).toEqual([]);
     expect(await watch.violations()).toEqual([]);
+  });
+
+  test('a failed start leaks nothing: static word, lost GL context, no stray listeners or errors', async ({ page }) => {
+    await page.addInitScript(() => {
+      // The 2d canvas fails after the GL context, observers and listeners exist: the late-failure path.
+      const orig = HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, type: string, ...rest: unknown[]) {
+        if (type === '2d') return null;
+        return (orig as (...a: unknown[]) => unknown).call(this, type, ...rest);
+      } as typeof HTMLCanvasElement.prototype.getContext;
+    });
+    const watch = await watchViolations(page);
+    await gotoReady(page, '/');
+    await expect(page.locator('[data-layer="static"]')).toBeAttached();
+    await page.waitForTimeout(2500);
+    await expect(page.locator('[data-word]')).toBeVisible();
+    expect(await page.locator('canvas').evaluate((c) => ((c as HTMLCanvasElement).getContext('webgl2') as WebGL2RenderingContext).isContextLost())).toBe(true);
+    // the pointer listeners are gone: moving over the window never shows a tooltip
+    const box = (await page.locator('[data-layer]').boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.move(box.x + box.width / 2 + 40, box.y + box.height / 2);
+    await expect(page.locator('[data-show]')).toHaveCount(0);
+    expect(watch.errors).toEqual([]);
+  });
+
+  test('an atlas larger than the GPU texture limit falls back to the static word', async ({ page }) => {
+    await page.addInitScript(() => {
+      const orig = WebGL2RenderingContext.prototype.getParameter;
+      WebGL2RenderingContext.prototype.getParameter = function (this: WebGL2RenderingContext, p: number) {
+        return p === this.MAX_TEXTURE_SIZE ? 64 : orig.call(this, p);
+      };
+    });
+    const watch = await watchViolations(page);
+    await gotoReady(page, '/');
+    await page.waitForTimeout(2500);
+    await expect(page.locator('[data-layer="static"]')).toBeAttached();
+    await expect(page.locator('[data-word]')).toBeVisible();
+    expect(watch.errors).toEqual([]);
+  });
+
+  test('a lost context is not restored: the static word stays after restoreContext', async ({ page }) => {
+    await gotoReady(page, '/');
+    await expect(live(page)).toBeAttached({ timeout: 15_000 });
+    await page.evaluate(() => {
+      const ext = document.querySelector('canvas')?.getContext('webgl2')?.getExtension('WEBGL_lose_context');
+      ext?.loseContext();
+      setTimeout(() => ext?.restoreContext(), 100);
+    });
+    await expect(page.locator('[data-layer="static"]')).toBeAttached();
+    await page.waitForTimeout(800);
+    await expect(page.locator('[data-layer="static"]')).toBeAttached();
+    await expect(page.locator('[data-word]')).toBeVisible();
+  });
+
+  test('the tooltip goes away when the page scrolls', async ({ page }) => {
+    await gotoReady(page, '/');
+    await expect(idle(page)).toBeAttached({ timeout: 15_000 });
+    const box = (await page.locator('canvas').boundingBox())!;
+    let found = false;
+    for (let x = box.x + box.width * 0.12; x < box.x + box.width * 0.9 && !found; x += 17) {
+      await page.mouse.move(x, box.y + box.height * 0.5);
+      found = (await page.locator('[data-show]').count()) > 0;
+    }
+    expect(found).toBe(true);
+    await page.evaluate(() => window.scrollBy(0, 40));
+    await expect(page.locator('[data-show]')).toHaveCount(0);
+  });
+
+  test('a change of pixel ratio rebuilds the canvas at the new density', async ({ page }) => {
+    // Headless Chromium does not fire resolution media-query events when the ratio is emulated, so the page's
+    // listener is captured and fired by hand after the emulated change.
+    await page.addInitScript(() => {
+      const w = window as unknown as { __dprListeners: (() => void)[]; __fireDpr: () => void };
+      w.__dprListeners = [];
+      w.__fireDpr = () => w.__dprListeners.forEach((l) => l());
+      const mm = window.matchMedia.bind(window);
+      window.matchMedia = (q: string) => {
+        const m = mm(q);
+        if (q.startsWith('(resolution:')) {
+          const add = m.addEventListener.bind(m) as (t: string, l: EventListenerOrEventListenerObject) => void;
+          m.addEventListener = ((t: string, l: EventListenerOrEventListenerObject) => {
+            if (t === 'change') w.__dprListeners.push(() => (typeof l === 'function' ? l(new Event('change')) : l.handleEvent(new Event('change'))));
+            else add(t, l);
+          }) as typeof m.addEventListener;
+        }
+        return m;
+      };
+    });
+    await page.setViewportSize({ width: 1200, height: 800 });
+    await gotoReady(page, '/');
+    await expect(idle(page)).toBeAttached({ timeout: 15_000 });
+    const css = await page.locator('canvas').evaluate((c) => c.clientWidth);
+    const before = await page.locator('canvas').evaluate((c) => (c as HTMLCanvasElement).width);
+    expect(before).toBe(css);
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1200, height: 800, deviceScaleFactor: 2, mobile: false });
+    await expect.poll(() => page.evaluate(() => window.devicePixelRatio)).toBe(2);
+    await page.evaluate(() => (window as unknown as { __fireDpr: () => void }).__fireDpr());
+    await expect.poll(() => page.locator('canvas').evaluate((c) => (c as HTMLCanvasElement).width), { timeout: 15_000 }).toBeGreaterThan(before * 1.8);
+    await expect(page.locator('[data-layer="canvas"]')).toBeAttached();
+  });
+
+  test('forced colours: the word is plain system-coloured text and the canvas is hidden', async ({ page }) => {
+    await page.emulateMedia({ forcedColors: 'active' });
+    await gotoReady(page, '/');
+    await expect(live(page)).toBeAttached({ timeout: 15_000 });
+    await expect(page.locator('canvas')).toBeHidden();
+    await expect(page.locator('[data-word]')).toBeVisible();
+    const color = await page.locator('[data-word]').evaluate((e) => getComputedStyle(e, '::after').color);
+    expect(color).not.toBe('rgba(0, 0, 0, 0)');
+    expect(color).not.toBe('transparent');
   });
 
   test('stays on the static word when WebGL2 is missing', async ({ page }) => {

@@ -42,7 +42,7 @@ describe('Home hero (server-rendered content)', () => {
     const { container } = renderHome();
     const details = container.querySelectorAll('details');
     expect(details).toHaveLength(1);
-    expect(within(details[0] as HTMLElement).getByText('Seyal in 64 scripts')).toBeInTheDocument();
+    expect(within(details[0] as HTMLElement).getByText('Seyal in 64 languages')).toBeInTheDocument();
     const items = details[0]?.querySelectorAll('li') ?? [];
     expect(items).toHaveLength(64);
     const ar = container.querySelector('li [lang="ar"]');

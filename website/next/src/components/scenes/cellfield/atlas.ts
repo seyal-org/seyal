@@ -6,6 +6,9 @@ import type { LangEntry } from '@site/langs.ts';
 export const TCOLS = 32;
 export const MONO = 'ui-monospace,"SF Mono",SFMono-Regular,Menlo,Monaco,Consolas,monospace';
 export const SANS = 'ui-sans-serif,-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif';
+/** The largest atlas side the hero will build. Bigger than the GPU allows (or this cap) falls back to the static word. */
+export const ATLAS_MAX = 2048;
+export const atlasFits = (w: number, h: number, max: number): boolean => w <= max && h <= max;
 export const GAP = '\u00b7';
 export const BASE: readonly string[] = [...Array.from({ length: 95 }, (_, i) => String.fromCharCode(32 + i)), GAP];
 export const BASE_INDEX: ReadonlyMap<string, number> = new Map(BASE.map((c, i) => [c, i]));
@@ -22,6 +25,50 @@ export function graphemes(text: string): string[] {
   } catch {
     return Array.from(text);
   }
+}
+
+/**
+ * Missing-glyph guard. A font stack without a script draws its "missing glyph" box (or nothing). Those probes are
+ * code points no font covers; whatever the stack draws for them is the box. A name is unusable when it draws
+ * nothing at all or when any of its characters draws exactly that box. `raster` returns a signature of the
+ * pixels (width and ink hash) for a string in a fixed font stack.
+ */
+export const TOFU_PROBES: readonly string[] = ['\u{10FFFF}', '\uFFFF', '\u{F0000}'];
+
+export function isMissingGlyph(text: string, raster: (t: string) => string, probes: readonly string[] = TOFU_PROBES): boolean {
+  const blank = raster(' ');
+  const boxes = new Set(probes.map(raster));
+  boxes.delete(blank);
+  if (raster(text) === blank) return true;
+  return Array.from(text).some((ch) => boxes.has(raster(ch)));
+}
+
+/** Pixel signature of a string drawn at `fs` px: rounded width and an FNV-1a hash of the non-zero alpha. */
+function signatureRaster(fs: number, family: string, lang: string): (t: string) => string {
+  const cv = document.createElement('canvas');
+  cv.width = Math.ceil(fs * 8);
+  cv.height = Math.ceil(fs * 2);
+  const g = cv.getContext('2d', { willReadFrequently: true });
+  if (!g) throw new Error('2d canvas unavailable');
+  const cache = new Map<string, string>();
+  return (t) => {
+    const hit = cache.get(t);
+    if (hit !== undefined) return hit;
+    g.clearRect(0, 0, cv.width, cv.height);
+    g.font = `500 ${fs}px ${family}`;
+    (g as unknown as { lang: string }).lang = lang;
+    g.fillStyle = '#fff';
+    g.textBaseline = 'alphabetic';
+    g.fillText(t, Math.ceil(fs * 0.5), Math.ceil(fs * 1.4));
+    const d = g.getImageData(0, 0, cv.width, cv.height).data;
+    let h = 2166136261;
+    for (let i = 3; i < d.length; i += 4) {
+      h = Math.imul(h ^ (d[i] ?? 0), 16777619);
+    }
+    const sig = `${Math.round(g.measureText(t).width * 10)}:${h >>> 0}`;
+    cache.set(t, sig);
+    return sig;
+  };
 }
 
 export type Unit = { readonly t: string; readonly tiles: number };
@@ -55,6 +102,8 @@ export type Atlas = {
   readonly ch: number;
   readonly rows: number;
   readonly scripts: Script[];
+  /** Codes left out of the drawing because this machine has no glyphs for them (they stay in the page's name list). */
+  readonly dropped: string[];
 };
 
 export function makeAtlas(langs: readonly LangEntry[], dpr: number, fontPx: number, lineHeight: number): Atlas {
@@ -65,7 +114,21 @@ export function makeAtlas(langs: readonly LangEntry[], dpr: number, fontPx: numb
   const cw = Math.ceil(m.measureText('M').width);
   const ch = Math.round(fs * lineHeight);
   let next = BASE.length;
-  const scripts: Script[] = langs.map((n) => {
+  const rasters = new Map<string, (t: string) => string>();
+  const usable = (n: LangEntry): boolean => {
+    const fam = n.script === 'Latin' ? MONO : SANS;
+    const key = `${fam}|${n.lang}`;
+    let r = rasters.get(key);
+    if (!r) rasters.set(key, (r = signatureRaster(fs, fam, n.lang)));
+    return !isMissingGlyph(n.text, r);
+  };
+  const dropped: string[] = [];
+  const kept = langs.filter((n) => {
+    const ok = usable(n);
+    if (!ok) dropped.push(n.code);
+    return ok;
+  });
+  const scripts: Script[] = kept.map((n) => {
     const fam = n.script === 'Latin' ? MONO : SANS;
     m.font = `500 ${fs}px ${fam}`;
     (m as unknown as { lang: string }).lang = n.lang;
@@ -133,5 +196,5 @@ export function makeAtlas(langs: readonly LangEntry[], dpr: number, fontPx: numb
       }
     }
   }
-  return { key: atlasKey({ dpr, fontPx, lineHeight, langs }), canvas, cw, ch, rows, scripts };
+  return { key: atlasKey({ dpr, fontPx, lineHeight, langs }), canvas, cw, ch, rows, scripts, dropped };
 }
