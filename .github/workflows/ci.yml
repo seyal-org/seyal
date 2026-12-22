@@ -124,6 +124,8 @@ jobs:
       - run: npx playwright install --with-deps chromium
       # The suite also serves the two analytics variants (console, plausible); the default build comes last and stays in out/.
       - run: npm run e2e:variants
+      # The analytics-on build carries the trigger in the shared bundle: it must stay within the same allowance.
+      - run: OUT_DIR=out-plausible npm run size
       - run: npm run build
       - run: npm run e2e
       - if: failure()

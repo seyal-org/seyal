@@ -1,7 +1,7 @@
 // Serve out/ on 127.0.0.1 for local review. Honors BASE_PATH (the prefix is stripped before lookup) and OUT_DIR (default out; e2e uses out-console and out-plausible).
 import { createServer } from 'node:http';
 import { existsSync, readFileSync, statSync } from 'node:fs';
-import { dirname, extname, join, normalize } from 'node:path';
+import { dirname, extname, isAbsolute, join, normalize, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const out = join(dirname(fileURLToPath(import.meta.url)), '..', process.env.OUT_DIR ?? 'out');
@@ -15,7 +15,9 @@ createServer((req, res) => {
   let path = decodeURIComponent((req.url ?? '/').split('?')[0] ?? '/');
   if (base && path.startsWith(base)) path = path.slice(base.length) || '/';
   let file = normalize(join(out, path));
-  if (!file.startsWith(out)) { res.writeHead(403).end(); return; }
+  // Containment by relative path, not a string prefix (`out-console` starts with `out`) and separator-safe.
+  const rel = relative(out, file);
+  if (rel.startsWith('..') || isAbsolute(rel)) { res.writeHead(403).end(); return; }
   if (existsSync(file) && statSync(file).isDirectory()) file = join(file, 'index.html');
   if (!existsSync(file)) { file = join(out, '404.html'); res.statusCode = 404; }
   res.setHeader('content-type', file.endsWith('sitemap.xml') ? 'application/xml; charset=utf-8' : (types[extname(file)] ?? 'application/octet-stream'));

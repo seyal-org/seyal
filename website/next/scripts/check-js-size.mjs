@@ -77,7 +77,8 @@ if (args.includes('--record')) {
   const next = {
     unit: 'bytes, gzip level 9',
     next: JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).dependencies.next,
-    limits: prior.limits ?? { sharedAllowanceGz: 143000, perRouteCapGz: 35000, lazyChunkCapGz: 35000 },
+    limits: prior.limits ?? { sharedAllowanceGz: 146000, perRouteCapGz: 35000, lazyChunkCapGz: 35000 },
+    ...(prior.decisions ? { decisions: prior.decisions } : {}),
     measured: { ...(prior.measured ?? {}), [bundler]: measured },
   };
   writeFileSync(baselinePath, `${JSON.stringify(next, null, 2)}\n`);

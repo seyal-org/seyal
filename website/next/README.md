@@ -168,7 +168,7 @@ steady. Marks like `[[g:text]]` become classed spans; nothing is set as HTML. Sc
   the table and for a listed tag missing from Git (a shallow clone; CI checks out with `fetch-depth: 0`; set
   `RELEASES_ALLOW_SHALLOW=1` for a local scratch build only). A public state needs `evidence` (the tag's release page and the date
   checked) and only public entries may carry notes; the schema and tests enforce both.
-- `deriveDownloadState` gives `no-public-release | preview-available | stable`. `site/download.ts` `installOptions` is the only
+- `deriveDownloadState` gives `no-public-release | prerelease-available | stable`. `site/download.ts` `installOptions` is the only
   source of install commands and archive links and returns nothing without a public release; the Download page, a build-from-source
   pointer (README commands) and links to follow progress are what remains. Tests render all three states and grep the HTML.
 - The footer pin comes from the same data: a public release names its tag, otherwise `main @ <commit>` (development build).
@@ -195,7 +195,7 @@ Everything below is generated from the typed registries at build time (no runtim
   link and, where a twin exists, `<link rel=alternate type=text/markdown>`. Marketing pages come from `MARKETING_SEO`; docs and blog pages pass their frontmatter. Layout no longer sets `noindex`;
   only `/404` and redirect stubs are noindex.
 - **Social images**: `public/og/{default,docs,blog}.png` (1200 by 630), one per page type, made by `node scripts/make-og.mjs` (sharp) from the wordmark cells and a 5 by 7 cell bitmap for the DOCS and BLOG labels, so no font is involved. `site/og-sources.json` records the SVG hash; `tests/og.test.ts` and `npm run og:check` verify it. Provenance: `ASSETS.md`.
-- **Generated at postbuild** (`site/discovery-emit.ts`): `robots.txt` (from `site/crawlers.ts`: search, retrieval and training crawlers all allowed, `/_next/` and `/404` disallowed, sitemap listed), `sitemap.xml`
+- **Generated at postbuild** (`site/discovery-emit.ts`): `robots.txt` (from `site/crawlers.ts`: search, retrieval and training crawlers all allowed, only `/404` disallowed, sitemap listed; `/_next/` is allowed, see the plan deviations below), `sitemap.xml`
   (one file, about 50 URLs; docs `lastmod` is the git commit date, posts use their own date, other pages have none), `llms.txt` (llmstxt.org shape, status line from release data), `llms-full.txt`
   (every docs twin in llms.txt order, each after a `Source:` URL; cap 1,000,000 bytes, build fails above it), `.well-known/security.txt` (RFC 9116; Contact is parsed from `SECURITY.md`; Expires is the build date + 300 days, `SOURCE_DATE_EPOCH` fixes it; Canonical is the host-root URL),
   `.nojekyll`, and `/raw/{home,features,download,security,faq,about,privacy}.md` from the same data as the pages. The docs twins (`/raw/<path>.md`) are unchanged.
@@ -209,12 +209,15 @@ Everything below is generated from the typed registries at build time (no runtim
 - **Plan deviations (slice 8)**: (1) PRODUCTION-PLAN section 4 disallows `/_next/` in robots.txt; owner decision 2026-12-22: it is not disallowed, because crawlers need the CSS and JavaScript to render pages (only `/404` is). (2) The title separator is ` | ` (`FAQ | Seyal`), not the plan's ` · `, matching the shell slices; one constant in `site/seo.ts`. (3) One `sitemap.xml`, not an index with three children.
 - **Rich results**: FAQPage and SoftwareApplication are emitted for machines, not for a rich result. Search engines limit FAQ rich results to a few authoritative sites, and SoftwareApplication is eligible only with a rating or an offer, both deliberately absent. Run the Rich Results Test and a schema validator by hand before launch (not done in this slice).
 - **security.txt**: Canonical is always `SITE_URL` + `/.well-known/security.txt` (the only place RFC 9116 accepts it), also when `BASE_PATH` is set, where the file is emitted under the base path but is not effective. `Expires` is build date + 300 days. `scripts/check-security-txt-fresh.mjs <URL|file> [--days 30]` fails when a file expires sooner (unit tested); `ci-extended.yml` runs it weekly against the repository variable `SECURITY_TXT_URL` and skips while it is unset. Setting that variable to the deployed URL is part of slice 12.
+- **Further plan deviations, recorded 2026-12-23**: (a) `/changelog.xml` (plan section 4, an Atom feed of public releases) is not built: there is no public release, so it would be an empty feed; the blog feed exists at `/blog/feed.xml`. Add it with the first public release. (b) OSV-Scanner is not in `ci-security.yml` and no OSV action or binary is used elsewhere in this repository; the gates are the licence check, `npm audit` (high and critical block, moderate weekly) and the lockfile integrity check. (c) No `SearchAction` JSON-LD: the site search is a palette, not a URL template. (d) The required `docs` CI job checks out the full history (`fetch-depth: 0`, for git-derived dates) and has a 20 minute timeout, because it runs the Astro docs gate plus the install and build of this directory; watch its duration when adding checks there (the heavy ones belong in `site-e2e` and `site-quality`).
 - **RSC payloads**: the static export also writes `index.txt`, `__next.*.txt` files beside each page (React Server Component data for client navigation). They are not pages, are not in the sitemap or llms.txt, and nothing links to them as documents; they are not blocked in robots.txt (the client fetches them) and are text, so they pass the truth lint like any other text file.
 - **Content types**: `site/policy.ts` `TYPED_FILES` and `RAW_PREFIX` give the discovery files `text/plain; charset=utf-8` (sitemap `application/xml`) and the twins `text/markdown; charset=utf-8` in `_headers` (Cloudflare, Netlify), `vercel.json` and nginx (`charset utf-8`, `charset_types`, a location per twin with its canonical `Link`). GitHub Pages serves `.md` as it chooses.
 - **Checks in CI**: `npm test` always runs the SEO rules on a synthetic tree (`tests/seo-fixture.ts`) at the root and under `/seyal`, breaking one thing at a time; `check-seo` reads the origin and base path from the build, and the docs job also builds with `BASE_PATH=/seyal` and checks that.
 - **Not built**: `docs/index.json`, sitemap index with child files, `humans.txt` (the plan skips it), `/agents.md` (not in the plan), per-post OG images, Search Console and Bing verification tags.
 
 ## Security policy and host files
+
+Redirect precedence by host: Vercel runs `redirects` before the file system and nginx matches the exact `location =` before `try_files`, so the stub files never shadow them; Netlify needs `301!` (emitted).
 
 `site/policy.ts` holds the CSP, security headers, cache rules and redirects. After `next build`,
 `scripts/postbuild.mjs` (npm `postbuild`) rewrites every page with a `<meta http-equiv="Content-Security-Policy">`
@@ -224,7 +227,7 @@ are `'self'` only), writes meta-refresh stubs for `REDIRECTS`, and writes the fi
 | `HOST_TARGET` | Output |
 |---|---|
 | `generic`, `github-pages` (default) | meta CSP and redirect stubs only |
-| `cloudflare`, `netlify` | `out/_headers`, `out/_redirects` |
+| `cloudflare`, `netlify` | `out/_headers`, `out/_redirects` (Netlify: every rule is `301!`, forced, because each legacy URL also exists as a stub file and an unforced rule loses to a file; Cloudflare Pages keeps the plain `301`, its precedence over an existing file is unverified, and the stub's meta refresh and script are the fallback there) |
 | `vercel` | `deploy/vercel.json`; copy it to the Vercel project root as `vercel.json` (the directory Vercel treats as the project, which is `website/` after cutover) |
 | `nginx` | `deploy/nginx.conf` (include in a `server` block; with `BASE_PATH` map `out/` to that path) |
 
@@ -369,7 +372,8 @@ split the same page measured 390 to 690 ms. On this machine single runs ranged f
 Everything beyond HTML, CSS and the skip link is enhancement: WebGL2 (hero), `Intl.Segmenter` (Firefox before 125 has none; the hero falls back to
 code-point splitting inside the renderer), `requestIdleCallback` (absent in Safari; a timer is used) and `scheduler.yield` (a timer is used) all have fallbacks.
 `e2e/browsers/smoke.spec.ts` runs home, slider, board, docs and palette, theme and motion toggles, no-JS content and overflow in WebKit and Firefox.
-Playwright's WebKit is not Safari; manual Safari checks on macOS stay on the launch checklist. Results of this slice: see "Results" below.
+Playwright's WebKit is not Safari; manual Safari checks on macOS stay on the launch checklist. 
+Results of this slice (2026-12-23): WebKit smoke 7 of 7 passed. Firefox: **not run**, Playwright's Firefox could not launch on the test Mac ("Could not find profile folder"); run `npm run e2e:browsers` on a machine where it starts.
 
 **Visual regression.** `e2e/visual/visual.spec.ts` takes full-page screenshots of home, features, a docs page, a blog post, download and privacy at 390 and
 1440 px in dark and light (motion off), plus hero and board under forced colors. The hero's WebGL layer and the commit-dependent footer line are masked; nothing else is.
@@ -377,7 +381,7 @@ Baselines (`e2e/visual/__screenshots__`) are only valid in the pinned container
 `mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199` (tag = the `@playwright/test` version, digest pins
 the bytes): `npm run e2e:visual:docker` compares, `npm run e2e:visual:docker -- --update-snapshots` refreshes. The spec refuses to run outside Linux. Never refresh a
 baseline to make a failure pass: read every changed image in the report and commit only intended changes. Raise the Playwright version and the image together.
-VISUAL_STATUS
+**Visual baselines: NOT generated.** The mechanism is committed, but the pinned amd64 image (about 3.6 GB) was not pulled: the disk was full and no Docker daemon was running (OrbStack socket missing). Generate them with `npm run e2e:visual:docker -- --update-snapshots`, review every image, then commit.
 
 **Accessibility beyond axe.** `a11y-deep.spec.ts` found and this slice fixed: stand-alone "Source:" links on /features/ were 22 px high (now 24 px, 44 px on
 coarse pointers); at 320 px with text at 200 % every page scrolled horizontally (title-bar links did not wrap; single-column grids without `minmax(0, 1fr)`
@@ -392,7 +396,7 @@ HTML must revalidate. GitHub Pages cannot set headers and serves a fixed 10 minu
 
 ## JS size budget
 
-`size-baseline.json` holds the limits: 143,000 B gzip of shared framework JS (raised from 140,000 in slice 2; measured 142,662). The root layout now carries `next/link` (client navigation and prefetch, about 2.8 KB), the title bar, preferences and the palette trigger. `MotionConfig` is only about 0.2 KB. Raising it again needs a PR that says why (what every route loads)
+`size-baseline.json` holds the limits: 146,000 B gzip of shared framework JS (raised from 140,000 in slice 2 and from 143,000 on 2026-12-23; measured 142,524 for the default build and 142,756 for the analytics-on build, which CI and `make site-next-check` now also measure with `OUT_DIR=out-plausible npm run size`). **Decision 2026-12-23:** the analytics-on build had 244 B of headroom under 143,000 after the only real saving found (dropping the unused `motion` package and its `MotionConfig`, -219 B), so the allowance moved to 146,000; per-route and lazy-chunk caps stay at 35,000. The root layout now carries `next/link` (client navigation and prefetch, about 2.8 KB), the title bar, preferences and the palette trigger. `MotionConfig` is only about 0.2 KB. Raising it again needs a PR that says why (what every route loads)
 and 35,000 B gzip of route-specific JS (including inline scripts) for every route in `out/`. Measured
 values for turbopack and webpack are recorded beside them. Raising either limit needs a PR that
 edits the numbers and states why. Chunks loaded later (dynamic imports) do not appear in the HTML. `npm run size` finds them as the files in

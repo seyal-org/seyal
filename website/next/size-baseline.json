@@ -2,7 +2,7 @@
   "unit": "bytes, gzip level 9",
   "next": "16.5.3",
   "limits": {
-    "sharedAllowanceGz": 143000,
+    "sharedAllowanceGz": 146000,
     "perRouteCapGz": 35000,
     "lazyChunkCapGz": 35000
   },
@@ -84,5 +84,9 @@
         "/": 2015
       }
     }
-  }
+  },
+  "decisions": [
+    "2026-12-23 (slice 10 follow-up): shared allowance raised 143,000 -> 146,000 B gz. The analytics-on (plausible) build measured 142,756 B against 143,000 (244 B headroom) after removing the unused MotionConfig/motion package (-219 B); the default build measured 142,524 B. The ceiling now has about 3,200 B over the analytics-on build. Per-route (35,000) and lazy-chunk (35,000) caps unchanged.",
+    "2026-12-22 (slice 2 review): 140,000 -> 143,000 (next/link kept, about 2.8 KB)."
+  ]
 }
