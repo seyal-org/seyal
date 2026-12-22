@@ -336,3 +336,39 @@ fn an_agent_success_is_keyed_by_its_report_and_questions_cannot_be_cleared() {
         .unwrap_err();
     assert_eq!(e.code, "not_found");
 }
+
+#[test]
+fn attention_jump_leaves_the_waiting_pane_focused_across_workspaces() {
+    let rt = Runtime::new();
+    let one = rt
+        .call("workspace.create", json!({"name": "One", "focus": true}))
+        .unwrap();
+    rt.call(
+        "tab.create",
+        json!({"workspace": one["workspace"], "argv": ["/bin/sh"]}),
+    )
+    .unwrap();
+    let agent = rt
+        .call(
+            "agent.start",
+            json!({"name": "asks", "kind": "standin", "placement": "split",
+                "argv": ["/bin/sh", "-c", "read -r _"]}),
+        )
+        .unwrap();
+    rt.call("agent.report", json!({"agent": "asks", "state": "blocked"}))
+        .unwrap();
+    let two = rt
+        .call("workspace.create", json!({"name": "Two", "focus": true}))
+        .unwrap();
+    rt.call(
+        "tab.create",
+        json!({"workspace": two["workspace"], "argv": ["/bin/sh"]}),
+    )
+    .unwrap();
+    let before = rt.call("panel.state", json!({"processes": false})).unwrap();
+    assert_ne!(before["focused"]["pane"], agent["pane"]);
+    let jumped = rt.call("attention.jump", json!({})).unwrap();
+    assert_eq!(jumped["pane"], agent["pane"]);
+    let after = rt.call("panel.state", json!({"processes": false})).unwrap();
+    assert_eq!(after["focused"]["pane"], agent["pane"]);
+}
