@@ -133,8 +133,8 @@ fn printable(v: &str, max: usize) -> bool {
     !v.trim().is_empty() && v.chars().count() <= max && !v.chars().any(char::is_control)
 }
 
-/// Checks one field of a table; the message says what it must be.
-pub fn check_field(field: &str, value: &Value) -> Result<(), String> {
+/// Checks one field of a table: `None` when it is valid, else what it must be.
+pub fn check_field(field: &str, value: &Value) -> Option<String> {
     let list = |max_chars: usize| -> Result<(), String> {
         let items = value
             .as_array()
@@ -153,7 +153,7 @@ pub fn check_field(field: &str, value: &Value) -> Result<(), String> {
             ))
         }
     };
-    match field {
+    let checked = match field {
         "display" => value
             .as_str()
             .filter(|s| printable(s, MAX_DISPLAY))
@@ -172,7 +172,8 @@ pub fn check_field(field: &str, value: &Value) -> Result<(), String> {
         // A Kubernetes context name (DNS subdomain rules allow up to 253 characters).
         "contexts" => list(253),
         _ => Err("unknown field (display, color, protected, groups, contexts)".to_owned()),
-    }
+    };
+    checked.err()
 }
 
 /// Builds a table's spec from fields already checked with [`check_field`].
@@ -514,12 +515,12 @@ mod tests {
         for bad in ["", "Prod", "-x", "a b", &"x".repeat(33)] {
             assert!(!valid_name(bad), "{bad:?}");
         }
-        assert!(check_field("color", &json!("#00ff00")).is_ok());
-        assert!(check_field("color", &json!("red")).is_err());
-        assert!(check_field("protected", &json!("yes")).is_err());
-        assert!(check_field("groups", &json!(["a", ""])).is_err());
-        assert!(check_field("contexts", &json!(["kind-a"])).is_ok());
-        assert!(check_field("display", &json!("\u{7}")).is_err());
-        assert!(check_field("colour", &json!("#000000")).is_err());
+        assert!(check_field("color", &json!("#00ff00")).is_none());
+        assert!(check_field("color", &json!("red")).is_some());
+        assert!(check_field("protected", &json!("yes")).is_some());
+        assert!(check_field("groups", &json!(["a", ""])).is_some());
+        assert!(check_field("contexts", &json!(["kind-a"])).is_none());
+        assert!(check_field("display", &json!("\u{7}")).is_some());
+        assert!(check_field("colour", &json!("#000000")).is_some());
     }
 }
