@@ -220,6 +220,12 @@ pub const DEFS: &[Def] = &[
         description: "What the one-row pane header shows after the title: minimal the folder, compact the program, detailed both",
     },
     Def {
+        key: "ui.pane_header_lines",
+        kind: Kind::Int(1, 3),
+        default: || json!(1),
+        description: "How many rows a pane header uses: 1 puts the folder or program after the title; 2 moves them to a second row; 3 puts the folder on the second row and the program and status on the third. The terminal starts below the last row",
+    },
+    Def {
         key: "ui.show_pane_header",
         kind: Kind::Bool,
         default: || json!(true),
@@ -284,6 +290,12 @@ pub const DEFS: &[Def] = &[
         kind: Kind::Choice(&["all", "important", "off"]),
         default: || json!("important"),
         description: "Pop-up notices: important shows errors, agents that need you or fail, and brief feedback for what you just did; all also shows agents that finish; off shows none and keeps every item in the notification centre with a count",
+    },
+    Def {
+        key: "ui.attention_snooze_minutes",
+        kind: Kind::Int(1, 1440),
+        default: || json!(60),
+        description: "How long Snooze hides a pane's failed, exited or finished status, in minutes. It comes back quietly when the time is up, and at once if the pane shows a new outcome",
     },
     Def {
         key: "ui.pane_padding",

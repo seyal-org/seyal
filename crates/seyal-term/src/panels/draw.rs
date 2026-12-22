@@ -678,6 +678,8 @@ pub(in crate::app) fn draw_workspace_menu(
             SidebarMenuAction::CloseWorkspace => Leading::Glyph(Glyph::Trash),
             SidebarMenuAction::MoveTabsToTitleBar => Leading::Glyph(Glyph::TitleBar),
             SidebarMenuAction::NewTab => Leading::Icon(Icon::Add),
+            SidebarMenuAction::ClearStatus => Leading::Icon(Icon::Close),
+            SidebarMenuAction::SnoozeStatus | SidebarMenuAction::RestoreStatus => Leading::None,
             _ => Leading::Icon(Icon::Sidebar),
         };
         let hint = action

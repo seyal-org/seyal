@@ -51,6 +51,13 @@ pub(crate) struct Attention {
     /// `unknown` or `stale`; empty when Core did not say (an older Core).
     pub class: String,
     pub inferred: bool,
+    /// The exit code Core states with a failed or exited class.
+    pub code: Option<i64>,
+    /// Core's inbox key for an outcome a person may clear or snooze (`inbox.dismiss`,
+    /// `inbox.snooze`); None for anything that needs a person or has no stable occurrence.
+    pub key: Option<String>,
+    /// Cleared (`until_ms` None) or snoozed: the outcome stays true but stops asking for notice.
+    pub hidden: Option<Option<u64>>,
 }
 
 impl Attention {
@@ -58,5 +65,51 @@ impl Attention {
     pub(crate) fn note(&self) -> Option<String> {
         (self.inferred && matches!(self.class.as_str(), "running" | "needs_input"))
             .then(|| "State guessed from the terminal text, not reported by the program".to_owned())
+    }
+}
+
+impl super::PaneRow {
+    /// What the header's status chip says. An agent's status in its own word; for a pane with no
+    /// agent, only a stated failed or exited outcome ("Failed (exit 2)", "Exited"), which the pane
+    /// already marks (the failed command's bar, the exit notice). A plain pane that runs or idles
+    /// says nothing, and an outcome the person cleared or snoozed is dropped.
+    pub(in crate::app) fn header_status(&self) -> Option<(super::Status, String)> {
+        if let Some(status) = self.agent_status() {
+            return Some((status, status.label()));
+        }
+        self.attention
+            .hidden
+            .is_none()
+            .then(|| self.plain_outcome())
+            .flatten()
+    }
+
+    /// The pane shows this outcome, or would if the person had not hidden it: only then is there
+    /// anything to clear, snooze or show again.
+    pub(in crate::app) fn shows_outcome(&self) -> bool {
+        self.agent_status().is_some() || self.plain_outcome().is_some()
+    }
+
+    /// A pane with no agent: a failed or exited outcome its shell or its exit stated.
+    fn plain_outcome(&self) -> Option<(super::Status, String)> {
+        if self.agent.is_some()
+            || !matches!(
+                self.status_source.as_deref(),
+                Some("shell_integration" | "session_exit")
+            )
+        {
+            return None;
+        }
+        match self.attention.class.as_str() {
+            "failed" => Some((
+                super::Status::Failed,
+                match self.attention.code {
+                    Some(code) => format!("Failed (exit {code})"),
+                    None => super::Status::Failed.label(),
+                },
+            )),
+            "exited" => Some((super::Status::Exited, super::Status::Exited.label())),
+            _ => None,
+        }
     }
 }

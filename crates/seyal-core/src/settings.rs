@@ -254,6 +254,17 @@ impl Settings {
         )
     }
 
+    /// An integer setting, kept within the range its definition allows; None for a key that is
+    /// not an integer setting.
+    pub(crate) fn int(&self, key: &str) -> Option<i64> {
+        let d = DEFS.iter().find(|d| d.key == key)?;
+        let Kind::Int(lo, hi) = d.kind else {
+            return None;
+        };
+        let v = self.get(key)?.as_i64().or_else(|| (d.default)().as_i64())?;
+        Some(v.clamp(lo, hi))
+    }
+
     pub fn get(&self, key: &str) -> Option<Value> {
         let d = DEFS.iter().find(|d| d.key == key)?;
         Some(

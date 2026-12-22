@@ -207,6 +207,7 @@ fn a_completion_uses_the_snapshot_captured_before_an_intervening_publication() {
         state: State::Done,
         message: None,
         seq: 1,
+        id: crate::agent::next_report_id(),
         at: Instant::now(),
         wait: None,
         screen_gen: intake.generation,
