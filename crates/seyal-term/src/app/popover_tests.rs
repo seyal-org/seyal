@@ -708,7 +708,9 @@ fn the_footer_and_header_use_plain_keycaps_and_a_caption_replaces_the_advanced_s
     let colors = app.chrome_colors();
     let scene = palette_scene(&app);
     let all_texts = scene.texts();
-    for want in ["esc", "\u{2191}\u{2193}", "\u{21b5}"] {
+    // The selected row is a Core command, so the favorite key is a footer cap too (#145).
+    let fav = crate::app::kit::format_chord(&app.palette_favorite_key, crate::app::kit::MAC);
+    for want in ["esc", "\u{2191}\u{2193}", "\u{21b5}", fav.as_str()] {
         let text = all_texts.iter().find(|t| t.text == want).expect(want);
         assert_eq!(
             text.color,
@@ -722,7 +724,10 @@ fn the_footer_and_header_use_plain_keycaps_and_a_caption_replaces_the_advanced_s
         .iter()
         .filter(|s| s.fill == tray && (s.rect[3] - 18.0).abs() < 0.01)
         .count();
-    assert_eq!(caps, 3, "esc plus the two footer caps");
+    assert_eq!(
+        caps, 4,
+        "esc plus the three footer caps (move, open, favorite)"
+    );
     // The footer has a caption where the design has one, and no switch.
     let drawn: Vec<String> = all_texts.iter().map(|t| t.text.clone()).collect();
     assert!(has(&drawn, "Every action is a typed Core action"));
