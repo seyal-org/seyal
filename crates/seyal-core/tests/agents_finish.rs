@@ -1547,21 +1547,11 @@ fn worktree_remove_refuses_a_worktree_seyal_did_not_create() {
         &d,
         &["worktree", "add", "-q", "-b", "mine", "worktrees/mine"],
     );
-    let p = d.join("worktrees").join("mine");
-    assert!(p.exists());
+    let p = d.join("worktrees/mine");
     for force in [false, true] {
-        assert_eq!(
-            code(
-                &r,
-                "worktree.remove",
-                json!({"repo": d, "name": "mine", "force": force})
-            ),
-            "not_made_by_seyal"
-        );
-        assert!(
-            p.exists(),
-            "the person's worktree is still there (force {force})"
-        );
+        let asked = json!({"repo": d, "name": "mine", "force": force});
+        assert_eq!(code(&r, "worktree.remove", asked), "not_made_by_seyal");
+        assert!(p.exists(), "the person's worktree stays (force {force})");
     }
 }
 
