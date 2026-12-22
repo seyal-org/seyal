@@ -7,7 +7,7 @@ description: "Arrange, resize, and move terminals between tabs and workspaces."
 
 Keep an editor or coding agent in one pane and tests or logs in another. Click a pane to focus it, drag a divider to resize it, or double-click a clear area of the pane header to zoom and restore it. To move a pane, drag its program tile or another clear part of the header. Pressing a header button runs its action.
 
-Click **Jump to anything** when shown in the title bar or press **Cmd+Shift+P** (**Ctrl+Shift+P** on Linux) to open the action palette. Release 2026.12.16 can show an icon in place of the field when space is tight. On the development branch the field sits before the bell and hides when space runs out or title-bar tabs need the room. (**Not in release 2026.12.16** applies to the new placement and hiding behavior.)
+Click **Jump to anything** when shown in the title bar or press **Cmd+Shift+P** (**Ctrl+Shift+P** on Linux) to open the action palette. Release 2026.12.16 can show an icon in place of the field when space is tight. On the development branch the field sits before the bell and hides when the window is too narrow for it or when title-bar tabs need its space to fit without scrolling. (**Not in release 2026.12.16** applies to the new placement and hiding behavior.)
 
 ## Switch the sidebar view
 

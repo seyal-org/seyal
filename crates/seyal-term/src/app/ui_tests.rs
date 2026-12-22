@@ -711,6 +711,64 @@ fn many_tabs_keep_a_minimum_width_and_overflow_into_a_list() {
 }
 
 #[test]
+fn jump_visibility_is_width_and_tabs_only_across_scroll_positions() {
+    for count in [1, 2, 3, 12] {
+        for width in (600..=1000).step_by(5) {
+            let mut app = app_with_tabs(count);
+            assert_jump_fit_and_scroll_stability(&mut app, width as f32, count);
+        }
+    }
+
+    let mut long_titles = app_with_tabs(3);
+    let tabs: Vec<Value> = (0..3)
+        .map(|index| {
+            let name = if index == 1 {
+                "a-very-long-project-tab-title-that-uses-a-wide-capsule"
+            } else {
+                "short"
+            };
+            json!({"id":format!("t{index}"),"name":name,"name_is_custom":true,
+                "root":{"pane":format!("p{index}")}})
+        })
+        .collect();
+    long_titles.last_layout = json!({"model":{"active_workspace":0,"workspaces":[{"id":"w1","name":"Work","tabs":tabs}],"panes":[]}});
+    long_titles.tab = "t0".into();
+    for width in (600..=1000).step_by(5) {
+        assert_jump_fit_and_scroll_stability(&mut long_titles, width as f32, 3);
+    }
+}
+
+fn assert_jump_fit_and_scroll_stability(app: &mut App, width: f32, count: usize) {
+    let expected = Toolbar::new(app, width).has_jump();
+    let with = Toolbar::build(app, width, true);
+    let without = Toolbar::build(app, width, false);
+    let overflows = |bar: &Toolbar| bar.strip().is_some_and(|strip| strip.max_offset() > 0.5);
+    assert!(
+        !expected || !overflows(&with) || overflows(&without),
+        "Jump clips tabs that fit without it: {count} tabs at {width} pt"
+    );
+    let max_offset = with.strip().map_or(0.0, |strip| strip.max_offset());
+    let steps = max_offset.ceil() as usize;
+    for step in 0..=steps {
+        app.tab_strip
+            .go_to(step as f32, std::time::Instant::now(), false);
+        assert_eq!(
+            Toolbar::new(app, width).has_jump(),
+            expected,
+            "scroll position changed decision: {count} tabs at {width} pt, offset {step}"
+        );
+    }
+    app.tab_strip.go_to(0.0, std::time::Instant::now(), false);
+    for _ in 0..8 {
+        assert_eq!(
+            Toolbar::new(app, width).has_jump(),
+            expected,
+            "unstable repeated layout: {count} tabs at {width} pt"
+        );
+    }
+}
+
+#[test]
 fn seven_tabs_fit_at_1180_in_content_sized_capsules_without_overflow() {
     let mut app = app_with_tabs(7);
     let names = [
