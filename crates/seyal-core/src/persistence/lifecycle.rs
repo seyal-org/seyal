@@ -604,6 +604,9 @@ impl Runtime {
                     },
                     Some(&incumbent),
                 )?;
+                // The person chose to start the program: typing in it later must not drop a
+                // record the resumed program reports.
+                self.st.restored_untouched.locked().remove(&a.session);
                 for pane in self.model.locked().panes.iter_mut() {
                     if pane.session == a.session {
                         pane.note = Some(note.clone());

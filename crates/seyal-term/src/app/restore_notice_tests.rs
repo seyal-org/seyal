@@ -77,6 +77,12 @@ fn a_pane_started_in_this_window_has_no_restored_strip() {
 /// A window over a runtime that cold-restored a pane with an allowlisted resume record. The
 /// program writes `ran` when (and only when) something starts it.
 fn window_with_resume_record() -> (App, String, std::path::PathBuf) {
+    let (rt, session, ran) = runtime_with_resume_record();
+    (App::with_runtime(None, rt), session, ran)
+}
+
+/// The runtime behind [`window_with_resume_record`], for tests that open several windows on it.
+fn runtime_with_resume_record() -> (Arc<Runtime>, String, std::path::PathBuf) {
     use std::os::unix::fs::PermissionsExt;
     let dir = crate::test_support::unique_dir("restore-offer");
     let ran = dir.join("ran.txt");
@@ -118,7 +124,7 @@ fn window_with_resume_record() -> (App, String, std::path::PathBuf) {
     };
     let rt = Runtime::with_state(Some(dir.join("layout.json")));
     rt.cold_restore();
-    (App::with_runtime(None, rt), session, ran)
+    (rt, session, ran)
 }
 
 /// What the window's poll reads, through the client.
@@ -269,4 +275,26 @@ fn the_resume_card_says_accepting_replaces_the_shell_in_the_pane() {
         note.contains("replaces the shell") && note.contains("Cancel"),
         "{note}"
     );
+}
+
+#[test]
+fn a_window_opened_after_input_is_not_offered_resume() {
+    let (rt, session, ran) = runtime_with_resume_record();
+    let (mut a, mut b) = (
+        App::with_runtime(None, rt.clone()),
+        App::with_runtime(None, rt),
+    );
+    let data = poll(&mut a);
+    assert_eq!(data["summary"]["resumable_agents"], 1, "{data}");
+    a.terminal_input(
+        "session.type_text",
+        json!({"session": session, "text": "x"}),
+    );
+    // Core dropped the record on that first input: the other window has nothing to offer.
+    let data = poll(&mut b);
+    assert_eq!(data["summary"]["resumable_agents"], 0, "{data}");
+    assert_eq!(data["records"], json!([]), "{data}");
+    b.offer_resume(&data);
+    assert!(b.confirm.is_none() && b.restore_offer.is_none());
+    assert!(!ran.exists(), "typing started the program");
 }

@@ -335,3 +335,127 @@ fn a_fresh_shell_started_in_a_pane_whose_program_ended_is_a_restarted_shell() {
     assert_eq!(sum["fresh_shells"], 0, "{sum}");
     rt.shutdown(Duration::from_secs(5));
 }
+
+/// A restored pane with a resume record, shared by the first-input tests. Returns the dir, the
+/// session that holds the record and the marker the program writes when it starts.
+fn restored_with_record(tag: &str) -> (std::path::PathBuf, String, std::path::PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+    let d = common::unique_dir(tag);
+    let prog = d.join("prog");
+    let ran = d.join("ran.txt");
+    std::fs::write(
+        &prog,
+        format!(
+            "#!/bin/sh\necho started >> {}\nexec sleep 600\n",
+            ran.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&prog, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let prog_s = prog.display().to_string();
+    let cwd = std::fs::canonicalize(&d).unwrap().display().to_string();
+    let rt = rt_in(&d);
+    let s = two_tabs(&rt, &["/bin/sh"]);
+    rt.call(
+        "resume.allow",
+        json!({"set": [{"exe": prog_s, "flags": []}]}),
+    )
+    .unwrap();
+    rt.call(
+        "resume.report",
+        json!({"session": s[0], "exe": prog_s, "cwd": cwd, "args": []}),
+    )
+    .unwrap();
+    rt.shutdown(Duration::from_secs(5));
+    (d, s[0].clone(), ran)
+}
+
+fn records_for(rt: &Arc<Runtime>, session: &str) -> Vec<Value> {
+    rt.call("resume.list", json!({}))
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["session"] == session)
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn the_first_input_to_a_restored_pane_drops_its_resume_record_for_every_window() {
+    let (d, session, ran) = restored_with_record("continuity-first-input");
+    let rt = rt_in(&d);
+    rt.cold_restore();
+    assert_eq!(of_in(&continuity(&rt), &session), "agent_unavailable");
+
+    // Automated input is not the person choosing to carry on: the offer stays.
+    rt.call(
+        "session.send_text",
+        json!({"session": session, "text": "true\n"}),
+    )
+    .unwrap();
+    let recs = records_for(&rt, &session);
+    assert_eq!(recs.len(), 1, "automated input dropped the offer");
+    let rec = recs[0]["record"].clone();
+
+    let after = rt.last_seq();
+    rt.call(
+        "session.type_text",
+        json!({"session": session, "text": "x"}),
+    )
+    .unwrap();
+    assert!(
+        records_for(&rt, &session).is_empty(),
+        "typing kept the offer"
+    );
+    assert_eq!(of_in(&continuity(&rt), &session), "restored_layout");
+    let sum = rt.call("restore.summary", json!({})).unwrap();
+    assert_eq!(sum["resumable_agents"], 0, "{sum}");
+    assert_eq!(
+        rt.call(
+            "resume.run",
+            json!({"record": rec, "session": session, "confirm": true})
+        )
+        .unwrap_err()
+        .code,
+        "not_found"
+    );
+    let events = rt.call("events.poll", json!({"after": after})).unwrap();
+    let dropped: Vec<&Value> = events
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["kind"] == "resume.dropped")
+        .collect();
+    assert_eq!(dropped.len(), 1, "{events}");
+    assert_eq!(dropped[0]["data"]["session"], session.as_str());
+    assert_eq!(dropped[0]["data"]["records"], 1);
+    assert_eq!(dropped[0]["data"]["reason"], "input");
+    // A second keystroke finds nothing left to drop and says nothing.
+    rt.call(
+        "session.type_text",
+        json!({"session": session, "text": "y"}),
+    )
+    .unwrap();
+    let again = rt.call("events.poll", json!({"after": after})).unwrap();
+    assert_eq!(
+        again
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| e["kind"] == "resume.dropped")
+            .count(),
+        1,
+        "{again}"
+    );
+    rt.shutdown(Duration::from_secs(5));
+
+    // The drop was saved: a later life does not offer it again.
+    let rt = rt_in(&d);
+    rt.cold_restore();
+    assert!(records_for(&rt, &session).is_empty());
+    assert_eq!(of_in(&continuity(&rt), &session), "restored_layout");
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!ran.exists(), "the program was started without a request");
+    rt.shutdown(Duration::from_secs(5));
+}

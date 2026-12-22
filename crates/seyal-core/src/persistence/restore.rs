@@ -368,9 +368,36 @@ pub fn show(rt: &Arc<Runtime>, session: &str, from: &str) -> CallResult {
 
 /// Called after a cold restart re-created a pane: show its history if the policy allows.
 pub fn on_restored(rt: &Arc<Runtime>, session: &str) {
+    rt.st.restored_untouched.locked().insert(session.to_string());
     if rt.more.d.locked().restore.policy.enabled {
         let _ = show(rt, session, session);
     }
+}
+
+/// Called on human input (typing, keys, paste, dropped paths). The first one in a restored pane
+/// means the person carried on in the new shell: its resume records are dropped for every window
+/// and saved, so no later window offers them. Automated input does not call this. Every other
+/// keystroke costs one set lookup.
+pub fn on_first_input(rt: &Runtime, session: &str) {
+    if !rt.st.restored_untouched.locked().remove(session) {
+        return;
+    }
+    let records = {
+        let mut g = rt.more.d.locked();
+        let before = g.restore.records.len();
+        g.restore
+            .records
+            .retain(|r| r.session.as_deref() != Some(session));
+        before - g.restore.records.len()
+    };
+    if records == 0 {
+        return;
+    }
+    rt.more.save();
+    rt.emit(
+        "resume.dropped",
+        json!({"session": session, "records": records, "reason": "input"}),
+    );
 }
 
 /// Called when the daemon stops: keep history of live sessions when enabled.

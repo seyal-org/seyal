@@ -262,6 +262,9 @@ pub struct State {
     pub persist: crate::lockrank::Ranked<persist::Status>,
     pub meta: Mutex<HashMap<String, SessMeta>>,
     pub faults: Mutex<VecDeque<Fault>>,
+    /// Restored sessions nobody has typed in yet. The first human input removes the entry and
+    /// drops that session's resume records (#147), so the set only shrinks after a restore.
+    pub restored_untouched: Mutex<std::collections::HashSet<String>>,
     /// Small side files whose last write failed, by name (error kind only): see `core.health`.
     pub side_writes: Mutex<std::collections::BTreeMap<&'static str, String>>,
     pub restart: AtomicBool,
@@ -303,6 +306,7 @@ impl State {
             ),
             meta: Mutex::new(HashMap::new()),
             faults: Mutex::new(VecDeque::new()),
+            restored_untouched: Mutex::new(Default::default()),
             side_writes: Mutex::new(Default::default()),
             restart: AtomicBool::new(false),
             standalone: AtomicBool::new(false),

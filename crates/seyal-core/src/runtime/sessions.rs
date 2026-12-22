@@ -929,6 +929,7 @@ impl Runtime {
             .any(|closed| closed.pane.session == id);
         if !live && !pane && !undo {
             self.st.meta.locked().remove(id);
+            self.st.restored_untouched.locked().remove(id);
         }
         drop(sessions);
     }
