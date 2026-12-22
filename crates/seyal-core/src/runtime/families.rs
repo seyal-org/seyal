@@ -448,6 +448,18 @@ impl State {
         }
     }
 
+    /// Writes again every file whose last save failed (the save-retry timer and shutdown).
+    pub(crate) fn retry_saves(&self) {
+        for f in self.files() {
+            f.retry();
+        }
+    }
+
+    /// The error kind of a failed save of any file, while memory holds state the disk does not.
+    pub(crate) fn unsaved(&self) -> Option<String> {
+        self.write_errors().into_iter().next()
+    }
+
     /// Whether a panic poisoned the data lock of any owner file.
     pub(crate) fn poisoned(&self) -> bool {
         self.files().iter().any(|f| f.poisoned())
@@ -601,7 +613,17 @@ macro_rules! families {
 
         impl Runtime {
             pub(crate) fn more_call(self: &Arc<Self>, m: &str, p: Value) -> CallResult {
-                $( if $fam::handles(m) && let Some(r) = $fam::call(self, m, p.clone()) { return r; } )+
+                $( if $fam::handles(m) && let Some(r) = $fam::call(self, m, p.clone()) {
+                    // A change the disk refused (full disk) is kept in memory and retried, and
+                    // is not reported as saved.
+                    return r.map(|mut v| {
+                        if let (Some(why), Some(o)) = (self.more.unsaved(), v.as_object_mut()) {
+                            o.insert("persisted".into(), false.into());
+                            o.insert("persist_error".into(), why.into());
+                        }
+                        v
+                    });
+                } )+
                 Err(err("unknown_method", format!("no action {m}")))
             }
         }

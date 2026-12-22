@@ -718,3 +718,49 @@ fn a_session_create_waiting_for_the_id_lock_does_not_write_a_mark_after_a_handof
     assert_eq!(std::fs::read(d.join(super::SESSION_HWM)).ok(), before);
     assert!(rt.sessions.locked().is_empty());
 }
+
+/// A write the disk refuses (here a directory that cannot take a new file; a full disk fails the
+/// same way) is not reported as saved: the reply says `persisted:false`, `core.health` lists the
+/// failure, and the retry writes it once the disk takes it again.
+#[cfg(unix)]
+#[test]
+fn a_refused_more_write_is_reported_and_retried() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = dir("f19-more-refused");
+    let rt = Runtime::with_state(Some(d.join("layout.json")));
+    rt.more.save();
+    let more = d.join("more");
+    let set = |p: &str| {
+        rt.call(
+            "clipboard.policy",
+            json!({"set": {"default": {"read": p, "write": "deny"}}}),
+        )
+        .unwrap()
+    };
+    std::fs::set_permissions(&more, std::fs::Permissions::from_mode(0o500)).unwrap();
+    if std::fs::File::create(more.join("probe")).is_ok() {
+        // Running as a user the mode does not bind (root): nothing to provoke.
+        std::fs::set_permissions(&more, std::fs::Permissions::from_mode(0o700)).unwrap();
+        return;
+    }
+    let r = set("allow");
+    assert_eq!(r["persisted"], false, "{r}");
+    let h = health(&rt);
+    assert!(
+        h["write_failures"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["store"] == "more"),
+        "{h}"
+    );
+    std::fs::set_permissions(&more, std::fs::Permissions::from_mode(0o700)).unwrap();
+    rt.retry_failed_saves();
+    let on_disk: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(more.join("core.json")).unwrap()).unwrap();
+    assert_eq!(
+        on_disk["data"]["shared"]["clipboard"]["default"]["read"],
+        "allow"
+    );
+    assert!(set("allow").get("persisted").is_none());
+}

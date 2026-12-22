@@ -39,4 +39,6 @@ A file body is `{"version", "store_id", "shared", "local", ...}`. `shared` is wh
 
 **Rollback.** `state.rollback {store:"more"}` freezes every owner file, puts `more.json.pre-split` back as `more.json` and sets the owner files aside as `<file>.rolled-back-*`. Restart with the older build, or with this one (it splits again). Changes made after the split are lost by a rollback; the set-aside files keep them for reading by hand. A store created by a build with the split has no pre-split copy, and rollback reports `not_found`. The pre-split copy is kept; nothing deletes it.
 
-Tests: `tests/more_split.rs`.
+**Failed writes.** Every file is written atomically (temp file, sync, rename, directory sync). If the disk refuses a write (full disk, read-only directory), memory keeps the change, the reply of the action carries `persisted:false` and `persist_error` (an error kind), `core.health` lists `{store:"more"}` under `write_failures`, and the save-retry timer and shutdown write the file again.
+
+Tests: `tests/more_split.rs`, `runtime/f19_state_tests.rs`.

@@ -174,6 +174,12 @@ pub(crate) trait StoreFile: Sync {
     fn poisoned(&self) -> bool;
     fn path(&self) -> Option<&Path>;
     fn save(&self);
+    /// Writes again after a failed save (a full disk): memory holds what the disk does not.
+    fn retry(&self) {
+        if self.status().locked().write_error.is_some() {
+            self.save();
+        }
+    }
 }
 
 pub struct Pack<T> {
