@@ -1,0 +1,90 @@
+//! Raw input from a managed caller into a session whose agent waits for a person's approval.
+//!
+//! A caller that holds a token or any narrowed grant must not answer a child's permission dialog
+//! with raw keys, text or a script: `agent.answer` (scope `approve`, bound to the prompt's
+//! fingerprint) and the person at the window are the ways to answer. The embedding application
+//! (the window) and an unrestricted same-user connection are not held to this: a process of the
+//! same user with no token is a full caller by design.
+
+use super::*;
+use crate::access::{Caller, Trust};
+
+impl Runtime {
+    /// Refuses `method` when `caller` is a managed caller and an agent in a session the call types
+    /// into is blocked on approval. Holds no lock across the state sample.
+    pub(crate) fn refuse_blocked_input(
+        &self,
+        caller: &Caller,
+        method: &str,
+        p: &Value,
+    ) -> Result<(), crate::proto::ErrorBody> {
+        if caller.trust == Trust::Embedded || caller.unlimited() {
+            return Ok(());
+        }
+        for sid in self.raw_input_targets(method, p) {
+            if self.approval_pending(&sid) {
+                return Err(err(
+                    "blocked",
+                    "the agent in this session is waiting for a person's approval; raw input from a token is refused (answer in the Seyal window, or use agent.answer)",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// The sessions an action types into; empty for any other action.
+    fn raw_input_targets(&self, method: &str, p: &Value) -> Vec<String> {
+        match method {
+            "session.send_text"
+            | "session.type_text"
+            | "session.insert_path"
+            | "session.paste"
+            | "session.paste_image"
+            | "session.send_key"
+            | "session.mouse"
+            | "session.click_cursor"
+            | "session.run"
+            | "buffer.paste"
+            | "tape.run" => p["session"]
+                .as_str()
+                .map(str::to_string)
+                .into_iter()
+                .collect(),
+            "agent.keys" => p["agent"]
+                .as_str()
+                .and_then(|name| self.x_session(name).ok())
+                .into_iter()
+                .collect(),
+            "pane.broadcast_text" => {
+                let m = self.model.locked();
+                let panes = m.selected_visible_panes().unwrap_or_default();
+                panes
+                    .iter()
+                    .filter_map(|id| m.panes.iter().find(|x| &x.id == id))
+                    .map(|x| x.session.clone())
+                    .collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// Whether the agent in `sid` is blocked and not on a plain question. A sample that could not
+    /// settle (a report or the screen changed under it) counts as blocked; one with no agent to
+    /// sample does not.
+    fn approval_pending(&self, sid: &str) -> bool {
+        let Some(name) = self.agent_of_session(sid) else {
+            return false;
+        };
+        match self.agent_state(&name, Some(sid)) {
+            Ok(view) => {
+                view.lifecycle.0 == State::Blocked
+                    && view
+                        .wait
+                        .as_ref()
+                        .and_then(|w| w["kind"].as_str())
+                        .is_none_or(|k| k != "input")
+            }
+            Err(e) => matches!(e.code.as_str(), "report_changed" | "screen_changed"),
+        }
+    }
+}

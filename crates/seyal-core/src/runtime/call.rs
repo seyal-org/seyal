@@ -227,6 +227,7 @@ impl Runtime {
         // unknown, or is a dormant plugin action's own refusal); nobody else may.
         if caller.trust != crate::access::Trust::Embedded || self.action_scope(method).is_some() {
             self.gate(&caller, method, &p)?;
+            self.refuse_blocked_input(&caller, method, &p)?;
         }
         // CONN-004: input to a protected pane, or a command on a protected host, needs a grant
         // that includes protected targets (people and approved calls are not grants).
