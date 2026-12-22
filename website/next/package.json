@@ -12,7 +12,7 @@
     "predev": "node scripts/make-releases.mjs && node scripts/render-content.mjs",
     "dev": "NEXT_TELEMETRY_DISABLED=1 next dev --hostname 127.0.0.1 --port 8766",
     "render": "node scripts/render-content.mjs",
-    "prebuild": "node scripts/make-releases.mjs && node scripts/render-content.mjs",
+    "prebuild": "node scripts/launch-gate.mjs && node scripts/make-releases.mjs && node scripts/render-content.mjs",
     "build": "NEXT_TELEMETRY_DISABLED=1 next build",
     "preview": "node scripts/preview.mjs",
     "pretypecheck": "node scripts/make-releases.mjs",
