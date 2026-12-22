@@ -73,7 +73,9 @@ pub(super) fn rules() -> Vec<Rule> {
             &["Enter"],
             &["Escape"],
         ),
-        r("approve", "blocked", &["approve"], &["Enter"], &["Escape"]),
+        // Not the bare word: output that talks about approving (a review, a changelog) is not a
+        // pending approval (#374). The id stays: a manifest may name it in `drop_rules`.
+        r("approve", "blocked", &["approve?"], &["Enter"], &["Escape"]),
         r(
             "confirm",
             "blocked",
