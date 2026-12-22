@@ -75,7 +75,7 @@ fn the_agents_section_folds_to_its_header_and_never_disappears() {
 #[test]
 fn the_divider_resizes_the_section_within_limits() {
     let rect = [0.0, 0.0, 240.0, 600.0];
-    let mut state = busy(3, 2);
+    let mut state = busy(2, 1);
     let before = state.sidebar_view(rect).agents.section[3];
     state.agents_height = before + 40.0;
     assert_eq!(state.sidebar_view(rect).agents.section[3], before + 40.0);
@@ -1812,5 +1812,43 @@ fn the_drawn_process_rows_are_the_folded_ones_in_every_placement() {
             "a person's own program is not listed"
         );
         assert_eq!(words.iter().filter(|w| *w == "zsh").count(), 0, "{words:?}");
+    }
+}
+
+#[test]
+fn an_agent_row_has_three_lines_and_its_state_word_stays_when_hovered() {
+    let mut state = agents_across_tabs();
+    state
+        .workspace_names
+        .insert("w1".into(), "Alpha workspace".into());
+    let mut rows = state.rows.clone();
+    for row in &mut rows {
+        row.branch = Some("feat/x".into());
+        row.cwd = Some("/Users/someone/code/project/crates/deep/er".into());
+    }
+    state.replace_pane_rows(rows);
+    state.activity = parse_activity(&json!({"activity":{"agents":[
+        {"agent":"a","kind":"claude","state":"blocked","pane":"p1","tab":"t1","workspace":"w1"}],
+        "background":[]}}));
+    let rect = [0.0, 0.0, 308.0, 700.0];
+    let layout = state.sidebar_view(rect);
+    let (row, _) = layout.agents.rows[0];
+    assert_eq!(row[3], 62.0, "an agent row is three lines tall");
+    for pointer in [[-1.0, -1.0], [row[0] + 40.0, row[1] + 20.0]] {
+        let words = words_of(&drawn_sidebar(&state, rect, pointer));
+        assert!(
+            words
+                .iter()
+                .any(|w| w == "Alpha workspace \u{b7} claude \u{b7} feat/x"),
+            "{pointer:?}: {words:?}"
+        );
+        assert!(
+            words.iter().any(|w| w.contains("code/project")),
+            "{words:?}"
+        );
+        assert!(
+            words.iter().any(|w| w == "Needs input"),
+            "the state word stays on a hovered row: {words:?}"
+        );
     }
 }

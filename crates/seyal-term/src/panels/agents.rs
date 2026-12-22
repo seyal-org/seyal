@@ -22,6 +22,8 @@ pub(in crate::app) const AGENTS_DEFAULT: f32 = 224.0;
 /// The least the open section shows under its header: one two-line row.
 const MIN_BODY: f32 = 56.0;
 const ROW: f32 = 46.0;
+/// An agent row has a third line (workspace and branch, then the folder), so it is taller.
+const AGENT_ROW: f32 = 62.0;
 const CAPTION: f32 = 24.0;
 const PAD: f32 = 8.0;
 /// A rail item: a 28 pt tile with room around it.
@@ -76,7 +78,8 @@ const INDENT: f32 = 14.0;
 fn entry_height(entry: &Entry) -> f32 {
     match entry {
         Entry::Caption(_) => CAPTION,
-        Entry::Row(_) => ROW,
+        Entry::Row(Item::Agent(_)) => AGENT_ROW,
+        Entry::Row(Item::Process(_)) => ROW,
     }
 }
 
@@ -380,14 +383,39 @@ impl PanelsState {
         layout
     }
 
-    /// The text of an agent row's second line: its tab, then its folder.
+    /// The text of an agent row's second line: its workspace (the list spans them all), the
+    /// agent's kind, its branch; then a subagent count if it has claimed any.
     fn agent_detail(&self, agent: &AgentNode) -> String {
-        let place = self.place_detail(agent.place.as_ref());
+        let place = agent.place.as_ref();
+        let row = place.and_then(|place| self.pane_metadata(&place.pane));
+        let workspace = place
+            .and_then(|place| self.workspace_name(&place.workspace))
+            .map(str::to_owned);
+        let mut parts: Vec<String> = [
+            workspace,
+            agent.kind.clone().filter(|kind| !kind.is_empty()),
+            row.and_then(|row| row.branch.clone()),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
         match agent.subagents.len() {
-            0 => place,
-            n if place.is_empty() => format!("{n} subagents"),
-            n => format!("{place} \u{b7} {n} subagents"),
+            0 => {}
+            1 => parts.push("1 subagent".into()),
+            n => parts.push(format!("{n} subagents")),
         }
+        parts.join(" \u{b7} ")
+    }
+
+    /// The third line of an agent row: the folder it works in, cut in the middle when long.
+    fn agent_path(&self, agent: &AgentNode) -> String {
+        agent
+            .place
+            .as_ref()
+            .and_then(|place| self.pane_metadata(&place.pane))
+            .and_then(|row| row.cwd.as_deref())
+            .map(tabstrip::tilde_path)
+            .unwrap_or_default()
     }
 
     /// The tab a thing runs in, then its folder.
@@ -793,7 +821,7 @@ fn draw_row(
         );
     }
     let t2 = tokens::text_secondary(colors.dark);
-    let (title, detail, chip_info, process) = match item {
+    let (title, detail, path, chip_info, process) = match item {
         Item::Agent(index) => {
             let Some(agent) = state.activity.agents.get(index) else {
                 return;
@@ -801,6 +829,7 @@ fn draw_row(
             (
                 state.agent_label(agent),
                 state.agent_detail(agent),
+                Some(state.agent_path(agent)),
                 chip_word(agent),
                 Some(agent_tile(state, agent)),
             )
@@ -812,6 +841,7 @@ fn draw_row(
             (
                 bg.label.clone(),
                 state.process_detail(bg),
+                None,
                 Some(("Running".to_owned(), Status::Running)),
                 Some(process_tile(state, bg)),
             )
@@ -839,11 +869,29 @@ fn draw_row(
     );
     let text_x = tile_x + tile_size + 10.0;
     let mut right = x + w - 8.0;
+    // The state word is on every row, hovered or not; it sits on the name's line.
+    let name_h = if path.is_some() { 30.0 } else { h };
+    if let Some((word, status)) = chip_info {
+        let room = (right - text_x - 56.0).max(0.0);
+        let used = chip(
+            scene,
+            [right - room, y, room, name_h],
+            &word,
+            status,
+            colors,
+        );
+        if used > 0.0 {
+            right -= used + 6.0;
+        }
+    }
+    let text_w = (right - text_x).max(0.0);
+    // The action of the row (the whole row does the same on a click) shows on its last line.
+    let full_w = (x + w - 8.0 - text_x).max(0.0);
+    let mut last_w = full_w;
     if hovered {
-        // The action of the row; the whole row does the same on a click.
         let show = "Show";
         let show_w = crate::app::kit::text_width(show, 11.5) + 12.0;
-        let rect = [right - show_w, y + (h - 20.0) * 0.5, show_w, 20.0];
+        let rect = [x + w - 8.0 - show_w, y + h - 24.0, show_w, 20.0];
         shape(scene, rect, 7.0, tokens::tray(colors.dark), NONE);
         label(
             scene,
@@ -853,15 +901,9 @@ fn draw_row(
             colors.sidebar_text,
             false,
         );
-        right -= show_w + 6.0;
-    } else if let Some((word, status)) = chip_info {
-        let room = (right - text_x - 56.0).max(0.0);
-        let used = chip(scene, [right - room, y, room, h], &word, status, colors);
-        if used > 0.0 {
-            right -= used + 6.0;
-        }
+        last_w = (full_w - show_w - 6.0).max(0.0);
     }
-    let text_w = (right - text_x).max(0.0);
+    let muted = if hovered { t2 } else { colors.sidebar_muted };
     scene.text(UiText {
         rect: [text_x, y + 6.0, text_w, 18.0],
         text: title,
@@ -871,14 +913,29 @@ fn draw_row(
         ellipsize_middle: true,
         ..UiText::default()
     });
-    // The second line stops short of the chip and ends in an ellipsis.
+    // The second line ends in an ellipsis; an agent's third line (the folder) is cut in the middle.
     scene.text(UiText {
-        rect: [text_x, y + 24.0, text_w, 15.0],
+        rect: [
+            text_x,
+            y + 24.0,
+            if path.is_some() { full_w } else { last_w },
+            15.0,
+        ],
         text: detail,
-        color: if hovered { t2 } else { colors.sidebar_muted },
+        color: muted,
         size: 11.0,
         ..UiText::default()
     });
+    if let Some(path) = path {
+        scene.text(UiText {
+            rect: [text_x, y + 40.0, last_w, 15.0],
+            text: path,
+            color: muted,
+            size: 11.0,
+            ellipsize_middle: true,
+            ..UiText::default()
+        });
+    }
 }
 
 /// The tile token of an agent kind: the kind's own name when `manifest` has an entry for it, else

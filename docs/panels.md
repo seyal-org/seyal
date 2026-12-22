@@ -70,7 +70,7 @@ window side; both have tests).
   workspace button; the active one is raised. The tabs are in the title bar too whenever the sidebar is
   hidden or has given way to the right panel in a narrow window. Either way the pane grid starts right under the title bar. (**Not in release 2026.12.16**)
 - **Agents & processes.** The visible sidebar lists every agent in every workspace and tab (up to `activity.max_items`, 100 by default, needing-you first),
-  including agents started by another agent and agents Seyal only observes, in any state. A row is
+  including agents started by another agent and agents Seyal only observes, in any state. An agent row has three lines: its name with its state word (needs you, working, done, failed; always shown, also while the pointer is over the row); then its workspace, kind and branch; then its folder, cut in the middle when long. A row is
   named by the agent's own name, else the title of its pane. An agent that another agent started
   is indented under it (by the real parent link, never by name) and stays a row of its own.
   Processes are only what agents started (language servers, servers, watchers, jobs), listed
