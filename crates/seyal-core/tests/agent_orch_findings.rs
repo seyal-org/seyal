@@ -29,3 +29,17 @@ fn an_approval_question_still_blocks() {
         assert_eq!(observed(screen), State::Blocked, "{screen:?}");
     }
 }
+
+/// A narrow pane wraps a screen marker over two rows; the agent is still working.
+#[test]
+fn a_marker_wrapped_by_a_narrow_pane_still_reads_working() {
+    for screen in [
+        "Editing files\nesc to\ninterrupt\n❯",
+        "Editing files\nesc to inter\nrupt\n❯",
+        "Editing files\nctrl+c to\ninterrupt\n>",
+    ] {
+        assert_eq!(observed(screen), State::Working, "{screen:?}");
+    }
+    // Wrapping does not invent a marker that is not there.
+    assert_eq!(observed("esc to\nexit\n❯"), State::Idle);
+}
