@@ -6,9 +6,10 @@
 //! from `host.list` (no network access), a pane's host from `panel.state`. The actions are the
 //! typed ones: `host.connect` (with `force` only when the person chose Retry), `host.status`,
 //! `remote.open_session` for a saved profile, `remote.session` for Open SSH Pane Here, `pane.focus`
-//! for Focus and `host.add` (through the palette form).
-//! (through the palette form) for Add Host. Nothing here trusts a host key: a rejected key is
-//! shown with its reason, and Retry asks Core to try again, nothing more.
+//! for Focus, `host.edit` to mark a favorite and `host.add` (through the palette form) for Add
+//! Host. Nothing here trusts a host key: a rejected key is shown with its reason, and Retry asks
+//! Core to try again, nothing more. The rows, their sections and the search live in
+//! `connections_list.rs`.
 
 use std::collections::HashSet;
 
@@ -22,10 +23,12 @@ use super::process_tile::TileKind;
 use super::tokens;
 use super::{App, Overlay};
 
+pub(super) use super::connections_list::{Action, HostEntry, Item, items, parse_hosts};
+
 // ---------------------------------------------------------------- what Core says
 
 /// Where a connection stands, in the words the interface uses.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum Link {
     /// This machine.
     Local,
@@ -39,6 +42,7 @@ pub(super) enum Link {
     /// Any other failure (sign-in, unreachable, timed out).
     Failed,
     /// Saved, not connected.
+    #[default]
     Saved,
 }
 
@@ -67,7 +71,7 @@ impl Link {
     }
 
     /// Hosts that are, or were a moment ago, up are listed as live.
-    fn live(self) -> bool {
+    pub(super) fn live(self) -> bool {
         matches!(
             self,
             Link::Local | Link::Connected | Link::Connecting | Link::Lost
@@ -75,85 +79,11 @@ impl Link {
     }
 }
 
-/// One saved host as `host.list` reports it.
-#[derive(Clone, Debug, PartialEq)]
-pub(super) struct HostEntry {
-    pub id: String,
-    pub label: String,
-    /// The ssh destination, `user@host` (what `remote.session` takes and a pane row names).
-    pub destination: String,
-    pub transport: String,
-    pub link: Link,
-    /// Why the host is not connected, from Core's typed error code.
-    pub reason: Option<String>,
-}
-
 /// Stable saved-profile identity and launch endpoint retained on a pane for location history.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct SavedLocation {
     pub id: String,
     pub label: String,
-}
-
-/// The short reason a typed failure code stands for.
-fn reason_for(code: &str, message: &str) -> String {
-    match code {
-        "host_key" => "Host key unknown or changed".to_owned(),
-        "connection_dropped" => "The connection was lost".to_owned(),
-        "auth_failed" => "Sign-in failed".to_owned(),
-        "network" => "Host unreachable".to_owned(),
-        "timeout" => "Timed out".to_owned(),
-        _ => {
-            let text = super::panels::plain(message, 80);
-            if text.is_empty() {
-                "Connection failed".to_owned()
-            } else {
-                text
-            }
-        }
-    }
-}
-
-pub(super) fn parse_hosts(list: &Value) -> Vec<HostEntry> {
-    list.as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|host| {
-            let id = super::panels::plain(host["host_id"].as_str()?, 32);
-            let name = super::panels::plain(host["host"].as_str()?, 255);
-            let destination = match host["user"].as_str().filter(|u| !u.is_empty()) {
-                Some(user) => format!("{}@{name}", super::panels::plain(user, 64)),
-                None => name.clone(),
-            };
-            let label = super::panels::plain(host["label"].as_str().unwrap_or(""), 64);
-            let code = host["error"]["code"].as_str().unwrap_or("");
-            let (link, reason) = match host["state"].as_str() {
-                Some("connected") => (Link::Connected, None),
-                Some("failed" | "auth_failed") => {
-                    let link = match code {
-                        "host_key" => Link::KeyRejected,
-                        "connection_dropped" => Link::Lost,
-                        _ => Link::Failed,
-                    };
-                    let message = host["error"]["message"].as_str().unwrap_or("");
-                    (link, Some(reason_for(code, message)))
-                }
-                _ => (Link::Saved, None),
-            };
-            Some(HostEntry {
-                label: if label.is_empty() {
-                    name.clone()
-                } else {
-                    label
-                },
-                id,
-                destination,
-                transport: super::panels::plain(host["transport"].as_str().unwrap_or("ssh"), 16),
-                link,
-                reason,
-            })
-        })
-        .collect()
 }
 
 /// What the window keeps for the popover.
@@ -169,170 +99,6 @@ pub(super) struct State {
     pub wheel: f32,
     /// The destination whose connection was last asked about because its pane took the focus.
     pub probed: Option<String>,
-}
-
-// ---------------------------------------------------------------- rows and actions
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Action {
-    /// Switch to a pane that runs on the host.
-    Focus,
-    /// Open a new pane on the host.
-    OpenPane,
-    /// Connect a saved host.
-    Connect,
-    /// Ask again after a lost transport.
-    Reconnect,
-    /// Ask again after a failure or a rejected host key, saying the person asked (`force`).
-    Retry,
-}
-
-impl Action {
-    pub(super) fn label(self) -> &'static str {
-        match self {
-            Action::Focus => "Focus",
-            Action::OpenPane => "Open Pane",
-            Action::Connect => "Connect",
-            Action::Reconnect => "Reconnect",
-            Action::Retry => "Retry",
-        }
-    }
-}
-
-/// One row of the popover.
-#[derive(Clone, Debug, PartialEq)]
-pub(super) struct Item {
-    /// `None` is this machine.
-    pub id: Option<String>,
-    pub label: String,
-    pub destination: String,
-    pub link: Link,
-    pub subtitle: String,
-    /// Panes that run here, the first of them is what Focus goes to.
-    pub panes: Vec<String>,
-}
-
-impl Item {
-    pub(super) fn actions(&self) -> Vec<Action> {
-        match self.link {
-            Link::Local => vec![Action::Focus],
-            Link::Connected if self.panes.is_empty() => vec![Action::OpenPane],
-            Link::Connected => vec![Action::Focus, Action::OpenPane],
-            Link::Connecting => vec![Action::OpenPane],
-            Link::Lost => vec![Action::Reconnect, Action::OpenPane],
-            Link::KeyRejected | Link::Failed => vec![Action::Retry, Action::OpenPane],
-            Link::Saved => vec![Action::OpenPane, Action::Connect],
-        }
-    }
-
-    fn live(&self) -> bool {
-        self.link.live()
-    }
-}
-
-fn panes_on(app: &App, host: Option<&HostEntry>) -> Vec<String> {
-    let Some(host) = host else {
-        return app
-            .panels
-            .rows
-            .iter()
-            .filter(|row| row.host.is_none())
-            .map(|row| row.pane.clone())
-            .collect();
-    };
-    let unambiguous = app
-        .conn
-        .hosts
-        .iter()
-        .filter(|candidate| candidate.destination == host.destination)
-        .count()
-        == 1;
-    app.panels
-        .rows
-        .iter()
-        .filter(|row| {
-            row.host.is_some()
-                && (row
-                    .saved_host
-                    .as_ref()
-                    .is_some_and(|saved| saved.id == host.id)
-                    || (unambiguous
-                        && row.saved_host.is_none()
-                        && row.host.as_deref() == Some(host.destination.as_str())))
-        })
-        .map(|row| row.pane.clone())
-        .collect()
-}
-
-fn count_word(count: usize, one: &str, many: &str) -> String {
-    match count {
-        0 => String::new(),
-        1 => format!(" \u{b7} 1 {one}"),
-        n => format!(" \u{b7} {n} {many}"),
-    }
-}
-
-/// The rows the filter lets through, live ones first, in Core's order within each group.
-pub(super) fn items(app: &App) -> Vec<Item> {
-    let workspaces = app.last_layout["model"]["workspaces"]
-        .as_array()
-        .map_or(0, Vec::len);
-    let local_panes = panes_on(app, None);
-    let local = Item {
-        id: None,
-        label: LOCAL_HOST.to_owned(),
-        destination: String::new(),
-        link: Link::Local,
-        subtitle: format!(
-            "local service{}",
-            count_word(workspaces, "workspace", "workspaces")
-        ),
-        panes: local_panes,
-    };
-    let mut all = vec![local];
-    for host in &app.conn.hosts {
-        let link = if app.conn.connecting.contains(&host.id) {
-            Link::Connecting
-        } else {
-            host.link
-        };
-        let panes = panes_on(app, Some(host));
-        let mut subtitle = format!(
-            "{} \u{b7} {} \u{b7} {}",
-            host.destination,
-            host.transport,
-            link.word().to_lowercase()
-        );
-        if let Some(reason) = host
-            .reason
-            .as_deref()
-            .filter(|_| !link.live() || link == Link::Lost)
-        {
-            subtitle = format!("{reason} \u{b7} {subtitle}");
-        } else {
-            subtitle.push_str(&count_word(panes.len(), "pane", "panes"));
-        }
-        all.push(Item {
-            id: Some(host.id.clone()),
-            label: host.label.clone(),
-            destination: host.destination.clone(),
-            link,
-            subtitle,
-            panes,
-        });
-    }
-    let query = app.query.trim().to_lowercase();
-    let mut shown: Vec<Item> = all
-        .into_iter()
-        .filter(|item| {
-            query.is_empty()
-                || item.label.to_lowercase().contains(&query)
-                || item.destination.to_lowercase().contains(&query)
-        })
-        .collect();
-    // Stable: live hosts first.
-    shown.sort_by_key(|item| !item.live());
-    shown
 }
 
 /// What a click or Enter on `action` of `item` asks Core for: the action and its parameters.
@@ -356,6 +122,14 @@ fn open_saved_host_call(item: &Item, pane: &str) -> Option<(&'static str, Value)
             "placement": "split",
             "dir": "right"
         }),
+    ))
+}
+
+/// Opens the saved host in a new tab beside the focused pane's (⌘Enter).
+pub(super) fn open_saved_host_tab_call(item: &Item, pane: &str) -> Option<(&'static str, Value)> {
+    Some((
+        "remote.open_session",
+        json!({"host_id": item.id.as_deref()?, "pane": pane, "placement": "new_tab"}),
     ))
 }
 
@@ -653,7 +427,7 @@ pub(super) enum Target {
 }
 
 pub(super) enum Entry {
-    Caption(UiRect, &'static str),
+    Caption(UiRect, String),
     Row {
         rect: UiRect,
         /// Index into [`items`].
@@ -685,21 +459,41 @@ impl Popover {
         let bottom = (anchor[1] - 6.0).min(height - 8.0);
         let top_limit = super::scene::TITLE_HEIGHT + 8.0;
         let fixed = PAD * 2.0 + kit::FIELD_HEIGHT + 8.0 + kit::RULE_HEIGHT + 2.0 * ADD_ROW;
-        let room = (bottom - top_limit - fixed - 2.0 * kit::CAPTION_HEIGHT).max(ROW);
-        let capacity = (room / ROW).floor().max(1.0) as usize;
+        let room = (bottom - top_limit - fixed).max(kit::CAPTION_HEIGHT + ROW);
         let no_hosts = !items.iter().any(|item| item.id.is_some());
         let empty = no_hosts && app.conn.hosts.is_empty() || items.is_empty();
         let selected = app.selected.min(items.len().saturating_sub(1));
-        let first = kit::keep_in_view(app.conn.first, selected, items.len(), capacity);
+        // How many rows from `first` fit, with the caption over each section they start.
+        let fits = |first: usize| {
+            let mut used = 0.0;
+            let mut count = 0;
+            for index in first..items.len() {
+                let caption = (index == first || items[index].section != items[index - 1].section)
+                    && !items[index].section.title.is_empty();
+                used += ROW + if caption { kit::CAPTION_HEIGHT } else { 0.0 };
+                if used > room && count > 0 {
+                    break;
+                }
+                count += 1;
+            }
+            count.max(1)
+        };
+        let mut first = app.conn.first.min(selected);
+        while selected >= first + fits(first) {
+            first += 1;
+        }
+        let capacity = fits(first);
         let shown: Vec<usize> = (first..items.len().min(first + capacity)).collect();
         // Heights first, so the panel can be anchored by its bottom edge.
         let mut body = 0.0;
         let mut section = None;
         for &index in &shown {
-            let live = items[index].live();
-            if section != Some(live) {
-                body += kit::CAPTION_HEIGHT;
-                section = Some(live);
+            let here = &items[index].section;
+            if section != Some(here) {
+                if !here.title.is_empty() {
+                    body += kit::CAPTION_HEIGHT;
+                }
+                section = Some(here);
             }
             body += ROW;
         }
@@ -726,14 +520,16 @@ impl Popover {
         let mut entries = Vec::new();
         let mut section = None;
         for &index in &shown {
-            let live = items[index].live();
-            if section != Some(live) {
-                entries.push(Entry::Caption(
-                    [x + PAD, top, inner, kit::CAPTION_HEIGHT],
-                    if live { "Live" } else { "Saved" },
-                ));
-                top += kit::CAPTION_HEIGHT;
-                section = Some(live);
+            let here = &items[index].section;
+            if section != Some(here) {
+                if !here.title.is_empty() {
+                    entries.push(Entry::Caption(
+                        [x + PAD, top, inner, kit::CAPTION_HEIGHT],
+                        here.title.clone(),
+                    ));
+                    top += kit::CAPTION_HEIGHT;
+                }
+                section = Some(here);
             }
             let rect = [x + PAD, top, inner, ROW];
             // The row's trailing words are its actions: each has its own slot there, and a
@@ -750,7 +546,7 @@ impl Popover {
             if !items.is_empty() {
                 entries.push(Entry::Caption(
                     [x + PAD, top, inner, kit::CAPTION_HEIGHT],
-                    "Saved",
+                    super::connections_list::SAVED.to_owned(),
                 ));
                 top += kit::CAPTION_HEIGHT;
             }
@@ -858,7 +654,7 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
         pop.field,
         &app.query,
         &app.preedit,
-        "Filter connections\u{2026}",
+        "Search hosts, groups and tags\u{2026}",
         colors,
     );
     let pointer = app.logical_pointer();
@@ -1116,6 +912,14 @@ impl App {
         self.conn.first = 0;
         self.conn.action = 0;
         self.refresh_hosts();
+        // The palette's favorite chord also marks a host here; read the live setting.
+        if let Some(chord) =
+            self.call("settings.get", json!({"key": "palette.favorite_key"}))["value"]
+                .as_str()
+                .filter(|chord| !chord.is_empty())
+        {
+            self.palette_favorite_key = chord.to_owned();
+        }
         // A connection that looks up may have died since: ask, off the UI thread.
         let ids: Vec<String> = self
             .conn
@@ -1306,11 +1110,61 @@ impl App {
         true
     }
 
+    /// Opens the selected saved host in a new tab (⌘Enter, Ctrl+Enter elsewhere).
+    pub(super) fn open_selected_connection_in_tab(&mut self) {
+        let all = items(self);
+        let Some(item) = all.get(self.selected).filter(|item| item.id.is_some()) else {
+            return;
+        };
+        self.set_overlay(Overlay::None);
+        let pane = self.focused.clone();
+        if let Some((name, params)) = open_saved_host_tab_call(item, &pane) {
+            self.action(name, params);
+        }
+    }
+
+    /// Marks the host a favorite, or unmarks it (`host.edit`, local data only), and keeps the
+    /// selection on it as it moves between sections.
+    pub(super) fn toggle_connection_favorite(&mut self, id: &str) {
+        let Some(host) = self.conn.hosts.iter().find(|host| host.id == id) else {
+            return;
+        };
+        let favorite = !host.favorite;
+        self.action("host.edit", json!({"host_id": id, "favorite": favorite}));
+        self.refresh_hosts();
+        if let Some(at) = items(self)
+            .iter()
+            .position(|item| item.id.as_deref() == Some(id))
+        {
+            self.selected = at;
+            self.conn.action = 0;
+        }
+    }
+
     /// Keys while the popover is open. Always consumes the key.
     pub(super) fn connections_key(&mut self, key: &winit::keyboard::Key, text: Option<&str>) {
         use winit::keyboard::{Key as WinitKey, NamedKey};
         let count = self.connection_row_count();
+        // ⌘ on macOS, Ctrl elsewhere: the popover's own chords.
+        let primary = if cfg!(target_os = "macos") {
+            self.modifiers.super_key()
+        } else {
+            self.modifiers.control_key()
+        };
+        // The favorite chord is the palette's (`palette.favorite_key`), so one setting marks a
+        // favorite everywhere.
+        if super::keyboard::key_chord(key, self.modifiers).as_deref()
+            == Some(self.palette_favorite_key.as_str())
+        {
+            if let Some(id) = items(self).get(self.selected).and_then(|i| i.id.clone()) {
+                self.toggle_connection_favorite(&id);
+            }
+            self.force_dirty = true;
+            self.sync();
+            return;
+        }
         match key {
+            WinitKey::Named(NamedKey::Enter) if primary => self.open_selected_connection_in_tab(),
             WinitKey::Named(NamedKey::Escape) => self.set_overlay(Overlay::None),
             WinitKey::Named(NamedKey::ArrowDown) => {
                 self.selected = (self.selected + 1).min(count.saturating_sub(1));
@@ -1384,7 +1238,7 @@ impl App {
                 1 => ", 1 pane".to_owned(),
                 n => format!(", {n} panes"),
             };
-            let name = if item.id.is_none() {
+            let mut name = if item.id.is_none() {
                 format!("{}, local, {}{place}", item.label, item.link.word())
             } else {
                 format!(
@@ -1395,6 +1249,15 @@ impl App {
                     item.subtitle.split(" \u{b7} ").next().unwrap_or("")
                 )
             };
+            if item.favorite {
+                name.push_str(", favorite");
+            }
+            if let Some(group) = &item.group {
+                name.push_str(&format!(", group {group}"));
+            }
+            if !item.section.title.is_empty() {
+                name.push_str(&format!(", in {}", item.section.title));
+            }
             let base = A11Y_CONNECTIONS + 1 + (index as u64) * 4;
             rows.push((base, name, index == self.selected));
             for (k, action) in item.actions().into_iter().enumerate() {
@@ -1403,6 +1266,16 @@ impl App {
                     format!("{}: {}", action.label(), item.label),
                     false,
                 ));
+            }
+            // The fourth slot of a saved host's row is its favorite toggle (rows offer at most
+            // two actions).
+            if item.id.is_some() {
+                let verb = if item.favorite {
+                    "Remove from Favorites"
+                } else {
+                    "Add to Favorites"
+                };
+                rows.push((base + 3, format!("{verb}: {}", item.label), false));
             }
         }
         rows.push((
@@ -1415,6 +1288,14 @@ impl App {
             "Open SSH Pane Here".to_owned(),
             self.selected == all.len() + 1,
         ));
+        rows.insert(
+            0,
+            (
+                A11Y_CONNECTIONS_SEARCH,
+                format!("Search hosts, groups and tags: {}", self.query),
+                false,
+            ),
+        );
         super::panels::AccessiblePanel {
             id: A11Y_CONNECTIONS,
             label: "Connections".into(),
@@ -1451,6 +1332,9 @@ impl App {
             self.sync();
             return true;
         }
+        if node.0 == A11Y_CONNECTIONS_SEARCH {
+            return true;
+        }
         if node.0 == A11Y_CONNECTIONS_SSH {
             self.run_connection_target(Target::SshPane);
             self.sync();
@@ -1465,6 +1349,13 @@ impl App {
         };
         let actions = item.actions();
         let k = (slot % 4) as usize;
+        if k == 3 {
+            if let Some(id) = item.id.clone() {
+                self.toggle_connection_favorite(&id);
+                self.sync();
+            }
+            return true;
+        }
         let action = if k == 0 {
             actions.first().copied()
         } else {
@@ -1484,6 +1375,7 @@ impl App {
 pub(super) const A11Y_CONNECTIONS: u64 = 0x7800_0000;
 const A11Y_CONNECTIONS_ADD: u64 = A11Y_CONNECTIONS + 0x1000;
 const A11Y_CONNECTIONS_SSH: u64 = A11Y_CONNECTIONS + 0x1001;
+const A11Y_CONNECTIONS_SEARCH: u64 = A11Y_CONNECTIONS + 0x1002;
 pub(super) const A11Y_HOST_CHIP: u64 = 0x7801_0001;
 
 #[cfg(test)]

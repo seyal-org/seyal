@@ -83,6 +83,7 @@ impl Runtime {
         let mut v = json!({"host_id": p.id, "label": p.label, "host": p.host, "user": p.user, "port": p.port,
             "identity_file": p.identity_file, "proxy_jump": p.proxy_jump, "forward_agent": p.forward_agent,
             "keepalive_secs": p.keepalive_secs, "managed_control": p.managed_control,
+            "group": p.group, "tags": p.tags, "favorite": p.favorite, "last_opened_ms": p.last_opened_ms,
             "transport": "ssh", "state": Self::state_name(c)});
         if let Some(o) = self.host_freshness(&p.id).as_object() {
             for (k, x) in o {

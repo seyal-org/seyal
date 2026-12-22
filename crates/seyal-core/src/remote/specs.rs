@@ -21,13 +21,13 @@ pub const SPECS: &[ActionSpec] = &[
         "host.add",
         "Save a validated host profile (explicit host id afterwards; never falls back to local)",
         "control",
-        "{label, host, user?, port?, identity_file?, proxy_jump?, forward_agent?=false, keepalive_secs?=15|null, managed_control?=true}",
+        "{label, host, user?, port?, identity_file?, proxy_jump?, forward_agent?=false, keepalive_secs?=15|null, managed_control?=true, group?, tags?:[string], favorite?=false}",
     ),
     spec(
         "host.edit",
         "Edit a profile; a live connection is dropped if connection fields change",
         "control",
-        "{host_id, label?, host?, user?, port?, identity_file?, proxy_jump?, forward_agent?, keepalive_secs?, managed_control?}",
+        "{host_id, label?, host?, user?, port?, identity_file?, proxy_jump?, forward_agent?, keepalive_secs?, managed_control?, group?|null, tags?:[string], favorite?}",
     ),
     spec(
         "host.remove",
@@ -37,9 +37,9 @@ pub const SPECS: &[ActionSpec] = &[
     ),
     spec(
         "host.list",
-        "Saved hosts with their last known connection state (no network access)",
+        "Saved hosts with their last known connection state, group, tags, favorite and last opened time (no network access); every filter given must match",
         "read",
-        "{}",
+        "{group?, tag?, favorite?:bool, text?}",
     ),
     spec(
         "remote.open_session",
