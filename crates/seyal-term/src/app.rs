@@ -99,6 +99,10 @@ mod connections;
 mod connections_forwards;
 #[path = "connections_keys.rs"]
 mod connections_keys;
+#[path = "connections_activity.rs"]
+mod connections_activity;
+#[path = "connections_kube.rs"]
+mod connections_kube;
 #[path = "connections_list.rs"]
 mod connections_list;
 #[cfg(test)]

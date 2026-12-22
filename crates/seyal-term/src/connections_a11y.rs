@@ -30,7 +30,14 @@ impl App {
                 1 => ", 1 pane".to_owned(),
                 n => format!(", {n} panes"),
             };
-            let mut name = if item.id.is_none() {
+            let mut name = if item.kind != Kind::Host {
+                // A context or a record: its words say what it is.
+                let what = match item.kind {
+                    Kind::Context => "Kubernetes context ",
+                    _ => "",
+                };
+                format!("{what}{}, {}", item.label, item.subtitle)
+            } else if item.id.is_none() {
                 format!("{}, local, {}{place}", item.label, item.link.word())
             } else {
                 format!(
@@ -61,7 +68,7 @@ impl App {
             }
             // The last slot of a saved host's row is its favorite toggle (rows offer at most
             // three actions).
-            if item.id.is_some() {
+            if item.id.is_some() && item.kind == Kind::Host {
                 let verb = if item.favorite {
                     "Remove from Favorites"
                 } else {

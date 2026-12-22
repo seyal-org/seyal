@@ -9,7 +9,8 @@
 //! for Focus, `host.edit` to mark a favorite and `host.add` (through the palette form) for Add
 //! Host. Nothing here trusts a host key: a rejected key is shown with its reason, and Retry asks
 //! Core to try again, nothing more. The rows, their sections and the search live in
-//! `connections_list.rs`.
+//! `connections_list.rs`; the Kubernetes section and a pane's context badge in
+//! `connections_kube.rs`, and the Recent activity section in `connections_activity.rs`.
 
 use std::collections::HashSet;
 
@@ -23,7 +24,7 @@ use super::process_tile::TileKind;
 use super::tokens;
 use super::{App, Overlay};
 
-pub(super) use super::connections_list::{Action, HostEntry, Item, items, parse_hosts};
+pub(super) use super::connections_list::{Action, HostEntry, Item, Kind, items, parse_hosts};
 
 // ---------------------------------------------------------------- what Core says
 
@@ -105,6 +106,10 @@ pub(super) struct State {
     pub forwards: Option<super::connections_forwards::View>,
     /// The Keys view (`connections_keys.rs`), shown in place of the host list while `open`.
     pub keys: super::connections_keys::State,
+    pub kube: super::connections_kube::State,
+    pub activity: super::connections_activity::State,
+    /// Local reads this window asked for that have not answered (`ask_quietly`).
+    pub quiet: Vec<String>,
 }
 
 /// What a click or Enter on `action` of `item` asks Core for: the action and its parameters.
@@ -152,6 +157,20 @@ pub(super) struct Chip {
     pub historical: bool,
     /// Forwards open on saved hosts (CONN-005): the chip shows the count while there are any.
     pub forwards: usize,
+    /// A Kubernetes context badge, not a host: the label is the context and namespace.
+    pub context: bool,
+}
+
+impl Chip {
+    /// The location as a screen reader says it.
+    pub(super) fn spoken(&self) -> String {
+        match self.link {
+            _ if self.context => format!("Kubernetes context {}", self.label),
+            _ if self.historical => format!("Last saved location: {}", self.label),
+            Some(link) => format!("Runs on {}, {}", self.label, link.word()),
+            None => format!("Runs on {}", self.label),
+        }
+    }
 }
 
 impl Default for Chip {
@@ -161,6 +180,7 @@ impl Default for Chip {
             link: Some(Link::Local),
             historical: false,
             forwards: 0,
+            context: false,
         }
     }
 }
@@ -235,6 +255,7 @@ impl App {
                 link,
                 historical: false,
                 forwards: 0,
+                context: false,
             });
         }
         if row.endpoint_unknown {
@@ -243,6 +264,7 @@ impl App {
                 link: None,
                 historical: false,
                 forwards: 0,
+                context: false,
             });
         }
         row.saved_host.as_ref().map(|saved| Chip {
@@ -250,6 +272,7 @@ impl App {
             link: None,
             historical: true,
             forwards: 0,
+            context: false,
         })
     }
 
@@ -403,7 +426,14 @@ pub(super) fn draw_location(
         tokens::tray(colors.dark),
         [0; 4],
     );
-    draw_dot(scene, [x + 11.0, top + height * 0.5], chip.link, colors);
+    let mark = [x + 11.0, top + height * 0.5];
+    if chip.context {
+        // The wheel says what the name is; a context has no connection state to colour.
+        let ink = tokens::text_secondary(colors.dark);
+        super::process_glyph::draw(scene, mark, 12.0, "k8s", ink);
+    } else {
+        draw_dot(scene, mark, chip.link, colors);
+    }
     let text_w = (used - 22.0 - 8.0).max(0.0);
     let (name, rest) = if full <= w {
         (name_w.min(text_w), word)
@@ -848,9 +878,18 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
     }
 }
 
-/// The dot a link wears: its status colour, hollow for a saved host that is not connected.
-fn dot_of(link: Link, colors: ChromeColors) -> Leading<'static> {
-    match link.status() {
+/// The dot a row wears: a host's link in its status colour (hollow for a saved host that is not
+/// connected), how a recorded call ended, and a hollow ring for a row with no state to show.
+fn dot_of(item: &Item, colors: ChromeColors) -> Leading<'static> {
+    use super::connections_list::Outcome;
+    let status = match item.kind {
+        Kind::Host => item.link.status(),
+        Kind::Record(Outcome::Done) => Some(Status::Succeeded),
+        Kind::Record(Outcome::Failed) => Some(Status::Failed),
+        Kind::Record(Outcome::Uncertain) => Some(Status::AwaitingInput),
+        Kind::Context | Kind::Note => None,
+    };
+    match status {
         Some(status) => Leading::Dot {
             color: colors.status_color(status),
             hollow: false,
@@ -915,25 +954,17 @@ fn draw_row(
             .or_else(|| actions.first().map(|(_, action)| *action))
             .map(Action::label)
     };
-    // Connection rows lead with an 8 pt status dot in the 22 pt slot `menu_row` reserves.
+    // Connection rows lead with an 8 pt status dot in the 22 pt slot `menu_row` reserves. A row
+    // with no action keeps the room its words would take.
     let text_left = rect[0] + 12.0 + 22.0;
-    let title = fit(
-        &item.label,
-        13.0,
-        kit::Weight::Medium,
-        rect[2] - (text_left - rect[0]) - 100.0,
-    );
-    let detail = fit(
-        &item.subtitle,
-        11.0,
-        kit::Weight::Regular,
-        rect[2] - (text_left - rect[0]) - 100.0,
-    );
+    let room = rect[2] - (text_left - rect[0]) - if actions.is_empty() { 12.0 } else { 100.0 };
+    let title = fit(&item.label, 13.0, kit::Weight::Medium, room);
+    let detail = fit(&item.subtitle, 11.0, kit::Weight::Regular, room);
     kit::menu_row(
         scene,
         rect,
         &RowSpec {
-            leading: dot_of(item.link, colors),
+            leading: dot_of(item, colors),
             detail: Some(&detail),
             hint: word,
             ..RowSpec::new(&title)
@@ -988,6 +1019,8 @@ impl App {
         self.conn.import = None;
         self.conn.forwards = None;
         self.refresh_hosts();
+        self.ask_contexts();
+        self.ask_recent_activity();
         // The palette's favorite chord also marks a host here; read the live setting.
         if let Some(chord) =
             self.call("settings.get", json!({"key": "palette.favorite_key"}))["value"]
@@ -1057,6 +1090,10 @@ impl App {
                         if let Some(pane) = item.panes.first() {
                             self.action("pane.focus", json!({"pane": pane}));
                         }
+                    }
+                    Action::OpenPane if item.kind == Kind::Context => {
+                        self.set_overlay(Overlay::None);
+                        self.open_context_pane(&item, false);
                     }
                     Action::OpenPane => {
                         self.set_overlay(Overlay::None);
@@ -1218,10 +1255,15 @@ impl App {
     /// Opens the selected saved host in a new tab (⌘Enter, Ctrl+Enter elsewhere).
     pub(super) fn open_selected_connection_in_tab(&mut self) {
         let all = items(self);
-        let Some(item) = all.get(self.selected).filter(|item| item.id.is_some()) else {
+        let openable =
+            |item: &&Item| item.id.is_some() && item.actions().contains(&Action::OpenPane);
+        let Some(item) = all.get(self.selected).filter(openable) else {
             return;
         };
         self.set_overlay(Overlay::None);
+        if item.kind == Kind::Context {
+            return self.open_context_pane(item, true);
+        }
         let pane = self.focused.clone();
         if let Some((name, params)) = open_saved_host_tab_call(item, &pane) {
             self.action(name, params);
@@ -1355,6 +1397,156 @@ impl App {
         // The chip toggles it; any other press closes it.
         self.set_overlay(Overlay::None);
         self.sync();
+        true
+    }
+
+    /// The accessibility rows: each row, then each of its actions, then Add Host.
+    pub(super) fn accessible_connections(&self) -> super::panels::AccessiblePanel {
+        let all = items(self);
+        let mut rows = Vec::new();
+        for (index, item) in all.iter().enumerate() {
+            let place = match item.panes.len() {
+                0 => String::new(),
+                1 => ", 1 pane".to_owned(),
+                n => format!(", {n} panes"),
+            };
+            let mut name = if item.kind != Kind::Host {
+                // A context or a record: its words say what it is.
+                let what = match item.kind {
+                    Kind::Context => "Kubernetes context ",
+                    _ => "",
+                };
+                format!("{what}{}, {}", item.label, item.subtitle)
+            } else if item.id.is_none() {
+                format!("{}, local, {}{place}", item.label, item.link.word())
+            } else {
+                format!(
+                    "{}, {}, {}, {}{place}",
+                    item.label,
+                    item.destination,
+                    item.link.word(),
+                    item.subtitle.split(" \u{b7} ").next().unwrap_or("")
+                )
+            };
+            if item.favorite {
+                name.push_str(", favorite");
+            }
+            if let Some(group) = &item.group {
+                name.push_str(&format!(", group {group}"));
+            }
+            if !item.section.title.is_empty() {
+                name.push_str(&format!(", in {}", item.section.title));
+            }
+            let base = A11Y_CONNECTIONS + 1 + (index as u64) * 4;
+            rows.push((base, name, index == self.selected));
+            for (k, action) in item.actions().into_iter().enumerate() {
+                rows.push((
+                    base + 1 + k as u64,
+                    format!("{}: {}", action.label(), item.label),
+                    false,
+                ));
+            }
+            // The fourth slot of a saved host's row is its favorite toggle (rows offer at most
+            // two actions).
+            if item.id.is_some() && item.kind == Kind::Host {
+                let verb = if item.favorite {
+                    "Remove from Favorites"
+                } else {
+                    "Add to Favorites"
+                };
+                rows.push((base + 3, format!("{verb}: {}", item.label), false));
+            }
+        }
+        rows.push((
+            A11Y_CONNECTIONS_ADD,
+            "Add Host".to_owned(),
+            self.selected == all.len(),
+        ));
+        rows.push((
+            A11Y_CONNECTIONS_SSH,
+            "Open SSH Pane Here".to_owned(),
+            self.selected == all.len() + 1,
+        ));
+        rows.insert(
+            0,
+            (
+                A11Y_CONNECTIONS_SEARCH,
+                format!("Search hosts, groups and tags: {}", self.query),
+                false,
+            ),
+        );
+        super::panels::AccessiblePanel {
+            id: A11Y_CONNECTIONS,
+            label: "Connections".into(),
+            rows,
+        }
+    }
+
+    /// The host chip as one accessibility row.
+    pub(super) fn accessible_host_chip(&self) -> super::panels::AccessiblePanel {
+        let chip = self.host_chip();
+        super::panels::AccessiblePanel {
+            id: A11Y_HOST_CHIP - 1,
+            label: "Host".into(),
+            rows: vec![(
+                A11Y_HOST_CHIP,
+                format!("Host {}. Opens Connections", chip.label),
+                self.overlay == Overlay::Connections,
+            )],
+        }
+    }
+
+    /// A screen reader's press on a row, an action or Add Host. True when it was one of ours.
+    pub(super) fn accessible_connections_click(&mut self, node: accesskit::NodeId) -> bool {
+        if node.0 == A11Y_HOST_CHIP {
+            self.toggle_connections();
+            self.sync();
+            return true;
+        }
+        if self.overlay != Overlay::Connections {
+            return false;
+        }
+        if node.0 == A11Y_CONNECTIONS_ADD {
+            self.run_connection_target(Target::AddHost);
+            self.sync();
+            return true;
+        }
+        if node.0 == A11Y_CONNECTIONS_SEARCH {
+            return true;
+        }
+        if node.0 == A11Y_CONNECTIONS_SSH {
+            self.run_connection_target(Target::SshPane);
+            self.sync();
+            return true;
+        }
+        let Some(slot) = node.0.checked_sub(A11Y_CONNECTIONS + 1) else {
+            return false;
+        };
+        let all = items(self);
+        let Some(item) = all.get((slot / 4) as usize) else {
+            return false;
+        };
+        let actions = item.actions();
+        let k = (slot % 4) as usize;
+        if k == 3 {
+            if let Some(id) = item.id.clone() {
+                self.toggle_connection_favorite(&id);
+                self.sync();
+            }
+            return true;
+        }
+        let action = if k == 0 {
+            actions.first().copied()
+        } else {
+            actions.get(k - 1).copied()
+        };
+        if let Some(action) = action {
+            self.run_connection_target(Target::Run {
+                id: item.id.clone(),
+                action,
+            });
+            self.sync();
+        }
         true
     }
 }

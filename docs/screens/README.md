@@ -25,7 +25,7 @@ term=target/release/seyal-term
 SEYAL_SSH=/path/to/stand-in-ssh "$term" --snapshot /tmp/env.png --size 1280x720 --scale 2 --script docs/screens/environments.json
 ```
 
-Each script uses a fresh in-memory runtime. Pointer coordinates are logical pixels for the 1280×720 window and are scaled with the viewport. The interaction script checks pane counts and visible views through zoom and restore.
+Each script uses a fresh in-memory runtime, or one with a state directory when `SEYAL_SNAPSHOT_STATE` names a private directory (for scenes of what Core keeps on disk). Pointer coordinates are logical pixels for the 1280×720 window and are scaled with the viewport. The interaction script checks pane counts and visible views through zoom and restore.
 
 ## Golden scenes (visual regression)
 
@@ -110,6 +110,9 @@ Offscreen captures of a synthetic Git repository at `~/demo`.
 | Search `db`: ranked matches, no captions | [search](connections/search.png) |
 | Group sections in name order | [groups](connections/groups.png) |
 | SSH Keys view: three throwaway keys made in the private home, one loaded into a private agent | [keys](connections/keys.png) |
+| Kubernetes section: three contexts with cluster, namespace and current | [kubernetes](connections/kubernetes.png) |
+| Recent activity section: three recorded calls, one that exited 3, one with a masked secret | [activity](connections/activity.png) |
+| Pane context badges: two panes opened on different contexts, and a tool whose context is unknown | [kubernetes-panes](connections/kubernetes-panes.png) |
 
 Forwards view (CONN-005), made by `connections/capture-forwards.sh` with an `ssh` stand-in that plays only the local control connection:
 
@@ -121,7 +124,7 @@ Forwards view (CONN-005), made by `connections/capture-forwards.sh` with an `ssh
 | No rules: empty state | [forwards-empty](connections/forwards-empty.png) |
 | Add Forward form (`forward.rule_add`) | [forwards-add](connections/forwards-add.png) |
 
-Offscreen captures of synthetic `.example` hosts. (**Not in release 2026.12.16**)
+Offscreen captures of synthetic `.example` hosts. The Kubernetes scenes use a `kubectl` stand-in that prints three synthetic contexts and a copy of `sleep` named `k9s`; the activity scene makes its records through the `ssh` stub. No kubeconfig of the capturing machine is read, and no cluster or host is contacted. (**Not in release 2026.12.16**)
 
 ## Visual findings
 

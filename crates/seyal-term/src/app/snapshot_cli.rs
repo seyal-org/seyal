@@ -67,7 +67,16 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
     } else {
         Vec::new()
     };
-    let mut app = App::with_runtime(None, Runtime::new());
+    // In memory unless the capture script names a private directory (`SEYAL_SNAPSHOT_STATE`):
+    // what Core keeps on disk (a pane's kubeconfig front file, the record of remote activity)
+    // needs one.
+    let state = std::env::var_os("SEYAL_SNAPSHOT_STATE")
+        .filter(|dir| !dir.is_empty())
+        .map(|dir| std::path::PathBuf::from(dir).join("layout.json"));
+    let mut app = App::with_runtime(
+        None,
+        state.map_or_else(Runtime::new, |file| Runtime::with_state(Some(file))),
+    );
     // A window hears Core's events while a script waits; so does a capture.
     let mut events = app.rt.events();
     let mut events_after = 0u64;
