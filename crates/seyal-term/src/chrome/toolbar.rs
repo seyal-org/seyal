@@ -137,6 +137,9 @@ pub(in crate::app) struct StripInfo {
     /// `(start, width)` of every tab along the content.
     pub spans: Vec<(f32, f32)>,
     pub active: usize,
+    /// The tabs at their minimum widths do not fit, so the strip scrolls. Set from the widths
+    /// alone, never from the scroll offset.
+    pub scrolls: bool,
 }
 
 impl StripInfo {
@@ -180,46 +183,14 @@ impl Toolbar {
             return with;
         }
         let without = Self::build(app, width, false);
-        let tabs = active_workspace_tabs(&app.last_layout);
-        let gaps = TAB_GAP * tabs.len().saturating_sub(1) as f32;
-        let min_width = |index: usize| {
-            if index == with.strip.as_ref().map_or(0, |strip| strip.active) {
-                TAB_MIN_ACTIVE
-            } else {
-                TAB_MIN_WIDTH
-            }
-        };
-        let needed = tabs
-            .len()
-            .checked_sub(1)
-            .map_or(0.0, |_| (0..tabs.len()).map(min_width).sum::<f32>() + gaps);
-        let capacity = |bar: &Self| {
-            bar.strip.as_ref().map_or(0.0, |strip| {
-                // The tray reserves this button's slot whenever minimum-width tabs overflow.
-                strip.view[2]
-                    + if strip.max_offset() > 0.5 {
-                        BUTTON
-                    } else {
-                        0.0
-                    }
-            })
-        };
-        // Whole minimum-width tabs that fit in a strip view, the active tab first. Unlike the
-        // visible window, this does not depend on where the strip is scrolled.
-        let whole_tabs = |bar: &Self| {
-            let view = bar.strip.as_ref().map_or(0.0, |strip| strip.view[2]) + 0.5;
-            let mut used = TAB_MIN_ACTIVE;
-            let mut count = 0;
-            while count < tabs.len() && used <= view {
-                count += 1;
-                used += TAB_GAP + TAB_MIN_WIDTH;
-            }
-            count
-        };
-        // The decision uses only width and tab count. It cannot flap as a title changes while
-        // output arrives, and is independent of where the strip is currently scrolled.
-        if (needed > capacity(&with) + 0.5 && needed <= capacity(&without) + 0.5)
-            || whole_tabs(&without) > whole_tabs(&with)
+        // The field gives way when, with it, the tabs would scroll (a tab clipped or out of
+        // view), the strip has no room at all, or the new-tab button is pushed out. Scrolling is
+        // decided from the bar width and the tabs' minimum widths, so the choice never depends
+        // on the strip's scroll offset or on titles changing while a pane prints output.
+        if with
+            .strip
+            .as_ref()
+            .map_or(without.strip.is_some(), |strip| strip.scrolls)
             || (without.control_rect(&Tool::NewTab).is_some()
                 && with.control_rect(&Tool::NewTab).is_none())
         {
@@ -359,6 +330,7 @@ impl Toolbar {
             offset,
             spans,
             active,
+            scrolls,
         });
         let x = view_x + view_w + TAB_GAP;
         // The tray hugs what it holds; with nothing laid out there is none.
