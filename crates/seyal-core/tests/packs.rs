@@ -27,3 +27,332 @@ fn the_split_follows_the_design() {
     assert_eq!(owner_of("inbox.list"), Some(Owner::Core));
     assert_eq!(owner_of("embedder.thing"), None);
 }
+
+mod common;
+
+use std::{path::PathBuf, sync::Arc};
+
+use serde_json::{Value, json};
+use seyal_core::{
+    access::{self, Caller},
+    packs,
+    runtime::Runtime,
+};
+
+fn ok(r: &Arc<Runtime>, m: &str, p: Value) -> Value {
+    r.call(m, p)
+        .unwrap_or_else(|e| panic!("{m}: {} {}", e.code, e.message))
+}
+
+fn state_dir(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("sypacks-{}-{name}", std::process::id()));
+    let _ = common::remove_own(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+fn runtime(name: &str) -> (Arc<Runtime>, PathBuf) {
+    let d = state_dir(name);
+    (Runtime::with_state(Some(d.join("layout.json"))), d)
+}
+
+fn set(r: &Arc<Runtime>, id: &str, v: &str) -> Result<Value, seyal_core::proto::ErrorBody> {
+    r.call(
+        "settings.set",
+        json!({"key": format!("packs.{id}"), "value": v}),
+    )
+}
+
+fn pack_row(r: &Arc<Runtime>, id: &str) -> Value {
+    ok(r, "packs.list", json!({}))["packs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == id)
+        .cloned()
+        .unwrap_or_else(|| panic!("no pack {id}"))
+}
+
+fn agent() -> Caller {
+    let mut c = Caller::full();
+    c.scopes = ["read", "input", "task", "control"]
+        .map(String::from)
+        .to_vec();
+    c
+}
+
+const IDS: [&str; 6] = [
+    "review",
+    "remote",
+    "plugins",
+    "teamwork",
+    "automation",
+    "browser",
+];
+
+#[test]
+fn every_pack_is_on_by_default_and_a_fresh_packs_list_says_so() {
+    let (r, _d) = runtime("fresh");
+    let list = ok(&r, "packs.list", json!({}));
+    let rows = list["packs"].as_array().unwrap();
+    assert_eq!(rows.len(), IDS.len());
+    for id in IDS {
+        let row = pack_row(&r, id);
+        assert_eq!(row["state"], "idle", "{row}");
+        assert_eq!(row["default_state"], "on");
+        assert_eq!(row["setting"], format!("packs.{id}"));
+        assert_eq!(row["live_objects"], 0);
+        assert_eq!(row["locked"], false);
+        assert_eq!(
+            ok(&r, "settings.get", json!({"key": format!("packs.{id}")}))["value"],
+            "on"
+        );
+    }
+}
+
+#[test]
+fn an_off_pack_refuses_with_disabled_and_detail_before_parameters_are_read() {
+    let (r, _d) = runtime("off");
+    ok(&r, "browser.list", json!({}));
+    set(&r, "browser", "off").unwrap();
+    assert_eq!(pack_row(&r, "browser")["state"], "off");
+    // `browser.navigate` needs `browser`: the pack refusal still comes first.
+    for (m, p) in [
+        ("browser.list", json!({})),
+        ("browser.navigate", json!({})),
+        ("browser.open", json!({"bogus": 1})),
+    ] {
+        let e = r.call(m, p).unwrap_err();
+        assert_eq!(e.code, "disabled", "{m}: {}", e.message);
+        assert_eq!(
+            packs::refusal_detail(&e),
+            Some(json!({"pack": "browser", "reason": "pack_off", "can_enable_by": "person"})),
+            "{m}"
+        );
+    }
+    // Other packs and core are untouched.
+    ok(&r, "session.list", json!({}));
+    ok(&r, "job.list", json!({}));
+    // The event told clients to refresh.
+    let ev = ok(&r, "events.poll", json!({"after": 0, "timeout_ms": 0}));
+    assert!(ev.to_string().contains("pack.changed"), "{ev}");
+    // Stored data is kept and the pack comes back on.
+    set(&r, "browser", "on").unwrap();
+    assert_eq!(ok(&r, "browser.list", json!({}))["browsers"], json!([]));
+}
+
+#[test]
+fn actions_search_reports_pack_off_and_the_default_is_unchanged_when_on() {
+    let (r, _d) = runtime("search");
+    let find = |r: &Arc<Runtime>| {
+        ok(
+            r,
+            "actions.search",
+            json!({"query": "browser.open", "limit": 5}),
+        )["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["name"] == "browser.open")
+            .cloned()
+            .expect("browser.open is listed")
+    };
+    assert_eq!(find(&r)["available"], true);
+    set(&r, "browser", "off").unwrap();
+    let row = find(&r);
+    assert_eq!(row["available"], false, "{row}");
+    assert_eq!(row["unavailable_code"], "pack_off");
+    assert!(
+        row["unavailable_reason"]
+            .as_str()
+            .unwrap()
+            .contains("Browser"),
+        "{row}"
+    );
+    assert_eq!(row["unavailable_detail"], "browser");
+}
+
+#[test]
+fn a_caller_without_approve_cannot_switch_a_pack() {
+    let (r, _d) = runtime("denied");
+    for id in IDS {
+        let e = access::with_caller(Some(agent()), || set(&r, id, "off")).unwrap_err();
+        assert_eq!(e.code, "denied", "{id}: {}", e.message);
+        let e = access::with_caller(Some(agent()), || {
+            r.call("settings.reset", json!({"key": format!("packs.{id}")}))
+        })
+        .unwrap_err();
+        assert_eq!(e.code, "denied", "{id}: {}", e.message);
+        assert_eq!(pack_row(&r, id)["state"], "idle");
+    }
+}
+
+#[test]
+fn a_config_file_edit_is_held_until_a_person_approves() {
+    let (r, d) = runtime("file");
+    let file = d.join("config.toml");
+    let edit = |text: &str| {
+        std::fs::write(&file, text).unwrap();
+        ok(&r, "config.reload", json!({"path": file}))
+    };
+    edit("version = 1\n[term]\nfont_size = 14\n");
+    edit("version = 1\n[packs]\nbrowser = \"off\"\n");
+    assert_eq!(
+        pack_row(&r, "browser")["state"],
+        "idle",
+        "held, not applied"
+    );
+    let asks = ok(&r, "request.list", json!({"status": "pending"}));
+    let asks = asks.as_array().unwrap();
+    assert_eq!(asks.len(), 1, "{asks:?}");
+    ok(
+        &r,
+        "request.answer",
+        json!({"id": asks[0]["id"], "approve": true}),
+    );
+    assert_eq!(pack_row(&r, "browser")["state"], "off");
+    assert_eq!(
+        r.call("browser.list", json!({})).unwrap_err().code,
+        "disabled"
+    );
+}
+
+#[test]
+fn an_approval_granted_while_the_pack_was_on_is_refused_when_redeemed_after_it_is_off() {
+    let (r, _d) = runtime("approval");
+    let a = ok(
+        &r,
+        "approval.request",
+        json!({"action": "browser.list", "params": {}}),
+    );
+    ok(
+        &r,
+        "request.answer",
+        json!({"id": a["request"], "approve": true}),
+    );
+    set(&r, "browser", "off").unwrap();
+    let e = r
+        .call(
+            "approval.run",
+            json!({"approval": a["approval"], "nonce": a["nonce"], "action": "browser.list", "params": {}}),
+        )
+        .unwrap_err();
+    assert_eq!(e.code, "disabled", "{}", e.message);
+    // The approval is spent.
+    let again = r
+        .call(
+            "approval.run",
+            json!({"approval": a["approval"], "nonce": a["nonce"], "action": "browser.list", "params": {}}),
+        )
+        .unwrap_err();
+    assert_eq!(again.code, "replay");
+}
+
+#[test]
+fn mcp_lists_no_tool_of_an_off_pack_and_a_direct_call_is_refused() {
+    let (r, _d) = runtime("mcp");
+    let tools = |r: &Arc<Runtime>| -> Vec<String> {
+        let reply = seyal_core::mcp::handle(
+            &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}),
+            &mut |m, p| r.call(m, p).map_err(|e| e.to_string()),
+        )
+        .unwrap();
+        reply["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert!(tools(&r).iter().any(|t| t == "seyal_browser_open"));
+    set(&r, "browser", "off").unwrap();
+    let after = tools(&r);
+    assert!(
+        !after.iter().any(|t| t.starts_with("seyal_browser_")),
+        "{after:?}"
+    );
+    assert!(!after.is_empty());
+    assert_eq!(
+        r.call("browser.open", json!({})).unwrap_err().code,
+        "disabled"
+    );
+}
+
+#[test]
+fn the_defaults_change_nothing_but_packs_list_and_the_pack_settings() {
+    let base: Value = serde_json::from_str(include_str!("fixtures/packs-baseline.json")).unwrap();
+    let (r, _d) = runtime("baseline");
+    let now = ok(&r, "actions.list", json!({}));
+    for want in base["actions"].as_array().unwrap() {
+        let got = now
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["name"] == want["name"])
+            .unwrap_or_else(|| panic!("{} was removed or renamed", want["name"]));
+        assert_eq!(got["scope"], want["scope"], "{}", want["name"]);
+        let params = got["params"].as_str().unwrap_or_default().to_owned();
+        let expected = want["params"].as_str().unwrap();
+        // settings.set gained the optional `confirm` for turning a pack off with live objects.
+        let expected = if want["name"] == "settings.set" {
+            expected.replace("config?:bool}", "config?:bool, confirm?:bool}")
+        } else {
+            expected.to_owned()
+        };
+        assert_eq!(params, expected, "{}", want["name"]);
+    }
+    assert!(
+        now.as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a["name"] == "packs.list")
+    );
+    let settings = ok(&r, "settings.list", json!({}));
+    for want in base["settings"].as_array().unwrap() {
+        let got = settings
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["key"] == want["key"])
+            .unwrap_or_else(|| panic!("setting {} was removed", want["key"]));
+        assert_eq!(got["default"], want["default"], "{}", want["key"]);
+    }
+    let added: Vec<&str> = settings
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|s| s["key"].as_str())
+        .filter(|k| k.starts_with("packs."))
+        .collect();
+    assert_eq!(added.len(), IDS.len(), "{added:?}");
+}
+
+#[test]
+fn turning_browser_off_with_a_live_browser_needs_confirm_and_stops_it() {
+    if seyal_browser::discover::find("").is_err() {
+        common::skipped("no Chromium-family browser installed");
+        return;
+    }
+    let (r, _d) = runtime("live");
+    ok(&r, "browser.open", json!({}));
+    assert_eq!(pack_row(&r, "browser")["state"], "running");
+    let e = set(&r, "browser", "off").unwrap_err();
+    assert_eq!(e.code, "confirm_required", "{}", e.message);
+    assert_eq!(
+        pack_row(&r, "browser")["state"],
+        "running",
+        "refused, nothing changed"
+    );
+    ok(
+        &r,
+        "settings.set",
+        json!({"key": "packs.browser", "value": "off", "confirm": true}),
+    );
+    assert_eq!(pack_row(&r, "browser")["state"], "off");
+    set(&r, "browser", "on").unwrap();
+    assert_eq!(
+        ok(&r, "browser.list", json!({}))["browsers"],
+        json!([]),
+        "turning it off closed the browser"
+    );
+}
