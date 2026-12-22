@@ -444,6 +444,8 @@ pub(crate) fn start_watchers(rt: &Arc<Runtime>) {
     let weak: Weak<Runtime> = Arc::downgrade(rt);
     rt.life.spawn("seyal-bell", move |life| {
         let mut state: HashMap<String, Bell> = HashMap::new();
+        // Sessions whose pane close was already tried: a close that fails is not retried every tick.
+        let mut close_tried: std::collections::HashSet<String> = Default::default();
         loop {
             if !life.sleep(Duration::from_millis(150)) {
                 return;
@@ -473,7 +475,8 @@ pub(crate) fn start_watchers(rt: &Arc<Runtime>) {
                     let _ = rt.clipboard_apply(&text, true, Some(id));
                 }
             }
-            rt.close_exited_panes(&sessions);
+            close_tried.retain(|k| sessions.iter().any(|(s, _)| s == k));
+            rt.close_exited_panes(&sessions, &mut close_tried);
             for (id, s) in sessions {
                 if !s.take_bell() || mode == "none" {
                     continue;

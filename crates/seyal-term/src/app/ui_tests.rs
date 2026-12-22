@@ -799,7 +799,7 @@ fn closing_the_last_pane_closes_the_tab_and_the_last_tab_closes_the_window() {
 }
 
 /// Types `exit` in the pane's shell and waits until the service has closed the pane.
-fn exit_shell_in(app: &mut App, pane: &str) {
+fn exit_shell_in(app: &mut App, pane: &str) -> String {
     let layout = app.call("layout.get", json!({}));
     let session = layout["model"]["panes"]
         .as_array()
@@ -819,7 +819,7 @@ fn exit_shell_in(app: &mut App, pane: &str) {
             .as_array()
             .is_some_and(|all| all.iter().any(|p| p["id"] == pane));
         if !live {
-            return;
+            return session;
         }
         assert!(Instant::now() < end, "the exited shell's pane never closed");
         std::thread::sleep(Duration::from_millis(50));
@@ -847,8 +847,8 @@ fn typing_exit_closes_the_pane_then_its_tab_then_the_window() {
         .collect();
     app.refresh_layout();
     let first = pane_of_tab(&app, &tabs[0]).expect("a pane");
-    exit_shell_in(&mut app, &first);
-    app.apply_events(json!([{"seq":1,"kind":"session.closed"}]));
+    let gone = exit_shell_in(&mut app, &first);
+    app.apply_events(json!([{"seq":1,"kind":"session.closed","data":{"session":gone}}]));
     let ids: Vec<_> = active_workspace_tabs(&app.last_layout)
         .iter()
         .map(|t| t["id"].clone())
@@ -856,9 +856,20 @@ fn typing_exit_closes_the_pane_then_its_tab_then_the_window() {
     assert!(!ids.contains(&json!(tabs[0])), "the emptied tab is gone");
     assert!(!app.close_window, "another tab remains");
     let last = pane_of_tab(&app, &tabs[1]).expect("a pane");
-    exit_shell_in(&mut app, &last);
-    app.apply_events(json!([{"seq":2,"kind":"session.closed"}]));
+    let gone = exit_shell_in(&mut app, &last);
+    app.apply_events(json!([{"seq":2,"kind":"session.closed","data":{"session":gone}}]));
     assert!(app.close_window, "the last tab's exit closes the window");
+}
+
+#[test]
+fn a_closed_session_without_a_pane_here_never_closes_the_window() {
+    // An empty or not yet loaded layout, and an unrelated session ending (a headless run).
+    let mut app = App::with_runtime(None, Runtime::new());
+    app.last_layout =
+        json!({"model":{"workspaces":[{"tabs":[{"id":"t","root":null}]}],"panes":[]}});
+    app.apply_events(json!([{"seq":1,"kind":"session.closed","data":{"session":"s9"}}]));
+    app.apply_events(json!([{"seq":2,"kind":"session.closed"}]));
+    assert!(!app.close_window);
 }
 
 #[test]

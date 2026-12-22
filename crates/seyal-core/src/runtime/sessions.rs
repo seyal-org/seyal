@@ -617,6 +617,7 @@ impl Runtime {
     pub(crate) fn close_exited_panes(
         self: &Arc<Self>,
         sessions: &[(String, Arc<crate::session::Session>)],
+        tried: &mut std::collections::HashSet<String>,
     ) {
         let mode = self.setting_str("mux.close_on_exit");
         if mode == "never" {
@@ -630,6 +631,9 @@ impl Runtime {
             if mode != "always" && !clean {
                 continue;
             }
+            if tried.contains(id) {
+                continue;
+            }
             let Some(pane) = self
                 .model
                 .locked()
@@ -640,6 +644,7 @@ impl Runtime {
             else {
                 continue;
             };
+            tried.insert(id.clone());
             let _ = self.call(
                 "pane.terminate",
                 json!({"pane": pane, "confirm": true, "close_empty_workspace": true}),
