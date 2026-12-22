@@ -497,6 +497,9 @@ impl ApplicationHandler<UserEvent> for App {
                     self.force_dirty = true;
                     return;
                 }
+                if self.connection_read_answered(&name, &value) {
+                    return self.sync();
+                }
                 if name == "app.quit_all" && value.get("error").is_none() {
                     el.exit();
                     return;

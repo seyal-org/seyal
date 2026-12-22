@@ -246,6 +246,9 @@ impl Backend {
                 | "core.health"
                 | "session.wait"
                 | "job.wait"
+                | "kube.contexts"
+                | "kube.pane_context"
+                | "activity.remote_list"
         )
     }
 

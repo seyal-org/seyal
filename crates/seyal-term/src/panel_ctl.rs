@@ -381,6 +381,7 @@ impl App {
         self.refresh_navigator();
         self.panels.refreshed = Some(Instant::now());
         self.probe_focused_host();
+        self.kube_rows_changed();
         self.mark_focused_seen();
         let focus = self.panels.focused_row().cloned();
         let repo = focus
