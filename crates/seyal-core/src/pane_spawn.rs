@@ -88,6 +88,28 @@ thread_local! {
     static ORIGIN: RefCell<Option<Origin>> = const { RefCell::new(None) };
 }
 
+thread_local! {
+    static APPROVED_CALL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// True while a call runs that a person's yes already covered (a redeemed approval, or a retry
+/// that consumed one): limits inside it are not asked about a second time.
+pub(crate) fn call_was_approved() -> bool {
+    APPROVED_CALL.with(|c| c.get())
+}
+
+struct ApprovedCall(bool);
+impl ApprovedCall {
+    fn set(v: bool) -> ApprovedCall {
+        ApprovedCall(APPROVED_CALL.with(|c| c.replace(v)))
+    }
+}
+impl Drop for ApprovedCall {
+    fn drop(&mut self) {
+        APPROVED_CALL.with(|c| c.set(self.0));
+    }
+}
+
 pub(crate) fn origin() -> Option<Origin> {
     ORIGIN.with(|slot| slot.borrow().clone())
 }
@@ -382,6 +404,7 @@ impl Runtime {
         let max_children = self.setting_u64("agents.spawn_max_children", 4) as usize;
         let max_depth = self.setting_u64("agents.spawn_max_depth", 2) as usize;
         let limits = (!approved).then_some((max_children, max_depth));
+        let mut consumed = false;
         if !self.reserve_pane_spawn(&origin, workspace, limits)? {
             if let Some(request) = self.pane_spawn_approval(method, &p)? {
                 return Err(err(
@@ -392,8 +415,11 @@ impl Runtime {
                 ));
             }
             self.reserve_pane_spawn(&origin, workspace, None)?;
+            consumed = true;
         }
         drop(serial);
+        // A call a person's yes covered is not asked about again by what it does inside.
+        let _approved = ApprovedCall::set(approved || consumed);
         with_origin(&self.pane_tree, origin, || self.call(method, p))
     }
 }

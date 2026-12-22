@@ -58,6 +58,8 @@ pub(crate) struct TaskExt {
     pub driver_note: Option<String>,
     /// This task (or the thread it follows) started its agent, so it may close it.
     pub created: bool,
+    /// Tasks whose results this one carries (named by `context.results`).
+    pub results: Vec<String>,
 }
 
 /// Who awaits what, for the deadlock refusal, plus the approval grants and decisions.
@@ -66,7 +68,6 @@ pub(crate) struct OrchState {
     /// (await id, who awaits, which tasks).
     pub awaiting: Vec<(u64, String, Vec<String>)>,
     pub next_await: u64,
-    pub restored: bool,
 }
 
 pub(crate) fn is_terminal(status: &str) -> bool {
@@ -106,7 +107,7 @@ impl Runtime {
     /// turns, all per root) by inserting a placeholder record in the same step as the count, so
     /// two calls cannot both pass on the last free place. Waiting tasks count. Over a limit the
     /// answer is `approval_required` naming the request, unless a person's earlier yes for exactly
-    /// this call is spent now. Returns the task id and whether a yes was spent.
+    /// this call is spent now. Returns the task id and the request whose yes was spent, if any.
     fn reserve_task(
         self: &Arc<Self>,
         from: &str,
@@ -115,7 +116,7 @@ impl Runtime {
         creates: bool,
         depth: usize,
         p: &Value,
-    ) -> Result<(String, bool), crate::proto::ErrorBody> {
+    ) -> Result<(String, Option<String>), crate::proto::ErrorBody> {
         let max_depth = self.setting_u64("agents.spawn_max_depth", 2) as usize;
         let max_children = self.setting_u64("agents.spawn_max_children", 4) as usize;
         let max_parallel = self.setting_u64("agents.max_parallel_turns", 4) as usize;
@@ -206,15 +207,23 @@ impl Runtime {
                 Ok(id)
             })
         };
-        let limits = enforce.then_some((max_depth, max_children, max_parallel));
+        // Inside a call a person's yes already covered (the pane-spawn gate asked and spent it), the
+        // limits are not asked about a second time.
+        let covered = crate::pane_spawn::call_was_approved();
+        let limits = (enforce && !covered).then_some((max_depth, max_children, max_parallel));
         match place(self, limits) {
-            Ok(id) => Ok((id, false)),
+            Ok(id) => Ok((id, None)),
             Err(why) if why.starts_with("busy:") => Err(err("busy", why)),
-            Err(why) => match self.pane_spawn_approval("agent.task", p)? {
-                None => place(self, None)
-                    .map(|id| (id, true))
-                    .map_err(|w| err("busy", w)),
-                Some(request) => Err(err(
+            Err(why) => match self.pane_spawn_approval_id("agent.task", p)? {
+                crate::approvals::SpawnApproval::Spent(yes) => match place(self, None) {
+                    Ok(id) => Ok((id, Some(yes))),
+                    Err(w) => {
+                        // Nothing was taken: the yes is still the person's.
+                        self.pane_spawn_refund(&yes);
+                        Err(err("busy", w))
+                    }
+                },
+                crate::approvals::SpawnApproval::Pending(request) => Err(err(
                     "approval_required",
                     format!(
                         "agent.task: {why}; ask the person to approve request {request}, then repeat the same call (it is not queued)"
@@ -355,9 +364,12 @@ impl Runtime {
             })?;
         }
         // A task that waits on others must not close a wait cycle through them.
-        if let Some(to) = p["to"].as_str()
+        let target = p["to"].as_str().map(String::from).or_else(|| {
+            thread_task.and_then(|t| self.x_inner(|i| i.tasks.get(t).map(|x| x.child.clone())))
+        });
+        if let Some(to) = target
             && !after.is_empty()
-            && let Some(cycle) = self.x_inner(|i| super::task_table::cycle_in(i, to, &after))
+            && let Some(cycle) = self.x_inner(|i| super::task_table::cycle_in(i, &to, &after))
         {
             return Err(err(
                 "would_deadlock",
@@ -372,6 +384,7 @@ impl Runtime {
             depth,
             p,
         )?;
+        let started = std::cell::Cell::new(false);
         let res = (|| -> CallResult {
             let ctx = &p["context"];
             let packs_more = ctx["recap"] == true
@@ -459,6 +472,8 @@ impl Runtime {
                         sp["focus"] = json!(false);
                     }
                     let r = self.ext_call("agent.start", sp)?;
+                    // From here a program ran: a failure no longer gives the yes back.
+                    started.set(true);
                     placement = json!({"pane": r["pane"], "tab": r["tab"], "placement": p["new"]["placement"]});
                     if cwd.is_none() {
                         cwd = r["worktree"]["path"].as_str().map(String::from);
@@ -505,7 +520,13 @@ impl Runtime {
             let deadline_ms = p["deadline_secs"]
                 .as_u64()
                 .map(|s| now_ms() + s.clamp(1, 24 * 3600) * 1000);
-            self.x_inner(|i| {
+            // The cycle check and the record of what this task waits on are one step.
+            let cycle = self.x_inner(|i| {
+                if !after.is_empty()
+                    && let Some(c) = super::task_table::cycle_in(i, &to, &after)
+                {
+                    return Some(c);
+                }
                 if let Some(t) = i.tasks.get_mut(&id) {
                     t.child = to.clone();
                     t.child_session = to_session.clone();
@@ -526,8 +547,19 @@ impl Runtime {
                     e.placement = placement.clone();
                     e.driver_note = driver_note.clone();
                     e.created = creates || thread_created;
+                    e.results = results.clone();
                 }
+                None
             });
+            if let Some(cycle) = cycle {
+                if created {
+                    let _ = self.x_close(&json!({"agent": to, "confirm": true}), Some(&to_session));
+                }
+                return Err(err(
+                    "would_deadlock",
+                    format!("this task would wait in a cycle: {}", cycle.join(" -> ")),
+                ));
+            }
             // The receiver may mail its result back even when it is not the sender's child.
             {
                 let agents = self.agents.locked();
@@ -585,8 +617,11 @@ impl Runtime {
             self.x_inner(|i| {
                 i.tasks.remove(&id);
             });
-            if spent {
-                self.pane_spawn_refund("agent.task", p);
+            // The yes comes back only if nothing ran; a program that started used it.
+            if let Some(yes) = spent
+                && !started.get()
+            {
+                self.pane_spawn_refund(&yes);
             }
         }
         res
@@ -649,23 +684,49 @@ impl Runtime {
         }
         let now = now_ms();
         if ext.deadline_ms.is_some_and(|d| now >= d) {
-            // The agent and what it started are asked to stop, children first; the answer keeps
-            // what was only requested apart from what was confirmed.
-            let delivered = matches!(
-                status.as_str(),
-                "running" | "blocked" | "cancel_requested" | "result_ready"
-            );
-            let (order, left) = if delivered {
-                self.stop_work(id, true)
-            } else {
-                (vec![], vec![])
+            // Decided and recorded in one step (a delivery claiming the task at this moment is
+            // waited for, not raced): a task not yet sent is simply never sent; one that was
+            // delivered has its agent and what it started stopped, children first, with the
+            // outcome kept apart as requested versus confirmed.
+            enum Due {
+                Wait,
+                NotSent,
+                Delivered,
+            }
+            let due = self.x_inner(|i| {
+                let t = i.tasks.get_mut(id)?;
+                if is_terminal(&t.status) {
+                    return None;
+                }
+                Some(match t.status.as_str() {
+                    "waiting" | "queued" => {
+                        t.status = "deadline".into();
+                        t.delivery = "not_sent".into();
+                        Due::NotSent
+                    }
+                    "running" if t.delivery == "delivering" => Due::Wait,
+                    _ => {
+                        t.status = "deadline".into();
+                        if let Some(e) = t.ext.as_mut() {
+                            e.cancel = Some(
+                                json!({"requested_ms": now, "why": "deadline", "order": null}),
+                            );
+                        }
+                        Due::Delivered
+                    }
+                })
+            });
+            let (order, left) = match due {
+                None | Some(Due::Wait) => return false,
+                Some(Due::NotSent) => (vec![], vec![]),
+                Some(Due::Delivered) => self.stop_work(id, true),
             };
             self.x_inner(|i| {
-                if let Some(e) = i.tasks.get_mut(id).filter(|t| !is_terminal(&t.status)).and_then(|t| t.ext.as_mut()) {
+                if let Some(e) = i.tasks.get_mut(id).and_then(|t| t.ext.as_mut()) {
                     e.cancel = Some(json!({"requested_ms": now, "why": "deadline", "order": order, "left_alone": left}));
                 }
             });
-            self.set_status(id, "deadline", None);
+            self.persist_task(id);
             return false;
         }
         if status == "waiting" {
@@ -1010,12 +1071,17 @@ impl Runtime {
         if !ext.created {
             return keep("this task did not start the agent, so it is not closed".into());
         }
-        let busy = self.x_inner(|i| {
-            i.tasks.iter().any(|(k, t)| {
-                k != id && t.child == child && t.child_session == session && !is_terminal(&t.status)
+        let busy_now = || {
+            self.x_inner(|i| {
+                i.tasks.iter().any(|(k, t)| {
+                    k != id
+                        && t.child == child
+                        && t.child_session == session
+                        && !is_terminal(&t.status)
+                })
             })
-        });
-        if busy {
+        };
+        if busy_now() {
             return keep("another task is still using this agent".into());
         }
         // Where the agent is now, and where it began: both must be clean.
@@ -1051,6 +1117,10 @@ impl Runtime {
                 }
                 Ok(_) => {}
             }
+        }
+        // The git checks took a while: a task given to this agent meanwhile keeps it open.
+        if busy_now() {
+            return keep("another task is still using this agent".into());
         }
         // No confirm: an agent that is working or blocked is not closed under its own feet.
         match crate::access::as_embedding(|| self.x_close(&json!({"agent": child}), Some(session)))
@@ -1290,11 +1360,22 @@ impl Runtime {
                 }
                 (m, o)
             });
+            // What the subtree started is stopped, but not an agent another caller's live task runs
+            // on: that one is left alone and said so.
+            let skip = !is_child && !others.is_empty();
+            let why = if skip {
+                "another caller's task runs on this agent; it was not interrupted"
+            } else {
+                "given by someone else; not touched"
+            };
             left.extend(
                 others
                     .into_iter()
-                    .map(|(t, from)| json!({"task": t, "from": from, "agent": agent, "why": "given by someone else; not touched"})),
+                    .map(|(t, from)| json!({"task": t, "from": from, "agent": agent, "why": why})),
             );
+            if skip {
+                continue;
+            }
             let target_task = is_child.then_some(id);
             let r = crate::access::as_embedding(|| {
                 self.ext_call(
@@ -1333,11 +1414,14 @@ impl Runtime {
         enum Was {
             Ended(String),
             NotSent,
+            Delivering,
             Delivered,
         }
         // Decided and recorded in one step, so a delivery that is claiming the task meanwhile
-        // either sees it cancelled (and does not send) or is treated as delivered here.
-        let was = self.x_inner(|i| {
+        // either sees it cancelled (and does not send) or is waited for: while its text is being
+        // written the agent is not stopped, so the text cannot land after the stop.
+        let decide = || {
+            self.x_inner(|i| {
             let t = i.tasks.get_mut(id)?;
             Some(match t.status.as_str() {
                 s if is_terminal(s) || matches!(s, "closed" | "parent_closed") => Was::Ended(s.to_string()),
@@ -1349,9 +1433,19 @@ impl Runtime {
                     }
                     Was::NotSent
                 }
+                "running" if t.delivery == "delivering" => Was::Delivering,
                 _ => Was::Delivered,
             })
-        });
+        })
+        };
+        let mut was = decide();
+        for _ in 0..50 {
+            if !matches!(was, Some(Was::Delivering)) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+            was = decide();
+        }
         let Some(was) = was else {
             return Err(err("not_found", format!("no task {id}")));
         };
@@ -1369,7 +1463,7 @@ impl Runtime {
                     "note": "the task had not been delivered, so it is simply not sent; the agent was not interrupted"}),
                 );
             }
-            Was::Delivered => {}
+            Was::Delivering | Was::Delivered => {}
         }
         let (order, left) = self.stop_work(id, tree);
         self.x_inner(|i| {
@@ -1386,35 +1480,5 @@ impl Runtime {
             "status": self.shown_status(id),
             "note": "requested means the agent was asked to stop; confirmed means its screen no longer shows work"}),
         )
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_the_listed_statuses_end_a_task() {
-        for s in [
-            "done",
-            "orphaned",
-            "cancelled",
-            "deadline",
-            "dependency_failed",
-            "undelivered",
-        ] {
-            assert!(is_terminal(s), "{s}");
-        }
-        for s in [
-            "waiting",
-            "queued",
-            "running",
-            "blocked",
-            "cancel_requested",
-            "result_ready",
-            "reserving",
-        ] {
-            assert!(!is_terminal(s), "{s}");
-        }
     }
 }

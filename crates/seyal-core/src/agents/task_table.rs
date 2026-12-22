@@ -55,11 +55,30 @@ pub(crate) fn evict_finished(i: &mut super::Inner) {
     if i.tasks.len() < super::orch::MAX_TASKS {
         return;
     }
+    // What a live task still names (the tasks it waits on, carries results of, or follows up) stays.
+    let named: std::collections::HashSet<String> = i
+        .tasks
+        .values()
+        .filter(|t| {
+            !is_terminal(&t.status) && !matches!(t.status.as_str(), "closed" | "parent_closed")
+        })
+        .filter_map(|t| t.ext.as_ref())
+        .flat_map(|e| {
+            e.after
+                .iter()
+                .chain(e.results.iter())
+                .chain(e.thread.iter())
+                .cloned()
+                .collect::<Vec<_>>()
+        })
+        .collect();
     let mut ended: Vec<(u64, String)> = i
         .tasks
         .iter()
-        .filter(|(_, t)| {
-            (is_terminal(&t.status) || matches!(t.status.as_str(), "closed" | "parent_closed"))
+        .filter(|(k, t)| {
+            !named.contains(*k)
+                && (is_terminal(&t.status)
+                    || matches!(t.status.as_str(), "closed" | "parent_closed"))
                 && t.ext.as_ref().is_none_or(|e| e.finished)
         })
         .map(|(k, t)| (t.created_ms, k.clone()))
@@ -121,5 +140,30 @@ mod tests {
             !i.tasks.contains_key("t1"),
             "the oldest ended one went first"
         );
+    }
+
+    #[test]
+    fn only_the_listed_statuses_end_a_task() {
+        for s in [
+            "done",
+            "orphaned",
+            "cancelled",
+            "deadline",
+            "dependency_failed",
+            "undelivered",
+        ] {
+            assert!(is_terminal(s), "{s}");
+        }
+        for s in [
+            "waiting",
+            "queued",
+            "running",
+            "blocked",
+            "cancel_requested",
+            "result_ready",
+            "reserving",
+        ] {
+            assert!(!is_terminal(s), "{s}");
+        }
     }
 }

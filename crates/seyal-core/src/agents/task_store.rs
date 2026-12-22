@@ -25,6 +25,10 @@ impl Runtime {
     /// Appends the task's record. One writer at a time (a lock around the append and the
     /// compaction), and one `write_all` of a whole line, so records never interleave.
     pub(super) fn persist_task(&self, id: &str) {
+        // Only the runtime that owns the state directory writes to it.
+        if !self.owns_state_dir() {
+            return;
+        }
         let Some(file) = self.tasks_file() else {
             return;
         };
@@ -122,7 +126,6 @@ impl Runtime {
         let records = Self::read_task_records(&file);
         let mut revived = vec![];
         self.x_inner(|i| {
-            i.orch.restored = true;
             for r in &records {
                 let Some(id) = r["id"].as_str() else { continue };
                 if i.tasks.contains_key(id) {

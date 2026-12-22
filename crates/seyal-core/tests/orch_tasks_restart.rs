@@ -30,7 +30,8 @@ fn finished_tasks_are_listed_after_a_restart_and_in_flight_ones_read_orphaned() 
     let dir = common::root().join("restart-state");
     std::fs::create_dir_all(&dir).unwrap();
     let state = dir.join("state.json");
-    let first = Runtime::with_state(Some(state.clone()));
+    // The first run owns the directory; it is gone before the second starts.
+    let first = Runtime::try_with_state(Some(state.clone())).unwrap();
     first.call("agent.start", tab("boss")).unwrap();
     let done = first
         .call(
@@ -79,8 +80,10 @@ fn finished_tasks_are_listed_after_a_restart_and_in_flight_ones_read_orphaned() 
             "summary":"earlier","result":{"text":"earlier result","at_ms":2},"source":"result"})
     ));
     std::fs::write(&file, text).unwrap();
+    let _ = first.shutdown(Duration::from_secs(2));
+    drop(first);
     // The restart.
-    let second = Runtime::with_state(Some(state));
+    let second = Runtime::try_with_state(Some(state)).unwrap();
     let r = second
         .call(
             "agent.await",
@@ -123,5 +126,52 @@ fn finished_tasks_are_listed_after_a_restart_and_in_flight_ones_read_orphaned() 
     assert!(
         n > 90,
         "ids continue after the highest one on disk: {fresh}"
+    );
+}
+
+#[test]
+fn a_runtime_that_does_not_own_the_state_directory_neither_restores_nor_writes_tasks() {
+    let dir = common::root().join("restart-nonowner");
+    std::fs::create_dir_all(&dir).unwrap();
+    let state = dir.join("state.json");
+    let owner = Runtime::try_with_state(Some(state.clone())).unwrap();
+    owner.call("agent.start", tab("boss")).unwrap();
+    owner
+        .call(
+            "agent.task",
+            json!({"from":"boss","new": tab("w1"), "task": "one"}),
+        )
+        .unwrap();
+    let file = dir.join("runs").join("tasks.jsonl");
+    until("the owner wrote its task", || {
+        std::fs::metadata(&file).ok().map(|_| ())
+    });
+    let before = std::fs::read_to_string(&file).unwrap();
+    // A second runtime on the same files (no claim: the owner is alive) reads nothing back as its
+    // own and leaves the file alone, even for a task of its own.
+    let other = Runtime::with_state(Some(state));
+    other.call("agent.start", tab("boss2")).unwrap();
+    other
+        .call(
+            "agent.task",
+            json!({"from":"boss2","new": tab("w9"), "task": "nine"}),
+        )
+        .unwrap();
+    // Its t1 is its own task (the owner's t1 was not read back as its own).
+    let mine = other
+        .call("agent.await", json!({"tasks":["t1"],"timeout_ms":10}))
+        .unwrap();
+    let row = mine["done"][0].clone();
+    let row = if row.is_null() {
+        mine["pending"][0].clone()
+    } else {
+        row
+    };
+    assert_eq!(row["to"], "w9", "{mine}");
+    std::thread::sleep(Duration::from_millis(600));
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        before,
+        "the file is untouched"
     );
 }

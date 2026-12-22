@@ -537,7 +537,7 @@ fn a_deadline_stops_delivery_of_a_task_still_queued() {
         (v["done"][0]["status"] == "deadline").then_some(v)
     });
     assert_eq!(
-        v["done"][0]["delivery"], "queued",
+        v["done"][0]["delivery"], "not_sent",
         "never marked delivered: {v}"
     );
     thread::sleep(Duration::from_millis(700));
@@ -744,7 +744,10 @@ fn two_agents_awaiting_each_other_at_once_cannot_both_be_let_in() {
             .iter()
             .filter(|r| r.as_ref().is_err_and(|e| e.code == "would_deadlock"))
             .count();
-        assert!(refused <= 1, "at most one is turned away: {res:?}");
+        assert_eq!(
+            refused, 1,
+            "exactly one is turned away, the other waits: {res:?}"
+        );
     }
 }
 
@@ -1044,11 +1047,236 @@ fn a_pane_token_cannot_use_a_task_to_run_a_verify_command() {
         )
         .unwrap_err()
         .to_string();
-    assert!(e.starts_with("denied"), "{e}");
+    assert!(e.starts_with("denied") && e.contains("job.start"), "{e}");
     assert!(!std::path::Path::new("/tmp/seyal-verify-should-not-exist").exists());
     let list = ok(&rt, "agent.list", json!({}));
     assert!(
         list.as_array().unwrap().iter().all(|a| a["agent"] != "vv"),
         "nothing was started: {list}"
     );
+}
+
+fn requests(rt: &Arc<Runtime>) -> usize {
+    ok(rt, "request.list", json!({}))
+        .as_array()
+        .map(|a| a.len())
+        .unwrap_or(0)
+}
+fn request_in(e: &str) -> String {
+    e.split("request ")
+        .nth(1)
+        .and_then(|x| x.split([' ', ',', ';', ')']).next())
+        .unwrap()
+        .to_string()
+}
+
+#[test]
+fn a_start_that_fails_after_the_reservation_gives_back_the_place_and_the_yes() {
+    let rt = Runtime::new();
+    let _sock = tmp_sock(rt.clone());
+    ok(&rt, "agent.start", tab_child("boss9"));
+    ok(
+        &rt,
+        "settings.set",
+        json!({"key":"agents.max_parallel_turns","value":1}),
+    );
+    given(
+        &rt,
+        "boss9",
+        tab_with("holder", BUSY),
+        "occupies the only place",
+    );
+    // Over the limit: asks. The retry spends the yes, and the start fails on a name that is taken.
+    let dup = json!({"from":"boss9","new": tab_with("holder", BUSY), "task":"x"});
+    let e = rt.call("agent.task", dup.clone()).unwrap_err();
+    assert_eq!(e.code, "approval_required", "{}", e.message);
+    ok(
+        &rt,
+        "request.answer",
+        json!({"id": request_in(&e.message), "approve": true}),
+    );
+    let seen = requests(&rt);
+    for _ in 0..2 {
+        let e = rt.call("agent.task", dup.clone()).unwrap_err();
+        assert_eq!(
+            e.code, "conflict",
+            "the start failed, not the limit again: {}",
+            e.message
+        );
+    }
+    assert_eq!(
+        requests(&rt),
+        seen,
+        "the yes came back each time: nobody was asked again"
+    );
+}
+
+#[test]
+fn a_yes_is_not_given_back_once_a_program_ran() {
+    let rt = Runtime::new();
+    let _sock = tmp_sock(rt.clone());
+    ok(&rt, "agent.start", tab_child("bossa"));
+    ok(
+        &rt,
+        "settings.set",
+        json!({"key":"agents.max_parallel_turns","value":1}),
+    );
+    given(
+        &rt,
+        "bossa",
+        tab_with("holder2", BUSY),
+        "occupies the only place",
+    );
+    // The program starts, then the call fails (a file that is not there cannot be packed).
+    let call = json!({"from":"bossa","new": tab_with("runner", BUSY), "task":"x",
+        "context": {"files": ["/nonexistent/seyal-orch-file"]}});
+    let e = rt.call("agent.task", call.clone()).unwrap_err();
+    assert_eq!(e.code, "approval_required");
+    ok(
+        &rt,
+        "request.answer",
+        json!({"id": request_in(&e.message), "approve": true}),
+    );
+    let e = rt.call("agent.task", call.clone()).unwrap_err();
+    assert_ne!(
+        e.code, "approval_required",
+        "the retry ran and failed later: {}",
+        e.message
+    );
+    let e = rt.call("agent.task", call).unwrap_err();
+    assert_eq!(
+        e.code, "approval_required",
+        "the program ran, so the yes was spent and cannot start it again: {}",
+        e.message
+    );
+}
+
+#[test]
+fn a_pane_over_both_limits_is_asked_once_and_the_retry_goes_through() {
+    let rt = Runtime::new();
+    let sock = tmp_sock(rt.clone());
+    ok(
+        &rt,
+        "settings.set",
+        json!({"key":"agents.spawn_max_children","value":1}),
+    );
+    ok(
+        &rt,
+        "settings.set",
+        json!({"key":"agents.max_parallel_turns","value":1}),
+    );
+    let mut c = orchestrator(&rt, &sock);
+    call(
+        &mut c,
+        "agent.task",
+        json!({"new": new_child("l1"), "task": "a"}),
+    );
+    let second = json!({"new": new_child("l2"), "task": "b"});
+    let e = c
+        .call("agent.task", second.clone())
+        .unwrap_err()
+        .to_string();
+    assert!(e.starts_with("approval_required"), "{e}");
+    ok(
+        &rt,
+        "request.answer",
+        json!({"id": request_in(&e), "approve": true}),
+    );
+    let r = call(&mut c, "agent.task", second);
+    assert_eq!(r["to"], "l2", "one yes covers the whole call: {r}");
+}
+
+#[test]
+fn a_deadline_on_a_working_agent_reads_deadline_and_says_requested_versus_confirmed() {
+    let rt = Runtime::new();
+    let _sock = tmp_sock(rt.clone());
+    ok(&rt, "agent.start", tab_child("bossb"));
+    let t = ok(
+        &rt,
+        "agent.task",
+        json!({"from":"bossb","new": tab_with("working", WORKS_FOREVER), "task":"long", "deadline_secs": 2}),
+    )["task"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    until("delivered", || {
+        screen(&rt, "working").contains("Task t").then_some(())
+    });
+    let v = until("deadline and the stop recorded", || {
+        let v = ok(&rt, "agent.await", json!({"tasks":[t],"timeout_ms":200}));
+        (v["done"][0]["status"] == "deadline" && !v["done"][0]["cancel"]["order"].is_null())
+            .then_some(v)
+    });
+    assert_eq!(v["done"][0]["cancel"]["why"], "deadline", "{v}");
+    assert_eq!(v["done"][0]["cancel"]["order"][0]["requested"], true, "{v}");
+    assert_eq!(
+        v["done"][0]["cancel"]["order"][0]["confirmed"], false,
+        "{v}"
+    );
+}
+
+#[test]
+fn a_cancel_does_not_interrupt_a_descendant_another_callers_task_runs_on() {
+    let rt = Runtime::new();
+    let _sock = tmp_sock(rt.clone());
+    ok(&rt, "agent.start", tab_child("bossc"));
+    ok(&rt, "agent.start", tab_child("bossd"));
+    let t = given(&rt, "bossc", tab_with("midc", WORKS_FOREVER), "lead");
+    until("delivered", || {
+        screen(&rt, "midc").contains("Task t").then_some(())
+    });
+    let mut leaf = tab_with("leafc", BUSY);
+    leaf["parent"] = json!("midc");
+    ok(&rt, "agent.start", leaf);
+    // Someone else has a task on the grandchild.
+    let theirs = ok(
+        &rt,
+        "agent.task",
+        json!({"from":"bossd","to":"leafc","task":"theirs"}),
+    )["task"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let r = ok(&rt, "agent.task_cancel", json!({"task": t}));
+    let order: Vec<&str> = r["order"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|o| o["agent"].as_str())
+        .collect();
+    assert_eq!(
+        order,
+        ["midc"],
+        "the grandchild with another caller's task was not interrupted: {r}"
+    );
+    let left = r["left_alone"].as_array().unwrap();
+    assert!(
+        left.iter().any(|l| l["task"] == theirs.as_str()
+            && l["why"].as_str().unwrap().contains("not interrupted")),
+        "{r}"
+    );
+}
+
+#[test]
+fn a_follow_up_that_waits_in_a_cycle_is_refused() {
+    let rt = Runtime::new();
+    let _sock = tmp_sock(rt.clone());
+    ok(&rt, "agent.start", tab_child("bosse"));
+    let tx = given(&rt, "bosse", tab_with("cx", BUSY), "x");
+    let ty = ok(
+        &rt,
+        "agent.task",
+        json!({"from":"bosse","new": tab_with("cy", BUSY), "task":"y", "after":[tx]}),
+    )["task"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    // cy waits for cx; a follow-up on cx that waits for cy would close the loop.
+    let e = rt
+        .call(
+            "agent.task",
+            json!({"from":"bosse","thread": tx, "task":"again", "after":[ty]}),
+        )
+        .unwrap_err();
+    assert_eq!(e.code, "would_deadlock", "{}", e.message);
 }

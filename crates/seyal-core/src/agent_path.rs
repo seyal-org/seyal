@@ -83,50 +83,101 @@ fn ask_login_shell() -> Vec<PathBuf> {
     vec![]
 }
 
+/// What the lookups of the login shell's `PATH` found, shared by everything that starts an agent.
+struct ShellPathCache {
+    state: Mutex<ShellCache>,
+    done: std::sync::Condvar,
+}
+
 /// What the last lookup found: when, what, and whether one is running now.
 struct ShellCache {
     at: Option<Instant>,
     dirs: Vec<PathBuf>,
     refreshing: bool,
 }
-static SHELL_CACHE: Mutex<ShellCache> = Mutex::new(ShellCache {
-    at: None,
-    dirs: Vec::new(),
-    refreshing: false,
-});
+
+static SHELL_CACHE: ShellPathCache = ShellPathCache::new();
 /// A failed lookup is not asked again for this long, so a shell that cannot answer does not
 /// cost every start up to two timeouts.
 const NEGATIVE_TTL: Duration = Duration::from_secs(30);
+/// The longest a caller waits for a lookup that another caller is running and that has never
+/// answered (two shell attempts and a little more).
+const WAIT_FOR_FIRST: Duration = Duration::from_secs(10);
 
-/// The login shell's `PATH`, cached. An empty list means the shell gave none; that answer is
-/// remembered briefly too. The cache lock is never held while the shell runs: one caller asks,
-/// the others meanwhile use the last answer (possibly none) instead of waiting behind it.
-fn login_shell_dirs() -> Vec<PathBuf> {
-    {
-        let Ok(mut g) = SHELL_CACHE.lock() else {
+impl ShellPathCache {
+    const fn new() -> ShellPathCache {
+        ShellPathCache {
+            state: Mutex::new(ShellCache {
+                at: None,
+                dirs: Vec::new(),
+                refreshing: false,
+            }),
+            done: std::sync::Condvar::new(),
+        }
+    }
+
+    /// The cached answer, asking with `ask` when there is none or it is stale. The cache lock is
+    /// never held while `ask` runs. Callers that arrive while the very first lookup runs wait for
+    /// it (there is nothing to serve yet); once an answer exists, others get it while a refresh
+    /// runs. A lookup that panics still clears the running mark, so the next caller asks again.
+    fn get(&self, ask: impl FnOnce() -> Vec<PathBuf>) -> Vec<PathBuf> {
+        let Ok(mut g) = self.state.lock() else {
             return vec![];
         };
-        let ttl = if g.dirs.is_empty() {
-            NEGATIVE_TTL
-        } else {
-            CACHE_TTL
-        };
-        if g.at.is_some_and(|at| at.elapsed() < ttl) || g.refreshing {
-            return g.dirs.clone();
+        loop {
+            let ttl = if g.dirs.is_empty() {
+                NEGATIVE_TTL
+            } else {
+                CACHE_TTL
+            };
+            if g.at.is_some_and(|at| at.elapsed() < ttl) {
+                return g.dirs.clone();
+            }
+            if !g.refreshing {
+                break;
+            }
+            if g.at.is_some() {
+                // Stale, and someone is refreshing it: the stale answer is better than waiting.
+                return g.dirs.clone();
+            }
+            // The first lookup is running: wait for it.
+            let Ok((guard, timeout)) = self.done.wait_timeout(g, WAIT_FOR_FIRST) else {
+                return vec![];
+            };
+            g = guard;
+            if timeout.timed_out() && g.refreshing {
+                return g.dirs.clone();
+            }
         }
         g.refreshing = true;
-    }
-    let dirs = ask_login_shell();
-    if let Ok(mut g) = SHELL_CACHE.lock() {
+        drop(g);
+        struct Done<'a>(&'a ShellPathCache);
+        impl Drop for Done<'_> {
+            fn drop(&mut self) {
+                if let Ok(mut g) = self.0.state.lock() {
+                    g.refreshing = false;
+                }
+                self.0.done.notify_all();
+            }
+        }
+        let _done = Done(self);
+        let dirs = ask();
+        let mut g = match self.state.lock() {
+            Ok(g) => g,
+            Err(_) => return dirs,
+        };
         g.at = Some(Instant::now());
-        g.refreshing = false;
         // A failed lookup keeps the older good answer while it lasts.
         if !dirs.is_empty() {
             g.dirs = dirs;
         }
-        return g.dirs.clone();
+        g.dirs.clone()
     }
-    dirs
+}
+
+/// The login shell's `PATH`, cached (see [`ShellPathCache::get`]).
+fn login_shell_dirs() -> Vec<PathBuf> {
+    SHELL_CACHE.get(ask_login_shell)
 }
 
 /// The `PATH` an agent process is started with: the `agents.command_path` directories, then the
@@ -248,5 +299,51 @@ mod tests {
             "{msg}"
         );
         let _ = crate::test_support::remove_own(&root);
+    }
+
+    #[test]
+    fn concurrent_callers_during_the_first_lookup_wait_for_it_and_a_panic_does_not_wedge_it() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+        let cache = Arc::new(ShellPathCache::new());
+        let asked = Arc::new(AtomicUsize::new(0));
+        let handles: Vec<_> = (0..6)
+            .map(|_| {
+                let (c, n) = (cache.clone(), asked.clone());
+                std::thread::spawn(move || {
+                    c.get(|| {
+                        n.fetch_add(1, Ordering::SeqCst);
+                        std::thread::sleep(Duration::from_millis(300));
+                        vec![PathBuf::from("/opt/login/bin")]
+                    })
+                })
+            })
+            .collect();
+        for h in handles {
+            assert_eq!(
+                h.join().unwrap(),
+                vec![PathBuf::from("/opt/login/bin")],
+                "nobody got an empty list"
+            );
+        }
+        assert_eq!(
+            asked.load(Ordering::SeqCst),
+            1,
+            "one shell served all of them"
+        );
+        // A lookup that panics clears the running mark; the next caller asks again.
+        let c2 = Arc::new(ShellPathCache::new());
+        let c3 = c2.clone();
+        assert!(
+            std::thread::spawn(move || c3.get(|| panic!("shell exploded")))
+                .join()
+                .is_err()
+        );
+        assert_eq!(
+            c2.get(|| vec![PathBuf::from("/x/bin")]),
+            vec![PathBuf::from("/x/bin")]
+        );
     }
 }

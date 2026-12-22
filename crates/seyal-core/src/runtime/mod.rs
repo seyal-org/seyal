@@ -547,8 +547,11 @@ impl Runtime {
             if claimed {
                 crate::agents::sweep_report_dir(d);
             }
-            // Before any task id is handed out, so a new task never reuses a finished one's.
-            rt.restore_tasks();
+            // Before any task id is handed out, so a new task never reuses a finished one's. Only
+            // the owner of the directory reads it back as its own (and later writes it).
+            if claimed {
+                rt.restore_tasks();
+            }
         }
         rt.drop_stale_pane_tokens();
         // The approved record of the consent settings exists from the first start, with or
@@ -744,6 +747,11 @@ impl Runtime {
     }
 
     /// For `core.health`: whether this runtime holds its state directory.
+    /// True while this runtime holds the one-writer claim on its state directory.
+    pub(crate) fn owns_state_dir(&self) -> bool {
+        self.state_lock.locked().is_some()
+    }
+
     pub(crate) fn state_lock_status(&self) -> String {
         match &*self.state_lock.locked() {
             Some(crate::statelock::Claim::Held(_)) => "held".into(),

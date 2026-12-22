@@ -111,9 +111,6 @@ impl Runtime {
                     |t: &str| self.x_inner(|i| i.tasks.get(t).map(|x| x.parent_session == session));
                 if !ids.is_empty() && ids.iter().all(|t| mine(t) == Some(true)) {
                     Some(Ok(()))
-                } else if ids.iter().any(|t| mine(t).is_none()) {
-                    // Unknown task: the handler answers not_found.
-                    Some(Ok(()))
                 } else {
                     denied(format!(
                         "{method}: only tasks you gave (acting as {me} on session {session})"
@@ -130,7 +127,7 @@ impl Runtime {
                     }
                     if let Some(t) = params["thread"].as_str()
                         && self.x_inner(|i| i.tasks.get(t).map(|x| x.parent_session != session))
-                            == Some(true)
+                            != Some(false)
                     {
                         return denied(format!("{method}: task {t} is not one you gave"));
                     }
@@ -147,7 +144,7 @@ impl Runtime {
                         .filter_map(|t| t.as_str())
                     {
                         if self.x_inner(|i| i.tasks.get(t).map(|x| x.parent_session != session))
-                            == Some(true)
+                            != Some(false)
                         {
                             return denied(format!("{method}: task {t} is not one you gave"));
                         }
