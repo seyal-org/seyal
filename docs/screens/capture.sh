@@ -14,8 +14,8 @@ export HOME="$work/home"
 # Neutral shell and prompt in every pane, login or not: no account or machine name.
 printf "PS1='seyal\$ '\n" > "$HOME/.profile"
 export SHELL=/bin/sh ENV="$HOME/.profile"
-# Settings that would load the capturing machine's own config or font.
-unset SEYAL_CONFIG XDG_CONFIG_HOME SEYAL_SNAPSHOT_FONT
+# Settings that would load the capturing machine's own config, font or socket.
+unset SEYAL_CONFIG SEYAL_SOCKET XDG_CONFIG_HOME SEYAL_SNAPSHOT_FONT
 cd "$root"
 shot() { "$term" --snapshot "$work/last.png" --size "$size" --scale "$scale" --script "$1"; }
 for script in scenes interactions session-switcher activity light-theme \

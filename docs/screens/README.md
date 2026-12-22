@@ -7,7 +7,7 @@ cargo build --release -p seyal-term
 docs/screens/capture.sh
 ```
 
-The script gives the scene runner a private `HOME` with a neutral `seyal$` prompt and `/bin/sh` as the login shell, and clears `SEYAL_CONFIG`, `XDG_CONFIG_HOME` and `SEYAL_SNAPSHOT_FONT`, so no account name, machine name, terminal config or font setting from the capturing machine appears. Fonts still come from those installed on the machine. `SEYAL_SHOT_SIZE` and `SEYAL_SHOT_SCALE` override the logical size and scale (the runner caps each side at 4096 pixels). `12-hidpi-scale-2.png` is a 1920×1080 window at a true 2× device scale. A single scene: `target/release/seyal-term --snapshot out.png --size 1280x720 --scale 3 --script docs/screens/scenes.json`.
+The script gives the scene runner a private `HOME` with a neutral `seyal$` prompt and `/bin/sh` as the login shell, and clears `SEYAL_CONFIG`, `SEYAL_SOCKET`, `XDG_CONFIG_HOME` and `SEYAL_SNAPSHOT_FONT`, so no account name, machine name, terminal config or font setting from the capturing machine appears. Fonts still come from those installed on the machine. `SEYAL_SHOT_SIZE` and `SEYAL_SHOT_SCALE` override the logical size and scale (the runner caps each side at 4096 pixels). `12-hidpi-scale-2.png` is a 1920×1080 window at a true 2× device scale. A single scene: `target/release/seyal-term --snapshot out.png --size 1280x720 --scale 3 --script docs/screens/scenes.json`.
 
 Scenes that are not committed baselines (run from the repository root, at the same size):
 
