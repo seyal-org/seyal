@@ -367,7 +367,7 @@ pub const DEFS: &[Def] = &[
         key: "agents.approval_rules",
         kind: Kind::Text,
         default: || json!(""),
-        description: "JSON list of rules that answer a child agent's approval prompt without asking: {\"rule\": the screen rule that recognised the prompt, \"digest\": that rule's digest, \"kind\"?, \"root\"?, \"decision\": \"approve\"|\"deny\"}. It applies only to a rule its author marked auto and anchored; an approving rule must name the rule and its digest (agent.blocked shows both). Only a person (scope approve) can change it, in the window or in the config file after approving the held change",
+        description: "JSON list of rules that answer an agent-started agent's approval prompt without asking (see docs); only a person can change it",
     },
     Def {
         key: "agents.wrappers",
