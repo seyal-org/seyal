@@ -23,7 +23,24 @@ impl App {
             None => 0,
         };
         let target = order[next].target.clone();
-        let rect = order[next].rect;
+        self.settings_focus_target(target);
+    }
+
+    /// Puts focus on `target` (a control of the page as it is now), scrolling the rows by the
+    /// pixels it needs to be wholly in view.
+    pub(super) fn settings_focus_target(&mut self, target: Target) {
+        let Some(sheet) = self.settings_sheet.as_ref() else {
+            return;
+        };
+        let full = draw::build_with(sheet, &self.settings_env(), None, true);
+        let Some(rect) = full
+            .hits
+            .iter()
+            .find(|h| h.target == target)
+            .map(|h| h.rect)
+        else {
+            return;
+        };
         let Some(built) = self.settings_built() else {
             return;
         };
@@ -49,6 +66,124 @@ impl App {
             sheet.focus = target;
         }
         self.force_dirty = true;
+    }
+
+    /// Up and Down between the rows of a page: focus goes to the first control of the row above
+    /// or below. False when focus is not on a control of the rows (the caller scrolls).
+    fn settings_move_row(&mut self, delta: i32) -> bool {
+        if !self.settings_edit_settled() {
+            return true;
+        }
+        let Some(sheet) = self.settings_sheet.as_ref() else {
+            return false;
+        };
+        let full = draw::build_with(sheet, &self.settings_env(), None, true);
+        let primary = |t: &Target| {
+            t.in_rows()
+                && !matches!(
+                    t,
+                    Target::Reset(_) | Target::CopyToml(_) | Target::ChipRemove(..)
+                )
+        };
+        let order: Vec<&draw::Hit> = full.hits.iter().filter(|h| primary(&h.target)).collect();
+        let next = if sheet.focus == Target::Search {
+            if delta < 0 {
+                return false;
+            }
+            order.first().map(|h| h.target.clone())
+        } else if let Some(cur) = order.iter().position(|h| h.target == sheet.focus) {
+            let at = order[cur].rect;
+            if delta > 0 {
+                order[cur + 1..]
+                    .iter()
+                    .find(|h| h.rect[1] >= at[1] + at[3] - 2.0)
+                    .map(|h| h.target.clone())
+                    .or_else(|| Some(order[cur].target.clone()))
+            } else {
+                let above = order[..cur]
+                    .iter()
+                    .rposition(|h| h.rect[1] + h.rect[3] <= at[1] + 2.0);
+                Some(match above {
+                    Some(mut k) => {
+                        while k > 0 && (order[k - 1].rect[1] - order[k].rect[1]).abs() < 2.0 {
+                            k -= 1;
+                        }
+                        order[k].target.clone()
+                    }
+                    None => Target::Search,
+                })
+            }
+        } else {
+            return false;
+        };
+        if let Some(target) = next {
+            if target == Target::Search {
+                if let Some(sheet) = self.settings_sheet.as_mut() {
+                    sheet.focus = Target::Search;
+                }
+                self.force_dirty = true;
+            } else {
+                self.settings_focus_target(target);
+            }
+        }
+        true
+    }
+
+    /// A moved command in the results: its page opens with its control selected.
+    pub(super) fn settings_go_to_found(&mut self, i: usize) {
+        let Some(sheet) = self.settings_sheet.as_mut() else {
+            return;
+        };
+        let Some(found) = sheet.found.get(i).cloned() else {
+            return;
+        };
+        let from = sheet.section;
+        let Some(index) = sheet
+            .model
+            .sections()
+            .iter()
+            .position(|s| s.id == found.section)
+        else {
+            return;
+        };
+        sheet.go_to(index);
+        self.settings_page_changed(from);
+        self.settings_focus_target(found.target);
+    }
+
+    /// Left and Right on a row of chips choose the neighbouring chip.
+    fn settings_arrow_chip(&mut self, back: bool) {
+        let Some(sheet) = self.settings_sheet.as_ref() else {
+            return;
+        };
+        let step = |i: usize, len: usize| {
+            if back {
+                i.checked_sub(1)
+            } else {
+                Some(i + 1).filter(|n| *n < len)
+            }
+        };
+        let target = match sheet.focus.clone() {
+            Target::Option(k, i) => sheet
+                .model
+                .get(&k)
+                .and_then(|s| step(i, s.options.len()).map(|n| Target::Option(k, n))),
+            Target::Chosen(p, i) => {
+                let len = match p {
+                    Pick::ShortcutStyle => sheet.homes.presets.len(),
+                    Pick::SplitStyle => sheet.homes.schemes.len(),
+                };
+                step(i, len).map(|n| Target::Chosen(p, n))
+            }
+            Target::AgentChip(i) => step(i, sheet.homes.hooks.len()).map(Target::AgentChip),
+            _ => None,
+        };
+        match target {
+            // A chip of agents only moves focus; choosing one is Enter or Space.
+            Some(Target::AgentChip(n)) => self.settings_focus_target(Target::AgentChip(n)),
+            Some(t) => self.settings_activate(t),
+            None => {}
+        }
     }
 
     /// Scrolls the sheet by whole items (the arrow keys); positive moves toward the end.
@@ -254,6 +389,11 @@ impl App {
                 }
                 return;
             }
+            Target::Chosen(pick, i) => self.settings_pick(pick, i),
+            Target::AgentStatus => self.settings_agent_status(),
+            Target::AgentChip(i) => self.settings_agent_chip(i),
+            Target::RemoveBinding(i) => self.settings_remove_binding(i),
+            Target::Found(i) => self.settings_go_to_found(i),
             Target::Link(id) => {
                 let from = sheet.section;
                 if let Some(i) = sheet.model.sections().iter().position(|s| s.id == id) {
@@ -684,13 +824,36 @@ impl App {
             WinitKey::Named(NamedKey::ArrowLeft | NamedKey::ArrowRight)
                 if sheet.editing.is_none()
                     && sheet.focus != Target::Search
-                    && sheet.focus != Target::Hex =>
+                    && sheet.focus != Target::Hex
+                    && popup.is_none() =>
             {
                 let back = matches!(key, WinitKey::Named(NamedKey::ArrowLeft));
-                self.settings_move_focus(if back { -1 } else { 1 });
+                self.settings_arrow_chip(back);
+            }
+            WinitKey::Named(NamedKey::Backspace)
+                if matches!(sheet.focus, Target::RecordBinding(_))
+                    && popup.is_none()
+                    && sheet.editing.is_none()
+                    && sheet.recording.is_none() =>
+            {
+                if let Target::RecordBinding(i) = sheet.focus.clone() {
+                    self.settings_remove_binding(i);
+                }
             }
             WinitKey::Named(NamedKey::ArrowDown | NamedKey::ArrowUp) => {
                 let down = matches!(key, WinitKey::Named(NamedKey::ArrowDown));
+                if !matches!(sheet.focus, Target::Section(_))
+                    && popup.is_none()
+                    && sheet.editing.is_none()
+                    && self.settings_move_row(if down { 1 } else { -1 })
+                {
+                    self.force_dirty = true;
+                    self.sync();
+                    return;
+                }
+                let Some(sheet) = self.settings_sheet.as_mut() else {
+                    return;
+                };
                 if let Target::Section(i) = sheet.focus {
                     let n = sheet.model.sections().len();
                     let next = if down {
@@ -874,6 +1037,18 @@ impl App {
                     .err()
                     .map(|e| format!("Could not use the system font: {}", e.message));
                 self.settings_changed(error);
+                return;
+            }
+            ConfigAction::ResetShortcuts => {
+                self.settings_reset_shortcuts();
+                return;
+            }
+            ConfigAction::ExportData => {
+                self.settings_export();
+                return;
+            }
+            ConfigAction::ClearHistory | ConfigAction::DeleteData => {
+                self.settings_data_action(action);
                 return;
             }
             ConfigAction::Check => match self.rt.call("config.check", json!({})) {

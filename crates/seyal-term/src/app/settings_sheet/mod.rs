@@ -4,10 +4,12 @@
 
 mod draw;
 mod draw_extra;
+mod homes;
 mod input;
 mod measure;
 mod model;
 mod rows;
+mod search;
 #[cfg(test)]
 mod tests;
 
@@ -19,7 +21,7 @@ use winit::keyboard::{Key as WinitKey, NamedKey};
 use self::draw::{Built, Env, Hit, build, parse_hex};
 pub(in crate::app) use self::draw::{Hit as SheetHit, HitKind};
 use self::draw_extra::PRESETS;
-use self::model::{Binding, ConfigAction, Ctl, Integration, Model, Setting};
+use self::model::{Binding, ConfigAction, Ctl, Found, Homes, Integration, Model, Pick, Setting};
 use std::time::Instant;
 
 /// How many pages Back and Forward remember.
@@ -85,6 +87,15 @@ pub(in crate::app) enum Target {
     Back,
     Forward,
     BindingFilter,
+    /// A chip of a row that runs a typed action (`Pick`), by position.
+    Chosen(Pick, usize),
+    /// The Agent status switch, and one agent's chip under it.
+    AgentStatus,
+    AgentChip(usize),
+    /// The Remove button of a binding, by index.
+    RemoveBinding(usize),
+    /// A moved command in the search results, by position.
+    Found(usize),
 }
 
 impl Target {
@@ -109,6 +120,11 @@ impl Target {
                 | Self::Config(_)
                 | Self::Link(_)
                 | Self::BindingFilter
+                | Self::Chosen(..)
+                | Self::AgentStatus
+                | Self::AgentChip(_)
+                | Self::RemoveBinding(_)
+                | Self::Found(_)
         )
     }
 }
@@ -168,6 +184,8 @@ pub(super) enum Commit {
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Undo {
     pub restore: Vec<(String, Value)>,
+    /// Key changes to put back (a reset or a removed binding).
+    pub keys: Option<homes::KeysUndo>,
 }
 
 pub(super) struct SettingsSheet {
@@ -175,6 +193,9 @@ pub(super) struct SettingsSheet {
     pub(super) section: usize,
     pub(super) query: String,
     pub(super) results: Vec<String>,
+    /// Commands that moved into Settings and match the search, with where they went.
+    pub(super) found: Vec<Found>,
+    pub(super) homes: Homes,
     pub(super) show_names: bool,
     pub(super) scroll: usize,
     /// Pixels scrolled into the item at `scroll` (the trackpad moves by pixels).
@@ -224,6 +245,8 @@ impl SettingsSheet {
             section: 0,
             query: String::new(),
             results: Vec::new(),
+            found: Vec::new(),
+            homes: Homes::default(),
             show_names: false,
             scroll: 0,
             scroll_px: 0.0,
@@ -324,6 +347,7 @@ impl SettingsSheet {
         self.section = index;
         self.query.clear();
         self.results.clear();
+        self.found.clear();
         self.scroll = 0;
         self.scroll_px = 0.0;
     }
@@ -570,9 +594,18 @@ impl App {
             return;
         };
         let bindings = bindings_from(&self.key_bindings, &raw.titles);
+        let preset = homes::current_preset(&self.key_bindings);
+        let scheme = homes::current_scheme(&self.last_layout, &self.tab);
         if let Some(sheet) = &mut self.settings_sheet {
             sheet.bindings = bindings;
             sheet.integrations = raw.integrations;
+            sheet.homes = Homes {
+                presets: raw.presets,
+                preset,
+                schemes: raw.schemes,
+                scheme,
+                hooks: raw.hooks,
+            };
             sheet.page_loading = false;
         }
         self.force_dirty = true;
@@ -654,39 +687,6 @@ impl App {
                 ),
             }
         });
-    }
-
-    /// Search is Core's: it ranks keys, labels and help.
-    fn settings_search(&mut self) {
-        let Some(query) = self.settings_sheet.as_ref().map(|s| s.query.clone()) else {
-            return;
-        };
-        let results: Vec<String> = if query.is_empty() {
-            Vec::new()
-        } else {
-            match self.rt.call("settings.list", json!({"query": query})) {
-                Ok(rows) => rows
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|r| r["key"].as_str().map(str::to_owned))
-                    .collect(),
-                Err(e) => {
-                    if let Some(sheet) = &mut self.settings_sheet {
-                        sheet.notice = Some(format!("Search is not available: {}", e.message));
-                    }
-                    Vec::new()
-                }
-            }
-        };
-        if let Some(sheet) = &mut self.settings_sheet {
-            // A key the window does not know (a newer Core) is not listed.
-            let results = results
-                .into_iter()
-                .filter(|k| sheet.model.get(k).is_some())
-                .collect();
-            sheet.results = results;
-        }
     }
 
     fn settings_env(&self) -> Env {
@@ -910,7 +910,10 @@ impl App {
                 _ => format!("Reset {title} to default."),
             });
             if undoable && !restore.is_empty() {
-                sheet.undo = Some(Undo { restore });
+                sheet.undo = Some(Undo {
+                    restore,
+                    keys: None,
+                });
             }
         }
     }
@@ -985,7 +988,10 @@ impl App {
                 changes.len(),
                 if changes.len() == 1 { "" } else { "s" }
             ));
-            sheet.undo = Some(Undo { restore });
+            sheet.undo = Some(Undo {
+                restore,
+                keys: None,
+            });
         }
     }
 
@@ -993,6 +999,9 @@ impl App {
         let Some(undo) = self.settings_sheet.as_mut().and_then(|s| s.undo.take()) else {
             return;
         };
+        if let Some(keys) = undo.keys {
+            return self.apply_keys_undo(keys);
+        }
         let mut failed = Vec::new();
         for (key, value) in undo.restore {
             if let Err(e) = self.settings_write(&key, value) {
@@ -1106,6 +1115,9 @@ fn program_problem(key: &str, text: &str) -> Option<String> {
 pub(super) struct RawPageData {
     titles: std::collections::HashMap<String, String>,
     integrations: Vec<Integration>,
+    presets: Vec<String>,
+    schemes: Vec<String>,
+    hooks: Vec<model::HookState>,
 }
 
 /// The two reads behind those pages, through whatever calls the service.
@@ -1128,7 +1140,7 @@ pub(super) fn fetch_page_data(
                 .collect()
         })
         .unwrap_or_default();
-    let integrations = call("integration.inventory", json!({}))
+    let integrations: Vec<Integration> = call("integration.inventory", json!({}))
         .ok()
         .and_then(|v| v["harnesses"].as_array().cloned())
         .unwrap_or_default()
@@ -1143,8 +1155,31 @@ pub(super) fn fetch_page_data(
             })
         })
         .collect();
+    // The values Core declares for the two chip rows, and which agents already report status.
+    let declared = |action: &str, param: &str| -> Vec<String> {
+        call("api.schema", json!({"action": action}))
+            .ok()
+            .and_then(|v| v["methods"].get(0).cloned())
+            .map(|m| crate::app::confirm_generic::declared_kinds(Some(&m), param))
+            .unwrap_or_default()
+    };
+    let hooks: Vec<model::HookState> = integrations
+        .iter()
+        .filter(|i| i.installed)
+        .filter_map(|i| {
+            // A dry run: it writes nothing, and says whether the hook would change anything.
+            let v = call("hooks.install", json!({"agent": i.kind})).ok()?;
+            Some(model::HookState {
+                kind: i.kind.clone(),
+                connected: v["would_change"] == false,
+            })
+        })
+        .collect();
     RawPageData {
         titles,
+        presets: declared("keys.preset", "name"),
+        schemes: declared("layout.scheme.set", "scheme"),
+        hooks,
         integrations,
     }
 }

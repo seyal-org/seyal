@@ -81,7 +81,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `ui.show_process_icon` | `true` | Show the program glyph on sidebar rows, the rail, title-bar tabs and pane headers. In the release, process icons default to off. The glyph tiles and the new default are **Not in release 2026.12.16**. |
 | `ui.process_icons_context` | `true` | A shell at its prompt takes the tile of the project it is in (Rust, Node, Python, Go, Ruby, Java, container, cloud or git), found from marker files in its folder or the ones above it. The subtitle stays the folder and the program. (**Not in release 2026.12.16**) |
 | `ui.process_icons` | `""` | Extra process-icon entries separated by semicolons: a glyph (`shell git build agent test logs folder bench node remote vm python go ruby java k8s editor db monitor cloud container run`), a `#RRGGBB` colour and program names, for example `git #ef6a3a jj; test #2fa36b mytests`. `@marker FILE glyph` lines choose a shell's tile from files in its folder and `@launcher NAME [WORD...]` lines name programs that run another, such as `uv run`. Yours come before the shipped list; a program in no entry gets a run glyph in a hue taken from its name. (**Not in release 2026.12.16**) |
-| `ui.show_pane_status` | `true` | Show verified agent status in pane headers. |
+| `ui.show_pane_status` | `true` | Show each pane's verified agent status in its header (**Show status in pane headers** in Settings). |
 | `ui.pane_padding` | `18` | Space between a pane's side edges and its text. The bottom keeps 4 less. (**Not in release 2026.12.16**) The release default is `10`. |
 | `ui.pane_gap` | `10` | Space between split panes. (**Not in release 2026.12.16**) The release default is `2`. |
 | `ui.border_width` | `1` | Thickness of pane and sidebar borders. |
@@ -93,7 +93,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `mux.undo_close_secs` | `10` | Seconds to keep a closed pane’s session for [undo](/terminal/session-state/) when its tab is still open and unchanged. `0` ends it immediately. |
 | `mux.zoom_focus` | `"unzoom"` | What focusing another pane does while one is zoomed. |
 | `mux.cwd_inherit` | `"source"` | Where a new split or tab starts: your shell's default, or the folder of the pane it came from. |
-| `layout.autobalance` | `true` | Share space equally after a split, close or move. |
+| `layout.autobalance` | `true` | Share space equally after a split, close or move, in every tab (**Keep panes balanced** in Settings; a tab can differ). |
 | `confirm.pane` | `true` | In release 2026.12.16, controls the close card when it finds no agent or foreground program. In development, controls confirmation when the pane is listed as running. Background commands matched by `activity.ignore` are skipped, so they may be running when a pane closes without asking. A pending request from an agent in the pane or a close that removes the workspace still prompts. (**Not in release 2026.12.16** applies to the development close rules.) |
 | `confirm.tab` | `true` | Controls whether to ask before closing a tab when the card finds no agent or foreground program. Background work alone does not force confirmation. |
 | `confirm.workspace` | `true` | Controls whether to ask before closing a workspace when the card finds no agent or foreground program. Background work alone does not force confirmation. |

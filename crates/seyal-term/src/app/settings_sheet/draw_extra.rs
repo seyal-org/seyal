@@ -959,7 +959,11 @@ pub(super) fn draw_popup(out: &mut Out, sheet: &SettingsSheet, popup: &Popup, pa
             };
             let on = *value == true || *value == "on";
             let verb = if on { "Turn on" } else { "Change" };
-            let what = if s.consequence.is_empty() {
+            // Turning a switch on: the row above already says what it means, once, so the card
+            // asks the question without repeating it.
+            let what = if on && !s.consequence.is_empty() && s.ctl == Ctl::Toggle {
+                "What it means is written under the setting."
+            } else if s.consequence.is_empty() {
                 "This setting changes what Seyal records or which address it contacts. Change it only if you mean to."
             } else {
                 s.consequence.as_str()

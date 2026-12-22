@@ -15,9 +15,22 @@ Settings opens over the workspace. Use the close button or click outside the she
 
 Under **Interface > Tabs**, **Tab placement** offers **Sidebar**, **Rail** and **Title bar**. **Sidebar depth** is hidden when `ui.tabs` is set to `titlebar`. (**Not in release 2026.12.16**)
 
-**Not in release 2026.12.16.** Its eleven pages are General, Interface, Themes, Terminal, Workspaces, Shortcuts, Agents, Browser, Notifications, Privacy and Advanced. Search sits at the top of the settings navigator, or above the page when the navigator narrows to a rail. Turn on **Setting names** (bottom right of the page) to see each setting's config-file key. A setting changed from its default shows a small dot. Hover over a row or tab to its controls to copy its TOML. Changed settings that you can edit also offer **Reset**. Settings that only make sense as text (such as `term.title_template`) are in Advanced under **Configuration file only**, with a **Copy TOML** button. The [settings reference](/configure/config-reference/) lists every setting, its default and what it does.
+**Not in release 2026.12.16.** Its eleven pages are General, Interface, Themes, Terminal, Workspaces, Shortcuts, Agents, Browser, Notifications, Privacy and Advanced. Search sits at the top of the settings navigator, or above the page when the navigator narrows to a rail. It finds settings and the commands that moved here, so a search for "clear command history", "export" or "keyboard shortcut style" lists that row with its page (for example **Privacy › Your data**); press **Enter** to open the page with that row selected. The heading counts the rows listed. Choices of two to five options are chips (the chosen one is outlined), more than five open a pick list, and on or off is a switch. **Up** and **Down** move between rows, **Left** and **Right** choose a chip, **Space** switches, **Enter** opens and **Esc** steps back; the footer shows these keys. Turn on the **Names** chip (in the page header, beside Back and Forward) to see each setting's config-file key. A setting changed from its default shows a small dot. Hover over a row or tab to its controls to copy its TOML. Changed settings that you can edit also offer **Reset**. Settings that only make sense as text (such as `term.title_template`) are in Advanced under **Configuration file only**, with a **Copy TOML** button. The [settings reference](/configure/config-reference/) lists every setting, its default and what it does.
 
 Under **Settings > Terminal**, **Window font** offers **Use system font** when `ui.font` overrides the interface font. Changes to cursor shape or blink reapply the default in open panes. Programs can set their own cursor again. (**Not in release 2026.12.16**)
+
+These commands also have a home in Settings (**Not in release 2026.12.16**), and each runs the same action as before:
+
+| Where | What it does |
+|---|---|
+| **Shortcuts > Shortcut style** | Chips for the key style (Standard, Prefix, Modal); your own bindings stay. |
+| **Shortcuts > Reset shortcuts** | Puts every key back to the defaults; **Undo** is offered. |
+| **Shortcuts > Bindings > Remove** (or **Backspace** on a binding) | Removes a binding; **Undo** is offered. |
+| **Workspaces > Splits > Split style** | How new panes are placed in the open tab. |
+| **Agents > Agent status** | One switch adds Seyal's status hook to each installed agent found, or removes it; a chip per agent turns one agent on or off. |
+| **Privacy > Your data** | **Export** (asks for a folder and writes a private file), **Clear command history** (asks to confirm) and **Delete stored data** (opens the palette's form, then asks you to type the word). |
+
+The pane-header switch is now called **Show status in pane headers** (`ui.show_pane_status`), and **Keep splits even** is **Keep panes balanced**.
 
 To rebind an existing shortcut, open **Settings > Shortcuts**, select the keys beside the binding and press the new combination. If the combination is in use, press it again to confirm. (**Not in release 2026.12.16**)
 

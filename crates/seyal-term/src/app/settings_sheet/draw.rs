@@ -8,8 +8,10 @@ use std::time::Instant;
 
 use super::Anim;
 use super::draw_extra::draw_popup;
-use super::measure::{tw, tw_in, wrap, wrap_in};
-use super::model::{ConfigAction, Ctl, Item, PageData, Preview, Row, Section};
+use super::measure::{tw, wrap, wrap_in};
+use super::model::{
+    Choice, ConfigAction, Ctl, Found, HookState, Item, PageData, Preview, Row, Section,
+};
 use super::rows::{
     COPY_W, MIN_ROW, PAD_X, RESET_W, RowLayout, consent_box, draw_toggle, grey_button, row_layout,
 };
@@ -284,18 +286,6 @@ impl Out<'_> {
     /// fill, inner highlight and shadows for the current finish.
     pub(super) fn raised(&mut self, rect: UiRect, radius: f32) {
         self.styled(tokens::raised_shape(rect, radius, self.c.dark));
-    }
-
-    /// A card: the tier-1 shadow and a hairline ring in the finish's line colour.
-    pub(super) fn card(&mut self, rect: UiRect, fill: UiColor, radius: f32) {
-        self.styled(UiShape {
-            rect,
-            fill,
-            border: self.c.border,
-            radii: [radius; 4],
-            shadows: tokens::elevation(tokens::Elevation::Card, self.c.dark),
-            ..Default::default()
-        });
     }
 
     /// Any shape, faded with the page and cut at the scroll area's edge. A cut shape keeps its
@@ -709,7 +699,6 @@ pub(super) fn build(sheet: &SettingsSheet, env: &Env, scene: Option<&mut UiScene
 }
 
 const TITLE_H: f32 = 30.0;
-const CARD_R: f32 = 12.0;
 
 /// Height of an item of a card that is not a settings row: a title, a line of help and a button.
 fn plain_height(help: &str, width: f32) -> f32 {
@@ -721,12 +710,24 @@ fn plain_height(help: &str, width: f32) -> f32 {
 fn page_items(sheet: &SettingsSheet, sections: &[Section]) -> Vec<Item> {
     if !sheet.query.is_empty() {
         let mut items = vec![Item::Card("Results".to_owned())];
+        // A moved command whose name holds the query leads; the others follow the settings.
+        let q = sheet.query.trim().to_lowercase();
+        let named = |f: &&Found| f.title.to_lowercase().contains(&q);
+        items.extend(sheet.found.iter().filter(named).cloned().map(Item::Found));
         items.extend(
             sheet
                 .model
                 .result_rows(&sheet.results)
                 .into_iter()
                 .map(Item::Row),
+        );
+        items.extend(
+            sheet
+                .found
+                .iter()
+                .filter(|f| !named(f))
+                .cloned()
+                .map(Item::Found),
         );
         if items.len() == 1 {
             items.clear();
@@ -742,6 +743,7 @@ fn page_items(sheet: &SettingsSheet, sections: &[Section]) -> Vec<Item> {
                 filter: &sheet.binding_filter,
                 loading: sheet.page_loading,
                 theme_override: sheet.theme_override.as_deref(),
+                homes: Some(&sheet.homes),
             },
         )
     })
@@ -756,6 +758,9 @@ fn item_height(sheet: &SettingsSheet, item: &Item, width: f32, config_saves: boo
         Item::Detected(names, _) => detected_height(names, width),
         Item::BindingFilter => 56.0,
         Item::Binding(_) => MIN_ROW,
+        Item::Choice(_) => CHOICE_H,
+        Item::AgentStatus(hooks, _) => agent_status_height(hooks, width),
+        Item::Found(f) => plain_height(&f.help, width),
         Item::Preview(p) => preview_height(*p),
         Item::Note(text) => 14.0 + wrap(text, 12.5, width, 3).len() as f32 * 18.0,
     }
@@ -976,6 +981,20 @@ pub(super) fn build_with(
     let close = [cx1 - 24.0, title_y + 2.0, 24.0, 24.0];
     let fwd = [close[0] - 26.0, close[1], 24.0, 24.0];
     let back = [fwd[0] - 24.0, close[1], 24.0, 24.0];
+    // "Show setting names" is a chip beside the search, not a switch in the footer.
+    let names_label = "Names";
+    let names_w = draw_homes::chip_width(names_label);
+    let names_chip = [back[0] - 10.0 - names_w, close[1], names_w, 24.0];
+    draw_homes::chip(
+        &mut out,
+        names_chip,
+        names_label,
+        sheet.show_names,
+        Target::Names,
+        "Show setting names",
+        HitKind::Switch,
+        base,
+    );
     for (r, glyph, target, label, enabled) in [
         (back, -1, Target::Back, "Back", can_back),
         (fwd, 1, Target::Forward, "Forward", can_fwd),
@@ -1022,7 +1041,7 @@ pub(super) fn build_with(
             .to_owned()
     };
     out.text(
-        [cx0, title_y, (back[0] - cx0 - 8.0).max(60.0), 28.0],
+        [cx0, title_y, (names_chip[0] - cx0 - 8.0).max(60.0), 28.0],
         &title,
         c.text,
         17.0,
@@ -1030,11 +1049,13 @@ pub(super) fn build_with(
     );
     let mut top = title_y + 32.0 + if narrow { 36.0 } else { 0.0 };
     if searching {
-        let n = sheet.results.len();
+        // The count is the rows the page shows: hidden settings and grouped members are not
+        // counted, and a moved command is.
+        let n = sheet.model.result_rows(&sheet.results).len() + sheet.found.len();
         let subtitle = match n {
-            0 => format!("No settings match \u{201c}{}\u{201d}", sheet.query),
-            1 => format!("1 setting matches \u{201c}{}\u{201d}", sheet.query),
-            n => format!("{n} settings match \u{201c}{}\u{201d}", sheet.query),
+            0 => format!("No results for \u{201c}{}\u{201d}", sheet.query),
+            1 => "1 result \u{b7} searches settings and commands".to_owned(),
+            n => format!("{n} results \u{b7} searches settings and commands"),
         };
         let line = wrap(&subtitle, 11.5, col_w, 1)
             .into_iter()
@@ -1089,11 +1110,7 @@ pub(super) fn build_with(
             while j < items.len() && !matches!(items[j], Item::Card(_) | Item::Note(_)) {
                 j += 1;
             }
-            if j > i + 1 {
-                let y0 = y_of(i + 1);
-                let h: f32 = heights[i + 1..j].iter().sum();
-                out.card([cx0, y0, col_w, h], c.surface, CARD_R);
-            }
+            // Rows are flat on the sheet, divided by hairlines: no card behind a group.
             i = j;
         } else {
             i += 1;
@@ -1108,6 +1125,7 @@ pub(super) fn build_with(
         let h = heights[n];
         let in_view = !(y + h <= top - 1.0 || y >= rows_bottom + 1.0);
         let body = !matches!(item, Item::Card(_) | Item::Note(_));
+        let hits_before = out.hits.len();
         if in_view || full {
             match item {
                 Item::Card(title) if title.is_empty() => {}
@@ -1148,8 +1166,10 @@ pub(super) fn build_with(
                         .any(|s| s.changed && !s.consent && s.ctl != Ctl::ReadOnly);
                     if *action == ConfigAction::ResetAll && !anything && base {
                         out.disabled_button(r, button, Target::Config(*action));
+                    } else if action.danger() {
+                        danger_button(&mut out, r, button, Target::Config(*action), title, base);
                     } else {
-                        grey_button(&mut out, r, button, Target::Config(*action), button, base);
+                        grey_button(&mut out, r, button, Target::Config(*action), title, base);
                     }
                 }
                 Item::Link {
@@ -1273,6 +1293,23 @@ pub(super) fn build_with(
                         [cx0 + PAD_X, y + 10.0, col_w - 2.0 * PAD_X, h - 20.0],
                     );
                 }
+                Item::Choice(ch) => {
+                    if previous_in_card {
+                        hairline(&mut out, cx0, y, col_w);
+                    }
+                    draw_choice(&mut out, ch, [cx0, y, col_w, h], base);
+                }
+                Item::AgentStatus(hooks, loading) => {
+                    hairline(&mut out, cx0, y, col_w);
+                    draw_agent_status(&mut out, hooks, *loading, [cx0, y, col_w, h], base);
+                }
+                Item::Found(f) => {
+                    if previous_in_card {
+                        hairline(&mut out, cx0, y, col_w);
+                    }
+                    let index = sheet.found.iter().position(|x| x.target == f.target);
+                    draw_found(&mut out, index.unwrap_or(0), f, [cx0, y, col_w, h], base);
+                }
                 Item::Note(text) => {
                     for (k, line) in wrap(text, 12.5, col_w, 3).iter().enumerate() {
                         out.text(
@@ -1285,6 +1322,21 @@ pub(super) fn build_with(
                     }
                 }
             }
+        }
+        // The row the keyboard is on is raised, as the sidebar raises its selected row.
+        if out.rings
+            && !matches!(item, Item::Card(_) | Item::Note(_))
+            && out.hits[hits_before..]
+                .iter()
+                .any(|hit| hit.target == out.focus)
+        {
+            out.shape(
+                [cx0, y + 1.0, col_w, h - 2.0],
+                tokens::hover(c.dark),
+                [0; 4],
+                8.0,
+                0.0,
+            );
         }
         #[cfg(test)]
         if y >= top - 0.5 && y + h <= rows_bottom + 0.5 {
@@ -1334,21 +1386,9 @@ pub(super) fn build_with(
     } else {
         "Changes apply at once. This window does not save to a config file."
     };
-    let names = [cx1 - 30.0, foot_y + 8.0, 30.0, 18.0];
-    let label = "Setting names";
-    let label_w = tw_in(Weight::Regular, label, 11.0) + 6.0;
-    let label_rect = [names[0] - 8.0 - label_w, foot_y, label_w, FOOTER_H - 2.0];
-    out.text_aligned(label_rect, label, c.muted, 11.0, false, 2);
-    draw_toggle(
-        &mut out,
-        names,
-        sheet.show_names,
-        "names",
-        Target::Names,
-        "Show setting names",
-        base,
-    );
-    let note_w = (label_rect[0] - cx0 - 12.0).max(0.0);
+    // Key hints at the right of the strip, as in the palette; the save note keeps the rest.
+    let hints = hint_line(&mut out, cx0, cx1, foot_y, searching);
+    let note_w = (hints - cx0 - 12.0).max(0.0);
     // The note wraps to the strip (two lines at most) and is never cut short.
     if note_w > 120.0 {
         let lines = wrap_in(saves, 11.0, note_w, 2, Weight::Regular);
@@ -1425,7 +1465,11 @@ pub(super) fn build_with(
     }
 }
 
+#[path = "draw_homes.rs"]
+mod draw_homes;
 #[path = "draw_rows.rs"]
 mod draw_rows;
+use draw_homes::*;
+pub(super) use draw_homes::{chip, chip_width};
 pub(super) use draw_rows::integration_name;
 use draw_rows::*;

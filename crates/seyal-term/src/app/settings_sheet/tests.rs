@@ -711,6 +711,7 @@ fn a_failed_undo_says_so_and_never_claims_success() {
     let mut app = open();
     app.settings_sheet.as_mut().unwrap().undo = Some(super::Undo {
         restore: vec![("no.such.setting".into(), json!(1))],
+        keys: None,
     });
     app.settings_activate(Target::Undo);
     let notice = sheet(&app).notice.clone().expect("a notice");
@@ -1467,5 +1468,7 @@ fn config_file_only_settings_are_listed_in_advanced_found_by_search_and_copyable
     );
 }
 
+#[path = "tests/homes_tests.rs"]
+mod homes_tests;
 #[path = "tests/layout_tests.rs"]
 mod layout_tests;
