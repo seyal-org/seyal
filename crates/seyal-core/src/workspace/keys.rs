@@ -132,6 +132,9 @@ pub struct Registry {
     file: Option<std::path::PathBuf>,
     /// Stored entries that could not be used, with why (reported by `keys.doctor`).
     pub(crate) dropped: Vec<(String, String, String)>,
+    /// How the file loaded (migration, backup, set-aside), for `state.info`; `frozen` and
+    /// `write_error` below are the live values.
+    pub(crate) loaded: crate::store_schema::StoreStatus,
     /// The last save failed (error kind only); `core.health.write_failures` shows it.
     pub(crate) write_error: Option<String>,
     /// Saving is off (a panic left the bindings half-changed); the reason.
@@ -322,7 +325,8 @@ impl Registry {
             file,
             dropped,
             write_error: None,
-            frozen: status.frozen,
+            frozen: status.frozen.clone(),
+            loaded: status,
             change_dropped: false,
             drop_reported: false,
         }

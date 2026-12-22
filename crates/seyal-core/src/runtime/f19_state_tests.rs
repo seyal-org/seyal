@@ -739,10 +739,71 @@ fn damaged_privacy_and_keys_files_are_set_aside_and_reported() {
     let e = rt
         .call("privacy.config", json!({"redact": ["wxyz-new"]}))
         .unwrap_err();
-    assert_eq!(e.code, "unavailable");
+    assert_eq!(e.code, "store_frozen");
     assert_eq!(
         std::fs::read_to_string(d.join("privacy.json")).unwrap(),
         newer
     );
     assert!(frozen_stores(&rt).contains(&("privacy".into(), "newer_format".into())));
+}
+
+/// REL-03: `state.rollback` puts the bare v0 file back for an older build and freezes saving, so
+/// neither store replaces it again before the restart.
+#[test]
+fn privacy_and_keys_roll_back_to_the_bare_file() {
+    let d = dir("rel03-rollback");
+    let legacy_privacy = r#"["hunter2-secret"]"#;
+    let legacy_keys = json!([{"context": "global", "chord": "ctrl+alt+z",
+        "binding": {"action": "pane.zoom", "params": null, "repeat": false}}])
+    .to_string();
+    std::fs::write(d.join("privacy.json"), legacy_privacy).unwrap();
+    std::fs::write(d.join("keybindings.json"), &legacy_keys).unwrap();
+    let rt = Runtime::with_state(Some(d.join("layout.json")));
+    rt.call(
+        "privacy.config",
+        json!({"redact": ["hunter2-secret", "other-one"]}),
+    )
+    .unwrap();
+    rt.call(
+        "keys.bind",
+        json!({"chord": "ctrl+alt+y", "action": "pane.zoom", "replace": true}),
+    )
+    .unwrap();
+    for store in ["privacy", "keys"] {
+        let r = rt.call("state.rollback", json!({"store": store})).unwrap();
+        assert_eq!(r["restart_required"], true, "{store}");
+    }
+    assert_eq!(
+        std::fs::read_to_string(d.join("privacy.json")).unwrap(),
+        legacy_privacy
+    );
+    assert_eq!(
+        std::fs::read_to_string(d.join("keybindings.json")).unwrap(),
+        legacy_keys
+    );
+    // Frozen until restart: nothing replaces the restored files.
+    let e = rt
+        .call("privacy.config", json!({"redact": ["third-one"]}))
+        .unwrap_err();
+    assert_eq!(e.code, "store_frozen");
+    rt.call(
+        "keys.bind",
+        json!({"chord": "ctrl+alt+x", "action": "pane.zoom", "replace": true}),
+    )
+    .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(d.join("keybindings.json")).unwrap(),
+        legacy_keys
+    );
+    let frozen = frozen_stores(&rt);
+    assert!(
+        frozen.contains(&("privacy".into(), "rolled_back".into())),
+        "{frozen:?}"
+    );
+    assert!(
+        frozen.contains(&("keys".into(), "rolled_back".into())),
+        "{frozen:?}"
+    );
+    let info = rt.call("state.info", json!({})).unwrap();
+    assert!(info["stores"]["keys"]["frozen"].is_string(), "{info}");
 }

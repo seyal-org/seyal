@@ -173,7 +173,7 @@ impl Runtime {
                         if status.frozen.is_some() {
                             status.note_dropped();
                             return Err(err(
-                                "unavailable",
+                                "store_frozen",
                                 "privacy.json cannot be saved (see core.health frozen_stores); the patterns are unchanged",
                             ));
                         }
