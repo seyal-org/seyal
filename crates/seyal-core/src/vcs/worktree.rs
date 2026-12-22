@@ -49,7 +49,10 @@ fn read_prov(common: &Path, name: &str) -> Option<Value> {
 
 fn top_of(repo: &Path, trust: &[PathBuf]) -> R<PathBuf> {
     if !repo.is_dir() {
-        return Err(format!("not_a_repository: {} is not a folder that exists", repo.display()));
+        return Err(format!(
+            "not_a_repository: {} is not a folder that exists",
+            repo.display()
+        ));
     }
     // Checked before git runs: git itself refuses a repository owned by someone else.
     if !owner_ok(repo) && !trust.iter().any(|t| t == repo) {
@@ -104,7 +107,8 @@ pub(crate) fn removable(root: &Path, bare: bool, entry: &Value) -> bool {
         return false;
     };
     !bare
-        && std::fs::canonicalize(path).ok() == std::fs::canonicalize(root.join("worktrees").join(name)).ok()
+        && std::fs::canonicalize(path).ok()
+            == std::fs::canonicalize(root.join("worktrees").join(name)).ok()
 }
 
 /// The main repository's root for any folder inside it or inside one of its linked worktrees,
@@ -352,7 +356,9 @@ pub fn remove(repo: &Path, name: &str, force: bool) -> R<Value> {
         // user's checkouts, never removed by a guess at their folder.
         .or_else(|| (!is_bare(&top)).then(|| top.join("worktrees").join(name)))
         .ok_or_else(|| {
-            format!("no worktree {name} recorded by Seyal in this bare repository; remove it with git")
+            format!(
+                "no worktree {name} recorded by Seyal in this bare repository; remove it with git"
+            )
         })?;
     if !path.exists() {
         return Err(format!("no worktree {name}"));
