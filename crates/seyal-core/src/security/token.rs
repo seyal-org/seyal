@@ -150,6 +150,8 @@ pub struct Tokens {
     /// Jobs and agents started under each token id (not persisted: work does not survive a restart).
     pub owned: std::collections::HashMap<String, Vec<Owned>>,
     pub(crate) remote: super::held::Held,
+    /// Fault seam for the table's writes (tests only; `None` writes normally).
+    pub inject: Option<std::sync::Arc<dyn crate::private::Inject + Send + Sync>>,
 }
 
 /// On-disk schema of tokens.json (0 was the bare array).
@@ -195,8 +197,7 @@ impl Tokens {
             next,
             file,
             store,
-            owned: Default::default(),
-            remote: Default::default(),
+            ..Default::default()
         }
     }
 
@@ -216,7 +217,7 @@ impl Tokens {
             items: self.items.clone(),
         })
         .map_err(|e| ("internal".to_string(), e.to_string()))?;
-        let r = crate::store_schema::write(f, STORE_SCHEMA, &v);
+        let r = self.write_table(f, &v);
         self.store.note_write(&r);
         r.map_err(|e| {
             (
@@ -232,7 +233,7 @@ impl Tokens {
     /// Saves after a change that only ever narrows access (revoke, use, removal): the change
     /// stays in effect in memory even if the disk refuses it. See [`Tokens::durable`].
     fn save(&mut self) {
-        let _ = self.commit();
+        let _ = self.commit().map_err(|_| self.fail_closed());
     }
 
     /// Persists the table after a lifecycle transaction has released its other locks.

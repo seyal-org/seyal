@@ -108,6 +108,62 @@ pub(crate) fn foreground_executable(_pid: u32, _group: u32) -> Option<String> {
     None
 }
 
+/// The terminal-session id of `pid`, from the system (no process started). `None` for a
+/// process that is gone or cannot be asked.
+pub(crate) fn session_of(pid: i32) -> Option<i32> {
+    let pid = rustix::process::Pid::from_raw(pid)?;
+    Some(
+        rustix::process::getsid(Some(pid))
+            .ok()?
+            .as_raw_nonzero()
+            .get(),
+    )
+}
+
+/// Every process id this one can see, or `None` when the process table cannot be read here.
+/// From one bounded `ps` run (no foreign call).
+#[cfg(target_os = "macos")]
+pub(crate) fn pids() -> Option<Vec<i32>> {
+    const CAP: usize = 4 << 20;
+    let ps = if std::path::Path::new("/bin/ps").exists() {
+        "/bin/ps"
+    } else {
+        "ps"
+    };
+    let ran = crate::childenv::run_bounded(
+        &[ps, "-A", "-o", "pid="],
+        None,
+        // Run by the supervisor: a slow table read must not hold up its other work long.
+        std::time::Duration::from_secs(1),
+        CAP,
+    )?;
+    if ran.timed_out || ran.code != Some(0) || ran.out.len() >= CAP {
+        return None;
+    }
+    Some(
+        ran.out
+            .split_whitespace()
+            .filter_map(|pid| pid.parse().ok())
+            .collect(),
+    )
+}
+
+/// Every process id this one can see, or `None` when the process table cannot be read here.
+#[cfg(target_os = "linux")]
+pub(crate) fn pids() -> Option<Vec<i32>> {
+    Some(
+        std::fs::read_dir("/proc")
+            .ok()?
+            .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse().ok())
+            .collect(),
+    )
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+pub(crate) fn pids() -> Option<Vec<i32>> {
+    None
+}
+
 /// Absolute path of the command-line client: `SEYAL_CLI` when the daemon was started with one
 /// (the app that embeds the runtime sets it), else a `seyalctl` next to this program.
 pub(crate) fn cli_path() -> Option<String> {

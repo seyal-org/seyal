@@ -262,17 +262,61 @@ mod adopted {
         }
     }
 
+    /// A handed-over child, known only by its pid. Once it has been seen gone it stays gone
+    /// (shared by every killer cloned from it): a later process reusing the pid is never taken
+    /// for it, signalled, or reported as running.
     #[derive(Debug, Clone)]
-    pub(crate) struct Adopted(pub i32);
+    pub(crate) struct Adopted {
+        pid: i32,
+        gone: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    }
 
-    fn exists(pid: i32) -> bool {
-        crate::platform::sys::exists(pid)
+    impl Adopted {
+        pub(crate) fn new(pid: i32) -> Self {
+            Self {
+                pid,
+                gone: Default::default(),
+            }
+        }
+
+        fn exists(&self) -> bool {
+            use std::sync::atomic::Ordering;
+            if self.gone.load(Ordering::Acquire) {
+                return false;
+            }
+            let exists = crate::platform::sys::exists(self.pid);
+            if !exists {
+                self.gone.store(true, Ordering::Release);
+            }
+            exists
+        }
     }
 
     impl ChildKiller for Adopted {
         fn kill(&mut self) -> IoResult<()> {
+            if !self.exists() {
+                return Ok(());
+            }
             // A pid we were handed; a stale one fails with ESRCH.
-            crate::platform::sys::signal(self.0, rustix::process::Signal::HUP)
+            crate::platform::sys::signal(self.pid, rustix::process::Signal::HUP)?;
+            // As for a child started here: one that ignores the hangup is killed after a short
+            // grace, so a closed pane cannot keep its terminal and session slot indefinitely.
+            for _ in 0..4 {
+                std::thread::sleep(Duration::from_millis(50));
+                if !self.exists() {
+                    return Ok(());
+                }
+            }
+            // The handed-over child leads its own terminal session. A pid reused since the last
+            // check (50 ms) would also have to lead a new session of that same id: possible in
+            // principle, negligible in practice.
+            let leads_own_session = rustix::process::Pid::from_raw(self.pid)
+                .and_then(|pid| rustix::process::getsid(Some(pid)).ok())
+                .is_some_and(|sid| sid.as_raw_nonzero().get() == self.pid);
+            if leads_own_session {
+                crate::platform::sys::signal(self.pid, rustix::process::Signal::KILL)?;
+            }
+            Ok(())
         }
 
         fn clone_killer(&self) -> Box<dyn ChildKiller + Send + Sync> {
@@ -282,7 +326,7 @@ mod adopted {
 
     impl portable_pty::Child for Adopted {
         fn try_wait(&mut self) -> IoResult<Option<ExitStatus>> {
-            Ok((!exists(self.0))
+            Ok((!self.exists())
                 .then(|| ExitStatus::with_signal("exit status unavailable after live handoff")))
         }
 
@@ -296,7 +340,7 @@ mod adopted {
         }
 
         fn process_id(&self) -> Option<u32> {
-            u32::try_from(self.0).ok()
+            u32::try_from(self.pid).ok()
         }
     }
 }
@@ -324,7 +368,7 @@ pub fn adopt(fd: std::os::fd::OwnedFd, pid: i32, cols: u16, rows: u16) -> Result
         pty,
         reader,
         writer,
-        child: Box::new(adopted::Adopted(pid)),
+        child: Box::new(adopted::Adopted::new(pid)),
     })
 }
 
@@ -360,4 +404,40 @@ pub(crate) fn signal_text(_signal: i32) -> Option<String> {
 #[cfg(not(unix))]
 pub(crate) fn is_interrupt_signal(_description: &str) -> bool {
     false
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use portable_pty::ChildKiller;
+    use std::io::Read;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_handed_over_child_that_ignores_the_hangup_is_still_killed() {
+        let argv = ["/bin/sh", "-c", "trap '' HUP; echo ready; exec sleep 300"].map(String::from);
+        let mut spawned = super::spawn(&argv, 80, 24, None, &[]).unwrap();
+        let mut seen = Vec::new();
+        let mut buf = [0u8; 256];
+        while !String::from_utf8_lossy(&seen).contains("ready") {
+            let n = spawned.reader.read(&mut buf).unwrap();
+            assert!(n > 0, "child ended before it was ready");
+            seen.extend_from_slice(&buf[..n]);
+        }
+        let pid = i32::try_from(spawned.child.process_id().unwrap()).unwrap();
+
+        super::adopted::Adopted::new(pid).kill().unwrap();
+
+        let until = Instant::now() + Duration::from_secs(10);
+        let status = loop {
+            if let Some(status) = spawned.child.try_wait().unwrap() {
+                break status;
+            }
+            assert!(
+                Instant::now() < until,
+                "a child ignoring SIGHUP survived the kill"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert!(!status.success());
+    }
 }

@@ -106,6 +106,14 @@ pub struct Runtime {
     pub(crate) life: Arc<lifecycle::Lifecycle>,
     pub(crate) extension_actions: Mutex<crate::runtime::embedder::ExtensionActions>,
     pub(crate) sessions: crate::lockrank::Ranked<HashMap<String, Arc<Session>>>,
+    /// Sessions removed from the public table whose child has not yet been confirmed exited.
+    /// Peer classification preserves their restriction; creation counts these against the session
+    /// cap while their child is alive; the supervisor sweep drops them once it has exited.
+    pub(crate) closing_sessions: Mutex<HashMap<String, Vec<Arc<Session>>>>,
+    /// Processes a session's exited child left in its terminal session (background jobs), kept
+    /// classified as that session's pane until the last one exits. Taken after
+    /// `closing_sessions`.
+    pub(crate) orphans: Mutex<Orphans>,
     pub(crate) requests: Mutex<crate::requests::Requests>,
     pub(crate) pane_tree: crate::lockrank::Ranked<crate::pane_spawn::Tree>,
     pub(crate) pane_spawn_serial: Mutex<()>,
@@ -114,6 +122,8 @@ pub struct Runtime {
     /// Serializes replacements of an existing session id while its next process is prepared.
     #[cfg(test)]
     pub(crate) session_start_checkpoint: Mutex<Option<SessionStartHook>>,
+    #[cfg(test)]
+    pub(crate) session_end_checkpoint: Mutex<Option<SessionEndHook>>,
     #[cfg(test)]
     pub(crate) test_session_quota: std::sync::atomic::AtomicUsize,
     #[cfg(test)]
@@ -174,6 +184,34 @@ pub struct Runtime {
 #[cfg(test)]
 pub(crate) type SessionStartHook =
     Arc<dyn Fn(&Runtime, SessionStartCheckpoint, Option<i32>) + Send + Sync>;
+
+/// Processes that sessions' exited children left in their terminal sessions. A terminal
+/// session's id is its leader's pid, and the OS does not reuse a pid while it still names a live
+/// session, so a process in that session is one the child left behind. Whether a session's
+/// leftovers have been read is kept on that `Session`, never by pid.
+#[derive(Default)]
+pub(crate) struct Orphans {
+    /// Terminal-session id to what is tracked there. Bounded by `MAX_SESSIONS`: when full, an
+    /// exited child's leftovers stay unread, and so still placed through its session (fail
+    /// closed), until there is room.
+    pub(crate) tracked: HashMap<i32, Orphaned>,
+    /// When the process table was last read: at most once a second.
+    pub(crate) read_at: Option<Instant>,
+}
+
+pub(crate) struct Orphaned {
+    pub(crate) session: String,
+    /// Processes last seen in the terminal session. Checked each sweep without starting a
+    /// process; the table is read again only once none of them is left.
+    pub(crate) members: Vec<i32>,
+}
+
+/// Failed process-table reads after which an exited child's leftovers are settled unread (they
+/// are then no longer placed, as before this tracking existed).
+pub(crate) const ORPHAN_READ_ATTEMPTS: u8 = 10;
+
+#[cfg(test)]
+pub(crate) type SessionEndHook = Arc<dyn Fn(&Runtime, &str) + Send + Sync>;
 
 #[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -427,6 +465,8 @@ impl Runtime {
                 "sessions",
                 HashMap::new(),
             ),
+            closing_sessions: Mutex::new(HashMap::new()),
+            orphans: Mutex::new(Orphans::default()),
             requests: Mutex::new(Default::default()),
             pane_tree: crate::lockrank::Ranked::with_default(
                 crate::lockrank::rank::PANE_TREE,
@@ -436,6 +476,8 @@ impl Runtime {
             saved_host_handoff: Mutex::default(),
             #[cfg(test)]
             session_start_checkpoint: Mutex::new(None),
+            #[cfg(test)]
+            session_end_checkpoint: Mutex::new(None),
             #[cfg(test)]
             test_session_quota: std::sync::atomic::AtomicUsize::new(0),
             #[cfg(test)]
@@ -538,6 +580,7 @@ impl Runtime {
                     crate::system_theme::refresh_system_is_dark();
                 }
                 runtime.expire_closed();
+                runtime.sweep_closing_sessions();
                 runtime.sweep_jobs();
                 runtime.sweep_requests();
                 runtime.sweep_auto_detect();
@@ -635,6 +678,19 @@ impl Runtime {
             .clone();
         if let Some(hook) = hook {
             hook(self, point, pid);
+        }
+    }
+
+    /// Runs after an ended or replaced process is published as closing, before it is signalled.
+    #[cfg(test)]
+    pub(crate) fn checkpoint_session_end(&self, id: &str) {
+        let hook = self
+            .session_end_checkpoint
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        if let Some(hook) = hook {
+            hook(self, id);
         }
     }
 
