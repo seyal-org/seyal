@@ -368,7 +368,10 @@ pub fn show(rt: &Arc<Runtime>, session: &str, from: &str) -> CallResult {
 
 /// Called after a cold restart re-created a pane: show its history if the policy allows.
 pub fn on_restored(rt: &Arc<Runtime>, session: &str) {
-    rt.st.restored_untouched.locked().insert(session.to_string());
+    rt.st
+        .restored_untouched
+        .locked()
+        .insert(session.to_string());
     if rt.more.d.locked().restore.policy.enabled {
         let _ = show(rt, session, session);
     }
