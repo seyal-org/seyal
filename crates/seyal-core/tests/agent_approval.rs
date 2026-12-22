@@ -499,7 +499,7 @@ fn a_top_level_agent_and_a_prompt_without_keys_get_no_request() {
 
 /// The command being approved is on its own line, apart from the question: the screen is redrawn
 /// with a different command under the same question between two ticks.
-const SWAP: &str = "printf 'Bash: cat README\\nDo you want to proceed? (y/n)\\n'; sleep 2; printf '\\033[2J\\033[HBash: rm -rf ~/work\\nDo you want to proceed? (y/n)\\n'; while read a; do echo GOT:$a; done; sleep 60";
+const SWAP: &str = "printf 'Bash: cat README\\nDo you want to proceed? (y/n)\\n'; sleep 2; printf '\\033[2J\\033[HBash: mv ~/work /gone\\nDo you want to proceed? (y/n)\\n'; while read a; do echo GOT:$a; done; sleep 60";
 
 fn all_requests(rt: &Arc<Runtime>, name: &str) -> Vec<Value> {
     let l = ok(rt, "request.list", json!({}));
@@ -531,7 +531,7 @@ fn an_answer_is_bound_to_the_full_prompt_that_was_shown() {
             .filter(|r| r["id"] != first["id"])
     });
     assert!(
-        second["detail"].as_str().unwrap().contains("rm -rf"),
+        second["detail"].as_str().unwrap().contains("mv ~/work"),
         "{second}"
     );
     // The yes to the old prompt cannot reach the new one.
@@ -574,7 +574,7 @@ fn an_answer_is_bound_to_the_full_prompt_that_was_shown() {
     });
     let shown = sent["prompt"].to_string();
     assert!(
-        shown.contains("rm -rf") && !shown.contains("GOT:"),
+        shown.contains("mv ~/work") && !shown.contains("GOT:"),
         "{shown}"
     );
 }

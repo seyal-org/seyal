@@ -85,30 +85,49 @@ pub(crate) struct PolicyRule {
     pub decision: String,
 }
 
-/// Parses the setting. An approving rule must name the prompt class (`rule`); a blanket yes is
-/// refused. Anything invalid makes the whole list unusable (so a person decides), never partial.
-pub(crate) fn parse_rules(text: &str) -> Result<Vec<PolicyRule>, String> {
+/// Why `agents.approval_rules` is unusable, in words for the person who wrote it.
+#[derive(Debug)]
+pub(crate) struct RuleError(std::string::String);
+
+impl RuleError {
+    fn new(why: impl Into<std::string::String>) -> Self {
+        RuleError(why.into())
+    }
+}
+
+impl std::fmt::Display for RuleError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// Parses the setting. An approving rule must name the prompt class (`rule`) and its digest; a
+/// blanket yes is refused. Anything invalid makes the whole list unusable (so a person decides),
+/// never partial.
+pub(crate) fn parse_rules(text: &str) -> Result<Vec<PolicyRule>, RuleError> {
     let text = text.trim();
     if text.is_empty() {
         return Ok(vec![]);
     }
-    let mut rules: Vec<PolicyRule> =
-        serde_json::from_str(text).map_err(|e| format!("agents.approval_rules: {e}"))?;
+    let mut rules: Vec<PolicyRule> = serde_json::from_str(text)
+        .map_err(|e| RuleError::new(format!("agents.approval_rules: {e}")))?;
     if rules.len() > MAX_RULES {
-        return Err(format!("agents.approval_rules: at most {MAX_RULES} rules"));
+        return Err(RuleError::new(format!(
+            "agents.approval_rules: at most {MAX_RULES} rules"
+        )));
     }
     for (i, r) in rules.iter_mut().enumerate() {
         if r.id.is_empty() {
             r.id = format!("rule{}", i + 1);
         }
         let Some(choice) = Choice::parse(&r.decision) else {
-            return Err(format!("{}: decision is approve or deny", r.id));
+            return Err(RuleError::new(format!("{}: decision is approve or deny", r.id)));
         };
         if choice == Choice::Approve && (r.rule.is_none() || r.digest.is_none()) {
-            return Err(format!(
+            return Err(RuleError::new(format!(
                 "{}: an approving rule must name the prompt rule and its digest (agent.blocked shows both)",
                 r.id
-            ));
+            )));
         }
         for w in [&r.id]
             .into_iter()
@@ -118,7 +137,10 @@ pub(crate) fn parse_rules(text: &str) -> Result<Vec<PolicyRule>, String> {
             .chain(r.root.iter())
         {
             if w.is_empty() || w.len() > MAX_WORD || w.chars().any(char::is_control) {
-                return Err(format!("{}: words are 1..={MAX_WORD} characters", r.id));
+                return Err(RuleError::new(format!(
+                    "{}: words are 1..={MAX_WORD} characters",
+                    r.id
+                )));
             }
         }
     }
@@ -295,7 +317,7 @@ impl Runtime {
         })
     }
 
-    fn rules_setting(&self) -> Result<Vec<PolicyRule>, String> {
+    fn rules_setting(&self) -> Result<Vec<PolicyRule>, RuleError> {
         parse_rules(&self.setting_str("agents.approval_rules"))
     }
 
@@ -438,7 +460,7 @@ impl Runtime {
                     "matches_a_known_rule": r.rule.as_deref().is_none_or(|id| known.knows_rule(id, r.digest.as_deref()))}))
                     .collect::<Vec<_>>())
             }
-            Err(e) => json!({"error": e}),
+            Err(e) => json!({"error": e.to_string()}),
         };
         json!({"rules": rules, "grants": grants, "pending": pending, "decisions": records,
             "orchestrators_can_answer": false})

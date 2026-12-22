@@ -145,7 +145,7 @@ version = 1
 # max_parallel_turns = 4
 # Directories (comma-separated or JSON array of absolute paths) searched first for an agent's program, before this app's PATH and the PATH your login shell reports (text)
 # command_path = ""
-# JSON list of rules that answer a child agent's approval prompt without asking: {"rule": the screen rule that recognised the prompt, "digest": that rule's digest, "kind"?, "root"?, "decision": "approve"|"deny"}. It applies only to a rule its author marked auto and anchored; an approving rule must name the rule and its digest (agent.blocked shows both). Only a person (scope approve) can change it, in the window or in the config file after approving the held change (text)
+# JSON list of rules that answer an agent-started agent's approval prompt without asking (see docs); only a person can change it (text)
 # approval_rules = ""
 # Wrapper process names (comma-separated or JSON array) to merge with manifest defaults for automatic agent detection (text)
 # wrappers = ""
