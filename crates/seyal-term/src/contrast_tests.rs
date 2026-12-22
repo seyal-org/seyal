@@ -272,6 +272,10 @@ fn porcelain_and_graphite_match_the_design_system_table() {
             let want = color(if dark { *darker } else { *light });
             assert_eq!(got, want, "{name} (dark={dark})");
         }
+        // The pane card's edge is the palette border, not a §2 token (§2's `line` is an alpha
+        // hairline for menus and dividers); pinned here so a change to it is deliberate.
+        let border = color(if dark { 0x2c2d32 } else { 0xe3e3e8 });
+        assert_eq!(c.border, border, "card edge (dark={dark})");
         // The sidebar shares the window surface.
         assert_eq!(c.sidebar, c.canvas, "sidebar (dark={dark})");
         for (i, status) in order.into_iter().enumerate() {

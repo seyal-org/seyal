@@ -815,18 +815,16 @@ pub(super) fn layout_dump(app: &App) -> Value {
         "panes": panes,
         "dark": colors.dark,
         "tokens": design_tokens(colors),
-        // The plain card edge: a hairline of half the border width (`chrome::card`).
+        // The plain card edge (`chrome::card`): the palette's border colour, not a §2 token.
         "card": {
             "edge": hex(colors.border),
-            "edge_width": colors.metrics.border * 0.5,
             "radius": colors.metrics.pane_radius,
-            "gap": colors.metrics.pane_gap,
         },
         // The focus ring round the focused card when a tab shows more than one pane
-        // (`App::draw_focus_ring`): a line at 75% accent straddling the card's edge.
+        // (`App::draw_focus_ring`), from the same constants.
         "focus": {
-            "ring": hex(with_alpha(colors.accent, 191)),
-            "ring_width": 1.5,
+            "ring": hex(with_alpha(colors.accent, super::tokens::FOCUS_RING_ALPHA)),
+            "ring_width": super::tokens::FOCUS_RING_WIDTH,
         },
     })
 }

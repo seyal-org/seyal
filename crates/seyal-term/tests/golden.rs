@@ -8,7 +8,8 @@
 //!   `SEYAL_REQUIRE_GOLDEN=1` (for the reference Mac) turns every skip into a failure. Regenerate
 //!   on that hardware with `SEYAL_UPDATE_GOLDEN=1 scripts/test.sh -p seyal-term --test golden` and
 //!   review the images before committing; never refresh a baseline to hide a defect.
-//! * The token and focus tests need no baseline and run on any hardware adapter: flat regions
+//! * The token and focus tests need no baseline (token values and ring contrast on hardware
+//!   adapters; the greyscale focus share on any adapter): flat regions
 //!   placed from the window's own layout (`{"layout": path}`) carry their design tokens, and with
 //!   colour removed every side of a focused card still changes, so focus is never carried by
 //!   colour alone.
@@ -436,6 +437,9 @@ struct FocusPair {
     dark: bool,
     scale: f64,
     adapter: String,
+    /// A hardware adapter: token values and contrast are checked only there (a software
+    /// rasteriser blends differently); the greyscale share check runs on any adapter.
+    hardware: bool,
     /// Focus on the left pane, then on the right one.
     shots: [(Image, Value); 2],
 }
@@ -502,12 +506,6 @@ fn focus_pairs() -> &'static Result<Vec<FocusPair>, String> {
                     shot(&d, "right"),
                 ];
                 let capture = run(dir.clone(), &tag, "640x400", scale, steps)?;
-                if !capture.hardware {
-                    return Err(format!(
-                        "{tag}: software adapter {:?}; pixel checks need a hardware adapter",
-                        capture.adapter
-                    ));
-                }
                 let read = |name: &str| -> (Image, Value) {
                     let image = load(&dir.join(format!("{name}.png")));
                     let layout: Value = serde_json::from_slice(
@@ -524,6 +522,7 @@ fn focus_pairs() -> &'static Result<Vec<FocusPair>, String> {
                     dark: theme == "dark",
                     scale: scale.parse().unwrap(),
                     adapter: capture.adapter.clone(),
+                    hardware: capture.hardware,
                     shots: [read("left"), read("right")],
                     tag,
                 });
@@ -547,7 +546,9 @@ fn pairs_or_skip(test: &str) -> Option<&'static [FocusPair]> {
 /// Flat regions of the rendered chrome carry their design tokens (`docs/design/design-system.md`
 /// §2), read from the layout the window reports: the sidebar's window surface, the card body, the
 /// card's hairline edge and the focus ring's hue. These regions hold no text, so the check does
-/// not depend on fonts or on the reference adapter; it runs on any hardware adapter.
+/// not depend on fonts or on the reference adapter; it runs on any hardware adapter (a software
+/// adapter is skipped, with its name). The card edge is the palette's border colour, not a §2
+/// token; `contrast_tests.rs` pins it per finish.
 #[test]
 fn rendered_surfaces_carry_their_design_tokens() {
     let Some(pairs) = pairs_or_skip("tokens") else {
@@ -555,6 +556,13 @@ fn rendered_surfaces_carry_their_design_tokens() {
     };
     for pair in pairs {
         let tag = &pair.tag;
+        if !pair.hardware {
+            skip(&format!(
+                "tokens {tag}: software adapter {:?}; token values are checked on a hardware adapter",
+                pair.adapter
+            ));
+            continue;
+        }
         let window = pair.token("surface.window");
         let card = pair.token("surface.card");
         let edge = rgb(&pair.layout(0)["card"]["edge"]);
@@ -589,8 +597,9 @@ fn rendered_surfaces_carry_their_design_tokens() {
         }
         // Hairline: the outer side of the card without focus (the side next to the focused card
         // carries its halo), along its straight part. At 2× the 0.5 pt edge fills one pixel with
-        // its colour; at 1× it covers half a pixel, so that pixel is a blend of the edge with its
-        // neighbours, visibly off the card.
+        // its colour; at 1× it covers half of the card's first pixel, so that pixel has moved from
+        // the card at least a third of the way to the edge colour (a missing hairline leaves it
+        // the card, or a card and window blend that has moved less, or away from the edge).
         for shot in [0, 1] {
             let c = pair.card(shot, false);
             let column = if shot == 0 {
@@ -605,12 +614,14 @@ fn rendered_surfaces_carry_their_design_tokens() {
                     let ok = if pair.scale >= 2.0 {
                         near(p, edge)
                     } else {
-                        (0..3).all(|i| {
-                            let lo = window[i].min(card[i]).min(edge[i]);
-                            let hi = window[i].max(card[i]).max(edge[i]);
-                            i32::from(p[i]) >= i32::from(lo) - TOKEN_TOLERANCE
-                                && i32::from(p[i]) <= i32::from(hi) + TOKEN_TOLERANCE
-                        }) && (0..3).any(|i| (i32::from(p[i]) - i32::from(card[i])).abs() >= 4)
+                        let coverage: Vec<f64> = (0..3)
+                            .filter(|&i| (i32::from(edge[i]) - i32::from(card[i])).abs() >= 10)
+                            .map(|i| {
+                                (f64::from(p[i]) - f64::from(card[i]))
+                                    / (f64::from(edge[i]) - f64::from(card[i]))
+                            })
+                            .collect();
+                        !coverage.is_empty() && coverage.iter().all(|c| (0.35..=1.1).contains(c))
                     };
                     assert!(
                         ok,
@@ -708,7 +719,7 @@ impl RingSide {
 
 /// The weakest focus ring contrast against `surface.window` that the light finishes reach today
 /// (Porcelain measured 2.65–2.82:1 on the reference Mac). It is below the 3:1 of WCAG 1.4.11; the
-/// owner kept the approved ring (2026-12-22) and this floor stops it getting weaker.
+/// owner kept the approved ring (2026-12-22, #527) and this floor stops it getting weaker.
 const LIGHT_RING_FLOOR: f64 = 2.6;
 /// WCAG 1.4.11 non-text contrast, met by the dark finishes.
 const RING_CONTRAST: f64 = 3.0;
@@ -716,7 +727,8 @@ const RING_CONTRAST: f64 = 3.0;
 /// Focus never rests on hue alone: with colour removed, every side of the focused card changes
 /// brightness along at least 80% of its straight length when focus moves to it, in both finishes,
 /// at 1× and 2×, with focus on either pane. The ring's contrast against `surface.window` is
-/// reported per side and must reach 3:1 on dark finishes (the light floor is above).
+/// reported per side and must reach 3:1 on dark finishes (the light floor is above). The share
+/// check runs on any adapter, software ones included; contrast is checked on hardware adapters.
 #[test]
 fn focus_is_visible_in_greyscale() {
     let Some(pairs) = pairs_or_skip("focus") else {
@@ -724,6 +736,12 @@ fn focus_is_visible_in_greyscale() {
     };
     let mut failures = Vec::new();
     for pair in pairs {
+        if !pair.hardware {
+            skip(&format!(
+                "focus contrast {}: software adapter {:?}; the greyscale share check still runs, the contrast figure is checked on a hardware adapter",
+                pair.tag, pair.adapter
+            ));
+        }
         let window = pair.token("surface.window");
         let wanted = if pair.dark {
             RING_CONTRAST
@@ -756,7 +774,7 @@ fn focus_is_visible_in_greyscale() {
                     share * 100.0
                 );
                 eprintln!("{line}");
-                if share < 0.8 || median < wanted {
+                if share < 0.8 || (pair.hardware && median < wanted) {
                     failures.push(line);
                 }
             }
