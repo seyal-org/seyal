@@ -91,6 +91,12 @@ pub const REMOTE_COMMANDS: &[RemoteCommand] = &[
         "unmanaged profile otherwise: a sign-in test on a private, temporary control path",
     ),
     row(
+        "host.connect",
+        NoCommand,
+        "ssh -F /dev/null <base> -O forward -L|-R|-D <spec> -- <dest>",
+        "managed profile: each saved forward rule marked auto_start that is not open yet; the ssh control connection only",
+    ),
+    row(
         "host.status",
         NoCommand,
         "ssh <base> -O check -- <dest>",
@@ -99,7 +105,7 @@ pub const REMOTE_COMMANDS: &[RemoteCommand] = &[
     row(
         "host.disconnect",
         NoCommand,
-        "ssh -F /dev/null <base> -O cancel -L|-R <spec> -- <dest>",
+        "ssh -F /dev/null <base> -O cancel -L|-R|-D <spec> -- <dest>",
         "each open forward; also host.remove, a connection change by host.edit and revoking the grant that owns the connection",
     ),
     row(
@@ -111,8 +117,8 @@ pub const REMOTE_COMMANDS: &[RemoteCommand] = &[
     row(
         "forward.open",
         NoCommand,
-        "ssh -F /dev/null <base> -O forward -L|-R <spec> -- <dest>",
-        "",
+        "ssh -F /dev/null <base> -O forward -L|-R|-D <spec> -- <dest>",
+        "also for a saved rule (rule_id); the ssh control connection only",
     ),
     row(
         "forward.socket",
@@ -123,8 +129,8 @@ pub const REMOTE_COMMANDS: &[RemoteCommand] = &[
     row(
         "forward.close",
         NoCommand,
-        "ssh -F /dev/null <base> -O cancel -L|-R <spec> -- <dest>",
-        "also when the grant that opened the forward ends",
+        "ssh -F /dev/null <base> -O cancel -L|-R|-D <spec> -- <dest>",
+        "also when the grant that opened the forward ends, and at start for forwards a run that crashed left open (through that run's control socket)",
     ),
     row("host.check", Command, CHECK_PROBE, ""),
     row(
@@ -301,6 +307,11 @@ pub const DELEGATES: &[Delegate] = &[
         "remote.open_url",
         "forward.open",
         "a URL on a saved host: opens a loopback forward",
+    ),
+    via(
+        "forward.rule_remove",
+        "forward.close",
+        "the removed rule's forward, when it is open",
     ),
     via(
         "remote.fetch_open",

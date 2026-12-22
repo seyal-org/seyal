@@ -563,6 +563,7 @@ impl Runtime {
             }
         }
         rt.drop_stale_pane_tokens();
+        rt.reap_stale_forwards();
         // The approved record of the consent settings exists from the first start, with or
         // without a config file, so no later file can be adopted as a first run.
         {

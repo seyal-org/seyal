@@ -53,6 +53,9 @@ pub struct Profile {
     /// The environment label panes opened from this host carry (`prod`, ...), by name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub environment: Option<String>,
+    // ---- saved forwards (CONN-005): non-secret; changed only by the forward.rule_* actions.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub forward_rules: Vec<super::forward_rules::ForwardRule>,
 }
 
 pub const MAX_TAGS: usize = 8;
@@ -170,6 +173,7 @@ impl Profile {
                 "tags: at most {MAX_TAGS}, each 1..{MAX_TAG_CHARS} letters, digits or - _ . : /"
             ));
         }
+        super::forward_rules::validate_all(&self.forward_rules).map_err(|e| e.0)?;
         Ok(())
     }
 }

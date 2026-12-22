@@ -26,7 +26,7 @@ while [ $# -gt 0 ]; do
     -O) op="$2"; shift 2;;
     -tt) interactive=1; shift;;
     -p|-i|-J) shift 2;;
-    -L|-R) fwd="$2"; shift 2;;
+    -L|-R|-D) fwd="$2"; shift 2;;
     *) shift;;
   esac
 done
@@ -1373,3 +1373,5 @@ mod host_organize;
 
 #[path = "remote_ext/environments.rs"]
 mod environments;
+#[path = "remote_ext/forward_rules.rs"]
+mod forward_rules;
