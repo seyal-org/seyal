@@ -122,7 +122,7 @@ pub(super) fn draw(scene: &mut UiScene, rect: UiRect, tag: &EnvTag, colors: Chro
         &tag.display,
         SIZE,
         colors.text,
-        true,
+        false,
     );
     if word {
         chrome::label(

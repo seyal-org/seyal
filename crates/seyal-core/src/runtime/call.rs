@@ -187,6 +187,8 @@ impl Runtime {
                     crate::pane_env::PaneRef::None,
                     crate::runtime::state::SessMeta {
                         host: Some(a.host.clone()),
+                        // CONN-004: a destination a saved host also uses carries its label.
+                        environment: self.destination_environment(&a.host),
                         ..Default::default()
                     },
                 )?;

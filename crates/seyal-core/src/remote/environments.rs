@@ -343,6 +343,25 @@ impl crate::runtime::Runtime {
         )
     }
 
+    /// The label of an ssh destination: that of a saved host with the same destination, a
+    /// protected one first when several match. `None` when no saved host has it.
+    pub(crate) fn destination_environment(&self, dest: &str) -> Option<String> {
+        let labels = self.labels();
+        let h = self.rx.hosts.locked();
+        let found: Vec<String> = h
+            .profiles
+            .iter()
+            .filter(|x| super::ssh::destination(x) == dest || x.host == dest)
+            .filter_map(|x| for_host(&labels, x.environment.as_deref(), x.group.as_deref()))
+            .collect();
+        drop(h);
+        found
+            .iter()
+            .find(|name| self.label_protected(name))
+            .or(found.first())
+            .cloned()
+    }
+
     /// Refuses input to protected sessions for a caller that may not reach them (CONN-004).
     pub(crate) fn refuse_protected_sessions(
         &self,
@@ -391,16 +410,9 @@ impl crate::runtime::Runtime {
                 )
             })
         } else if DESTINATION_COMMANDS.contains(&method) {
-            // An ssh destination is protected when a saved host with that destination is.
-            p["host"].as_str().and_then(|dest| {
-                let labels = self.labels();
-                let h = self.rx.hosts.locked();
-                h.profiles
-                    .iter()
-                    .filter(|x| super::ssh::destination(x) == dest || x.host == dest)
-                    .filter_map(|x| for_host(&labels, x.environment.as_deref(), x.group.as_deref()))
-                    .find(|name| self.label_protected(name))
-            })
+            p["host"]
+                .as_str()
+                .and_then(|dest| self.destination_environment(dest))
         } else {
             return Ok(());
         };
