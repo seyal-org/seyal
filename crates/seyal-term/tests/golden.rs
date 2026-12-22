@@ -4,11 +4,14 @@
 //! * Golden scenes compare small captures with committed baselines in `tests/golden/`, within a
 //!   tolerance. Baselines depend on the GPU adapter and the installed fonts, so a scene is
 //!   compared only on the adapter named in `tests/golden/ADAPTER` (a hardware adapter); on any
-//!   other it is skipped and counted as skipped. Regenerate on that hardware with
-//!   `SEYAL_UPDATE_GOLDEN=1 scripts/test.sh -p seyal-term --test golden` and review the images
-//!   before committing; never refresh a baseline to hide a defect.
-//! * The focus test needs no baseline: with colour removed, a focused pane must still differ from
-//!   an unfocused one, so focus is never carried by colour alone.
+//!   other it is skipped, with the reason and the adapter, and counted as skipped.
+//!   `SEYAL_REQUIRE_GOLDEN=1` (for the reference Mac) turns every skip into a failure. Regenerate
+//!   on that hardware with `SEYAL_UPDATE_GOLDEN=1 scripts/test.sh -p seyal-term --test golden` and
+//!   review the images before committing; never refresh a baseline to hide a defect.
+//! * The token and focus tests need no baseline and run on any hardware adapter: flat regions
+//!   placed from the window's own layout (`{"layout": path}`) carry their design tokens, and with
+//!   colour removed every side of a focused card still changes, so focus is never carried by
+//!   colour alone.
 
 mod common;
 
@@ -31,9 +34,25 @@ fn golden_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden")
 }
 
+/// Records a skip that names its reason and adapter, counted by the test runner. With
+/// `SEYAL_REQUIRE_GOLDEN=1` (set on the reference Mac) any skip fails the test instead, so a
+/// machine that should compare every scene never passes without comparing.
+fn skip(reason: &str) {
+    if std::env::var_os("SEYAL_REQUIRE_GOLDEN").is_some_and(|v| v == "1") {
+        panic!("SEYAL_REQUIRE_GOLDEN=1 and this would be skipped: {reason}");
+    }
+    common::skipped(reason);
+}
+
 /// Runs one script with a neutral private HOME and prompt (no account or machine name in the
-/// picture). `None`, recorded as skipped, when there is no GPU adapter.
-fn run(dir: PathBuf, tag: &str, size: &str, scale: &str, steps: Vec<Value>) -> Option<Capture> {
+/// picture). `Err` with the reason when there is no GPU adapter.
+fn run(
+    dir: PathBuf,
+    tag: &str,
+    size: &str,
+    scale: &str,
+    steps: Vec<Value>,
+) -> Result<Capture, String> {
     let home = dir.join("home");
     std::fs::create_dir_all(&home).unwrap();
     std::fs::write(home.join(".profile"), "PS1='seyal$ '\n").unwrap();
@@ -63,8 +82,10 @@ fn run(dir: PathBuf, tag: &str, size: &str, scale: &str, steps: Vec<Value>) -> O
         .unwrap();
     let stderr = String::from_utf8_lossy(&out.stderr);
     if common::no_gpu(&stderr) {
-        common::skipped(&format!("golden {tag}: {stderr}"));
-        return None;
+        return Err(format!(
+            "golden {tag}: no GPU adapter, nothing rendered ({})",
+            stderr.trim()
+        ));
     }
     assert!(out.status.success(), "{tag} failed:\n{stderr}");
     let line = stderr
@@ -73,7 +94,7 @@ fn run(dir: PathBuf, tag: &str, size: &str, scale: &str, steps: Vec<Value>) -> O
         .unwrap_or("unknown (unknown)");
     let hardware = !line.contains("Cpu") && !line.contains("Other") && !line.contains("Virtual");
     let adapter = line.rsplit_once(" (").map_or(line, |(n, _)| n).to_owned();
-    Some(Capture {
+    Ok(Capture {
         dir,
         adapter,
         hardware,
@@ -155,8 +176,13 @@ fn check(capture: &Capture, scene: &str) {
     }
     let wanted = std::fs::read_to_string(golden_dir().join("ADAPTER")).unwrap_or_default();
     if !capture.hardware || wanted.trim() != capture.adapter {
-        common::skipped(&format!(
-            "golden {scene}: baselines are for {:?}, this is {:?}",
+        let kind = if capture.hardware {
+            "another hardware adapter"
+        } else {
+            "a software adapter"
+        };
+        skip(&format!(
+            "golden {scene}: baselines are for {:?}; this is {kind}, {:?}, so the scene is not compared",
             wanted.trim(),
             capture.adapter
         ));
@@ -203,8 +229,9 @@ fn busy() -> Value {
 fn group(tag: &str, size: &str, scale: &str, scenes: &[&str], build: impl Fn(&str) -> Vec<Value>) {
     let dir = common::unique_dir(tag);
     let steps = build(&dir.to_string_lossy());
-    let Some(capture) = run(dir, tag, size, scale, steps) else {
-        return;
+    let capture = match run(dir, tag, size, scale, steps) {
+        Ok(capture) => capture,
+        Err(reason) => return skip(&reason),
     };
     for scene in scenes {
         check(&capture, scene);
@@ -448,10 +475,10 @@ impl FocusPair {
     }
 }
 
-/// The captures for every finish and scale, made once and shared by the token and focus tests.
-/// Empty when there is no adapter (each test records the skip).
-fn focus_pairs() -> &'static [FocusPair] {
-    static PAIRS: std::sync::OnceLock<Vec<FocusPair>> = std::sync::OnceLock::new();
+/// The captures for every finish and scale, made once and shared by the token and focus tests,
+/// or why they could not be made (each test records the skip).
+fn focus_pairs() -> &'static Result<Vec<FocusPair>, String> {
+    static PAIRS: std::sync::OnceLock<Result<Vec<FocusPair>, String>> = std::sync::OnceLock::new();
     PAIRS.get_or_init(|| {
         let mut pairs = Vec::new();
         for theme in ["dark", "light"] {
@@ -474,13 +501,12 @@ fn focus_pairs() -> &'static [FocusPair] {
                     json!({"layout": format!("{d}/right.json")}),
                     shot(&d, "right"),
                 ];
-                let Some(capture) = run(dir.clone(), &tag, "640x400", scale, steps) else {
-                    return Vec::new();
-                };
+                let capture = run(dir.clone(), &tag, "640x400", scale, steps)?;
                 if !capture.hardware {
-                    // Recorded by each test that needs the pixels.
-                    pairs.clear();
-                    return pairs;
+                    return Err(format!(
+                        "{tag}: software adapter {:?}; pixel checks need a hardware adapter",
+                        capture.adapter
+                    ));
                 }
                 let read = |name: &str| -> (Image, Value) {
                     let image = load(&dir.join(format!("{name}.png")));
@@ -503,20 +529,19 @@ fn focus_pairs() -> &'static [FocusPair] {
                 });
             }
         }
-        pairs
+        Ok(pairs)
     })
 }
 
 /// The pairs, or `None` after recording why they could not be made.
 fn pairs_or_skip(test: &str) -> Option<&'static [FocusPair]> {
-    let pairs = focus_pairs();
-    if pairs.is_empty() {
-        common::skipped(&format!(
-            "{test}: no hardware GPU adapter (see the golden-focus runs above)"
-        ));
-        return None;
+    match focus_pairs() {
+        Ok(pairs) => Some(pairs),
+        Err(reason) => {
+            skip(&format!("{test}: {reason}"));
+            None
+        }
     }
-    Some(pairs)
 }
 
 /// Flat regions of the rendered chrome carry their design tokens (`docs/design/design-system.md`
