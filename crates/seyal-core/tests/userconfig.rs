@@ -253,6 +253,24 @@ fn portable_settings_and_named_swatches_preserve_a_symlinked_toml() {
         .filter(|e| e.file_name().to_string_lossy().ends_with(".seyal-lock"))
         .collect();
     assert!(stale.is_empty(), "{stale:?}");
+    // A held lock makes the edit report busy, and the loser leaves the holder's file alone.
+    let lock_path = d
+        .canonicalize()
+        .unwrap()
+        .join(".preferences.toml.seyal-lock");
+    let holder = fs::File::create(&lock_path).unwrap();
+    holder.lock().unwrap();
+    let e = r
+        .call(
+            "settings.set",
+            json!({"key":"term.font_size","value":21,"config":true}),
+        )
+        .unwrap_err();
+    assert_eq!(e.code, "busy");
+    assert!(lock_path.exists());
+    holder.unlock().unwrap();
+    drop(holder);
+    fs::remove_file(&lock_path).unwrap();
     let saved = fs::read_to_string(&target).unwrap();
     assert!(saved.contains("# Dotfiles"));
     assert!(saved.contains(r#"appearance = "light" # keep this"#));
@@ -549,6 +567,9 @@ fn an_oversized_config_file_is_listed_in_issues_and_changes_nothing() {
         ok(&r, "settings.get", json!({"key": "term.font_size"}))["value"],
         18
     );
+    std::fs::write(&f, "version = 1\n[term]\nfont_size = 19\n").unwrap();
+    ok(&r, "config.reload", json!({"path": f}));
+    assert_eq!(ok(&r, "config.issues", json!({}))["count"], 0);
 }
 
 #[test]

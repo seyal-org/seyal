@@ -129,7 +129,9 @@ struct Lock {
 impl Lock {
     fn acquire(path: &Path) -> Result<Self, ErrorBody> {
         let io_error = |e: io::Error| err("io", format!("{}: {e}", path.display()));
-        loop {
+        // A few restarts cover a releasing writer; more means the path never settles (for example
+        // a filesystem without stable inodes), and the process-wide gate must not be held for it.
+        for _ in 0..3 {
             let file = fs::OpenOptions::new()
                 .write(true)
                 .create(true)
@@ -148,14 +150,17 @@ impl Lock {
                 }
                 Err(fs::TryLockError::Error(error)) => return Err(io_error(error)),
             }
-            let held = file.metadata().map_err(io_error)?.ino();
-            if fs::symlink_metadata(path).is_ok_and(|m| m.ino() == held) {
+            let held = file.metadata().map_err(io_error)?;
+            if fs::symlink_metadata(path)
+                .is_ok_and(|m| m.ino() == held.ino() && m.dev() == held.dev())
+            {
                 return Ok(Self {
                     path: path.to_path_buf(),
                     _file: file,
                 });
             }
         }
+        Err(err("busy", "the TOML edit lock kept changing; try again"))
     }
 }
 
