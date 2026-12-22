@@ -338,6 +338,12 @@ fn inbox_never_hides_blocked_and_unhides_on_state_change() {
         1,
         "snooze expired"
     );
+    // Expiry is quiet: reading past it records nothing (no restore entry to announce).
+    assert_eq!(
+        s.audit.iter().filter(|a| a.key == rk).count(),
+        1,
+        "only the snooze itself"
+    );
     s.inbox_hide(&items, &rk, None, 101).unwrap();
     assert!(
         s.inbox(vec![], 102, None, false)

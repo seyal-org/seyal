@@ -28,7 +28,7 @@ pub(crate) mod project;
 pub(crate) const SPECS: &[ActionSpec] = &[
     ActionSpec {
         name: "panel.state",
-        description: "Rows for panes in workspace and tab order, the focused pane, and activity. Each row may have a foreground process label and a separate lifecycle status with a source. processes:false skips process-table inspection; by default background processes are included while the sidebar is shown",
+        description: "Rows for panes in workspace and tab order, the focused pane, and activity. Each row may have a foreground process label and a separate lifecycle status with a source. processes:false skips process-table inspection; by default background processes are included while the sidebar is shown. Each row's attention has class, text, source, inferred, code (an exit code where stated), key and hidden: an outcome (failed, exited, success) with stated evidence has a key that inbox.dismiss, inbox.snooze and inbox.restore take, and new evidence gets a new key; hidden is {until_ms} while cleared (null) or snoozed",
         scope: "read",
         params: "{processes?}",
     },
@@ -336,6 +336,13 @@ impl Runtime {
                 row["saved_host"] = t["saved_host"].clone();
             }
             let (mut inspected, mut at_prompt, mut exited) = (false, false, false);
+            let (mut marks, mut phase, mut exit_code) = (0, None, None);
+            if let Some(session) = &session {
+                let (shell, exit) = session.process_evidence();
+                phase = Some(shell);
+                exit_code = exit.filter(|_| !remote);
+                marks = session.snapshot().screen.commands_finished;
+            }
             if let Some(session) = session {
                 let (child, foreground) = if remote { (None, None) } else { session.pids() };
                 inspected = inspect && !remote && foreground.is_some();
@@ -406,6 +413,24 @@ impl Runtime {
                 .as_str()
                 .zip(row["process_status_source"].as_str());
             row["attention"] = attention::attention(status, pane_agent);
+            let source = row["attention"]["source"].as_str().unwrap_or("");
+            let code = match (source, phase) {
+                ("shell_integration", Some(crate::engine::ShellPhase::Completed(c))) => {
+                    c.map(i64::from)
+                }
+                ("session_exit", _) => exit_code.map(i64::from),
+                _ => None,
+            };
+            let occurrence = match source {
+                "shell_integration" => attention::Occurrence::Marks(marks),
+                "agent_report" => {
+                    attention::Occurrence::Report(pane_agent.and_then(|a| a["report"]["id"].as_u64()))
+                }
+                _ => attention::Occurrence::Exit,
+            };
+            row["attention"]["code"] = json!(code);
+            row["attention"]["key"] = json!(attention::key(&row["attention"], sid, occurrence));
+            row["attention"]["hidden"] = Value::Null;
             row["identity"] = identity::identity(
                 &identity::Facts {
                     name: t["title"].as_str().unwrap_or(""),
@@ -421,6 +446,21 @@ impl Runtime {
                 &remote_programs,
             );
             rows.push(row);
+        }
+        // Which keyed attentions a person cleared or snoozed (`inbox.dismiss`/`inbox.snooze`).
+        // A snooze that ran out simply stops hiding: nothing is recorded or announced.
+        if rows.iter().any(|r| r["attention"]["key"].is_string()) {
+            let now = crate::work::now_ms();
+            let work = self.work.locked();
+            for row in &mut rows {
+                if let Some(h) = row["attention"]["key"]
+                    .as_str()
+                    .and_then(|k| work.hidden.get(k))
+                    .filter(|h| h.until_ms.is_none_or(|u| u > now))
+                {
+                    row["attention"]["hidden"] = json!({"until_ms": h.until_ms});
+                }
+            }
         }
         let focused = rows.iter().find(|r| r["focused"] == true).cloned();
         let activity = self.activity_view_with_table(&agents, background.then_some(table));

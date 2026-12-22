@@ -226,6 +226,10 @@ pub struct Report {
     pub state: State,
     pub message: Option<String>,
     pub seq: u64,
+    /// Assigned by Core when the report arrives (`next_report_id`), unlike `seq`, which the
+    /// reporter may leave at 0: tells one report from the next, so a cleared outcome comes back
+    /// when a new report states it again.
+    pub id: u64,
     pub at: Instant,
     pub wait: Option<Wait>,
     /// The screen generation when the report arrived: only later screens can show what followed.
@@ -236,6 +240,28 @@ pub struct Report {
     pub set_aside: bool,
     /// What the agent said ended its turn (a hook or report carried it): masked, at most 8 KiB.
     pub reply: Option<String>,
+}
+
+/// A fresh report id. Starts at the wall clock in milliseconds when the daemon starts, so an id
+/// stays unique across restarts (a cleared outcome is stored under it), and only grows after.
+pub fn next_report_id() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let mut cur = NEXT.load(Ordering::Relaxed);
+    loop {
+        let start = if cur == 0 {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(1, |d| d.as_millis() as u64)
+                .max(1)
+        } else {
+            cur
+        };
+        match NEXT.compare_exchange_weak(cur, start + 1, Ordering::Relaxed, Ordering::Relaxed) {
+            Ok(_) => return start,
+            Err(seen) => cur = seen,
+        }
+    }
 }
 
 /// How long a hook-reported approval or question must stand before the screen may end it, and
@@ -1022,6 +1048,7 @@ mod tests {
             state: State::Working,
             message: None,
             seq: 1,
+            id: crate::agent::next_report_id(),
             at: Instant::now(),
             wait: None,
             screen_gen: 0,
@@ -1218,6 +1245,7 @@ mod tests {
             state,
             message: None,
             seq: 1,
+            id: crate::agent::next_report_id(),
             at,
             wait: wait.map(reported),
             screen_gen: 5,

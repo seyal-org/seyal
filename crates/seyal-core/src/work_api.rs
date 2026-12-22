@@ -431,6 +431,38 @@ impl Runtime {
                 _ => {}
             }
         }
+        // A pane's outcome (failed, exited, success) with stated evidence: keyed by its
+        // occurrence (see `panel.state`), so new evidence is a new item. Panes that need a person
+        // already arrive above as approvals or blocked agents.
+        let panes = self
+            .call("panel.state", json!({"processes": false}))
+            .unwrap_or_default();
+        for r in panes["rows"].as_array().into_iter().flatten() {
+            let a = &r["attention"];
+            let Some(key) = a["key"].as_str() else {
+                continue;
+            };
+            let label = r["title"]
+                .as_str()
+                .filter(|t| !t.trim().is_empty())
+                .or(r["pane"].as_str())
+                .unwrap_or("pane");
+            let text = a["text"].as_str().unwrap_or("");
+            let title = match a["code"].as_i64() {
+                Some(code) if a["class"] != "success" => format!("{label}: {text} (exit {code})"),
+                _ => format!("{label}: {text}"),
+            };
+            v.push(Item {
+                key: key.to_string(),
+                group: if a["class"] == "failed" { "failed" } else { "done" },
+                kind: "pane",
+                id: r["pane"].as_str().unwrap_or("").to_string(),
+                title,
+                at_ms: 0,
+                dismissible: true,
+                host: "local".into(),
+            });
+        }
         // Unread mail is information, not a request: its own kind, always dismissible, keyed by
         // the newest unread message so new mail is unread again. Bodies are never copied here.
         for (agent, n, last, at_ms) in self.mail_unread() {

@@ -649,7 +649,7 @@ impl Runtime {
         // the state (the screen does) but is shown as stale, and the process is judged separately.
         // A pending approval or question stays fresh past the TTL (see `Report::is_fresh`).
         v["report"] = match &ag.report {
-            Some(r) => json!({"state": r.state, "seq": r.seq, "age_secs": r.at.elapsed().as_secs(),
+            Some(r) => json!({"state": r.state, "seq": r.seq, "id": r.id, "age_secs": r.at.elapsed().as_secs(),
                 "stale": ended || !r.is_fresh(Instant::now(), self.report_limits()), "ttl_secs": report_ttl().as_secs(),
                 "wait": r.wait.as_ref().map(|w| w.to_json(r.at.elapsed().as_millis() as u64))}),
             None => Value::Null,
@@ -1071,6 +1071,7 @@ impl Runtime {
             state: a.state,
             message,
             seq: a.seq,
+            id: crate::agent::next_report_id(),
             at: Instant::now(),
             wait,
             screen_gen,

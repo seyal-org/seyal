@@ -269,13 +269,13 @@ pub(super) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "inbox.list",
-        description: "Activity inbox grouped blocked, failed, working, done, unknown; tasks, receipts, approvals and unread mail (counts only) are separate kinds. hosts merges other hosts read through their own daemon; an unreachable host shows as unknown",
+        description: "Activity inbox grouped blocked, failed, working, done, unknown; tasks, receipts, approvals, pane outcomes (failed, exited, success; see panel.state attention.key) and unread mail (counts only) are separate kinds. hosts merges other hosts read through their own daemon; an unreachable host shows as unknown",
         scope: "read",
         params: "{group?, include_hidden?, host?, hosts?:[{host_id, forward_id?}], offset?, limit?}",
     },
     ActionSpec {
         name: "inbox.dismiss",
-        description: "Dismiss an informational inbox item (never approvals or blocked)",
+        description: "Dismiss (clear) an informational inbox item, such as a pane outcome by its attention key (never approvals or blocked)",
         scope: "control",
         params: "{key, snooze_ms?, host_id?, forward_id?}",
     },
