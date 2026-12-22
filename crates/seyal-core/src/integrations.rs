@@ -669,6 +669,5 @@ mod app_launch_tests {
         assert_eq!(launch[1], "--mcp");
         let err = app_launch(&root.join("worktrees/gone/../../target/debug/none")).unwrap_err();
         assert!(err.contains("cannot be resolved"), "{err}");
-        let _ = std::fs::remove_dir_all(&root);
     }
 }
