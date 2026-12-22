@@ -20,6 +20,7 @@ use crate::{
     runtime::{ActionSpec, CallResult, Runtime, err, params},
 };
 
+mod attention;
 mod identity;
 mod process;
 pub(crate) mod project;
@@ -390,6 +391,10 @@ impl Runtime {
                     row["process_status_source"] = json!(source);
                 }
             }
+            let status = row["process_status"]
+                .as_str()
+                .zip(row["process_status_source"].as_str());
+            row["attention"] = attention::attention(status, pane_agent);
             row["identity"] = identity::identity(
                 &identity::Facts {
                     name: t["title"].as_str().unwrap_or(""),
