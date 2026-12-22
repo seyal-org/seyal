@@ -355,6 +355,29 @@ fn two_panes_on_two_contexts_leave_the_global_kubeconfig_alone() {
         // The namespace the pane uses: the chosen one, else the context's own default.
         assert_eq!(pc["namespace"], ns);
     }
+    // The pane rows a window draws carry the same record, so two panes wear two badges at once.
+    let row = |pane: &Value| {
+        ok(&r, "panel.state", json!({}))["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["pane"] == *pane)
+            .cloned()
+            .unwrap_or_else(|| panic!("no row for {pane}"))
+    };
+    assert_eq!(
+        row(&dev["pane"])["kube"],
+        json!({"context": "dev", "namespace": "team-a"})
+    );
+    assert_eq!(
+        row(&prod["pane"])["kube"],
+        json!({"context": "prod", "namespace": "payments"})
+    );
+    assert_eq!(
+        row(&dev["pane"]).get("kube_tool"),
+        None,
+        "a shell is no tool"
+    );
     // A live handoff's successor would not know the front files: it is refused meanwhile.
     let e = r.call("handoff.live", json!({})).unwrap_err();
     assert_eq!(e.code, "busy");
@@ -363,6 +386,12 @@ fn two_panes_on_two_contexts_leave_the_global_kubeconfig_alone() {
     let pc = ok(&r, "kube.pane_context", json!({"pane": plain["pane"]}));
     assert_eq!(pc["source"], "unknown", "{pc}");
     assert_eq!(pc["context"], Value::Null);
+    assert_eq!(
+        row(&plain["pane"]).get("kube"),
+        None,
+        "{}",
+        row(&plain["pane"])
+    );
 
     assert_eq!(
         (std::fs::read(&f.a).unwrap(), std::fs::read(&f.b).unwrap()),
@@ -445,12 +474,23 @@ fn a_kube_tool_in_front_is_read_from_its_environment() {
     assert_eq!(seen["context"], "prod", "{seen}");
     assert_eq!(seen["basis"], "current-context");
     assert_eq!(seen["program"], name.as_str());
+    // The pane's row says a tool is in front, which is when a window asks the question above.
+    let tool_in_front = || {
+        ok(&r, "panel.state", json!({}))["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["pane"] == pane["pane"])
+            .is_some_and(|row| row["kube_tool"] == true)
+    };
+    assert!(tool_in_front());
     ok(
         &r,
         "session.send_key",
         json!({"session": session, "key": "c", "ctrl": true}),
     );
     wait_for("the stand-in to stop", || ask()["source"] == "unknown");
+    assert!(!tool_in_front(), "the mark goes when the tool does");
 
     // A configured context variable names the context; its namespace comes from the files.
     start(&format!(

@@ -74,6 +74,39 @@ pub struct PaneKube {
     pub file: PathBuf,
 }
 
+/// What `panel.state` says about Kubernetes for each pane row, read once per reply: the launch
+/// records and the `kube.tools` list. Nothing here runs kubectl or reads a process.
+pub(crate) struct PanelView {
+    launched: std::collections::HashMap<String, (String, Option<String>)>,
+    tools: Vec<String>,
+}
+
+impl PanelView {
+    /// Adds `kube` (the context and namespace `kube.open_pane` started the pane on) and
+    /// `kube_tool` (a `kube.tools` program holds the pane's terminal: `front` is its process
+    /// group when that is not the pane's own command) to a row. The program is found as
+    /// `kube.pane_context` finds it, so a client that asks for a row with `kube_tool` is asking
+    /// about the same program.
+    pub(crate) fn mark(&self, row: &mut Value, session: &str, front: Option<u32>) {
+        if let Some((context, namespace)) = self.launched.get(session) {
+            row["kube"] = json!({"context": context, "namespace": namespace});
+        }
+        if self.tools.is_empty() {
+            return;
+        }
+        if front
+            .and_then(|g| crate::platform::process::foreground_executable(g, g))
+            .is_some_and(|name| {
+                self.tools
+                    .iter()
+                    .any(|t| pane::base(t) == pane::base(&name))
+            })
+        {
+            row["kube_tool"] = json!(true);
+        }
+    }
+}
+
 /// Removes the front file of a session that ended (see `Runtime::end_session`).
 pub(crate) fn session_ended(k: &PaneKube) {
     front::remove(&k.file);
@@ -271,6 +304,24 @@ impl Runtime {
             "kube.open_pane" => self.kube_open_pane(p),
             "kube.pane_context" => pane::pane_context(self, p),
             other => Err(err("unknown_method", format!("no action {other}"))),
+        }
+    }
+
+    /// The Kubernetes part of `panel.state` (see [`PanelView`]).
+    pub(crate) fn kube_panel_view(&self) -> PanelView {
+        let launched = self
+            .st
+            .meta
+            .locked()
+            .iter()
+            .filter_map(|(session, m)| {
+                let k = m.kube.as_ref()?;
+                Some((session.clone(), (k.context.clone(), k.namespace.clone())))
+            })
+            .collect();
+        PanelView {
+            launched,
+            tools: list_setting(&self.setting_str("kube.tools")),
         }
     }
 
