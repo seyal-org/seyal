@@ -8,7 +8,7 @@ pub mod copy;
 pub mod discover;
 pub mod forward;
 mod forwards;
-mod host_calls;
+pub(crate) mod host_calls;
 pub(crate) use host_calls::{KeyedErr, op_digest, settle_ssh};
 pub mod hosts;
 pub mod modes;

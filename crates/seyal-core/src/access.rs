@@ -304,6 +304,15 @@ impl Caller {
         self.token.as_deref().or(self.approved_for.as_deref())
     }
 
+    /// Every scope and no limit on targets or actions: what a fresh connection holds.
+    pub(crate) fn unlimited(&self) -> bool {
+        ALL_SCOPES
+            .iter()
+            .all(|s| self.scopes.iter().any(|x| x == s))
+            && !self.restricted()
+            && self.actions.is_none()
+    }
+
     pub fn has(&self, scope: &str) -> bool {
         self.scopes.iter().any(|s| s == scope) || (scope == "task" && self.has("control"))
     }
