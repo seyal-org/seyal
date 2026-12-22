@@ -6,3 +6,8 @@ dist/
 __pycache__/
 /website/.astro/
 /website/node_modules/
+/website/next/node_modules/
+/website/next/.next/
+/website/next/out/
+/website/next/tsconfig.tsbuildinfo
+/website/next/next-env.d.ts

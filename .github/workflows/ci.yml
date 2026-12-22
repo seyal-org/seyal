@@ -56,8 +56,31 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: website/package-lock.json
+          cache-dependency-path: |
+            website/package-lock.json
+            website/next/package-lock.json
       - run: make docs-check
+      # Migration scaffold (website/next): build and check only, never deployed. See website/next/README.md.
+      - name: Next scaffold install, licences, audit
+        working-directory: website/next
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+        run: |
+          npm ci --no-audit --no-fund
+          npm run licenses:self-test
+          npm run licenses
+          npm run audit:prod
+      - name: Next scaffold typecheck, lint, test, build, size
+        working-directory: website/next
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+          SITE_URL: https://example.org
+        run: |
+          npm run typecheck
+          npm run lint
+          npm test
+          npm run build
+          npm run size
 
   security:
     uses: ./.github/workflows/ci-security.yml

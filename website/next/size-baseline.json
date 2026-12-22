@@ -1,0 +1,10 @@
+{
+  "route": "/",
+  "unit": "bytes gzip level 9",
+  "sharedFirstLoadGz": 136714,
+  "budgetGz": 150386,
+  "ceilingGz": 122880,
+  "baselineOverCeiling": true,
+  "scripts": 5,
+  "next": "16.5.3"
+}

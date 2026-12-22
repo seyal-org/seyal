@@ -1,0 +1,23 @@
+// Serve out/ on 127.0.0.1 for local review. Honors BASE_PATH (the prefix is stripped before lookup).
+import { createServer } from 'node:http';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { dirname, extname, join, normalize } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const out = join(dirname(fileURLToPath(import.meta.url)), '..', 'out');
+const base = process.env.BASE_PATH ?? '';
+const port = Number(process.env.PORT ?? 8767);
+const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.txt': 'text/plain; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png' };
+
+if (!existsSync(join(out, 'index.html'))) { console.error('out/ is empty: run npm run build first'); process.exit(1); }
+
+createServer((req, res) => {
+  let path = decodeURIComponent((req.url ?? '/').split('?')[0] ?? '/');
+  if (base && path.startsWith(base)) path = path.slice(base.length) || '/';
+  let file = normalize(join(out, path));
+  if (!file.startsWith(out)) { res.writeHead(403).end(); return; }
+  if (existsSync(file) && statSync(file).isDirectory()) file = join(file, 'index.html');
+  if (!existsSync(file)) { file = join(out, '404.html'); res.statusCode = 404; }
+  res.setHeader('content-type', types[extname(file)] ?? 'application/octet-stream');
+  res.end(readFileSync(file));
+}).listen(port, '127.0.0.1', () => console.log(`http://127.0.0.1:${port}${base}/`));

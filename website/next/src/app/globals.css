@@ -1,0 +1,140 @@
+/* Global tokens. Values come from docs/design/design-system.md (Graphite = dark default,
+   Porcelain = light). Layout variables and type stacks are carried over from the v7 mockup.
+   System fonts only. */
+:root,
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --surface-window: #17181b;
+  --surface-card: #1d1e22;
+  --surface-raised: #2b2c31;
+  --surface-tray: rgb(255 255 255 / 5%);
+  --surface-hover: rgb(255 255 255 / 4.5%);
+  --line: rgb(255 255 255 / 7%);
+  --text-primary: #ececf0;
+  --text-secondary: #a8a9b1;
+  --text-tertiary: #5f6068;
+  --accent: #4b82ff;
+  --accent-fill: #0651fb;
+  --accent-text: #7396ff;
+  --danger-text: #ff857a;
+  --status-working: #82a6ff;
+  --status-needs: #ffb246;
+  --status-done: #5fd07a;
+  --status-failed: #ff857a;
+  --status-idle: #a8b1c4;
+  --ink: #0b0f1a;
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+  --surface-window: #f1f1f4;
+  --surface-card: #ffffff;
+  --surface-raised: #ffffff;
+  --surface-tray: rgb(0 0 0 / 4.5%);
+  --surface-hover: rgb(0 0 0 / 4%);
+  --line: rgb(0 0 0 / 7%);
+  --text-primary: #1c1c1f;
+  --text-secondary: #5e5e66;
+  --text-tertiary: #a6a6ae;
+  --accent: #2f6bff;
+  --accent-fill: #0a50fb;
+  --accent-text: #0a50fb;
+  --danger-text: #b3261e;
+  --status-working: #3662e3;
+  --status-needs: #e08a1e;
+  --status-done: #2fa14a;
+  --status-failed: #d9453b;
+  --status-idle: #97a2b6;
+  --ink: #ffffff;
+}
+
+:root {
+  --pad: clamp(24px, 5vw, 80px);
+  --sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', system-ui, sans-serif;
+  --mono: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  background: var(--surface-window);
+  color: var(--text-primary);
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  font: 400 1.0625rem/1.55 var(--sans);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+a {
+  color: var(--accent-text);
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+
+.skip {
+  position: fixed;
+  left: 12px;
+  top: -60px;
+  z-index: 20;
+  background: var(--text-primary);
+  color: var(--surface-window);
+  padding: 8px 14px;
+  border-radius: 8px;
+}
+
+.skip:focus {
+  top: 12px;
+}
+
+.bar {
+  display: flex;
+  align-items: center;
+  height: 64px;
+  padding: 0 var(--pad);
+  border-bottom: 1px solid var(--line);
+}
+
+.brand {
+  font: 600 1.05rem/1 var(--mono);
+  letter-spacing: 0.02em;
+}
+
+h1 {
+  margin: 0;
+  font-weight: 620;
+  letter-spacing: -0.038em;
+  font-size: clamp(2.2rem, 4.4vw, 4rem);
+  line-height: 1.02;
+}
+
+p {
+  margin: 0;
+}
+
+.wip {
+  padding: clamp(64px, 14vh, 160px) var(--pad);
+  max-width: 44rem;
+  display: grid;
+  gap: 18px;
+}
+
+.lede {
+  font-size: clamp(1.05rem, 1.5vw, 1.25rem);
+  color: var(--text-secondary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+}
