@@ -252,6 +252,12 @@ fn session_for_socket_at(base: &Path, public: &Path) -> Result<Option<String>, S
     Ok(Some(session.to_owned()))
 }
 
+/// `path` as one POSIX shell word, safe to paste whatever characters it holds.
+#[cfg(any(feature = "embedded", test))]
+fn shell_quote(path: &Path) -> String {
+    format!("'{}'", path.display().to_string().replace('\'', r"'\''"))
+}
+
 #[cfg(any(feature = "embedded", test))]
 fn upgrade_failure(error: &ClientError, exe: &Path) -> String {
     let next = match error {
@@ -262,8 +268,8 @@ fn upgrade_failure(error: &ClientError, exe: &Path) -> String {
             if e.code == "not_found" && e.message.contains("no live sessions") =>
         {
             format!(
-                "The older service was left running because it cannot hand off with no live terminals. If no shells need preserving, stop it explicitly with `\"{}\" --stop-all`, then relaunch.",
-                exe.display()
+                "The older service was left running because it cannot hand off with no live terminals. If no shells need preserving, stop it explicitly with `{} --stop-all`, then relaunch.",
+                shell_quote(exe)
             )
         }
         _ => {
@@ -294,7 +300,11 @@ fn ensure_on_socket(name: Option<&str>, socket: PathBuf) -> Result<PathBuf, Serv
     {
         // Only an explicit legacy answer starts an upgrade: an unrecognised or failed check keeps
         // the pre-check behaviour of using the live service.
-        if name_required_by_service(&mut client) != Some(true) {
+        let required = name_required_by_service(&mut client);
+        if required.is_none() {
+            crate::trace::mark("service_schema_unrecognised");
+        }
+        if required != Some(true) {
             crate::trace::mark("service_already_live");
             return Ok(socket);
         }
@@ -651,8 +661,12 @@ mod tests {
         let empty = upgrade_failure(&empty, exe);
         assert!(empty.contains("no live terminals"), "{empty}");
         assert!(
-            empty.contains("\"/opt/seyal app/seyal-term\" --stop-all"),
+            empty.contains("'/opt/seyal app/seyal-term' --stop-all"),
             "{empty}"
+        );
+        assert_eq!(
+            shell_quote(Path::new("/tmp/it's $HOME/seyal-term")),
+            r"'/tmp/it'\''s $HOME/seyal-term'"
         );
 
         let busy = ClientError::Service(seyal_protocol::ErrorBody::new("busy", "1 job(s) running"));

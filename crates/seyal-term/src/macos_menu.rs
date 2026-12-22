@@ -248,17 +248,26 @@ pub(crate) fn disable_system_additions() {
 }
 
 /// Shows a blocking alert for a window that cannot start, so a launch from Finder or the Dock
-/// (whose stderr goes nowhere) still tells the person why. Call on the main thread before the
-/// event loop runs.
+/// (whose stderr goes nowhere) still tells the person why. Only an app running from its bundle
+/// shows it: a bare binary started by a script must exit, not wait for a click. Call on the main
+/// thread before the event loop runs.
 #[cfg(target_os = "macos")]
 pub(crate) fn startup_failure_alert(title: &str, detail: &str) {
     use objc2::MainThreadMarker;
-    use objc2_app_kit::{NSAlert, NSAlertStyle, NSApplication, NSApplicationActivationPolicy};
+    use objc2_app_kit::{
+        NSAlert, NSAlertStyle, NSApplication, NSApplicationActivationPolicy, NSRunningApplication,
+    };
     use objc2_foundation::NSString;
 
     let Some(mtm) = MainThreadMarker::new() else {
         return;
     };
+    if NSRunningApplication::currentApplication()
+        .bundleIdentifier()
+        .is_none()
+    {
+        return;
+    }
     let app = NSApplication::sharedApplication(mtm);
     app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
     #[allow(deprecated, reason = "the replacement `activate` needs macOS 14")]
