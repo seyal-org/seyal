@@ -466,12 +466,21 @@ impl Tokens {
             }
             // The file already holds the refused grant: write the previous table back over it (or,
             // if that fails too, set the broader file aside) so a restart cannot bring it back.
-            // `next` stays advanced, so the refused id, which reached the disk, is never given to
-            // another grant.
+            // `next` stays advanced, so this process never gives the refused id to another grant.
+            let aside = self.store.quarantined.clone();
             self.save();
+            let disk = if self.durable() {
+                "the previous table was restored"
+            } else if self.store.quarantined != aside {
+                "the file holding it was set aside, so a restart starts with no grants"
+            } else {
+                "restoring the previous table is not confirmed and is retried"
+            };
             return Err((
                 code,
-                "the token store could not confirm the new grant durable; it was refused and the previous table restored (no secret was issued, so retrying is safe)".into(),
+                format!(
+                    "the token store could not confirm the new grant durable; it was refused and {disk} (no secret was issued, so retrying is safe)"
+                ),
             ));
         }
         Ok((id, secret))

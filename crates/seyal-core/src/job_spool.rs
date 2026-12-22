@@ -218,7 +218,9 @@ impl Writer {
             self.first_seq = job.chunks.get(skip).map_or(0, |c| c.seq);
             return durable;
         }
-        // The old file stays; try again only after it has grown by another stretch.
+        // Not replaced: the old file stays. Replaced but not reopened: later writes go to the
+        // unlinked old file and are lost (the caller marks the log failed). Either way, try again
+        // only after it has grown by another stretch.
         self.retry_at = self.bytes + MAX_FILE / 4;
         false
     }

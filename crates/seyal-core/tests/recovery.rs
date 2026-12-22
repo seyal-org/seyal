@@ -1374,9 +1374,16 @@ fn a_token_issue_that_fails_only_at_the_directory_sync_does_not_come_back_or_reu
     );
     assert!(back.verify(&secret2).is_ok());
     assert!(
+        back.next >= 2,
+        "the refused id stays used: next={}",
+        back.next
+    );
+    assert!(
         !msg.contains("nothing was changed"),
         "the reply claims the disk is unchanged although the rename landed: {msg}"
     );
+    // Every directory sync fails here, so the write-back landed but is not confirmed either.
+    assert!(msg.contains("not confirmed"), "{msg}");
 }
 
 #[test]
@@ -1448,6 +1455,90 @@ fn only_a_directory_sync_fault_is_reported_as_written_but_not_durable() {
             if let Fault::Fail(kind) = fault {
                 assert_eq!(e.kind(), kind, "the error keeps its kind");
             }
+        }
+    }
+}
+
+/// Faults by write: `(n, step, fault)` applies to the `n`th write (counted from 1 at `Create`).
+#[derive(Default)]
+struct ByWrite {
+    faults: Vec<(u32, Step, Fault)>,
+    writes: Mutex<u32>,
+}
+
+impl Inject for ByWrite {
+    fn at(&self, step: Step, _target: &Path) -> Option<Fault> {
+        let mut n = self.writes.lock().unwrap();
+        if step == Step::Create {
+            *n += 1;
+        }
+        self.faults
+            .iter()
+            .find(|(w, s, _)| *w == *n && *s == step)
+            .map(|(_, _, f)| *f)
+    }
+}
+
+#[test]
+fn a_token_issue_whose_write_back_works_or_fails_says_which_and_never_revives_the_grant() {
+    use seyal_core::security::token::Tokens;
+    let dirsync = (1, Step::DirSync, Fault::Fail(ErrorKind::Other));
+    let write_back_fails = (2, Step::Write, Fault::Fail(ErrorKind::StorageFull));
+    for (name, faults) in [
+        ("restored", vec![dirsync]),
+        ("set-aside", vec![dirsync, write_back_fails]),
+    ] {
+        let d = dir(&format!("tok-issue-stages-{name}"));
+        let ext = d.join("ext");
+        fs::create_dir_all(&ext).unwrap();
+        let f = ext.join("tokens.json");
+        let mut t = Tokens::load(Some(f.clone()));
+        t.inject = Some(Arc::new(ByWrite {
+            faults,
+            ..Default::default()
+        }));
+        let (code, msg) = t
+            .issue("refused", "agent", "s", vec!["read".into()], None, 600)
+            .expect_err("refused");
+        assert_eq!(code, "persist_failed");
+        let aside: Vec<String> = names(&ext)
+            .into_iter()
+            .filter(|n| n.starts_with("tokens.json.revoke-pending"))
+            .collect();
+        let on_disk = stored_token_ids(&f);
+        // A crash now: a restart sees what the disk holds (loading only reads it).
+        let back = Tokens::load(Some(f.clone()));
+        t.inject = None;
+        let in_process = t
+            .issue("next", "agent", "s", vec!["read".into()], None, 600)
+            .map(|(id, _)| id);
+        let live: Vec<String> = back.items.iter().map(|g| g.id.clone()).collect();
+        eprintln!(
+            "F11 | issue {name}: DirSync, then write-back | reply says what happened, refused grant never live | observed msg={msg:?} aside={aside:?} on_disk={on_disk:?} in_process={in_process:?} live_after_restart={live:?} next_after_restart={}",
+            back.next
+        );
+        assert_eq!(
+            in_process.as_deref(),
+            Ok("t2"),
+            "{name}: id not reused in process"
+        );
+        assert!(
+            !live.contains(&"t1".to_string()),
+            "{name}: refused grant revived"
+        );
+        if name == "restored" {
+            assert!(msg.contains("previous table was restored"), "{msg}");
+            assert!(aside.is_empty());
+            assert!(on_disk.is_empty(), "the refused grant was written over");
+            assert_eq!(back.next, 1, "the refused id stays used after restart");
+        } else {
+            assert!(msg.contains("set aside"), "{msg}");
+            assert_eq!(aside.len(), 1, "the broader file is set aside");
+            assert!(on_disk.is_empty(), "no tokens.json until the next save");
+            // Documented limit: with the file set aside, a restart knows no ids and starts again
+            // at t1 (no grant survives, and the refused grant's secret was never issued).
+            assert!(live.is_empty());
+            assert_eq!(back.next, 0);
         }
     }
 }
