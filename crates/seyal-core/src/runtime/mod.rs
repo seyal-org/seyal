@@ -505,6 +505,8 @@ impl Runtime {
             if claimed {
                 crate::agents::sweep_report_dir(d);
             }
+            // Before any task id is handed out, so a new task never reuses a finished one's.
+            rt.restore_tasks();
         }
         rt.drop_stale_pane_tokens();
         // The approved record of the consent settings exists from the first start, with or

@@ -286,6 +286,19 @@ impl Runtime {
             .ok_or_else(|| err("internal", "spawn approval has no request id"))
     }
 
+    /// Gives back a yes that `pane_spawn_approval` spent for a call that then failed before it did
+    /// anything, so the person is not asked twice for the same thing.
+    pub(crate) fn pane_spawn_refund(&self, method: &str, params: &Value) {
+        let owner = pane_approval_owner();
+        let now = Instant::now();
+        let mut open = self.approvals.locked();
+        if let Some(a) = open.items.values_mut().find(|a| {
+            a.retry && a.used && a.expires > now && a.pane_owner == owner && a.action == method && a.params == *params
+        }) {
+            a.used = false;
+        }
+    }
+
     pub(crate) fn approval_call(self: &Arc<Self>, method: &str, p: Value) -> CallResult {
         match method {
             "approval.request" => self.create_approval(params(p)?, false),
