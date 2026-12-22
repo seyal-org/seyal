@@ -26,6 +26,7 @@ const MAX_TAIL: usize = 200;
 pub const GENERIC: &str = "generic";
 
 mod generic_rules;
+mod kind_rules;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rule {
@@ -203,6 +204,18 @@ pub struct TranscriptProfile {
     pub text: TranscriptText,
 }
 
+/// Where a kind reads instructions: `skill_dir` (a folder holding `SKILL.md`) or `managed_block`
+/// (a marked block inside a file). `path` is relative to the user's home directory.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Instructions {
+    pub mode: String,
+    pub path: Vec<String>,
+    /// Set by whoever checked this placement against the real agent. Built-in entries leave it
+    /// unset: they are the profile's declaration, not a verified layout.
+    #[serde(default)]
+    pub verified: bool,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct KindManifest {
     /// Process basenames that identify this agent in the process tree.
@@ -259,6 +272,10 @@ pub struct KindManifest {
     /// How the older `integration.hook_install` installs this kind's hooks; `None` means it does not.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub legacy_hooks: Option<LegacyHooks>,
+    /// Where this kind reads instructions, for placing the orchestration guide; `None` means
+    /// Seyal does not place it (`agent.guide` and `seyalctl skill --short` still print it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instructions: Option<Instructions>,
     /// Where this kind's transcript may be read from and which lines are assistant text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transcript: Option<TranscriptProfile>,
@@ -475,13 +492,16 @@ impl Manifest {
             queue: true,
             // From a recorded first screen: the folder trust dialog preselects "No, exit", so
             // Enter must never be sent for a person; no approve keys, answer it natively.
-            rules: vec![r(
-                "trust-folder",
-                "blocked",
-                &["quick safety check", "enter to confirm"],
-                &[],
-                &["Escape"],
-            )],
+            rules: vec![
+                r(
+                    "trust-folder",
+                    "blocked",
+                    &["quick safety check", "enter to confirm"],
+                    &[],
+                    &["Escape"],
+                ),
+                kind_rules::claude_composer(),
+            ],
             command: vec!["claude".into()],
             resume: vec!["claude".into(), "--resume".into()],
             mcp_list: ["mcp", "list"].map(String::from).to_vec(),
@@ -510,6 +530,11 @@ impl Manifest {
                 remove: vec!["Notification".into()],
             }),
             transcript: Some(transcript_claude()),
+            instructions: Some(Instructions {
+                mode: "skill_dir".into(),
+                path: path(&[".claude", "skills", "seyal-orchestrator"]),
+                verified: false,
+            }),
             ..Default::default()
         };
         let codex = KindManifest {
@@ -544,19 +569,34 @@ impl Manifest {
                 remove: vec![],
             }),
             transcript: Some(transcript_codex()),
+            instructions: Some(Instructions {
+                mode: "managed_block".into(),
+                path: path(&[".codex", "AGENTS.md"]),
+                verified: false,
+            }),
             ..Default::default()
         };
         let mut kinds = HashMap::new();
         // Launch-only kinds: a command and nothing more is claimed for them. No preset options,
         // no resume form, until each is exercised.
-        for (i, k) in ["gemini", "opencode", "amp", "pi", "droid", "copilot"]
-            .into_iter()
-            .enumerate()
-        {
+        // Screen rules only where a real screen was recorded (tests/fixtures/screens); the other
+        // kinds read as `unknown` until a manifest adds rules for them.
+        type Recorded = fn() -> Vec<Rule>;
+        let launch_only: [(&str, Option<Recorded>); 6] = [
+            ("gemini", None),
+            ("opencode", Some(kind_rules::opencode)),
+            ("amp", None),
+            ("pi", None),
+            ("droid", None),
+            ("copilot", None),
+        ];
+        for (i, (k, recorded)) in launch_only.into_iter().enumerate() {
+            let rules = recorded.map(|f| f()).unwrap_or_default();
             kinds.insert(
                 k.to_string(),
                 KindManifest {
                     command: vec![k.into()],
+                    rules,
                     hide_presets: true,
                     order: 3 + i as u32,
                     ..Default::default()
@@ -744,6 +784,25 @@ impl Manifest {
                 .and_then(|t| validate_transcript(k, t))
             {
                 return Err(e);
+            }
+            if let Some(i) = &m.instructions {
+                let plain_part = |x: &String| {
+                    !x.is_empty()
+                        && x.len() <= 64
+                        && x != ".."
+                        && x != "."
+                        && !x.contains(['/', '\\'])
+                        && !x.chars().any(|c| c.is_control())
+                };
+                if !matches!(i.mode.as_str(), "skill_dir" | "managed_block")
+                    || i.path.is_empty()
+                    || i.path.len() > 6
+                    || !i.path.iter().all(plain_part)
+                {
+                    return Err(format!(
+                        "bad instructions for {k}: mode skill_dir|managed_block and a path of plain names under home"
+                    ));
+                }
             }
         }
         Ok(())
@@ -984,6 +1043,7 @@ fn exec_differs(a: &KindManifest, b: &KindManifest) -> bool {
         || a.hooks != b.hooks
         || a.legacy_hooks != b.legacy_hooks
         || a.transcript != b.transcript
+        || a.instructions != b.instructions
 }
 
 /// Kinds in `next` that would run, install or read differently from `current`; a kind `current`

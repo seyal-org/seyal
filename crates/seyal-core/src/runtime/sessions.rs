@@ -443,6 +443,8 @@ impl Runtime {
             self.cleanup_unpublished_session(id, pane_token.as_deref());
             err("spawn_failed", e.to_string())
         })?;
+        // A program runs from here: a person's yes spent for this call is spent for good.
+        crate::pane_spawn::mark_started();
         s.set_login_shell(login_shell);
         #[cfg(test)]
         self.checkpoint_session_start(

@@ -16,6 +16,9 @@ use crate::{
 /// codes the source can produce.
 pub const ERROR_CODES: &[&str] = &[
     "not_ready",
+    "would_deadlock",
+    "unsupported_driver",
+    "orphaned",
     "report_changed",
     "hook_profile_changed",
     "screen_changed",

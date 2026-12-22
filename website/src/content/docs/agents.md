@@ -57,6 +57,8 @@ seyal --ctl agent.label '{"agent":"review","alias":"Review test failures","label
 
 Blocked rules take precedence over working and idle rules. Within a state, a kind's rules take precedence over the shared `generic` rules. `agent.explain` identifies the matched rule. The shared `prompt-mark` rule reads a line containing only `>`, `❯` or `›` as an idle prompt.
 
+Built-in screen rules exist for Claude Code (including the folder-trust prompt), Codex and OpenCode, taken from recorded screens. An agent with no rule reads `unknown`, never idle: add rules for it with a manifest as below. A startup prompt that blocks the agent is `blocked`. `agent.get` and the `ready` result of `agent.start` with `wait_ready` show its text as `blocked_prompt`/`prompt`. Seyal never answers it; ask the person.
+
 An incoming `generic` entry merges rules by ID and its explicit rules take precedence within each state. Set `drop_rules` to remove specific shared IDs before merging, or use `["*"]` to remove every shared rule. For any other kind, an incoming entry replaces its own rules. It can override a shared rule by reusing the ID or ignore it with `drop_rules`.
 
 ```json
@@ -70,3 +72,23 @@ An incoming `generic` entry merges rules by ID and its explicit rules take prece
 ## Reopen or resume
 
 If you leave the service running when you close the window, open the same named runtime to reattach to your agents. After a service restart, expect fresh shells in restored panes. If your provider supports resuming a saved conversation, use its resume command with the corresponding provider session ID. See [integrations](/agents/integrations/) for reporting and supported resume forms.
+
+## Let an agent orchestrate
+
+A pane started by an app with a state directory has `seyalctl` on its `PATH` and `$SEYAL_CLI` set to a path that stays valid when the app moves or updates (without a state directory `$SEYAL_CLI` is the program's own path and `PATH` is unchanged). An agent in a pane can start and drive other agents with the pane token alone, for the panes and agents it started. `seyalctl skill --short` prints a short, version-matched guide for it (start, prompt, wait, read, close, errors and scope rules).
+
+To place that guide where an agent reads instructions, run `seyalctl skill.install '{"kind":"claude"}'`. It shows the path, a diff and a digest first; repeat with `"confirm":true` and that digest to write it (a changed file, a symbolic link or an unreadable file is refused; the file's permissions are kept). `"mcp":true` also registers the tool server from the kind's manifest entry. Placements built into Seyal are the profile's declaration, not verified against the real agent (`verified` is false until a manifest says otherwise). A kind's manifest entry says where (`instructions`: a skill folder, or a marked block in a file); a kind without one is not written to. Registration of the MCP server stops with a clear message when the registered program no longer exists.
+
+## Giving tasks to agents
+
+An agent, a person or an MCP client can send work to an agent of any kind and follow it:
+
+- `agent.task` sends a task to an existing agent (`to`), a new one (`new`: kind or program, placement) or the agent of an earlier task (`thread`, a follow-up in the same pane). The agent works in its own visible pane; a new pane does not take your focus. The text is delivered when the agent is idle and you are not typing in it, and never after the task was cancelled or ran out of time. Headless children are not available for any kind yet; `driver: "auto"` uses the pane and says so. This is separate from `agent.handover`, which stays as it was.
+- `after` holds a task until others are done and `context.results` hands their results over as data. `verify` runs a command in the child's folder when it finishes and reports the outcome and the tree it saw; the caller needs the right to run commands (a tool inside a pane does not have it). `close: "when_clean"` closes a child the task started, and only when nothing else is using it and its folder has no uncommitted change; otherwise it stays and the answer says why. `deadline_secs` ends a task and stops its agent.
+- `agent.await` returns each task's status, result (labelled with where it came from: the child's own report, or inferred from the screen) and the agent's state. A blocked task returns at once; the person decides, an orchestrating agent cannot. An await that would close a wait cycle, directly, through other agents or through `after`, is refused.
+- `agent.task_cancel` stops a task and what its agent started, children first, and says which stops were only requested and which were confirmed. A task that had not been delivered is simply not sent; one that already ended is left as it is. Tasks other callers gave the same agent are listed and not touched.
+- An idle orchestrating agent gets a one-line notice (no result text) when its task ends, never while you type.
+- Limits: `agents.max_parallel_turns` (tasks delivered, waiting or running under one orchestrating root) and, for callers that are not a tool in a pane, `agents.spawn_max_children` and `agents.spawn_max_depth` per root. A tool inside a pane keeps the pane limits it always had. Past a limit the call returns `approval_required` with a request id; it is an error, not a queue: after you approve the request, repeat the identical call. One yes covers the whole call. If the call fails before a program has started (a refused parameter, a taken name, a failed fork), the yes is given back; once the program has started it is spent, even if the call then fails. A worktree or git command that ran earlier does not count as a program.
+- Tasks are written to the state folder. After a restart, finished tasks are listed with their results and tasks that were in flight read `orphaned`; a tool inside a pane cannot read tasks from before the restart (its pane is new), you and your own client can.
+
+Status today: sending, following, cancelling, verifying, limits and wake work for agents that run in a pane. Not yet: headless children, a result reported by an agent protocol or hook (the child reports through `agent.result`, or the settled screen is used for `reply: "turn"`), and per-root children and depth limits for tools inside a pane (they are limited per pane).

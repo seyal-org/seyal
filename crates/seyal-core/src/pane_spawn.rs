@@ -38,6 +38,31 @@ impl Origin {
         }
     }
 
+    /// The pane a new pane is placed beside: the source pane, or a pane the source started.
+    pub(crate) fn check_anchor(
+        &self,
+        model: &crate::layout::Model,
+        tree: &crate::lockrank::Ranked<Tree>,
+        target: &str,
+    ) -> Result<(), crate::layout::LayoutError> {
+        if target == self.pane {
+            return self.check_pane(model, target);
+        }
+        if self.check_pane(model, &self.pane).is_ok()
+            && model
+                .panes
+                .iter()
+                .find(|p| p.id == target)
+                .is_some_and(|p| tree.locked().owns_pane(&self.session, p))
+        {
+            Ok(())
+        } else {
+            Err(crate::layout::LayoutError::NotFound(
+                "the anchor pane is not the source pane or one it started".into(),
+            ))
+        }
+    }
+
     pub(crate) fn check_workspace(
         &self,
         model: &crate::layout::Model,
@@ -61,6 +86,65 @@ impl Origin {
 
 thread_local! {
     static ORIGIN: RefCell<Option<Origin>> = const { RefCell::new(None) };
+}
+
+/// What a call under the pane-spawn gate knows about the yes that covers it.
+#[derive(Default)]
+struct GateCall {
+    approved: bool,
+    /// The request whose yes the gate spent for this call.
+    yes: Option<String>,
+    /// A program was started (a PTY was forked) by this call.
+    started: bool,
+}
+
+thread_local! {
+    static APPROVED_CALL: RefCell<GateCall> = RefCell::new(GateCall::default());
+}
+
+/// True while a call runs that a person's yes already covered (a redeemed approval, or a retry
+/// that consumed one): limits inside it are not asked about a second time.
+pub(crate) fn call_was_approved() -> bool {
+    APPROVED_CALL.with(|c| c.borrow().approved)
+}
+
+/// Says that a program was started: a yes spent for this call is spent for good.
+pub(crate) fn mark_started() {
+    APPROVED_CALL.with(|c| c.borrow_mut().started = true);
+}
+
+/// Whether this call has started a program, and the same thing reset: `x_task` clears it before it
+/// starts anything, so a stale flag from an earlier call on this thread never counts.
+pub(crate) fn started() -> bool {
+    APPROVED_CALL.with(|c| c.borrow().started)
+}
+pub(crate) fn clear_started() {
+    APPROVED_CALL.with(|c| c.borrow_mut().started = false);
+}
+
+struct ApprovedCall(GateCall);
+impl ApprovedCall {
+    fn set(approved: bool, yes: Option<String>) -> ApprovedCall {
+        ApprovedCall(APPROVED_CALL.with(|c| {
+            c.replace(GateCall {
+                approved,
+                yes,
+                started: false,
+            })
+        }))
+    }
+    /// The yes to give back: the gate spent one and nothing was started.
+    fn unused_yes(&self) -> Option<String> {
+        APPROVED_CALL.with(|c| {
+            let c = c.borrow();
+            c.yes.clone().filter(|_| !c.started)
+        })
+    }
+}
+impl Drop for ApprovedCall {
+    fn drop(&mut self) {
+        APPROVED_CALL.with(|c| *c.borrow_mut() = std::mem::take(&mut self.0));
+    }
 }
 
 pub(crate) fn origin() -> Option<Origin> {
@@ -120,7 +204,7 @@ impl Tree {
         self.ancestors(session).skip(1).any(|id| id == owner)
     }
 
-    fn owns_pane(&self, owner: &str, pane: &crate::layout::Pane) -> bool {
+    pub(crate) fn owns_pane(&self, owner: &str, pane: &crate::layout::Pane) -> bool {
         self.owns(owner, &pane.session)
             && self.children[&pane.session].pane.as_deref() == Some(pane.id.as_str())
     }
@@ -241,12 +325,14 @@ impl Runtime {
         let (pane, session) = crate::access::spawn_source(c)?;
         let denied = |reason: &str| Some(Err(err("denied", format!("{method}: {reason}"))));
         match method {
-            "pane.new" | "session.create" => Some(Ok(())),
+            "pane.new" | "session.create" => {
+                crate::orch_view::explicit_intent(method, p).map_or(Some(Ok(())), denied)
+            }
             "pane.split" if !p["env"].is_null() => {
                 denied("a pane token cannot set the split environment")
             }
-            "pane.split" if p["pane"].as_str() == Some(pane) => Some(Ok(())),
-            "pane.split" => denied("a pane token may split only its own pane"),
+            "pane.split" if self.anchor_in_tree(pane, session, p["pane"].as_str()) => Some(Ok(())),
+            "pane.split" => denied("a pane token may split only its own pane or a pane it started"),
             "tab.create" => {
                 let workspace = self.tab_of_pane_id(pane).map(|t| t.0);
                 if workspace.is_some() && p["workspace"].as_str() == workspace.as_deref() {
@@ -269,7 +355,8 @@ impl Runtime {
                     None // The ordinary gate still handles the caller's own session.
                 }
             }
-            "pane.close" => {
+            "agent.list" | "session.list" | "layout.get" => self.listing_gate(c, method, p),
+            "pane.close" | "pane.terminate" => {
                 if p["close_empty_workspace"] == true {
                     return denied("a pane token may not close a workspace");
                 }
@@ -354,25 +441,92 @@ impl Runtime {
         let max_children = self.setting_u64("agents.spawn_max_children", 4) as usize;
         let max_depth = self.setting_u64("agents.spawn_max_depth", 2) as usize;
         let limits = (!approved).then_some((max_children, max_depth));
+        let mut consumed: Option<String> = None;
         if !self.reserve_pane_spawn(&origin, workspace, limits)? {
-            if let Some(request) = self.pane_spawn_approval(method, &p)? {
-                return Err(err(
-                    "approval_required",
-                    format!(
-                        "{method}: this connection (a pane token) may open up to {max_children} panes within depth {max_depth}; ask the user to approve more (request {request}), then retry the same call"
-                    ),
-                ));
+            match self.pane_spawn_approval_id(method, &p)? {
+                crate::approvals::SpawnApproval::Pending(request) => {
+                    // The yes covers every limit this call would meet, so the text names them.
+                    let also = if method == "agent.task" {
+                        " and the parallel turns (agents.max_parallel_turns) under the same root"
+                    } else {
+                        ""
+                    };
+                    return Err(err(
+                        "approval_required",
+                        format!(
+                            "{method}: this connection (a pane token) may open up to {max_children} panes within depth {max_depth}{also}; ask the user to approve more (request {request}), then retry the same call. The yes lifts these limits for that one call"
+                        ),
+                    ));
+                }
+                crate::approvals::SpawnApproval::Spent(yes) => {
+                    if let Err(e) = self.reserve_pane_spawn(&origin, workspace, None) {
+                        self.pane_spawn_refund(&yes);
+                        return Err(e);
+                    }
+                    consumed = Some(yes);
+                }
             }
-            self.reserve_pane_spawn(&origin, workspace, None)?;
         }
         drop(serial);
-        with_origin(&self.pane_tree, origin, || self.call(method, p))
+        // A call a person's yes covered is not asked about again by what it does inside.
+        let approved_call = ApprovedCall::set(approved || consumed.is_some(), consumed);
+        let result = with_origin(&self.pane_tree, origin, || self.call(method, p));
+        // Any early failure before a program started (a refusal, a bad parameter, a taken name, a
+        // failed fork) gives the person's yes back: they are not asked twice for nothing.
+        if result.is_err()
+            && let Some(yes) = approved_call.unused_yes()
+        {
+            self.pane_spawn_refund(&yes);
+        }
+        result
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn forking_a_program_marks_the_call_as_started() {
+        let rt = Runtime::new();
+        let seen = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        *rt.session_start_checkpoint.lock().unwrap() = Some(Arc::new({
+            let seen = Arc::clone(&seen);
+            move |_, point, _| {
+                if point == crate::runtime::SessionStartCheckpoint::ProcessStarted {
+                    seen.store(started(), std::sync::atomic::Ordering::SeqCst);
+                }
+            }
+        }));
+        clear_started();
+        rt.call(
+            "pane.new",
+            serde_json::json!({"argv":["/bin/sh", "-c", "sleep 5"]}),
+        )
+        .unwrap();
+        assert!(
+            seen.load(std::sync::atomic::Ordering::SeqCst),
+            "a fork marks the call, so a yes spent for it stays spent"
+        );
+        clear_started();
+        let _ = rt.shutdown(std::time::Duration::from_secs(1));
+    }
+
+    #[test]
+    fn a_spent_yes_is_given_back_only_while_no_program_has_started() {
+        let call = ApprovedCall::set(true, Some("r7".into()));
+        assert_eq!(call.unused_yes().as_deref(), Some("r7"));
+        mark_started();
+        assert_eq!(
+            call.unused_yes(),
+            None,
+            "a program ran: the yes is spent for good"
+        );
+        clear_started();
+        assert_eq!(call.unused_yes().as_deref(), Some("r7"));
+        drop(call);
+        assert!(!call_was_approved(), "the previous state is back");
+    }
 
     #[test]
     fn overlapping_restored_resumes_keep_one_incumbent_and_its_pane_tree_record() {

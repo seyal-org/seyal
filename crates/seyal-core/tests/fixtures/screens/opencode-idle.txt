@@ -1,0 +1,24 @@
+# recorded: opencode v2.6.6, after a reply
+ • Counting from 1 to 100        +
+     88
+     89
+     90
+     91
+     92
+     93
+     94
+     95
+     96
+     97
+     98
+     99
+     100
+
+     Build · GPT-6 Luna · 4.2s · 52.8 tok/s
+
+  ┃
+  ┃
+  ┃
+  ┃  Build · GPT-6 Luna OpenAI
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  <workdir>  9.8K (2%) · $0.00  ctrl+p commands

@@ -229,7 +229,7 @@ pub(crate) fn spawn_creates(method: &str, p: &Value) -> bool {
     matches!(
         method,
         "pane.new" | "pane.split" | "tab.create" | "session.create" | "agent.start"
-    ) || (method == "agent.handover" && p["new"].is_object())
+    ) || (matches!(method, "agent.handover" | "agent.task") && p["new"].is_object())
 }
 
 /// Clipboard access (F09). `write` is a remote host putting text on the local clipboard

@@ -15,6 +15,10 @@ use Owner::{Core, Pack};
 
 /// Exact names, checked first. These split a prefix between owners.
 pub(super) const EXACT: &[(&str, Owner)] = &[
+    ("agent.task", Pack("teamwork")),
+    ("agent.await", Pack("teamwork")),
+    ("agent.task_cancel", Pack("teamwork")),
+    ("agent.guide", Pack("teamwork")),
     ("agent.delegate", Pack("teamwork")),
     ("agent.delegation", Pack("teamwork")),
     ("agent.delegation_result", Pack("teamwork")),

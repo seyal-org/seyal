@@ -40,9 +40,9 @@ pub const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "skill.install",
-        description: "Write the guide as SKILL.md into a directory you name (confirm:true). Refuses to overwrite a SKILL.md it did not generate",
+        description: "Write the guide as SKILL.md into a directory you name, or the short orchestration guide where a kind's manifest `instructions` says (kind). Without confirm:true it only shows the diff, path and a digest; confirm:true must repeat that digest and fails if the file changed. Refuses to overwrite a SKILL.md it did not generate",
         scope: "approve",
-        params: "{dir, confirm?}",
+        params: "{dir?, kind?, mcp?, digest?, confirm?}",
     },
     ActionSpec {
         name: "compat.verbs",
@@ -671,6 +671,8 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             let topic = p["topic"].as_str().unwrap_or("overview");
             let text = if topic == "overview" {
                 overview()
+            } else if topic == "orchestrate" {
+                crate::orch_skill::guide()
             } else if topic == "errors" {
                 errors_text()
             } else {
@@ -685,6 +687,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 json!({"version": env!("CARGO_PKG_VERSION"), "topic": topic, "text": text, "generated": true, "external_instructions": false}),
             )
         }
+        "skill.install" if !p["kind"].is_null() => rt.install_orchestration_guide(&p),
         "skill.install" => {
             let dir = str_arg(&p, "dir")?;
             if !Path::new(dir).is_absolute() || !Path::new(dir).is_dir() {

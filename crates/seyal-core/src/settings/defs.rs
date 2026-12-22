@@ -376,6 +376,18 @@ pub const DEFS: &[Def] = &[
         description: "Deepest spawn tree a tool inside a pane may create; deeper needs a person's approval",
     },
     Def {
+        key: "agents.max_parallel_turns",
+        kind: Kind::Int(1, 32),
+        default: || json!(4),
+        description: "Most tasks one orchestrating root may have delivered and running at once; more needs a person's approval",
+    },
+    Def {
+        key: "agents.command_path",
+        kind: Kind::Text,
+        default: || json!(""),
+        description: "Directories (comma-separated or JSON array of absolute paths) searched first for an agent's program, before this app's PATH and the PATH your login shell reports",
+    },
+    Def {
         key: "agents.wrappers",
         kind: Kind::Text,
         default: || json!(""),
