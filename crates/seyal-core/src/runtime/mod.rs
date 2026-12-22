@@ -748,7 +748,8 @@ impl Runtime {
                 .frozen
                 .get_or_insert_with(|| HANDED_OFF.into());
         }
-        *self.state_lock.locked() = None;
+        // A task record that passed its ownership check is written before ownership ends.
+        Self::with_tasks_io(|| *self.state_lock.locked() = None);
     }
 
     /// True while this runtime may write the files of its state directory that hold one owner's

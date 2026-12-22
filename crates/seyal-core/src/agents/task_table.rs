@@ -1,6 +1,7 @@
 //! The task table's own rules: which waits form a cycle, and which finished tasks make room.
 
 use super::task::is_terminal;
+use crate::sync::LockExt;
 
 /// The first cycle that `waiter` awaiting `tasks` would close: who waits on whom through the
 /// agents that run those tasks. An agent waits on the agent of each task it awaits, and an agent
@@ -94,6 +95,28 @@ pub(crate) fn evict_finished(i: &mut super::Inner) {
     let drop_n = (i.tasks.len() - super::orch::MAX_TASKS * 3 / 4).min(ended.len());
     for (_, k) in ended.into_iter().take(drop_n) {
         i.tasks.remove(&k);
+    }
+}
+
+impl crate::runtime::Runtime {
+    /// The agents below `root`, deepest first (bounded).
+    pub(super) fn descendants_deepest_first(&self, root: &str) -> Vec<String> {
+        let a = self.agents.locked();
+        let mut out: Vec<(usize, String)> = vec![];
+        let mut stack = vec![(root.to_string(), 0usize)];
+        while let Some((n, d)) = stack.pop() {
+            for k in a
+                .values()
+                .filter(|x| x.parent.as_deref() == Some(n.as_str()))
+            {
+                if out.len() < 64 {
+                    out.push((d + 1, k.name.clone()));
+                    stack.push((k.name.clone(), d + 1));
+                }
+            }
+        }
+        out.sort_by_key(|x| std::cmp::Reverse(x.0));
+        out.into_iter().map(|x| x.1).collect()
     }
 }
 

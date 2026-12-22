@@ -487,6 +487,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn forking_a_program_marks_the_call_as_started() {
+        let rt = Runtime::new();
+        let seen = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        *rt.session_start_checkpoint.lock().unwrap() = Some(Arc::new({
+            let seen = Arc::clone(&seen);
+            move |_, point, _| {
+                if point == crate::runtime::SessionStartCheckpoint::ProcessStarted {
+                    seen.store(started(), std::sync::atomic::Ordering::SeqCst);
+                }
+            }
+        }));
+        clear_started();
+        rt.call(
+            "pane.new",
+            serde_json::json!({"argv":["/bin/sh", "-c", "sleep 5"]}),
+        )
+        .unwrap();
+        assert!(
+            seen.load(std::sync::atomic::Ordering::SeqCst),
+            "a fork marks the call, so a yes spent for it stays spent"
+        );
+        clear_started();
+        let _ = rt.shutdown(std::time::Duration::from_secs(1));
+    }
+
+    #[test]
     fn a_spent_yes_is_given_back_only_while_no_program_has_started() {
         let call = ApprovedCall::set(true, Some("r7".into()));
         assert_eq!(call.unused_yes().as_deref(), Some("r7"));
