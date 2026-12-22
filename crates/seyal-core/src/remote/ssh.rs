@@ -302,6 +302,7 @@ pub(crate) mod tests {
             managed_control: true,
             ssh_alias: None,
             source: None,
+            ..Profile::default()
         }
     }
 

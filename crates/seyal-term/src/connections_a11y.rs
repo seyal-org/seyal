@@ -2,7 +2,7 @@
 
 use super::{
     A11Y_CONNECTIONS, A11Y_CONNECTIONS_ADD, A11Y_CONNECTIONS_IMPORT, A11Y_CONNECTIONS_IMPORT_VIEW,
-    A11Y_CONNECTIONS_SSH, A11Y_HOST_CHIP, App, Overlay, Target, items,
+    A11Y_CONNECTIONS_SEARCH, A11Y_CONNECTIONS_SSH, A11Y_HOST_CHIP, App, Overlay, Target, items,
 };
 
 impl App {
@@ -23,7 +23,7 @@ impl App {
                 1 => ", 1 pane".to_owned(),
                 n => format!(", {n} panes"),
             };
-            let name = if item.id.is_none() {
+            let mut name = if item.id.is_none() {
                 format!("{}, local, {}{place}", item.label, item.link.word())
             } else {
                 format!(
@@ -34,6 +34,15 @@ impl App {
                     item.subtitle.split(" \u{b7} ").next().unwrap_or("")
                 )
             };
+            if item.favorite {
+                name.push_str(", favorite");
+            }
+            if let Some(group) = &item.group {
+                name.push_str(&format!(", group {group}"));
+            }
+            if !item.section.title.is_empty() {
+                name.push_str(&format!(", in {}", item.section.title));
+            }
             let base = A11Y_CONNECTIONS + 1 + (index as u64) * 4;
             rows.push((base, name, index == self.selected));
             for (k, action) in item.actions().into_iter().enumerate() {
@@ -43,7 +52,25 @@ impl App {
                     false,
                 ));
             }
+            // The fourth slot of a saved host's row is its favorite toggle (rows offer at most
+            // two actions).
+            if item.id.is_some() {
+                let verb = if item.favorite {
+                    "Remove from Favorites"
+                } else {
+                    "Add to Favorites"
+                };
+                rows.push((base + 3, format!("{verb}: {}", item.label), false));
+            }
         }
+        rows.insert(
+            0,
+            (
+                A11Y_CONNECTIONS_SEARCH,
+                format!("Search hosts, groups and tags: {}", self.query),
+                false,
+            ),
+        );
         rows.push((
             A11Y_CONNECTIONS_ADD,
             "Add Host".to_owned(),
@@ -90,6 +117,9 @@ impl App {
         if self.overlay != Overlay::Connections {
             return false;
         }
+        if node.0 == A11Y_CONNECTIONS_SEARCH {
+            return true;
+        }
         if node.0 == A11Y_CONNECTIONS_ADD {
             self.run_connection_target(Target::AddHost);
             self.sync();
@@ -121,6 +151,13 @@ impl App {
         };
         let actions = item.actions();
         let k = (slot % 4) as usize;
+        if k == 3 {
+            if let Some(id) = item.id.clone() {
+                self.toggle_connection_favorite(&id);
+                self.sync();
+            }
+            return true;
+        }
         let action = if k == 0 {
             actions.first().copied()
         } else {

@@ -56,23 +56,43 @@ fn words(text: &str) -> String {
         .join(" ")
 }
 
+/// The words of a lowercased query, as [`text_rank`] takes them.
+pub(super) fn query_words(query: &str) -> String {
+    words(query)
+}
+
+/// How well one text matches a lowercased query, best first: 0 the whole text, 1 its start (or
+/// the start of its words), 2 inside it, 3 the initials and starts of its words in order, 4 its
+/// letters in order anywhere; `None` when it does not match at all. The palette ranks command
+/// names with it, and the Connections popover ranks hosts with it.
+pub(super) fn text_rank(text: &str, query: &str, query_words: &str) -> Option<u8> {
+    let text = text.to_lowercase();
+    let text_words = words(&text);
+    if text == query {
+        Some(0)
+    } else if text.starts_with(query)
+        || !query_words.is_empty() && text_words.starts_with(query_words)
+    {
+        Some(1)
+    } else if text.contains(query) || !query_words.is_empty() && text_words.contains(query_words) {
+        Some(2)
+    } else if word_boundary_subsequence(&text, query) {
+        Some(3)
+    } else if subsequence(&text, query) {
+        Some(4)
+    } else {
+        None
+    }
+}
+
 fn action_rank(action: &Value, query: &str, query_words: &str) -> u8 {
     if query.is_empty() {
         return 0;
     }
-    let name = action["name"].as_str().unwrap_or("").to_lowercase();
+    let name = action["name"].as_str().unwrap_or("");
     let description = action["description"].as_str().unwrap_or("").to_lowercase();
-    let name_words = words(&name);
-    if name == query {
-        0
-    } else if name.starts_with(query)
-        || !query_words.is_empty() && name_words.starts_with(query_words)
-    {
-        1
-    } else if name.contains(query) || !query_words.is_empty() && name_words.contains(query_words) {
-        2
-    } else if word_boundary_subsequence(&name, query) {
-        3
+    if let Some(rank) = text_rank(name, query, query_words).filter(|rank| *rank <= 3) {
+        rank
     } else if description.contains(query) {
         4
     } else if subsequence(&description, query) {

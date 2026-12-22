@@ -2,10 +2,10 @@ use super::gpu::UiColor;
 use super::*;
 use crate::lock::LockExt;
 
-/// Adds the focused pane to a `pane.*` step that left it out, when the action declares a `pane`
-/// (the argumentless ones, `pane.reopen`, refuse it).
+/// Adds the focused pane to a `pane.*` or `remote.open_session` step that left it out, when the
+/// action declares a `pane` (the argumentless ones, `pane.reopen`, refuse it).
 pub(super) fn default_pane(app: &App, action: &str, params: &mut Value) {
-    if action.starts_with("pane.")
+    if (action.starts_with("pane.") || action == "remote.open_session")
         && params.get("pane").is_none()
         && app.call("actions.describe", json!({"action": action}))["params"]
             .as_str()
