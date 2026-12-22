@@ -37,7 +37,7 @@ export const claimsSchema = z.array(claimSchema).superRefine((list, ctx) => {
 });
 
 /** Surfaces a claim can be rendered on. */
-export type Surface = 'home' | 'features' | 'download' | 'release-status' | 'changelog';
+export type Surface = 'home' | 'features' | 'download' | 'security' | 'release-status' | 'changelog';
 
 /**
  * Claims the site uses. Add one before writing the sentence it supports; the build fails when a rule in
@@ -51,6 +51,27 @@ export const CLAIMS = claimsSchema.parse([
     text: 'Cmd+J jumps to the next agent that is blocked, and on the development branch to panes with pending requests.',
     status: 'preview',
     source: 'terminal/notifications.md#check-the-bell',
+  },
+  // Security page: points whose text only holds for the development build.
+  ...(
+    [
+      ['mcp', 'reference/mcp.md', 'MCP defaults on the development build'],
+      ['approvals', 'terminal/notifications.md', 'The approval card withholds Allow until the request is scrolled through'],
+      ['programs-in-panes', 'configure/security.md', 'Programs inside a pane or a managed job get scoped access'],
+    ] as const
+  ).map(([id, source, text]) => ({ id: `security-${id}`, text, status: 'preview' as const, source })),
+  // Changelog: open work. Planned claims may appear only on Release status and Changelog.
+  {
+    id: 'planned-first-public-beta',
+    text: 'The first public beta waits on developer signing, notarization and build provenance.',
+    status: 'planned',
+    source: 'help/release-status.md#not-in-this-release',
+  },
+  {
+    id: 'planned-agent-platform',
+    text: 'An agent platform with orchestration and monitored runs is designed, not built.',
+    status: 'planned',
+    source: 'help/release-status.md#planned',
   },
   // Features page. Preview: the cited docs mark part of the page "Not in release <tag>". Experimental: a row of the
   // Experimental table in release-status.md, which holds the limits. Features whose docs carry neither (background jobs,

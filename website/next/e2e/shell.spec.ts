@@ -1,5 +1,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { gotoReady, reloadReady, storePrefs, watchViolations } from './helpers';
 
 const WIDTHS = [390, 1440] as const;
@@ -99,13 +101,14 @@ test.describe('palette', () => {
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('The terminal that keeps your work running.');
   });
 
-  test('a page that is not built yet ends on the 404 page, not a blank screen', async ({ page }) => {
+  test('selecting a page in the palette opens it', async ({ page }) => {
     await gotoReady(page, '/');
     await page.keyboard.press('Control+k');
     await page.getByRole('combobox').fill('changelog');
     await page.keyboard.press('Enter');
     await expect(page).toHaveURL(/\/changelog\/$/);
-    await expect(page.getByRole('heading', { level: 1, name: 'Page not found' })).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1, name: 'Page not found' })).toHaveCount(0);
   });
 
   test('keeps Tab inside the dialog', async ({ page }) => {
@@ -144,8 +147,10 @@ test.describe('keyboard and structure', () => {
     });
     await gotoReady(page, '/');
     const seen: string[] = [];
-    // Tab until the last control (GitHub, in the footer); the Home sections add several stops before it.
-    for (let i = 0; i < 40 && !seen.some((s) => s.includes('GitHub')); i += 1) {
+    const expected = ['Seyal home', 'Features', 'Docs', 'Download', 'Search', 'Light theme', 'Motion', 'GitHub', 'Before and after divider', 'Play sample'];
+    // Tab until every expected control has been reached (the order and the number of stops between them may change
+    // as pages grow); the bound only stops a runaway loop.
+    for (let i = 0; i < 80 && !expected.every((n) => seen.some((s) => s.includes(n))); i += 1) {
       await page.keyboard.press('Tab');
       const info = await page.evaluate(() => {
         const el = document.activeElement as HTMLElement;
@@ -160,14 +165,9 @@ test.describe('keyboard and structure', () => {
       seen.push(info.name);
       expect(info.outline, info.name).not.toBe('none');
     }
-    for (const n of ['Seyal home', 'Features', 'Docs', 'Download', 'Search', 'Light theme', 'Motion', 'GitHub']) {
-      expect(seen.some((s) => s.includes(n))).toBe(true);
+    for (const n of expected) {
+      expect(seen.some((s) => s.includes(n)), `${n} reached by Tab`).toBe(true);
     }
-    for (const n of ['Before and after divider', 'Play sample'])
-      expect(
-        seen.some((s) => s.includes(n)),
-        n,
-      ).toBe(true);
   });
 
   test('has landmarks, lang, one h1 and a build pin', async ({ page }) => {
@@ -177,7 +177,9 @@ test.describe('keyboard and structure', () => {
     await expect(page.getByRole('navigation', { name: 'Primary' })).toBeVisible();
     await expect(page.getByRole('navigation', { name: 'Footer' })).toBeVisible();
     await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
-    await expect(page.getByText(/^Describes build: main @ [0-9a-f]+$/)).toBeVisible();
+    // `main @ <sha>` when the build had Git metadata, the documented fallback `main` when it had none.
+    const { buildCommit } = JSON.parse(readFileSync(join(process.cwd(), 'site', 'generated', 'releases.json'), 'utf8')) as { buildCommit: string | null };
+    await expect(page.getByText(buildCommit ? `Describes build: main @ ${buildCommit}` : 'Describes build: main', { exact: true })).toBeVisible();
   });
 
   test('targets are at least 44px and nothing overflows at 390px', async ({ page }) => {

@@ -14,3 +14,4 @@ __pycache__/
 /website/next/playwright-report/
 /website/next/tsconfig.tsbuildinfo
 /website/next/next-env.d.ts
+/website/next/site/generated/

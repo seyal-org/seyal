@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { CLAIMS, claimChipLabel, claimsSchema, claim, type Claim } from '@site/claims.ts';
 import { assertClaims, type ClaimsContext, checkClaims, checkUse, sectionOf, slug } from '@site/claims-check.ts';
 import { DOCS_RELEASE, DOCS_ROOT } from '@site/docs-source.ts';
-import { RELEASE_PIN } from '@site/release-pin.ts';
+import { releasePinTag } from '@site/claims-context.ts';
 
 const ctx: ClaimsContext = { docsRoot: DOCS_ROOT, pinTag: null, docsRelease: DOCS_RELEASE };
 const base: Claim = {
@@ -27,7 +27,7 @@ describe('claims registry', () => {
   });
 
   it('the release pin is not a release yet, so no claim can be shipped', () => {
-    expect(RELEASE_PIN.kind).toBe('development');
+    expect(releasePinTag()).toBeNull();
     expect(CLAIMS.some((c) => c.status === 'shipped')).toBe(false);
   });
 

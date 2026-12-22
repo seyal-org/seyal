@@ -26,10 +26,8 @@ for a production build), `BASE_PATH` (`''` or e.g. `/seyal`), `HOST_TARGET` (`ge
 
 ## Shell (slice 2)
 
-- `site/nav.ts` is the only list of pages: title bar, footer, palette and 404 read it. Routes it names are
-  built in later slices; until then they answer with the 404 page.
-- `site/release-pin.ts` owns the footer's `Describes build:` value (typed, validated). Slice 6 feeds it from
-  `help/release-status.md`; consumers only call `describeBuild`.
+- `site/nav.ts` is the only list of pages: title bar, footer, palette and 404 read it.
+- `site/releases.ts` owns the footer's `Describes build:` value (see Release data below); consumers use `BUILD`.
 - Theme (`dark` default, `light`) and motion (`on`/`off`, follows `prefers-reduced-motion` until chosen)
   live in `localStorage` (`seyal.theme`, `seyal.motion`; the mockups' `seyal.v7.motion` is read as a
   fallback). A blocking inline head script (`site/prefs-script.ts`) sets `<html data-theme data-motion>`
@@ -72,6 +70,7 @@ The copy says "native terminal", not "fast": the plan requires an adjective like
   axe with the canvas live in both themes at two widths. Headless Chromium uses SwiftShader (software GL): no hardware-GPU
   claim is made.
 
+<<<<<<< HEAD
 ## Home sections (slice 4a)
 
 `components/home/sections.ts` is the ordered list of Home sections below the hero (`compare`, `needs-you`, `real-app`);
@@ -161,6 +160,36 @@ with no JavaScript every transcript is readable text. `DemoPlayer` (client) play
 Below 820 px, or with Motion off, it stays on the final state and the button says Play; switching Motion off during a replay stops it at the final state. While replaying, a hidden copy of the final transcript keeps the height
 steady. Marks like `[[g:text]]` become classed spans; nothing is set as HTML. Screenshots are the shared `<picture>` set in `public/images/app/` (one pipeline, `scripts/make-images.mjs`; see ASSETS.md).
 `FEATURE_SHOTS=<dir> npx playwright test e2e/features.spec.ts -g screenshots` writes review screenshots (not baselines).
+||||||| 9bdcb38be
+=======
+## Release data, Download, Changelog, Security, FAQ, About (slice 6)
+
+- `scripts/make-releases.mjs` (run by `npm run releases` and by the `pre` hook of dev, build, typecheck, lint and test) writes
+  `site/generated/releases.json` (git-ignored) from `git tag` and the commit each tag points to. It is deterministic (no clock),
+  validated by `site/releases-schema.ts` (zod), and without Git or tags it writes an empty list, which the site reads as
+  "no public release". **Git cannot say whether a tag is public**, so `site/release-states.ts` is the one hand-kept table
+  (tag to `tag-only | draft | withdrawn | beta | stable`). Table and Git must agree: the build fails for a `v*` tag missing from
+  the table and for a listed tag missing from Git (a shallow clone; CI checks out with `fetch-depth: 0`; set
+  `RELEASES_ALLOW_SHALLOW=1` for a local scratch build only). A public state needs `evidence` (the tag's release page and the date
+  checked) and only public entries may carry notes; the schema and tests enforce both.
+- `deriveDownloadState` gives `no-public-release | preview-available | stable`. `site/download.ts` `installOptions` is the only
+  source of install commands and archive links and returns nothing without a public release; the Download page, a build-from-source
+  pointer (README commands) and links to follow progress are what remains. Tests render all three states and grep the HTML.
+- The footer pin comes from the same data: a public release names its tag, otherwise `main @ <commit>` (development build).
+- `site/faq.ts`, `site/security-points.ts`, `site/milestones.ts` and `site/about.ts` are typed content; every entry lists
+  repository paths (`tests/sources.test.ts` checks they exist). FAQPage JSON-LD is a later slice and will reuse `FAQ`.
+  Pages use a local `StateChip`; claim chips come from the claims registry in another slice.
+- Source links point at the default branch on GitHub until the docs routes exist (slice 7).
+
+## Plan deviations
+
+- 2026-12-22 (slice 6): PRODUCTION-PLAN section 2 has `scripts/site-releases.mjs` write a committed `website/data/releases.json` from
+  `git tag` plus `gh release view`. Here the build derives the list from Git alone and a small committed table
+  (`site/release-states.ts`) records the one thing Git cannot know, whether a tag is public. Reason: CI has no `gh` credential (the
+  supply-chain gate allows only `GITHUB_TOKEN`) and a generated, git-ignored file cannot drift from the tags. The cost is a manual
+  edit when a release goes public, guarded by required evidence, the tag-agreement check and the Download tests. The plan's offline
+  check that every `v*` tag has an entry is the build failure described above. Revisit if releases become frequent.
+>>>>>>> origin/web-6-download
 
 ## Security policy and host files
 
