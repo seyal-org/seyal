@@ -236,6 +236,8 @@ impl VtEngine {
     fn mark(&mut self, event: Event) {
         match event {
             Event::Cwd { host, path } => self.cwd = Some((host, path)),
+            // The same alert a BEL gives; the runtime rate-limits it and honours `term.bell`.
+            Event::Notify => self.bell.set(true),
             Event::Status(body) => {
                 if self.status.len() < 32 {
                     self.status.push(body);

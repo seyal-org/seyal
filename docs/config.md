@@ -258,7 +258,7 @@ See [consent hardening](design/consent-hardening.md), [security](security.md) an
 | `term.paste_warning` | `"unsafe"` | app data | Ask before pasting multiline or control-character text when bracketed paste is off. `never` skips the prompt |
 | `terminal.click_to_move_cursor` | `true` | app data | A plain click on the shell's command line moves its text cursor there (needs the shell integration's prompt marks; never when a program asked for the mouse) |
 | `terminal.shell_integration` | `true` | app data | Make the login shell (zsh, bash, fish) report prompts, command status and its directory; applies to shells started afterwards, never to an explicit program |
-| `terminal.pane_env` | `"CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1"` | app data | Variables (`NAME=value`, comma separated) every new pane starts with unless the pane sets its own; `SEYAL_` names and malformed entries are ignored. The default makes Claude Code show inline image previews, which it otherwise shows only for terminals it knows by name. Empty adds nothing; applies to panes started afterwards |
+| `terminal.pane_env` | `"CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1,TERM_PROGRAM=ghostty"` | app data | Variables (`NAME=value`, comma separated) every new pane starts with unless the pane sets its own; `SEYAL_` names and malformed entries are ignored. The default makes Claude Code show inline image previews and tells Codex, which goes by `TERM_PROGRAM`, to use its image support (`TERM_PROGRAM=ghostty`), which it enables only for terminals it knows by name; its notification method has its own setting. Empty adds nothing; applies to panes started afterwards |
 | `terminal.image_paste` | `"auto"` | app data | In release 2026.12.16, `auto` inserts the image file path when the clipboard contains both image and text. Development `auto` pastes nonempty text first and uses the image path when there is no text. (**Not in release 2026.12.16** applies to the text preference.) `path` prefers the image path. `ctrl_v` bypasses image-path pasting |
 | `shell.program` | `""` | app data | Shell to start (empty: login shell) |
 
@@ -332,7 +332,7 @@ See [consent hardening](design/consent-hardening.md), [security](security.md) an
 | `notify.sound_request` | `"ping"` | app data | Sound name in Core’s blocked-agent or approval alerts. Development Term passes it to the system notifier when set. (**Not in release 2026.12.16**) |
 | `notify.subagents` | `"suppress"` | app data | Whether Core creates separate alerts for sub-agents |
 | `ui.toasts` | `"important"` | config file | Important shows errors, agents that need you or fail, and brief feedback. All adds finished-agent pop-ups. Off hides these pop-ups and prevents the background service from scheduling further agent notifications. Already scheduled notifications can still arrive. (**Not in release 2026.12.16**) |
-| `term.bell` | `"visual"` | config file | How a bell is announced; none suppresses session.bell events |
+| `term.bell` | `"visual"` | config file | How a bell is announced (a program's BEL or its OSC 9 / OSC 777 notification); none suppresses session.bell events |
 
 ### Privacy & recording
 
