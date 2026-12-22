@@ -11,6 +11,8 @@ Short and factual. Build details are in [README.md](README.md). The planned prod
 | `BASE_PATH` | `''` on a custom domain, `/seyal` on the GitHub Pages project URL. Repository variable `BASE_PATH`, used only when `SITE_URL` is set. |
 | `HOST_TARGET` | `generic` (default), `github-pages`, `cloudflare`, `netlify`, `vercel`, `nginx`. Chooses the emitted header and redirect files. |
 | `ANALYTICS_PROVIDER` | `none` (default, no analytics code in any bundle), `console`, `plausible`. Also `ANALYTICS_DOMAIN`, `ANALYTICS_ENDPOINT`, `ANALYTICS_WEB_VITALS_SAMPLE`. |
+| `BLOG_ENABLED` | `1` builds the blog (routes, feeds, nav, sitemap, llms.txt). Default off: the blog is not part of the launch. The code, the post and their tests stay; `make site-blog-check` runs the site with it on. A scheduled rebuild is not needed while it is off. |
+| `GOOGLE_SITE_VERIFICATION`, `BING_SITE_VERIFICATION` | Optional search engine tokens (see Search engines). |
 | `ALLOW_UNREVIEWED_LANGS` | `1` overrides the language launch gate below. Leave it unset. |
 | `SECURITY_TXT_URL` | Repository variable for the weekly freshness job in `ci-extended.yml`; unset skips it. Set it to `https://seyal.sh/.well-known/security.txt` after launch. |
 
@@ -57,3 +59,18 @@ The Tamil saying stays off the page until the owner confirms its spelling.
 `pages.yml` deploys on every push to `main` that touches `website/`. Roll back with `git revert <commit>` and let it redeploy, or re-run
 the Pages workflow on an earlier commit. The Starlight site is the commit before the cutover. On a host change keep the old URL
 serving redirects for at least one release cycle.
+
+## Search engines
+
+Tokens are supplied at deploy time and are never committed. Prefer a DNS TXT record: it needs no code and survives redeploys. The meta
+tags are the fallback: set `GOOGLE_SITE_VERIFICATION` and/or `BING_SITE_VERIFICATION` (the token only) as build variables and the home
+page emits `<meta name="google-site-verification">` and `<meta name="msvalidate.01">`. Unset, nothing is emitted.
+
+1. Google Search Console: add the domain property for the production domain and verify it (DNS TXT record recommended; the meta tag is
+   the fallback). Submit `https://<SITE_URL>/sitemap.xml`. After about a week check the page indexing and Core Web Vitals reports.
+2. Bing Webmaster Tools: sign in and import the site from Google Search Console, or add the site and verify it by DNS or the meta
+   tag. Submit the same sitemap.
+3. IndexNow is not implemented: the site is static, so it would need a key file and a deploy hook. Search engines find changes
+   through the sitemap.
+
+The labels of these consoles change; follow the current on-screen steps.

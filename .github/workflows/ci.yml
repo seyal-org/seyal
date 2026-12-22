@@ -45,11 +45,14 @@ jobs:
       - run: scripts/test.sh --release --locked -p seyal-term --features latency-bench --bin seyal-latency-bench
 
   docs:
+    # The customer docs and website gate (make docs-check): release claims, licences, audit, typecheck, lint, unit tests,
+    # production builds at the root and under /seyal, JS size, truth lint, SEO and link checks. Required check.
     runs-on: ubuntu-latest
-    # 20: the Astro docs gate plus the website/next install and build (the old limit was 10 for one site).
-    timeout-minutes: 20
+    timeout-minutes: 25
     permissions:
       contents: read
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with: { persist-credentials: false, fetch-depth: 0 }
@@ -57,44 +60,13 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: |
-            website/package-lock.json
-            website/next/package-lock.json
+          cache-dependency-path: website/package-lock.json
       - run: make docs-check
-      # Migration scaffold (website/next): build and check only, never deployed. See website/next/README.md.
-      - name: Next scaffold install, licences, audit (high and critical block)
-        working-directory: website/next
-        env:
-          NEXT_TELEMETRY_DISABLED: "1"
-        run: |
-          npm ci --no-audit --no-fund
-          npm run licenses:self-test
-          npm run licenses
-          npm run audit:prod
-      - name: Next scaffold typecheck, lint, test, build, size
-        working-directory: website/next
-        env:
-          NEXT_TELEMETRY_DISABLED: "1"
-          SITE_URL: https://example.org
-        run: |
-          npm run typecheck
-          npm run lint
-          npm test
-          npm run build
-          npm run size
-          npm run truth-lint:self-test
-          npm run truth-lint
-          npm run check-seo
-          npm run security-txt:self-test
-          # Rendered link, anchor, alt text, title, lang and h1 check of the export: every internal link must resolve.
-          node ../../scripts/check-site-links.mjs --dir out --base ''
-          # The same checks on a build under a base path (the GitHub Pages project URL shape); it replaces out/, so it comes last.
-          BASE_PATH=/seyal npm run build
-          npm run check-seo
-          npm run truth-lint
+      # The blog is off by default (BLOG_ENABLED); its code and post keep their tests here.
+      - run: make site-blog-check
 
   site-e2e:
-    # Browser checks for website/next (not deployed, not a required check): CSP, keyboard, palette, axe.
+    # Browser checks for the website: CSP, keyboard, palette, axe, analytics variants.
     # Playwright runs with retries 0 and failOnFlakyTests (playwright.config.ts): a test that passes only on a retry fails.
     # Home screenshots are not re-encoded here: `node scripts/make-images.mjs --check` is verified on macOS only (ASSETS.md).
     runs-on: ubuntu-latest
@@ -107,7 +79,7 @@ jobs:
       CI: "true"
     defaults:
       run:
-        working-directory: website/next
+        working-directory: website
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with: { persist-credentials: false, fetch-depth: 0 }
@@ -115,12 +87,12 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: website/next/package-lock.json
+          cache-dependency-path: website/package-lock.json
       - run: npm ci --no-audit --no-fund
       - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('website/next/package-lock.json') }}
+          key: playwright-${{ runner.os }}-${{ hashFiles('website/package-lock.json') }}
       - run: npx playwright install --with-deps chromium
       # The suite also serves the two analytics variants (console, plausible); the default build comes last and stays in out/.
       - run: npm run e2e:variants
@@ -133,14 +105,15 @@ jobs:
         with:
           name: site-e2e-report
           path: |
-            website/next/playwright-report
-            website/next/test-results
+            website/playwright-report
+            website/test-results
           retention-days: 7
 
   site-quality:
-    # Heavy website/next checks, not a required check (same footing as site-e2e): Lighthouse gates on the production
-    # build, WebKit and Firefox smoke, and the visual-regression run in the pinned Playwright container.
-    # Lighthouse and the visual baselines are lab measurements on a shared runner: read the artifacts before trusting a red run.
+    # Heavy website checks: Lighthouse gates on the production build, WebKit and Firefox smoke, and the visual-regression
+    # run in the pinned Playwright container. The baselines are linux/amd64 (website/README.md, "Visual regression"), which is
+    # what this runner is. Lighthouse and the visual baselines are lab measurements on a shared runner: read the artifacts
+    # before trusting a red run.
     runs-on: ubuntu-latest
     timeout-minutes: 40
     permissions:
@@ -151,7 +124,7 @@ jobs:
       CI: "true"
     defaults:
       run:
-        working-directory: website/next
+        working-directory: website
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with: { persist-credentials: false, fetch-depth: 0 }
@@ -159,12 +132,12 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: website/next/package-lock.json
+          cache-dependency-path: website/package-lock.json
       - run: npm ci --no-audit --no-fund
       - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('website/next/package-lock.json') }}
+          key: playwright-${{ runner.os }}-${{ hashFiles('website/package-lock.json') }}
       - run: npx playwright install --with-deps chromium webkit firefox
       - run: npm run build
       - run: npm run lhci -- --json lighthouse-report.json
@@ -175,11 +148,11 @@ jobs:
         with:
           name: site-quality-report
           path: |
-            website/next/lighthouse-report.json
-            website/next/playwright-report-browsers
-            website/next/playwright-report-visual
-            website/next/test-results-browsers
-            website/next/test-results-visual
+            website/lighthouse-report.json
+            website/playwright-report-browsers
+            website/playwright-report-visual
+            website/test-results-browsers
+            website/test-results-visual
           retention-days: 7
           if-no-files-found: ignore
 

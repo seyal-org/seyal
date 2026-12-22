@@ -29,8 +29,8 @@ jobs:
         with: { persist-credentials: false, fetch-depth: 0 }
       - uses: ./.github/actions/check-hygiene
 
-  site-next-audit:
-    # Moderate advisories on website/next production dependencies: reported weekly, not a PR gate
+  site-audit:
+    # Moderate advisories on website production dependencies: reported weekly, not a PR gate
     # (the required docs job blocks high and critical only, so a new advisory does not turn unrelated PRs red).
     name: Website moderate advisories
     runs-on: ubuntu-latest
@@ -44,7 +44,7 @@ jobs:
         with:
           node-version: 24
       - name: Audit production dependencies at moderate level
-        working-directory: website/next
+        working-directory: website
         env:
           NEXT_TELEMETRY_DISABLED: "1"
         run: |
@@ -66,8 +66,8 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
-      - run: node website/next/scripts/check-security-txt-fresh.mjs --self-test
-      - run: node website/next/scripts/check-security-txt-fresh.mjs "$SECURITY_TXT_URL" --days 30
+      - run: node website/scripts/check-security-txt-fresh.mjs --self-test
+      - run: node website/scripts/check-security-txt-fresh.mjs "$SECURITY_TXT_URL" --days 30
         env:
           SECURITY_TXT_URL: ${{ vars.SECURITY_TXT_URL }}
 

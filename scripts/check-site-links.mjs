@@ -1,19 +1,28 @@
-// Check a built site (the Starlight dist or the Next.js static export out/): every local href/src resolves to
+// Check a built site (the Next.js static export, website/out): every local href/src resolves to
 // a file, every #fragment resolves to an id in its target page, and every page has a title, one h1 and an
 // html lang; images carry alt text of at most 160 characters. Redirect stubs (meta refresh pages the legacy
 // URLs become) are checked for a resolving target instead. External links are listed (not fetched) so a
 // reviewer or a separate job can check them.
 // With --base /seyal every root-relative link must carry that prefix (the site is served under it) and is
 // then resolved from the build directory without it.
-// Usage: node scripts/check-site-links.mjs website/dist [--base /seyal] [--external] [--lockfile website/package-lock.json]
-//        node scripts/check-site-links.mjs --dir website/next/out [--base ""] [--pending /features/,/download/]
+// Usage: node scripts/check-site-links.mjs website/out [--base /seyal] [--external] [--lockfile website/package-lock.json]
+//        node scripts/check-site-links.mjs --dir website/out [--base ""] [--pending /features/,/download/]
 //   --dir is the same as the positional path. --pending lists routes that later migration slices still have to
 //   build: a link to exactly one of them is not reported (remove entries as the pages land).
 //        node scripts/check-site-links.mjs --self-test
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { prefixBase } from '../website/src/plugins/base-links.mjs';
+
+// Prefixes every root-relative href and src that does not carry the base yet. Only the self-test uses it: it is the
+// reference for what a base-path build must look like (the site now gets its base path from Next's basePath).
+function prefixBase(html, base) {
+  const prefix = base.replace(/\/+$/, '');
+  if (!prefix) return html;
+  return html.replace(/\b(href|src)="(\/(?!\/)[^"]*)"/g, (match, attr, value) =>
+    value === prefix || value.startsWith(`${prefix}/`) ? match : `${attr}="${prefix}${value}"`,
+  );
+}
 
 const walk = (dir) => readdirSync(dir).flatMap((name) => {
   const path = join(dir, name);

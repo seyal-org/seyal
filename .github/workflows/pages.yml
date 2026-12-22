@@ -1,5 +1,11 @@
 name: Publish docs
-# Builds website/ from main and publishes it with GitHub Pages at https://seyal-org.github.io/seyal/.
+# Builds website/ (Next.js static export, see website/README.md) from main and publishes it with GitHub Pages.
+# Where it is served is set by two repository variables, both optional:
+#   SITE_URL   the origin, for example https://seyal.sh (the planned production domain; not configured yet)
+#   BASE_PATH  the path prefix; empty on a custom domain (read only when SITE_URL is set)
+# With neither set it deploys to the interim address https://seyal-org.github.io/seyal/ (the address the previous docs site used),
+# so nothing changes for readers until the owner sets the variables and the Pages custom domain. A production host also
+# has to pass the language launch gate (website/LAUNCH.md). Rollback: revert the merge commit; Pages redeploys the previous site.
 # The build job holds read access only; the deploy job is the only place pages: write and id-token: write
 # are allowed (scripts/supply-chain.py checks that).
 on:
@@ -24,19 +30,35 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+          fetch-depth: 0 # release tags and last-change dates are read from history
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: website/package-lock.json
+      - name: Site address
+        env:
+          SITE_URL_VAR: ${{ vars.SITE_URL }}
+          BASE_PATH_VAR: ${{ vars.BASE_PATH }}
+        run: |
+          if [ -n "$SITE_URL_VAR" ]; then
+            echo "SITE_URL=$SITE_URL_VAR" >> "$GITHUB_ENV"
+            echo "BASE_PATH=$BASE_PATH_VAR" >> "$GITHUB_ENV"
+          else
+            echo "SITE_URL=https://seyal-org.github.io" >> "$GITHUB_ENV"
+            echo "BASE_PATH=/seyal" >> "$GITHUB_ENV"
+          fi
       - run: npm ci --no-audit --no-fund
         working-directory: website
       - run: npm run build
         working-directory: website
-      - run: node scripts/check-site-links.mjs website/dist --base /seyal --lockfile website/package-lock.json
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+          HOST_TARGET: github-pages
+      - run: node scripts/check-site-links.mjs website/out --base "$BASE_PATH" --lockfile website/package-lock.json
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
-          path: website/dist
+          path: website/out
 
   deploy:
     needs: build
