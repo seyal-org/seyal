@@ -40,12 +40,27 @@ impl SnapshotSocket {
     fn bind(runtime: Arc<Runtime>, requested: Option<PathBuf>) -> Result<Self, String> {
         use std::os::unix::fs::DirBuilderExt;
         let private_dir = if requested.is_none() {
-            let path = std::env::temp_dir().join(format!("seyal-frame-{}", std::process::id()));
-            std::fs::DirBuilder::new()
-                .mode(0o700)
-                .create(&path)
-                .map_err(|error| error.to_string())?;
-            Some(path)
+            // A run that was killed leaves its directory behind, and a later process can get the
+            // same id: take the next free name rather than fail on the leftover.
+            let base = std::env::temp_dir();
+            let pid = std::process::id();
+            let mut attempt = 0u32;
+            loop {
+                let path = if attempt == 0 {
+                    base.join(format!("seyal-frame-{pid}"))
+                } else {
+                    base.join(format!("seyal-frame-{pid}-{attempt}"))
+                };
+                match std::fs::DirBuilder::new().mode(0o700).create(&path) {
+                    Ok(()) => break Some(path),
+                    Err(error)
+                        if error.kind() == std::io::ErrorKind::AlreadyExists && attempt < 64 =>
+                    {
+                        attempt += 1;
+                    }
+                    Err(error) => return Err(error.to_string()),
+                }
+            }
         } else {
             None
         };
@@ -268,4 +283,25 @@ fn encode_png(
         .collect();
     writer.write_image_data(&rgb).map_err(|e| e.to_string())?;
     writer.finish().map_err(|e| e.to_string())
+}
+
+#[cfg(all(test, feature = "embedded"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn private_socket_skips_a_directory_left_by_a_killed_run() {
+        let leftover = std::env::temp_dir().join(format!("seyal-frame-{}", std::process::id()));
+        let made_leftover = std::fs::create_dir(&leftover).is_ok();
+        let socket = SnapshotSocket::start_private(Runtime::new())
+            .expect("a leftover directory must not stop the snapshot socket");
+        let dir = socket.private_dir.clone().expect("a private directory");
+        assert_ne!(dir, leftover);
+        assert!(socket.path.starts_with(&dir));
+        drop(socket);
+        assert!(!dir.exists(), "the socket's own directory is removed");
+        if made_leftover {
+            let _ = std::fs::remove_dir(&leftover);
+        }
+    }
 }

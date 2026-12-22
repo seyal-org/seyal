@@ -17,21 +17,21 @@
   },
   {
     "mouse": "down",
-    "x": 540,
-    "y": 360
+    "x": 765,
+    "y": 400
   },
   {
     "mouse": "move",
-    "x": 650,
-    "y": 360
+    "x": 880,
+    "y": 400
   },
   {
     "snapshot": "docs/screens/14-divider-preview.png"
   },
   {
     "mouse": "up",
-    "x": 650,
-    "y": 360
+    "x": 880,
+    "y": 400
   },
   {
     "wait_ms": 200
@@ -44,23 +44,23 @@
   },
   {
     "mouse": "down",
-    "x": 650,
-    "y": 360
+    "x": 880,
+    "y": 400
   },
   {
     "mouse": "up",
-    "x": 650,
-    "y": 360
+    "x": 880,
+    "y": 400
   },
   {
     "mouse": "down",
-    "x": 650,
-    "y": 360
+    "x": 880,
+    "y": 400
   },
   {
     "mouse": "up",
-    "x": 650,
-    "y": 360
+    "x": 880,
+    "y": 400
   },
   {
     "wait_ms": 200
@@ -76,21 +76,21 @@
   },
   {
     "mouse": "down",
-    "x": 60,
-    "y": 66
+    "x": 420,
+    "y": 80
   },
   {
     "mouse": "move",
-    "x": 900,
-    "y": 62
+    "x": 1020,
+    "y": 110
   },
   {
     "snapshot": "docs/screens/16-edge-preview.png"
   },
   {
     "mouse": "up",
-    "x": 900,
-    "y": 62
+    "x": 1020,
+    "y": 110
   },
   {
     "wait_ms": 200
@@ -116,18 +116,18 @@
   },
   {
     "mouse": "down",
-    "x": 80,
-    "y": 66
+    "x": 420,
+    "y": 80
   },
   {
     "mouse": "move",
-    "x": 850,
-    "y": 180
+    "x": 1020,
+    "y": 400
   },
   {
     "mouse": "up",
-    "x": 850,
-    "y": 180
+    "x": 1020,
+    "y": 400
   },
   {
     "wait_ms": 200
@@ -146,23 +146,23 @@
   },
   {
     "mouse": "down",
-    "x": 80,
-    "y": 66
+    "x": 600,
+    "y": 80
   },
   {
     "mouse": "up",
-    "x": 80,
-    "y": 66
+    "x": 600,
+    "y": 80
   },
   {
     "mouse": "down",
-    "x": 80,
-    "y": 66
+    "x": 600,
+    "y": 80
   },
   {
     "mouse": "up",
-    "x": 80,
-    "y": 66
+    "x": 600,
+    "y": 80
   },
   {
     "assert_panes": 3
@@ -171,33 +171,43 @@
     "assert_views": 1
   },
   {
+    "mouse": "move",
+    "x": 700,
+    "y": 400
+  },
+  {
     "snapshot": "docs/screens/21-zoomed.png"
   },
   {
     "mouse": "down",
-    "x": 80,
-    "y": 66
+    "x": 600,
+    "y": 80
   },
   {
     "mouse": "up",
-    "x": 80,
-    "y": 66
+    "x": 600,
+    "y": 80
   },
   {
     "mouse": "down",
-    "x": 80,
-    "y": 66
+    "x": 600,
+    "y": 80
   },
   {
     "mouse": "up",
-    "x": 80,
-    "y": 66
+    "x": 600,
+    "y": 80
   },
   {
     "assert_panes": 3
   },
   {
     "assert_views": 3
+  },
+  {
+    "mouse": "move",
+    "x": 700,
+    "y": 400
   },
   {
     "snapshot": "docs/screens/22-zoom-restored-doubleclick.png"
@@ -234,13 +244,13 @@
   },
   {
     "mouse": "down",
-    "x": 1030,
-    "y": 66
+    "x": 1228,
+    "y": 80
   },
   {
     "mouse": "up",
-    "x": 1030,
-    "y": 66
+    "x": 1228,
+    "y": 80
   },
   {
     "wait_ms": 200

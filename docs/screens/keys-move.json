@@ -4,7 +4,7 @@
   {"key":"Cmd+Shift+D"},
   {"wait_ms":300},
   {"mouse":"down","x":300,"y":300,"mods":["cmd"],"mods_after":true},
-  {"mouse":"move","x":700,"y":200,"mods":["cmd"],"mods_after":true},
+  {"mouse":"move","x":1020,"y":100,"mods":["cmd"],"mods_after":true},
   {"snapshot":"docs/screens/keys/move-edge.png"},
   {"mouse":"move","x":800,"y":520,"mods":["cmd"],"mods_after":true},
   {"snapshot":"docs/screens/keys/move-center.png"},
