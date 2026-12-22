@@ -21,13 +21,13 @@ pub const SPECS: &[ActionSpec] = &[
         "host.add",
         "Save a validated host profile (explicit host id afterwards; never falls back to local)",
         "control",
-        "{label, host, user?, port?, identity_file?, proxy_jump?, forward_agent?=false, keepalive_secs?=15|null, managed_control?=true, group?, tags?:[string], favorite?=false, environment?}",
+        "{label, host, user?, port?, identity_file?, proxy_jump?, forward_agent?=false, keepalive_secs?=15|null, managed_control?=true, group?, tags?:[string], favorite?=false, environment?, identities_only?=false}",
     ),
     spec(
         "host.edit",
         "Edit a profile; a live connection is dropped if connection fields change",
         "control",
-        "{host_id, label?, host?, user?, port?, identity_file?, proxy_jump?, forward_agent?, keepalive_secs?, managed_control?, group?|null, tags?:[string], favorite?, environment?|null}",
+        "{host_id, label?, host?, user?, port?, identity_file?, proxy_jump?, forward_agent?, keepalive_secs?, managed_control?, group?|null, tags?:[string], favorite?, environment?|null, identities_only?}",
     ),
     spec(
         "host.remove",
@@ -206,6 +206,25 @@ pub const SPECS: &[ActionSpec] = &[
         "{host_id?, caller?:'person'|'agent'|<grant id>, since?:ms, after?:seq}",
     ),
     spec("token.revoke", "Revoke a token", "approve", "{token_id}"),
+    // ---- SSH keys (CONN-010): local tools only; Seyal never stores or reads a private key.
+    spec(
+        "sshkey.list",
+        "SSH key pairs in the key folder (type, bits, fingerprint, comment, passphrase set or not), the agents that hold them and the saved hosts that offer them (from the local ssh -G). Runs only local tools: no network, no remote command",
+        "read",
+        "{}",
+    ),
+    spec(
+        "sshkey.generate",
+        "Open a pane running the user's ssh-keygen, where the person types the passphrase. Refuses an existing file; without file, the first free id_<type>[_n] in the key folder",
+        "control",
+        "{file?, type?:'ed25519'|'ecdsa'|'rsa'=ed25519, bits?, comment?, pane, placement:'split'|'new_tab', dir?:'right'|'down'}",
+    ),
+    spec(
+        "sshkey.add_to_agent",
+        "Open a pane running the user's ssh-add for a key file, where the person types the passphrase; keychain:true also stores it in the macOS Keychain",
+        "control",
+        "{file, keychain?:bool, pane, placement:'split'|'new_tab', dir?:'right'|'down'}",
+    ),
 ];
 
 pub fn handles(m: &str) -> bool {

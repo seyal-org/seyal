@@ -492,6 +492,9 @@ const META: &[Meta] = &[
     m("kube.kubeconfig", "advanced", "Kubernetes", "Kubeconfig files", "Kubeconfig files to read, separated by colons. Empty uses KUBECONFIG, else ~/.kube/config.").hidden(),
     m("kube.tools", "advanced", "Kubernetes", "Kubernetes tools", "Programs whose context Seyal reads when one runs in a pane. Separate them with commas.").hidden(),
     m("kube.context_env", "advanced", "Kubernetes", "Context variables", "Environment variables that name the context in your setup, separated by commas.").hidden(),
+    m("remote.ssh_key_dir", "advanced", "Remote and jobs", "SSH key folder", "The folder Seyal lists SSH keys from. Seyal never opens a private key.").hidden(),
+    m("remote.ssh_keygen_path", "advanced", "Remote and jobs", "ssh-keygen program", "The ssh-keygen Seyal runs to describe keys and to create one in a pane.").hidden(),
+    m("remote.ssh_add_path", "advanced", "Remote and jobs", "ssh-add program", "The ssh-add Seyal runs to list agent keys and to add one in a pane.").hidden(),
     m("jobs.retention_secs", "advanced", "Remote and jobs", "Keep finished jobs for", "How long a finished job and its log are kept. A job can set its own time. Typical: 1 hour.").u("s").hidden(),
     // advanced: Configuration file only
     m("update.release_source", "advanced", "Configuration file only", "Update address", "The https address Seyal checks for newer releases. Empty uses the project's GitHub releases.").f(),

@@ -174,10 +174,10 @@ const CORE_LITERALS: &[(&str, usize, &str)] = &[
     ("src/policy.rs", 1, "dispatch rule for remote.open_session"),
     (
         "src/policy_retry.rs",
-        38,
+        39,
         "idempotency and cancellation tables",
     ),
-    ("src/policy_table.rs", 20, "effect and sensitivity tables"),
+    ("src/policy_table.rs", 21, "effect and sensitivity tables"),
     ("src/presentation.rs", 1, "action description"),
     ("src/profiles.rs", 3, "grant profile data"),
     (
@@ -185,10 +185,15 @@ const CORE_LITERALS: &[(&str, usize, &str)] = &[
         3,
         "delegates: remote.open_url, remote.fetch_open, compose.call",
     ),
-    ("src/remote/specs.rs", 15, "action specs"),
+    ("src/remote/specs.rs", 16, "action specs"),
+    (
+        "src/remote/sshkeys.rs",
+        1,
+        "sshkey.list dispatch (its ssh -G runs carry the census marker)",
+    ),
     ("src/runtime/sessions.rs", 1, "event payload"),
     ("src/runtime/specs/tools.rs", 4, "action specs"),
-    ("src/untargeted.rs", 3, "untargeted action list"),
+    ("src/untargeted.rs", 4, "untargeted action list"),
     ("src/work/flow.rs", 1, "delegates: files.* with host_id"),
     (
         "src/work_review.rs",

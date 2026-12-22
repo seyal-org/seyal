@@ -903,6 +903,24 @@ pub const DEFS: &[Def] = &[
         description: "Environment variable names (comma-separated) that name the Kubernetes context in your setup, checked before the kubeconfig's current context. Empty: none",
     },
     Def {
+        key: "remote.ssh_key_dir",
+        kind: Kind::Text,
+        default: || json!("~/.ssh"),
+        description: "The folder Seyal lists SSH keys from (`~/` is your home folder): each `*.pub` with its private key beside it. Seyal never opens the private key",
+    },
+    Def {
+        key: "remote.ssh_keygen_path",
+        kind: Kind::Text,
+        default: || json!("ssh-keygen"),
+        description: "The ssh-keygen program Seyal runs to describe keys and, in a pane, to create one: a name looked up on PATH or an absolute path",
+    },
+    Def {
+        key: "remote.ssh_add_path",
+        kind: Kind::Text,
+        default: || json!("ssh-add"),
+        description: "The ssh-add program Seyal runs to list agent keys and, in a pane, to add one: a name looked up on PATH or an absolute path",
+    },
+    Def {
         key: "jobs.retention_secs",
         kind: Kind::Int(0, 604_800),
         default: || json!(3600),

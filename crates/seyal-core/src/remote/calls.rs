@@ -47,6 +47,7 @@ impl Runtime {
             "remote.open_session" => self.remote_open_session(p),
             "host.import_ssh_config" => self.host_import_ssh_config(p),
             "host.export_ssh_config" => self.host_export_ssh_config(p),
+            m if m.starts_with("sshkey.") => self.sshkey_call(m, p),
             "host.add" => {
                 let mut prof = Profile {
                     id: String::new(),

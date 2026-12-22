@@ -56,6 +56,10 @@ pub struct Profile {
     // ---- saved forwards (CONN-005): non-secret; changed only by the forward.rule_* actions.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub forward_rules: Vec<super::forward_rules::ForwardRule>,
+    // ---- keys (CONN-010)
+    /// Offer only the identity files ssh is given (`-o IdentitiesOnly=yes`), not every agent key.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub identities_only: bool,
 }
 
 pub const MAX_TAGS: usize = 8;
@@ -251,6 +255,9 @@ pub fn patch(p: &mut Profile, fields: &Value) -> Result<(), String> {
             }
             "favorite" => p.favorite = v.as_bool().ok_or("favorite must be bool")?,
             "environment" => p.environment = opt(v)?.filter(|e| !e.is_empty()),
+            "identities_only" => {
+                p.identities_only = v.as_bool().ok_or("identities_only must be bool")?
+            }
             other => return Err(format!("unknown field {other}")),
         }
     }
@@ -317,6 +324,7 @@ pub fn connection_changed(a: &Profile, b: &Profile) -> bool {
         || a.managed_control != b.managed_control
         || a.keepalive_secs != b.keepalive_secs
         || (&a.ssh_alias, &a.source) != (&b.ssh_alias, &b.source)
+        || a.identities_only != b.identities_only
 }
 
 #[cfg(test)]

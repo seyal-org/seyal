@@ -22,6 +22,7 @@ mod specs;
 pub mod ssh;
 pub mod ssh_config;
 mod ssh_import;
+pub mod sshkeys;
 pub mod version;
 
 use std::{

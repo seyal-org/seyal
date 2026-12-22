@@ -160,7 +160,9 @@ fn schema(method: &str) -> Option<&'static [(&'static str, Kind)]> {
         | "pane.move"
         | "pane.close_others"
         | "plugin.pane"
-        | "kube.pane_context" => P,
+        | "kube.pane_context"
+        | "sshkey.generate"
+        | "sshkey.add_to_agent" => P,
         "pane.swap" => PP,
         "pane.attach" => SP,
         "remote.open_session" => HP,
