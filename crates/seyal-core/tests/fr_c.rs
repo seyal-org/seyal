@@ -280,6 +280,42 @@ fn live_handoff_that_fails_after_adoption_leaves_the_old_daemon_reachable() {
     let _ = Command::new("kill").args(["-9", &pid.to_string()]).status();
 }
 
+/// A public path at the socket-path limit leaves no room for the successor's temporary name, so
+/// the handoff is refused instead of removing the old daemon's socket to bind in place.
+#[test]
+fn live_handoff_for_a_path_at_the_socket_limit_is_refused_and_the_old_daemon_keeps_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let limit = if cfg!(target_os = "macos") { 103 } else { 107 };
+    let base = tmp("livelong");
+    let room = limit - base.as_os_str().len() - "//core.sock".len();
+    let dir = base.join("d".repeat(room));
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let sock = dir.join("core.sock");
+    assert_eq!(sock.as_os_str().len(), limit);
+    let mut old = start_daemon(&sock);
+    let mut c = Client::connect(&sock).unwrap();
+    let s = echo_tab(&mut c);
+    wait_text(&sock, &s, "UP-");
+    let pid = session_pid(&mut c, &s);
+    let e = c
+        .call("handoff.live", json!({"exe": env!("CARGO_BIN_EXE_seyald")}))
+        .unwrap_err();
+    assert!(e.to_string().contains("handoff_failed"), "{e}");
+    let mut again = Client::connect(&sock).unwrap();
+    assert_eq!(session_pid(&mut again, &s), pid);
+    again
+        .call(
+            "session.send_text",
+            json!({"session": s, "text": "after-long-path\n"}),
+        )
+        .unwrap();
+    wait_text(&sock, &s, "GOT:after-long-path");
+    let _ = again.call("core.stop", json!({}));
+    let _ = old.wait();
+    let _ = Command::new("kill").args(["-9", &pid.to_string()]).status();
+}
+
 #[test]
 fn live_handoff_refuses_a_protocol_or_schema_mismatch_so_cold_restart_is_the_fallback() {
     use seyal_core::persistence::live::check_compat;
