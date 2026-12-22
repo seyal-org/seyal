@@ -1,0 +1,137 @@
+//! The front kubeconfig of a `kube.open_pane` pane: a 0600 file in `<state>/kube/` that the
+//! pane's KUBECONFIG lists first. It holds `current-context` and, only when a namespace was
+//! chosen, one context entry naming the user's own cluster and user plus that namespace. No
+//! server, certificate, token or auth-plugin setting is ever written: those stay in the user's
+//! files, listed after it.
+//!
+//! Lifetime: removed when the pane's session ends (`Runtime::end_session`). A file left by a
+//! daemon that stopped without ending its sessions is removed by the next `kube.open_pane`, which
+//! keeps only the files of sessions this daemon still runs. That is safe because no other
+//! process can be using one: a cold restart starts new shells without it, and a live handoff is
+//! refused while a pane started this way is live (the successor would not know the file).
+
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+    sync::{Mutex, MutexGuard},
+};
+
+use serde_json::json;
+
+use super::Context;
+
+/// File names Seyal writes here: `pane-<random>.json`.
+const PREFIX: &str = "pane-";
+const SUFFIX: &str = ".json";
+
+/// Serializes `kube.open_pane`: a sweep never sees a file whose session is still starting.
+pub(super) fn serial() -> MutexGuard<'static, ()> {
+    static SERIAL: Mutex<()> = Mutex::new(());
+    SERIAL.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The file's content: names only.
+pub(super) fn content(ctx: &Context, namespace: Option<&str>) -> serde_json::Value {
+    let mut v = json!({"apiVersion": "v1", "kind": "Config", "current-context": ctx.name});
+    if let (Some(ns), Some(cluster), Some(user)) = (namespace, &ctx.cluster, &ctx.user) {
+        v["contexts"] = json!([{"name": ctx.name,
+            "context": {"cluster": cluster, "user": user, "namespace": ns}}]);
+    }
+    v
+}
+
+/// Writes a new front file in `dir` (created 0700) and returns its path.
+pub(super) fn write(
+    dir: &Path,
+    ctx: &Context,
+    namespace: Option<&str>,
+) -> std::io::Result<PathBuf> {
+    crate::private::create_dir(dir)?;
+    crate::private::tighten_dir(dir)?;
+    let path = dir.join(format!(
+        "{PREFIX}{}{SUFFIX}",
+        crate::private::random_hex(12)?
+    ));
+    let bytes =
+        serde_json::to_vec_pretty(&content(ctx, namespace)).map_err(std::io::Error::other)?;
+    crate::private::write(&path, &bytes)?;
+    Ok(path)
+}
+
+/// Removes one front file; one already gone is fine.
+pub(super) fn remove(path: &Path) {
+    if is_front(path) {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+fn is_front(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.starts_with(PREFIX) && n.ends_with(SUFFIX))
+}
+
+/// Removes every front file in `dir` that is not in `keep`. Other files are left alone.
+pub(super) fn sweep(dir: &Path, keep: &HashSet<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if is_front(&path) && !keep.contains(&path) {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ctx() -> Context {
+        Context {
+            name: "dev".into(),
+            cluster: Some("c-dev".into()),
+            user: Some("u-dev".into()),
+            namespace: Some("team-a".into()),
+        }
+    }
+
+    #[test]
+    fn content_selects_the_context_and_names_only() {
+        assert_eq!(
+            content(&ctx(), None),
+            json!({"apiVersion": "v1", "kind": "Config", "current-context": "dev"})
+        );
+        assert_eq!(
+            content(&ctx(), Some("other"))["contexts"],
+            json!([{"name": "dev", "context": {"cluster": "c-dev", "user": "u-dev", "namespace": "other"}}])
+        );
+    }
+
+    #[test]
+    fn written_private_and_swept_unless_kept() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = std::env::temp_dir().join(format!("seyal-kube-front-{}", std::process::id()));
+        let dir = base.join("kube");
+        let a = write(&dir, &ctx(), None).unwrap();
+        let b = write(&dir, &ctx(), Some("x")).unwrap();
+        let other = dir.join("keep-me.txt");
+        std::fs::write(&other, "x").unwrap();
+        assert_eq!(
+            std::fs::metadata(&a).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(
+            std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        sweep(&dir, &HashSet::from([b.clone()]));
+        assert!(!a.exists() && b.exists() && other.exists());
+        remove(&other);
+        assert!(other.exists(), "only front files are removed");
+        remove(&b);
+        assert!(!b.exists());
+        let _ = std::fs::remove_dir_all(base);
+    }
+}

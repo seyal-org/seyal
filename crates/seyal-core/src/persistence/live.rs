@@ -215,6 +215,21 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
             "saved-host pane startup overlaps live handoff; retry when handoff finishes",
         )
     })?;
+    // The successor would not know a `kube.open_pane` pane's front kubeconfig, and could remove it
+    // under the live shell (which would then fall back to the global current context).
+    let has_kube_pane = {
+        let sessions = rt.sessions.locked();
+        let meta = rt.st.meta.locked();
+        sessions.iter().any(|(id, session)| {
+            !session.snapshot().exited && meta.get(id).is_some_and(|m| m.kube.is_some())
+        })
+    };
+    if has_kube_pane {
+        return Err(err(
+            "busy",
+            "live handoff is unavailable while a Kubernetes context pane is live; use a cold restart",
+        ));
+    }
     if rt.state_lock_status() != "held" {
         return Err(err(
             "busy",

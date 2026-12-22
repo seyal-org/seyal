@@ -1,0 +1,533 @@
+//! Kubernetes contexts (CONN-008): list the user's contexts, open a pane on one, and say which
+//! context a pane is on.
+//!
+//! Seyal parses no kubeconfig itself and never reads credentials: it runs the user's own
+//! `kubectl config view -o json` (setting `kube.kubectl_path`), which merges the files, reads
+//! only local files, runs no auth plugin and calls no cluster, and keeps only names from its
+//! answer (contexts, cluster and user names, namespaces, the current context). The clusters and
+//! users sections, which hold servers, certificates, tokens and auth-plugin arguments, are never
+//! looked at, returned, logged or stored.
+//!
+//! `kube.open_pane` never changes the user's kubeconfig: the pane's shell starts with
+//! `KUBECONFIG=<front file>:<the user's files>`, where the front file (0600, in the state
+//! directory) holds only `current-context` and, for a namespace, a context entry naming the
+//! user's own cluster and user. kubectl takes the first file's current context and the first
+//! file's entry for a name, so the pane gets that context while the global current context and
+//! every other pane stay as they are. See `front.rs` for the file's lifetime.
+//!
+//! A pane's context is resolved only when asked (`kube.pane_context`): no file watch, timer or
+//! poll. It is known for a pane `kube.open_pane` started, or when a program from `kube.tools` is
+//! in front of the pane's shell and its start environment can be read (`pane.rs`); otherwise it
+//! is `unknown`, never a guess.
+
+mod front;
+mod pane;
+
+use std::{
+    ffi::OsString,
+    path::{Path, PathBuf},
+    process::Stdio,
+    sync::Arc,
+    time::Duration,
+};
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::{
+    proto::ErrorBody,
+    runtime::{ActionSpec, CallResult, Runtime, err, params},
+    sync::LockExt,
+};
+
+pub const SPECS: &[ActionSpec] = &[
+    ActionSpec {
+        name: "kube.contexts",
+        description: "Kubernetes contexts from your kubeconfig files: each one's cluster, user name and default namespace, and the current context. Read locally with your kubectl (`kubectl config view`); only names are kept and no cluster is called",
+        scope: "read",
+        params: "{}",
+    },
+    ActionSpec {
+        name: "kube.open_pane",
+        description: "Open a shell pane on a Kubernetes context (and optionally namespace) without changing your kubeconfig or its current context: the pane gets its own KUBECONFIG that selects the context. Splits the focused pane (dir right|down) or opens a tab",
+        scope: "control",
+        params: "{context, namespace?, dir?:right|down, tab?:bool}",
+    },
+    ActionSpec {
+        name: "kube.pane_context",
+        description: "The Kubernetes context and namespace a pane is on, and how that is known (open_pane, process_environment), or unknown. Resolved when asked; nothing is watched",
+        scope: "read",
+        params: "{pane}",
+    },
+];
+
+pub fn handles(m: &str) -> bool {
+    SPECS.iter().any(|s| s.name == m)
+}
+
+/// Launch record of a pane `kube.open_pane` started (kept in the session's metadata).
+#[derive(Clone, Debug)]
+pub struct PaneKube {
+    pub context: String,
+    pub namespace: Option<String>,
+    /// The pane's front kubeconfig, removed when the session ends.
+    pub file: PathBuf,
+}
+
+/// Removes the front file of a session that ended (see `Runtime::end_session`).
+pub(crate) fn session_ended(k: &PaneKube) {
+    front::remove(&k.file);
+}
+
+/// How long one `kubectl config view` may take (it reads local files only).
+const KUBECTL_TIMEOUT: Duration = Duration::from_secs(10);
+/// The most output kept from it.
+const KUBECTL_OUTPUT_CAP: usize = 8 << 20;
+/// The most contexts returned.
+const MAX_CONTEXTS: usize = 2048;
+/// Longest context, cluster, user or namespace name kept.
+const MAX_NAME: usize = 1024;
+/// Longest error line passed on from kubectl.
+const MAX_ERROR: usize = 300;
+
+/// One context: names only.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Context {
+    pub name: String,
+    pub cluster: Option<String>,
+    pub user: Option<String>,
+    pub namespace: Option<String>,
+}
+
+/// What Seyal keeps of `kubectl config view -o json`.
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct View {
+    pub current: Option<String>,
+    pub contexts: Vec<Context>,
+}
+
+impl View {
+    fn context(&self, name: &str) -> Option<&Context> {
+        self.contexts.iter().find(|c| c.name == name)
+    }
+}
+
+/// Reads the names out of kubectl's JSON. The `clusters` and `users` sections are not touched.
+pub(crate) fn parse_view(bytes: &[u8]) -> Option<View> {
+    #[derive(Deserialize)]
+    struct Raw {
+        #[serde(default)]
+        contexts: Option<Vec<RawNamed>>,
+        #[serde(rename = "current-context", default)]
+        current: Option<String>,
+    }
+    #[derive(Deserialize)]
+    struct RawNamed {
+        name: String,
+        #[serde(default)]
+        context: Option<RawContext>,
+    }
+    #[derive(Deserialize)]
+    struct RawContext {
+        cluster: Option<String>,
+        user: Option<String>,
+        namespace: Option<String>,
+    }
+    let name = |s: Option<String>| s.filter(|s| !s.is_empty() && s.len() <= MAX_NAME);
+    // Only the keys above are deserialized: serde skips the rest without keeping it.
+    let raw: Raw = serde_json::from_slice(bytes).ok()?;
+    Some(View {
+        current: name(raw.current),
+        contexts: raw
+            .contexts
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|c| !c.name.is_empty() && c.name.len() <= MAX_NAME)
+            .take(MAX_CONTEXTS)
+            .map(|c| {
+                let ctx = c.context;
+                let (cluster, user, namespace) = ctx
+                    .map(|x| (x.cluster, x.user, x.namespace))
+                    .unwrap_or_default();
+                Context {
+                    name: c.name,
+                    cluster: name(cluster),
+                    user: name(user),
+                    namespace: name(namespace),
+                }
+            })
+            .collect(),
+    })
+}
+
+/// Where the kubeconfig list came from.
+#[derive(Clone, Copy)]
+enum Source {
+    Setting,
+    Environment,
+    Default,
+}
+
+impl Source {
+    fn name(self) -> &'static str {
+        match self {
+            Source::Setting => "setting",
+            Source::Environment => "environment",
+            Source::Default => "default",
+        }
+    }
+}
+
+/// A `:`-separated path list, `~/` expanded against `home`, empty entries dropped.
+fn split_paths(list: &str, home: Option<&Path>) -> Vec<PathBuf> {
+    list.split(':')
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .filter_map(|p| match p.strip_prefix("~/") {
+            Some(rest) => home.map(|h| h.join(rest)),
+            None => Some(PathBuf::from(p)),
+        })
+        .collect()
+}
+
+/// The paths joined as a KUBECONFIG value.
+fn join_paths(paths: &[PathBuf]) -> OsString {
+    let mut out = OsString::new();
+    for (i, p) in paths.iter().enumerate() {
+        if i > 0 {
+            out.push(":");
+        }
+        out.push(p);
+    }
+    out
+}
+
+/// Comma-separated or JSON array of names; whitespace trimmed, empties dropped.
+fn list_setting(raw: &str) -> Vec<String> {
+    let list: Vec<String> =
+        serde_json::from_str(raw).unwrap_or_else(|_| raw.split(',').map(str::to_owned).collect());
+    list.into_iter()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+fn home() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .filter(|h| !h.is_empty())
+        .map(PathBuf::from)
+}
+
+/// A Kubernetes namespace: a DNS label (RFC 1123), at most 63 characters.
+fn namespace_ok(ns: &str) -> bool {
+    let b = ns.as_bytes();
+    !b.is_empty()
+        && b.len() <= 63
+        && b.iter()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-')
+        && b[0] != b'-'
+        && b[b.len() - 1] != b'-'
+}
+
+impl Runtime {
+    pub(crate) fn kube_call(self: &Arc<Self>, m: &str, p: Value) -> CallResult {
+        match m {
+            "kube.contexts" => {
+                #[derive(Deserialize)]
+                #[serde(deny_unknown_fields)]
+                struct None_ {}
+                let _: None_ = params(p)?;
+                let (paths, source) = self.kube_paths();
+                let view = self.kube_view(&join_paths(&paths), None)?;
+                let missing: Vec<&PathBuf> = paths.iter().filter(|p| !p.exists()).collect();
+                Ok(json!({
+                    "current_context": view.current,
+                    "contexts": view.contexts.iter().map(|c| json!({
+                        "name": c.name, "cluster": c.cluster, "user": c.user,
+                        "namespace": c.namespace,
+                        "current": view.current.as_deref() == Some(c.name.as_str()),
+                    })).collect::<Vec<_>>(),
+                    "kubeconfig": paths,
+                    "kubeconfig_source": source.name(),
+                    "missing": missing,
+                }))
+            }
+            "kube.open_pane" => self.kube_open_pane(p),
+            "kube.pane_context" => pane::pane_context(self, p),
+            other => Err(err("unknown_method", format!("no action {other}"))),
+        }
+    }
+
+    /// The user's kubeconfig files: the `kube.kubeconfig` setting, else Core's KUBECONFIG, else
+    /// `~/.kube/config`.
+    fn kube_paths(&self) -> (Vec<PathBuf>, Source) {
+        let home = home();
+        let set = split_paths(&self.setting_str("kube.kubeconfig"), home.as_deref());
+        if !set.is_empty() {
+            return (set, Source::Setting);
+        }
+        let env = std::env::var("KUBECONFIG").unwrap_or_default();
+        let env = split_paths(&env, None);
+        if !env.is_empty() {
+            return (env, Source::Environment);
+        }
+        let default = home
+            .map(|h| vec![h.join(".kube").join("config")])
+            .unwrap_or_default();
+        (default, Source::Default)
+    }
+
+    /// Runs `kubectl config view -o json` with `kubeconfig` as KUBECONFIG (and `home` as HOME
+    /// when given) and keeps the names. Local files only: no cluster call, no auth plugin.
+    fn kube_view(&self, kubeconfig: &OsString, home: Option<&str>) -> Result<View, ErrorBody> {
+        let tool = self.setting_str("kube.kubectl_path");
+        let tool = if tool.trim().is_empty() {
+            "kubectl".to_owned()
+        } else {
+            tool.trim().to_owned()
+        };
+        let mut c = crate::childenv::command(&tool);
+        c.args(["config", "view", "-o", "json"])
+            .env("KUBECONFIG", kubeconfig)
+            .stdin(Stdio::null());
+        if let Some(h) = home {
+            c.env("HOME", h);
+        }
+        crate::childenv::clean(&mut c);
+        let ran =
+            crate::childenv::run_output(c, KUBECTL_TIMEOUT, KUBECTL_OUTPUT_CAP).map_err(|e| {
+                err(
+                    "unavailable",
+                    format!("could not run {tool} (set kube.kubectl_path): {e}"),
+                )
+            })?;
+        if ran.timed_out {
+            return Err(err(
+                "timeout",
+                format!("{tool} config view did not finish in time"),
+            ));
+        }
+        if !ran.complete {
+            return Err(err(
+                "too_large",
+                format!("{tool} config view said too much"),
+            ));
+        }
+        if ran.code != Some(0) {
+            let text = String::from_utf8_lossy(&ran.stderr);
+            let first = text.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
+            let first = crate::platform::clip(first.trim(), MAX_ERROR);
+            return Err(err(
+                "invalid_state",
+                format!("{tool} could not read the kubeconfig: {first}"),
+            ));
+        }
+        parse_view(&ran.stdout).ok_or_else(|| {
+            err(
+                "invalid_state",
+                format!("{tool} config view gave an answer Seyal does not understand"),
+            )
+        })
+    }
+
+    fn kube_open_pane(self: &Arc<Self>, p: Value) -> CallResult {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Open {
+            context: String,
+            namespace: Option<String>,
+            dir: Option<String>,
+            #[serde(default)]
+            tab: bool,
+        }
+        let a: Open = params(p)?;
+        if a.context.is_empty() || a.context.len() > MAX_NAME || a.context.contains('\0') {
+            return Err(err("invalid_params", "context must name a context"));
+        }
+        if let Some(ns) = &a.namespace
+            && !namespace_ok(ns)
+        {
+            return Err(err(
+                "invalid_params",
+                "namespace must be a Kubernetes namespace name (lowercase letters, digits and -, at most 63)",
+            ));
+        }
+        let dir = match a.dir.as_deref() {
+            None | Some("right") => "right",
+            Some("down") => "down",
+            Some(_) => return Err(err("invalid_params", "dir must be right or down")),
+        };
+        let (paths, _) = self.kube_paths();
+        let view = self.kube_view(&join_paths(&paths), None)?;
+        let ctx = view.context(&a.context).cloned().ok_or_else(|| {
+            err(
+                "not_found",
+                format!("no context {} in your kubeconfig", a.context),
+            )
+        })?;
+        if a.namespace.is_some() && (ctx.cluster.is_none() || ctx.user.is_none()) {
+            return Err(err(
+                "invalid_params",
+                "a namespace can be chosen only for a context that names its cluster and user",
+            ));
+        }
+        let dir_path = self
+            .st
+            .dir
+            .as_ref()
+            .map(|d| d.join("kube"))
+            .ok_or_else(|| err("unsupported", "kube.open_pane needs a state directory"))?;
+        // One open at a time: the sweep must not take a file whose session is still starting.
+        let _serial = front::serial();
+        let live = self
+            .st
+            .meta
+            .locked()
+            .values()
+            .filter_map(|m| m.kube.as_ref().map(|k| k.file.clone()))
+            .collect();
+        front::sweep(&dir_path, &live);
+        let file = front::write(&dir_path, &ctx, a.namespace.as_deref())
+            .map_err(|e| err("io", format!("could not write the pane's kubeconfig: {e}")))?;
+        let kubeconfig = join_paths(
+            &std::iter::once(file.clone())
+                .chain(paths)
+                .collect::<Vec<_>>(),
+        );
+        let Some(kubeconfig) = kubeconfig.to_str().map(str::to_owned) else {
+            front::remove(&file);
+            return Err(err("invalid_params", "kubeconfig paths must be UTF-8"));
+        };
+        let made = match self.kube_spawn(dir, a.tab, &kubeconfig) {
+            Ok(made) => made,
+            Err(e) => {
+                front::remove(&file);
+                return Err(e);
+            }
+        };
+        let pane = made["pane"].as_str().unwrap_or_default().to_owned();
+        let session = made["session"].as_str().unwrap_or_default().to_owned();
+        let record = PaneKube {
+            context: ctx.name.clone(),
+            namespace: a.namespace.clone(),
+            file: file.clone(),
+        };
+        let recorded = {
+            let mut meta = self.st.meta.locked();
+            // A session that already ended took its record with it: drop the file now.
+            match meta.get_mut(&session) {
+                Some(m) if self.session(&session).is_some() => {
+                    m.kube = Some(record);
+                    true
+                }
+                _ => false,
+            }
+        };
+        if !recorded {
+            front::remove(&file);
+            return Err(err("not_found", "the new pane ended before it started"));
+        }
+        self.call("pane.focus", json!({"pane": pane}))?;
+        Ok(
+            json!({"pane": pane, "session": session, "context": ctx.name,
+            "namespace": a.namespace.or(ctx.namespace), "kubeconfig_front": file}),
+        )
+    }
+
+    /// Splits the pane the caller works in (else the focused one), or opens a tab, with the
+    /// pane's KUBECONFIG. The placement follows `pane.new`.
+    fn kube_spawn(self: &Arc<Self>, dir: &str, tab: bool, kubeconfig: &str) -> CallResult {
+        let env = json!({"KUBECONFIG": kubeconfig});
+        let source = crate::pane_spawn::origin();
+        let (workspace, focus) = if let Some(source) = source {
+            let (workspace, _, _, _) = self
+                .tab_of_pane_id(&source.pane)
+                .ok_or_else(|| err("not_found", "the source pane is no longer attached"))?;
+            (Some(workspace), Some(source.pane))
+        } else {
+            let m = self.model.locked();
+            let ws = m.workspaces.get(m.active_workspace);
+            let focus = ws
+                .and_then(|w| w.tabs.get(w.active_tab))
+                .and_then(|t| t.focus.clone());
+            (ws.map(|w| w.id.clone()), focus)
+        };
+        match (focus, tab) {
+            (Some(pane), false) => {
+                self.call("pane.split", json!({"pane": pane, "dir": dir, "env": env}))
+            }
+            _ => {
+                let workspace = match workspace {
+                    Some(w) => w,
+                    None => self.call("workspace.create", json!({"name": "main"}))?["workspace"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_owned(),
+                };
+                self.call("tab.create", json!({"workspace": workspace, "env": env}))
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_names_are_read_from_kubectl_output() {
+        let out = br#"{"kind":"Config","clusters":[{"name":"c","cluster":{"server":"https://x","certificate-authority-data":"DATA+OMITTED"}}],
+            "users":[{"name":"u","user":{"exec":{"command":"x","args":["CANARY"],"env":[{"name":"S","value":"CANARY"}]}}}],
+            "contexts":[{"name":"dev","context":{"cluster":"c","user":"u","namespace":"a"}},{"name":"bare","context":{}},{"name":""}],
+            "current-context":"dev"}"#;
+        let v = parse_view(out).unwrap();
+        assert_eq!(v.current.as_deref(), Some("dev"));
+        assert_eq!(
+            v.contexts,
+            [
+                Context {
+                    name: "dev".into(),
+                    cluster: Some("c".into()),
+                    user: Some("u".into()),
+                    namespace: Some("a".into())
+                },
+                Context {
+                    name: "bare".into(),
+                    cluster: None,
+                    user: None,
+                    namespace: None
+                },
+            ]
+        );
+        assert!(!format!("{v:?}").contains("CANARY"));
+        let empty = parse_view(br#"{"contexts":null,"current-context":""}"#).unwrap();
+        assert_eq!(empty, View::default());
+        assert!(parse_view(b"not json").is_none());
+    }
+
+    #[test]
+    fn paths_split_like_kubeconfig() {
+        let home = Path::new("/h");
+        assert_eq!(
+            split_paths(" ~/a: /b ::", Some(home)),
+            [PathBuf::from("/h/a"), PathBuf::from("/b")]
+        );
+        assert!(split_paths("~/a", None).is_empty());
+        assert_eq!(
+            join_paths(&[PathBuf::from("/a"), PathBuf::from("/b")]),
+            "/a:/b"
+        );
+        assert_eq!(list_setting("kubectl, k9s,,"), ["kubectl", "k9s"]);
+        assert_eq!(list_setting(r#"["oc"]"#), ["oc"]);
+    }
+
+    #[test]
+    fn namespaces_are_dns_labels() {
+        for ok in ["a", "team-a", "x1"] {
+            assert!(namespace_ok(ok), "{ok}");
+        }
+        for bad in ["", "-a", "a-", "A", "a_b", "a/b", &"a".repeat(64)] {
+            assert!(!namespace_ok(bad), "{bad}");
+        }
+    }
+}

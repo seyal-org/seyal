@@ -31,7 +31,7 @@ pub(super) const SPECS: &[ActionSpec] = &[
         name: "tab.create",
         description: "New tab with one pane running a new session",
         scope: "control",
-        params: "{workspace, name?, argv?, cols?, rows?, cwd?}",
+        params: "{workspace, name?, argv?, cols?, rows?, cwd?, env?:object}",
     },
     ActionSpec {
         name: "tab.close",

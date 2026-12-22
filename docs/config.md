@@ -391,6 +391,17 @@ See [consent hardening](design/consent-hardening.md), [security](security.md) an
 | `core.restore` | `"on"` | app data | Recreate the saved layout with new shells when the daemon starts |
 | `core.restore_card` | `true` | app data | After a restart, ask once whether to start each program that can be resumed (nothing starts unless chosen) |
 
+### Kubernetes
+
+Used by `kube.contexts`, `kube.open_pane` and `kube.pane_context` (see [runtime](runtime.md#kubernetes-contexts)). They are not shown in the Settings window. (**Not in release 2026.12.16**)
+
+| Key | Default | Saved by the Settings window to | What it does |
+| --- | --- | --- | --- |
+| `kube.kubectl_path` | `"kubectl"` | app data | The kubectl Seyal runs to list contexts (`kubectl config view`, which reads only local files, runs no auth plugin and never calls a cluster): a name looked up on PATH or an absolute path (**Not in release 2026.12.16**) |
+| `kube.kubeconfig` | `""` | app data | Kubeconfig files to read, separated by `:` like `KUBECONFIG` (`~/` is the home folder). Empty uses `KUBECONFIG` from Seyal's environment, else `~/.kube/config` (**Not in release 2026.12.16**) |
+| `kube.tools` | `"kubectl,k9s,helm,oc"` | app data | Program names (comma separated or a JSON array; matched by name) whose context `kube.pane_context` reads from their start environment when one runs in front of a pane's shell. Add the cluster tools you use (**Not in release 2026.12.16**) |
+| `kube.context_env` | `""` | app data | Environment variable names (comma separated) that name the context in your setup, checked before the kubeconfig's current context. Empty: none (**Not in release 2026.12.16**) |
+
 ### Limits
 
 Set these limits in the config file. Some also appear in Settings, such as the timeline limits under Advanced.
