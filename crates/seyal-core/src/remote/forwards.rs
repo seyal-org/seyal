@@ -83,6 +83,7 @@ impl Runtime {
             ));
         }
         let flag = if reverse { "-R" } else { "-L" };
+        // census: forward.open
         let mut cmd = crate::childenv::command(ssh::program());
         cmd.args(ssh::argv_forward(
             &prof,
@@ -184,6 +185,7 @@ impl Runtime {
             .map_err(|e| err("internal", e))?
             .join(format!("f{n}.sock"));
         let spec = format!("{}:{remote}", local.display());
+        // census: forward.socket
         let mut cmd = crate::childenv::command(ssh::program());
         cmd.args(ssh::argv_forward(
             &prof,

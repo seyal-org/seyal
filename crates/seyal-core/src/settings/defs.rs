@@ -855,6 +855,18 @@ pub const DEFS: &[Def] = &[
         description: "Allow clipboard writes that come from a remote origin",
     },
     Def {
+        key: "remote.activity_max_bytes",
+        kind: Kind::Int(65_536, 67_108_864),
+        default: || json!(4_194_304),
+        description: "Largest size of the local record of remote activity; the oldest entries are dropped first",
+    },
+    Def {
+        key: "remote.activity_max_days",
+        kind: Kind::Int(1, 3650),
+        default: || json!(90),
+        description: "Days the local record of remote activity keeps an entry",
+    },
+    Def {
         key: "remote.stale_secs",
         kind: Kind::Int(5, 86_400),
         default: || json!(60),

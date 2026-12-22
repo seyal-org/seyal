@@ -150,6 +150,18 @@ pub const SPECS: &[ActionSpec] = &[
         "{label, kind:'device'|'agent', subject, scopes?:[read|input|task|control], sessions?:[id], panes?:[id], hosts?:[id], ttl_secs, profile?:mcp|agent_hook|plugin, actions?:[remote.open_session], single_use?:bool, confirm?:bool, digest?, clipboard?:[read|write]}",
     ),
     spec("token.list", "Tokens (no secrets)", "approve", "{}"),
+    spec(
+        "activity.remote_list",
+        "The local record of remote activity, newest first: who asked (person or agent grant), host, the exact command, API method or transfer paths (credentials masked), outcome, bytes and idempotency key. Never output or pane input. Reports unreadable lines as damaged",
+        "read",
+        "{host_id?, caller?:'person'|'agent'|<grant id>, since?:ms, limit?=100}",
+    ),
+    spec(
+        "activity.remote_export",
+        "The local record of remote activity as JSON Lines, oldest first, one page per call: pass the reply's next as after for the next page (null when done)",
+        "read",
+        "{host_id?, caller?:'person'|'agent'|<grant id>, since?:ms, after?:seq}",
+    ),
     spec("token.revoke", "Revoke a token", "approve", "{token_id}"),
 ];
 
