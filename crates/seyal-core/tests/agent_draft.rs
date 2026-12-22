@@ -421,3 +421,111 @@ fn an_answer_refuses_when_the_screen_shows_a_draft_the_dialog_is_not() {
         .unwrap_err();
     assert_eq!(e.code, "person_draft", "{}", e.message);
 }
+
+/// The approval route's input gate and the draft guard stand side by side: an open prompt is
+/// refused as `denied` (waiting on an approval prompt), a draft as `person_draft`, and an
+/// approver is refused by neither for the prompt.
+#[test]
+fn the_approval_gate_and_the_draft_guard_refuse_for_their_own_reasons() {
+    use seyal_core::{client::Client, server};
+    let rt = Runtime::new();
+    ok(
+        &rt,
+        "settings.set",
+        json!({"key": "agents.spawn_max_children", "value": 64}),
+    );
+    let dir = std::env::temp_dir().join(format!(
+        "sad{}-{:x}",
+        std::process::id(),
+        common::unique_id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    let sock = dir.join("core.sock");
+    let (rt2, s2) = (rt.clone(), sock.clone());
+    thread::spawn(move || server::serve_with(rt2, &s2, &[]).unwrap());
+    common::wait_ready(&sock);
+    let pane = ok(
+        &rt,
+        "pane.new",
+        json!({"argv":["/bin/sh","-c","printf 'TOK=%s\\n' \"$SEYAL_PANE_TOKEN\"; sleep 600"]}),
+    );
+    let token = until("token", || {
+        let t = ok(&rt, "session.read", json!({"session": pane["session"]}));
+        t["text"]
+            .as_str()?
+            .split("TOK=")
+            .nth(1)
+            .and_then(|x| x.split_whitespace().next())
+            .filter(|x| x.starts_with("syt_"))
+            .map(String::from)
+    });
+    let mut orch = Client::connect(&sock).unwrap();
+    orch.call("core.auth", json!({"token": token})).unwrap();
+    let child = |orch: &mut Client, name: &str, kind: &str, script: &str| {
+        orch.call(
+            "agent.start",
+            json!({"name": name, "kind": kind, "argv": ["/bin/sh", "-c", script],
+                "placement": "split", "focus": false}),
+        )
+        .unwrap_or_else(|e| panic!("start {name}: {e}"));
+    };
+    // One child asks for approval; one only waits at an input line with a person's draft.
+    child(
+        &mut orch,
+        "asking",
+        "gemini",
+        "printf 'Bash: ls\\nDo you want to proceed? (y/n)\\n'; while read a; do echo GOT:$a; done; sleep 60",
+    );
+    child(
+        &mut orch,
+        "drafty",
+        "claude",
+        "printf '> '; while IFS= read -r l; do echo \"got: $l\"; printf '> '; done",
+    );
+    until("asking is blocked", || {
+        (ok(&rt, "agent.get", json!({"agent": "asking"}))["state"] == "blocked").then_some(())
+    });
+    until("drafty prompt", || {
+        screen(&rt, "drafty")
+            .trim_end()
+            .ends_with('>')
+            .then_some(())
+    });
+    person_types(&rt, "drafty", "half");
+    past_grace();
+    let (asking, drafty) = (session(&rt, "asking"), session(&rt, "drafty"));
+    // A connection narrowed to read and input: not an approver, not tied to one pane.
+    let mut orch = Client::connect(&sock).unwrap();
+    orch.call("core.restrict", json!({"scopes": ["read", "input"]}))
+        .unwrap();
+    for (m, p) in [
+        ("session.send_text", json!({"session": asking, "text": "y"})),
+        ("agent.keys", json!({"agent": "asking", "keys": ["y"]})),
+    ] {
+        let e = orch.call(m, p).unwrap_err().to_string();
+        assert!(e.contains("waiting on an approval prompt"), "{m}: {e}");
+        assert!(!e.contains("person_draft"), "{m}: {e}");
+    }
+    for (m, p) in [
+        (
+            "session.send_text",
+            json!({"session": drafty, "text": "AUTOMATED"}),
+        ),
+        ("agent.keys", json!({"agent": "drafty", "keys": ["Enter"]})),
+    ] {
+        let e = orch.call(m, p).unwrap_err().to_string();
+        assert!(e.contains("person_draft"), "{m}: {e}");
+        assert!(!e.contains("approval prompt"), "{m}: {e}");
+    }
+    let s = screen(&rt, "drafty");
+    assert!(
+        s.contains("half") && !s.contains("AUTOMATED") && !s.contains("got:"),
+        "{s}"
+    );
+    assert_eq!(
+        ok(&rt, "agent.get", json!({"agent": "drafty"}))["person_draft"],
+        true
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
