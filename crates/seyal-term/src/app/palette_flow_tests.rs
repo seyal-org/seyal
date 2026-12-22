@@ -954,7 +954,7 @@ fn spread(mut ms: Vec<f64>) -> (f64, f64) {
 
 /// Palette latency at scale (#145). Prints the figures (`--nocapture`); the budgets are loose
 /// multiples of the reference run, so a loaded host passes and an order-of-magnitude regression
-/// fails. Figures and hardware are recorded in `docs/perf-harness.md`.
+/// fails. Figures and hardware are recorded in `docs/perf-core.md`.
 #[test]
 fn the_palette_stays_responsive_with_many_panes_and_many_rows() {
     // 40 panes: the jump list holds every tab, and each typed letter asks Core again.

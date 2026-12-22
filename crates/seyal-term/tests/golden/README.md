@@ -1,6 +1,6 @@
 # Golden scenes
 
-Small captures of the window chrome (640×400 at 1×, plus compact, large and 2× scenes), compared by `tests/golden.rs` within a tolerance (0.5% of pixels, 24 levels per channel).
+Small captures of the window chrome (640×400 at 1×, plus compact, large and 400×260 at 2×; eleven scenes), compared by `tests/golden.rs` within a tolerance (0.5% of pixels, 24 levels per channel).
 
 Generated on Apple M5 Pro (Metal, hardware adapter) with the fonts installed on that Mac. The adapter name is in `ADAPTER`; on any other adapter, or a software one, the scenes are skipped and counted as skipped, never compared. Fonts and the adapter change pixels, so these images are not a cross-machine reference.
 

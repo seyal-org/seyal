@@ -33,8 +33,7 @@ fn golden_dir() -> PathBuf {
 
 /// Runs one script with a neutral private HOME and prompt (no account or machine name in the
 /// picture). `None`, recorded as skipped, when there is no GPU adapter.
-fn run(tag: &str, size: &str, scale: &str, steps: Vec<Value>) -> Option<Capture> {
-    let dir = common::unique_dir(tag);
+fn run(dir: PathBuf, tag: &str, size: &str, scale: &str, steps: Vec<Value>) -> Option<Capture> {
     let home = dir.join("home");
     std::fs::create_dir_all(&home).unwrap();
     std::fs::write(home.join(".profile"), "PS1='seyal$ '\n").unwrap();
@@ -180,7 +179,6 @@ fn check(capture: &Capture, scene: &str) {
 }
 
 fn shot(dir: &str, name: &str) -> Value {
-    // The runner resolves the path at run time; a placeholder is replaced below.
     json!({"snapshot": format!("{dir}/{name}.png")})
 }
 
@@ -200,20 +198,13 @@ fn busy() -> Value {
     json!({"type":"text","session":"focused","text":"printf 'line %s\\n' 1 2 3 4 5 6\n"})
 }
 
-/// Runs a scene group: `build(dir)` returns the steps, each ending a scene with a snapshot.
+/// Runs a scene group: `build(dir)` returns the steps, each scene ending with a snapshot into
+/// `dir`; every named scene is then compared with its baseline.
 fn group(tag: &str, size: &str, scale: &str, scenes: &[&str], build: impl Fn(&str) -> Vec<Value>) {
-    // The scene directory is only known once created, so make it first and reuse it.
-    let dir = common::unique_dir(&format!("{tag}-paths"));
-    let dir_text = dir.to_string_lossy().to_string();
-    let steps = build(&dir_text);
-    let Some(capture) = run(tag, size, scale, steps) else {
+    let dir = common::unique_dir(tag);
+    let steps = build(&dir.to_string_lossy());
+    let Some(capture) = run(dir, tag, size, scale, steps) else {
         return;
-    };
-    // Scenes were written into `dir_text`; wrap them as a capture from that folder.
-    let capture = Capture {
-        dir,
-        adapter: capture.adapter,
-        hardware: capture.hardware,
     };
     for scene in scenes {
         check(&capture, scene);
@@ -286,10 +277,43 @@ fn compact_large_and_high_density_windows_match_their_baselines() {
         s.push(shot(d, "large-2panes"));
         s
     });
-    group("golden-2x", "400x260", "2", &["dark-1pane-2x"], |d| {
-        vec![json!({"wait_ms":500}), shot(d, "dark-1pane-2x")]
-    });
+    group(
+        "golden-2x-dark",
+        "400x260",
+        "2",
+        &["dark-1pane-2x", "dark-2panes-busy-2x"],
+        |d| {
+            let mut s = vec![json!({"wait_ms":500}), shot(d, "dark-1pane-2x")];
+            grow_to(&mut s, 1, 2);
+            s.push(busy());
+            s.push(json!({"wait_ms":300}));
+            s.push(shot(d, "dark-2panes-busy-2x"));
+            s
+        },
+    );
+    group(
+        "golden-2x-light",
+        "400x260",
+        "2",
+        &["light-1pane-2x"],
+        |d| {
+            vec![
+                json!({"action":"settings.set","params":{"key":"term.theme","value":"light"}}),
+                json!({"action":"settings.set","params":{"key":"ui.appearance","value":"light"}}),
+                json!({"wait_ms":500}),
+                shot(d, "light-1pane-2x"),
+            ]
+        },
+    );
 }
+
+/// Bands (x0, y0, x1, y1) round the left pane's card in the 640x400 scene: its four edges.
+const PANE_EDGE: [(u32, u32, u32, u32); 4] = [
+    (256, 56, 440, 64),
+    (256, 384, 440, 392),
+    (256, 64, 264, 384),
+    (436, 64, 444, 384),
+];
 
 fn luma(p: [u8; 3]) -> i32 {
     (299 * i32::from(p[0]) + 587 * i32::from(p[1]) + 114 * i32::from(p[2])) / 1000
@@ -300,9 +324,9 @@ fn luma(p: [u8; 3]) -> i32 {
 #[test]
 fn focus_is_visible_in_greyscale() {
     for (tag, theme) in [("focus-dark", "dark"), ("focus-light", "light")] {
-        let dir = common::unique_dir(&format!("{tag}-paths"));
+        let dir = common::unique_dir(tag);
         let d = dir.to_string_lossy().to_string();
-        let mut steps = vec![
+        let steps = vec![
             json!({"action":"settings.set","params":{"key":"term.theme","value":theme}}),
             json!({"action":"settings.set","params":{"key":"ui.appearance","value":theme}}),
             json!({"wait_ms":400}),
@@ -313,28 +337,40 @@ fn focus_is_visible_in_greyscale() {
             shot(&d, "left"),
             json!({"action":"pane.focus_directional","params":{"direction":"right"}}),
             json!({"wait_ms":400}),
+            shot(&d, "right"),
         ];
-        steps.push(json!({"wait_ms":100}));
-        let Some(_) = run(tag, "640x400", "1", {
-            let mut s = steps.clone();
-            s.push(shot(&d, "right"));
-            s
-        }) else {
+        if run(dir.clone(), tag, "640x400", "1", steps).is_none() {
             return;
-        };
+        }
         let (left, right) = (load(&dir.join("left.png")), load(&dir.join("right.png")));
+        if let Some(out) = std::env::var_os("SEYAL_GOLDEN_OUT").map(PathBuf::from) {
+            std::fs::create_dir_all(&out).unwrap();
+            save(&out.join(format!("{tag}-left.png")), &left);
+            save(&out.join(format!("{tag}-right.png")), &right);
+        }
         assert_eq!((left.width, left.height), (right.width, right.height));
-        // Pixels whose brightness (not hue) moved by a visible step between the two captures.
-        let moved = left
-            .rgb
+        // The left pane's card edge: a thin band round its outline, where a ring or halo sits
+        // and no text or cursor does. Pixels whose brightness (not hue) moved by a visible step
+        // between focus on it and focus on the other pane.
+        let moved = PANE_EDGE
             .iter()
-            .zip(&right.rgb)
-            .filter(|(a, b)| (luma(**a) - luma(**b)).abs() >= 6)
-            .count();
-        eprintln!("{theme}: {moved} pixels changed brightness with focus");
+            .map(|r| {
+                let mut n = 0;
+                for y in r.1..r.3 {
+                    for x in r.0..r.2 {
+                        let i = (y * left.width + x) as usize;
+                        if (luma(left.rgb[i]) - luma(right.rgb[i])).abs() >= 6 {
+                            n += 1;
+                        }
+                    }
+                }
+                n
+            })
+            .sum::<usize>();
+        eprintln!("{theme}: {moved} edge pixels changed brightness with focus");
         assert!(
-            moved >= 150,
-            "{theme}: moving focus changed only {moved} pixels in greyscale; focus must not rely on colour"
+            moved >= 300,
+            "{theme}: moving focus changed only {moved} pixels on the pane edge in greyscale; focus must not rely on colour"
         );
     }
 }
