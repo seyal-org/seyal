@@ -48,10 +48,8 @@ pub(super) fn parse_programs(raw: &str) -> HashSet<String> {
 /// The identity row. `connection` is `local`, `remote` or `unknown`; `confidence` (`high`,
 /// `medium`, `low`, `none`) says how far `connection` can be trusted, and `connection_basis` why.
 pub(super) fn identity(f: &Facts, remote_programs: &HashSet<String>) -> Value {
-    let (connection, basis, confidence, program, program_source) = if let Some(host) = f.remote_host
-    {
+    let (connection, basis, confidence, program, program_source) = if f.remote_host.is_some() {
         // The destination is known; nothing runs on this machine to inspect.
-        let _ = host;
         ("remote", Some("session_host"), "high", None, None)
     } else if f.exited {
         ("local", Some("session"), "high", None, None)

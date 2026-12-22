@@ -1041,6 +1041,8 @@ pub(super) fn broadcast_badge(scene: &mut UiScene, header: Rect, colors: ChromeC
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn a_guessed_remote_pane_says_likely_remote_in_words_at_every_density() {
         use HeaderDensity::*;
@@ -1056,8 +1058,6 @@ mod tests {
         );
         assert_eq!(header_detail(Compact, None, None, false), None);
     }
-
-    use super::*;
 
     #[test]
     fn every_pane_edge_is_a_hairline_ring_and_a_state_edge_keeps_the_border_width() {
