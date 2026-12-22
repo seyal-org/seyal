@@ -24,7 +24,7 @@ Use this when you run in a Seyal pane and the person asks you to start, drive or
 
 ## Seeing what you have
 
-- `agent.list` and `session.list` show you and your descendants only. `layout.get` shows your tab's panes that are yours.
+- `agent.list` and `session.list` show you and your descendants only. `layout.get` lists the panes that are yours (any tab) and the placement rectangles of your own tab.
 - `agent.get {"agent":"worker"}` shows state, source (`reported` or `observed`) and, when blocked, `blocked_prompt`.
 
 ## Panes without an agent

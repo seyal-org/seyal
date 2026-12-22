@@ -420,8 +420,15 @@ fn the_same_orchestration_works_for_every_kind() {
     let rt = Runtime::new();
     let sock = tmp_sock(rt.clone());
     let (_pane, mut c) = orchestrator(&rt, &sock);
-    // Stand-ins (a shell script as the program), not the real programs. A kind only names the
-    // manifest entry; nothing below depends on which one it is.
+    // Stand-ins (a shell script as the program), not the real programs. This proves the pane-token
+    // orchestration path (start, prompt, wait, read, close) is the same whatever kind is named; it
+    // does not prove per-kind state detection (agent_screens.rs and the recorded fixtures do that
+    // where a screen was recorded). The last kind is loaded from a manifest at run time.
+    ok(
+        &rt,
+        "agent.manifest_load",
+        json!({"json": json!({"version":1,"kinds":{"manifest-only-kind":{"command":["manifest-only-kind"]}}}).to_string()}),
+    );
     for kind in [
         "claude",
         "codex",

@@ -325,7 +325,7 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
             }
             return Ok(());
         }
-        "skill" if std::env::args().any(|a| a == "--short") => {
+        "skill" if args.clone().any(|a| a == "--short") => {
             print!("{}", crate::orch_skill::guide());
             return Ok(());
         }

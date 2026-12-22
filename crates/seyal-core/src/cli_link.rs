@@ -3,6 +3,10 @@
 //! The client's own path can change (an app moved, updated or translocated). Panes get a link in
 //! the state directory that always points at the current one, and that directory on `PATH`, so a
 //! tool in a pane can call `seyalctl` or `$SEYAL_CLI` without knowing where the app lives.
+//!
+//! Only the runtime that owns the state directory calls this, and a state directory has one live
+//! owner at a time (`statelock`), so two running builds never rewrite the same link; builds with
+//! their own state directories each have their own.
 
 use std::path::{Path, PathBuf};
 

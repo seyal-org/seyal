@@ -579,16 +579,19 @@ impl Manifest {
         let mut kinds = HashMap::new();
         // Launch-only kinds: a command and nothing more is claimed for them. No preset options,
         // no resume form, until each is exercised.
-        for (i, k) in ["gemini", "opencode", "amp", "pi", "droid", "copilot"]
-            .into_iter()
-            .enumerate()
-        {
-            // Screen rules only where a real screen was recorded (tests/fixtures/screens); the
-            // other kinds read as `unknown` until a manifest adds rules for them.
-            let rules = match k {
-                "opencode" => kind_rules::opencode(),
-                _ => vec![],
-            };
+        // Screen rules only where a real screen was recorded (tests/fixtures/screens); the other
+        // kinds read as `unknown` until a manifest adds rules for them.
+        type Recorded = fn() -> Vec<Rule>;
+        let launch_only: [(&str, Option<Recorded>); 6] = [
+            ("gemini", None),
+            ("opencode", Some(kind_rules::opencode)),
+            ("amp", None),
+            ("pi", None),
+            ("droid", None),
+            ("copilot", None),
+        ];
+        for (i, (k, recorded)) in launch_only.into_iter().enumerate() {
+            let rules = recorded.map(|f| f()).unwrap_or_default();
             kinds.insert(
                 k.to_string(),
                 KindManifest {

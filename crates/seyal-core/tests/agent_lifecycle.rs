@@ -261,7 +261,8 @@ fn an_agent_opens_a_tab_hands_over_work_and_the_result_returns() {
     let own = c.call("agent.list", json!({})).unwrap();
     let rows = own.as_array().unwrap();
     assert!(rows.iter().all(|r| r["agent"] != "a"), "{own}");
-    assert!(rows.iter().all(|r| r["parent"] == "a"), "{own}");
+    assert_eq!(rows.len(), 1, "exactly what this pane started: {own}");
+    assert_eq!(rows[0]["parent"], "a", "{own}");
 
     // The MCP tool does the same with the same pane token.
     let (err, v) = mcp_in_pane(
