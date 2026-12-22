@@ -355,6 +355,12 @@ version = 1
 # stale_secs = 60
 # OpenSSH client config that host.import_ssh_config reads when no path is given (empty: ~/.ssh/config). A file other than ~/.ssh/config is passed to ssh with -F when an imported host connects (text)
 # ssh_config_path = ""
+# The folder Seyal lists SSH keys from (`~/` is your home folder): each `*.pub` with its private key beside it. Seyal never opens the private key (text)
+# ssh_key_dir = "~/.ssh"
+# The ssh-keygen program Seyal runs to describe keys and, in a pane, to create one: a name looked up on PATH or an absolute path (text)
+# ssh_keygen_path = "ssh-keygen"
+# The ssh-add program Seyal runs to list agent keys and, in a pane, to add one: a name looked up on PATH or an absolute path (text)
+# ssh_add_path = "ssh-add"
 
 [kube]
 # The kubectl program Seyal runs to list Kubernetes contexts (`kubectl config view`, which reads only local files and never calls a cluster): a name looked up on PATH or an absolute path (text)

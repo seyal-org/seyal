@@ -97,6 +97,8 @@ mod cancel_audit_tests;
 mod connections;
 #[path = "connections_forwards.rs"]
 mod connections_forwards;
+#[path = "connections_keys.rs"]
+mod connections_keys;
 #[path = "connections_list.rs"]
 mod connections_list;
 #[cfg(test)]

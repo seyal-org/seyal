@@ -109,6 +109,7 @@ Offscreen captures of a synthetic Git repository at `~/demo`.
 | 22 hosts: Live, Favorites, Recent (three opened through an `ssh` stub, so no ssh runs), then groups | [many](connections/many.png) |
 | Search `db`: ranked matches, no captions | [search](connections/search.png) |
 | Group sections in name order | [groups](connections/groups.png) |
+| SSH Keys view: three throwaway keys made in the private home, one loaded into a private agent | [keys](connections/keys.png) |
 
 Forwards view (CONN-005), made by `connections/capture-forwards.sh` with an `ssh` stand-in that plays only the local control connection:
 

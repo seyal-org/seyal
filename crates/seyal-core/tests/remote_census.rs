@@ -87,6 +87,12 @@ const TERM_CALLS: &[(&str, &str, usize, &str)] = &[
         "the scene runner's own step (a screenshot fixture, never at runtime)",
     ),
     (
+        "connections_keys.rs",
+        "sshkey.list",
+        1,
+        "Keys view opened by the person (a refresh opens it again): local tools only, no remote command",
+    ),
+    (
         "connections.rs",
         "host.status",
         2,

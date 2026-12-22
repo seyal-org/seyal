@@ -87,7 +87,7 @@ Save the SSH hostname and account you already use. Replace the example values wi
 seyal --ctl host.add '{"label":"Project server","host":"build.example.com","user":"alice"}'
 ```
 
-The reply carries a `host_id` such as `h1`. Add `"port"`, `"identity_file"` or `"forward_agent":true` when you need them. For a saved-host pane, `forward_agent` controls agent forwarding. False (the default) passes `-a`, even if SSH config says `ForwardAgent yes`. True passes `-A`. Other applicable SSH config settings still apply. (**Not in release 2026.12.16**) Saving a host connects to nothing and trusts nothing. `host.list` shows saved hosts and their last known state without touching the network.
+The reply carries a `host_id` such as `h1`. Add `"port"`, `"identity_file"` or `"forward_agent":true` when you need them. Add `"identities_only":true` to offer that host only the key files you name (SSH's `IdentitiesOnly`), not every key loaded in your agent. (**Not in release 2026.12.16**) For a saved-host pane, `forward_agent` controls agent forwarding. False (the default) passes `-a`, even if SSH config says `ForwardAgent yes`. True passes `-A`. Other applicable SSH config settings still apply. (**Not in release 2026.12.16**) Saving a host connects to nothing and trusts nothing. `host.list` shows saved hosts and their last known state without touching the network.
 
 ### Import hosts from your SSH config
 
@@ -197,6 +197,41 @@ protected = true
 ```
 
 A table with a bad value is left out whole and listed by `seyal --ctl config check`. See the [Connections settings](/configure/config-reference/#connections).
+
+## SSH keys
+
+Seyal has no key store, and it never stores a private key or a passphrase. Your keys stay where they already are: key files in `~/.ssh`, your SSH agent (including a password manager's or a hardware key's agent), the macOS Keychain through `ssh-add --apple-use-keychain`, and your kubeconfig for Kubernetes. Seyal shows them and runs your own `ssh-keygen` and `ssh-add` for you. (**Not in release 2026.12.16**)
+
+Open the Connections popover and choose **SSH Keys…** to see:
+
+- each key pair in your key folder, with its type, fingerprint and comment;
+- whether the key has a passphrase and whether an agent holds it;
+- which saved hosts would offer it.
+
+**Create SSH Key…** opens a pane running `ssh-keygen` for a new Ed25519 key, and you type the passphrase there. **Add to Agent** opens a pane running `ssh-add` for a key, and on a Mac it also saves the passphrase in your Keychain. A passphrase goes straight from you to the tool and never passes through Seyal. (**Not in release 2026.12.16**)
+
+The same actions work from the CLI or an agent:
+
+```sh
+seyal --ctl sshkey.list
+seyal --ctl sshkey.generate '{"comment":"laptop","pane":"PANE_ID","placement":"split"}'
+seyal --ctl sshkey.add_to_agent '{"file":"~/.ssh/id_ed25519","pane":"PANE_ID","placement":"split"}'
+```
+
+- `sshkey.generate` refuses a file that already exists, or whose `.pub` exists. Without `file` it picks the first free name: `id_ed25519`, then `id_ed25519_2`, and so on.
+- `type` can be `ed25519` (the default), `ecdsa` or `rsa`, with `bits` for the last two.
+- `keychain:true` on `sshkey.add_to_agent` works on macOS only.
+
+(**Not in release 2026.12.16**)
+
+Listing keys runs only programs on this computer, and nothing in the background:
+
+- `ssh-keygen -l` reads each `.pub` file.
+- `ssh-keygen -y` with an empty passphrase tells whether a private key has one. Seyal discards its output and never opens the private key file itself.
+- `ssh-add -l` asks your agent which keys it holds.
+- `ssh -G` prints what your SSH config gives each saved host, without connecting.
+
+The agent is the one in `SSH_AUTH_SOCK`, plus any `IdentityAgent` socket your SSH config names for a saved host (an external agent). Seyal lists keys from `~/.ssh` unless you set `remote.ssh_key_dir`. Set `remote.ssh_keygen_path` and `remote.ssh_add_path` to use other programs. (**Not in release 2026.12.16**)
 
 ## Preview a service on that machine
 

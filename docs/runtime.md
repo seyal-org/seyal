@@ -170,3 +170,13 @@ Seyal runs nothing on a remote machine unless a person, or an agent holding a gr
   2. Otherwise the launch record.
   3. Otherwise `unknown`.
 
+## 7. SSH keys (CONN-010)
+
+Seyal keeps no key store (#410). `sshkey.list` reports each key pair in `remote.ssh_key_dir` (a `*.pub` with its private file beside it; at most 64, the rest counted in `omitted`), the agents and the saved hosts that would offer each key. It runs local tools only, each bounded to 5 s, with 20 s for the whole listing:
+
+- `ssh-keygen -l -f <pub>` for the type, bits, fingerprint and comment.
+- `ssh-keygen -y -P '' -f <private>` for the passphrase verdict (`set`, `none` or `unknown`). Its stdout is dropped and Seyal never opens the private file itself.
+- `ssh-add -l` against `SSH_AUTH_SOCK` and each distinct `IdentityAgent` socket named by a saved host's config (at most 8 agents).
+- `ssh -G` per saved host, with the profile's own options. It evaluates the local config and connects to nothing (the `sshkey.list` row above).
+
+`sshkey.generate` and `sshkey.add_to_agent` place a pane like `remote.open_session` (`pane`, `placement`, `dir`) and run `ssh-keygen` / `ssh-add` there, so the passphrase is typed into the tool. Generate refuses an existing file or `.pub` (`conflict`). `tests/sshkeys.rs` covers listing with no agent, a running agent and an external agent socket, generation, adding to an agent and a passphrase and private-key canary. `tests/live_ssh_sshkeys.rs` (docker, local only) authenticates with a generated key. (**Not in release 2026.12.16**)

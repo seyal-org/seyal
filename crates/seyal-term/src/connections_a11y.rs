@@ -2,7 +2,7 @@
 
 use super::{
     A11Y_CONNECTIONS, A11Y_CONNECTIONS_ADD, A11Y_CONNECTIONS_IMPORT, A11Y_CONNECTIONS_IMPORT_VIEW,
-    A11Y_CONNECTIONS_SEARCH, A11Y_CONNECTIONS_SSH, A11Y_HOST_CHIP, A11Y_STRIDE, App, FAVORITE_SLOT,
+    A11Y_CONNECTIONS_KEYS, A11Y_CONNECTIONS_SEARCH, A11Y_CONNECTIONS_SSH, A11Y_HOST_CHIP, A11Y_STRIDE, App, FAVORITE_SLOT,
     Overlay, Target, items,
 };
 
@@ -15,6 +15,9 @@ impl App {
                 label: "Import from SSH Config".into(),
                 rows: self.accessible_ssh_import(view, A11Y_CONNECTIONS_IMPORT_VIEW),
             };
+        }
+        if self.conn.keys.open {
+            return self.accessible_keys();
         }
         if let Some(view) = &self.conn.forwards {
             return self.accessible_forwards(view);
@@ -94,6 +97,11 @@ impl App {
             "Import from SSH Config".to_owned(),
             self.selected == all.len() + 2,
         ));
+        rows.push((
+            A11Y_CONNECTIONS_KEYS,
+            "SSH Keys".to_owned(),
+            self.selected == all.len() + 3,
+        ));
         crate::app::panels::AccessiblePanel {
             id: A11Y_CONNECTIONS,
             label: "Connections".into(),
@@ -134,6 +142,14 @@ impl App {
         }
         if self.overlay != Overlay::Connections {
             return false;
+        }
+        if self.conn.keys.open {
+            return self.accessible_keys_click(node);
+        }
+        if node.0 == A11Y_CONNECTIONS_KEYS {
+            self.run_connection_target(Target::Keys);
+            self.sync();
+            return true;
         }
         if node.0 == A11Y_CONNECTIONS_SEARCH {
             return true;
