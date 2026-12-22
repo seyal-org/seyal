@@ -51,3 +51,38 @@ fn oversized_grid_is_refused_and_the_session_is_unharmed() {
     rt.call("session.resize", p).unwrap();
     wait_size(&rt, &sid, (100, 30));
 }
+
+fn session_count(rt: &Arc<Runtime>) -> usize {
+    rt.call("session.list", json!({}))
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .len()
+}
+
+#[test]
+fn the_cell_limit_is_exact_and_a_refused_create_leaves_nothing_behind() {
+    let rt = Runtime::with_state(Some(common::unique_dir("size-edge").join("layout.json")));
+    let argv = json!(["/bin/sh"]);
+    let before = session_count(&rt);
+
+    // 2000x2001 is one row over the 4,000,000-cell limit.
+    let p = json!({"argv": argv, "cols": 2000, "rows": 2001});
+    assert_eq!(code(rt.call("session.create", p)), "invalid_params");
+    assert_eq!(
+        session_count(&rt),
+        before,
+        "a refused create left a session"
+    );
+
+    // 2000x2000 is exactly the limit and is accepted, then resized past it and refused.
+    let p = json!({"argv": argv, "cols": 2000, "rows": 2000});
+    let sid = rt.call("session.create", p).unwrap()["session"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(session_count(&rt), before + 1);
+    let p = json!({"session": sid, "cols": 2000, "rows": 2001});
+    assert_eq!(code(rt.call("session.resize", p)), "invalid_params");
+    assert_eq!(session_count(&rt), before + 1, "the session is unharmed");
+}
