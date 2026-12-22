@@ -6,8 +6,8 @@ import styles from './ClaimChip.module.css';
 /**
  * The only way a status chip reaches a page (a test fails if anything else imports `claimChipLabel`). Rendering
  * it runs the registry rules for this claim on this surface, so a chip without an entry, or one that breaks a
- * rule, stops the build. Server Component. The docs pages the claims cite are not built yet (slice 7), so the
- * chip is text; it becomes a link to `claim.source` then.
+ * rule, stops the build. Server Component. The chip is plain text on purpose: the cited docs page is linked
+ * from the surrounding copy, and a second small link target would fail the 44 px target rule on phones.
  */
 export function ClaimChip({ id, surface }: { id: string; surface: Surface }) {
   const c = claim(id);

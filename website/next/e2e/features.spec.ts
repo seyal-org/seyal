@@ -186,8 +186,7 @@ test.describe('csp', () => {
       await page.waitForTimeout(1500);
       await page.locator('[data-demo="keys"]').getByRole('button', { name: 'Skip to the end' }).click();
       expect(await w.violations()).toEqual([]);
-      // /docs/ pages arrive in slice 7: the router's prefetch of those links answers 404 until then.
-      expect(w.errors.filter((e) => !/^404 \S+\/docs\//.test(e))).toEqual([]);
+      expect(w.errors).toEqual([]);
     });
   }
 });

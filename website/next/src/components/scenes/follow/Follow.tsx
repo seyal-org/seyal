@@ -5,9 +5,8 @@ import styles from './Follow.module.css';
 
 /**
  * The closing section. It states the release status as the build pins it: there is no public release, so the calls to
- * action are to follow progress and to read the docs. No install command and no download link to a file. When the
- * Download slice has a release state it feeds this section; until then the link goes to /download/, which explains
- * the development build.
+ * action are to follow progress and to read the docs. No install command and no download link to a file. The link goes to
+ * /download/, which states the release state from the release data.
  */
 export function Follow() {
   return (

@@ -1,5 +1,6 @@
 // One typed policy for security headers, CSP, caching and redirects. `site/emit.ts` turns it into the
 // format of the chosen host (HOST_TARGET). Dependency-free so Node can run it without a build step.
+import { LEGACY_DOCS_REDIRECTS } from './legacy-redirects.ts';
 
 export type Redirect = {
   readonly from: string;
@@ -9,10 +10,10 @@ export type Redirect = {
 };
 
 /**
- * Redirects. Empty today: the legacy docs URLs are generated from the docs file list by the docs slice,
- * which appends them here. Paths are site-relative, start and end with '/', and exclude BASE_PATH.
+ * Redirects: every legacy Starlight docs URL, generated from the docs file list (site/legacy-redirects.ts).
+ * Paths are site-relative, start and end with '/', and exclude BASE_PATH.
  */
-export const REDIRECTS: readonly Redirect[] = [];
+export const REDIRECTS: readonly Redirect[] = [...LEGACY_DOCS_REDIRECTS];
 
 /** Build output named by content hash never changes. */
 export const IMMUTABLE_PREFIX = '/_next/static/';
@@ -72,7 +73,9 @@ export function staticDirectives(opts: CspOptions): string[] {
 /** The page policy for `<meta http-equiv>`: static directives plus script-src with the page's inline-script hashes. */
 export function metaCsp(scriptHashes: readonly string[], opts: CspOptions): string {
   const hashes = [...new Set(scriptHashes)].sort().map((h) => `'${h}'`);
-  return [...staticDirectives(opts), ['script-src', "'self'", ...hashes].join(' ')].join('; ');
+  // 'wasm-unsafe-eval' lets the browser compile the search engine's WebAssembly module (Pagefind). It allows
+  // no eval() and no inline script, only WebAssembly compilation of same-origin files.
+  return [...staticDirectives(opts), ['script-src', "'self'", "'wasm-unsafe-eval'", ...hashes].join(' ')].join('; ');
 }
 
 /**

@@ -1,5 +1,5 @@
 // Navigation and page registry. The title bar, footer, palette and 404 page all read this module;
-// nothing else lists site pages. Routes arrive in later slices (see website/next/README.md).
+// nothing else lists site pages (see website/next/README.md).
 // Internal hrefs always end in '/' (trailingSlash export); `next/link` adds the base path.
 
 export const REPO_URL = 'https://github.com/seyal-org/seyal';

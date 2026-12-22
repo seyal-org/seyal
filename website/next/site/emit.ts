@@ -62,9 +62,16 @@ export function injectMetaCsp(html: string, csp: string): string {
 
 export type RedirectStubInput = { readonly to: string; readonly canonical: string };
 
-/** A page for hosts without redirect support. Carries no scripts; its own policy allows nothing. */
+/**
+ * Keeps `#fragment` across the redirect (a meta refresh drops it). One inline script, allowed by its hash in
+ * the stub's own policy; without JavaScript the refresh still lands on the page, only without the fragment.
+ */
+export const stubScript = (to: string): string => `location.replace(${JSON.stringify(to).replace(/</g, '\\u003c')}+location.hash)`;
+
+/** A page for hosts without redirect support. Its own policy allows one hashed script and nothing else. */
 export function redirectStub({ to, canonical }: RedirectStubInput): string {
-  const policy = "default-src 'none'; base-uri 'none'; form-action 'none'";
+  const script = stubScript(to);
+  const policy = `default-src 'none'; script-src '${scriptHash(script)}'; base-uri 'none'; form-action 'none'`;
   return [
     '<!DOCTYPE html>',
     '<html lang="en"><head><meta charset="utf-8"/>',
@@ -73,6 +80,7 @@ export function redirectStub({ to, canonical }: RedirectStubInput): string {
     '<meta name="robots" content="noindex"/>',
     `<title>Moved</title>`,
     `<link rel="canonical" href="${escAttr(canonical)}"/>`,
+    `<script>${script}</script>`,
     `<meta http-equiv="refresh" content="0;url=${escAttr(to)}"/>`,
     `</head><body><p>This page moved to <a href="${escAttr(to)}">${escAttr(to)}</a>.</p></body></html>`,
     '',

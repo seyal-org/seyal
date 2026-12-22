@@ -4,7 +4,4 @@
 
 export type PendingRoute = { readonly prefix: string; readonly reason: string };
 
-export const PENDING_ROUTES: readonly PendingRoute[] = [
-  { prefix: '/docs/', reason: 'slice 7: docs and blog pipeline' },
-  { prefix: '/blog/', reason: 'slice 7: docs and blog pipeline' },
-];
+export const PENDING_ROUTES: readonly PendingRoute[] = [];

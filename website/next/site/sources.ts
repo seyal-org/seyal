@@ -5,7 +5,7 @@ import { REPO_URL } from './nav.ts';
 
 export const DOCS_ROOT = 'website/src/content/docs/';
 
-/** Link target for a repository path (the default branch on GitHub; the docs routes arrive in a later slice). */
+/** Link target for a repository path (the default branch on GitHub). */
 export function sourceUrl(path: string): string {
   return `${REPO_URL}/blob/main/${path}`;
 }

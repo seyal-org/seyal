@@ -33,7 +33,7 @@ for a production build), `BASE_PATH` (`''` or e.g. `/seyal`), `HOST_TARGET` (`ge
   fallback). A blocking inline head script (`site/prefs-script.ts`) sets `<html data-theme data-motion>`
   before first paint; `usePrefs()` and `MotionConfig` read the same attributes.
 - The palette (Ctrl or Cmd+K, or `/` outside text fields) loads on first open. It searches a list of
-  `PaletteSource`s (`components/chrome/palette-sources.ts`); today only pages, slice 7 adds a Pagefind source.
+  `PaletteSource`s (`components/chrome/palette-sources.ts`); pages and the Pagefind index (docs and blog, loaded on first open).
 
 ## Home hero (slice 3)
 
@@ -133,8 +133,8 @@ toggle switches it back on without a reload. `lib/keep-position.ts` (in the rout
   everything and returns to the diagram. The facts shown (`site/actions-sample.ts`) are checked against the docs by
   `tests/actions.test.ts`; the output list is labelled a shortened sample.
 - **Follow.** The closing section: no public release, so "Watch releases on GitHub" (the repository's releases page) and "Read the docs".
-  No install command. `site/pending-routes.ts` lists the routes later slices build (`/docs/`, `/features/`, `/download/`);
-  `tests/links.test.tsx` fails an internal link that is neither built nor listed.
+  No install command. `site/pending-routes.ts` is the one typed list of routes a later slice builds (empty now); `tests/links.test.tsx` fails an internal link
+  that is neither built nor listed, and `check-site-links` on `out/` checks the real thing.
 - **Checks specific to this slice:** `tests/actions.test.ts`, `exploded.test.ts`, `links.test.tsx`, additions to `sections.test.tsx`;
   `e2e/home-4b.spec.ts` (no-JS content, anchors, pinned progress, pointer light, idle frames, context loss, no WebGL2, motion off,
   phone, CSP, CLS, axe in both themes at 390 and 1440 with both scenes live).
@@ -220,6 +220,21 @@ render their final, readable state from CSS classes and never depend on a server
 that change at runtime are set through CSSOM or custom properties from client code. A component that needs an
 initial inline style in the HTML must be changed, not the policy. The e2e CSP test must cover each new animated
 island. This is recorded in `site/policy.ts` as well.
+
+## Docs and blog (slice 7)
+
+- **Source.** Docs are only `website/src/content/docs/**/*.md`; blog posts are `website/src/content/blog/YYYY-MM-DD-slug.md`. Nothing is copied. `site/docs-content.ts` and `site/blog-content.ts` load them with strict zod schemas (`site/docs-schema.ts`, `site/blog-schema.ts`): an unknown key, a too-short description, a missing `sources` file or a draft flag set wrongly fails the build. Drafts never reach pages, the sitemap or feeds.
+- **Sidebar.** `site/docs-nav.ts` equals the Starlight sidebar (groups and order). A test fails when a file is missing from it or an entry has no file.
+- **Pipeline.** `site/markdown.ts` (unified, remark-gfm, remark-directive, rehype-raw, rehype-slug, rehype-autolink-headings, Shiki). Starlight asides become `<aside class="callout" role="note">`; heading ids equal Starlight's (a test compares them with a scratch Astro build: `ASTRO_DIST=<dir> npx vitest run`, or `website/dist` after `make docs-check`). Code uses classes, never `style` attributes.
+- **Why pre-rendered.** `npm run render` (run by `prebuild` and `predev`) writes `.content/*.json`; pages only read them. Bundling the unified/Shiki toolchain into the Next graph added 0.45 KB gz to the browser runtime of every route.
+- **Routes.** `/docs/<path>/`, `/blog/`, `/blog/<slug>/`, `/blog/feed.xml`. Legacy Starlight URLs redirect from `site/legacy-redirects.ts` (derived from the sidebar) through `site/policy.ts` to every host emitter and the meta-refresh stubs.
+- **Postbuild.** Copies `website/public/images` to `out/images`, writes `/raw/<path>.md` twins (same bytes as the old route; the only difference is the base-path prefix), then builds the Pagefind index. Search loads `/pagefind/pagefind.js` on the first typed query only. The page CSP allows `'wasm-unsafe-eval'` for Pagefind's WebAssembly (no eval, no inline script).
+- **Link check.** `node scripts/check-site-links.mjs --dir website/next/out --base ""` (no `--pending`: every internal link in `out/` must resolve).
+- **Feeds.** Atom at `/blog/feed.xml`, aliased at `/feed.xml`. Entry ids and links are built from `SITE_URL` + `BASE_PATH`, so changing the host or domain changes them.
+- **Redirect stubs** keep a `#fragment` through one inline script allowed by its hash in the stub's own policy; with JavaScript off the meta refresh still lands on the page, without the fragment.
+- **Outside a git checkout** (a source tarball) set `SEYAL_REPO_ROOT` to the repository root; without git history only "last updated" dates are left out.
+- **Sidebar on phones** is a CSS-only disclosure (closed from the first byte, so no layout shift; the e2e test caps CLS at 0.02).
+- `next dev` does not serve `/images/`, `/raw/` or `/pagefind/`; use `npm run build && npm run preview`.
 
 ## End-to-end tests (Playwright)
 

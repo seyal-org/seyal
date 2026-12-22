@@ -175,7 +175,7 @@ describe('needs-you section copy and chips', () => {
     renderHome();
     const chip = document.querySelector('[data-claim="jump-to-blocked"]')!;
     expect(chip).toHaveTextContent('Preview');
-    expect(chip.tagName).toBe('SPAN'); // text until the docs pages exist (slice 7)
+    expect(chip.tagName).toBe('SPAN'); // text, not a link
     expect(() => renderToStaticMarkup(<ClaimChip id="no-such-claim" surface="home" />)).toThrow(/unknown claim/);
   });
 });

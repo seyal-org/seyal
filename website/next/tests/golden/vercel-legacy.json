@@ -1,0 +1,240 @@
+{
+  "trailingSlash": true,
+  "headers": [
+    {
+      "source": "/seyal/(.*)",
+      "headers": [
+        {
+          "key": "Content-Security-Policy",
+          "value": "frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'none'"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "strict-origin-when-cross-origin"
+        },
+        {
+          "key": "Permissions-Policy",
+          "value": "camera=(), microphone=(), geolocation=(), usb=(), payment=(), browsing-topics=(), interest-cohort=()"
+        },
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "Cross-Origin-Opener-Policy",
+          "value": "same-origin"
+        },
+        {
+          "key": "Strict-Transport-Security",
+          "value": "max-age=31536000"
+        }
+      ]
+    },
+    {
+      "source": "/seyal/_next/static/(.*)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=31536000, immutable"
+        }
+      ]
+    }
+  ],
+  "redirects": [
+    {
+      "source": "/seyal/agents/",
+      "destination": "/seyal/docs/agents/",
+      "permanent": true
+    },
+    {
+      "source": "/seyal/agents/agent-guide/",
+      "destination": "/seyal/docs/agents/agent-guide/",
+      "permanent": true
+    },
+    {
+      "source": "/seyal/agents/automation/",
+      "destination": "/seyal/docs/agents/automation/",
+      "permanent": true
+    },
+    {
+      "source": "/seyal/agents/configuration/",
+      "destination": "/seyal/docs/agents/configuration/",
+      "permanent": true
+    },
+    {
+      "source": "/seyal/agents/coordination/",
+      "destination": "/seyal/docs/agents/coordination/",
+      "permanent": true
+    },
+    {
+      "source": "/seyal/agents/integrations/",
+      "destination": "/seyal/docs/agents/integrations/",
+      "permanent": true
+    },
+    {
+      "source": "/seyal/agents/side-by-side/",
+      "destination": "/seyal/docs/agents/side-by-side/",
+      "permanent": true
+    },
+    {
+      "source": "/seyal/build/agent-reporting/",
+      "destination": "/seyal/docs/build/agent-reporting/",
+      "permanent": true
+    },
+    {
+      "source": "/seyal/configure/config-reference/",
+      "destination": "/seyal/docs/configure/config-reference/",
+      "permanent": true
+    },
+    {
+      "source": "/seyal/configure/configuration/",
+      "destination": "/seyal/docs/configure/configuration/",
+      "permanent": true
+    },
+    {
+      "source": "/seyal/configure/customize/",
+      "destination": "/seyal/docs/configure/customize/",
+      "permanent": true
+    },
+    {
+      "source": "/seyal/configure/marketplace/",
+      "destination": "/seyal/docs/configure/marketplace/",
+      "permanent": true
+    },
+    {
+      "source": "/seyal/configure/plugins/",
+      "destination": "/seyal/docs/configure/plugins/",
+      "permanent": true
+    },
+    {
+      "source": "/seyal/configure/security/",
+      "destination": "/seyal/docs/configure/security/",
+      "permanent": true
+    },
+    {
+      "source": "/seyal/help/platforms/",
+      "destination": "/seyal/docs/help/platforms/",
+      "permanent": true
+    },
+    {
+      "source": "/seyal/help/release-status/",
+      "destination": "/seyal/docs/help/release-status/",
+      "permanent": true
+    },
+    {
+      "source": "/seyal/help/support/",
+      "destination": "/seyal/docs/help/support/",
+      "permanent": true
+    },
+    {
+      "source": "/seyal/help/troubleshooting/",
+      "destination": "/seyal/docs/help/troubleshooting/",
+      "permanent": true
+    },
+    {
+      "source": "/seyal/help/updates/",
+      "destination": "/seyal/docs/help/updates/",
+      "permanent": true
+    },
+    {
+      "source": "/seyal/reference/cli/",
+      "destination": "/seyal/docs/reference/cli/",
+      "permanent": true
+    },
+    {
+      "source": "/seyal/reference/headless/",
+      "destination": "/seyal/docs/reference/headless/",
+      "permanent": true
+    },
+    {
+      "source": "/seyal/reference/jobs/",
+      "destination": "/seyal/docs/reference/jobs/",
+      "permanent": true
+    },
+    {
+      "source": "/seyal/reference/mcp/",
+      "destination": "/seyal/docs/reference/mcp/",
+      "permanent": true
+    },
+    {
+      "source": "/seyal/reference/socket-api/",
+      "destination": "/seyal/docs/reference/socket-api/",
+      "permanent": true
+    },
+    {
+      "source": "/seyal/start/concepts/",
+      "destination": "/seyal/docs/start/concepts/",
+      "permanent": true
+    },
+    {
+      "source": "/seyal/start/install/",
+      "destination": "/seyal/docs/start/install/",
+      "permanent": true
+    },
+    {
+      "source": "/seyal/start/keyboard/",
+      "destination": "/seyal/docs/start/keyboard/",
+      "permanent": true
+    },
+    {
+      "source": "/seyal/start/overview/",
+      "destination": "/seyal/docs/start/overview/",
+      "permanent": true
+    },
+    {
+      "source": "/seyal/start/quick-start/",
+      "destination": "/seyal/docs/start/quick-start/",
+      "permanent": true
+    },
+    {
+      "source": "/seyal/terminal/browser/",
+      "destination": "/seyal/docs/terminal/browser/",
+      "permanent": true
+    },
+    {
+      "source": "/seyal/terminal/connecting-machines/",
+      "destination": "/seyal/docs/terminal/connecting-machines/",
+      "permanent": true
+    },
+    {
+      "source": "/seyal/terminal/git-review/",
+      "destination": "/seyal/docs/terminal/git-review/",
+      "permanent": true
+    },
+    {
+      "source": "/seyal/terminal/layout/",
+      "destination": "/seyal/docs/terminal/layout/",
+      "permanent": true
+    },
+    {
+      "source": "/seyal/terminal/menu-bar/",
+      "destination": "/seyal/docs/terminal/menu-bar/",
+      "permanent": true
+    },
+    {
+      "source": "/seyal/terminal/notifications/",
+      "destination": "/seyal/docs/terminal/notifications/",
+      "permanent": true
+    },
+    {
+      "source": "/seyal/terminal/session-state/",
+      "destination": "/seyal/docs/terminal/session-state/",
+      "permanent": true
+    },
+    {
+      "source": "/seyal/terminal/tasks/",
+      "destination": "/seyal/docs/terminal/tasks/",
+      "permanent": true
+    },
+    {
+      "source": "/seyal/terminal/test-in-a-worktree/",
+      "destination": "/seyal/docs/terminal/test-in-a-worktree/",
+      "permanent": true
+    },
+    {
+      "source": "/seyal/terminal/workflows/",
+      "destination": "/seyal/docs/terminal/workflows/",
+      "permanent": true
+    }
+  ]
+}
