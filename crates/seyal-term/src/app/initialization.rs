@@ -185,7 +185,7 @@ impl App {
             palette_pending: false,
             form_prep: None,
             agent_task_draft: String::new(),
-            agent_task_started: None,
+            agent_task_started: std::collections::VecDeque::new(),
             param_cache: Default::default(),
             portable_keys: Default::default(),
             #[cfg(test)]

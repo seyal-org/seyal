@@ -214,6 +214,35 @@ fn a_task_that_fails_to_start_reopens_with_what_was_typed() {
     assert!(app.overlay == Overlay::Palette);
 }
 
+/// Two tasks started before either answers: each failure comes back on its own form.
+#[test]
+fn each_failed_task_reopens_its_own_form() {
+    let mut app = opened();
+    let ctx = app.form_context();
+    let preset = || {
+        vec![
+            json!({"kind": "alpha", "installed": true, "permissions": [],
+        "default_permission": null}),
+        ]
+    };
+    for task in ["first task", "second task"] {
+        let form = agent_form::start_agent(preset(), &ctx, None, task);
+        app.agent_task_started.push_back(form);
+    }
+    app.set_overlay(Overlay::None);
+    let failed = json!({"error": {"message": "no such agent"}});
+    assert!(app.task_answered("agent.start", &failed));
+    assert_eq!(app.form.as_ref().unwrap().fields[0].text, "first task");
+    app.form = None;
+    app.set_overlay(Overlay::None);
+    assert!(app.task_answered("agent.start", &failed));
+    assert_eq!(app.form.as_ref().unwrap().fields[0].text, "second task");
+    assert!(
+        !app.task_answered("agent.start", &failed),
+        "nothing left waiting"
+    );
+}
+
 #[test]
 fn open_ssh_pane_here_asks_for_a_host_and_opens_the_session_beside_the_focused_pane() {
     let mut app = opened();

@@ -757,7 +757,7 @@ impl App {
         self.form = None;
         if matches!(form.kind, form::Kind::StartAgent { .. }) {
             self.agent_task_draft.clear();
-            self.agent_task_started = Some(form.clone());
+            self.agent_task_started.push_back(form.clone());
         }
         if form.confirm {
             self.open_confirm(&name, params);
@@ -782,7 +782,7 @@ impl App {
         if !matches!(name, "agent.start" | "agent.start_preset") {
             return false;
         }
-        let Some(mut form) = self.agent_task_started.take() else {
+        let Some(mut form) = self.agent_task_started.pop_front() else {
             return false;
         };
         let Some(message) = reply["error"]["message"].as_str() else {
