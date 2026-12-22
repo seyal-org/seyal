@@ -454,7 +454,11 @@ impl Runtime {
             };
             v.push(Item {
                 key: key.to_string(),
-                group: if a["class"] == "failed" { "failed" } else { "done" },
+                group: if a["class"] == "failed" {
+                    "failed"
+                } else {
+                    "done"
+                },
                 kind: "pane",
                 id: r["pane"].as_str().unwrap_or("").to_string(),
                 title,

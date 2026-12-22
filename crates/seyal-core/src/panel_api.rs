@@ -423,9 +423,9 @@ impl Runtime {
             };
             let occurrence = match source {
                 "shell_integration" => attention::Occurrence::Marks(marks),
-                "agent_report" => {
-                    attention::Occurrence::Report(pane_agent.and_then(|a| a["report"]["id"].as_u64()))
-                }
+                "agent_report" => attention::Occurrence::Report(
+                    pane_agent.and_then(|a| a["report"]["id"].as_u64()),
+                ),
                 _ => attention::Occurrence::Exit,
             };
             row["attention"]["code"] = json!(code);

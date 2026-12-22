@@ -208,11 +208,21 @@ mod tests {
     fn only_outcomes_with_a_stable_occurrence_have_a_key() {
         let a = |class: &str, source: &str| json!({"class": class, "source": source});
         assert_eq!(
-            key(&a("failed", "shell_integration"), "s4", Occurrence::Marks(2)).as_deref(),
+            key(
+                &a("failed", "shell_integration"),
+                "s4",
+                Occurrence::Marks(2)
+            )
+            .as_deref(),
             Some("pane:s4:failed:mark:2")
         );
         assert_eq!(
-            key(&a("success", "agent_report"), "s4", Occurrence::Report(Some(9))).as_deref(),
+            key(
+                &a("success", "agent_report"),
+                "s4",
+                Occurrence::Report(Some(9))
+            )
+            .as_deref(),
             Some("pane:s4:success:report:9")
         );
         assert_eq!(
@@ -230,7 +240,10 @@ mod tests {
         ] {
             assert_eq!(key(&a(class, source), "s4", occ), None, "{class} {source}");
         }
-        assert_eq!(key(&a("failed", "session_exit"), "", Occurrence::Exit), None);
+        assert_eq!(
+            key(&a("failed", "session_exit"), "", Occurrence::Exit),
+            None
+        );
     }
 
     #[test]
