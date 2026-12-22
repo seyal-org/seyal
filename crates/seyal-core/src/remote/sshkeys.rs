@@ -366,7 +366,7 @@ impl Runtime {
                         .and_then(KeyLine::parse)
                 });
             // The derived public key on stdout is dropped; stderr is read only for its verdict.
-            let passphrase = ask
+            let passphrase = (ask && in_budget())
                 .then(|| run(&keygen, &["-y", "-P", "", "-f", &private_s], &[]))
                 .flatten()
                 .map_or(Passphrase::Unknown, |o| {
