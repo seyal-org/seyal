@@ -9,9 +9,9 @@ Seyal is a native terminal for macOS that keeps your shells, tests, and coding a
 The current release is **2026.12.16**. It runs on Apple Silicon Macs (the app declares macOS 12 as its minimum; it was tested on macOS 27), is ad-hoc signed, and is **not notarized**, so macOS is expected to block it when it is downloaded through a browser or Homebrew. Intel Macs, Linux desktop, and Windows have no supported desktop build. Seyal has no remote network transport yet. [See exactly what this release does and doesn’t include](/help/release-status/).
 :::
 
-![Seyal 2026.12.16 with a workspace tree, two split terminal panes, and a Changes panel showing a Git diff](/images/release-2026-12-16/workspace-and-changes.png)
+![Seyal with a tab of two split terminal panes in a demo project and the Changes panel showing a Git diff](/images/release-2026-12-16/workspace-and-changes.png)
 
-*Release 2026.12.16 on an Apple Silicon Mac: workspaces and tabs on the left, two split panes, and the Changes panel. A synthetic sample project, captured live from the released app in a fresh user profile.*
+*The development build (not release 2026.12.16) at commit 3c2cfb6a8: tabs and panes on the left, two split panes, and the Changes panel. A synthetic sample project, rendered offscreen by the scene runner at 3840×2160.*
 
 ## Start in five minutes
 
