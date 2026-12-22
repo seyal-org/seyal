@@ -39,6 +39,16 @@ fn mcp_binary() -> Option<PathBuf> {
     p.exists().then_some(p)
 }
 
+/// The command an agent runs to start the app's MCP server: the absolute, symlink-free path of
+/// `exe` plus `--mcp`. `current_exe` can be relative or reach the binary through a worktree
+/// (`worktrees/x/../../target/debug/..`); a path stored in an agent's config must not, so it is
+/// resolved now and a binary that is gone is reported instead of registered.
+pub fn app_launch(exe: &std::path::Path) -> Result<Vec<String>, String> {
+    let path = std::fs::canonicalize(exe)
+        .map_err(|e| format!("the Seyal binary {} cannot be resolved: {e}", exe.display()))?;
+    Ok(vec![path.to_string_lossy().into_owned(), "--mcp".into()])
+}
+
 /// What `seyalctl setup` prints after registering: when the adapter holds the shared profile,
 /// how to turn it on or off, and what it holds while it is off.
 pub const OPT_IN: &str = "seyal-mcp holds the shared mcp profile while `mcp.grant` is on: on by default for a fresh install, while an existing install keeps its earlier choice. Approval-gated actions still ask you. Turn it on or off with Integrate with installed agents in Settings > Agents, or `seyalctl settings.set '{\"key\":\"mcp.grant\",\"value\":true}'` (false turns it off). While the shared mcp profile is off seyal-mcp holds no permissions unless you issue it a token with `token.issue` (profile mcp) and give it as SEYAL_TOKEN; until then every tool call returns 'the mcp profile is off'.";
@@ -637,5 +647,28 @@ mod narrowing_tests {
             assert!(n.failed, "{label}");
             assert!(n.applied.is_empty(), "{label}");
         }
+    }
+}
+
+#[cfg(test)]
+mod app_launch_tests {
+    use super::app_launch;
+
+    #[test]
+    fn launch_path_is_absolute_without_dot_dot_and_missing_binary_is_an_error() {
+        let root = std::fs::canonicalize(std::env::temp_dir())
+            .unwrap()
+            .join(format!("seyal-app-launch-{}", std::process::id()));
+        let bin = root.join("target/debug");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(root.join("worktrees/w")).unwrap();
+        std::fs::write(bin.join("seyal-term"), b"").unwrap();
+        let via_worktree = root.join("worktrees/w/../../target/debug/seyal-term");
+        let launch = app_launch(&via_worktree).unwrap();
+        assert_eq!(launch[0], bin.join("seyal-term").to_string_lossy());
+        assert_eq!(launch[1], "--mcp");
+        let err = app_launch(&root.join("worktrees/gone/../../target/debug/none")).unwrap_err();
+        assert!(err.contains("cannot be resolved"), "{err}");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
