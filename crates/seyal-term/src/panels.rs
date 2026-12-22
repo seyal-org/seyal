@@ -529,8 +529,6 @@ pub(super) struct BgItem {
     pub owner: Option<String>,
     pub secs: u64,
     pub place: Option<Place>,
-    /// The client that started a job (Core's `started_by.client`), for owner attribution.
-    pub started_by: Option<String>,
     /// How many identical shells of one agent this row stands for (1 for any other row).
     pub count: usize,
 }
@@ -629,7 +627,6 @@ pub(super) fn parse_activity(state: &Value) -> Activity {
             owner: opt(&x["agent"], 48),
             secs: x["secs"].as_u64().unwrap_or(0),
             place: place(x),
-            started_by: opt(&x["started_by"]["client"], 64),
             count: 1,
         })
         .collect();
@@ -735,8 +732,8 @@ fn tree_order(agents: &mut [AgentNode]) -> Vec<usize> {
     order.into_iter().map(|(i, _)| i).collect()
 }
 
-/// What the Processes group lists: what an agent started (a process of an agent's pane, or a job
-/// whose starting client is a listed agent), each agent's rows together in the agents' sidebar
+/// What the Processes group lists: what an agent started (a process of an agent's pane, or a job Core
+/// attributes to an agent's pane), each agent's rows together in the agents' sidebar
 /// order, with its background shells folded into one counted row so they do not drown servers,
 /// language servers and watchers. What a shell is is the icon manifest's call.
 fn owned_processes(all: &[BgItem], agents: &[AgentNode], tree: &[usize]) -> Vec<BgItem> {
@@ -746,14 +743,6 @@ fn owned_processes(all: &[BgItem], agents: &[AgentNode], tree: &[usize]) -> Vec<
     let mut out: Vec<BgItem> = Vec::new();
     for item in all {
         let mut item = item.clone();
-        if item.owner.is_none() {
-            // A job has no pane: it is an agent's only when its client is that agent.
-            item.owner = item
-                .started_by
-                .as_deref()
-                .filter(|client| agents.iter().any(|a| a.name == *client))
-                .map(str::to_owned);
-        }
         if item.owner.is_none() {
             continue;
         }

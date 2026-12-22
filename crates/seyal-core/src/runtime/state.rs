@@ -343,9 +343,20 @@ pub(crate) fn current_ctx() -> Option<Value> {
     CTX.with(|c| c.borrow().clone())
 }
 
-/// Who is acting, for audit records: the connection's client and origin, never its token.
+/// Who is acting, for audit records: the connection's client and origin, never its token. A
+/// connection from inside a pane also names that pane's session and pane (from where the peer
+/// process runs, so a token it presents cannot change it): that is how a job it starts is
+/// attributed to the agent of that pane.
 pub(crate) fn actor_ctx() -> Option<Value> {
-    current_ctx().map(|c| json!({"client": c["client"], "origin": c["origin"]}))
+    current_ctx().map(|c| {
+        let mut who = json!({"client": c["client"], "origin": c["origin"]});
+        for k in ["session", "pane"] {
+            if c[k].is_string() {
+                who[k] = c[k].clone();
+            }
+        }
+        who
+    })
 }
 
 pub(crate) fn stamp(data: Value) -> Value {

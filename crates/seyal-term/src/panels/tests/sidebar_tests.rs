@@ -1614,8 +1614,8 @@ fn processes_are_only_what_agents_started_grouped_by_agent_with_shells_folded() 
                 // The person's own shell: no agent owns it, so it is not listed.
                 {"kind":"process","label":"zsh","program":"zsh","foreground":true,"secs":9,
                     "pane":"p9","tab":"t9","workspace":"w1"},
-                {"kind":"job","label":"cargo build","secs":3,"started_by":{"client":"codex-3333"}},
-                {"kind":"job","label":"make","secs":4,"started_by":{"client":"someone"}}]}}));
+                {"kind":"job","label":"cargo build","secs":3,"agent":"codex-3333","started_by":{"client":"c4"}},
+                {"kind":"job","label":"make","secs":4,"started_by":{"client":"c5"}}]}}));
         state
     };
     assert_eq!(

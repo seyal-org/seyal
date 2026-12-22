@@ -752,7 +752,13 @@ fn handle_inner(
                 Err(ErrorBody { code, message }) => failure(req.id, &code, message),
             }
         } else {
-            let ctx = json!({"client": acc.client, "origin": "socket", "token": acc.token});
+            let mut ctx = json!({"client": acc.client, "origin": "socket", "token": acc.token});
+            if let Some(crate::pane_peer::Origin::Pane { session, pane }) = &acc.origin {
+                ctx["session"] = json!(session);
+                if let Some(pane) = pane {
+                    ctx["pane"] = json!(pane);
+                }
+            }
             let (method, params) = (req.method.clone(), req.params);
             let caller = Some(acc.caller.clone());
             // One request's panic becomes an error reply; the daemon and this connection go on.
