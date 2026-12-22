@@ -300,6 +300,11 @@ fn append(path: &Path, rec: &mut Value, max_bytes: u64, max_days: u64) -> std::i
             cutoff,
         )?;
     }
+    // The data directory is made by the first thing saved in it, which may be this record (a
+    // remote call with no host saved yet).
+    if let Some(dir) = path.parent() {
+        crate::private::create_dir(dir)?;
+    }
     let mut f = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -503,6 +508,17 @@ mod tests {
             "the readable entries are kept"
         );
         assert_eq!(good[1]["seq"], 2);
+    }
+
+    #[test]
+    fn the_first_record_makes_its_directory() {
+        let p = dir("first").join("not-yet").join(FILE);
+        assert!(!p.parent().unwrap().exists());
+        let mut rec = json!({"time_ms": now_ms(), "action": "remote.exec", "command": "id"});
+        append(&p, &mut rec, 1 << 20, 90).unwrap();
+        let (good, damaged) = read_all(&p).unwrap();
+        assert_eq!((good.len(), damaged), (1, 0));
+        assert_eq!(good[0]["seq"], 1);
     }
 
     #[test]

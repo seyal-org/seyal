@@ -26,7 +26,7 @@ use super::{PaneKube, list_setting};
 /// Most `kube.context_env` names honoured.
 const MAX_CONTEXT_VARS: usize = 16;
 
-fn base(program: &str) -> &str {
+pub(super) fn base(program: &str) -> &str {
     program.rsplit('/').next().unwrap_or(program)
 }
 
