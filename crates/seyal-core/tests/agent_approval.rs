@@ -808,7 +808,7 @@ fn an_orchestrator_cannot_type_the_yes_for_its_child() {
         &mut c,
         "typed",
         "gemini",
-        "printf 'Bash: ls\\nDo you want to proceed? (y/n)\\n'; while read a; do echo GOT:$a; done; sleep 60",
+        "printf 'Bash: ls\\nDo you want to proceed? (y/n)\\n'; while read a; do printf '\\033[2J\\033[H'; echo GOT:$a; done; sleep 60",
     );
     let req = until("request", || pending_for(&rt, "typed").pop());
     let session = ok(&rt, "agent.get", json!({"agent": "typed"}))["session"].clone();
@@ -849,6 +849,79 @@ fn an_orchestrator_cannot_type_the_yes_for_its_child() {
     until("prompt gone", || {
         (!screen(&rt, "typed").contains("(y/n)\n\n")).then_some(())
     });
+    // With no prompt open the orchestrator's input goes through again.
+    until("input allowed again", || {
+        c.call(
+            "session.send_text",
+            json!({"session": session, "text": "z\n"}),
+        )
+        .ok()
+    });
+    wait_text(&rt, "typed", "GOT:z");
+}
+
+/// The prompts are answered with `input`-scope actions other than keys: a caller that holds
+/// `input` but not `approve` (and is not a pane token, so it has no target limits) is refused
+/// them all while a child's prompt is open; a caller with `approve` is not.
+#[test]
+fn input_without_approve_is_refused_on_every_input_path_while_a_prompt_is_open() {
+    let rt = Runtime::new();
+    roomy(&rt);
+    let sock = tmp_sock(rt.clone());
+    let (_pane, mut c) = orchestrator(&rt, &sock);
+    for name in ["gated", "open"] {
+        start_child(
+            &mut c,
+            name,
+            "gemini",
+            "printf 'Bash: ls\\nDo you want to proceed? (y/n)\\n'; while read a; do echo GOT:$a; done; sleep 60",
+        );
+    }
+    until("both ask", || {
+        (!pending_for(&rt, "gated").is_empty() && !pending_for(&rt, "open").is_empty())
+            .then_some(())
+    });
+    let session = ok(&rt, "agent.get", json!({"agent": "gated"}))["session"].clone();
+    let mut narrow = Client::connect(&sock).unwrap();
+    narrow
+        .call("core.restrict", json!({"scopes": ["read", "input"]}))
+        .unwrap();
+    narrow
+        .call("buffer.set", json!({"name": "yes", "text": "y\n"}))
+        .ok();
+    for (m, p) in [
+        (
+            "session.mouse",
+            json!({"session": session, "event": {"kind": "press", "x": 1, "y": 1}}),
+        ),
+        (
+            "session.click_cursor",
+            json!({"session": session, "x": 1, "y": 1}),
+        ),
+        (
+            "buffer.paste",
+            json!({"name": "yes", "session": session, "confirm": true}),
+        ),
+        (
+            "tape.run",
+            json!({"session": session, "text": "type y", "confirm": true}),
+        ),
+        (
+            "pane.broadcast_text",
+            json!({"text": "y\n", "confirm": true}),
+        ),
+        ("agent.keys", json!({"agent": "gated", "keys": ["y"]})),
+    ] {
+        let e = narrow.call(m, p).unwrap_err().to_string();
+        assert!(e.contains("waiting on an approval prompt"), "{m}: {e}");
+    }
+    thread::sleep(Duration::from_millis(800));
+    assert_eq!(typed(&rt, "gated"), 0);
+    // A caller with approve is not refused.
+    let mut full = Client::connect(&sock).unwrap();
+    let open = ok(&rt, "agent.get", json!({"agent": "open"}))["session"].clone();
+    full.call("session.send_text", json!({"session": open, "text": "q"}))
+        .unwrap();
 }
 
 /// An agent nobody started asks and is answered directly: leaves one `sent` record (no server,
@@ -940,6 +1013,13 @@ fn a_child_redrawing_its_prompt_gets_one_request_and_cannot_flood_the_log() {
         "said once: {d:?}"
     );
     assert!(d.len() <= 8, "the log did not fill: {}", d.len());
+    // The one request says so and offers nothing to type: answering it types nothing.
+    let req = pending_for(&rt, "churn").pop().unwrap();
+    assert_eq!(req["review"]["churning"], true, "{req}");
+    assert_eq!(req["review"]["can_approve"], false);
+    let _ = rt.call("request.answer", json!({"id": req["id"], "approve": true}));
+    thread::sleep(Duration::from_millis(1500));
+    assert_eq!(typed(&rt, "churn"), 0, "nothing typed for a moving prompt");
 }
 
 #[test]

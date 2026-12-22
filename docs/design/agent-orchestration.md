@@ -123,9 +123,17 @@ no open request; the decision log keeps the newest 256 records (identical non-de
 `count` and go first when it is full; it is written whole to `runs/approvals.json`, mode 0600, only
 by the runtime that owns the state directory, and read back at start; `agent.approvals`
 returns the newest 16, `agent.approval` events carry each one); `request.cancel` on an agent prompt
-needs `approve`; the recorded decider is the connection's identity, not what the caller claims. Limit:
-an orchestrator with `input` can still type raw keys into a descendant's pane (same-user limit, see
-mcp-permissions.md); routing does not sandbox. `agent.get` of a blocked child carries
+needs `approve`; the recorded decider is the connection's identity, not what the caller claims. Input gate:
+while a child's prompt is open (a route that is not over, or a blocked child with spawn ancestors),
+every `input`-scope action that can type an answer into it (keys, text, paste, mouse, tapes,
+buffer paste, `agent.keys`, `agent.prompt`, a broadcast) is refused to a caller without `approve`.
+Selection, copy mode, the recorder, `agent.interrupt` (the safe direction), mail and results are
+not gated (`INPUT_NOT_GATED`; a test lists the registry against it, so a new input action is gated
+until listed). Limits: this is Core's gate, not an OS boundary (same user: a process outside
+Seyal can write to the pty); a prompt whose text keeps changing (over 4 changes in 60 s) gets one
+request that offers no keys, "answer in the agent's own pane", because an answer cannot be bound to
+a moving prompt; a slow child that has not yet consumed a typed answer for 3 s may be asked about
+again (up to 3 times). `agent.get` of a blocked child carries
 `blocked_request`, since a pane token cannot call `agent.approvals`.
 
 ## Orchestrator onboarding (AGT-073)

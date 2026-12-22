@@ -14,10 +14,82 @@ use super::{
 use crate::agents::manifest::Rule as ScreenRule;
 use crate::runtime::Runtime;
 
-/// One writer of the file at a time, across runtimes in one process.
-static APPROVALS_IO: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// Larger files are not read back (a bound, not a format).
 const MAX_FILE: u64 = 1 << 20;
+/// Record numbers a file may claim to have reached.
+const MAX_NEXT: u64 = 1 << 40;
+const OUTCOMES: [&str; 16] = [
+    "sent",
+    "prompt_changed",
+    "prompt_gone",
+    "prompt_churn",
+    "request_ended",
+    "stale_prompt",
+    "no_keys",
+    "send_failed",
+    "person_typing",
+    "grant_gone",
+    "rule_gone",
+    "grant_revoked",
+    "grant_created",
+    "no_route",
+    "already_decided",
+    "answered_directly",
+];
+
+fn short(v: &Value, max: usize) -> Value {
+    match v.as_str() {
+        Some(s) if s.chars().count() <= max && !s.chars().any(char::is_control) => json!(s),
+        _ => Value::Null,
+    }
+}
+
+/// A record as this module writes it, or nothing: known fields only, bounded.
+fn clean_record(r: &Value) -> Option<Value> {
+    let id = r["id"].as_str().filter(|i| {
+        i.strip_prefix("decision").is_some_and(|n| {
+            !n.is_empty() && n.len() <= 13 && n.bytes().all(|b| b.is_ascii_digit())
+        })
+    })?;
+    let outcome = r["outcome"].as_str().filter(|o| OUTCOMES.contains(o))?;
+    let choice = match r["choice"].as_str() {
+        Some(c @ ("approve" | "deny")) => json!(c),
+        _ => Value::Null,
+    };
+    let d = &r["decider"];
+    let decider = match d["type"].as_str() {
+        Some(t @ ("rule" | "grant" | "person" | "none")) => {
+            let mut o = json!({"type": t});
+            for (k, max) in [("by", 128), ("rule", 64), ("grant", 64)] {
+                let v = short(&d[k], max);
+                if !v.is_null() {
+                    o[k] = v;
+                }
+            }
+            o
+        }
+        _ => return None,
+    };
+    let prompt: Vec<Value> = r["prompt"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .take(6)
+                .filter_map(Value::as_str)
+                .map(|l| json!(l.chars().take(300).collect::<String>()))
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut out = json!({"id": id, "agent": short(&r["agent"], 128),
+        "session": short(&r["session"], 128), "digest": short(&r["digest"], 64),
+        "rule": short(&r["rule"], 64), "choice": choice, "decider": decider,
+        "request": short(&r["request"], 32), "outcome": outcome, "prompt": prompt,
+        "at_ms": r["at_ms"].as_u64().unwrap_or(0)});
+    if let Some(n) = r["count"].as_u64() {
+        out["count"] = json!(n.min(1 << 32));
+    }
+    Some(out)
+}
 
 impl Runtime {
     fn approvals_file(&self) -> Option<std::path::PathBuf> {
@@ -28,33 +100,35 @@ impl Runtime {
     }
 
     /// Writes the log. Never from a runtime that does not own the directory (a handed-off or lost
-    /// one: the file is its successor's).
+    /// one: the file is its successor's). The ownership check and the write happen inside the lock
+    /// the handoff takes before it gives the claim up, so a write that passed the check finishes
+    /// before ownership ends and none starts after.
     pub(super) fn persist_approvals(&self) {
-        if !self.owns_state_dir() {
-            return;
-        }
         let Some(file) = self.approvals_file() else {
             return;
         };
-        let _io = APPROVALS_IO.lock().unwrap_or_else(|e| e.into_inner());
-        // Taken under the file lock so a slower writer cannot overwrite a newer log.
-        let doc = self.x_inner(|i| {
-            json!({"version": 1, "next_record": i.approvals.next_record,
-                "records": i.approvals.records})
-        });
-        let Some(dir) = file.parent() else { return };
-        {
-            use std::os::unix::fs::DirBuilderExt;
-            if std::fs::DirBuilder::new()
-                .recursive(true)
-                .mode(0o700)
-                .create(dir)
-                .is_err()
-            {
+        Self::with_tasks_io(|| {
+            if !self.owns_state_dir() {
                 return;
             }
-        }
-        let _ = crate::private::write_durable(&file, doc.to_string().as_bytes());
+            let doc = self.x_inner(|i| {
+                json!({"version": 1, "next_record": i.approvals.next_record,
+                    "records": i.approvals.records})
+            });
+            let Some(dir) = file.parent() else { return };
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                if std::fs::DirBuilder::new()
+                    .recursive(true)
+                    .mode(0o700)
+                    .create(dir)
+                    .is_err()
+                {
+                    return;
+                }
+            }
+            let _ = crate::private::write_durable(&file, doc.to_string().as_bytes());
+        });
     }
 
     /// After the directory is ours again: what was recorded meanwhile was not written.
@@ -76,24 +150,30 @@ impl Runtime {
         else {
             return;
         };
+        // The file is the user's own record, but it is read as untrusted: only known fields
+        // survive, every string and list is bounded, and nothing in it acts on anything.
         let records: Vec<Value> = doc["records"]
             .as_array()
             .map(|a| {
                 a.iter()
-                    .filter(|r| r.is_object() && r["id"].is_string())
+                    .filter_map(clean_record)
                     .rev()
                     .take(MAX_RECORDS)
-                    .cloned()
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
-        let next = doc["next_record"].as_u64().unwrap_or(0).max(
-            records
-                .iter()
-                .filter_map(|r| r["id"].as_str()?.strip_prefix("decision")?.parse().ok())
-                .max()
-                .unwrap_or(0),
-        );
+        let next = records
+            .iter()
+            .filter_map(|r| {
+                r["id"]
+                    .as_str()?
+                    .strip_prefix("decision")?
+                    .parse::<u64>()
+                    .ok()
+            })
+            .max()
+            .unwrap_or(0)
+            .max(doc["next_record"].as_u64().unwrap_or(0).min(MAX_NEXT));
         self.x_inner(|i| {
             if i.approvals.records.is_empty() {
                 i.approvals.records = records.into_iter().rev().collect();

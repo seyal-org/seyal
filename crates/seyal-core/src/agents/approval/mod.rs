@@ -22,8 +22,12 @@ use std::{
 use serde_json::{Value, json};
 
 mod api;
+mod gate;
 mod policy;
+mod requests;
 mod store;
+#[cfg(test)]
+mod tests;
 use store::{decider_json, tail_lines};
 
 use super::{manifest::Rule as ScreenRule, ops::parse_chord};
@@ -40,16 +44,6 @@ const MAX_GRANT_USES: u32 = 100;
 const MAX_LIST: usize = 16;
 /// Most decisions one listing returns (newest first), so a reply stays a small, fixed shape.
 const MAX_SHOWN: usize = 16;
-/// Actions that put keystrokes or text into a session.
-const INPUT_METHODS: [&str; 7] = [
-    "session.send_text",
-    "session.send_key",
-    "session.type_text",
-    "session.paste",
-    "session.paste_image",
-    "session.insert_path",
-    "agent.keys",
-];
 const SHOWN_LINES: usize = 6;
 
 /// Where a routed prompt stands. It is claimed exactly once, under the state lock, before any key
@@ -82,6 +76,9 @@ struct Route {
     /// The agent stopped reading as blocked; the route survives a short flap (any phase).
     missing_since: Option<Instant>,
     first_seen_ms: u64,
+    /// Set once the prompt kept changing: the route is then informational (no answer to the
+    /// request is typed) and this is when it last changed.
+    churned: Option<Instant>,
     /// When the supervisor last looked at this route's screen (over routes need no hot polling).
     checked: Instant,
 }
@@ -107,6 +104,7 @@ impl Route {
             escalations: 0,
             missing_since: None,
             first_seen_ms: now_ms(),
+            churned: None,
             checked: Instant::now(),
         }
     }
@@ -127,6 +125,8 @@ pub(crate) struct Routes {
 /// request (one attention item) instead of a new request per redraw.
 const MAX_CHANGES: u32 = 4;
 const CHURN_WINDOW: Duration = Duration::from_secs(60);
+/// A churning prompt that held still this long is routed as a new prompt again.
+const CHURN_QUIET: Duration = Duration::from_secs(10);
 /// A finished or claimed route's screen is looked at this often, not every tick.
 const RECHECK: Duration = Duration::from_secs(2);
 /// A person is asked again at most this many times when keys left the same prompt showing.
@@ -212,6 +212,12 @@ impl Runtime {
                 .collect()
         });
         for (session, r) in gone {
+            if r.churned.is_some()
+                && let Some(id) = &r.request
+            {
+                self.withdraw_request(id, "prompt_gone");
+            }
+            self.x_inner(|i| i.approvals.churn.remove(&session));
             if r.phase == Phase::Open {
                 if let Some(id) = &r.request {
                     self.withdraw_request(id, "prompt_gone");
@@ -306,6 +312,18 @@ impl Runtime {
             New,
         }
         let step = self.x_inner(|i| match i.approvals.routes.get_mut(session) {
+            Some(r) if r.churned.is_some() => {
+                // Changing: follow it without asking again. Held still: route it afresh.
+                let quiet = r.churned.is_some_and(|t| t.elapsed() >= CHURN_QUIET);
+                if r.digest == digest {
+                    if quiet { Step::New } else { Step::Idle }
+                } else {
+                    r.digest = digest.clone();
+                    r.lines = lines.clone();
+                    r.churned = Some(Instant::now());
+                    Step::Idle
+                }
+            }
             Some(r) if r.digest == digest => {
                 r.missing_since = None;
                 match r.phase {
@@ -358,13 +376,14 @@ impl Runtime {
             }
             Step::New => {
                 // A different prompt replaced the one that was open: its request is stale. A child
-                // that keeps redrawing its prompt gets one request, not one per redraw.
-                let swapped = self.x_inner(|i| {
+                // that keeps redrawing its prompt gets one informational request, not one per redraw.
+                let (old, trip) = self.x_inner(|i| {
                     let a = &mut i.approvals;
                     let open = a
                         .routes
                         .get(session)
                         .is_some_and(|r| r.phase == Phase::Open);
+                    let mut trip = false;
                     if open {
                         let now = Instant::now();
                         let c = a.churn.entry(session.to_string()).or_insert((now, 0));
@@ -372,30 +391,46 @@ impl Runtime {
                             *c = (now, 0);
                         }
                         c.1 += 1;
-                        if c.1 > MAX_CHANGES {
-                            return Err(c.1 == MAX_CHANGES + 1);
-                        }
+                        trip = c.1 > MAX_CHANGES;
+                    } else {
+                        a.churn.remove(session);
                     }
-                    Ok(a.routes.remove(session))
+                    (a.routes.remove(session), trip)
                 });
-                let old = match swapped {
-                    Ok(old) => old,
-                    Err(first) => {
-                        // Churning: keep the first request. Nothing is typed (the digest no
-                        // longer matches, so an answer to it is recorded as stale); say so once.
-                        if first {
-                            self.push_record(json!({"agent": name, "session": session,
-                                "digest": digest, "rule": rule.id, "choice": null,
-                                "decider": {"type": "none"}, "request": null,
-                                "outcome": "prompt_churn", "prompt": tail_lines(&lines)}));
-                        }
-                        return Ok(());
+                if let Some(old) = old.as_ref().filter(|o| o.phase != Phase::Claimed)
+                    && let Some(id) = &old.request
+                {
+                    let why = if trip {
+                        "prompt_keeps_changing"
+                    } else {
+                        "prompt_changed"
+                    };
+                    self.withdraw_request(id, why);
+                }
+                if trip {
+                    // The answer cannot be bound to a prompt that will not hold still: say so, and
+                    // leave the answer to the person in the agent's own pane. Nothing is typed.
+                    self.push_record(json!({"agent": name, "session": session,
+                        "digest": digest, "rule": rule.id, "choice": null,
+                        "decider": {"type": "none"}, "request": null,
+                        "outcome": "prompt_churn", "prompt": tail_lines(&lines)}));
+                    let id =
+                        self.open_churn_request(name, session, kind, &digest, &rule, &lines)?;
+                    let mut route = Route::new(
+                        &digest,
+                        &rule.id,
+                        lines.clone(),
+                        Some(id.clone()),
+                        Phase::Closed,
+                        None,
+                    );
+                    route.churned = Some(Instant::now());
+                    if let Err(Some(id)) = self.insert_new_route(session, route) {
+                        self.withdraw_request(&id, "prompt_changed");
                     }
-                };
-                if let Some(old) = old.filter(|o| o.phase == Phase::Open) {
-                    if let Some(id) = &old.request {
-                        self.withdraw_request(id, "prompt_changed");
-                    }
+                    return Ok(());
+                }
+                if let Some(old) = old.filter(|o| o.phase == Phase::Open || o.churned.is_some()) {
                     self.push_record(json!({"agent": name, "session": session,
                         "digest": old.digest, "rule": old.rule, "choice": null,
                         "decider": {"type": "none"}, "request": old.request,
@@ -427,19 +462,22 @@ impl Runtime {
                 } else {
                     Phase::Open
                 };
-                self.x_inner(|i| {
-                    i.approvals.routes.insert(
-                        session.to_string(),
-                        Route::new(
-                            &digest,
-                            &rule.id,
-                            lines.clone(),
-                            request,
-                            phase,
-                            decision.clone(),
-                        ),
-                    )
-                });
+                let route = Route::new(
+                    &digest,
+                    &rule.id,
+                    lines.clone(),
+                    request,
+                    phase,
+                    decision.clone(),
+                );
+                if let Err(request) = self.insert_new_route(session, route) {
+                    // An answer claimed this prompt while the rules were being read: it types, we
+                    // do not (a second yes would be typed over the first).
+                    if let Some(id) = request {
+                        self.withdraw_request(&id, "answered_directly");
+                    }
+                    return Ok(());
+                }
                 if let Some((choice, decider)) = decision {
                     return self.apply(
                         name, session, &digest, &rule, choice, decider, None, ancestors,
@@ -450,34 +488,17 @@ impl Runtime {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn open_request(
-        self: &Arc<Self>,
-        name: &str,
-        session: &str,
-        kind: &str,
-        digest: &str,
-        rule: &ScreenRule,
-        lines: &[String],
-        ancestors: &[(String, Option<String>)],
-    ) -> Result<String, crate::proto::ErrorBody> {
-        let detail = lines.join("\n");
-        let pane = self.agents.locked().get(name).and_then(|a| a.pane.clone());
-        let review = json!({
-            "kind": "agent_prompt",
-            "agent": name, "agent_kind": kind, "session": session, "digest": digest,
-            "rule": rule.id, "rule_digest": rule.digest(),
-            "can_approve": !rule.approve_keys.is_empty(), "can_deny": !rule.deny_keys.is_empty(),
-            "below": ancestors.iter().filter_map(|a| a.1.clone()).collect::<Vec<_>>(),
-            "prompt": lines,
-            "effect": "Types the manifest's approve or deny keys into that agent's terminal, once, only while this exact prompt is still showing.",
-        });
-        let made = self.request_create_reviewed(
-            json!({"kind": "approve", "title": format!("{name} is asking for permission"),
-                "detail": detail, "agent": name, "pane": pane}),
-            review,
-        )?;
-        Ok(made["id"].as_str().unwrap_or_default().to_string())
+    /// Puts a freshly made route in its slot only if the slot is still empty. Another path (an
+    /// `agent.answer` that claimed the prompt) may have filled it meanwhile; that route stands and
+    /// the caller gets its own request id back to withdraw.
+    fn insert_new_route(&self, session: &str, route: Route) -> Result<(), Option<String>> {
+        self.x_inner(|i| match i.approvals.routes.entry(session.to_string()) {
+            std::collections::hash_map::Entry::Vacant(v) => {
+                v.insert(route);
+                Ok(())
+            }
+            std::collections::hash_map::Entry::Occupied(_) => Err(route.request),
+        })
     }
 
     /// A person's answer to the request becomes keys, once. A request that lapsed while the same
@@ -555,56 +576,6 @@ impl Runtime {
                 Ok(())
             }
         }
-    }
-
-    /// Input that could answer a child's prompt (keys, text, paste) is refused to a caller without
-    /// `approve` while that child's prompt is open or still showing: a pane token with `input` could
-    /// otherwise type the yes itself. Called from the gate; reads state only.
-    pub(crate) fn route_input_gate(
-        &self,
-        caller: &crate::access::Caller,
-        method: &str,
-        p: &Value,
-    ) -> Option<crate::proto::ErrorBody> {
-        if !INPUT_METHODS.contains(&method) || caller.has("approve") {
-            return None;
-        }
-        let session = match (
-            p["session"].as_str(),
-            p["agent"].as_str(),
-            p["pane"].as_str(),
-        ) {
-            (Some(s), ..) => s.to_string(),
-            (None, Some(a), _) => self.agents.locked().get(a)?.session.clone(),
-            (None, None, Some(pane)) => self.pane_session(pane)?,
-            _ => return None,
-        };
-        self.route_open(&session).then(|| {
-            err(
-                "denied",
-                format!(
-                    "{method}: that agent is waiting on an approval prompt; only a person decides it (ask them to answer the request, see blocked_request in agent.get)"
-                ),
-            )
-        })
-    }
-
-    /// Whether a prompt of this session is open for a person: a route that is not over, or a child
-    /// that reads as blocked before its route exists.
-    fn route_open(&self, session: &str) -> bool {
-        let routed = self.x_inner(|i| {
-            i.approvals
-                .routes
-                .get(session)
-                .is_some_and(|r| r.phase != Phase::Closed)
-        });
-        routed
-            || (self
-                .agents
-                .locked()
-                .values()
-                .any(|a| a.session == session && a.last_display_state == State::Blocked)
-                && !self.pane_tree.locked().ancestors_of(session).is_empty())
     }
 
     /// The request a person answers for this blocked agent, so an orchestrator that cannot call
@@ -936,8 +907,17 @@ impl Runtime {
             let routes = &mut i.approvals.routes;
             match routes.get_mut(session) {
                 Some(r) if r.digest == digest => {
-                    if r.phase != Phase::Open {
-                        return Err(err("already_decided", "this prompt was already answered"));
+                    match r.phase {
+                        Phase::Open => {}
+                        Phase::Claimed => {
+                            return Err(err("already_decided", "this prompt was already answered"));
+                        }
+                        Phase::Closed => {
+                            return Err(err(
+                                "conflict",
+                                "this prompt's routing is over (its request was cancelled, or Seyal could not type the answer): answer it in the agent's own pane",
+                            ));
+                        }
                     }
                     r.phase = Phase::Claimed;
                     r.sent_at = Some(Instant::now());
