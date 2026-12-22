@@ -31,6 +31,33 @@ A window that hosts its own runtime with `--local` ends its shells when it close
 
 Named runtimes have their own service, layout, and socket. Open a named runtime with `seyal --session work` and see running and saved names with `seyal session list`. [Target a named runtime from the CLI](/reference/cli/).
 
+## What survives
+
+Seyal never runs a command again for you after a restart, and a restored pane is never shown as the old program running. A restored pane is a new shell in the folder the old one was in.
+
+| Event | Shells and programs | Layout | After it |
+| --- | --- | --- | --- |
+| Close a window while the service runs | Keep running with the same processes. | Same. | Reopen the window and the panes are as you left them. |
+| Quit with **Keep running** | Keep running. | Same. | As above. |
+| Quit with **Stop everything**, or stop the service | End. | Saved. | The next start brings the layout back with new shells. |
+| The service crashes or restarts | End: their terminal goes with the service. | Restored from the saved layout. | New shells in the saved folders. Nothing is run again. |
+| Restart the Mac | End. | Restored when the service next starts. | As for a service restart. Seyal does not start at login unless you set that up. |
+| An SSH pane when the service restarts | The connection ends. | The pane returns with its last saved location shown. | The new shell is local. Connecting again starts a new session; it never continues the old one. |
+| An agent or other program that can be resumed | Ends. | Its pane returns with a new shell. | Resuming starts it again only when you choose it; see below. |
+| `core.restore` is `"off"` | End. | Not recreated by the service. | The window starts a fresh shell for each saved pane that has none. |
+
+## After a restart
+
+Restored panes say so. Each pane whose original process ended shows a strip at its bottom edge with an icon and words, for example "Restored layout · the original program ended · fresh shell". It goes away when you type in the pane or choose **Dismiss**. The strip is drawn by the window, so nothing is written into the pane's own output. (**Not in release 2026.12.16**)
+
+A pane that was an SSH location says "the SSH connection ended · this is a local shell · connecting again starts a new session". A pane whose program can be resumed says "the agent is not running · resuming is your choice". (**Not in release 2026.12.16**)
+
+If the service ran again while the window was open, the banner line says "Service restarted · shells ended · layout restored" until your next key or click. It says "layout restored" only when panes really came back. (**Not in release 2026.12.16**)
+
+When a program that ended can be resumed, the window asks once, on one card per program: "Restored 4 tabs. 2 programs can be resumed." **Resume** starts exactly that program, in its folder, in the pane that is waiting. **Cancel** starts nothing and ends the questions. A program can be resumed only if it reported how, through an allowlisted executable (`resume.allow`, `resume.report`) and the record has not expired. Turn the card off with `core.restore_card = false` in the config file. (**Not in release 2026.12.16**)
+
+Each pane's state is on `session.list` as `continuity`: `live`, `restored_layout`, `restarted_shell` or `agent_unavailable`. `restore.summary` counts them. Both are read only. (**Not in release 2026.12.16**)
+
 ## Recover after a crash
 
-Reopen the window first. If the service stayed alive, your shells should still be running. After a service crash or reboot, look for restored panes and directories, then restart the programs you need. If state appears missing, see [troubleshooting](/help/troubleshooting/) before changing state files.
+Reopen the window first. If the service stayed alive, your shells should still be running. After a service crash or reboot, look for restored panes and directories, then restart the programs you need. If state appears missing, see [troubleshooting](/help/troubleshooting/) before changing state files. Developers can read the failure matrix in `docs/recovery.md` in the repository.
