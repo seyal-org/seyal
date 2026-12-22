@@ -947,7 +947,7 @@ fn a_record_reported_after_the_restore_or_the_first_input_does_not_make_the_pane
         json!({"session": with_record, "text": "x"}),
     )
     .unwrap();
-    report(&rt, &d, &with_record);
+    let fresh = report(&rt, &d, &with_record);
     assert_eq!(
         records_for(&rt, &with_record).len(),
         1,
@@ -957,5 +957,20 @@ fn a_record_reported_after_the_restore_or_the_first_input_does_not_make_the_pane
     assert_eq!(of_in(&got, &with_record), "restored_layout", "{got:?}");
     let sum = rt.call("restore.summary", json!({})).unwrap();
     assert_eq!(sum["resumable_agents"], 0, "{sum}");
+    rt.shutdown(Duration::from_secs(5));
+
+    // The next restart ends the programs that reported: both panes now came back with a record
+    // and can be resumed.
+    let rt = rt_in(&d);
+    rt.cold_restore();
+    assert!(
+        records_for(&rt, &with_record)
+            .iter()
+            .any(|r| r["record"] == fresh.as_str()),
+        "the record kept in the last life is gone"
+    );
+    let got = consistent(&rt);
+    assert_eq!(of_in(&got, &with_record), "agent_unavailable", "{got:?}");
+    assert_eq!(of_in(&got, &without), "agent_unavailable", "{got:?}");
     rt.shutdown(Duration::from_secs(5));
 }
