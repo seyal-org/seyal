@@ -17,15 +17,12 @@ fn restored_window() -> (App, String) {
     )
     .unwrap();
     let model = seed.call("layout.get", json!({})).unwrap()["model"].clone();
-    let path = crate::test_support::root().join(format!(
-        "seyal-term-restore-notice-{}.json",
-        std::process::id()
-    ));
+    // Its own directory: tests run in parallel, and the state files live beside this one.
+    let path = crate::test_support::unique_dir("restore-notice").join("layout.json");
     std::fs::write(&path, serde_json::to_vec(&model).unwrap()).unwrap();
     drop(seed);
     let rt = Runtime::with_state(Some(path.clone()));
     rt.cold_restore();
-    let _ = std::fs::remove_file(path);
     let session = rt.call("session.list", json!({})).unwrap()[0]["session"]
         .as_str()
         .unwrap()
