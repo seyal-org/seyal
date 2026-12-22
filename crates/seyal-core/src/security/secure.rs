@@ -1184,11 +1184,13 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             let literals = rt.redactions();
             let health = rt.call("core.health", json!({})).unwrap_or(Value::Null);
             let mut settings = rt.call("settings.list", json!({})).unwrap_or(Value::Null);
-            // The bundle is one frame: the schema text (`allowed`, `example`) is in settings.list.
+            // The bundle is one frame: the registry's text (`allowed`, `example`, `description`)
+            // is the same on every machine and is in settings.list; a report needs the values.
             if let Some(rows) = settings.as_array_mut() {
                 for row in rows.iter_mut().filter_map(Value::as_object_mut) {
                     row.remove("allowed");
                     row.remove("example");
+                    row.remove("description");
                 }
             }
             let hosts = rt.call("host.list", json!({})).ok().map(|v| {

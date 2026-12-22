@@ -241,13 +241,13 @@ pub const DEFS: &[Def] = &[
         key: "palette.favorites",
         kind: Kind::Text,
         default: || json!(""),
-        description: "Command palette favorites: action ids (a variant as id#Title), comma separated, at most 20; listed first when nothing is typed, and an id that no longer exists is skipped",
+        description: "Palette favorites: action ids, comma separated (at most 20)",
     },
     Def {
         key: "palette.favorite_key",
         kind: Kind::Text,
         default: || json!("ctrl+d"),
-        description: "Chord that adds the selected command palette row to favorites or takes it out, in normal form (modifiers in the order ctrl, alt, shift, cmd)",
+        description: "Chord that toggles the selected palette row as a favorite",
     },
     Def {
         key: "ui.show_process",
