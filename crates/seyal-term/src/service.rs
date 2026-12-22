@@ -259,7 +259,9 @@ fn shell_quote(path: &Path) -> String {
 }
 
 #[cfg(any(feature = "embedded", test))]
-fn upgrade_failure(error: &ClientError, exe: &Path) -> String {
+/// Why the legacy service could not be upgraded and what to do next. The stop command it may
+/// suggest names only this session's service, never the others and their shells.
+fn upgrade_failure(error: &ClientError, exe: &Path, session: Option<&str>) -> String {
     let next = match error {
         ClientError::Service(e) if e.code == "busy" => {
             "Resolve the reported handoff blocker, then relaunch.".to_owned()
@@ -268,8 +270,9 @@ fn upgrade_failure(error: &ClientError, exe: &Path) -> String {
             if e.code == "not_found" && e.message.contains("no live sessions") =>
         {
             format!(
-                "The older service was left running because it cannot hand off with no live terminals. If no shells need preserving, stop it explicitly with `{} --stop-all`, then relaunch.",
-                shell_quote(exe)
+                "The older service was left running because it cannot hand off with no live terminals. If no shells need preserving, stop only that service with `{}{} --ctl core.stop '{{}}'`, then relaunch.",
+                shell_quote(exe),
+                session.map_or_else(String::new, |name| format!(" --session {name}"))
             )
         }
         _ => {
@@ -319,7 +322,7 @@ fn ensure_on_socket(name: Option<&str>, socket: PathBuf) -> Result<PathBuf, Serv
                     crate::trace::mark("service_handoff_outcome_unknown");
                 }
                 Err(error) => {
-                    return Err(ServiceError(upgrade_failure(&error, &exe)));
+                    return Err(ServiceError(upgrade_failure(&error, &exe, name)));
                 }
             }
 
@@ -658,11 +661,18 @@ mod tests {
             "no live sessions to hand off",
         ));
         let exe = Path::new("/opt/seyal app/seyal-term");
-        let empty = upgrade_failure(&empty, exe);
-        assert!(empty.contains("no live terminals"), "{empty}");
+        let default = upgrade_failure(&empty, exe, None);
+        assert!(default.contains("no live terminals"), "{default}");
         assert!(
-            empty.contains("'/opt/seyal app/seyal-term' --stop-all"),
-            "{empty}"
+            default.contains("`'/opt/seyal app/seyal-term' --ctl core.stop '{}'`"),
+            "{default}"
+        );
+        // Only the blocked service is named: stopping every service could end other shells.
+        assert!(!default.contains("--stop-all"), "{default}");
+        let named = upgrade_failure(&empty, exe, Some("work"));
+        assert!(
+            named.contains("`'/opt/seyal app/seyal-term' --session work --ctl core.stop '{}'`"),
+            "{named}"
         );
         assert_eq!(
             shell_quote(Path::new("/tmp/it's $HOME/seyal-term")),
@@ -670,7 +680,7 @@ mod tests {
         );
 
         let busy = ClientError::Service(seyal_protocol::ErrorBody::new("busy", "1 job(s) running"));
-        let busy = upgrade_failure(&busy, exe);
+        let busy = upgrade_failure(&busy, exe, None);
         assert!(
             busy.contains("Resolve the reported handoff blocker"),
             "{busy}"
