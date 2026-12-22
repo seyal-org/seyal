@@ -784,3 +784,24 @@ mod pty_rate {
         );
     }
 }
+
+#[test]
+fn the_exit_check_under_a_table_lock_never_waits_for_the_child_lock() {
+    let argv = ["/bin/sh".to_string(), "-c".into(), "exec sleep 300".into()];
+    let s = Session::spawn(&argv, 80, 24, || {}).unwrap();
+    // `terminate` holds this lock while it signals the child.
+    let held = s.child.locked();
+    let started = Instant::now();
+    assert!(!s.exited_now(), "a child being signalled counts as live");
+    assert!(started.elapsed() < Duration::from_secs(1));
+    drop(held);
+    s.terminate();
+    let end = Instant::now() + Duration::from_secs(30);
+    while !s.exited_now() {
+        assert!(
+            Instant::now() < end,
+            "the terminated child never showed as exited"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+}

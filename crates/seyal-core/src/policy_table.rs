@@ -176,6 +176,7 @@ pub(super) const EFFECTS: &[(Effect, &[&str])] = &[
             "sidebar.rows",
             "skill.get",
             "skill.topics",
+            "restore.summary",
             "state.info",
             "tab.get",
             "tab.list",

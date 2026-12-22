@@ -1,5 +1,7 @@
 # Recovery from crashes and persistence failures (F11)
 
+What a person sees after a restart (continuity states, strips, the resume card) is in [core state](core-state.md) and the customer page "Session state and restore".
+
 Companion to [runtime](runtime.md) (frozen stores, shutdown) and [security](security.md). One writer, `private::write_injected`, serves every state file: exclusive (`O_EXCL`) 0600 temp file with a per-writer name next to the target, write, `fsync`, rename over the target (a symlink there is replaced, never followed), directory `fsync`. Every step has a fault seam (`private::Inject`: fail with an error kind, or "crash" leaving what a real crash leaves). Tests: `tests/recovery.rs` (each case prints `F11 | fault | expected | observed`).
 
 | Failure | On disk afterwards | Memory / caller sees | Test |

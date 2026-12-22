@@ -292,7 +292,11 @@ fn draw_row(
             .map(|n| kit::format_chord(&format!("cmd+{n}"), kit::MAC));
     }
     let described = if available {
-        row["description"].as_str().unwrap_or("").to_owned()
+        let text = row["description"].as_str().unwrap_or("");
+        match row["conflict"].as_str() {
+            Some(note) => format!("{text} {note}"),
+            None => text.to_owned(),
+        }
     } else {
         format!(
             "Unavailable: {}.",

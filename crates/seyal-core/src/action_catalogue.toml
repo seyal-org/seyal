@@ -3,6 +3,7 @@
 # visibility: primary (palette), advanced (palette after 'Show advanced'), automation (CLI/MCP only).
 # A user overrides any field in config.toml under [actions."<id>"]. Ids not listed fall back to a
 # verb-first title generated from the id.
+# keywords: extra plain words and phrases that find the action (aliases); a user adds more under the same key.
 
 ["pane.split"]
 popular = true
@@ -10,6 +11,7 @@ title = "Split Pane"
 description = "Open a new terminal beside the current pane."
 group = "Panes"
 visibility = "primary"
+keywords = ["divide pane", "side by side"]
 preset = { dir = "right" }
 form = "run"
 variants = [{ title = "Split Pane Down", description = "Open a new terminal below the current pane.", preset = { dir = "down" } }]
@@ -44,6 +46,7 @@ title = "Reopen Closed Pane"
 description = "Bring back the pane you just closed."
 group = "Panes"
 visibility = "primary"
+keywords = ["recover", "undo close", "restore pane", "bring back"]
 
 ["pane.zoom_toggle"]
 title = "Zoom Pane"
@@ -152,6 +155,7 @@ title = "Rename Pane…"
 description = "Give this pane a name."
 group = "Panes"
 visibility = "primary"
+keywords = ["name pane", "retitle"]
 
 ["pane.icon"]
 title = "Change Pane Icon…"
@@ -274,6 +278,7 @@ title = "Rename Tab…"
 description = "Give this tab a name."
 group = "Tabs"
 visibility = "primary"
+keywords = ["name tab", "retitle"]
 
 ["tab.navigate"]
 title = "Next Tab / Previous Tab"
@@ -346,6 +351,7 @@ title = "Rename Workspace…"
 description = "Give this workspace a name."
 group = "Workspaces"
 visibility = "primary"
+keywords = ["name workspace", "retitle"]
 
 ["workspace.defaults"]
 title = "Workspace Settings…"
@@ -437,6 +443,7 @@ title = "Find in Terminal"
 description = "Search this pane's output."
 group = "Terminal"
 visibility = "primary"
+keywords = ["search", "look for", "search in terminal"]
 
 ["session.clear"]
 title = "Clear Terminal"
@@ -498,6 +505,7 @@ title = "Search All Panes…"
 description = "Find a pane, tab or workspace by name or text."
 group = "Navigation"
 visibility = "primary"
+keywords = ["find", "look for", "search everywhere"]
 
 ["copymode.enter"]
 title = "Select Text with Keyboard"
@@ -528,6 +536,7 @@ title = "Start Agent…"
 description = "Run a coding agent in a new pane or tab."
 group = "Agents"
 visibility = "advanced"
+keywords = ["launch agent", "ai", "coding agent", "assistant", "run agent"]
 
 ["agent.close"]
 title = "Stop Agent"
@@ -615,6 +624,7 @@ title = "Add Remote Host…"
 description = "Save a host you connect to."
 group = "Connections"
 visibility = "primary"
+keywords = ["ssh", "connection", "remote", "server", "save host"]
 submit = "Add Host"
 fields = ["user", "port"]
 labels = { host = "Host", label = "Name", user = "User", port = "Port" }
@@ -625,6 +635,7 @@ title = "Connect to Host…"
 description = "Open a terminal on a saved host."
 group = "Connections"
 visibility = "primary"
+keywords = ["ssh", "connection", "remote", "server", "connect"]
 
 ["host.disconnect"]
 title = "Disconnect Host"
@@ -662,12 +673,14 @@ title = "Change Setting…"
 description = "Edit any setting by name (advanced)."
 group = "Settings"
 visibility = "advanced"
+keywords = ["preferences", "options", "configure"]
 
 ["settings.reset"]
 title = "Reset Settings…"
 description = "Return one setting, a section, or all settings to defaults."
 group = "Settings"
 visibility = "primary"
+keywords = ["preferences", "options", "defaults"]
 consequence = "The chosen settings return to their defaults and your config file is rewritten without them."
 
 ["settings.list"]
@@ -819,6 +832,7 @@ title = "Restore Checkpoint…"
 description = "Put the working folder back to a saved checkpoint."
 group = "Files"
 visibility = "advanced"
+keywords = ["recover", "undo", "roll back"]
 
 ["worktree.create"]
 title = "New Worktree…"

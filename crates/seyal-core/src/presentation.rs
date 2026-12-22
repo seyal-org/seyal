@@ -637,6 +637,37 @@ mod tests {
     }
 
     #[test]
+    fn every_primary_entry_reads_as_plain_words_not_a_raw_id() {
+        for spec in ACTIONS.iter() {
+            let p = resolve(spec, &BTreeMap::new());
+            if p.visibility != "primary" {
+                continue;
+            }
+            let id = spec.name;
+            assert!(!p.title.trim().is_empty(), "{id} has no title");
+            assert!(
+                p.title != id && !p.title.contains(['.', '_']),
+                "{id}: title {:?} looks like an id",
+                p.title
+            );
+            assert!(
+                p.title.chars().next().is_some_and(char::is_uppercase),
+                "{id}: title {:?} does not start with a capital",
+                p.title
+            );
+            assert!(
+                p.description.split_whitespace().count() >= 3,
+                "{id} needs a one-line description"
+            );
+            assert!(
+                !p.description.contains(id),
+                "{id}: description shows the raw id"
+            );
+            assert!(!p.group.trim().is_empty(), "{id} has no group");
+        }
+    }
+
+    #[test]
     fn unlisted_actions_get_a_generated_title_and_advanced_visibility_and_data_only_ones_automation()
      {
         let p = resolve(&spec("zebra.split_auto", "control"), &BTreeMap::new());

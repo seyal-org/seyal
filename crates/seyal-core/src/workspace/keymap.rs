@@ -706,10 +706,16 @@ impl Runtime {
                 crate::schema::rank(&shown.title, &query),
                 plain(spec.name).map(|r| r + 1),
                 crate::schema::rank_words(spec.name, &query).map(|r| r + 1),
+                // Aliases the catalogue or the user chose rank as a near-title match; the words
+                // of the id only as a plain match.
                 shown
                     .keywords
                     .iter()
-                    .chain(&crate::schema::name_keywords(spec))
+                    .filter_map(|w| plain(w))
+                    .min()
+                    .map(|r| r + 1),
+                crate::schema::name_keywords(spec)
+                    .iter()
                     .filter_map(|w| plain(w))
                     .min()
                     .map(|r| r + 5),

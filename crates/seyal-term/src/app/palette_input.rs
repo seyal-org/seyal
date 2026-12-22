@@ -98,6 +98,7 @@ impl App {
                         },
                         "search": worker.call("actions.search", request).unwrap_or(Value::Null),
                         "agents": worker.call("agent.list", json!({})).unwrap_or(Value::Null),
+                        "conflicts": worker.call("keys.conflicts", json!({})).unwrap_or(Value::Null),
                         "keep": worker
                             .call("settings.get", json!({"key": "palette.keep_advanced"}))
                             .unwrap_or(Value::Null),
@@ -154,6 +155,9 @@ impl App {
             self.remember_params(method, found);
         }
         self.remember_portable(&reply["portable"]);
+        if let Some(conflicts) = reply["conflicts"]["conflicts"].as_array() {
+            self.key_conflicts = conflicts.clone();
+        }
         if let Some(keep) = reply["keep"]["value"].as_bool() {
             self.palette_keep_advanced = keep;
         }
@@ -177,6 +181,13 @@ impl App {
             .iter()
             .flat_map(|r| palette_rows::rows_from_search(r, mac, &claimed))
             .collect();
+        for row in &mut rows {
+            if let Some(note) =
+                palette_rows::shadow_note(&self.key_conflicts, row["name"].as_str().unwrap_or(""))
+            {
+                row["conflict"] = json!(note);
+            }
+        }
         if !query.is_empty() {
             rows.extend(self.local_palette_rows(&query));
         }
@@ -361,6 +372,7 @@ impl App {
                 self.set_overlay(Overlay::None);
                 return self.open_settings(None);
             }
+            "Keyboard Shortcuts…" => return self.open_keymap(),
             "workspace.create" => return self.new_workspace(),
             "workspace.rename" | "tab.rename" | "pane.title" => {
                 self.rename_focused(&name, &Value::Null);

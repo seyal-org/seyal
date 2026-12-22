@@ -385,6 +385,7 @@ See [consent hardening](design/consent-hardening.md), [security](security.md) an
 | `mcp.tools_deny` | `""` | app data | MCP tool names (comma separated) to hide from agents |
 | `update.release_source` | `""` | app data | HTTPS address for manual and automatic window update checks. Empty uses the project’s GitHub releases. For a CLI override, pass `source` to `update.latest`. Direct changes with `settings.set` require the `approve` scope. The development branch holds configuration-file changes for approval. (**Not in release 2026.12.16** applies to file approval.) |
 | `core.restore` | `"on"` | app data | Recreate the saved layout with new shells when the daemon starts |
+| `core.restore_card` | `true` | app data | After a restart, ask once whether to start each program that can be resumed (nothing starts unless chosen) |
 
 ### Limits
 

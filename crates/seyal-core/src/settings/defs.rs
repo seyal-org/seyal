@@ -819,6 +819,12 @@ pub const DEFS: &[Def] = &[
         description: "Recreate the saved layout with new shells when the daemon starts",
     },
     Def {
+        key: "core.restore_card",
+        kind: Kind::Bool,
+        default: || json!(true),
+        description: "After a restart that brought programs' panes back, ask once whether to start each program that can be resumed (nothing starts unless you choose it)",
+    },
+    Def {
         key: "clipboard.remote_write",
         kind: Kind::Bool,
         default: || json!(false),

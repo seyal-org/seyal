@@ -58,6 +58,12 @@ pub const SPECS: &[ActionSpec] = &[
         "{}",
     ),
     spec(
+        "restore.summary",
+        "Counts of what came back after a restart: tabs, live, fresh and restarted shells, resumable agents. Per-pane continuity is on session.list. Read only and changes nothing",
+        "read",
+        "{}",
+    ),
+    spec(
         "state.rollback",
         "Put a supported pre-migration state file back for an older build; token-store rollback is fenced because it can erase ownership data. Freezes saving until restart. store: layout (default), settings, work or more",
         "admin",
@@ -451,6 +457,7 @@ impl Runtime {
             })),
             "session.resize" => Some(self.resize_with_authority(p.clone())),
             "session.list" => Some({
+                let with_record = self.sessions_with_resume_record();
                 let sessions = self.sessions.locked();
                 let model = self.model.locked();
                 let meta = self.st.meta.locked();
@@ -459,8 +466,15 @@ impl Runtime {
                     .filter(|(id, _)| want.as_ref().is_none_or(|w| id.to_lowercase() == *w || model.session_names.get(*id).is_some_and(|n| n.to_lowercase().contains(w.as_str()))))
                     .map(|(id, session)| {
                         let md = meta.get(id).cloned().unwrap_or_default();
-                        json!({"session":id,"name":model.session_names.get(id),"generation":session.generation(),
-                            "origin":md.origin.unwrap_or("created"),"note":md.note,"host":md.host,
+                        // A restored pane that used to be a remote connection: the new shell is
+                        // local, and the old connection is not resumed. Said by name, not guessed.
+                        let previous_host = (md.origin == Some("restored"))
+                            .then(|| model.panes.iter().find(|p| p.session == *id)
+                                .and_then(|p| p.saved_host.as_ref().map(|h| h.label.clone())))
+                            .flatten();
+                        json!({"session":id,"previous_host":previous_host,"name":model.session_names.get(id),"generation":session.generation(),
+                            "origin":md.origin.unwrap_or("created"),
+                            "continuity":crate::persistence::lifecycle::continuity_of(md.origin, with_record.contains(id)),"note":md.note,"host":md.host,
                             "saved_host_id":md.saved_host_id,"saved_host_label":md.saved_host_label,
                             "saved_host_route":md.saved_host_route,"resize_owner":md.resize_owner,"guarded_resize_owner":true})
                     }).collect::<Vec<_>>();
@@ -541,9 +555,8 @@ impl Runtime {
 
     fn state_call(self: &Arc<Self>, m: &str, p: Value) -> CallResult {
         match m {
-            "core.stop" | "core.health" | "state.info" | "state.rollback" | "session.resume" => {
-                self.lifecycle_call(m, p)
-            }
+            "core.stop" | "core.health" | "state.info" | "restore.summary" | "state.rollback"
+            | "session.resume" => self.lifecycle_call(m, p),
             "connection.list" => Ok(self.st.conns.view()),
             "session.search" | "session.resize_owner" => self.mux_call(m, p),
             m if m.starts_with("keys.") => self.keys_call(m, p),
