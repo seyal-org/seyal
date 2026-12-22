@@ -292,3 +292,33 @@ fn linked_worktrees_of_a_bare_repository_name_the_bare_folder_and_a_separate_git
     let got = paths(&rows);
     assert!(got.contains(&work.to_str().unwrap().to_owned()), "{got:?}");
 }
+
+#[test]
+fn a_bare_repository_entry_lists_creates_and_removes() {
+    let rt = Runtime::new();
+    let seed = repo("bseed");
+    let bare = tmp("bare2").join("r.git");
+    git(
+        bare.parent().unwrap(),
+        &["clone", "-q", "--bare", seed.to_str().unwrap(), "r.git"],
+    );
+    git(&bare, &["worktree", "add", "-q", "../linked", "-b", "work"]);
+    let ws = workspace(&rt);
+    open_pane(&rt, &ws, &bare.parent().unwrap().join("linked"));
+    let rows = listed_until(&rt, json!({"worktrees": true}), 1);
+    let entry = rows[0]["path"].as_str().unwrap().to_owned();
+    assert_eq!(entry, bare.to_str().unwrap());
+    assert_eq!(rows[0]["worktrees"][0]["name"], "linked");
+    // The listed entry is usable as it is: list, create by name, remove.
+    let listing = rt.call("worktree.list", json!({"repo": entry})).unwrap();
+    assert_eq!(listing["worktrees"].as_array().unwrap().len(), 2);
+    let made = rt
+        .call("worktree.create", json!({"repo": entry, "name": "feat"}))
+        .unwrap();
+    let path = PathBuf::from(made["path"].as_str().unwrap());
+    assert_eq!(path, bare.parent().unwrap().join("feat"));
+    assert!(path.is_dir());
+    rt.call("worktree.remove", json!({"repo": entry, "name": "feat"}))
+        .unwrap();
+    assert!(!path.exists());
+}

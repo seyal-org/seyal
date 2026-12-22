@@ -58,13 +58,18 @@ fn top_of(repo: &Path, trust: &[PathBuf]) -> R<PathBuf> {
             repo.display()
         ));
     }
-    let top = PathBuf::from(git(repo, &["rev-parse", "--show-toplevel"], None).map_err(|e| {
-        if e.contains("not a git repository") {
-            format!("not_a_repository: {} is not a Git repository", repo.display())
-        } else {
-            e
+    let top = match git(repo, &["rev-parse", "--show-toplevel"], None) {
+        Ok(top) => PathBuf::from(top),
+        // A bare repository has no working tree: its own folder stands for it.
+        Err(_) if is_bare(repo) => std::fs::canonicalize(repo).map_err(|e| e.to_string())?,
+        Err(e) if e.contains("not a git repository") => {
+            return Err(format!(
+                "not_a_repository: {} is not a Git repository",
+                repo.display()
+            ));
         }
-    })?);
+        Err(e) => return Err(e),
+    };
     if !owner_ok(&top) && !trust.iter().any(|t| t == &top || t == repo) {
         return Err(format!(
             "untrusted_ownership: {} is not owned by you; pass trust:[path] for exactly that path to override",
@@ -74,19 +79,26 @@ fn top_of(repo: &Path, trust: &[PathBuf]) -> R<PathBuf> {
     Ok(top)
 }
 
+fn is_bare(dir: &Path) -> bool {
+    git(dir, &["rev-parse", "--is-bare-repository"], None).is_ok_and(|v| v == "true")
+}
+
+/// Where a worktree named `name` goes by default: `<repo>/worktrees/<name>`, and for a bare
+/// repository (whose own `worktrees` folder is git's) beside it as `<name>`.
+fn default_path(top: &Path, name: &str) -> R<PathBuf> {
+    if is_bare(top) {
+        let parent = top.parent().ok_or("a bare repository at the root has no folder beside it")?;
+        Ok(parent.join(name))
+    } else {
+        Ok(top.join("worktrees").join(name))
+    }
+}
+
 /// The main repository's root for any folder inside it or inside one of its linked worktrees,
 /// so every checkout of one repository names the same root. `None` for a folder that is no
 /// repository, or one owned by someone else (refused, as everywhere else here).
 pub(crate) fn main_root(path: &Path) -> Option<PathBuf> {
-    let Ok(top) = top_of(path, &[]) else {
-        // A bare repository has no working tree: its own folder is the root.
-        let dir = std::fs::canonicalize(path).ok()?;
-        let bare = git(&dir, &["rev-parse", "--is-bare-repository"], None).ok()? == "true";
-        return (bare && owner_ok(&dir)).then(|| {
-            let common = common_dir(&dir).ok().and_then(|c| std::fs::canonicalize(c).ok());
-            common.unwrap_or(dir)
-        });
-    };
+    let top = top_of(path, &[]).ok()?;
     let common = std::fs::canonicalize(common_dir(&top).ok()?).ok()?;
     // The main checkout is the common git directory's parent.
     if common.file_name().is_some_and(|n| n == ".git") {
@@ -207,9 +219,11 @@ pub fn create(repo: &Path, c: &Create<'_>) -> R<Made> {
     }
     let top = top_of(repo, &[])?;
     let common = common_dir(&top)?;
-    ensure_excluded(&top, &common)?;
+    if !is_bare(&top) {
+        ensure_excluded(&top, &common)?;
+    }
     let path = match c.path {
-        None => top.join("worktrees").join(c.name),
+        None => default_path(&top, c.name)?,
         Some(p) => {
             let p = PathBuf::from(p);
             if !p.is_absolute() || p.components().any(|c| c.as_os_str() == "..") {
@@ -312,6 +326,7 @@ pub fn remove(repo: &Path, name: &str, force: bool) -> R<Value> {
     let path = prov
         .as_ref()
         .and_then(|p| p["path"].as_str().map(PathBuf::from))
+        .or_else(|| default_path(&top, name).ok())
         .unwrap_or_else(|| top.join("worktrees").join(name));
     if !path.exists() {
         return Err(format!("no worktree {name}"));

@@ -352,3 +352,45 @@ fn without_a_pane_repository_the_form_starts_on_the_repository() {
     open_form(&mut app, "worktree.create", 0);
     assert_eq!(app.form.as_ref().expect("form").focus, 0);
 }
+
+#[test]
+fn from_a_pane_in_a_linked_worktree_of_a_bare_repository_a_name_alone_creates_and_remove_lists() {
+    let scratch = Scratch::new("bare");
+    let seed = scratch.repo("seed");
+    let bare = scratch.0.join("r.git");
+    git(
+        &scratch.0,
+        &[
+            "clone",
+            "-q",
+            "--bare",
+            seed.to_str().expect("utf8"),
+            "r.git",
+        ],
+    );
+    git(&bare, &["worktree", "add", "-q", "../linked", "-b", "work"]);
+    let mut app = app_in(&[&scratch.0.join("linked")]);
+    open_form(&mut app, "worktree.create", 1);
+    assert_eq!(field(&app, "repo").text, bare.to_string_lossy());
+    type_word(&mut app, "feat");
+    key(&mut app, WinitKey::Named(NamedKey::Enter));
+    let form = app.form.as_ref().expect("result");
+    assert_eq!(form.kind, Kind::Created, "{:?}", field(&app, "name").error);
+    assert!(scratch.0.join("feat").is_dir());
+    key(&mut app, WinitKey::Named(NamedKey::Escape));
+    // Remove lists the worktrees of that repository, and removes the one chosen.
+    open_form(&mut app, "worktree.remove", 1);
+    let names: Vec<_> = field(&app, "name")
+        .options()
+        .iter()
+        .map(|c| c.value.clone())
+        .collect();
+    assert!(names.contains(&"feat".to_owned()) && names.contains(&"linked".to_owned()));
+    let at = names.iter().position(|n| n == "feat").expect("feat");
+    let form = app.form.as_mut().expect("form");
+    form.fields[1].index = at;
+    form.fields[1].unset = false;
+    key(&mut app, WinitKey::Named(NamedKey::Enter));
+    assert!(app.form.is_none());
+    assert!(!scratch.0.join("feat").exists());
+}
