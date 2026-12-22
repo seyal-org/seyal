@@ -260,6 +260,7 @@ impl App {
         match command {
             Command::NewTab => self.new_tab(),
             Command::NewWorkspace => self.new_workspace(),
+            Command::NewAgentTask => self.open_palette_for("agent.start"),
             Command::TabAt(n) => {
                 let tabs = active_workspace_tabs(&self.last_layout);
                 if let Some(id) = tabs

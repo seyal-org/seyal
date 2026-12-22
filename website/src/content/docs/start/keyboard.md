@@ -7,6 +7,7 @@ description: "Find the default shortcuts and inspect your effective bindings."
 | --- | --- |
 | New workspace | Cmd+Shift+N |
 | New tab | Cmd+T |
+| [New Agent Task](/agents/) (not in release 2026.12.16; no default on Linux) | Cmd+Option+N |
 | Split right / down | Cmd+D / Cmd+Shift+D |
 | Pop the focused pane out to float, or back in (not in release 2026.12.16) | Cmd+Option+O |
 | Search terminal scrollback | Cmd+F |

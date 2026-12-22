@@ -70,6 +70,8 @@ pub(crate) enum Command {
     Activity,
     /// The Settings window (Command+, on macOS, Ctrl+, elsewhere).
     OpenSettings,
+    /// New Agent Task (Option+Command+N on macOS).
+    NewAgentTask,
 }
 
 /// The base key for a typed character: shifted symbols map back to the key that makes them.
@@ -124,6 +126,7 @@ pub(crate) fn command(mac: bool, mods: Mods, key: Key) -> Option<Command> {
             (false, false, Key::Char('t')) => Some(NewTab),
             (false, true, Key::Char('t')) => Some(ReopenClosed),
             (false, true, Key::Char('n')) => Some(NewWorkspace),
+            (true, false, Key::Char('n')) => Some(NewAgentTask),
             (false, false, Key::Char(c @ '1'..='9')) => digit(c).map(TabAt),
             (false, true, Key::Char(']')) => Some(NextTab),
             (false, true, Key::Char('[')) => Some(PreviousTab),
@@ -215,6 +218,7 @@ fn command_action(
     Some(match command {
         NewTab => ("tab.create", None),
         NewWorkspace => ("workspace.create", None),
+        NewAgentTask => ("agent.start", None),
         SplitRight => ("pane.split", Some(("dir", "right"))),
         SplitDown => ("pane.split", Some(("dir", "down"))),
         ClosePane => ("pane.close", None),

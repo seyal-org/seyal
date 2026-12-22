@@ -89,7 +89,7 @@ pub(super) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "worktree.remove",
-        description: "Remove a worktree checkout only (never its branch); refuses uncommitted or unmerged work unless force",
+        description: "Remove a worktree checkout only (never its branch); refuses uncommitted or unmerged work unless force, and always refuses a worktree Seyal did not create",
         scope: "control",
         params: "{repo, name, force?}",
     },

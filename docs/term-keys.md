@@ -10,6 +10,7 @@ can do the same: `font.adjust`, `tab.broadcast`, `session.scroll`, `session.find
 | Command | macOS | Linux / other |
 |---|---|---|
 | New tab | ⌘T | Ctrl+Shift+T |
+| New Agent Task (not in release 2026.12.16) | ⌥⌘N | none |
 | Tab 1–9 | ⌘1–⌘9 | Ctrl+Shift+1–9 |
 | Next / previous tab | ⌘⇧] / ⌘⇧[ | Ctrl+PageDown / Ctrl+PageUp |
 | Split right / down | ⌘D / ⌘⇧D | Ctrl+Shift+D / Ctrl+Shift+E |
