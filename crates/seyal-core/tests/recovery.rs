@@ -1172,6 +1172,96 @@ fn a_revocation_whose_save_fails_never_comes_back_after_a_crash() {
 }
 
 #[test]
+fn a_failed_revocation_save_sets_the_stale_file_aside_and_the_retry_rewrites_it_whole() {
+    use Fault::Fail;
+    use seyal_core::security::token::Tokens;
+    let d = dir("tok-retry");
+    let (mut t, id, secret) =
+        armed_tokens(&d, Plan::at(Step::Create, Fail(ErrorKind::StorageFull)));
+    let file = d.join("ext").join("tokens.json");
+    assert!(t.revoke(&id));
+    let aside: Vec<_> = names(&d.join("ext"))
+        .into_iter()
+        .filter(|n| n.starts_with("tokens.json.revoke-pending-"))
+        .collect();
+    assert_eq!(aside.len(), 1, "{:?}", names(&d.join("ext")));
+    assert!(!file.exists(), "the stale table is not left live");
+    assert!(!t.durable());
+    assert!(
+        t.store.quarantined.is_some(),
+        "health lists the set-aside file"
+    );
+    // The disk works again: the retry writes the in-memory table whole.
+    t.inject = None;
+    t.retry_save();
+    assert!(t.durable());
+    drop(t);
+    let t2 = Tokens::load(Some(file));
+    assert!(t2.verify(&secret).is_err());
+    assert_eq!(t2.items.len(), 1);
+    assert!(t2.items[0].revoked);
+    eprintln!(
+        "F11 | revoke save fails, disk recovers, retry | normal file rewritten, grant revoked | observed ok"
+    );
+}
+
+#[test]
+fn a_save_that_only_failed_at_the_directory_sync_is_not_set_aside() {
+    use Fault::Fail;
+    let d = dir("tok-dirsync");
+    let (mut t, id, _secret) = armed_tokens(&d, Plan::at(Step::DirSync, Fail(ErrorKind::Other)));
+    assert!(t.revoke(&id));
+    assert!(!t.durable(), "the outcome is reported as not durable");
+    // The new whole file is in place already; nothing to set aside.
+    assert!(d.join("ext").join("tokens.json").exists());
+    assert!(
+        !names(&d.join("ext"))
+            .iter()
+            .any(|n| n.contains("revoke-pending"))
+    );
+}
+
+#[test]
+fn revoking_by_subject_under_a_failed_save_stays_revoked_after_a_crash() {
+    use Fault::Fail;
+    use seyal_core::security::token::Tokens;
+    let d = dir("tok-subject");
+    let (mut t, _id, secret) =
+        armed_tokens(&d, Plan::at(Step::Write, Fail(ErrorKind::StorageFull)));
+    assert_eq!(t.revoke_subject("s"), 1);
+    assert!(!t.durable());
+    drop(t);
+    let t2 = Tokens::load(Some(d.join("ext").join("tokens.json")));
+    assert!(t2.verify(&secret).is_err());
+}
+
+#[test]
+fn the_subject_revoke_action_reports_a_refused_save_and_a_retry_saves_it() {
+    let d = dir("rt-subject");
+    let rt = rt_in(&d);
+    let id = issue(&rt).unwrap()["token_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    {
+        let _ro = ReadOnly::new(&d.join("ext"));
+        let r = rt
+            .call("token.revoke_subject", json!({"subject": "s"}))
+            .unwrap();
+        assert_eq!(r["revoked"], 1);
+        assert_eq!(r["persisted"], false);
+    }
+    rt.shutdown(std::time::Duration::from_secs(5));
+    let rt2 = rt_in(&d);
+    let list = rt2.call("token.list", json!({})).unwrap();
+    assert_eq!(
+        list[0]["token_id"].as_str().or(list[0]["id"].as_str()),
+        Some(id.as_str())
+    );
+    assert_eq!(list[0]["revoked"], true);
+}
+
+#[test]
 fn a_corrupt_job_log_is_set_aside_and_listed_in_health() {
     let d = dir("rt-jobs");
     fs::create_dir_all(d.join("jobs")).unwrap();
