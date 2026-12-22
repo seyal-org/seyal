@@ -226,6 +226,7 @@ const SCREEN_METHODS: &[&str] = &[
     "attachment.get",
     "remote.read_file",
     "changes.get",
+    "worktree.repositories",
     "checkpoint.diff",
     "compat.read",
     "history.get",
