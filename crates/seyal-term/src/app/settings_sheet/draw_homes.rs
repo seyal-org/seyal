@@ -5,7 +5,7 @@ use super::*;
 
 /// Width of a chip holding `label`.
 pub(in crate::app::settings_sheet) fn chip_width(label: &str) -> f32 {
-    tw(label, 12.0) + 26.0
+    tw(label, 12.0) + 16.0
 }
 
 /// One choice among a few: the chosen chip has an accent outline, the others a quiet fill.
@@ -117,7 +117,7 @@ pub(super) fn draw_choice(out: &mut Out, ch: &Choice, rect: UiRect, active: bool
     }
 }
 
-const STATUS_HELP: &str = "Agents report working, needs you and done. Adds Seyal's status hook to each agent found; turning it off removes it.";
+pub(in crate::app::settings_sheet) const STATUS_HELP: &str = "Agents report working, needs you and done. Adds Seyal's status hook to each agent found; turning it off removes it.";
 
 fn status_help_lines(width: f32) -> usize {
     wrap(STATUS_HELP, 11.0, width - 2.0 * PAD_X - 56.0, 3).len()

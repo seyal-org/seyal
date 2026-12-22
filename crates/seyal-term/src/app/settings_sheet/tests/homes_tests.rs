@@ -198,6 +198,186 @@ fn clear_history_asks_through_the_shared_confirmation_card() {
     let card = app.confirm.as_ref().expect("a card");
     assert_eq!(card.action, "history.clear");
     assert_eq!(card.params["all"], true);
+    // Accepting returns to the same page with the result shown there.
+    app.close_confirm(true);
+    assert!(app.overlay == Overlay::Settings, "Settings comes back");
+    let s = sheet(&app);
+    assert_eq!(s.model.sections()[s.section].label, "Privacy");
+    assert_eq!(s.notice.as_deref(), Some("Command history cleared."));
+}
+
+#[test]
+fn cancelling_the_confirmation_returns_to_the_same_page() {
+    let mut app = open();
+    goto(&mut app, "Privacy");
+    app.settings_activate(Target::Config(model::ConfigAction::ClearHistory));
+    app.close_confirm(false);
+    app.sync();
+    assert!(app.overlay == Overlay::Settings);
+    let s = sheet(&app);
+    assert_eq!(s.model.sections()[s.section].label, "Privacy");
+}
+
+#[test]
+fn discovered_lists_and_values_from_the_file_stay_pick_lists() {
+    let app = open();
+    let model = &sheet(&app).model;
+    for key in ["browser.executable", "shell.program"] {
+        let s = model.get(key).unwrap();
+        assert!(s.discovered, "{key}");
+        assert_eq!(
+            s.ctl,
+            model::Ctl::Select,
+            "{key} keeps the machine's choices"
+        );
+    }
+}
+
+fn user_binding(app: &mut App, chord: &str) {
+    app.rt
+        .call(
+            "keys.bind",
+            json!({"chord": chord, "action": "tab.create", "replace": true}),
+        )
+        .unwrap();
+}
+
+fn has_chord(app: &App, chord: &str) -> bool {
+    app.call("keys.list", json!({}))["bindings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|x| x["chord"] == chord)
+}
+
+#[test]
+fn undo_of_a_reset_puts_back_the_persons_own_binding() {
+    let mut app = open();
+    user_binding(&mut app, "ctrl+alt+9");
+    goto(&mut app, "Shortcuts");
+    assert!(has_chord(&app, "ctrl+alt+9"));
+    app.settings_activate(Target::Config(model::ConfigAction::ResetShortcuts));
+    assert!(!has_chord(&app, "ctrl+alt+9"), "reset removed it");
+    app.settings_activate(Target::Undo);
+    assert!(has_chord(&app, "ctrl+alt+9"), "Undo bound it again");
+}
+
+#[test]
+fn undo_of_a_reset_removes_a_default_the_person_had_removed() {
+    let mut app = open();
+    let default = app.call("keys.list", json!({}))["bindings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|b| b["default"] == true && b["action"] == "tab.create")
+        .cloned()
+        .expect("a default");
+    let chord = default["chord"].as_str().unwrap().to_owned();
+    app.rt
+        .call(
+            "keys.unbind",
+            json!({"chord": chord, "context": default["context"]}),
+        )
+        .unwrap();
+    goto(&mut app, "Shortcuts");
+    assert!(!has_chord(&app, &chord));
+    app.settings_activate(Target::Config(model::ConfigAction::ResetShortcuts));
+    assert!(has_chord(&app, &chord), "reset brought the default back");
+    app.settings_activate(Target::Undo);
+    assert!(!has_chord(&app, &chord), "Undo removed it again");
+}
+
+#[test]
+fn keys_between_lists_what_a_reset_changed() {
+    let row = |chord: &str, source: &str| json!({"chord": chord, "context": "global", "source": source, "action": "a"});
+    let before = [row("a", "user"), row("b", "preset:modal")];
+    let after = [row("c", "default")];
+    let undo = super::super::homes::KeysUndo::between(&before, &after);
+    assert_eq!(undo.preset.as_deref(), Some("modal"));
+    assert_eq!(undo.bind.len(), 1, "the person's own binding");
+    assert_eq!(undo.bind[0]["chord"], "a");
+    assert_eq!(
+        undo.unbind,
+        [("c".to_owned(), "global".to_owned())],
+        "a default the reset brought back is removed again"
+    );
+    assert!(!undo.is_empty());
+}
+
+#[test]
+fn undo_does_not_overwrite_a_newer_key_change() {
+    let mut app = open();
+    user_binding(&mut app, "ctrl+alt+8");
+    goto(&mut app, "Shortcuts");
+    app.settings_activate(Target::Config(model::ConfigAction::ResetShortcuts));
+    // Something else (a config reload, a script) binds a key after the reset.
+    user_binding(&mut app, "ctrl+alt+7");
+    app.settings_activate(Target::Undo);
+    assert!(!has_chord(&app, "ctrl+alt+8"), "nothing was replayed");
+    assert!(has_chord(&app, "ctrl+alt+7"), "the newer change stays");
+    assert!(
+        sheet(&app)
+            .notice
+            .as_deref()
+            .is_some_and(|n| n.contains("changed since"))
+    );
+}
+
+#[test]
+fn agent_status_lists_each_failure_and_changes_nothing_it_could_not() {
+    let mut app = open();
+    goto(&mut app, "Agents");
+    app.settings_sheet.as_mut().unwrap().homes.hooks = vec![
+        model::HookState {
+            kind: "no-such-agent-a".into(),
+            connected: false,
+        },
+        model::HookState {
+            kind: "no-such-agent-b".into(),
+            connected: false,
+        },
+    ];
+    app.settings_activate(Target::AgentStatus);
+    let notice = sheet(&app).notice.clone().unwrap();
+    assert!(notice.contains("Could not change"), "{notice}");
+    assert!(
+        notice.contains("No-such-agent-a") || notice.contains("no-such-agent-a"),
+        "{notice}"
+    );
+    assert!(notice.contains("-b"), "{notice}");
+    assert!(sheet(&app).homes.hooks.iter().all(|h| !h.connected));
+    // A chip for one agent acts on that agent alone.
+    app.settings_activate(Target::AgentChip(1));
+    let notice = sheet(&app).notice.clone().unwrap();
+    assert!(
+        notice.to_lowercase().contains("agent-b") && !notice.to_lowercase().contains("agent-a"),
+        "{notice}"
+    );
+}
+
+#[test]
+fn hook_status_is_read_once_when_the_agents_page_is_first_shown() {
+    let mut app = open();
+    assert!(!sheet(&app).hooks_asked, "not read for other pages");
+    goto(&mut app, "Privacy");
+    assert!(!sheet(&app).hooks_asked);
+    goto(&mut app, "Agents");
+    assert!(sheet(&app).hooks_asked);
+}
+
+#[test]
+fn a_chip_row_chooses_its_value_with_the_keys() {
+    let mut app = open();
+    goto(&mut app, "Interface");
+    let key = "ui.pane_header";
+    let s = sheet(&app).model.get(key).cloned().expect("the setting");
+    assert_eq!(s.ctl, model::Ctl::Segmented);
+    let other = usize::from(s.value != s.options[1].0);
+    app.settings_activate(Target::Option(key.into(), other));
+    assert_eq!(
+        sheet(&app).model.get(key).unwrap().value,
+        s.options[other].0
+    );
 }
 
 #[test]
@@ -210,6 +390,9 @@ fn up_and_down_move_between_rows_and_left_right_choose_chips() {
         sheet(&app).focus,
         Target::Chosen(model::Pick::ShortcutStyle, 1)
     );
+    // Passing over a chip that writes a whole set of keys only moves focus.
+    assert_eq!(sheet(&app).homes.preset, "standard");
+    key(&mut app, NamedKey::Enter);
     assert_eq!(sheet(&app).homes.preset, "prefix");
     key(&mut app, NamedKey::ArrowDown);
     assert_eq!(
@@ -233,7 +416,9 @@ fn two_to_five_choices_are_chips_and_more_are_a_pick_list() {
         if s.ctl == model::Ctl::Select && s.options.len() > 1 {
             // A pick list is for more than five choices, or a value set in the file.
             assert!(
-                s.options.len() > 5 || !s.options.iter().any(|(v, _)| *v == s.value),
+                s.options.len() > 5
+                    || s.discovered
+                    || !s.options.iter().any(|(v, _)| *v == s.value),
                 "{}",
                 s.key
             );

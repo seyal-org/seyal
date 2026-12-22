@@ -30,6 +30,8 @@ These commands also have a home in Settings (**Not in release 2026.12.16**), and
 | **Agents > Agent status** | One switch adds Seyal's status hook to each installed agent found, or removes it; a chip per agent turns one agent on or off. |
 | **Privacy > Your data** | **Export** (asks for a folder and writes a private file), **Clear command history** (asks to confirm) and **Delete stored data** (opens the palette's form, then asks you to type the word). |
 
+**Undo** after a reset or a removal is a convenience of the Settings window: it replays the typed actions (`keys.bind`, `keys.unbind`, `keys.preset`) that put the old keys back. If the keys changed in the meantime (a config reload, a script, another window), Undo does nothing and says so rather than overwrite the newer change. **Clear command history** and **Delete stored data** ask for confirmation in the same card the palette uses, then return to **Privacy** with the result shown there. **Agent status** reads which agents are connected the first time you open the **Agents** page.
+
 The pane-header switch is now called **Show status in pane headers** (`ui.show_pane_status`), and **Keep splits even** is **Keep panes balanced**.
 
 To rebind an existing shortcut, open **Settings > Shortcuts**, select the keys beside the binding and press the new combination. If the combination is in use, press it again to confirm. (**Not in release 2026.12.16**)

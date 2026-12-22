@@ -1169,7 +1169,7 @@ pub(super) fn build_with(
                     } else if action.danger() {
                         danger_button(&mut out, r, button, Target::Config(*action), title, base);
                     } else {
-                        grey_button(&mut out, r, button, Target::Config(*action), title, base);
+                        grey_button(&mut out, r, button, Target::Config(*action), button, base);
                     }
                 }
                 Item::Link {
@@ -1470,6 +1470,6 @@ mod draw_homes;
 #[path = "draw_rows.rs"]
 mod draw_rows;
 use draw_homes::*;
-pub(super) use draw_homes::{chip, chip_width};
+pub(super) use draw_homes::{STATUS_HELP, chip, chip_width};
 pub(super) use draw_rows::integration_name;
 use draw_rows::*;

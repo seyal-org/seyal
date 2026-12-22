@@ -680,6 +680,9 @@ struct App {
     filtered: Vec<Value>,
     key_bindings: Vec<Value>,
     settings_sheet: Option<settings_sheet::SettingsSheet>,
+    /// Settings stepped aside for a confirmation of a command with a home there: the page to come
+    /// back to once it is answered, with the result.
+    settings_return: Option<settings_sheet::SettingsReturn>,
     /// `ui.status_item`: whether the menu-bar icon is shown.
     #[cfg(target_os = "macos")]
     status_item: bool,

@@ -62,6 +62,10 @@ pub(in crate::app) struct Setting {
     /// What turning a consent setting on means, in plain words (may be empty).
     pub consequence: String,
     pub ctl: Ctl,
+    /// The control Core declared; `ctl` is what the window draws for it (see `normalize`).
+    pub declared: Ctl,
+    /// The choices come from this machine (Core's `choices_from`), so they are not a fixed set.
+    pub discovered: bool,
     pub options: Vec<(Value, String)>,
     pub unit: String,
     pub section: String,
@@ -102,6 +106,9 @@ impl Setting {
     /// other boolean, and a choice of more than three options or of long labels is a compact
     /// popup rather than a wide row of segments.
     fn normalize(&mut self) {
+        // Always from what Core declared, so a value that later leaves the options (a config
+        // file edit) turns the chips into a pick list that shows it as Custom.
+        self.ctl = self.declared;
         let word = |v: &Value| v.as_str().map(str::to_owned);
         if self.ctl == Ctl::Segmented
             && self.options.len() == 2
@@ -117,11 +124,16 @@ impl Setting {
             self.ctl = Ctl::Toggle;
             return;
         }
-        // Two to five choices are chips; more are a pick list. A value outside the options (set
-        // in the config file) keeps a pick list, which shows it as Custom.
-        if matches!(self.ctl, Ctl::Segmented | Ctl::Select) && self.options.len() > 1 {
-            let known = self.options.iter().any(|(v, _)| *v == self.value);
-            self.ctl = if self.options.len() <= CHIPS_MAX && known {
+        // Two to five fixed choices are chips; more are a pick list. A list the machine supplies
+        // (shells, sounds, browsers) and a value outside the options (set in the config file,
+        // shown as Custom) stay a pick list.
+        if matches!(self.ctl, Ctl::Segmented | Ctl::Select)
+            && self.options.len() > 1
+            && !self.discovered
+        {
+            let fixed_value =
+                self.ctl == Ctl::Segmented || self.options.iter().any(|(v, _)| *v == self.value);
+            self.ctl = if self.options.len() <= CHIPS_MAX && fixed_value {
                 Ctl::Segmented
             } else {
                 Ctl::Select
@@ -523,6 +535,7 @@ impl Model {
             };
             s.value = row["value"].clone();
             s.raw = s.value.clone();
+            s.normalize();
             s.changed = row["changed"] == true;
             s.portable = row["portable"] == true;
             seen += 1;
@@ -951,6 +964,8 @@ fn parse_setting(row: &Value) -> Option<Setting> {
         help: p["help"].as_str().unwrap_or("").to_owned(),
         consequence: p["consequence"].as_str().unwrap_or("").to_owned(),
         ctl: Ctl::parse(p["control"].as_str()?),
+        declared: Ctl::parse(p["control"].as_str()?),
+        discovered: p["choices_from"].as_str().is_some_and(|v| !v.is_empty()),
         options,
         unit: p["unit"].as_str().unwrap_or("").to_owned(),
         section: p["section"].as_str()?.to_owned(),

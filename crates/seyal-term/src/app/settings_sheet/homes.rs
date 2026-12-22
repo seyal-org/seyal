@@ -10,18 +10,39 @@ use super::*;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(in crate::app) struct KeysUndo {
     /// The preset that was in force.
-    preset: Option<String>,
+    pub(super) preset: Option<String>,
     /// Bindings of the person's own (`keys.list` rows), bound again with `replace`.
-    bind: Vec<Value>,
+    pub(super) bind: Vec<Value>,
     /// Defaults the person had removed: removed again.
-    unbind: Vec<(String, String)>,
+    pub(super) unbind: Vec<(String, String)>,
     /// Defaults that a removal took away: restored with `keys.reset` for that chord.
-    reset: Vec<(String, String)>,
+    pub(super) reset: Vec<(String, String)>,
+    /// The bindings right after the change this undoes (see `fingerprint`): Undo replays only
+    /// while the keys still are exactly these, so it never overwrites a newer change.
+    after: Vec<String>,
+}
+
+/// The chords, contexts and actions of a `keys.list`, sorted, to tell whether keys changed.
+pub(super) fn fingerprint(bindings: &[Value]) -> Vec<String> {
+    let mut list: Vec<String> = bindings
+        .iter()
+        .map(|b| {
+            format!(
+                "{}|{}|{}|{}",
+                b["chord"].as_str().unwrap_or(""),
+                b["context"].as_str().unwrap_or("global"),
+                b["action"].as_str().unwrap_or(""),
+                b["params"]
+            )
+        })
+        .collect();
+    list.sort();
+    list
 }
 
 impl KeysUndo {
     /// What a reset changed, from the bindings before it and after it.
-    fn between(before: &[Value], after: &[Value]) -> Self {
+    pub(super) fn between(before: &[Value], after: &[Value]) -> Self {
         let source = |b: &Value| b["source"].as_str().unwrap_or("").to_owned();
         let key = |b: &Value| {
             (
@@ -41,6 +62,7 @@ impl KeysUndo {
                 .collect(),
             unbind: after.iter().map(key).filter(|k| !had.contains(k)).collect(),
             reset: Vec::new(),
+            after: Vec::new(),
         }
     }
 
@@ -75,7 +97,95 @@ pub(super) fn current_scheme(layout: &Value, tab: &str) -> Option<String> {
         .and_then(|t| t["insert_scheme"].as_str().map(str::to_owned))
 }
 
+/// Settings stepped aside for the shared confirmation of one of its commands.
+#[derive(Clone, Debug)]
+pub(in crate::app) struct SettingsReturn {
+    section: String,
+    action: String,
+    /// The card or form has been on screen.
+    saw_other: bool,
+    /// The command was launched; the answer brings the window back.
+    waiting: bool,
+}
+
 impl App {
+    /// Closes Settings for the confirmation of `action` and remembers the page to return to.
+    fn step_aside_for(&mut self, action: &str) {
+        let section = self
+            .settings_sheet
+            .as_ref()
+            .and_then(SettingsSheet::page_id)
+            .unwrap_or_default();
+        self.close_settings();
+        self.settings_return = Some(SettingsReturn {
+            section,
+            action: action.to_owned(),
+            saw_other: false,
+            waiting: false,
+        });
+    }
+
+    /// The card or form is on screen now.
+    fn settings_return_seen(&mut self) {
+        if let Some(r) = self.settings_return.as_mut() {
+            r.saw_other = true;
+        }
+    }
+
+    /// The command was started: its answer is what brings Settings back.
+    pub(in crate::app) fn settings_action_started(&mut self, name: &str) {
+        if let Some(r) = self.settings_return.as_mut()
+            && r.action == name
+        {
+            r.waiting = true;
+        }
+    }
+
+    /// The command's answer: back to the same page with the result shown there.
+    pub(in crate::app) fn settings_action_done(&mut self, name: &str, reply: &Value) {
+        if !self
+            .settings_return
+            .as_ref()
+            .is_some_and(|r| r.waiting && r.action == name)
+        {
+            return;
+        }
+        let text = match reply["error"]["message"].as_str() {
+            Some(why) => format!("Could not finish: {why}"),
+            None if name == "history.clear" => "Command history cleared.".to_owned(),
+            None => "Stored data deleted.".to_owned(),
+        };
+        self.settings_come_back(Some(text));
+    }
+
+    /// Called after input: a card or form closed without running anything (cancelled), so
+    /// Settings returns as it was.
+    pub(in crate::app) fn settings_return_check(&mut self) {
+        let Some(r) = self.settings_return.as_mut() else {
+            return;
+        };
+        if r.waiting {
+            return;
+        }
+        if matches!(self.overlay, Overlay::Confirm | Overlay::Palette)
+            || self.pending_action.is_some()
+        {
+            r.saw_other = true;
+        } else if r.saw_other && self.overlay == Overlay::None {
+            self.settings_come_back(None);
+        }
+    }
+
+    fn settings_come_back(&mut self, notice: Option<String>) {
+        let Some(r) = self.settings_return.take() else {
+            return;
+        };
+        self.open_settings_page(&r.section);
+        if let (Some(text), Some(sheet)) = (notice, self.settings_sheet.as_mut()) {
+            sheet.notice = Some(text);
+        }
+    }
+
     fn homes_notice(&mut self, text: impl Into<String>, undo: Option<KeysUndo>) {
         if let Some(sheet) = self.settings_sheet.as_mut() {
             sheet.notice = Some(text.into());
@@ -156,8 +266,9 @@ impl App {
             return self.homes_notice(format!("Could not reset shortcuts: {}", e.message), None);
         }
         let after = list(self);
-        let undo = KeysUndo::between(&before, &after);
+        let mut undo = KeysUndo::between(&before, &after);
         self.refresh_key_data();
+        undo.after = fingerprint(&self.key_bindings);
         if let Some(sheet) = self.settings_sheet.as_mut() {
             sheet.homes.preset = "standard".to_owned();
         }
@@ -195,6 +306,7 @@ impl App {
             None => {}
         }
         self.refresh_key_data();
+        undo.after = fingerprint(&self.key_bindings);
         self.homes_notice(
             format!("Removed {} from {}.", rows::pretty_chord(&b.chord), b.title),
             Some(undo),
@@ -203,6 +315,19 @@ impl App {
 
     /// What Undo does for key changes: bind and unbind again through the same typed actions.
     pub(super) fn apply_keys_undo(&mut self, undo: KeysUndo) {
+        // Keys changed since (a config reload, another window, a script): replaying would
+        // overwrite that newer change, so nothing is replayed.
+        let now = self.call("keys.list", json!({}))["bindings"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        if fingerprint(&now) != undo.after {
+            self.refresh_key_data();
+            return self.homes_notice(
+                "The shortcuts changed since, so Undo would overwrite a newer change.",
+                None,
+            );
+        }
         let mut problem = None;
         let mut run = |app: &mut Self, name: &str, params: Value| {
             if let Err(e) = app.rt.call(name, params) {
@@ -332,12 +457,14 @@ impl App {
     pub(super) fn settings_data_action(&mut self, action: ConfigAction) {
         match action {
             ConfigAction::ClearHistory => {
-                self.close_settings();
+                self.step_aside_for("history.clear");
                 self.open_confirm("history.clear", json!({"all": true}));
+                self.settings_return_seen();
             }
             ConfigAction::DeleteData => {
-                self.close_settings();
+                self.step_aside_for("privacy.delete");
                 self.open_palette_for("privacy.delete");
+                self.settings_return_seen();
             }
             _ => {}
         }

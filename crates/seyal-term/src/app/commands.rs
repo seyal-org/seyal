@@ -11,6 +11,7 @@ impl App {
             self.start_update_check();
             return;
         }
+        self.settings_action_started(&name);
         self.note_worktree_remove(&name, &params);
         let Some(proxy) = self.proxy.clone() else {
             self.call_in_place(&name, params);

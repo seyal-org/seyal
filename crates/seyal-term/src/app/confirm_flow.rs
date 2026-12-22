@@ -26,6 +26,7 @@ impl App {
         if name == "worktree.remove" {
             self.worktree_removed(&reply);
         }
+        self.settings_action_done(name, &reply);
         // Without an event loop the answer arrives here, not as `ActionComplete`.
         if name == "remote.session" && reply.get("error").is_none() {
             self.ssh_session_opened(&reply);

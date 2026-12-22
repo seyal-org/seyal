@@ -968,6 +968,12 @@ pub(super) fn draw_popup(out: &mut Out, sheet: &SettingsSheet, popup: &Popup, pa
             } else {
                 s.consequence.as_str()
             };
+            // The card shows the short line; what is spoken keeps the full consequence.
+            let spoken_what = if s.consequence.is_empty() {
+                what
+            } else {
+                s.consequence.as_str()
+            };
             let card = centered(panel, 480.0, 210.0);
             out.shape(
                 [panel[0], panel[1], panel[2], panel[3]],
@@ -1017,7 +1023,7 @@ pub(super) fn draw_popup(out: &mut Out, sheet: &SettingsSheet, popup: &Popup, pa
                 true,
                 true,
             );
-            let spoken = format!("{verb} {}? {what}", s.label);
+            let spoken = format!("{verb} {}? {}", s.label, spoken_what);
             for hit in &mut out.hits {
                 if matches!(hit.target, Target::ConsentCancel | Target::ConsentAccept) {
                     hit.description.clone_from(&spoken);

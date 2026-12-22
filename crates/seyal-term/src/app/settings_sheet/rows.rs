@@ -24,7 +24,7 @@ pub(super) const HELP_PT: f32 = 11.0;
 const TITLE_LINE: f32 = 17.0;
 const HELP_LINE: f32 = 14.0;
 const CAPTION_LINE: f32 = 13.0;
-const CHIP_GAP: f32 = 6.0;
+const CHIP_GAP: f32 = 4.0;
 const TILE_W: f32 = 118.0;
 const TILE_GAP: f32 = 16.0;
 const TILE_H: f32 = 84.0;
@@ -94,6 +94,20 @@ fn row_caption(sheet: &SettingsSheet, row: &Row) -> String {
         .join(", ")
 }
 
+/// How many lines the chips of a control take when wrapped to `width`.
+fn option_lines(s: &Setting, width: f32) -> usize {
+    let (mut x, mut lines) = (0.0, 1);
+    for (_, l) in &s.options {
+        let w = super::draw::chip_width(l);
+        if x > 0.0 && x + w > width {
+            x = 0.0;
+            lines += 1;
+        }
+        x += w + CHIP_GAP;
+    }
+    lines
+}
+
 /// The width and height a control takes, and whether it goes under the text (a wide control).
 fn control_size(
     sheet: &SettingsSheet,
@@ -113,6 +127,11 @@ fn control_size(
                 .map(|(_, l)| super::draw::chip_width(l) + CHIP_GAP)
                 .sum::<f32>()
                 - CHIP_GAP;
+            if w > width {
+                // Too many to fit one line: the chips wrap onto more lines, none is dropped.
+                let lines = option_lines(s, width);
+                return (width, lines as f32 * (CTL_H + CHIP_GAP) - CHIP_GAP, true);
+            }
             (w, CTL_H, w > CTL_COL)
         }
         Ctl::Tiles => {
@@ -358,12 +377,16 @@ pub(super) fn draw_control(
         }
         Ctl::Segmented => {
             // Two to five choices are chips, as in the forms: the chosen one is outlined.
-            let mut x = r[0];
+            let (mut x, mut y) = (r[0], r[1]);
             for (i, (v, label)) in s.options.iter().enumerate() {
                 let w = super::draw::chip_width(label);
+                if x > r[0] && x + w > r[0] + r[2] {
+                    x = r[0];
+                    y += CTL_H + CHIP_GAP;
+                }
                 super::draw::chip(
                     out,
-                    [x, r[1], w, r[3]],
+                    [x, y, w, CTL_H],
                     label,
                     *v == s.value,
                     Target::Option(s.key.clone(), i),

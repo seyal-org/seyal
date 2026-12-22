@@ -284,11 +284,9 @@ fn search_uses_core_ranking_across_labels_and_help() {
     app.settings_key(&WinitKey::Named(NamedKey::Backspace), None, false);
     app.settings_text("zzzqqq");
     assert!(sheet(&app).results.is_empty());
-    assert!(
-        texts(&app)
-            .iter()
-            .any(|t| t.starts_with("No settings match"))
-    );
+    // Search now covers settings and the commands that moved here, so the empty answer says
+    // "results" (the count in the heading is what both lists show).
+    assert!(texts(&app).iter().any(|t| t.starts_with("No results for")));
     // Escape clears the search before it closes the sheet.
     key(&mut app, NamedKey::Escape);
     assert!(app.settings_open() && sheet(&app).query.is_empty());
@@ -858,7 +856,15 @@ fn consent_text_and_notices_are_in_the_accessibility_tree() {
             .any(|n| n.starts_with("Turn on Screen history?"))
     );
     app.settings_activate(Target::ConsentCancel);
-    // A dropdown keeps its control in the tree and lists its options as options.
+    // A dropdown keeps its control in the tree and lists its options as options. A choice of
+    // few fixed options is chips, so the pick list here is the one for a value set in the file.
+    app.rt
+        .call(
+            "settings.set",
+            json!({"key": "timeline.max_age_mins", "value": 30}),
+        )
+        .unwrap();
+    app.settings_reload();
     app.settings_activate(Target::Select("timeline.max_age_mins".into()));
     let (hits, _) = app.settings_tree();
     assert!(hits.iter().any(|h| h.kind == HitKind::Combo));

@@ -179,8 +179,9 @@ impl App {
             _ => None,
         };
         match target {
-            // A chip of agents only moves focus; choosing one is Enter or Space.
-            Some(Target::AgentChip(n)) => self.settings_focus_target(Target::AgentChip(n)),
+            // These chips write a whole set of keys, hooks or a layout, so passing over one only
+            // moves focus; choosing it is Enter or Space.
+            Some(t @ (Target::AgentChip(_) | Target::Chosen(..))) => self.settings_focus_target(t),
             Some(t) => self.settings_activate(t),
             None => {}
         }
@@ -457,8 +458,6 @@ impl App {
                     .map(|s| s.placement.get(i).map(|p| p.sets.clone()));
                 if let Some(sets) = placed {
                     // One control over several settings: each option writes its own typed changes.
-                    let (kind, from) = self.settings_option_anim(&key);
-                    self.settings_anim(kind, &key, from);
                     for (k, v) in sets.into_iter().flatten() {
                         if self.settings_set(&k, v) != Commit::Applied {
                             break;
@@ -472,9 +471,12 @@ impl App {
                     .and_then(|s| s.options.get(i))
                     .map(|o| o.0.clone());
                 if let Some(v) = value {
-                    let (kind, from) = self.settings_option_anim(&key);
-                    self.settings_anim(kind, &key, from);
-                    if self.settings_set(&key, v) == Commit::Applied && kind == "tile" {
+                    // Only tiles move when chosen; a chip changes at once (idle stays at no frames).
+                    let tiles = self.settings_is_tiles(&key);
+                    if tiles {
+                        self.settings_anim("tile", &key, 1.0);
+                    }
+                    if self.settings_set(&key, v) == Commit::Applied && tiles {
                         self.settings_anim("tile", &format!("{key}:{i}"), 0.0);
                     }
                 }
@@ -931,29 +933,40 @@ impl App {
         }
     }
 
-    /// The motion a choice makes: tiles ring in, a segmented pill slides from the old segment.
-    fn settings_option_anim(&self, key: &str) -> (&'static str, f32) {
-        let Some(s) = self.settings_sheet.as_ref().and_then(|x| x.model.get(key)) else {
-            return ("segment", 0.0);
-        };
-        let from = s
-            .options
-            .iter()
-            .position(|(v, _)| *v == s.value)
-            .unwrap_or(0);
-        if s.ctl == Ctl::Tiles {
-            ("tile", 1.0)
-        } else {
-            ("segment", from as f32)
-        }
+    /// Whether the setting is drawn as tiles, the one choice control that moves when chosen.
+    fn settings_is_tiles(&self, key: &str) -> bool {
+        self.settings_sheet
+            .as_ref()
+            .and_then(|x| x.model.get(key))
+            .is_some_and(|s| s.ctl == Ctl::Tiles)
     }
 
     /// A page was left for another: slide the selection and fade the new page in.
     fn settings_page_changed(&mut self, from: usize) {
         self.settings_anim("nav", "selection", from as f32);
         self.settings_anim("page", "fade", 0.0);
+        self.settings_want_hooks();
         self.force_dirty = true;
         self.sync();
+    }
+
+    /// Reads which agents report status the first time the Agents page, or a search result that
+    /// leads to its switch, is shown.
+    pub(in crate::app) fn settings_want_hooks(&mut self) {
+        let wanted = self.settings_sheet.as_ref().is_some_and(|s| {
+            !s.hooks_asked
+                && if s.query.is_empty() {
+                    s.model
+                        .sections()
+                        .get(s.section)
+                        .is_some_and(|sec| sec.id == "agents")
+                } else {
+                    s.found.iter().any(|f| f.target == Target::AgentStatus)
+                }
+        });
+        if wanted {
+            self.settings_homes_data(true);
+        }
     }
 
     /// Whether a frame is due only because a control is still moving (idle means no frames).

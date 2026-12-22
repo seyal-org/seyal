@@ -60,13 +60,23 @@ impl SettingsSheet {
             if out.iter().any(|f| f.target == target) {
                 continue;
             }
-            let what = p["description"]
-                .as_str()
-                .or(row["description"].as_str())
-                .unwrap_or("");
+            // The two hook commands are one switch here, and the result reads as that switch.
+            let on_switch = target == Target::AgentStatus;
+            let what = if on_switch {
+                draw::STATUS_HELP
+            } else {
+                p["description"]
+                    .as_str()
+                    .or(row["description"].as_str())
+                    .unwrap_or("")
+            };
             let path = format!("{} \u{203a} {card}", sec.label);
             out.push(Found {
-                title: plain_title(title),
+                title: if on_switch {
+                    "Agent status".to_owned()
+                } else {
+                    plain_title(title)
+                },
                 help: if what.is_empty() {
                     path
                 } else {
@@ -130,5 +140,6 @@ impl App {
                 .collect();
             sheet.found = sheet.found_from(&commands, &query);
         }
+        self.settings_want_hooks();
     }
 }

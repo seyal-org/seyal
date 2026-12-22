@@ -372,7 +372,10 @@ impl App {
                 self.set_overlay(Overlay::None);
                 return self.open_settings(None);
             }
-            "Keyboard Shortcuts…" => return self.open_keymap(),
+            "Keyboard Shortcuts…" => {
+                self.set_overlay(Overlay::None);
+                return self.open_settings_page("shortcuts");
+            }
             "workspace.create" => return self.new_workspace(),
             "workspace.rename" | "tab.rename" | "pane.title" => {
                 self.rename_focused(&name, &Value::Null);
