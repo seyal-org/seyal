@@ -197,6 +197,7 @@
 
   .side {
     position: relative;
+    top: auto; /* the sticky offset would otherwise push the toggle 80 px down over the article */
     max-height: none;
     padding: 4px 8px;
   }

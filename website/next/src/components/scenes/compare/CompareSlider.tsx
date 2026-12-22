@@ -54,6 +54,7 @@ export function CompareSlider({ before, after }: Props) {
       cancelAnimationFrame(s.raf);
       s.raf = 0;
       s.target = null;
+      delete el.dataset.travel;
     };
     const animate = (to: number) => {
       stop();
@@ -63,6 +64,7 @@ export function CompareSlider({ before, after }: Props) {
         s.target = null;
         return;
       }
+      el.dataset.travel = '';
       const from = s.f;
       const t0 = performance.now();
       const step = (now: number) => {
@@ -72,6 +74,7 @@ export function CompareSlider({ before, after }: Props) {
         else {
           s.raf = 0;
           s.target = null;
+          delete el.dataset.travel;
           paint();
         }
       };

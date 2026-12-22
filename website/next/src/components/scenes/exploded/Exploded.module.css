@@ -170,6 +170,22 @@
   font-size: 0.88rem;
 }
 
+/* Motion off, or a scene that did not start: nothing is layered over the diagram, so the panel is as tall as the diagram
+   (the fixed height only exists to hold the 3D scene; with motion on it stays, so nothing moves when the scene arrives). */
+:global(html[data-motion='off']) .panel,
+.pinwrap[data-pin='off'] .panel[data-view='static'] {
+  height: auto;
+}
+
+/* Keyed to the motion setting alone (not to data-view, which changes a moment after it): the height must change in the
+   same frame as the pinned scroll length, while the page position is kept, or the page jumps by the difference. */
+:global(html[data-motion='off']) .panel .diagram,
+.pinwrap[data-pin='off'] .panel[data-view='static'] .diagram {
+  position: relative;
+  inset: auto;
+  padding: 0;
+}
+
 /* The 3D scene, built by the chunk, covers the diagram once its images are ready. */
 .scene {
   position: absolute;
@@ -349,10 +365,6 @@
   .pin {
     grid-template-columns: minmax(0, 1fr);
     gap: 22px;
-  }
-
-  .fig {
-    order: -1;
   }
 
   .panel {

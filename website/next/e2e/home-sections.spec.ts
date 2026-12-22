@@ -97,11 +97,16 @@ test.describe('compare slider', () => {
     await expect(page.getByRole('radio', { name: 'After' })).not.toBeChecked();
 
     // The radios animate to each end (about 0.9 s).
+    // The component marks the travel (data-travel) while the divider moves, so the test waits for that signal, not for
+    // 0.9 s of wall clock a loaded machine may stretch.
+    const arrived = () => expect(page.locator('[data-compare]:not([data-travel])')).toHaveCount(1, { timeout: 30_000 });
     await page.getByRole('radio', { name: 'Before' }).check();
-    await expect(slider).toHaveValue('1000', { timeout: 4000 });
+    await arrived();
+    await expect(slider).toHaveValue('1000');
     await expect(page.getByRole('radio', { name: 'Before' })).toBeChecked();
     await page.getByRole('radio', { name: 'After' }).check();
-    await expect(slider).toHaveValue('0', { timeout: 4000 });
+    await arrived();
+    await expect(slider).toHaveValue('0');
   });
 
   test('keeps touch scrolling (touch-action pan-y) and targets of at least 44 px', async ({ page }) => {

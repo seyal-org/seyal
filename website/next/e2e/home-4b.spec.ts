@@ -275,11 +275,11 @@ test.describe('motion toggle', () => {
         const before = await stageTop(id);
         await motion.click();
         await expect(page.locator('html')).toHaveAttribute('data-motion', 'off');
-        expect(Math.abs((await stageTop(id)) - before)).toBeLessThan(2);
+        expect(Math.abs((await stageTop(id)) - before), `${id} round ${round}, motion off`).toBeLessThan(2);
         await expect(panel(page, id)).toHaveAttribute('data-view', 'static');
         await motion.click();
         await expect(page.locator('html')).toHaveAttribute('data-motion', 'on');
-        expect(Math.abs((await stageTop(id)) - before)).toBeLessThan(2);
+        expect(Math.abs((await stageTop(id)) - before), `${id} round ${round}, motion on`).toBeLessThan(2);
         await expect(panel(page, id)).toHaveAttribute('data-view', id === 'how' ? 'scene' : 'canvas', { timeout: 30_000 });
       }
     }

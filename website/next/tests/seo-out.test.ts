@@ -76,7 +76,9 @@ describe.each<FixtureEnv>([
 });
 
 const out = join(process.cwd(), 'out');
-describe.skipIf(!existsSync(join(out, 'sitemap.xml')))('a finished build in out/', { timeout: 120_000 }, () => {
+// Not hermetic by nature (it reads whatever build is in out/, which may be stale or built for another origin or base path),
+// so it only runs when asked: CHECK_BUILD_OUTPUT=1. `npm run check-seo` and `npm run truth-lint` check the real build in CI.
+describe.skipIf(process.env.CHECK_BUILD_OUTPUT !== '1' || !existsSync(join(out, 'sitemap.xml')))('a finished build in out/', { timeout: 120_000 }, () => {
   it('passes the same rules with the origin and base path it was built for, and the truth lint', () => {
     expect(check(out, envOfBuild(out))).toEqual([]);
     const r = lintDir(out);
