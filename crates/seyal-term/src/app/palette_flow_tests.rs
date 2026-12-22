@@ -896,3 +896,52 @@ fn reset_settings_confirmation_states_the_consequence() {
         "{lead}"
     );
 }
+
+#[test]
+fn keyboard_shortcuts_is_a_help_entry_found_by_plain_words_that_opens_the_key_list() {
+    let mut app = opened();
+    for query in ["shortcuts", "hotkeys", "keybindings"] {
+        app.query = query.into();
+        app.refilter_now();
+        assert!(
+            titles(&app).iter().any(|t| t == "Keyboard Shortcuts…"),
+            "{query:?} should find it: {:?}",
+            titles(&app)
+        );
+    }
+    let at = app
+        .filtered
+        .iter()
+        .position(|r| r["title"] == "Keyboard Shortcuts…")
+        .unwrap();
+    app.run_palette_entry(at);
+    assert!(app.overlay == Overlay::Keymap, "the shortcut list opens");
+}
+
+#[test]
+fn a_row_says_so_when_its_shortcut_does_something_else_in_another_context() {
+    let mut app = opened();
+    let bindings = app.call("keys.list", json!({}));
+    let chord = bindings["bindings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|b| b["action"] == "pane.close" && b["context"] == "global")
+        .and_then(|b| b["chord"].as_str().map(str::to_owned))
+        .expect("pane.close has a global chord");
+    app.call(
+        "keys.bind",
+        json!({"chord": chord, "context": "focus", "action": "pane.zoom_toggle"}),
+    );
+    app.query = "close pane".into();
+    app.refilter_now();
+    let row = app
+        .filtered
+        .iter()
+        .find(|r| r["name"] == "pane.close")
+        .expect("listed");
+    let note = row["conflict"].as_str().expect("a conflict note");
+    assert!(note.contains("focus"), "{note}");
+    let other = app.filtered.iter().find(|r| r["name"] == "pane.reopen");
+    assert!(other.is_none_or(|r| r["conflict"].is_null()));
+}
