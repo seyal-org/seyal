@@ -75,7 +75,7 @@ describe('Home sections (server-rendered content)', () => {
     expect(within(compare).getByRole('img', { name: /Seyal on macOS/ })).toBeInTheDocument();
     expect(within(compare).getByRole('slider')).toHaveAccessibleName(/Before and after divider/);
     expect(within(compare).getByRole('img', { name: /Seyal on macOS/ })).toHaveAccessibleName(
-      /four tabs: Home, then deploy/,
+      /deploy \(Needs input\), editor \(Working\) and tests \(Succeeded\)/,
     );
     expect(compare.textContent).toMatch(
       /Synthetic sample from a development build, rendered offscreen by the scene runner\. Added to the repository in [0-9a-f]{9}\./,

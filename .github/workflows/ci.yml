@@ -82,8 +82,10 @@ jobs:
           npm test
           npm run build
           npm run size
-          # Rendered link, anchor, alt text, title, lang and h1 check of the export (routes of later slices are listed as pending).
-          node ../../scripts/check-site-links.mjs --dir out --base '' --pending /features/,/download/,/security/,/changelog/,/about/,/faq/
+          npm run truth-lint:self-test
+          npm run truth-lint
+          # Rendered link, anchor, alt text, title, lang and h1 check of the export: every internal link must resolve.
+          node ../../scripts/check-site-links.mjs --dir out --base ''
 
   site-e2e:
     # Browser checks for website/next (not deployed, not a required check): CSP, keyboard, palette, axe.
@@ -114,6 +116,8 @@ jobs:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('website/next/package-lock.json') }}
       - run: npx playwright install --with-deps chromium
+      # The suite also serves the two analytics variants (console, plausible); the default build comes last and stays in out/.
+      - run: npm run e2e:variants
       - run: npm run build
       - run: npm run e2e
       - if: failure()

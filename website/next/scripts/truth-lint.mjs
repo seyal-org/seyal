@@ -1,0 +1,109 @@
+// Copy rules over the rendered site (CONTENT.md section 5, PRODUCTION-PLAN section 2 "Truth lint"), run on out/ after a build:
+//   1. banned words; "fast" or "lightweight" only inside an element that links to baseline-perf
+//   2. product names from the hashed denylist (site/denylist.sha256); a hit is reported by hash, never by name
+//   3. no install command, archive link or star count while the Download state is "no public release"
+//   4. no testimonial or logo-wall markup
+// Docs pages (the maintained docs corpus) are scanned for rules 1 and 2 too. Usage: node scripts/truth-lint.mjs [--dir out] | --self-test
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join, relative } from 'node:path';
+import { deniedHashes, loadDenylist } from '../site/denylist.ts';
+import { deriveDownloadState, parseReleases } from '../site/releases-schema.ts';
+
+const DOWNLOAD_STATE = deriveDownloadState(
+  parseReleases(JSON.parse(readFileSync(new URL('../site/generated/releases.json', import.meta.url), 'utf8'))).releases,
+);
+
+const BANNED =
+  /\b(revolutionary|seamless(ly)?|supercharge[sd]?|effortless(ly)?|blazing(ly)?|lightning|game-changing|next-gen|powerful|robust|cutting-edge|unleash(es|ed)?|magic(al)?|ai-powered|10x|world-class|best-in-class|simply|just works|delightful)\b/i;
+const NEEDS_MEASUREMENT = /\b(fast|faster|fastest|lightweight)\b/i;
+const INSTALL = /(brew\s+(install|tap)|\bcurl\s+[^<]*\|\s*(ba)?sh|\.zip\b|\bnpm\s+i(nstall)?\s+-g)/i;
+const SOCIAL = /\b(testimonials?|trusted by|\d[\d,.]*\s*k?\s+(github\s+)?stars?)\b/i;
+
+const walk = (dir) => readdirSync(dir).flatMap((n) => (statSync(join(dir, n)).isDirectory() ? walk(join(dir, n)) : [join(dir, n)]));
+
+/** Visible text of a page, with block-level boundaries kept as newlines. Scripts, styles and the Pagefind-less shell are dropped. */
+function textOf(html) {
+  return html
+    .replace(/<(script|style|noscript|template)\b[\s\S]*?<\/\1>/gi, ' ')
+    .replace(/<\/(p|li|h[1-6]|div|section|td|th|tr|figcaption|dd|dt|pre)>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;|&#160;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&#x27;|&#39;/g, "'")
+    .replace(/&quot;/g, '"')
+    .replace(/[ \t]+/g, ' ');
+}
+
+/** The innermost block element (p, li, td, dd, figcaption, h1..h6, span chips) around a match offset in the raw HTML. */
+function blockAround(html, text, word) {
+  const i = html.toLowerCase().indexOf(word.toLowerCase());
+  if (i < 0) return '';
+  const start = Math.max(html.lastIndexOf('<p', i), html.lastIndexOf('<li', i), html.lastIndexOf('<td', i), html.lastIndexOf('<h', i), html.lastIndexOf('<figcaption', i));
+  const end = html.indexOf('</', i);
+  return html.slice(Math.max(start, 0), end < 0 ? i + 400 : end + 600);
+}
+
+export function lintPage(name, html, { docs, state, deny }) {
+  const problems = [];
+  const text = textOf(html);
+  for (const line of text.split('\n')) {
+    const b = BANNED.exec(line);
+    if (b) problems.push(`${name}: banned word "${b[0]}"`);
+    const f = NEEDS_MEASUREMENT.exec(line);
+    if (f && !/baseline-perf/.test(blockAround(html, text, f[0]))) problems.push(`${name}: "${f[0]}" without a link to a measurement (baseline-perf)`);
+  }
+  for (const h of deniedHashes(text, deny)) problems.push(`${name}: denied name (hash ${h.slice(0, 12)})`);
+  if (!docs) {
+    if (SOCIAL.test(text)) problems.push(`${name}: testimonial or star-count wording`);
+    if (state === 'no-public-release' && INSTALL.test(text)) problems.push(`${name}: install command or archive link while no public release exists`);
+  }
+  return problems;
+}
+
+export function lintDir(dir, state = DOWNLOAD_STATE, deny = loadDenylist()) {
+  const problems = [];
+  let pages = 0;
+  for (const file of walk(dir).filter((f) => f.endsWith('.html'))) {
+    const name = '/' + relative(dir, file).replace(/index\.html$/, '');
+    if (/^\/(404|_not-found)/.test(name)) continue;
+    const html = readFileSync(file, 'utf8');
+    if (/http-equiv="refresh"/i.test(html) && html.length < 2000) continue; // redirect stub
+    pages += 1;
+    problems.push(...lintPage(name, html, { docs: name.startsWith('/docs/') || name === '/docs/', state, deny }));
+  }
+  return { pages, problems };
+}
+
+function selfTest() {
+  const deny = new Set([sha('zzquxel')]);
+  const ctx = { docs: false, state: 'no-public-release', deny };
+  const bad = (html) => lintPage('/x/', `<main>${html}</main>`, ctx);
+  const cases = [
+    ['banned word', '<p>A seamless tool.</p>', /banned word/],
+    ['fast without link', '<p>It is fast.</p>', /without a link/],
+    ['denied name', '<p>Better than ZzQuxel.</p>', /denied name/],
+    ['install command', '<pre>brew install seyal</pre>', /install command/],
+    ['star count', '<p>12k stars on GitHub</p>', /star-count/],
+    ['testimonial', '<p>Testimonials</p>', /testimonial/],
+  ];
+  for (const [what, html, re] of cases) if (!bad(html).some((p) => re.test(p))) throw new Error(`self-test: ${what} was not reported`);
+  if (bad('<p>It is <a href="/docs/baseline-perf/">fast</a> on one machine.</p>').length) throw new Error('self-test: a measured "fast" was reported');
+  if (bad('<p>Plain words.</p>').length) throw new Error('self-test: clean text was reported');
+  console.log('truth-lint self-test: 6 failing fixtures reported, 2 clean fixtures pass');
+}
+import { createHash } from 'node:crypto';
+function sha(s) {
+  return createHash('sha256').update(s).digest('hex');
+}
+
+if (process.argv[1] && import.meta.url === new URL(process.argv[1], 'file://').href) {
+  if (process.argv.includes('--self-test')) selfTest();
+  else {
+    const i = process.argv.indexOf('--dir');
+    const dir = i > 0 ? process.argv[i + 1] : 'out';
+    const { pages, problems } = lintDir(dir);
+    for (const p of problems) console.error(p);
+    console.log(`truth-lint: ${pages} pages, state ${DOWNLOAD_STATE}, ${problems.length} problem(s)`);
+    process.exit(problems.length ? 1 : 0);
+  }
+}

@@ -8,13 +8,13 @@ const SHOTS = [
   {
     id: 'tabs-agent',
     depth: 18,
-    alt: 'The Seyal window. A sidebar lists two tabs and one process named builder marked Needs input. The terminal pane has an amber outline and shows the output Darwin arm64.',
+    alt: 'The Seyal window. The sidebar lists two tabs and a process, builder, marked Needs input. The terminal pane has an amber outline and prints Darwin arm64.',
     note: 'A pane marked Needs input is drawn with an amber outline.',
   },
   {
     id: 'light-theme',
     depth: 44,
-    alt: 'The Seyal window in the light theme. A sidebar lists one tab named Home. The terminal pane shows a selected line of text, Light theme on this Mac, and a shell prompt.',
+    alt: 'The Seyal window in the light theme. The sidebar lists one tab, Home. The terminal pane shows a selected line, Light theme on this Mac, and a shell prompt.',
     note: 'The same window in the light theme.',
   },
 ] as const;

@@ -112,7 +112,7 @@ export const EVENTS = {
       // Milliseconds for LCP and INP, CLS times 1000, all rounded to a coarse step.
       value: { type: 'int', min: 0, max: 100000 },
     },
-    collects: 'How fast the page felt: three timing numbers, sent for about a quarter of visits when the page is closed.',
+    collects: 'How quickly the page loaded and responded: three timing numbers, sent for about a quarter of visits when the page is closed.',
     firedBy: 'Browser performance observers, once per page load',
     propDocs: {
       metric: 'which measurement',

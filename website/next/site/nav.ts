@@ -11,6 +11,7 @@ export type NavLink = { readonly label: string; readonly href: string };
 export const PRIMARY_NAV: readonly NavLink[] = [
   { label: 'Features', href: '/features/' },
   { label: 'Docs', href: '/docs/' },
+  { label: 'Blog', href: '/blog/' },
   { label: 'Download', href: '/download/' },
 ];
 
@@ -20,6 +21,7 @@ export type FooterLink = NavLink & { readonly external?: true };
 export const FOOTER_NAV: readonly FooterLink[] = [
   { label: 'Docs', href: '/docs/' },
   { label: 'Release status', href: '/docs/help/release-status/' },
+  { label: 'Blog', href: '/blog/' },
   { label: 'Security', href: '/security/' },
   { label: 'Privacy', href: '/privacy/' },
   { label: 'Changelog', href: '/changelog/' },

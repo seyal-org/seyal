@@ -17,6 +17,7 @@ describe('nav registry', () => {
     expect(FOOTER_NAV.map((l) => l.label)).toEqual([
       'Docs',
       'Release status',
+      'Blog',
       'Security',
       'Privacy',
       'Changelog',

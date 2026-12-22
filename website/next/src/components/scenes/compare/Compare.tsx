@@ -41,7 +41,7 @@ export function Compare() {
           <div className={styles.shot}>
             <AppPicture
               id={SHOT}
-              alt="Seyal on macOS. The sidebar lists four tabs: Home, then deploy marked Needs input, editor marked Working and tests marked Succeeded. Its Agents and processes list and the Activity panel on the right show the same three with their states."
+              alt="Seyal on macOS. The sidebar tabs deploy (Needs input), editor (Working) and tests (Succeeded) repeat in the Agents and processes list and the Activity panel."
               sizes="(min-width: 1280px) 1240px, (min-width: 701px) 94vw, 100vw"
               className={styles.img}
             />

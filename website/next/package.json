@@ -25,6 +25,8 @@
     "licenses:self-test": "node scripts/check-npm-licenses.mjs --self-test",
     "audit:prod": "npm audit --omit=dev --audit-level=high",
     "audit:moderate": "npm audit --omit=dev --audit-level=moderate",
+    "truth-lint": "node scripts/truth-lint.mjs --dir out",
+    "truth-lint:self-test": "node scripts/truth-lint.mjs --self-test",
     "size": "node scripts/check-js-size.mjs",
     "size:record": "node scripts/check-js-size.mjs --record",
     "postbuild": "node scripts/postbuild.mjs",
