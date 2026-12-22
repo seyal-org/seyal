@@ -27,6 +27,13 @@ const FLOOD_RPC_P99_MS: f64 = 200.0;
 const PER_SESSION_RSS_KIB: u64 = 3 * 1024;
 const SESSION_CREATE_MS: f64 = 100.0;
 
+/// The measurements run one at a time, so one test's load never shows in another's figures.
+static ALONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn alone() -> std::sync::MutexGuard<'static, ()> {
+    ALONE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 fn tmp(name: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("sybench-{}-{name}", std::process::id()));
     let _ = common::remove_own(&d);
@@ -106,6 +113,7 @@ fn rpc_latencies(c: &mut Client, n: usize) -> Vec<f64> {
 
 #[test]
 fn the_daemon_meets_its_startup_latency_idle_flood_and_many_session_budgets() {
+    let _alone = alone();
     let (d, startup) = start("main");
     let pid = d.child.id();
     let mut c = Client::connect(&d.sock).unwrap();
@@ -296,6 +304,7 @@ fn echo_ms(c: &mut Client, s: &str, tag: &str) -> f64 {
 /// waiting slot (96) holds a screen wait. `docs/perf-core.md` records the reference run.
 #[test]
 fn control_and_terminal_output_keep_their_budgets_under_slow_bulk_and_waiting_clients() {
+    let _alone = alone();
     use std::{
         io::Write,
         sync::{
@@ -420,7 +429,8 @@ fn control_and_terminal_output_keep_their_budgets_under_slow_bulk_and_waiting_cl
             break;
         }
         assert!(
-            t.elapsed() < Duration::from_secs(60),
+            // The waits ask for 60 s: settling (at most 20 s) and the 20 s window stay inside.
+            t.elapsed() < Duration::from_secs(20),
             "load did not build: {h}"
         );
         std::thread::sleep(Duration::from_millis(20));
@@ -429,6 +439,7 @@ fn control_and_terminal_output_keep_their_budgets_under_slow_bulk_and_waiting_cl
     // connections are cut and replaced while measuring.
     let mut c = Client::connect(&d.sock).unwrap();
     let (mut l, mut echo, window) = (vec![], vec![], Instant::now());
+    let pastes_before = pastes.load(Relaxed);
     let mut i = 0;
     while window.elapsed() < Duration::from_secs(20) {
         l.extend(rpc_latencies(&mut c, 100));
@@ -448,10 +459,10 @@ fn control_and_terminal_output_keep_their_budgets_under_slow_bulk_and_waiting_cl
     let (p50, p99) = (pct(&mut l, 0.5), pct(&mut l, 0.99));
     let (e50, e99) = (pct(&mut echo, 0.5), pct(&mut echo, 0.99));
     println!(
-        "under_load rpc_p50_ms {p50:.3} rpc_p99_ms {p99:.3} (n {}) echo_p50_ms {e50:.2} echo_p99_ms {e99:.2} (n {}) pastes {} limits {}",
+        "under_load rpc_p50_ms {p50:.3} rpc_p99_ms {p99:.3} (n {}) echo_p50_ms {e50:.2} echo_p99_ms {e99:.2} (n {}) pastes_in_window {} limits {}",
         l.len(),
         echo.len(),
-        pastes.load(Relaxed),
+        pastes.load(Relaxed) - pastes_before,
         health["limits"]
     );
     assert!(
