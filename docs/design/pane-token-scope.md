@@ -55,6 +55,7 @@ A pane token is an orchestrator for the panes and agents it started, found by sp
 - `agent.close`, `pane.terminate` and `pane.close` end a descendant pane. The caller's own pane and every other pane are refused.
 - `pane.split` and `agent.start` may anchor on the caller's own pane or a pane it started.
 - `agent.result` is the receiver's report of a handed-over task. To read what a started agent answered, use `agent.read`, `thread.get` or `agent.prompt` with `wait`.
+- A pane token never answers a child's approval prompt, grants others the right to, or changes `agents.approval_rules` (all need `approve`); see the approval routing section of [agent-orchestration](agent-orchestration.md).
 - A denial names the identity that was checked (the pane's agent and session).
 
 Core tests: `tests/orch_pane_token.rs`.

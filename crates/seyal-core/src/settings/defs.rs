@@ -364,6 +364,12 @@ pub const DEFS: &[Def] = &[
         description: "Directories (comma-separated or JSON array of absolute paths) searched first for an agent's program, before this app's PATH and the PATH your login shell reports",
     },
     Def {
+        key: "agents.approval_rules",
+        kind: Kind::Text,
+        default: || json!(""),
+        description: "JSON list of rules that answer a child agent's approval prompt without asking: {\"rule\": the screen rule that recognised the prompt, \"kind\"?, \"root\"?, \"decision\": \"approve\"|\"deny\"}. An approving rule must name its prompt rule. Only a person (scope approve) can change it",
+    },
+    Def {
         key: "agents.wrappers",
         kind: Kind::Text,
         default: || json!(""),

@@ -193,6 +193,11 @@ impl Tree {
         })
     }
 
+    /// The spawn ancestors of a session, nearest first (not the session itself).
+    pub(crate) fn ancestors_of(&self, session: &str) -> Vec<String> {
+        self.ancestors(session).skip(1).map(String::from).collect()
+    }
+
     pub(crate) fn owns(&self, owner: &str, session: &str) -> bool {
         self.children
             .get(session)

@@ -100,6 +100,23 @@ orchestrator sees `blocked` in `agent.await` and may tell its user; it cannot an
 grant. For `pty` children the answer uses the profile's approve/deny keys (`agent.answer`). Every
 decision is logged with its decider.
 
+**Implemented for pane-started children (PTY, observed prompts).** Child = an agent with a spawn
+ancestor (`pane_tree`). One request per blocked prompt (session + fingerprint), kind `approve`, with
+a Core-written `review` (rule, confidence, keys available, ancestors, the redacted shown lines). The
+supervisor tick decides in order: `agents.approval_rules` (JSON text, person-only to change;
+`{id?, rule, kind?, root?, decision}`; an approving rule must name the manifest rule; an invalid
+list is ignored whole), then a live grant (`agent.grant {agent|session, rules, kinds?, decision?,
+expires_secs ≤ 3600, max_uses?}`, scope `approve`, bound to the holder's session and matched
+against the child's spawn ancestors, revocable with `{revoke}`), else the request waits for
+`request.answer` or `agent.answer`. An automatic *approve* needs a manifest rule with approve keys and
+confidence `high`; a *deny* needs deny keys; a prompt with no keys gets no request (attention in
+`agent.blocked`). Keys are typed only after re-sampling the same session and fingerprint, once;
+a changed prompt cancels its request. Rule and grant decisions are recorded decisions (no open
+request); person decisions answer the request. Records (`agent.approvals`, event `agent.approval`)
+hold agent, session, fingerprint, rule, choice, decider (`rule`/`grant`/`person` with id or client),
+request, outcome and the last shown lines. Limit: an orchestrator with `input` can still type raw
+keys into a descendant's pane (same-user limit, see mcp-permissions.md); routing does not sandbox.
+
 ## Orchestrator onboarding (AGT-073)
 Any kind can orchestrate when it can (a) call Seyal and (b) knows how. (a) MCP registration from the
 profile's `[mcp]`, and always the `$SEYAL_CLI` in the pane environment (works for any agent with a

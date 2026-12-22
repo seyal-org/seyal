@@ -27,6 +27,7 @@ use crate::{
 pub mod attrib;
 pub mod discover;
 pub mod dispatch;
+pub(crate) mod approval;
 mod handover;
 pub mod integ;
 pub(crate) mod launch;
@@ -72,6 +73,8 @@ pub(crate) const NAMES: &[&str] = &[
     "agent.keys",
     "agent.blocked",
     "agent.answer",
+    "agent.grant",
+    "agent.approvals",
     "agent.attach",
     "agent.release",
     "agent.focus",
@@ -390,6 +393,8 @@ pub(crate) struct Inner {
     pub subagents: crate::activity::Subs,
     /// What the supervisor tick last looked at per agent; unchanged agents are not sampled again.
     pub observed: HashMap<String, crate::activity::Obs>,
+    /// Approval routing of child agents' prompts: grants, open routes, decisions (AGT-069).
+    pub approvals: approval::Routes,
 }
 
 #[derive(Default)]
@@ -847,6 +852,9 @@ impl Runtime {
             return r;
         }
         if let Some(r) = self.meta_call(m, &p) {
+            return r;
+        }
+        if let Some(r) = self.route_call(m, &p) {
             return r;
         }
         if let Some(r) = self.ops_call(m, &p) {

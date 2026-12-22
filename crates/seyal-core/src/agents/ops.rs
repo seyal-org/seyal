@@ -138,7 +138,7 @@ impl Runtime {
         })
     }
 
-    fn send_chords(&self, sid: &str, chords: &[KeyPress]) -> Result<bool, crate::proto::ErrorBody> {
+    pub(super) fn send_chords(&self, sid: &str, chords: &[KeyPress]) -> Result<bool, crate::proto::ErrorBody> {
         let s = self.get(sid)?;
         let gen_before = s.generation();
         for k in chords {
@@ -191,7 +191,7 @@ impl Runtime {
         )
     }
 
-    fn blocked_info(
+    pub(super) fn blocked_info(
         self: &Arc<Self>,
         name: &str,
     ) -> Result<(Value, String, super::manifest::Detection), crate::proto::ErrorBody> {
@@ -259,6 +259,7 @@ impl Runtime {
         let chords: Vec<_> = keys.iter().filter_map(|k| parse_chord(k)).collect();
         let changed = self.send_chords(&sid, &chords)?;
         let by = p["by"].as_str().unwrap_or("client");
+        self.route_note_answer(name, &sid, fp, choice, by);
         self.emit(
             "agent.answered",
             json!({"agent": name, "choice": choice, "rule": rule.id, "by": by}),

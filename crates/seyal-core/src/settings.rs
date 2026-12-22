@@ -54,7 +54,9 @@ pub(crate) fn is_consent_key(key: &str) -> bool {
 
 /// Refuses a consent key to a caller without `approve`.
 pub(crate) fn require_consent(key: &str) -> Result<(), crate::proto::ErrorBody> {
-    if CONSENT_KEYS.contains(&key) && !crate::access::current().has("approve") {
+    if (CONSENT_KEYS.contains(&key) || key == "agents.approval_rules")
+        && !crate::access::current().has("approve")
+    {
         return Err(err(
             "denied",
             format!("{key} is the user's opt-in; changing it needs scope approve"),
