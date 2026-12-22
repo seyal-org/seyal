@@ -164,6 +164,103 @@ fn live_handoff_keeps_the_same_pid_and_screen_and_the_new_daemon_serves_input() 
     wait_for("the successor to be gone", 10, || !alive(successor));
 }
 
+/// #431: a pane opened with `remote.session` keeps where it runs across a live handoff, so
+/// Connections never shows it as a local pane; a local pane stays local.
+#[test]
+fn live_handoff_keeps_where_each_pane_runs() {
+    let dir = tmp("ep");
+    let sock = dir.join("core.sock");
+    // The ssh client is a stand-in that only stays up: nothing connects anywhere.
+    let ssh = dir.join("fake-ssh");
+    std::fs::write(&ssh, "#!/bin/sh\necho FAKE-SSH-UP; exec sleep 300\n").unwrap();
+    std::fs::set_permissions(&ssh, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    let child = Command::new(env!("CARGO_BIN_EXE_seyald"))
+        .arg(&sock)
+        .env("SEYAL_SSH", &ssh)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut old = common::Daemon {
+        child,
+        extra: vec![],
+    };
+    wait_for("daemon", 20, || Client::connect(&sock).is_ok());
+    let mut c = Client::connect(&sock).unwrap();
+    let local = echo_tab(&mut c);
+    let remote = c
+        .call("remote.session", json!({"host": "me@handoff.example"}))
+        .unwrap()["session"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let focus = c.call("layout.get", json!({})).unwrap()["model"]["panes"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let remote_pane = c
+        .call(
+            "pane.attach",
+            json!({"session": remote, "pane": focus, "dir": "right"}),
+        )
+        .unwrap()["pane"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    wait_text(&sock, &local, "UP-");
+    wait_text(&sock, &remote, "FAKE-SSH-UP");
+    let pids = [session_pid(&mut c, &local), session_pid(&mut c, &remote)];
+
+    let r = c.call("handoff.live", json!({})).unwrap();
+    let successor = r["successor_pid"].as_i64().unwrap();
+    old.extra.push(successor);
+    old.extra.extend(pids);
+    drop(c);
+    let _ = old.wait();
+    wait_for("successor", 20, || Client::connect(&sock).is_ok());
+    let mut c = Client::connect(&sock).unwrap();
+
+    let state = c.call("panel.state", json!({})).unwrap();
+    let rows = state["rows"].as_array().unwrap();
+    let row = |session: &str| {
+        rows.iter()
+            .find(|x| x["session"] == session)
+            .unwrap()
+            .clone()
+    };
+    let remote_row = row(&remote);
+    assert_eq!(remote_row["pane"], remote_pane.as_str());
+    assert_eq!(remote_row["host"], "me@handoff.example", "{remote_row}");
+    assert!(remote_row["endpoint"].is_null(), "{remote_row}");
+    assert_eq!(remote_row["identity"]["connection"], "remote");
+    assert!(remote_row["repo"].is_null() && remote_row["process"].is_null());
+    let local_row = row(&local);
+    assert!(
+        local_row["host"].is_null() && local_row["endpoint"].is_null(),
+        "{local_row}"
+    );
+    let list = c.call("session.list", json!({})).unwrap();
+    let endpoint = |s: &str| {
+        list.as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["session"] == s)
+            .unwrap()["endpoint"]
+            .clone()
+    };
+    assert_eq!(endpoint(&remote), "remote");
+    assert_eq!(endpoint(&local), "local");
+
+    let _ = c.call("core.stop", json!({}));
+    wait_for("successor stop", 10, || Client::connect(&sock).is_err());
+    for pid in pids {
+        // SAFETY: kill processes this test started.
+        unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+    }
+    wait_for("the successor to be gone", 10, || !alive(successor));
+}
+
 #[test]
 fn live_handoff_replaces_a_service_with_no_live_sessions() {
     let dir = tmp("le");

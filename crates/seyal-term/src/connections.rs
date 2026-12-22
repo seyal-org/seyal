@@ -137,6 +137,9 @@ pub(super) fn open_saved_host_tab_call(item: &Item, pane: &str) -> Option<(&'sta
 
 // ---------------------------------------------------------------- the chip
 
+/// What the chip says for a pane whose location Core does not know.
+pub(super) const UNKNOWN_LOCATION: &str = "Location unknown";
+
 /// What the sidebar-footer chip and the rail tile show.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Chip {
@@ -222,6 +225,14 @@ impl App {
             return Some(Chip {
                 label,
                 link,
+                historical: false,
+            });
+        }
+        if row.endpoint_unknown {
+            // Never "this machine": Core cannot say where the pane runs (#431).
+            return Some(Chip {
+                label: UNKNOWN_LOCATION.to_owned(),
+                link: None,
                 historical: false,
             });
         }

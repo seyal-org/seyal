@@ -756,6 +756,7 @@ fn busy(agents: usize, bg: usize) -> PanelsState {
             wait: None,
             host: None,
             saved_host: None,
+            endpoint_unknown: false,
             identity: Default::default(),
             attention: Default::default(),
         })

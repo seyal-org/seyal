@@ -296,6 +296,7 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
         .iter()
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect();
+    let meta = rt.st.meta.locked().clone();
     for (id, s) in &live {
         let snap = s.snapshot();
         if snap.exited {
@@ -305,11 +306,11 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
             continue;
         };
         parts.push(fd);
-        sessions.push(
-            json!({"session": id, "pid": pid, "cols": cols, "rows": rows,
+        let mut session = json!({"session": id, "pid": pid, "cols": cols, "rows": rows,
             "generation": s.generation(), "login_shell": s.is_login_shell(),
-            "replay": replay(&snap.screen)}),
-        );
+            "replay": replay(&snap.screen)});
+        endpoint_to_wire(meta.get(id), &mut session);
+        sessions.push(session);
     }
     if sessions.len() > MAX_FDS {
         return Err(bad(format!(
@@ -518,11 +519,14 @@ pub fn adopt(rt: &Arc<Runtime>, hs: &Path) -> Result<UnixStream, String> {
             rows,
             s["replay"].as_str().unwrap_or("").as_bytes(),
             s["login_shell"].as_bool().unwrap_or(false),
-            SessMeta {
-                origin: Some("handed_off"),
-                note: Some("live handoff; the original process continues".into()),
-                ..Default::default()
-            },
+            endpoint_from_wire(
+                s,
+                SessMeta {
+                    origin: Some("handed_off"),
+                    note: Some("live handoff; the original process continues".into()),
+                    ..Default::default()
+                },
+            ),
         )
         .map_err(|e| fail(&mut conn, e.message))?;
         adopted.push(id.to_string());
@@ -533,6 +537,29 @@ pub fn adopt(rt: &Arc<Runtime>, hs: &Path) -> Result<UnixStream, String> {
         return Err("predecessor cancelled the handoff".into());
     }
     Ok(conn)
+}
+
+/// Where a handed-off session runs, for the successor (#431). A session with no launch metadata
+/// is sent as unknown: the successor must never take it for one on this machine.
+fn endpoint_to_wire(meta: Option<&SessMeta>, session: &mut Value) {
+    session["endpoint"] = json!(meta.map_or("unknown", SessMeta::endpoint));
+    if let Some(host) = meta.and_then(|m| m.host.as_deref()) {
+        session["host"] = json!(host);
+    }
+}
+
+/// The successor's side of [`endpoint_to_wire`]. Only an explicit `local` is this machine; a
+/// message without an endpoint (an older predecessor) or with one it cannot read is unknown.
+fn endpoint_from_wire(session: &Value, mut meta: SessMeta) -> SessMeta {
+    let host = session["host"]
+        .as_str()
+        .filter(|h| crate::remote::valid_host(h));
+    match (session["endpoint"].as_str(), host) {
+        (Some("local"), _) => {}
+        (Some("remote"), Some(host)) => meta.host = Some(host.to_owned()),
+        _ => meta.endpoint_unknown = true,
+    }
+    meta
 }
 
 /// Successor: tell the predecessor the public socket is ours.
@@ -572,5 +599,126 @@ impl Runtime {
         sessions.insert(id.to_string(), Arc::new(s));
         self.st.meta.locked().insert(id.to_string(), metadata);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod endpoint_tests {
+    use super::*;
+
+    fn meta(endpoint: Value, host: Option<&str>) -> SessMeta {
+        let mut s = json!({"session": "s1", "endpoint": endpoint});
+        if let Some(h) = host {
+            s["host"] = json!(h);
+        }
+        endpoint_from_wire(&s, SessMeta::default())
+    }
+
+    #[test]
+    fn the_handoff_message_says_where_each_session_runs() {
+        let mut out = json!({});
+        endpoint_to_wire(Some(&SessMeta::default()), &mut out);
+        assert_eq!(out, json!({"endpoint": "local"}));
+        let remote = SessMeta {
+            host: Some("me@a.example".into()),
+            ..Default::default()
+        };
+        let mut out = json!({});
+        endpoint_to_wire(Some(&remote), &mut out);
+        assert_eq!(out, json!({"endpoint": "remote", "host": "me@a.example"}));
+        // No launch metadata: not known to be this machine.
+        let mut out = json!({});
+        endpoint_to_wire(None, &mut out);
+        assert_eq!(out, json!({"endpoint": "unknown"}));
+        let unknown = SessMeta {
+            endpoint_unknown: true,
+            ..Default::default()
+        };
+        let mut out = json!({});
+        endpoint_to_wire(Some(&unknown), &mut out);
+        assert_eq!(
+            out["endpoint"], "unknown",
+            "a second handoff keeps it unknown"
+        );
+    }
+
+    #[test]
+    fn the_successor_takes_only_an_explicit_local_as_this_machine() {
+        let local = meta(json!("local"), None);
+        assert!(!local.off_this_machine() && local.endpoint() == "local");
+        let remote = meta(json!("remote"), Some("me@a.example"));
+        assert_eq!(remote.host.as_deref(), Some("me@a.example"));
+        assert_eq!(remote.endpoint(), "remote");
+        // An older predecessor sends no endpoint; a remote one without a usable host, or a word
+        // this build does not know, is just as unknown.
+        for (endpoint, host) in [
+            (Value::Null, None),
+            (json!("remote"), None),
+            (json!("remote"), Some("-oProxyCommand=x")),
+            (json!("elsewhere"), None),
+        ] {
+            let m = meta(endpoint.clone(), host);
+            assert!(m.endpoint_unknown && m.off_this_machine(), "{endpoint}");
+            assert_eq!(m.endpoint(), "unknown");
+            assert!(m.host.is_none());
+        }
+    }
+
+    /// An adopted pane whose location is unknown is never shown, inspected or grouped as local.
+    #[test]
+    fn an_unknown_endpoint_is_not_local_anywhere_core_decides() {
+        let rt = Runtime::new();
+        let local = rt
+            .call("pane.new", json!({"argv": ["/bin/sh", "-c", "sleep 30"]}))
+            .unwrap();
+        let other = rt
+            .call("pane.new", json!({"argv": ["/bin/sh", "-c", "sleep 30"]}))
+            .unwrap();
+        let (sid, pane) = (
+            other["session"].as_str().unwrap().to_owned(),
+            other["pane"].as_str().unwrap().to_owned(),
+        );
+        rt.st.meta.locked().get_mut(&sid).unwrap().endpoint_unknown = true;
+
+        let state = rt.call("panel.state", json!({})).unwrap();
+        let row = |p: &str| {
+            state["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["pane"] == p)
+                .cloned()
+                .unwrap()
+        };
+        let unknown = row(&pane);
+        assert_eq!(unknown["endpoint"], "unknown", "{unknown}");
+        assert!(unknown["host"].is_null() && unknown["repo"].is_null());
+        assert!(unknown["process"].is_null(), "no local process read");
+        assert_eq!(unknown["identity"]["connection"], "unknown");
+        assert_ne!(unknown["identity"]["cwd_source"], "process");
+        assert!(row(local["pane"].as_str().unwrap())["endpoint"].is_null());
+
+        let list = rt.call("session.list", json!({})).unwrap();
+        let listed = list
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["session"] == sid.as_str());
+        assert_eq!(listed.unwrap()["endpoint"], "unknown");
+        assert!(rt.inherited_cwd(&pane).is_none());
+
+        // A broadcast that reaches it asks first and names it.
+        for p in [local["pane"].as_str().unwrap(), pane.as_str()] {
+            rt.call("pane.multifocus", json!({"pane": p, "selected": true}))
+                .unwrap();
+        }
+        let w = rt
+            .call("pane.broadcast_text", json!({"text": "uptime"}))
+            .unwrap();
+        assert_eq!(w["needs_confirm"], true, "{w}");
+        let reasons = w["reasons"].to_string();
+        assert!(reasons.contains("unknown_location") && reasons.contains("multi_host"));
+        assert!(w["hosts"].to_string().contains("unknown location"), "{w}");
+        let _ = rt.shutdown(std::time::Duration::from_secs(1));
     }
 }

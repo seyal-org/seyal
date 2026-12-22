@@ -207,7 +207,15 @@ impl Runtime {
                                     )
                                 })
                                 .unwrap_or_default();
-                            let host = meta.get(&pane.session).and_then(|m| m.host.clone());
+                            // Where it runs; "unknown" when that is not known, never "local" (#431).
+                            let host = meta.get(&pane.session).map_or_else(
+                                || "unknown".to_owned(),
+                                |m| match (&m.host, m.endpoint_unknown) {
+                                    (_, true) => "unknown".to_owned(),
+                                    (Some(h), false) => h.clone(),
+                                    (None, false) => "local".to_owned(),
+                                },
+                            );
                             let fields = [
                                 pane.id.as_str(),
                                 pane.session.as_str(),
@@ -224,7 +232,7 @@ impl Runtime {
                                     "title": title, "name": name, "tab": t.id, "tab_name": t.name,
                                     "workspace": w.id, "workspace_name": w.name, "live": live.contains(&pane.session),
                                     "note": pane.note, "preview": preview, "cwd": cwd,
-                                    "host": host.as_deref().unwrap_or("local")}));
+                                    "host": host}));
                             }
                         }
                     }
