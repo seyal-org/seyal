@@ -274,16 +274,31 @@ fn a_child_started_under_the_panes_detected_agent_is_reachable_by_its_starter() 
         json!({"name":"kid2","kind":"standin","argv":standin(),"placement":"split","focus":false}),
     );
     let listed = ok(&rt, "agent.get", json!({"agent":"kid2"}));
-    assert_eq!(listed["parent"], detected, "default parent is the pane's agent: {listed}");
-    call(&mut c, "agent.wait", json!({"agents":["kid2"],"timeout_ms":300}));
+    assert_eq!(
+        listed["parent"], detected,
+        "default parent is the pane's agent: {listed}"
+    );
+    call(
+        &mut c,
+        "agent.wait",
+        json!({"agents":["kid2"],"timeout_ms":300}),
+    );
     call(&mut c, "agent.get", json!({"agent":"kid2"}));
-    call(&mut c, "agent.close", json!({"agent":"kid2","confirm":true}));
+    call(
+        &mut c,
+        "agent.close",
+        json!({"agent":"kid2","confirm":true}),
+    );
     let again = call(
         &mut c,
         "agent.start",
         json!({"name":"kid3","kind":"standin","argv":standin(),"placement":"split","focus":false}),
     );
-    call(&mut c, "pane.terminate", json!({"pane":again["pane"],"confirm":true}));
+    call(
+        &mut c,
+        "pane.terminate",
+        json!({"pane":again["pane"],"confirm":true}),
+    );
     let _ = kid;
 }
 
@@ -369,7 +384,11 @@ fn the_orchestration_guide_is_placed_per_kind_profile_diff_first_and_idempotent(
         let first = std::fs::read_to_string(home.join(rel)).unwrap();
         let again = ok(&rt, "skill.install", json!({"kind": kind}));
         assert_eq!(again["diff"], "", "{kind}: nothing left to change");
-        ok(&rt, "skill.install", json!({"kind": kind, "confirm": true, "digest": again["digest"]}));
+        ok(
+            &rt,
+            "skill.install",
+            json!({"kind": kind, "confirm": true, "digest": again["digest"]}),
+        );
         assert_eq!(
             first,
             std::fs::read_to_string(home.join(rel)).unwrap(),
@@ -384,23 +403,43 @@ fn the_orchestration_guide_is_placed_per_kind_profile_diff_first_and_idempotent(
     std::fs::write(&agents, "# mine\nkeep me\n").unwrap();
     std::fs::set_permissions(&agents, std::fs::Permissions::from_mode(0o640)).unwrap();
     let shown = ok(&rt, "skill.install", json!({"kind": "codex"}));
-    assert!(shown["diff"].as_str().unwrap().contains("+ <!-- seyal-orchestration:begin"));
-    assert!(!shown["diff"].as_str().unwrap().contains("- keep me"), "the user's text is not removed");
+    assert!(
+        shown["diff"]
+            .as_str()
+            .unwrap()
+            .contains("+ <!-- seyal-orchestration:begin")
+    );
+    assert!(
+        !shown["diff"].as_str().unwrap().contains("- keep me"),
+        "the user's text is not removed"
+    );
     std::fs::write(&agents, "# mine\nchanged meanwhile\n").unwrap();
     let e = rt
-        .call("skill.install", json!({"kind": "codex", "confirm": true, "digest": shown["digest"]}))
+        .call(
+            "skill.install",
+            json!({"kind": "codex", "confirm": true, "digest": shown["digest"]}),
+        )
         .unwrap_err();
     assert_eq!(e.code, "stale");
     let shown = ok(&rt, "skill.install", json!({"kind": "codex"}));
-    ok(&rt, "skill.install", json!({"kind": "codex", "confirm": true, "digest": shown["digest"]}));
+    ok(
+        &rt,
+        "skill.install",
+        json!({"kind": "codex", "confirm": true, "digest": shown["digest"]}),
+    );
     let text = std::fs::read_to_string(&agents).unwrap();
     assert!(text.contains("changed meanwhile") && text.contains("seyal-orchestration:begin"));
-    assert_eq!(std::fs::metadata(&agents).unwrap().permissions().mode() & 0o777, 0o640);
+    assert_eq!(
+        std::fs::metadata(&agents).unwrap().permissions().mode() & 0o777,
+        0o640
+    );
     std::fs::remove_file(&agents).unwrap();
     let real = home.join("real-agents.md");
     std::fs::write(&real, "real").unwrap();
     std::os::unix::fs::symlink(&real, &agents).unwrap();
-    let e = rt.call("skill.install", json!({"kind": "codex"})).unwrap_err();
+    let e = rt
+        .call("skill.install", json!({"kind": "codex"}))
+        .unwrap_err();
     assert!(e.message.contains("symbolic link"), "{}", e.message);
     std::fs::remove_file(&agents).unwrap();
     std::fs::create_dir(&agents).unwrap();
@@ -488,7 +527,10 @@ fn the_guide_action_previews_placement_and_registration_from_each_kinds_manifest
     for (kind, mode) in [("claude", "skill_dir"), ("codex", "managed_block")] {
         let g = ok(&rt, "agent.guide", json!({"kind": kind}));
         assert_eq!(g["placement"]["mode"], mode, "{kind}: {g}");
-        assert_eq!(g["placement"]["verified"], false, "{kind}: unverified until a manifest says so");
+        assert_eq!(
+            g["placement"]["verified"], false,
+            "{kind}: unverified until a manifest says so"
+        );
         assert_eq!(g["mcp"]["declared"], true, "{kind}: {g}");
         assert_eq!(g["mcp"]["command"][0], kind, "{kind}: {g}");
     }
@@ -499,7 +541,12 @@ fn the_guide_action_previews_placement_and_registration_from_each_kinds_manifest
     // Nothing is written without confirm; the preview carries the exact text and the command.
     let d = ok(&rt, "skill.install", json!({"kind": "codex", "mcp": true}));
     assert_eq!(d["written"], false);
-    assert!(d["diff"].as_str().unwrap().contains("seyal-orchestration:begin"));
+    assert!(
+        d["diff"]
+            .as_str()
+            .unwrap()
+            .contains("seyal-orchestration:begin")
+    );
     assert!(d["mcp"]["command"].is_array(), "{d}");
 }
 
@@ -523,7 +570,9 @@ fn a_paged_listing_from_a_pane_token_is_cut_before_it_is_paged() {
     );
     for m in ["agent.list", "session.list"] {
         let page = call(&mut c, m, json!({"limit": 1}));
-        let items = page["items"].as_array().unwrap_or_else(|| panic!("{m}: {page}"));
+        let items = page["items"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{m}: {page}"));
         assert_eq!(items.len(), 1, "{m}: {page}");
         assert!(page["total"].as_u64().unwrap() >= 1, "{m}: {page}");
         let all = call(&mut c, m, json!({"limit": 50}));
@@ -546,7 +595,12 @@ fn an_empty_title_dir_or_argv_is_not_intent_for_a_new_pane() {
     let rt = Runtime::new();
     let sock = tmp_sock(rt.clone());
     let (_pane, mut c) = orchestrator(&rt, &sock);
-    for p in [json!({"argv":[]}), json!({"title":"x"}), json!({"dir":"right"}), json!({"tab":true})] {
+    for p in [
+        json!({"argv":[]}),
+        json!({"title":"x"}),
+        json!({"dir":"right"}),
+        json!({"tab":true}),
+    ] {
         let e = c.call("pane.new", p.clone()).unwrap_err().to_string();
         assert!(e.starts_with("denied"), "{p}: {e}");
     }

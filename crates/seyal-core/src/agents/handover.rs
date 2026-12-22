@@ -33,7 +33,7 @@ impl Runtime {
         })
     }
 
-    fn git_state(&self, dir: &str) -> Result<String, crate::proto::ErrorBody> {
+    pub(super) fn git_state(&self, dir: &str) -> Result<String, crate::proto::ErrorBody> {
         let d = std::path::Path::new(dir);
         if !d.is_absolute() || !d.is_dir() {
             return Err(err(
@@ -194,6 +194,7 @@ impl Runtime {
                     summary: sanitize(task_text.lines().next().unwrap_or(""), 120, false),
                     delivery: "queued".into(),
                     kind: "handover",
+                    ext: None,
                 },
             );
             id

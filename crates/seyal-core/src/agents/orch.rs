@@ -130,6 +130,7 @@ impl Runtime {
                     ),
                     delivery: "none".into(),
                     kind: "delegate",
+                    ext: None,
                 },
             );
             id

@@ -32,7 +32,9 @@ pub(crate) fn target_param(method: &str) -> Option<&'static str> {
     match method {
         "agent.result" | "agent.delegation" | "agent.handovers" => Some("task"),
         "agent.wait" => Some("agents"),
-        "agent.handover" => Some("to"),
+        "agent.handover" | "agent.task" => Some("to"),
+        "agent.await" => Some("tasks"),
+        "agent.task_cancel" => Some("task"),
         _ => ON_DESCENDANT
             .iter()
             .find(|(m, _)| *m == method)
@@ -46,6 +48,10 @@ pub(crate) fn decided_by_spawn(method: &str) -> bool {
         method,
         "agent.start"
             | "agent.handover"
+            | "agent.task"
+            | "agent.await"
+            | "agent.task_cancel"
+            | "agent.guide"
             | "agent.handovers"
             | "agent.result"
             | "agent.delegation"
@@ -84,10 +90,53 @@ impl Runtime {
         // Asking creates nothing; only a start or a handover that goes ahead makes the record.
         let me = self.pane_agent_name(pane, session);
         match method {
-            "agent.start" | "agent.handover" => {
-                let start = if method == "agent.handover" {
-                    if !params["new"].is_object() && params["to"].is_null() {
-                        return Some(Err(err("invalid_params", "name `to` or `new`")));
+            "agent.guide" => Some(Ok(())),
+            "agent.await" | "agent.task_cancel" => {
+                let ids: Vec<String> = match method {
+                    "agent.await" => params["tasks"]
+                        .as_array()
+                        .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+                        .unwrap_or_default(),
+                    _ => params["task"].as_str().map(String::from).into_iter().collect(),
+                };
+                let mine = |t: &str| {
+                    self.x_inner(|i| i.tasks.get(t).map(|x| x.parent_session == session))
+                };
+                if !ids.is_empty() && ids.iter().all(|t| mine(t) == Some(true)) {
+                    Some(Ok(()))
+                } else if ids.iter().any(|t| mine(t).is_none()) {
+                    // Unknown task: the handler answers not_found.
+                    Some(Ok(()))
+                } else {
+                    denied(format!("{method}: only tasks you gave (acting as {me} on session {session})"))
+                }
+            }
+            "agent.start" | "agent.handover" | "agent.task" => {
+                let start = if method != "agent.start" {
+                    if !params["new"].is_object()
+                        && params["to"].is_null()
+                        && params["thread"].is_null()
+                    {
+                        return Some(Err(err("invalid_params", "name `to`, `new` or `thread`")));
+                    }
+                    if let Some(t) = params["thread"].as_str()
+                        && self.x_inner(|i| i.tasks.get(t).map(|x| x.parent_session != session))
+                            == Some(true)
+                    {
+                        return denied(format!("{method}: task {t} is not one you gave"));
+                    }
+                    for t in params["after"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .chain(params["context"]["results"].as_array().into_iter().flatten())
+                        .filter_map(|t| t.as_str())
+                    {
+                        if self.x_inner(|i| i.tasks.get(t).map(|x| x.parent_session != session))
+                            == Some(true)
+                        {
+                            return denied(format!("{method}: task {t} is not one you gave"));
+                        }
                     }
                     if let Some(f) = params["from"].as_str()
                         && f != me
@@ -107,7 +156,7 @@ impl Runtime {
                         .is_some_and(|a| !a.is_empty())
                         || !params["context"]["git"].is_null()
                     {
-                        return denied("agent.handover: a pane token cannot attach files or repository context".into());
+                        return denied(format!("{method}: a pane token cannot attach files or repository context"));
                     }
                     if !params["new"].is_object() {
                         return Some(Ok(()));

@@ -18,7 +18,7 @@ pub const INSTRUCTIONS: &str = "Seyal is the user's terminal workspace. When the
 multiplexer or pane tool you may be running inside for that request. Open a pane or tab: seyal_pane_new \
 (can run a program, or type a command with text + submit=true, never put \\n in text). Run a command and get its output and exit code: seyal_run_command. \
 Look at a pane: seyal_session_read; wait for text or exit: seyal_session_wait. Agents: seyal_agent_start, \
-seyal_agent_prompt, seyal_agent_wait, seyal_agent_handover. Anything else: find it with \
+seyal_agent_prompt, seyal_agent_wait, seyal_agent_task (then seyal_agent_await), seyal_agent_handover. Anything else: find it with \
 seyal_actions_search and run it with seyal_call. Results mark what was observed versus what an agent claimed. If a tool answers \"the mcp profile is off\", \
 the shared MCP profile is off: ask the user whether they want to turn it on (Settings > Agents > Integrate with installed agents, or `seyalctl settings.set '{\"key\":\"mcp.grant\",\"value\":true}'`; no restart needed); do not change it for them.";
 

@@ -258,8 +258,14 @@ fn a_pane_token_may_close_its_children_but_not_a_named_stranger() {
             .find(|r| r["name"] == name)
             .unwrap()
     };
-    assert_eq!(row(&rt, &c, "pane.new")["unavailable_code"], "needs_context");
-    assert_eq!(named(json!({"argv": ["/bin/sh"]}), "pane.new")["available"], true);
+    assert_eq!(
+        row(&rt, &c, "pane.new")["unavailable_code"],
+        "needs_context"
+    );
+    assert_eq!(
+        named(json!({"argv": ["/bin/sh"]}), "pane.new")["available"],
+        true
+    );
     assert_eq!(row(&rt, &c, "agent.start")["available"], true);
 }
 

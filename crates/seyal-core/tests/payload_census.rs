@@ -288,7 +288,15 @@ const CONTENT_ACTIONS: &[(&str, &str)] = &[
     ("agent.start_preset", "control frame"),
     ("agent.delegate", "control frame"),
     ("agent.handover", "control frame"),
-    ("agent.guide", "fixed guide text under 8 KiB plus a path and one command"),
+    ("agent.task", "control frame; task text 8 KiB"),
+    (
+        "agent.await",
+        "at most 16 tasks, each result bounded to 16 KiB",
+    ),
+    (
+        "agent.guide",
+        "fixed guide text under 8 KiB plus a path and one command",
+    ),
     ("request.create", "control frame"),
     ("task.draft_save", "control frame"),
     ("task.create", "control frame"),

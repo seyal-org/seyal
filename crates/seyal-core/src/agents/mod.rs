@@ -58,6 +58,9 @@ pub(crate) const NAMES: &[&str] = &[
     "agent.handovers",
     "agent.result",
     "agent.guide",
+    "agent.task",
+    "agent.await",
+    "agent.task_cancel",
     // new
     "agent.label",
     "agent.rename",
@@ -311,6 +314,8 @@ pub(crate) struct Task {
     pub delivery: String,
     /// `delegate` or `handover`.
     pub kind: &'static str,
+    /// What an orchestration task (`agent.task`) adds; `None` for delegations and handovers.
+    pub ext: Option<Box<task::TaskExt>>,
 }
 
 pub(crate) struct Attempt {
@@ -370,6 +375,7 @@ pub(crate) struct Inner {
     pub next_mail: u64,
     pub tasks: HashMap<String, Task>,
     pub next_task: u64,
+    pub orch: task::OrchState,
     pub fans: HashMap<String, Fan>,
     pub comments: HashMap<(String, String), Vec<Comment>>,
     pub next_comment: u64,
