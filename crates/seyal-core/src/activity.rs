@@ -487,7 +487,7 @@ impl Runtime {
     }
 
     /// The agent of a session, if one is registered.
-    fn agent_of_session(&self, session: &str) -> Option<String> {
+    pub(crate) fn agent_of_session(&self, session: &str) -> Option<String> {
         self.agents
             .locked()
             .values()

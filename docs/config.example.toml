@@ -21,6 +21,8 @@ version = 1
 [mux]
 # Behavior when the last tab closes (one of keep_empty, close_session)
 # last_tab_behavior = "keep_empty"
+# When the program in a pane exits (for example `exit` at a shell prompt): close the pane after any exit (`always`), only after exit code 0 (`clean`), or leave it showing its output (`never`). Only default shells close this way, never agent panes or commands started with their own program (one of always, clean, never)
+# close_on_exit = "always"
 # Seconds to retain closed pane sessions for undo (whole number 0 to 300)
 # undo_close_secs = 10
 # Minimum width and height for pane resize operations (whole number 1 to 200)

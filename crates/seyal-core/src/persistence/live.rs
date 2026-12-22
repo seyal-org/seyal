@@ -291,7 +291,8 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
         parts.push(fd);
         sessions.push(
             json!({"session": id, "pid": pid, "cols": cols, "rows": rows,
-            "generation": s.generation(), "replay": replay(&snap.screen)}),
+            "generation": s.generation(), "login_shell": s.is_login_shell(),
+            "replay": replay(&snap.screen)}),
         );
     }
     if sessions.len() > MAX_FDS {
@@ -500,6 +501,7 @@ pub fn adopt(rt: &Arc<Runtime>, hs: &Path) -> Result<UnixStream, String> {
             cols,
             rows,
             s["replay"].as_str().unwrap_or("").as_bytes(),
+            s["login_shell"].as_bool().unwrap_or(false),
             SessMeta {
                 origin: Some("handed_off"),
                 note: Some("live handoff; the original process continues".into()),
@@ -535,6 +537,7 @@ impl Runtime {
         cols: u16,
         rows: u16,
         replay: &[u8],
+        login_shell: bool,
         metadata: SessMeta,
     ) -> Result<(), ErrorBody> {
         let wake = self.session_wake.locked().clone();
@@ -546,6 +549,9 @@ impl Runtime {
             }
         })
         .map_err(|e| err("spawn_failed", e.to_string()))?;
+        // The predecessor's default shell stays one, so `exit` still closes its pane.
+        let mut s = s;
+        s.set_login_shell(login_shell);
         let mut sessions = self.sessions.locked();
         sessions.insert(id.to_string(), Arc::new(s));
         self.st.meta.locked().insert(id.to_string(), metadata);

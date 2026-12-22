@@ -232,6 +232,16 @@ impl App {
         {
             return;
         }
+        self.reap_empty_tabs();
+    }
+
+    /// Removes tabs that closing left empty (while another tab remains) and closes the window
+    /// when nothing is left. Runs after the window's own closes and when the service closed a
+    /// pane (a shell that exited).
+    pub(super) fn reap_empty_tabs(&mut self) {
+        if self.snapshot_mode {
+            return;
+        }
         self.refresh_layout();
         for tab in empty_tabs_with_siblings(&self.last_layout) {
             let _ = self.rt.call("tab.close", json!({"tab":tab,"confirm":true}));

@@ -333,6 +333,7 @@ const META: &[Meta] = &[
     m("confirm.tab", "general", "Closing", "Ask before closing a tab", "Ask before closing an idle tab."),
     m("confirm.workspace", "general", "Closing", "Ask before closing a workspace", "Ask before closing an idle workspace."),
     m("mux.last_tab_behavior", "general", "Closing", "When the last tab closes", "Keep an empty workspace, or end its session.").o(&[("keep_empty", "Keep it empty"), ("close_session", "Close the session")]),
+    m("mux.close_on_exit", "general", "Closing", "When a pane's program exits", "Typing exit at a shell prompt closes the pane. Close after any exit, after a clean exit only, or never.").o(&[("always", "After any exit"), ("clean", "After a clean exit"), ("never", "Keep it open")]),
     m("mux.undo_close_secs", "general", "Closing", "Undo close for", "How long a closed pane's session is kept so you can reopen it.").u("s"),
     m("quit.behavior", "general", "Closing", "When you close or quit Seyal", "What closing the window does while programs run. Stop everything still asks if an agent is busy.").o(&[("ask", "Ask"), ("keep", "Keep running"), ("stop", "Stop everything")]),
     // general: Menu bar
