@@ -179,6 +179,7 @@ impl Runtime {
         to: Duration,
     ) -> Result<(Output, String), ErrorBody> {
         self.run_keyed(&prof.id, p, op_digest("exec", cmd), || {
+            // census: host.exec
             self.host_run(prof, cmd, None, to).map_err(|e| {
                 if nothing_sent(&e.code) {
                     KeyedErr::Forget(e)
@@ -367,8 +368,8 @@ impl Runtime {
         let mut push = |name: &str, ok: bool, detail: Value| {
             checks.push(json!({"check": name, "ok": ok, "detail": detail}))
         };
-        let probe = "uname -sm 2>/dev/null; echo @; command -v seyalctl 2>/dev/null; echo @; command -v seyald 2>/dev/null";
-        let o = match self.host_run(&prof, probe, None, to) {
+        // census: host.check
+        let o = match self.host_run(&prof, super::census::CHECK_PROBE, None, to) {
             Ok(o) => o,
             Err(e) => {
                 let blocked = matches!(e.code.as_str(), "auth_failed" | "host_key");
@@ -456,7 +457,8 @@ impl Runtime {
 
     pub(crate) fn remote_info(&self, prof: &Profile, to: Duration) -> Result<Value, String> {
         let o = self
-            .host_run(prof, "seyalctl core.info '{}'", None, to)
+            // census: host.check
+            .host_run(prof, super::census::CHECK_INFO, None, to)
             .map_err(|e| e.message)?;
         if o.status != Some(0) {
             return Err(if o.stderr.is_empty() {
@@ -539,6 +541,7 @@ impl Runtime {
                 .policy_of(method)
                 .is_some_and(|po| po.idempotency != crate::policy::Idempotency::Safe);
             let reply = if changing {
+                // census: host.api (the operation key's text; nothing runs over ssh here)
                 let cmd = format!("seyalctl {} {}", quote(method), quote(&params.to_string()));
                 self.run_keyed(&prof.id, p, op_digest("exec", &cmd), send)?
                     .0
@@ -557,6 +560,7 @@ impl Runtime {
         // with a remote from before the option.
         let caller = access::current();
         let limited = !caller.unlimited();
+        // census: host.api
         let cmd = if limited {
             let limits = limits_there(&caller, method).to_string();
             format!("seyalctl {LIMITS} {} {request}", quote(&limits))
@@ -565,6 +569,7 @@ impl Runtime {
         };
         let to = dur(p, 30_000);
         let send = || -> Result<Output, KeyedErr> {
+            // census: host.api
             let o = self.host_run(&prof, &cmd, None, to).map_err(|e| {
                 if nothing_sent(&e.code) {
                     KeyedErr::Forget(e)
@@ -595,6 +600,7 @@ impl Runtime {
             .is_some_and(|po| po.idempotency != crate::policy::Idempotency::Safe);
         let o = if changing {
             // The key names the request, whatever limits it was sent with.
+            // census: host.api
             let digest = op_digest("exec", &format!("seyalctl {request}"));
             self.run_keyed(&prof.id, p, digest, send)?.0
         } else {
