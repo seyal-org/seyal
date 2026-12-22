@@ -316,6 +316,42 @@ fn setting_off_and_explicit_programs_get_no_integration_but_keep_the_pane_enviro
     );
 }
 
+#[test]
+fn panes_start_with_the_pane_environment_setting_and_their_own_variables_win() {
+    let _l = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let f = Fixture::new(shells()[0]);
+    let probe = |extra: Value, tag: &str| {
+        let mut p = json!({"pane": f.base, "dir": "down", "argv": ["/bin/sh", "-c",
+            format!("echo \"{tag} img=${{CLAUDE_CODE_FORCE_TERMINAL_IMAGES-unset}} x=${{X_ONE-unset}} s=${{SEYAL_FORGED-unset}}\"; sleep 30")]});
+        if !extra.is_null() {
+            p["env"] = extra;
+        }
+        s(&ok(&f.rt, "pane.split", p)["session"])
+    };
+    // The default turns image previews on for Claude Code.
+    let sid = probe(Value::Null, "a");
+    wait_text(&f.rt, &sid, "a img=1 x=unset s=unset");
+    // The setting is a list; Seyal's own names and malformed entries are ignored.
+    ok(
+        &f.rt,
+        "settings.set",
+        json!({"key": "terminal.pane_env", "value": "X_ONE=two words, bad name=1, SEYAL_FORGED=1, 9X=1, noequals"}),
+    );
+    let sid = probe(Value::Null, "b");
+    wait_text(&f.rt, &sid, "b img=unset x=two words s=unset");
+    // A variable the pane sets itself is never replaced.
+    let sid = probe(json!({"X_ONE": "mine"}), "c");
+    wait_text(&f.rt, &sid, "c img=unset x=mine s=unset");
+    // Empty adds nothing.
+    ok(
+        &f.rt,
+        "settings.set",
+        json!({"key": "terminal.pane_env", "value": ""}),
+    );
+    let sid = probe(Value::Null, "d");
+    wait_text(&f.rt, &sid, "d img=unset x=unset s=unset");
+}
+
 fn tmp_sock(rt: Arc<Runtime>) -> PathBuf {
     let dir = tmp("sock");
     std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();

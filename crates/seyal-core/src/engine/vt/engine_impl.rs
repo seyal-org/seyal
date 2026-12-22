@@ -452,11 +452,41 @@ impl Engine for VtEngine {
         let mut wrapped = Vec::with_capacity(snapshot.rows()? as usize);
 
         let mut row_iter = self.row_iter.update(&snapshot)?;
+        let mut runs: Vec<placeholder::Run> = Vec::new();
+        let mut y = 0u16;
         while let Some(row) = row_iter.next() {
             let mut cells = Vec::with_capacity(cols as usize);
+            // Cells that stand for part of an image (Unicode placeholders), only looked for in
+            // rows the engine flagged as holding one.
+            let has_placeholders = row.raw_row()?.has_kitty_virtual_placeholder()?;
+            let mut placeholder_cells: Vec<(u16, placeholder::CellInfo)> = Vec::new();
+            let mut x = 0u16;
             let mut cell_iter = self.cell_iter.update(row)?;
             while let Some(cell) = cell_iter.next() {
                 let style = cell.style()?;
+                let mut is_placeholder = false;
+                if has_placeholders {
+                    let chars = cell.graphemes()?;
+                    if chars.first() == Some(&placeholder::PLACEHOLDER) {
+                        is_placeholder = true;
+                        let id = |c: StyleColor| match c {
+                            StyleColor::Palette(p) => placeholder::color_id(Some(p.0), None),
+                            StyleColor::Rgb(c) => {
+                                placeholder::color_id(None, Some((c.r, c.g, c.b)))
+                            }
+                            StyleColor::None => 0,
+                        };
+                        placeholder_cells.push((
+                            x,
+                            placeholder::CellInfo::new(
+                                id(style.fg_color),
+                                id(style.underline_color),
+                                &chars[1..],
+                            ),
+                        ));
+                    }
+                }
+                x = x.saturating_add(1);
                 let mut fg = cell.fg_color()?.map_or(default_fg, rgb);
                 let mut bg = cell.bg_color()?.map_or(default_bg, rgb);
                 if style.inverse {
@@ -488,7 +518,7 @@ impl Engine for VtEngine {
                     flags |= HYPERLINK;
                 }
                 let mut text = String::new();
-                if !style.invisible && cell.graphemes_len()? > 0 {
+                if !is_placeholder && !style.invisible && cell.graphemes_len()? > 0 {
                     cell.graphemes_utf8(&mut text)?;
                 }
                 cells.push(Cell {
@@ -500,6 +530,8 @@ impl Engine for VtEngine {
             }
             rows.push(cells);
             wrapped.push(row.raw_row()?.is_wrapped()?);
+            runs.extend(placeholder::runs_in_row(y, &placeholder_cells));
+            y = y.saturating_add(1);
         }
 
         let cursor = if snapshot.cursor_visible()? {
@@ -516,7 +548,7 @@ impl Engine for VtEngine {
             _ => ApiCursorStyle::Block,
         };
         let cursor_blink = snapshot.cursor_blinking()?;
-        let images = self.placements()?;
+        let images = self.placements(&runs)?;
         let history = bar.total.saturating_sub(bar.len);
         let alt_screen = matches!(self.terminal.active_screen(), Ok(ActiveScreen::Alternate));
         let height = u32::from(self.terminal.rows().unwrap_or(0));

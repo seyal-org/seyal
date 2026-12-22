@@ -36,12 +36,11 @@ Results: [macOS arm64](compat-results-macos.md) (7 programs pass, 3 not-availabl
 | Programs | nvim and vim: bracketed paste exact, resize, mouse click to cell, exit 0. less: search, resize redraw, quit. git: colour in a diff. top, tmux, htop: launch, resize, exit. bash, zsh, fish: prompt, command, `stty size` after resize, Ctrl-C, Ctrl-D | `compat_apps` |
 | Accessibility | every control in the tree has a role and a text name, pointer controls have a shortcut, zoom state and agent state are text, selection is a flag, announcements are a polite live region; tabs are a tab list (selected flag, agent state, click action to activate); a pane states its title, tab, focus, zoom and agent in words; text from programs and hosts reaches the tree with control, bidirectional and zero-width characters shown as `<U+XXXX>` | `seyal-term` `compat_tests`, `accessibility_tests` |
 
-### Codex attachment thumbnails
+### Image previews in agent tools
 
-Codex CLI 0.177.4 checks the terminal identity before enabling its image renderer.
-It does not currently recognize Seyal. In a direct, local Seyal pane, use
-`TERM_PROGRAM=ghostty codex` to enable Codex's image renderer for that invocation.
-Seyal reports PTY pixel dimensions for applications that use them to size images.
+Seyal draws Kitty graphics, including images a program prints as Unicode placeholder cells (the form Claude Code uses). Claude Code decides whether to send an image from the terminal name in its reply to XTVERSION and knows no terminal called Seyal, so panes start with `CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1`, its own switch for this (setting `terminal.pane_env`: comma or newline separated `NAME=value`, so a value cannot contain a comma; entries that are malformed or named `SEYAL_*` are dropped silently; a variable the request or workspace environment sets wins; an empty setting adds none; it applies to panes started afterwards, and a `SHELL` there does not change which shell starts). A `tmux` server started in a Seyal pane keeps the variable, so Claude Code run later in it from a terminal without image support still sends images. Measured with Claude Code 2.1.352: the image is sent when XTVERSION names a terminal on its list (Ghostty is one), or with that switch, and not for `libghostty` or `seyal`. `TERM_PROGRAM` made no difference to it.
+
+Codex CLI 0.177.4 checks the terminal identity before enabling its image renderer and does not recognise Seyal. In a direct, local Seyal pane, use `TERM_PROGRAM=ghostty codex` to enable it for that invocation; Seyal does not set `TERM_PROGRAM` for panes because Codex then also expects OSC 9 notifications, which Seyal ignores. Seyal reports PTY pixel dimensions for applications that use them to size images. Not run: a live Codex session (needs an account).
 
 ## Not verified or known gaps
 

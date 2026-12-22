@@ -171,6 +171,8 @@ version = 1
 [terminal]
 # Make the login shell (zsh, bash, fish) report prompts, command status and its directory; applies to shells started afterwards, never to an explicit program (true or false)
 # shell_integration = true
+# Environment variables (NAME=value, comma separated) every new pane starts with unless the pane sets its own. Seyal draws inline images, but some programs show them only for terminals they know by name; the default tells Claude Code to show them anyway. Empty adds nothing; applies to panes started afterwards (text)
+# pane_env = "CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1"
 # A plain click on the shell's command line moves its text cursor there (needs the shell integration's prompt marks; never when a program asked for the mouse) (true or false)
 # click_to_move_cursor = true
 # How to paste images: auto -> file path when the clipboard has an image and no text, path -> file path whenever there is an image, ctrl_v -> never paste an image (one of auto, path, ctrl_v)

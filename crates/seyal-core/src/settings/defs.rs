@@ -430,6 +430,12 @@ pub const DEFS: &[Def] = &[
         description: "Make the login shell (zsh, bash, fish) report prompts, command status and its directory; applies to shells started afterwards, never to an explicit program",
     },
     Def {
+        key: "terminal.pane_env",
+        kind: Kind::Text,
+        default: || json!(crate::pane_env::DEFAULT_PANE_ENV),
+        description: "Environment variables (NAME=value, comma separated) every new pane starts with unless the pane sets its own. Seyal draws inline images, but some programs show them only for terminals they know by name; the default tells Claude Code to show them anyway. Empty adds nothing; applies to panes started afterwards",
+    },
+    Def {
         key: "terminal.click_to_move_cursor",
         kind: Kind::Bool,
         default: || json!(true),
