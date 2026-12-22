@@ -159,7 +159,7 @@ pub const SPECS: &[ActionSpec] = &[
     ),
     spec(
         "host.export_ssh_config",
-        "Write saved hosts as an OpenSSH config snippet: returned as text, or written to a new file (never overwritten, never ~/.ssh/config)",
+        "Write saved hosts as an OpenSSH config snippet; an imported host's settings come from the local ssh -G for its alias (no SSH connection). Returned as text, or, for a person only, written to a new file (never overwritten, never ~/.ssh/config)",
         "control",
         "{host_ids?:[id], path?}",
     ),

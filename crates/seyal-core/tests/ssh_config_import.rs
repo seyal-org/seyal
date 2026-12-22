@@ -539,3 +539,55 @@ fn includes_resolve_under_the_home_ssh_directory() {
         l.problems
     );
 }
+
+#[test]
+fn imported_hosts_export_with_the_settings_ssh_reports_and_round_trip() {
+    if under_wrapper("imported_hosts_export_with_the_settings_ssh_reports_and_round_trip").is_none()
+    {
+        return;
+    }
+    let (a, d) = rt("alias-export-a");
+    let path = stage("06-proxyjump-chain", &d);
+    let first = ok(&a, "host.import_ssh_config", json!({"path": path}));
+    ok(
+        &a,
+        "host.import_ssh_config",
+        json!({"path": path, "confirm": true, "select": ["edge", "gw"]}),
+    );
+    let text = ok(&a, "host.export_ssh_config", json!({}))["text"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(text.contains("settings ssh -G reports"), "{text}");
+    let out = d.join("alias-export.conf");
+    std::fs::write(&out, &text).unwrap();
+    let (b, _) = rt("alias-export-b");
+    let again = ok(&b, "host.import_ssh_config", json!({"path": out}));
+    for alias in ["edge", "gw"] {
+        assert_eq!(
+            by_alias(&again, alias)["effective"],
+            by_alias(&first, alias)["effective"],
+            "{alias} connects the same way after export and import"
+        );
+    }
+}
+
+#[test]
+fn only_a_person_may_write_the_export_to_a_file() {
+    let (r, d) = rt("export-person");
+    ok(&r, "host.add", json!({"label": "x", "host": "x.example"}));
+    let mut agent = seyal_core::access::Caller::full();
+    agent.scopes = vec!["read".into(), "control".into()];
+    let out = d.join("agent.conf");
+    let denied = seyal_core::access::with_caller(Some(agent.clone()), || {
+        r.call("host.export_ssh_config", json!({"path": out}))
+    })
+    .unwrap_err();
+    assert_eq!(denied.code, "denied");
+    assert!(!out.exists());
+    let text = seyal_core::access::with_caller(Some(agent), || {
+        r.call("host.export_ssh_config", json!({}))
+    })
+    .unwrap();
+    assert!(text["text"].as_str().unwrap().contains("Host x"));
+}

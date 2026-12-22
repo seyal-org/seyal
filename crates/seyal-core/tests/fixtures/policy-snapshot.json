@@ -221,7 +221,7 @@
     "host.discover": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true",
     "host.edit": "scope=control effect=mutate sens=normal idem=once cancel=none class=targeted targets=[host_id:host] approvable=true schedulable=true",
     "host.exec": "scope=control effect=execute sens=normal idem=once cancel=deadline class=targeted targets=[host_id:host] approvable=true schedulable=true",
-    "host.export_ssh_config": "scope=control effect=mutate sens=normal idem=repeatable cancel=none class=untargeted targets=[] approvable=true schedulable=true",
+    "host.export_ssh_config": "scope=control effect=execute sens=normal idem=repeatable cancel=none class=untargeted targets=[] approvable=true schedulable=true",
     "host.import_ssh_config": "scope=control effect=execute sens=normal idem=repeatable cancel=none class=untargeted targets=[] approvable=true schedulable=true",
     "host.list": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true",
     "host.ports": "scope=read effect=observe sens=normal idem=safe cancel=deadline class=targeted targets=[host_id:host] approvable=true schedulable=true",

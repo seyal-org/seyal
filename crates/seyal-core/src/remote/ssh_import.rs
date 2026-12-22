@@ -75,16 +75,24 @@ fn expand_home(path: &str, home: &Path) -> PathBuf {
     }
 }
 
-/// Whether a plain (not imported) saved host already points where `e` does. A saved host with no
-/// user leaves the user to ssh, so it matches any.
-fn same_target(x: &Profile, e: &Effective) -> bool {
+/// What `ssh -G` reports for a config that sets nothing: the identity files it would try and the
+/// user it would log in as.
+struct Defaults {
+    identities: Vec<String>,
+    user: String,
+}
+
+/// Whether a plain (not imported) saved host already connects where `e` does: same host, port,
+/// user (a saved host without one logs in as ssh's default user) and jump hosts.
+fn same_target(x: &Profile, e: &Effective, default_user: &str) -> bool {
     x.host == e.hostname
         && x.port.unwrap_or(22) == e.port
-        && x.user.as_deref().is_none_or(|u| u == e.user)
+        && x.user.as_deref().unwrap_or(default_user) == e.user
+        && x.proxy_jump == e.proxy_jump
 }
 
 /// new, already_saved or conflict for a candidate against the saved hosts.
-fn classify(c: &mut Candidate, saved: &[Profile]) {
+fn classify(c: &mut Candidate, saved: &[Profile], default_user: &str) {
     let (Some(p), Some(e)) = (&c.profile, &c.effective) else {
         return;
     };
@@ -117,7 +125,7 @@ fn classify(c: &mut Candidate, saved: &[Profile]) {
             );
         }
     } else if let Some(x) = saved.iter().find(|x| x.label == p.label) {
-        if x.ssh_alias.is_none() && same_target(x, e) {
+        if x.ssh_alias.is_none() && same_target(x, e, default_user) {
             set("already_saved", x, None);
         } else {
             set(
@@ -131,7 +139,7 @@ fn classify(c: &mut Candidate, saved: &[Profile]) {
         }
     } else if let Some(x) = saved
         .iter()
-        .find(|x| x.ssh_alias.is_none() && same_target(x, e))
+        .find(|x| x.ssh_alias.is_none() && same_target(x, e, default_user))
     {
         set("already_saved", x, None);
     } else {
@@ -155,6 +163,42 @@ fn run_g(argv: &[&str], timeout: Duration) -> Result<String, GFailed> {
         return Err(GFailed(format!("ssh -G failed: {first}")));
     }
     Ok(ran.out)
+}
+
+/// One `ssh -G` with no config at all: the defaults that every alias's output repeats.
+fn probe(prog: &str) -> Result<Defaults, GFailed> {
+    let out = run_g(
+        &[prog, "-G", "-F", "/dev/null", "--", "seyal-import-defaults"],
+        G_TIMEOUT,
+    )?;
+    let user = out
+        .lines()
+        .find_map(|l| l.strip_prefix("user "))
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    Ok(Defaults {
+        identities: ssh_config::default_identities(&out),
+        user,
+    })
+}
+
+/// The settings `ssh -G` reports for `alias`, read from `config` (`None`: the user's default
+/// config, which ssh reads by itself).
+fn effective(
+    prog: &str,
+    alias: &str,
+    config: Option<&str>,
+    defaults: &Defaults,
+    timeout: Duration,
+) -> Result<Effective, GFailed> {
+    let mut argv = vec![prog, "-G"];
+    if let Some(c) = config {
+        argv.extend(["-F", c]);
+    }
+    argv.extend(["--", alias]);
+    ssh_config::parse_effective(&run_g(&argv, timeout)?, &defaults.identities)
+        .ok_or_else(|| GFailed("ssh -G printed no hostname".into()))
 }
 
 impl Runtime {
@@ -198,19 +242,7 @@ impl Runtime {
         // named with -F, exactly as a launch of the imported host will name it.
         let default = path == ssh_config::default_config_in(&home);
         let prog = super::ssh::program();
-        let defaults = run_g(
-            &[
-                &prog,
-                "-G",
-                "-F",
-                "/dev/null",
-                "--",
-                "seyal-import-defaults",
-            ],
-            G_TIMEOUT,
-        )
-        .map(|o| ssh_config::default_identities(&o))
-        .map_err(|e| {
+        let defaults = probe(&prog).map_err(|e| {
             err(
                 "unavailable",
                 format!("the ssh program cannot report settings: {}", e.0),
@@ -234,17 +266,10 @@ impl Runtime {
                 cands.push(c);
                 continue;
             }
-            let mut argv = vec![prog.as_str(), "-G"];
-            if !default {
-                argv.extend(["-F", path_s.as_str()]);
-            }
-            argv.extend(["--", al.name.as_str()]);
-            match run_g(&argv, left.min(G_TIMEOUT))
-                .map(|o| ssh_config::parse_effective(&o, &defaults))
-            {
+            let config = (!default).then_some(path_s.as_str());
+            match effective(&prog, &al.name, config, &defaults, left.min(G_TIMEOUT)) {
                 Err(e) => c.reason = Some(e.0),
-                Ok(None) => c.reason = Some("ssh -G printed no hostname".into()),
-                Ok(Some(e)) => {
+                Ok(e) => {
                     let prof = Profile {
                         id: String::new(),
                         label: al.name.clone(),
@@ -270,7 +295,7 @@ impl Runtime {
         }
         let saved = self.rx.hosts.locked().profiles.clone();
         for c in &mut cands {
-            classify(c, &saved);
+            classify(c, &saved, &defaults.user);
         }
         let mut imported = Vec::new();
         let mut not_imported = Vec::new();
@@ -285,7 +310,7 @@ impl Runtime {
                     None => not_imported
                         .push(json!({"alias": name, "reason": "not an alias in this config"})),
                     Some(c) => {
-                        classify(c, &current);
+                        classify(c, &current, &defaults.user);
                         if c.status == "new" && !take.iter().any(|t: &Profile| t.label == c.alias) {
                             take.extend(c.profile.clone());
                         } else {
@@ -317,7 +342,7 @@ impl Runtime {
             let now = h.profiles.clone();
             drop(h);
             for c in &mut cands {
-                classify(c, &now);
+                classify(c, &now, &defaults.user);
             }
             for i in &imported {
                 self.emit("host.added", json!({"host_id": i["host_id"]}));
@@ -356,7 +381,44 @@ impl Runtime {
                 v
             }
         };
-        let (text, refused) = ssh_config::render_export(&chosen);
+        if a.path.is_some() && !super::calls::holds_every_scope() {
+            // A file in a directory the user's ssh config includes would become live config.
+            return Err(err(
+                "denied",
+                "writing the export to a file needs a person; ask for the text instead",
+            ));
+        }
+        // An imported host's settings live in the ssh config: ask ssh for them, as an import
+        // would, so the snippet stands on its own.
+        let prog = super::ssh::program();
+        let defaults = if chosen.iter().any(|x| x.ssh_alias.is_some()) {
+            probe(&prog).map_err(|e| e.0)
+        } else {
+            Err(String::new())
+        };
+        let end = Instant::now() + G_BUDGET;
+        let hosts: Vec<ssh_config::ExportHost> = chosen
+            .iter()
+            .map(|x| {
+                let Some(alias) = &x.ssh_alias else {
+                    return ssh_config::ExportHost::plain(x.clone());
+                };
+                let config = x
+                    .source
+                    .as_deref()
+                    .filter(|s| !ssh_config::is_default_config(s));
+                let left = end.saturating_duration_since(Instant::now());
+                let got = match &defaults {
+                    Err(e) => Err(e.clone()),
+                    Ok(_) if left.is_zero() => Err("the export took too long".into()),
+                    Ok(d) => {
+                        effective(&prog, alias, config, d, left.min(G_TIMEOUT)).map_err(|e| e.0)
+                    }
+                };
+                ssh_config::ExportHost::resolved(x.clone(), got)
+            })
+            .collect();
+        let (text, refused) = ssh_config::render_export(&hosts);
         let refused: Vec<Value> = refused
             .iter()
             .map(|(id, why)| json!({"host_id": id, "reason": why}))
@@ -465,28 +527,40 @@ mod tests {
             prof("h3", "box", "box.example", None),
         ];
         let mut c = cand("web", "web.example");
-        classify(&mut c, &saved);
+        classify(&mut c, &saved, "me");
         assert_eq!(
             (c.status, c.host_id.as_deref()),
             ("already_saved", Some("h1"))
         );
         let mut c = cand("web", "moved.example");
-        classify(&mut c, &saved);
+        classify(&mut c, &saved, "me");
         assert_eq!(c.status, "conflict");
         let mut c = cand("db", "db.example");
-        classify(&mut c, &saved);
+        classify(&mut c, &saved, "me");
         assert_eq!(c.status, "already_saved");
         let mut c = cand("box", "elsewhere.example");
-        classify(&mut c, &saved);
+        classify(&mut c, &saved, "me");
         assert_eq!(c.status, "conflict", "a name in use is never taken over");
         let mut c = cand("other", "box.example");
-        classify(&mut c, &saved);
+        classify(&mut c, &saved, "me");
         assert_eq!(
             (c.status, c.host_id.as_deref()),
             ("already_saved", Some("h3"))
         );
         let mut c = cand("fresh", "fresh.example");
-        classify(&mut c, &saved);
+        classify(&mut c, &saved, "me");
         assert_eq!(c.status, "new");
+        // Same machine, but another user or another route is not the same target.
+        let mut c = cand("other", "box.example");
+        c.effective.as_mut().unwrap().user = "deploy".into();
+        classify(&mut c, &saved, "me");
+        assert_eq!(
+            c.status, "new",
+            "a saved host without user logs in as the default user"
+        );
+        let mut c = cand("other", "box.example");
+        c.effective.as_mut().unwrap().proxy_jump = Some("jump.example".into());
+        classify(&mut c, &saved, "me");
+        assert_eq!(c.status, "new", "a jump host makes it another route");
     }
 }

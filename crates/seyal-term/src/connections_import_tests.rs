@@ -136,6 +136,12 @@ fn an_answer_for_a_closed_view_is_dropped_and_errors_are_shown() {
     app.conn.import = None;
     app.ssh_import_answered(&dry_run());
     assert!(app.conn.import.is_none());
+    // A late answer to an earlier import does not turn a fresh reading into a summary.
+    app.conn.import = Some(ImportView::default());
+    app.ssh_import_answered(&json!({"dry_run": false, "imported": [{"alias": "x"}]}));
+    assert_eq!(app.conn.import.as_ref().unwrap().phase, Phase::Reading);
+    app.ssh_import_answered(&dry_run());
+    assert_eq!(app.conn.import.as_ref().unwrap().phase, Phase::Choose);
 }
 
 #[test]

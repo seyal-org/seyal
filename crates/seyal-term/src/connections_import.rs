@@ -379,7 +379,15 @@ impl App {
         let Some(view) = self.conn.import.as_mut() else {
             return;
         };
-        if !matches!(view.phase, Phase::Reading | Phase::Importing) {
+        // A reply must be the one this phase waits for: a late import answer from a view that was
+        // closed and opened again must not turn a fresh reading into a summary, nor the reverse.
+        let confirmed = value["dry_run"] == json!(false);
+        let wanted = match view.phase {
+            Phase::Reading => value.get("error").is_some() || !confirmed,
+            Phase::Importing => value.get("error").is_some() || confirmed,
+            _ => false,
+        };
+        if !wanted {
             return;
         }
         if let Some(error) = value.get("error") {
@@ -389,7 +397,7 @@ impl App {
                     .unwrap_or("Core did not answer")
                     .to_owned(),
             );
-        } else if value["dry_run"] == json!(false) {
+        } else if confirmed {
             let not_imported = value["not_imported"]
                 .as_array()
                 .map(|v| {

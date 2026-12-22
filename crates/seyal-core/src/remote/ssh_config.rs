@@ -153,7 +153,7 @@ fn host_pattern(pat: String, file: &str, l: &mut Listing) {
         });
     } else if l.aliases.iter().all(|a| a.name != pat) {
         if l.aliases.len() >= MAX_ALIASES {
-            if !l.problems.iter().any(|p| p.starts_with("more than")) {
+            if !l.problems.iter().any(|p| p.contains("aliases, the rest")) {
                 l.problems.push(format!(
                     "more than {MAX_ALIASES} aliases, the rest not listed"
                 ));
@@ -370,23 +370,73 @@ fn value(v: &str) -> Option<String> {
     }
 }
 
+/// A saved host ready to be written: its fields, with an imported host's filled in from `ssh -G`.
+pub struct ExportHost {
+    pub profile: Profile,
+    /// Every identity file ssh would use (an explicit `identity_file` replaces them).
+    pub identities: Vec<String>,
+    /// For an imported host: why its settings could not be read (only HostName is written then).
+    pub unresolved: Option<String>,
+}
+
+impl ExportHost {
+    pub fn plain(profile: Profile) -> Self {
+        Self {
+            profile,
+            identities: Vec::new(),
+            unresolved: None,
+        }
+    }
+
+    /// An imported host and what `ssh -G` said about its alias. Fields the person set win.
+    pub fn resolved(mut profile: Profile, got: Result<Effective, String>) -> Self {
+        match got {
+            Ok(e) => {
+                profile.host = e.hostname.clone();
+                profile.user = profile.user.or(Some(e.user));
+                profile.port = profile.port.or(Some(e.port).filter(|p| *p != 22));
+                profile.proxy_jump = profile.proxy_jump.or(e.proxy_jump);
+                profile.keepalive_secs = profile
+                    .keepalive_secs
+                    .or(Some(e.server_alive_interval).filter(|k| *k > 0));
+                Self {
+                    profile,
+                    identities: e.identity_files,
+                    unresolved: None,
+                }
+            }
+            Err(why) => Self {
+                profile,
+                identities: Vec::new(),
+                unresolved: Some(why),
+            },
+        }
+    }
+}
+
 /// Writes saved hosts as an OpenSSH config snippet. Each block says where it came from; a host
 /// that cannot be written is returned with the reason instead.
-pub fn render_export(profiles: &[Profile]) -> (String, Vec<(String, &'static str)>) {
+pub fn render_export(hosts: &[ExportHost]) -> (String, Vec<(String, &'static str)>) {
     let mut out = String::from(
         "# OpenSSH client config exported from Seyal saved hosts.\n# Review it before you copy any of it into your own ssh config.\n",
     );
     let (mut used, mut refused) = (Vec::<String>::new(), Vec::new());
-    for p in profiles {
+    for h in hosts {
+        let p = &h.profile;
         let mut name = host_name(p);
         if used.contains(&name) {
             name = format!("{name}-{}", p.id);
         }
-        let mut lines = vec![format!("    HostName {}", p.host)];
+        let identities: Vec<String> = match &p.identity_file {
+            Some(i) => vec![i.clone()],
+            None => h.identities.clone(),
+        };
         let mut fields = vec![
             ("User", p.user.clone()),
             ("Port", p.port.map(|x| x.to_string())),
-            ("IdentityFile", p.identity_file.clone()),
+        ];
+        fields.extend(identities.into_iter().map(|i| ("IdentityFile", Some(i))));
+        fields.extend([
             ("ProxyJump", p.proxy_jump.clone()),
             (
                 "ForwardAgent",
@@ -396,9 +446,10 @@ pub fn render_export(profiles: &[Profile]) -> (String, Vec<(String, &'static str
                 "ServerAliveInterval",
                 p.keepalive_secs.map(|x| x.to_string()),
             ),
-        ];
+        ]);
+        let mut lines = vec![format!("    HostName {}", p.host)];
         let mut bad = false;
-        for (k, v) in fields.drain(..) {
+        for (k, v) in fields {
             if let Some(v) = v {
                 match value(&v) {
                     Some(v) => lines.push(format!("    {k} {v}")),
@@ -416,10 +467,16 @@ pub fn render_export(profiles: &[Profile]) -> (String, Vec<(String, &'static str
         used.push(name.clone());
         out.push_str(&format!("\n# Saved host {} \"{}\"\n", p.id, p.label));
         if let Some(alias) = &p.ssh_alias {
-            out.push_str(&format!(
-                "# Imported from alias {alias} in {}; settings it takes from there are not repeated here.\n",
-                p.source.as_deref().unwrap_or("your ssh config")
-            ));
+            let from = p.source.as_deref().unwrap_or("your ssh config");
+            out.push_str(&match &h.unresolved {
+                None => format!(
+                    "# Imported from alias {alias} in {from}; these are the settings ssh -G reports for it.\n"
+                ),
+                Some(why) => format!(
+                    "# Imported from alias {alias} in {from}; its settings could not be read ({}), so they are not repeated here.\n",
+                    why.replace('\n', " ")
+                ),
+            });
         }
         out.push_str(&format!("Host {name}\n{}\n", lines.join("\n")));
     }
