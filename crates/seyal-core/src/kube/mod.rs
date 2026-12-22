@@ -40,7 +40,7 @@ use crate::{
     sync::LockExt,
 };
 
-pub const SPECS: &[ActionSpec] = &[
+pub(crate) const SPECS: &[ActionSpec] = &[
     ActionSpec {
         name: "kube.contexts",
         description: "Kubernetes contexts from your kubeconfig files: each one's cluster, user name and default namespace, and the current context. Read locally with your kubectl (`kubectl config view`); only names are kept and no cluster is called",
@@ -61,7 +61,7 @@ pub const SPECS: &[ActionSpec] = &[
     },
 ];
 
-pub fn handles(m: &str) -> bool {
+pub(crate) fn handles(m: &str) -> bool {
     SPECS.iter().any(|s| s.name == m)
 }
 
@@ -412,18 +412,17 @@ impl Runtime {
             namespace: a.namespace.clone(),
             file: file.clone(),
         };
-        let recorded = {
-            let mut meta = self.st.meta.locked();
-            // A session that already ended took its record with it: drop the file now.
-            match meta.get_mut(&session) {
-                Some(m) if self.session(&session).is_some() => {
-                    m.kube = Some(record);
-                    true
-                }
-                _ => false,
+        // Record first, then check the session is still there, with no lock held across both
+        // (`end_session` takes the sessions lock before this one). A session that ended
+        // meanwhile either took the record and the file with it, or ended before the record was
+        // made: then both are dropped here.
+        if let Some(m) = self.st.meta.locked().get_mut(&session) {
+            m.kube = Some(record);
+        }
+        if self.session(&session).is_none() {
+            if let Some(m) = self.st.meta.locked().get_mut(&session) {
+                m.kube = None;
             }
-        };
-        if !recorded {
             front::remove(&file);
             return Err(err("not_found", "the new pane ended before it started"));
         }

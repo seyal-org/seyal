@@ -112,7 +112,7 @@ mod tests {
     #[test]
     fn written_private_and_swept_unless_kept() {
         use std::os::unix::fs::PermissionsExt;
-        let base = std::env::temp_dir().join(format!("seyal-kube-front-{}", std::process::id()));
+        let base = crate::test_support::unique_dir("kube-front");
         let dir = base.join("kube");
         let a = write(&dir, &ctx(), None).unwrap();
         let b = write(&dir, &ctx(), Some("x")).unwrap();
@@ -132,6 +132,6 @@ mod tests {
         assert!(other.exists(), "only front files are removed");
         remove(&b);
         assert!(!b.exists());
-        let _ = std::fs::remove_dir_all(base);
+        let _ = crate::test_support::remove_own(&base);
     }
 }
