@@ -79,6 +79,7 @@ impl App {
     /// After a poll: when panes came back with a program that can be resumed, ask once, on its
     /// own card, and only while nothing else is asking. `data` is what the poll read.
     pub(super) fn offer_resume(&mut self, data: &Value) {
+        self.prune_resume_offer();
         if self.restore_offered
             || self.restore_offer.is_some()
             || self.overlay != Overlay::None
@@ -99,6 +100,45 @@ impl App {
         self.restore_offered = true;
         self.restore_offer = Some((offer, 0));
         self.show_resume_card();
+    }
+
+    /// Takes out of the offer each program whose pane is no longer waiting to be resumed: the
+    /// person typed in it (Core dropped the record, in this or another window), or it ended. A
+    /// resume card showing for such a program closes and the next one, if any, is shown, so a
+    /// window never asks about an offer that has ended. Another question on screen is never
+    /// replaced: then only the items go, and the offer is shown again once nothing else is asking.
+    /// Reads the strips the last poll updated.
+    fn prune_resume_offer(&mut self) {
+        let notices = &self.restore_notices;
+        let Some((offer, at)) = self.restore_offer.as_mut() else {
+            return;
+        };
+        drop_ended(offer, *at, notices);
+        let current = offer.items.get(*at).map(|i| i.session.clone());
+        // The session of the resume card the window holds, if it holds one.
+        let card = self
+            .confirm
+            .as_ref()
+            .filter(|c| c.action == "resume.run")
+            .map(|c| c.params["session"].as_str().unwrap_or_default().to_owned());
+        let other_card = self.confirm.is_some() && card.is_none();
+        match self.overlay {
+            // Its own card is on screen and asks about a program that is no longer offered: ask
+            // about the next.
+            Overlay::Confirm if card.is_some() && card != current => {
+                self.confirm = None;
+                self.set_overlay(Overlay::None);
+                self.show_resume_card();
+            }
+            // Nothing is on screen: another question (a card, or the quit dialog over the resume
+            // card) took its place and was answered. Ask again about the program still waiting.
+            Overlay::None if !other_card => {
+                self.confirm = None;
+                self.show_resume_card();
+            }
+            // Its own card is current, or another question is on screen or closing: leave it.
+            _ => {}
+        }
     }
 
     fn show_resume_card(&mut self) {
@@ -126,6 +166,18 @@ impl App {
             return;
         }
         *at += 1;
+        // A program the person has since typed in, here or in another window, is not asked about.
+        let notices = &self.restore_notices;
+        if let Some((offer, at)) = self.restore_offer.as_mut() {
+            drop_ended(offer, *at, notices);
+        }
         self.show_resume_card();
     }
+}
+
+/// Removes the items from `at` on whose pane no longer shows the "can be resumed" strip.
+fn drop_ended(offer: &mut restore_offer::Offer, at: usize, notices: &restore_notice::Notices) {
+    let mut rest = offer.items.split_off(at.min(offer.items.len()));
+    rest.retain(|i| notices.kind(&i.session) == Some(restore_notice::Kind::AgentUnavailable));
+    offer.items.extend(rest);
 }

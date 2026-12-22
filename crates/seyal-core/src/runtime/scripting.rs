@@ -244,6 +244,7 @@ impl Runtime {
         let n = text.len();
         self.record_input(session, text.clone().into_bytes(), false);
         self.get(session)?.paste(text);
+        crate::persistence::restore::on_first_input(self, session);
         Ok(
             json!({"sent": true, "mode": "paste", "bytes": n, "warned": !reasons.is_empty(), "bracketed": bracketed}),
         )

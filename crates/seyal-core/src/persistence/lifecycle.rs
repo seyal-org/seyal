@@ -36,17 +36,34 @@ pub(crate) fn continuity_of(origin: Option<&str>, has_resume_record: bool) -> &'
 }
 
 impl Runtime {
-    /// Sessions that have an unexpired resume record, for [`continuity_of`].
+    /// Restored sessions whose program that ended with the restart can still be resumed, for
+    /// [`continuity_of`]: one of the records the pane came back with is still there, unexpired,
+    /// and the person has not typed in it yet. A record reported after the restore belongs to a
+    /// program running there now, so it never makes the pane `agent_unavailable`.
     pub(crate) fn sessions_with_resume_record(&self) -> std::collections::HashSet<String> {
-        let now = crate::work::util::now_ms();
-        self.more
-            .d
+        let restored: Vec<(String, Vec<String>)> = self
+            .st
+            .restored_untouched
             .locked()
+            .iter()
+            .map(|(s, ids)| (s.clone(), ids.clone()))
+            .collect();
+        if restored.is_empty() {
+            return Default::default();
+        }
+        let now = crate::work::util::now_ms();
+        let d = self.more.d.locked();
+        let live: std::collections::HashSet<&str> = d
             .restore
             .records
             .iter()
             .filter(|r| r.expires_ms > now)
-            .filter_map(|r| r.session.clone())
+            .map(|r| r.id.as_str())
+            .collect();
+        restored
+            .into_iter()
+            .filter(|(_, ids)| ids.iter().any(|id| live.contains(id.as_str())))
+            .map(|(s, _)| s)
             .collect()
     }
 
@@ -604,6 +621,9 @@ impl Runtime {
                     },
                     Some(&incumbent),
                 )?;
+                // The person chose to start the program: the record it was started from now
+                // describes what runs there, so typing in it must not drop that record.
+                self.st.restored_untouched.locked().remove(&a.session);
                 for pane in self.model.locked().panes.iter_mut() {
                     if pane.session == a.session {
                         pane.note = Some(note.clone());

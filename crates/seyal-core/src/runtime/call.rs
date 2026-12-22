@@ -344,6 +344,7 @@ impl Runtime {
             "session.type_text" => {
                 let a: Text = params(p)?;
                 self.get(&a.session)?.type_text(a.text);
+                crate::persistence::restore::on_first_input(self, &a.session);
                 Ok(Value::Null)
             }
             "session.insert_path" => {
@@ -360,11 +361,13 @@ impl Runtime {
                     ));
                 }
                 self.get(&a.session)?.type_text(shell_quote_path(&a.path));
+                crate::persistence::restore::on_first_input(self, &a.session);
                 Ok(Value::Null)
             }
             "session.paste" => {
                 let a: Text = params(p)?;
                 self.get(&a.session)?.paste(a.text);
+                crate::persistence::restore::on_first_input(self, &a.session);
                 Ok(Value::Null)
             }
             "session.paste_image" => {
@@ -381,6 +384,7 @@ impl Runtime {
                 // Use remote_path if provided (image was copied to remote), otherwise use local path
                 let paste_path = a.remote_path.as_ref().unwrap_or(&a.path);
                 self.get(&a.session)?.paste(shell_quote_path(paste_path));
+                crate::persistence::restore::on_first_input(self, &a.session);
                 Ok(Value::Null)
             }
             "session.send_key" => {
@@ -414,6 +418,7 @@ impl Runtime {
                     },
                     text,
                 });
+                crate::persistence::restore::on_first_input(self, &a.session);
                 Ok(Value::Null)
             }
             "session.select" => {

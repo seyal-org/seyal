@@ -105,7 +105,7 @@ fn log_file_for(name: Option<&str>) -> PathBuf {
 }
 
 #[cfg(feature = "embedded")]
-fn quit_all_action(rt: &Arc<Runtime>) -> Result<(), ErrorBody> {
+pub(crate) fn quit_all_action(rt: &Arc<Runtime>) -> Result<(), ErrorBody> {
     let weak = Arc::downgrade(rt);
     rt.register_untargeted_action(
         ActionSpec {
