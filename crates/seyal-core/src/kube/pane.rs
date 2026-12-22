@@ -109,7 +109,7 @@ pub(super) fn pane_context(rt: &Arc<Runtime>, p: Value) -> CallResult {
             None => return Ok(unknown("the program has neither KUBECONFIG nor HOME")),
         },
     };
-    let view = match rt.kube_view(&kubeconfig, home) {
+    let view = match rt.kube_view(&kubeconfig, home, usize::MAX) {
         Ok(v) => v,
         Err(e) => {
             return Ok(unknown(&format!(

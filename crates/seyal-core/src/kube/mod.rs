@@ -83,10 +83,14 @@ pub(crate) fn session_ended(k: &PaneKube) {
 const KUBECTL_TIMEOUT: Duration = Duration::from_secs(10);
 /// The most output kept from it.
 const KUBECTL_OUTPUT_CAP: usize = 8 << 20;
-/// The most contexts returned.
-const MAX_CONTEXTS: usize = 2048;
-/// Longest context, cluster, user or namespace name kept.
-const MAX_NAME: usize = 1024;
+/// The most contexts returned: with names at the length cap, the reply stays inside a metadata
+/// frame (512 KiB).
+const MAX_CONTEXTS: usize = 300;
+/// Longest context, cluster, user or namespace name kept (a Kubernetes object name's limit).
+const MAX_NAME: usize = 253;
+/// Most kubeconfig files read (a longer list is cut here, as is a path over the system limit).
+const MAX_PATHS: usize = 64;
+const MAX_PATH_BYTES: usize = 1024;
 /// Longest error line passed on from kubectl.
 const MAX_ERROR: usize = 300;
 
@@ -104,6 +108,8 @@ pub(crate) struct Context {
 pub(crate) struct View {
     pub current: Option<String>,
     pub contexts: Vec<Context>,
+    /// Contexts left out: beyond the count cap, or named longer than the name cap.
+    pub omitted: usize,
 }
 
 impl View {
@@ -112,8 +118,9 @@ impl View {
     }
 }
 
-/// Reads the names out of kubectl's JSON. The `clusters` and `users` sections are not touched.
-pub(crate) fn parse_view(bytes: &[u8]) -> Option<View> {
+/// Reads the names out of kubectl's JSON, at most `limit` contexts (the rest counted in
+/// `omitted`). The `clusters` and `users` sections are not touched.
+pub(crate) fn parse_view(bytes: &[u8], limit: usize) -> Option<View> {
     #[derive(Deserialize)]
     struct Raw {
         #[serde(default)]
@@ -136,27 +143,29 @@ pub(crate) fn parse_view(bytes: &[u8]) -> Option<View> {
     let name = |s: Option<String>| s.filter(|s| !s.is_empty() && s.len() <= MAX_NAME);
     // Only the keys above are deserialized: serde skips the rest without keeping it.
     let raw: Raw = serde_json::from_slice(bytes).ok()?;
+    let all = raw.contexts.unwrap_or_default();
+    let total = all.iter().filter(|c| !c.name.is_empty()).count();
+    let contexts: Vec<Context> = all
+        .into_iter()
+        .filter(|c| !c.name.is_empty() && c.name.len() <= MAX_NAME)
+        .take(limit)
+        .map(|c| {
+            let ctx = c.context;
+            let (cluster, user, namespace) = ctx
+                .map(|x| (x.cluster, x.user, x.namespace))
+                .unwrap_or_default();
+            Context {
+                name: c.name,
+                cluster: name(cluster),
+                user: name(user),
+                namespace: name(namespace),
+            }
+        })
+        .collect();
     Some(View {
         current: name(raw.current),
-        contexts: raw
-            .contexts
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|c| !c.name.is_empty() && c.name.len() <= MAX_NAME)
-            .take(MAX_CONTEXTS)
-            .map(|c| {
-                let ctx = c.context;
-                let (cluster, user, namespace) = ctx
-                    .map(|x| (x.cluster, x.user, x.namespace))
-                    .unwrap_or_default();
-                Context {
-                    name: c.name,
-                    cluster: name(cluster),
-                    user: name(user),
-                    namespace: name(namespace),
-                }
-            })
-            .collect(),
+        omitted: total - contexts.len(),
+        contexts,
     })
 }
 
@@ -182,7 +191,8 @@ impl Source {
 fn split_paths(list: &str, home: Option<&Path>) -> Vec<PathBuf> {
     list.split(':')
         .map(str::trim)
-        .filter(|p| !p.is_empty())
+        .filter(|p| !p.is_empty() && p.len() <= MAX_PATH_BYTES)
+        .take(MAX_PATHS)
         .filter_map(|p| match p.strip_prefix("~/") {
             Some(rest) => home.map(|h| h.join(rest)),
             None => Some(PathBuf::from(p)),
@@ -229,6 +239,23 @@ fn namespace_ok(ns: &str) -> bool {
         && b[b.len() - 1] != b'-'
 }
 
+/// The `kube.contexts` reply.
+fn contexts_reply(view: &View, paths: &[PathBuf], source: Source) -> Value {
+    let missing: Vec<&PathBuf> = paths.iter().filter(|p| !p.exists()).collect();
+    json!({
+        "current_context": view.current,
+        "contexts": view.contexts.iter().map(|c| json!({
+            "name": c.name, "cluster": c.cluster, "user": c.user,
+            "namespace": c.namespace,
+            "current": view.current.as_deref() == Some(c.name.as_str()),
+        })).collect::<Vec<_>>(),
+        "kubeconfig": paths,
+        "kubeconfig_source": source.name(),
+        "missing": missing,
+        "omitted": view.omitted,
+    })
+}
+
 impl Runtime {
     pub(crate) fn kube_call(self: &Arc<Self>, m: &str, p: Value) -> CallResult {
         match m {
@@ -238,19 +265,8 @@ impl Runtime {
                 struct None_ {}
                 let _: None_ = params(p)?;
                 let (paths, source) = self.kube_paths();
-                let view = self.kube_view(&join_paths(&paths), None)?;
-                let missing: Vec<&PathBuf> = paths.iter().filter(|p| !p.exists()).collect();
-                Ok(json!({
-                    "current_context": view.current,
-                    "contexts": view.contexts.iter().map(|c| json!({
-                        "name": c.name, "cluster": c.cluster, "user": c.user,
-                        "namespace": c.namespace,
-                        "current": view.current.as_deref() == Some(c.name.as_str()),
-                    })).collect::<Vec<_>>(),
-                    "kubeconfig": paths,
-                    "kubeconfig_source": source.name(),
-                    "missing": missing,
-                }))
+                let view = self.kube_view(&join_paths(&paths), None, MAX_CONTEXTS)?;
+                Ok(contexts_reply(&view, &paths, source))
             }
             "kube.open_pane" => self.kube_open_pane(p),
             "kube.pane_context" => pane::pane_context(self, p),
@@ -279,7 +295,12 @@ impl Runtime {
 
     /// Runs `kubectl config view -o json` with `kubeconfig` as KUBECONFIG (and `home` as HOME
     /// when given) and keeps the names. Local files only: no cluster call, no auth plugin.
-    fn kube_view(&self, kubeconfig: &OsString, home: Option<&str>) -> Result<View, ErrorBody> {
+    fn kube_view(
+        &self,
+        kubeconfig: &OsString,
+        home: Option<&str>,
+        limit: usize,
+    ) -> Result<View, ErrorBody> {
         let tool = self.setting_str("kube.kubectl_path");
         let tool = if tool.trim().is_empty() {
             "kubectl".to_owned()
@@ -324,7 +345,7 @@ impl Runtime {
                 format!("{tool} could not read the kubeconfig: {first}"),
             ));
         }
-        parse_view(&ran.stdout).ok_or_else(|| {
+        parse_view(&ran.stdout, limit).ok_or_else(|| {
             err(
                 "invalid_state",
                 format!("{tool} config view gave an answer Seyal does not understand"),
@@ -360,7 +381,7 @@ impl Runtime {
             Some(_) => return Err(err("invalid_params", "dir must be right or down")),
         };
         let (paths, _) = self.kube_paths();
-        let view = self.kube_view(&join_paths(&paths), None)?;
+        let view = self.kube_view(&join_paths(&paths), None, usize::MAX)?;
         let ctx = view.context(&a.context).cloned().ok_or_else(|| {
             err(
                 "not_found",
@@ -486,7 +507,7 @@ mod tests {
             "users":[{"name":"u","user":{"exec":{"command":"x","args":["CANARY"],"env":[{"name":"S","value":"CANARY"}]}}}],
             "contexts":[{"name":"dev","context":{"cluster":"c","user":"u","namespace":"a"}},{"name":"bare","context":{}},{"name":""}],
             "current-context":"dev"}"#;
-        let v = parse_view(out).unwrap();
+        let v = parse_view(out, usize::MAX).unwrap();
         assert_eq!(v.current.as_deref(), Some("dev"));
         assert_eq!(
             v.contexts,
@@ -506,9 +527,44 @@ mod tests {
             ]
         );
         assert!(!format!("{v:?}").contains("CANARY"));
-        let empty = parse_view(br#"{"contexts":null,"current-context":""}"#).unwrap();
+        let empty = parse_view(br#"{"contexts":null,"current-context":""}"#, 10).unwrap();
         assert_eq!(empty, View::default());
-        assert!(parse_view(b"not json").is_none());
+        assert!(parse_view(b"not json", 10).is_none());
+        let capped = parse_view(out, 1).unwrap();
+        assert_eq!((capped.contexts.len(), capped.omitted), (1, 1));
+    }
+
+    /// The largest listing (every context and name at its cap) fits the metadata frame its reply
+    /// class gives it.
+    #[test]
+    fn the_largest_listing_fits_its_frame() {
+        let long = "n".repeat(MAX_NAME);
+        let view = View {
+            current: Some(long.clone()),
+            contexts: (0..MAX_CONTEXTS)
+                .map(|_| Context {
+                    name: long.clone(),
+                    cluster: Some(long.clone()),
+                    user: Some(long.clone()),
+                    namespace: Some(long.clone()),
+                })
+                .collect(),
+            omitted: usize::MAX,
+        };
+        let paths: Vec<PathBuf> = (0..MAX_PATHS)
+            .map(|_| PathBuf::from("p".repeat(MAX_PATH_BYTES)))
+            .collect();
+        let reply = contexts_reply(&view, &paths, Source::Setting).to_string();
+        assert_eq!(
+            seyal_protocol::limits::reply_class("kube.contexts"),
+            seyal_protocol::limits::FrameClass::Metadata
+        );
+        // The frame also carries the response envelope: keep a margin.
+        assert!(
+            reply.len() + 4096 < seyal_protocol::limits::METADATA_FRAME_BYTES,
+            "{} bytes",
+            reply.len()
+        );
     }
 
     #[test]
