@@ -39,6 +39,8 @@ A pane opened from a saved profile shows the saved name as its location; the sep
 3. **Recent**: the last five hosts you opened a pane from.
 4. One section per group, in name order.
 5. **Saved**: every other host.
+6. **Kubernetes**: the contexts in your kubeconfig, when you have any. See [Kubernetes contexts](#kubernetes-contexts).
+7. **Recent activity**: the last five remote calls on record. See [See what ran](#see-what-ran).
 
 Each host appears once, in the first of these that fits.
 
@@ -49,7 +51,7 @@ Type to search. Hosts that match the label rank first, then those matching `user
 | Up, Down | Move the selection |
 | Left, Right | Choose an action of the row |
 | Enter | Run the chosen action |
-| Cmd+Enter (Ctrl+Enter on Linux) | Open the selected saved host in a new tab |
+| Cmd+Enter (Ctrl+Enter on Linux) | Open the selected saved host or Kubernetes context in a new tab |
 | The palette favorite key, `palette.favorite_key` (default Ctrl+D) | Mark or unmark the selected host as a favorite |
 | Esc | Close the popover |
 
@@ -130,6 +132,8 @@ seyal --ctl activity.remote_list '{"host_id":"HOST_ID","limit":20}'
 seyal --ctl activity.remote_export '{"since":1796083200000}'
 ```
 
+The Connections popover shows the last five entries under **Recent activity**: the command, then the host, the action, who asked (`you`, or `agent` and the grant), how it ended and how long ago. A dot's colour repeats the outcome that the words give. The rows are read-only. Type a host's name in the search field to see what ran there, listed under the host. The popover reads the record when it opens and does not update while it is open. If the record has unreadable lines, the section title says how many were skipped.
+
 `activity.remote_list` shows the newest entries first. Filter by `host_id` (saved hosts; `remote.*` calls to an ssh destination carry `host` instead), by `caller` (`"person"`, `"agent"` or a grant id, which also matches calls you approved for that grant) and by `since` (milliseconds). If Seyal could not write an entry, the reply says so in `write_error`. `activity.remote_export` returns JSON Lines a page at a time: pass the reply's `next` as `after` until it is `null`. An agent grant limited to some hosts or panes cannot read the record. The record stays on this computer in `remote-activity.jsonl` in Seyal's app data, readable only by you. It is kept to `remote.activity_max_bytes` and `remote.activity_max_days`, and the oldest entries go first. If a crash cuts the last line, the readable entries still show and the reply counts the unreadable lines as `damaged`. (**Not in release 2026.12.16**)
 
 ### Share one sign-in across panes
@@ -169,7 +173,14 @@ Release 2026.12.16 has no Kubernetes actions, settings or context labels. Run `k
 
 ### Kubernetes contexts
 
-The development branch can list your Kubernetes contexts, open a pane on one, and tell you which context a pane is on. These are actions for the CLI and agents. The Connections section and the pane badge are not built yet. (**Not in release 2026.12.16**)
+The development branch can list your Kubernetes contexts, open a pane on one, and tell you which context a pane is on. (**Not in release 2026.12.16**)
+
+In the window (**Not in release 2026.12.16**):
+
+- **Connections popover.** A **Kubernetes** section lists each context with its cluster, its default namespace and which one is current. **Open Pane** opens a shell on that context beside the focused pane. Cmd+Enter (Ctrl+Enter on Linux) opens it in a new tab. Typing in the search field finds a context by its name, cluster or namespace. Seyal reads the list with your kubectl each time the popover opens. If kubectl is not installed or you have no contexts, there is no section. If kubectl cannot read your kubeconfig, the section says so.
+- **Pane badge.** A pane opened on a context shows the context and namespace after its title, for example `prod · payments`. While kubectl, k9s or another of your `kube.tools` programs runs in any pane, that pane shows the context the program is using. If Seyal cannot tell, the badge says `unknown`. Other panes have no badge. Two panes on different contexts show different badges.
+
+From the CLI and for agents:
 
 | Task | Example | Availability |
 |---|---|---|
@@ -188,4 +199,5 @@ Known limits:
 
 - A shell startup file that sets `KUBECONFIG` replaces the pane's own setting. While a Kubernetes tool runs, `kube.pane_context` reports what that tool actually uses.
 - Flags on a single command, such as `--context`, are not read.
+- The badge follows the program in front of the shell. A plain shell that was not opened with `kube.open_pane` has no badge, even after you run `kubectl` in it, because the next command may use another context.
 - Seyal cannot read the environment of another user's programs. On macOS it also cannot read the environment of Apple's own programs. In those cases a pane reports `unknown`, or the context it was opened on.

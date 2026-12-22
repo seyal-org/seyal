@@ -493,6 +493,9 @@ impl ApplicationHandler<UserEvent> for App {
             }
             UserEvent::ChooseFolder(at) => self.run_folder_chooser(at),
             UserEvent::ActionComplete(name, value) => {
+                if self.connection_read_answered(&name, &value) {
+                    return self.sync();
+                }
                 if name == "app.quit_all" && value.get("error").is_none() {
                     el.exit();
                     return;

@@ -20,7 +20,7 @@ term=target/release/seyal-term
 "$term" --snapshot /tmp/settings-t.png --size 1190x790 --scale 3 --script docs/screens/settings-transition.json
 ```
 
-Each script uses a fresh in-memory runtime. Pointer coordinates are logical pixels for the 1280×720 window and are scaled with the viewport. The interaction script checks pane counts and visible views through zoom and restore.
+Each script uses a fresh in-memory runtime, or one with a state directory when `SEYAL_SNAPSHOT_STATE` names a private directory (for scenes of what Core keeps on disk). Pointer coordinates are logical pixels for the 1280×720 window and are scaled with the viewport. The interaction script checks pane counts and visible views through zoom and restore.
 
 ## Golden scenes (visual regression)
 
@@ -104,8 +104,11 @@ Offscreen captures of a synthetic Git repository at `~/demo`.
 | 22 hosts: Live, Favorites, Recent (three opened through an `ssh` stub, so no ssh runs), then groups | [many](connections/many.png) |
 | Search `db`: ranked matches, no captions | [search](connections/search.png) |
 | Group sections in name order | [groups](connections/groups.png) |
+| Kubernetes section: three contexts with cluster, namespace and current | [kubernetes](connections/kubernetes.png) |
+| Recent activity section: three recorded calls, one that exited 3, one with a masked secret | [activity](connections/activity.png) |
+| Pane context badges: two panes opened on different contexts, and a tool whose context is unknown | [kubernetes-panes](connections/kubernetes-panes.png) |
 
-Offscreen captures of synthetic `.example` hosts. (**Not in release 2026.12.16**)
+Offscreen captures of synthetic `.example` hosts. The Kubernetes scenes use a `kubectl` stand-in that prints three synthetic contexts and a copy of `sleep` named `k9s`; the activity scene makes its records through the `ssh` stub. No kubeconfig of the capturing machine is read, and no cluster or host is contacted. (**Not in release 2026.12.16**)
 
 ## Visual findings
 

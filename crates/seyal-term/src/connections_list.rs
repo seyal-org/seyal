@@ -2,7 +2,8 @@
 //! sections an empty query shows them in, and the ranked rows of a search.
 //!
 //! Nothing here asks Core for anything: favorites, groups, tags and the last opened time are
-//! the profile's own fields, read with the rest of `host.list` (no network access).
+//! the profile's own fields, read with the rest of `host.list` (no network access). Rows that
+//! are not hosts (Kubernetes contexts, recent remote activity) come from their own modules.
 
 use std::cmp::Reverse;
 
@@ -147,10 +148,34 @@ pub(super) struct Section {
     pub title: String,
 }
 
+/// What a row stands for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Kind {
+    /// This machine or a saved host.
+    #[default]
+    Host,
+    /// A Kubernetes context (`connections_kube.rs`).
+    Context,
+    /// A line that only says something, such as why a section cannot be listed.
+    Note,
+    /// A record of remote activity (`connections_activity.rs`).
+    Record(Outcome),
+}
+
+/// How a recorded call ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Outcome {
+    Done,
+    Failed,
+    Uncertain,
+}
+
 /// One row of the popover.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Item {
-    /// `None` is this machine.
+    pub kind: Kind,
+    /// `None` is this machine. A row that is not a host has an id of its own kind
+    /// (`context/NAME`, `record/SEQ`), which no host id can equal.
     pub id: Option<String>,
     pub label: String,
     pub destination: String,
@@ -169,6 +194,11 @@ pub(super) struct Item {
 
 impl Item {
     pub(super) fn actions(&self) -> Vec<Action> {
+        match self.kind {
+            Kind::Host => {}
+            Kind::Context => return vec![Action::OpenPane],
+            Kind::Note | Kind::Record(_) => return Vec::new(),
+        }
         match self.link {
             Link::Local => vec![Action::Focus],
             Link::Connected if self.panes.is_empty() => vec![Action::OpenPane],
@@ -285,8 +315,11 @@ fn pool(app: &App) -> Vec<Item> {
             last_opened: host.last_opened,
             keywords,
             section: Section::default(),
+            kind: Kind::Host,
         });
     }
+    all.extend(super::connections_kube::rows(app));
+    all.extend(super::connections_activity::rows(app));
     all
 }
 
@@ -294,7 +327,7 @@ fn pool(app: &App) -> Vec<Item> {
 pub(super) fn items(app: &App) -> Vec<Item> {
     let query = palette::normalize(app.query.trim());
     if query.is_empty() {
-        sectioned(pool(app))
+        sectioned(app, pool(app))
     } else {
         ranked(pool(app), &query)
     }
@@ -310,18 +343,25 @@ pub(super) const RECENT_COUNT: usize = 5;
 /// The sections an empty query shows, in order. Each row is listed once, in the first section
 /// that claims it, so a connected favorite is under Live. A later section (saved forwards, keys,
 /// clusters, activity) is one more line here, in its own module.
-fn sectioned(mut pool: Vec<Item>) -> Vec<Item> {
+fn sectioned(app: &App, mut pool: Vec<Item>) -> Vec<Item> {
     let mut out = Vec::new();
     claim(&mut pool, &mut out, LIVE, Item::live);
     claim(&mut pool, &mut out, FAVORITES, |item| item.favorite);
     recent(&mut pool, &mut out);
     groups(&mut pool, &mut out);
-    claim(&mut pool, &mut out, SAVED, |_| true);
+    claim(&mut pool, &mut out, SAVED, |item| item.kind == Kind::Host);
+    super::connections_kube::section(&mut pool, &mut out);
+    super::connections_activity::section(app, &mut pool, &mut out);
     out
 }
 
 /// Moves the rows `keep` accepts, in their order, from `pool` to `out` under `title`.
-fn claim(pool: &mut Vec<Item>, out: &mut Vec<Item>, title: &str, keep: impl Fn(&Item) -> bool) {
+pub(super) fn claim(
+    pool: &mut Vec<Item>,
+    out: &mut Vec<Item>,
+    title: &str,
+    keep: impl Fn(&Item) -> bool,
+) {
     let order = out.last().map_or(0, |item| item.section.order + 1);
     let (taken, rest): (Vec<Item>, Vec<Item>) = std::mem::take(pool).into_iter().partition(keep);
     *pool = rest;

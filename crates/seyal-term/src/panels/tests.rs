@@ -756,6 +756,8 @@ fn busy(agents: usize, bg: usize) -> PanelsState {
             wait: None,
             host: None,
             saved_host: None,
+            kube: None,
+            kube_tool: false,
             identity: Default::default(),
             attention: Default::default(),
         })

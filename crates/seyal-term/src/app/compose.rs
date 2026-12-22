@@ -534,29 +534,17 @@ impl App {
                         (None, note) => note,
                         (process, None) => process,
                     };
-                    match self.pane_location(metadata) {
-                        Some(place) => {
-                            let at = if place.historical {
-                                format!("Last saved location: {}", place.label)
-                            } else {
-                                match place.link {
-                                    Some(link) => {
-                                        format!("Runs on {}, {}", place.label, link.word())
-                                    }
-                                    None => format!("Runs on {}", place.label),
-                                }
-                            };
-                            Some(match process {
-                                Some(process) => format!("{process}. {at}"),
-                                None => at,
-                            })
-                        }
+                    match self.header_location(metadata).map(|place| place.spoken()) {
+                        Some(at) => Some(match process {
+                            Some(process) => format!("{process}. {at}"),
+                            None => at,
+                        }),
                         None => process,
                     }
                 }),
             });
             let cwd = cwd.map(display_cwd).filter(|path| path != title);
-            let location = self.pane_location(metadata);
+            let location = self.header_location(metadata);
             let header_status = metadata.and_then(panels::PaneRow::header_status);
             chrome::header(
                 &mut underlay,

@@ -302,6 +302,10 @@ pub(super) struct PaneRow {
     /// Saved profile identity retained as historical display metadata after a cold restore.
     /// This does not imply that the restored process is remote or connected.
     pub saved_host: Option<super::connections::SavedLocation>,
+    /// The Kubernetes context `kube.open_pane` started the pane on.
+    pub kube: Option<super::connections_kube::Place>,
+    /// A Kubernetes tool is in front of the pane's shell (Core's `kube.tools`).
+    pub kube_tool: bool,
     pub identity: Identity,
     pub attention: Attention,
 }
@@ -486,6 +490,8 @@ pub(super) fn pane_rows(state: &Value) -> Vec<PaneRow> {
                         label: opt(&row["saved_host"]["label"], 64)?,
                     })
                 }),
+                kube: super::connections_kube::place_of(&row["kube"]),
+                kube_tool: row["kube_tool"] == true,
             })
         })
         .collect()
