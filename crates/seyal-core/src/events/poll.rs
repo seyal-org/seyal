@@ -14,8 +14,10 @@ use crate::{
 use seyal_protocol::{EventPoll, GapReason};
 
 /// True when a target-restricted `caller` may see `data`: it names at least one session, pane or
-/// host, and every target it names is one the caller holds. Untargeted events are hidden from a
-/// restricted caller (default deny).
+/// host, and every target it names is one the caller holds. A restricted caller with no list for a
+/// kind holds none of that kind, the same rule `Caller::authorize` applies to calls: a caller
+/// limited to panes or hosts does not see session events (#441). Untargeted events are hidden
+/// from a restricted caller (default deny).
 pub fn visible_to(caller: &Caller, data: &Value) -> bool {
     if !caller.restricted() {
         return true;
@@ -31,7 +33,7 @@ pub fn visible_to(caller: &Caller, data: &Value) -> bool {
             continue;
         };
         named = true;
-        if list.as_ref().is_some_and(|l| !l.iter().any(|a| a == v)) {
+        if !list.as_ref().is_some_and(|l| l.iter().any(|a| a == v)) {
             return false;
         }
     }
