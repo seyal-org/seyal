@@ -96,7 +96,7 @@ test.describe('palette', () => {
     await expect(page.getByRole('option')).toHaveCount(1);
     await page.keyboard.press('Enter');
     await expect(page).toHaveURL(/127\.0\.0\.1:\d+\/$/);
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Seyal');
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('The terminal that keeps your work running.');
   });
 
   test('a page that is not built yet ends on the 404 page, not a blank screen', async ({ page }) => {
@@ -133,7 +133,7 @@ test.describe('keyboard and structure', () => {
   test('every control is reachable by keyboard alone and shows a focus ring', async ({ page }) => {
     await gotoReady(page, '/');
     const seen: string[] = [];
-    for (let i = 0; i < 14; i += 1) {
+    for (let i = 0; i < 17; i += 1) {
       await page.keyboard.press('Tab');
       const info = await page.evaluate(() => {
         const el = document.activeElement as HTMLElement;

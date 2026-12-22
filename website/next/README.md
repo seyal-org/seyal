@@ -37,6 +37,35 @@ for a production build), `BASE_PATH` (`''` or e.g. `/seyal`), `HOST_TARGET` (`ge
 - The palette (Ctrl or Cmd+K, or `/` outside text fields) loads on first open. It searches a list of
   `PaletteSource`s (`components/chrome/palette-sources.ts`); today only pages, slice 7 adds a Pagefind source.
 
+## Home hero (slice 3)
+
+`components/scenes/Hero.tsx` is a Server Component: the h1, the sentence under it, both buttons, the status line, the
+two caption lines and the list of names are plain HTML. The word in the terminal window is CSS generated content
+(`.staticWord`) until the WebGL layer has drawn its first frame, so no-JS visitors, crawlers and agents see everything.
+The copy says "native terminal", not "fast": the plan requires an adjective like that to link a measurement
+(`docs/baseline-perf.md`), and no such page exists on this site yet. Add "fast" back only with that link in the same element.
+
+- **Island.** `scenes/cellfield/CellField.tsx` (client) waits for idle time (2 s timeout), for the hero to be on screen and for
+  the tab to be visible, then `import()`s `renderer.ts` (about 6.5 KB gzip, its own chunk) and the names data.
+  Without `WebGL2RenderingContext`, or if the chunk or the context fails, the static word stays. `webglcontextlost` returns to it.
+- **Renderer.** `CellFieldRenderer` is framework free: glyph atlas drawn per grapheme cluster (`Intl.Segmenter`), a CPU cell
+  buffer uploaded as three small textures, one full-screen triangle and a fragment shader (the same approach as the v7
+  mockup, not instanced quads). The word is a 900-weight mask sampled per cell. Cells are 13 px (10 px at 820 px and below);
+  DPR is capped at 2 (1.5 on coarse pointers). Pure parts (`mask.ts`, `atlas.ts`, `scene.ts`, `decide.ts`) are unit tested.
+- **Frames.** Only the 3.2 s intro, a pointer moving to another cell, and a resize draw. At idle no `requestAnimationFrame`
+  is pending (the v7 cursor blink was dropped for this). Offscreen: nothing is drawn. Motion off (toggle or OS) draws the final
+  frame once and ignores the pointer; switching it on at runtime enables the shimmer without a reload.
+- **Terminal colours.** The window keeps the Graphite terminal palette in both page themes (a real terminal keeps its own colours).
+  The light page theme only changes what surrounds it. This is a decision for review; `palette.ts` is the one place to change it.
+- **Names.** `site/langs.ts` is the only data (typed, 64 entries; the zod schema in `site/langs-schema.ts` runs when the page is
+  built and in the unit tests, and is not shipped to the browser). The hero shows one `<details>` list with `lang` on every
+  name and `dir="rtl"` for right-to-left scripts. It replaces the mockup's visually hidden list.
+- **Brand assets** come from `scripts/make-icon.py` (repo root) and `scripts/make-wordmark.mjs`; see `ASSETS.md`.
+- **Checks specific to this slice** (`e2e/hero.spec.ts`): no-JS content, non-blank canvas pixels, h1 is the largest contentful
+  paint, zero rAF and zero draws over 3 s at idle, context loss, missing WebGL2, motion off, pointer tooltip, resize, keyboard,
+  axe with the canvas live in both themes at two widths. Headless Chromium uses SwiftShader (software GL): no hardware-GPU
+  claim is made.
+
 ## Security policy and host files
 
 `site/policy.ts` holds the CSP, security headers, cache rules and redirects. After `next build`,
@@ -102,8 +131,9 @@ LGPL libvips binaries that `next` lists are covered there).
 `size-baseline.json` holds the limits: 143,000 B gzip of shared framework JS (raised from 140,000 in slice 2; measured 142,662). The root layout now carries `next/link` (client navigation and prefetch, about 2.8 KB), the title bar, preferences and the palette trigger. `MotionConfig` is only about 0.2 KB. Raising it again needs a PR that says why (what every route loads)
 and 35,000 B gzip of route-specific JS (including inline scripts) for every route in `out/`. Measured
 values for turbopack and webpack are recorded beside them. Raising either limit needs a PR that
-edits the numbers and states why. Chunks loaded later (dynamic imports) do not appear in the HTML and
-must be measured separately when a slice adds them (the palette chunk is about 1.5 KB gzip).
+edits the numbers and states why. Chunks loaded later (dynamic imports) do not appear in the HTML. `npm run size` finds them as the files in
+`out/_next/static/chunks/` that no page references (legacy `noModule` polyfills excluded) and caps each one at
+`limits.lazyChunkCapGz` (35,000 B gzip). Today: the hero renderer 6.5 KB, the names data 1.7 KB, the palette 1.5 KB and one 3.5 KB chunk.
 
 ## Pinned on purpose
 

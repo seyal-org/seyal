@@ -15,6 +15,8 @@ export default defineConfig({
     trace: 'retain-on-failure',
     baseURL: `http://127.0.0.1:${port}`,
     ...(channel ? { channel } : {}),
+    // Headless Chromium has no GPU: WebGL2 comes from SwiftShader (software). Real-GPU checks are manual.
+    launchOptions: { args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] },
   },
   webServer: {
     command: 'node scripts/preview.mjs',

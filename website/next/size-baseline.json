@@ -3,16 +3,23 @@
   "next": "16.5.3",
   "limits": {
     "sharedAllowanceGz": 143000,
-    "perRouteCapGz": 35000
+    "perRouteCapGz": 35000,
+    "lazyChunkCapGz": 35000
   },
   "measured": {
     "turbopack": {
       "sharedGz": 142662,
       "sharedScripts": 6,
       "routeGz": {
-        "/404.html": 3550,
-        "/": 3187
-      }
+        "/404.html": 3729,
+        "/": 8166
+      },
+      "lazyChunksGz": [
+        6550,
+        3516,
+        1694,
+        1519
+      ]
     },
     "webpack": {
       "sharedGz": 134173,

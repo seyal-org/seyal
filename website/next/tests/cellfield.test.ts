@@ -1,0 +1,164 @@
+import { describe, expect, it } from 'vitest';
+import { LANGS } from '@site/langs.ts';
+import { atlasKey, BASE, BASE_INDEX, GAP, graphemes, planUnits, WORD_MODE, type Script } from '@/components/scenes/cellfield/atlas';
+import { cellFontPx, decideMode, dprCap, wordFill } from '@/components/scenes/cellfield/decide';
+import { fitWord, inkBounds, MASK_THRESHOLD, sampleCoverage } from '@/components/scenes/cellfield/mask';
+import { Buf, paintHero, PROMPT, scriptOrder, tint } from '@/components/scenes/cellfield/scene';
+
+describe('fallback decision', () => {
+  it('falls back without WebGL2 or after a context loss', () => {
+    expect(decideMode({ webgl2: false, motion: 'on', lost: false })).toBe('fallback');
+    expect(decideMode({ webgl2: true, motion: 'on', lost: true })).toBe('fallback');
+    expect(decideMode({ webgl2: false, motion: 'off', lost: false })).toBe('fallback');
+  });
+  it('draws one still frame with motion off and animates with motion on', () => {
+    expect(decideMode({ webgl2: true, motion: 'off', lost: false })).toBe('still');
+    expect(decideMode({ webgl2: true, motion: 'on', lost: false })).toBe('live');
+  });
+  it('uses finer cells and a lower DPR cap where the plan says', () => {
+    expect(cellFontPx(1440)).toBe(13);
+    expect(cellFontPx(820)).toBe(10);
+    expect(cellFontPx(390)).toBe(10);
+    expect(dprCap(false)).toBe(2);
+    expect(dprCap(true)).toBe(1.5);
+    expect(wordFill(true)).toBeGreaterThan(wordFill(false));
+  });
+});
+
+describe('atlas planning', () => {
+  const fixed = (w: number) => () => w;
+  it('splits Latin and Indic names into grapheme clusters', () => {
+    expect(graphemes('Seyal')).toEqual(['S', 'e', 'y', 'a', 'l']);
+    // Tamil: consonant + vowel sign stays together, and the virama cluster too.
+    const ta = graphemes('செயல்');
+    expect(ta.join('')).toBe('செயல்');
+    expect(ta.length).toBeLessThan(Array.from('செயல்').length);
+  });
+  it('keeps joined scripts whole', () => {
+    expect(WORD_MODE.has('Arabic')).toBe(true);
+    expect(planUnits({ text: 'سيال', script: 'Arabic' }, fixed(10), 8)).toEqual([{ t: 'سيال', tiles: 2 }]);
+    expect(planUnits({ text: 'เซยัล', script: 'Thai' }, fixed(8), 8)).toHaveLength(1);
+  });
+  it('gives wide clusters more tiles, capped at four', () => {
+    expect(planUnits({ text: 'ab', script: 'Latin' }, fixed(8), 8).map((u) => u.tiles)).toEqual([1, 1]);
+    expect(planUnits({ text: 'x', script: 'Han' }, fixed(16), 8)[0]?.tiles).toBe(2);
+    expect(planUnits({ text: 'x', script: 'Han' }, fixed(500), 8)[0]?.tiles).toBe(4);
+  });
+  it('builds a key that changes with dpr, font size and names only', () => {
+    const base = { dpr: 2, fontPx: 13, lineHeight: 1.02, langs: LANGS };
+    expect(atlasKey(base)).toBe(atlasKey({ ...base }));
+    expect(atlasKey({ ...base, dpr: 1 })).not.toBe(atlasKey(base));
+    expect(atlasKey({ ...base, fontPx: 10 })).not.toBe(atlasKey(base));
+    expect(atlasKey({ ...base, langs: LANGS.slice(1) })).not.toBe(atlasKey(base));
+  });
+  it('has printable ASCII plus the gap dot as base glyphs', () => {
+    expect(BASE).toHaveLength(96);
+    expect(BASE_INDEX.get('$')).toBeDefined();
+    expect(BASE_INDEX.get(GAP)).toBe(95);
+  });
+});
+
+describe('mask sampling', () => {
+  it('averages alpha per cell and applies the threshold', () => {
+    // 8x4 plane, cells 4x2: left cell fully inked, right cell a quarter inked.
+    const W = 8;
+    const H = 4;
+    const a = new Uint8Array(W * H);
+    for (let y = 0; y < 2; y++) for (let x = 0; x < 4; x++) a[y * W + x] = 255;
+    a[0 * W + 4] = 255;
+    a[1 * W + 5] = 255;
+    const m = sampleCoverage(a, W, H, 2, 2, 4, 2);
+    expect(m.cov[0]).toBe(1);
+    expect(m.cov[1]).toBeCloseTo(0.25);
+    expect(m.cov[2]).toBe(0);
+    expect(m.cov[1]).toBeLessThan(MASK_THRESHOLD);
+  });
+  it('records where each horizontal run starts', () => {
+    const W = 6;
+    const a = new Uint8Array(W);
+    [1, 2, 4].forEach((x) => (a[x] = 255));
+    const m = sampleCoverage(a, W, 1, 6, 1, 1, 1);
+    expect(Array.from(m.start)).toEqual([0, 1, 1, 1, 4, 4]);
+  });
+  it('finds ink bounds and fits the word inside the area', () => {
+    const a = new Uint8Array(10 * 10);
+    a[2 * 10 + 3] = 9;
+    a[5 * 10 + 7] = 200;
+    expect(inkBounds(a, 10, 10)).toEqual({ x0: 3, y0: 2, x1: 8, y1: 6 });
+    expect(inkBounds(new Uint8Array(4), 2, 2)).toBeNull();
+    const fit = fitWord(1000, 20, 300, { left: 10, width: 800, ascent: 150, height: 400 });
+    // height-limited: 300/400 = 0.75 < 900/800
+    expect(fit.k).toBeCloseTo(0.75);
+    const wide = fitWord(400, 0, 1000, { left: 0, width: 800, ascent: 100, height: 300 }, 0.9);
+    expect(wide.k).toBeCloseTo(0.45);
+    expect(wide.x).toBeCloseTo((400 - 800 * 0.45) / 2);
+  });
+});
+
+function fakeScripts(): Script[] {
+  let next = BASE.length;
+  const scripts = LANGS.map((l) => {
+    const units = planUnits(l, () => 6, 8).map((u) => {
+      const id = next;
+      next += u.tiles;
+      return { ...u, id };
+    });
+    const ids = units.flatMap((u) => Array.from({ length: u.tiles }, (_, k) => u.id + k));
+    return { ...l, units, fam: 'x', map: Uint16Array.from([...ids, 95]), col: [0, 0, 0] as const } satisfies Script;
+  });
+  tint(scripts);
+  return scripts;
+}
+
+describe('hero scene', () => {
+  const scripts = fakeScripts();
+  const cols = 40;
+  const rows = 12;
+  // A solid bar of cells in rows 3..8, columns 4..35.
+  const cov = new Float32Array(cols * rows);
+  for (let y = 3; y < 9; y++) for (let x = 4; x < 36; x++) cov[y * cols + x] = 1;
+  const mask = sampleCoverage(new Uint8Array(1), 1, 1, 1, 1, 1, 1);
+  const input = { mask: { ...mask, cols, rows, cov, start: new Int16Array(cols * rows).fill(4) }, scripts, order: scriptOrder(scripts), cw: 8, ch: 13, mobile: false, hp: null, tick: 0 };
+
+  it('orders Tamil first and tints it amber', () => {
+    expect(scripts[scriptOrder(scripts)[0] ?? 0]?.code).toBe('ta');
+    expect(scripts.find((s) => s.code === 'ta')?.col).toEqual([255, 178, 70]);
+  });
+  it('shows only the prompt at q=0 and fills every letter cell at q=1', () => {
+    const b = new Buf(cols, rows);
+    paintHero(b, 0, input);
+    for (let y = 3; y < 9; y++) for (let x = 4; x < 36; x++) expect(b.bg[(y * cols + x) * 4]).toBe(22); // panel
+    paintHero(b, 1, input);
+    let filled = 0;
+    for (let y = 3; y < 9; y++) for (let x = 4; x < 36; x++) if ((b.bg[(y * cols + x) * 4] ?? 0) !== 22) filled++;
+    expect(filled).toBe(6 * 32);
+    // prompt text is on row 0 once typed
+    expect(b.g[1]).toBe(BASE_INDEX.get(PROMPT[0] ?? ''));
+  });
+  it('reports the script under the pointer and shimmers only inside letters', () => {
+    const b = new Buf(cols, rows);
+    const inside = paintHero(b, 1, { ...input, hp: [10, 5] });
+    expect(inside.hovered).not.toBeNull();
+    const outside = paintHero(b, 1, { ...input, hp: [10, 1] });
+    expect(outside.hovered).toBeNull();
+    // cells away from the pointer are unchanged by it
+    const plain = new Buf(cols, rows);
+    paintHero(plain, 1, input);
+    const hot = new Buf(cols, rows);
+    paintHero(hot, 1, { ...input, hp: [10, 5], tick: 3 });
+    const far = (7 * cols + 34) * 4;
+    expect(hot.bg[far]).toBe(plain.bg[far]);
+    // backdrop (outside the mask) is identical with and without the pointer
+    const back = (10 * cols + 20) * 4;
+    expect(hot.bg[back]).toBe(plain.bg[back]);
+    expect(hot.g[10 * cols + 20]).toBe(plain.g[10 * cols + 20]);
+  });
+  it('is deterministic', () => {
+    const a = new Buf(cols, rows);
+    const b = new Buf(cols, rows);
+    paintHero(a, 0.6, input);
+    paintHero(b, 0.6, input);
+    expect(Array.from(a.g)).toEqual(Array.from(b.g));
+    expect(Array.from(a.bg)).toEqual(Array.from(b.bg));
+  });
+});
