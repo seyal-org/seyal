@@ -258,16 +258,18 @@ Separate processes or sandboxes per pack, packs as downloadable units, a cargo f
 
 ## 11. Where the agent platform lives
 
-The repository already designs a larger agent platform than the pack split touches: [overview](agent-platform.md), [profiles](agent-profiles.md), [structured driver](agent-acp.md), [runs](agent-runs.md), [orchestration](agent-orchestration.md), [teams](agent-teams.md) and ADR-0005 to ADR-0008 (`docs/adr/`). This section places it. The packs must not cut across it.
+The repository already designs a larger agent platform than the pack split touches: [overview](agent-platform.md), [profiles](agent-profiles.md), [structured driver](agent-acp.md), [runs](agent-runs.md), [orchestration](agent-orchestration.md), [workflows and team packs](agent-teams.md) and ADR-0005 to ADR-0008 (`docs/adr/`). This section places it. The packs must not cut across it.
 
 | Part | Owner | Built on `main` or designed only |
 |---|---|---|
 | Profiles as data (one TOML per kind, built-ins embedded, user directory), integration mechanisms, capability contract, evidence reducer, single hook entry point, conformance fixtures | **Core** | Designed only. Built today: the older manifest, hooks and report code (`crates/seyal-core/src/hooks.rs`, `crates/seyal-core/src/agents/`) and 9 built-in kinds. The profile engine is the first delivery slice (roadmap, "Agent platform delivery") |
 | Structured (ACP) driver | **Core** | Designed only (`agent-acp.md`, ADR-0008) |
 | MCP registration, basic agent control and status (start, list, report, detect) | **Core** | Built (`agent.*` per section 2; `hooks.install`, `integration.*`) |
-| Runs ledger (`run.*`), tasks, await, approval routing and inbox, grants, handover, mail, fan-out, teams and recipes | **Teamwork** | Built: delegation, handover, mail, fan-out, older tasks and waits. Designed only: `run.*`, `agent.task` family, `agent.grant`, ACP takeover, teams (each marked "Not in release 2026.12.16" in its doc) |
+| Runs ledger (`run.*`), tasks, await, approval routing and inbox, grants, handover, mail, fan-out, teams and recipes | **Teamwork** | Built on `main`: delegation, handover, mail, fan-out, older tasks and waits. Built on the unmerged stack `feat/agent-orchestration` (stand-in tested only): `agent.task`, `agent.await`, `agent.task_cancel` and the rest of the first group in the roadmap A2b; approval routing only on `feat/orch-approval`. Designed only, built nowhere: `run.*`, `agent.reply`, `agent.grant`, the `verify` gate, ACP takeover, teams, usage ledger. Landing the stack must not collide with the owner table (any unowned action fails startup, intended); see the roadmap item "Land the orchestration stack" |
 
 **Rule.** No pack can be switched off to lose agent detection, status or hook reporting. Those stay in Core, so a person who turns Teamwork off still sees every agent's state. Teamwork **requires Review** for evidence and pinned refs (`refs/seyal/runs/<id>/{base,head,end}`).
+
+**Workflows and Team Packs.** The decided longer-term capability ([agent-teams.md](agent-teams.md), planned, not a beta prerequisite) lives in **Teamwork** and **requires Review** for pinned evidence. A Team Pack is a **data plugin** (tier 1, no code) installed through the same approval card; it can request permissions and never grants them. Orchestration is Core actions; the window only renders typed state. Its usage ledger is a per-run record owned by the runs owner. Nothing in the pack split may assume a fixed team size, a coordinator, or a software-development workflow.
 
 **Relation to plugin tiers.** An agent kind is a data plugin: a profile TOML. A kind shipped inside the app and a kind a person drops into the user agents directory load into the **same profile registry**; the user file overrides a built-in of the same name, and a plugin that carries a profile installs into that directory through the normal stage and approve flow. A kind that needs behaviour no mechanism provides adds a mechanism in code, never a branch per kind (ADR-0006). This is why more agents integrate without Rust and without a pack.
 
@@ -290,10 +292,11 @@ Tomorrow's features stay additive only if their names and formats are versioned 
 | Protocol negotiation | `hello` negotiates (`server.rs`) | Add the pack list and feature flags to the reply | P1 | Clients ignore unknown flags |
 | Caller principal and device identity | Callers identified by token | Reserve a principal id carried by reference; no change to the token format | Before remote | Added as an optional field |
 | Hook points | In-process trait (3.3) | Written so a hook is a request and reply, not a shared pointer | P0 | A remote hook is another transport for the same calls |
-| Settings namespaces | Existing keys | `runs.*`, `agents.*`, `packs.*`, `policy.*`, `relay.*` reserved | Now | Unknown keys under a reserved prefix are kept |
+| Team pack manifest, usage ledger record, context packet envelope, `budget.*` | None | Manifest: `schema_version`, `kind`, id regex, unknown-field tolerance now, body unfrozen. Ledger record and packet envelope: planned, versioned at first use. `budget.*` reserved | Teams slices T3 to T5 ([agent-teams.md](agent-teams.md)) | Unknown fields are kept; a new field is optional |
+| Settings namespaces | Existing keys | `runs.*`, `agents.*`, `packs.*`, `policy.*`, `relay.*` reserved (and `budget.*`) | Now | Unknown keys under a reserved prefix are kept |
 
 ## 13. Later packs
 
-Relay, sync or cloud, and mobile are future packs, none designed here. Each would default `off`; need the owner's approval before any listener or hosted call; need caller identity first; and use per-owner stores and the negotiation list.
+Team Packs are not a pack but data that Teamwork loads (section 11). Relay, sync or cloud, and mobile are future packs, none designed here. Each would default `off`; need the owner's approval before any listener or hosted call; need caller identity first; and use per-owner stores and the negotiation list.
 
 This refactor must **not** block them. In particular: do not hardcode six as the number of packs; do not make the owner table, `packs.list` or `hello` closed enumerations; do not assume a pack's actions all run in-process (3.3); do not put the caller's identity in a form that cannot be added later; do not write a store format without a version.
