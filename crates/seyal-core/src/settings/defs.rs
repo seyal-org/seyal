@@ -424,10 +424,10 @@ pub const DEFS: &[Def] = &[
         description: "Make the login shell (zsh, bash, fish) report prompts, command status and its directory; applies to shells started afterwards, never to an explicit program",
     },
     Def {
-        key: "terminal.identity",
-        kind: Kind::Choice(&["ghostty", "seyal"]),
-        default: || json!("ghostty"),
-        description: "The terminal name programs in a pane see in TERM_PROGRAM: ghostty (Seyal's screen engine is Ghostty's, and agent CLIs only draw image previews and similar features for terminals they list) or seyal. A TERM_PROGRAM given in a pane's own environment wins; applies to panes started afterwards",
+        key: "terminal.pane_env",
+        kind: Kind::Text,
+        default: || json!(crate::pane_env::DEFAULT_PANE_ENV),
+        description: "Environment variables (NAME=value, comma separated) every new pane starts with unless the pane sets its own. Seyal draws inline images, but some programs show them only for terminals they know by name; the default tells Claude Code to show them anyway. Empty adds nothing; applies to panes started afterwards",
     },
     Def {
         key: "terminal.click_to_move_cursor",

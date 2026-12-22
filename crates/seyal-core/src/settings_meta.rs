@@ -412,7 +412,7 @@ const META: &[Meta] = &[
     m("term.copy_on_release", "terminal", "Selection and paste", "Copy on select", "Copy the selection to the clipboard as soon as you release the pointer."),
     m("term.paste_warning", "terminal", "Selection and paste", "Warn before risky paste", "Ask before pasting several lines or control characters.").o(&[("unsafe", "When risky"), ("never", "Never")]),
     m("terminal.image_paste", "terminal", "Selection and paste", "Paste images", "How an image on the clipboard is pasted into a pane.").c(Control::Select).hidden(),
-    m("terminal.identity", "terminal", "Shell integration", "Terminal name", "The name programs see for this terminal. Agent tools show image previews and other extras only for terminals they know.").c(Control::Select).o(&[("ghostty", "Ghostty (compatible)"), ("seyal", "Seyal")]).hidden(),
+    m("terminal.pane_env", "terminal", "Shell integration", "Pane environment", "Variables every new pane starts with. The default makes agent tools show image previews.").hidden(),
     m("terminal.click_to_move_cursor", "terminal", "Selection and paste", "Click to move the cursor", "A plain click on the shell's command line moves the text cursor there."),
     // terminal: Shell integration
     m("terminal.shell_integration", "terminal", "Shell integration", "Shell integration", "Let zsh, bash and fish report prompts and results. Needed for command status."),

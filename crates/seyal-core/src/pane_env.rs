@@ -21,6 +21,31 @@ pub(crate) const SUBJECT: &str = "pane-session:";
 pub(crate) const INTEGRATION_VAR: &str = "SEYAL_SHELL_INTEGRATION";
 const TOKEN_TTL_SECS: u64 = 30 * 24 * 3600;
 
+/// Default of `terminal.pane_env`. Claude Code shows an image preview only when the terminal's
+/// name is on its list; this variable is its own switch for the rest, which Seyal can draw.
+pub(crate) const DEFAULT_PANE_ENV: &str = "CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1";
+
+/// `NAME=value` pairs from the setting, comma or newline separated. A malformed entry, a name
+/// that is not a plain identifier and any `SEYAL_` name (those carry Seyal's own context and
+/// credentials) are skipped, so a setting cannot forge them.
+fn parse_pane_env(text: &str) -> Vec<(String, String)> {
+    text.split([',', '\n'])
+        .filter_map(|entry| {
+            let (name, value) = entry.split_once('=')?;
+            let (name, value) = (name.trim(), value.trim());
+            let plain = name
+                .chars()
+                .enumerate()
+                .all(|(i, c)| c == '_' || c.is_ascii_alphabetic() || (i > 0 && c.is_ascii_digit()));
+            (plain
+                && !name.is_empty()
+                && !name.to_ascii_uppercase().starts_with("SEYAL_")
+                && !value.contains('\0'))
+            .then(|| (name.to_string(), value.to_string()))
+        })
+        .collect()
+}
+
 /// Which pane a new session belongs to.
 #[derive(Clone, Copy)]
 pub(crate) enum PaneRef<'a> {
@@ -172,7 +197,7 @@ impl Runtime {
                 env.extend(plan_env);
             }
         }
-        self.apply_identity(env);
+        self.apply_pane_env(env);
         let uncredentialed = matches!(pane, PaneRef::Uncredentialed | PaneRef::Resume);
         let has_session_context = !matches!(pane, PaneRef::Uncredentialed);
         let pane_id = match pane {
@@ -221,29 +246,18 @@ impl Runtime {
         Ok(argv)
     }
 
-    /// Tells programs which terminal they run in. Many agent CLIs choose image previews and
-    /// similar features from `TERM_PROGRAM` alone and know no terminal they were not built
-    /// against; Seyal's screen engine is Ghostty's, so `ghostty` is true to what it can draw.
-    /// A `TERM_PROGRAM` the pane's own environment sets is left alone.
-    fn apply_identity(&self, env: &mut Vec<(String, String)>) {
-        if env.iter().any(|(k, _)| k == "TERM_PROGRAM") {
-            return;
-        }
-        let identity = self
+    /// Adds the variables of `terminal.pane_env` that the pane's own environment does not set.
+    fn apply_pane_env(&self, env: &mut Vec<(String, String)>) {
+        let setting = self
             .settings
             .locked()
-            .get("terminal.identity")
+            .get("terminal.pane_env")
             .and_then(|v| v.as_str().map(str::to_owned))
-            .unwrap_or_else(|| "ghostty".into());
-        if identity == "seyal" {
-            env.push(("TERM_PROGRAM".into(), "seyal".into()));
-            env.push((
-                "TERM_PROGRAM_VERSION".into(),
-                env!("CARGO_PKG_VERSION").into(),
-            ));
-        } else {
-            // No version: Seyal is not a Ghostty release, and none is better than a made-up one.
-            env.push(("TERM_PROGRAM".into(), "ghostty".into()));
+            .unwrap_or_else(|| DEFAULT_PANE_ENV.into());
+        for (name, value) in parse_pane_env(&setting) {
+            if !env.iter().any(|(k, _)| *k == name) {
+                env.push((name, value));
+            }
         }
     }
 

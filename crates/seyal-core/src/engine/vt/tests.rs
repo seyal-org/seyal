@@ -553,6 +553,39 @@ fn kitty_images_are_placed_and_their_pixels_readable() {
 }
 
 #[test]
+fn unicode_placeholder_cells_draw_the_slice_of_their_image_and_show_no_text() {
+    let mut e = VtEngine::new(20, 5).unwrap();
+    e.set_cell_size(8, 16).unwrap();
+    // A 2x2 image sent for a virtual placement of 2x2 cells (nothing is drawn by the transmit).
+    e.feed(b"\x1b_Ga=T,U=1,i=7,f=24,s=2,v=2,c=2,r=2,q=2;/wAAAP8AAAD/////\x1b\\");
+    assert!(e.screen().unwrap().images.is_empty());
+    // Image id 7 in the foreground (palette 7). Row 0 has marks for both cells; row 1 only for
+    // its first (the second continues it).
+    let (p, r0, r1, c1) = ('\u{10EEEE}', '\u{0305}', '\u{030D}', '\u{030D}');
+    e.feed(format!("\x1b[38;5;7m{p}{r0}{r0}{p}{r0}{c1}\r\n{p}{r1}{r0}{p}\x1b[m").as_bytes());
+    let s = e.screen().unwrap();
+    assert_eq!(text(&s, 0), "", "the placeholder glyphs are not drawn");
+    assert_eq!(text(&s, 1), "");
+    assert_eq!(s.images.len(), 2, "{:?}", s.images);
+    let top = s.images.iter().find(|i| i.row == 0).unwrap();
+    let bottom = s.images.iter().find(|i| i.row == 1).unwrap();
+    assert_eq!((top.id, top.col, top.cols, top.rows), (7, 0, 2, 1));
+    // Drawn 16x16 px in the middle of the 16x32 grid, 8 px of bar above and below.
+    assert_eq!(
+        (top.x_offset, top.y_offset, top.width, top.height),
+        (0, 8, 16, 8)
+    );
+    assert_eq!(top.source, [0, 0, 2, 1]);
+    assert_eq!((bottom.y_offset, bottom.height), (0, 8));
+    assert_eq!(bottom.source, [0, 1, 2, 1]);
+    // The pixels are the image's own.
+    assert_eq!(&e.image(7).unwrap().rgba[..4], &[255, 0, 0, 255]);
+    // Scrolled off the screen, the image goes with its text.
+    e.feed(b"\x1b[2J\x1b[H");
+    assert!(e.screen().unwrap().images.is_empty());
+}
+
+#[test]
 fn kitty_images_follow_alt_screen_replacement_deletion_and_scrolling() {
     let mut e = VtEngine::new(20, 5).unwrap();
     e.set_cell_size(8, 16).unwrap();

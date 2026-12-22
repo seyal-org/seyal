@@ -81,20 +81,6 @@ pub fn spawn(
     ] {
         command.env_remove(name);
     }
-    // The terminal this daemon was started from must not leak its identity to the panes.
-    for name in [
-        "TERM_PROGRAM",
-        "TERM_PROGRAM_VERSION",
-        "TERM_SESSION_ID",
-        "LC_TERMINAL",
-        "LC_TERMINAL_VERSION",
-        "ITERM_SESSION_ID",
-        "KITTY_WINDOW_ID",
-        "WEZTERM_PANE",
-        "GHOSTTY_RESOURCES_DIR",
-    ] {
-        command.env_remove(name);
-    }
     for (name, value) in env {
         command.env(name, value);
     }
