@@ -90,10 +90,21 @@ export function FeatureSection({ feature: f }: { feature: Feature }) {
         <div className={`${styles.shots} ${f.shots.length === 1 ? styles.shots1 : ''}`}>
           {f.shots.map((s) => (
             <figure key={s.file} className={`${styles.card} ${styles.fig}`}>
-              {/* eslint-disable-next-line @next/next/no-img-element -- static export, images are pre-scaled */}
-              <img src={`${basePath}/images/features/${s.file}.jpg`} alt={s.alt} width={1600} height={900} loading="lazy" decoding="async" />
+              <a href={`${basePath}/images/features/${s.file}-1600.jpg`}>
+                {/* eslint-disable-next-line @next/next/no-img-element -- static export, images are pre-scaled */}
+                <img
+                  src={`${basePath}/images/features/${s.file}-1600.jpg`}
+                  srcSet={`${basePath}/images/features/${s.file}-600.jpg 600w, ${basePath}/images/features/${s.file}-1600.jpg 1600w`}
+                  sizes={f.shots && f.shots.length > 1 ? '(max-width: 900px) 100vw, 33vw' : '(max-width: 900px) 100vw, 1056px'}
+                  alt={s.alt}
+                  width={1600}
+                  height={900}
+                  loading="lazy"
+                  decoding="async"
+                />
+              </a>
               <figcaption>
-                {s.caption} Synthetic sample from the offscreen scene runner (<code>docs/screens/{s.file}.png</code> at {SHOT_COMMIT}), unretouched.
+                {s.caption} Synthetic sample from the offscreen scene runner (<code>docs/screens/{s.file}.png</code> at {SHOT_COMMIT}), unretouched. The image opens full size.
               </figcaption>
             </figure>
           ))}

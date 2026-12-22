@@ -20,75 +20,90 @@ test.describe('features without JavaScript', () => {
     }
     const persist = page.locator('[data-demo="persist"]');
     await expect(persist).toContainText('export SEYAL_QUICKSTART=ready');
-    await expect(persist).toContainText('Window reopens.');
+    await expect(persist).toContainText('Close the window with the red close button');
     await expect(persist).toContainText('Sample transcript');
-    await expect(page.locator('#safety')).toContainText('Approval: token.issue');
+    await expect(page.locator('#safety')).toContainText('"confirm":true');
     await expect(page.locator('#platforms').getByRole('row', { name: /Windows/ })).toContainText('Unsupported.');
     const html = await (await request.get('/features/')).text();
     expect(html).not.toMatch(/\sstyle="/);
   });
 });
 
+const PLAY = /^(Play|Replay)$/;
+// Below 820 px nothing autoplays, so a test can start a preview by hand and know nothing else is moving.
+const MANUAL = { width: 800, height: 900 } as const;
+
 test.describe('previews', () => {
-  test('Replay types the transcript again, Skip jumps to the end, Copy copies the commands', async ({ page, context }) => {
+  test.use({ viewport: MANUAL });
+
+  test('Play types the transcript, Skip jumps to the end, Copy copies the commands', async ({ page, context }) => {
     await context.grantPermissions(['clipboard-read', 'clipboard-write']);
     await storePrefs(page, { motion: 'on' });
     await gotoReady(page, '/features/');
     const demo = page.locator('[data-demo="persist"]');
     const term = demo.locator('[data-pane="main"]');
     await expect(term).toContainText('ready');
-    await demo.getByRole('button', { name: 'Replay' }).click();
+    await expect(demo.getByRole('button', { name: 'Play' })).toBeVisible();
+    await demo.getByRole('button', { name: PLAY }).click();
     await expect(demo).toHaveAttribute('data-playing', 'true');
-    await expect(term).not.toContainText('Window reopens.');
+    await expect(term).not.toContainText('Close the window with the red close button');
     await demo.getByRole('button', { name: 'Skip to the end' }).click();
     await expect(demo).not.toHaveAttribute('data-playing', 'true');
-    await expect(term).toContainText('Window reopens.');
+    await expect(term).toContainText('Close the window with the red close button');
+    await expect(demo.getByRole('button', { name: 'Replay' })).toBeVisible();
     await demo.getByRole('button', { name: 'Copy commands' }).click();
     await expect(demo.getByRole('status')).toHaveText('Copied');
     expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('export SEYAL_QUICKSTART=ready');
   });
 
-  test('a replay plays to the end and shows the approval card state', async ({ page }) => {
+  test('a played preview ends on the documented token flow', async ({ page }) => {
     await storePrefs(page, { motion: 'on' });
     await gotoReady(page, '/features/');
     const demo = page.locator('[data-demo="safety"]');
-    await demo.getByRole('button', { name: 'Replay' }).click();
+    await demo.getByRole('button', { name: PLAY }).click();
     await expect(demo).toHaveAttribute('data-playing', 'true');
-    await expect(demo.getByRole('group', { name: 'Approval card, sample' })).toHaveCount(0);
-    await expect(demo.getByRole('group', { name: 'Approval card, sample' })).toBeVisible({ timeout: 20_000 });
-    await expect(demo).not.toHaveAttribute('data-playing', 'true');
+    // The hidden copy that reserves the height is aria-hidden and not a [data-pane]; read the live terminal.
+    const term = demo.locator('[data-pane="zsh"]');
+    await expect(term).not.toContainText('"confirm":true');
+    await expect(demo).not.toHaveAttribute('data-playing', 'true', { timeout: 30_000 });
+    await expect(term).toContainText('"confirm":true');
+    await expect(term).toContainText('Review the actions, targets, and expiration before repeating the request');
   });
 
-  test('the worktree preview reveals its diff and the agent list its bell badge', async ({ page }) => {
+  test('the agent list changes state while it plays and shows the bell count', async ({ page }) => {
     await storePrefs(page, { motion: 'on' });
     await gotoReady(page, '/features/');
-    const wt = page.locator('[data-demo="worktrees"]');
-    await wt.getByRole('button', { name: 'Replay' }).click();
-    await expect(wt.getByText('No changes yet.')).toBeVisible();
-    await expect(wt.getByText('+exit 1')).toBeVisible({ timeout: 20_000 });
     const needs = page.locator('[data-demo="needs"]');
+    await expect(needs.getByText('Blocked', { exact: true })).toBeVisible();
+    await needs.getByRole('button', { name: PLAY }).click();
+    await expect(needs.getByText('Blocked', { exact: true })).toHaveCount(0);
+    await expect(needs.getByText('Blocked', { exact: true })).toBeVisible({ timeout: 20_000 });
     await expect(needs.getByText('Bell')).toBeVisible();
-    await expect(needs.getByText('Needs input')).toBeVisible();
   });
 
-  test('with Motion off a replay shows the final state at once and draws no animation frames', async ({ page }) => {
+  test('with Motion off, Play shows the final state at once', async ({ page }) => {
     await storePrefs(page, { motion: 'off' });
     await gotoReady(page, '/features/');
     const demo = page.locator('[data-demo="handover"]');
-    await demo.getByRole('button', { name: 'Replay' }).click();
+    await demo.getByRole('button', { name: PLAY }).click();
     await expect(demo).not.toHaveAttribute('data-playing', 'true');
-    await expect(demo).toContainText('result recorded');
+    await expect(demo).toContainText('"satisfied": true');
   });
 
-  test('the Motion toggle in the title bar is honoured by a running replay', async ({ page }) => {
+  test('switching Motion off stops a preview that is playing, on its final state', async ({ page }) => {
     await storePrefs(page, { motion: 'on' });
     await gotoReady(page, '/features/');
-    const demo = page.locator('[data-demo="persist"]');
-    await demo.getByRole('button', { name: 'Replay' }).click();
+    const demo = page.locator('[data-demo="handover"]');
+    await demo.getByRole('button', { name: PLAY }).click();
+    await expect(demo).toHaveAttribute('data-playing', 'true');
+    const term = demo.locator('[data-pane="ctl"]');
+    await expect(term).not.toContainText('"satisfied": true');
     await page.getByRole('button', { name: 'Motion' }).click();
-    await demo.getByRole('button', { name: 'Replay' }).click();
+    await expect(page.locator('html')).toHaveAttribute('data-motion', 'off');
     await expect(demo).not.toHaveAttribute('data-playing', 'true');
-    await expect(demo).toContainText('Window reopens.');
+    await expect(term).toContainText('"satisfied": true');
+    await page.waitForTimeout(1500); // nothing resumes
+    await expect(demo).not.toHaveAttribute('data-playing', 'true');
   });
 
   test('table of contents anchors reach every feature', async ({ page }) => {
@@ -98,6 +113,13 @@ test.describe('previews', () => {
     await toc.getByRole('link', { name: 'Apple Silicon first' }).click();
     await expect(page).toHaveURL(/#platforms$/);
     await expect(page.locator('#platforms')).toBeInViewport();
+  });
+
+  test('screenshots link to the full image and offer two sizes', async ({ page }) => {
+    await gotoReady(page, '/features/');
+    const img = page.locator('#attention figure img').first();
+    await expect(img).toHaveAttribute('srcset', /-600\.jpg 600w, .*-1600\.jpg 1600w/);
+    await expect(page.locator('#attention figure a').first()).toHaveAttribute('href', /-1600\.jpg$/);
   });
 
   test('idle: no animation frames are scheduled once the page has loaded', async ({ page }) => {
@@ -115,14 +137,51 @@ test.describe('previews', () => {
   });
 });
 
+test.describe('plays once on first view (wide screen, Motion on)', () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+
+  test('a preview plays when it scrolls into view, once, then offers Replay', async ({ page }) => {
+    await storePrefs(page, { motion: 'on' });
+    await gotoReady(page, '/features/');
+    const demo = page.locator('[data-demo="persist"]');
+    await expect(demo).not.toHaveAttribute('data-played', 'true');
+    await demo.scrollIntoViewIfNeeded();
+    await expect(demo).toHaveAttribute('data-played', 'true');
+    await expect(demo).toHaveAttribute('data-playing', 'true');
+    await expect(demo).not.toHaveAttribute('data-playing', 'true', { timeout: 30_000 });
+    await expect(demo.getByRole('button', { name: 'Replay' })).toBeVisible();
+    await page.locator('#platforms').scrollIntoViewIfNeeded();
+    await demo.scrollIntoViewIfNeeded();
+    await page.waitForTimeout(800);
+    await expect(demo).not.toHaveAttribute('data-playing', 'true');
+  });
+
+  test('a preview far below the fold has not started', async ({ page }) => {
+    await storePrefs(page, { motion: 'on' });
+    await gotoReady(page, '/features/');
+    await expect(page.locator('[data-demo="headless"]')).not.toHaveAttribute('data-played', 'true');
+  });
+
+  test('with Motion off nothing autoplays and the button says Play', async ({ page }) => {
+    await storePrefs(page, { motion: 'off' });
+    await gotoReady(page, '/features/');
+    const demo = page.locator('[data-demo="persist"]');
+    await demo.scrollIntoViewIfNeeded();
+    await page.waitForTimeout(800);
+    await expect(demo).not.toHaveAttribute('data-played', 'true');
+    await expect(demo.getByRole('button', { name: 'Play' })).toBeVisible();
+    await expect(demo).toContainText('Close the window with the red close button');
+  });
+});
+
 test.describe('csp', () => {
   for (const theme of ['dark', 'light']) {
     test(`no violations or console errors, a full replay included (${theme})`, async ({ page }) => {
       await storePrefs(page, { theme, motion: 'on' });
       const w = await watchViolations(page);
       await gotoReady(page, '/features/');
-      await page.locator('[data-demo="actions"]').getByRole('button', { name: 'Replay' }).click();
-      await page.locator('[data-demo="keys"]').getByRole('button', { name: 'Replay' }).click();
+      await page.locator('[data-demo="keys"]').scrollIntoViewIfNeeded(); // autoplays on a wide screen
+      await expect(page.locator('[data-demo="keys"]')).toHaveAttribute('data-playing', 'true');
       await page.waitForTimeout(1500);
       await page.locator('[data-demo="keys"]').getByRole('button', { name: 'Skip to the end' }).click();
       expect(await w.violations()).toEqual([]);
@@ -150,7 +209,7 @@ test.describe('axe', () => {
     await storePrefs(page, { theme: 'light', motion: 'on' });
     await page.setViewportSize({ width: 390, height: 900 });
     await gotoReady(page, '/features/');
-    await page.locator('[data-demo="needs"]').getByRole('button', { name: 'Replay' }).click();
+    await page.locator('[data-demo="needs"]').getByRole('button', { name: PLAY }).click();
     await page.waitForTimeout(1200);
     const result = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag22aa']).analyze();
     expect(result.violations).toEqual([]);
@@ -179,7 +238,7 @@ test.describe('screenshots', () => {
         });
         // A full page is taller than the browser can capture in one texture; take the page head and chosen sections.
         await page.screenshot({ path: `${SHOT_DIR}/features-${theme}-${width}-top.png` });
-        for (const id of ['attention', 'persistence', 'worktrees-review', 'keyboard-layout', 'safety', 'platforms']) {
+        for (const id of ['attention', 'persistence', 'worktrees-review', 'keyboard-layout', 'plugins', 'safety', 'measured', 'platforms']) {
           await page.locator(`#${id}`).screenshot({ path: `${SHOT_DIR}/features-${theme}-${width}-${id}.png` });
         }
       });

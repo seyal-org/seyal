@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { DemoDef, PaneDef } from '@site/feature-demos.ts';
 import {
   applyStep,
@@ -93,80 +93,35 @@ function Side({ def, state }: { def: DemoDef; state: DemoState }) {
     <aside className={styles.side} aria-label={`${side.title}, sample`}>
       <header className={styles.ph}>
         <b>{side.title}</b>
-        {side.kind === 'agents' ? (
-          <span className={styles.bell}>
-            Bell{n > 0 ? <span className={styles.badge}>{n}</span> : null}
-          </span>
-        ) : null}
+        <span className={styles.bell}>
+          Bell{n > 0 ? <span className={styles.badge}>{n}</span> : null}
+        </span>
       </header>
-      {side.kind === 'agents' ? (
-        <div className={styles.sbody}>
-          {side.rows.map((r) => {
-            const st = state.status[r.id] ?? '';
-            return (
-              <div key={r.id} className={styles.srow} data-st={st}>
-                <span className={`${styles.tile} ${styles.tileAgent}`} aria-hidden="true">
-                  ✦
-                </span>
-                <div className={styles.tx}>
-                  <b>{r.name}</b>
-                  <small>{r.sub}</small>
-                </div>
-                {st ? <StatusDot st={st} /> : null}
+      <div className={styles.sbody}>
+        {side.rows.map((r) => {
+          const st = state.status[r.id] ?? '';
+          return (
+            <div key={r.id} className={styles.srow} data-st={st}>
+              <span className={`${styles.tile} ${styles.tileAgent}`} aria-hidden="true">
+                ✦
+              </span>
+              <div className={styles.tx}>
+                <b>{r.name}</b>
+                <small>{r.sub}</small>
               </div>
-            );
-          })}
-        </div>
-      ) : null}
-      {side.kind === 'service' ? (
-        <div className={styles.sbody}>
-          <div className={styles.srow}>
-            <span className={styles.dotDone} aria-hidden="true" />
-            <div className={styles.tx}>
-              <b>{state.texts.svc ?? 'Service running'}</b>
-              <small>Owns every shell</small>
+              {st ? <StatusDot st={st} /> : null}
             </div>
-          </div>
-          <div className={styles.srow}>
-            <span className={state.texts.win === 'Closed' ? styles.dotIdle : styles.dotDone} aria-hidden="true" />
-            <div className={styles.tx}>
-              <b>Window</b>
-              <small>{state.texts.win ?? 'Open'}</small>
-            </div>
-          </div>
-          <p className={styles.sideNote}>{side.note}</p>
-        </div>
-      ) : null}
-      {side.kind === 'changes' ? (
-        <div className={styles.sbody}>
-          <div className={styles.seg} aria-hidden="true">
-            <span className={styles.segOn}>Changes</span>
-            <span>Files</span>
-            <span>Activity</span>
-          </div>
-          <div className={styles.changes}>
-            {state.shown.diff ? (
-              side.diff.map((l, i) => (
-                <div key={i} className={l.startsWith('+') ? styles.add : l.startsWith('-') ? styles.del : i === 0 ? styles.file : styles.hd}>
-                  {l}
-                </div>
-              ))
-            ) : (
-              <span className={styles.m_d}>{side.empty}</span>
-            )}
-          </div>
-        </div>
-      ) : null}
+          );
+        })}
+      </div>
     </aside>
   );
 }
 
 function Overlay({ def, state }: { def: DemoDef; state: DemoState }) {
   const o = def.overlay;
-  if (!o) return null;
-  const on = state.shown[o.id] === true;
-  if (!on) return null;
-  return o.kind === 'palette' ? (
+  if (!o || state.shown[o.id] !== true) return null;
+  return (
     <div className={styles.overlay} aria-hidden="true">
       <div className={styles.q}>Search: {state.texts['pal-q'] ?? ''}</div>
       {o.items.map((it, i) => (
@@ -176,22 +131,22 @@ function Overlay({ def, state }: { def: DemoDef; state: DemoState }) {
         </div>
       ))}
     </div>
-  ) : (
-    <div className={`${styles.overlay} ${styles.appr}`} role="group" aria-label="Approval card, sample">
-      <b>{o.title}</b>
-      <small>{o.detail}</small>
-      <div className={styles.abtn} aria-hidden="true">
-        <span className={styles.sel}>Don’t allow</span>
-        <span>Allow</span>
-      </div>
-    </div>
   );
 }
 
+const AUTOPLAY_QUERY = '(min-width: 820px)';
+const isWide = () => window.matchMedia(AUTOPLAY_QUERY).matches;
+function subscribeWide(cb: () => void) {
+  const mq = window.matchMedia(AUTOPLAY_QUERY);
+  mq.addEventListener('change', cb);
+  return () => mq.removeEventListener('change', cb);
+}
+
 /**
- * A sample terminal transcript. The server renders the final state, so with no JavaScript the whole
- * transcript is readable text. Replay types it again; the motion toggle (or the OS setting) makes
- * Replay jump straight to the final state. Nothing plays on its own.
+ * A sample terminal transcript. The server renders the final state, so with no JavaScript the whole transcript is
+ * readable text. On a wide screen with Motion on, it plays once when it first scrolls into view; Replay plays it again.
+ * On a narrow screen, or with Motion off (the toggle or the OS setting), it stays on the final state and the button
+ * says Play. Switching Motion off while it plays stops it at the final state. Nothing else ever starts it.
  */
 export function DemoPlayer({ def }: { def: DemoDef }) {
   const { motion } = usePrefs();
@@ -199,19 +154,27 @@ export function DemoPlayer({ def }: { def: DemoDef }) {
   const [typing, setTyping] = useState<{ pane: string; text: string } | null>(null);
   const [playing, setPlaying] = useState(false);
   const [copied, setCopied] = useState(false);
+  const auto = useSyncExternalStore(subscribeWide, isWide, () => false);
+  const [played, setPlayed] = useState(false);
   const run = useRef(0);
+  const root = useRef<HTMLDivElement>(null);
   const final = finalState(def);
 
   useEffect(() => () => void (run.current += 1), []);
 
-  const skip = () => {
+  const cancel = useCallback(() => {
     run.current += 1;
+  }, []);
+
+  const skip = useCallback(() => {
+    cancel();
     setTyping(null);
     setPlaying(false);
     setState(finalState(def));
-  };
+  }, [def, cancel]);
 
-  const replay = async () => {
+  const replay = useCallback(async () => {
+    setPlayed(true);
     if (motion === 'off') return skip();
     const tok = ++run.current;
     const alive = () => {
@@ -251,8 +214,36 @@ export function DemoPlayer({ def }: { def: DemoDef }) {
       setPlaying(false);
     } catch (e) {
       if (e !== CANCELLED) throw e;
+      if (document.documentElement.dataset.motion === 'off') skip();
     }
-  };
+  }, [def, motion, skip]);
+
+  // Motion switched off (toggle or OS) while a replay runs: the render below shows the final state at once and this
+  // stops the loop, which then resets its own state.
+  useEffect(() => {
+    if (motion === 'off') cancel();
+  }, [motion, cancel]);
+
+  // Play once, the first time at least a third of the preview is on screen.
+  const startOnView = useRef(replay);
+  useEffect(() => {
+    startOnView.current = replay;
+  });
+  useEffect(() => {
+    const el = root.current;
+    if (!el || played || !auto || motion === 'off' || typeof IntersectionObserver === 'undefined') return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          io.disconnect();
+          void startOnView.current();
+        }
+      },
+      { threshold: 0.35 },
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, [auto, played, motion]);
 
   const copy = async () => {
     try {
@@ -265,20 +256,24 @@ export function DemoPlayer({ def }: { def: DemoDef }) {
   };
 
   const cols = def.side ? 'side' : def.panes.length === 3 ? 'trio' : def.panes.length === 2 ? 'two' : 'one';
+  const off = motion === 'off';
+  const manual = !auto || off;
+  const shown = off ? final : state;
+  const isPlaying = playing && !off;
   return (
-    <div className={styles.demoWrap} data-demo={def.id} data-playing={playing || undefined}>
-      <div className={styles.pcard} data-win={state.texts.win === 'Closed' ? 'closed' : undefined}>
+    <div ref={root} className={styles.demoWrap} data-demo={def.id} data-playing={isPlaying || undefined} data-played={played || undefined}>
+      <div className={styles.pcard}>
         <div className={`${styles.panes} ${styles[`cols_${cols}`]}`}>
           {def.panes.map((p) => (
-            <Pane key={p.id} pane={p} state={state} typing={typing?.pane === p.id ? typing.text : null} ghost={playing ? final : null} final={!playing} />
+            <Pane key={p.id} pane={p} state={shown} typing={!off && typing?.pane === p.id ? typing.text : null} ghost={isPlaying ? final : null} final={!isPlaying} />
           ))}
-          <Side def={def} state={state} />
+          <Side def={def} state={shown} />
         </div>
-        <Overlay def={def} state={state} />
+        <Overlay def={def} state={shown} />
       </div>
       <div className={styles.bar}>
         <button type="button" onClick={() => void replay()}>
-          Replay
+          {manual && !played ? 'Play' : 'Replay'}
         </button>
         <button type="button" onClick={skip}>
           Skip to the end

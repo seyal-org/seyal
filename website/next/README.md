@@ -81,10 +81,20 @@ release-status's Experimental table, or a feature claims `Available` (no public 
 Release status and Changelog). Statuses used: `Preview` (development build) and `Experimental` (release-status wording).
 `components/features/StatusChip.tsx` takes only a status and is meant to be swapped for the claims chip.
 
-Previews are labelled samples. `site/feature-demos.ts` holds typed transcripts (commands from the docs; a test checks every
+Decisions for the integration pass:
+- `site/features.ts` is a **second status registry** next to slice 4's `site/claims.ts` until the two are merged. Its `Preview` means
+  CONTENT.md's "Preview": on the development build, in no public release. `Experimental` means a row of release-status's Experimental
+  table. A test (`tests/features.test.ts`) fails when a proof comes from a row whose section contradicts the chip.
+- `/docs/...` links are listed in `site/pending-docs-routes.ts` (typed, tested) until slice 7 builds them. Slice 6 has a similar list.
+- `e2e/shell.spec.ts` "a page that is not built yet" now uses `/changelog/`; it needs another page the day that one lands.
+- **Visual baselines are not added here.** They move to slice 10 (hardening), which owns the pinned container. This slice records
+  review screenshots (below) and does not claim visual regression coverage.
+- The `configuration-themes-plugins` anchor holds configuration and themes; plugins (Experimental) have their own `plugins` section.
+
+Previews are labelled samples; every command and output line is traced to the docs files listed in `DemoDef.docs` (verbatim phrases, checked by a test). `site/feature-demos.ts` holds typed transcripts (commands from the docs; a test checks every
 action name against the docs corpus). `lib/demo-engine.ts` is a pure state machine; the server renders the final state, so
-with no JavaScript every transcript is readable text. `DemoPlayer` (client) replays it on a button press, never on its own,
-and jumps straight to the end when Motion is off. While replaying, a hidden copy of the final transcript keeps the height
+with no JavaScript every transcript is readable text. `DemoPlayer` (client) plays a preview once the first time a third of it is on screen (wide screens, Motion on), then offers Replay.
+Below 820 px, or with Motion off, it stays on the final state and the button says Play; switching Motion off during a replay stops it at the final state. While replaying, a hidden copy of the final transcript keeps the height
 steady. Marks like `[[g:text]]` become classed spans; nothing is set as HTML. Screenshots are `public/images/features/`
 (see ASSETS.md). Docs links point at the `/docs/` routes that slice 7 builds; until then the router's prefetch answers 404.
 `FEATURE_SHOTS=<dir> npx playwright test e2e/features.spec.ts -g screenshots` writes review screenshots (not baselines).

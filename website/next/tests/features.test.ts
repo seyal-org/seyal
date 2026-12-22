@@ -1,9 +1,12 @@
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { DEMOS } from '../site/feature-demos.ts';
 import { FEATURES, SHOT_COMMIT, docsHref } from '../site/features.ts';
 import { PAGES } from '../site/nav.ts';
+import { PENDING_DOCS_ROUTES } from '../site/pending-docs-routes.ts';
+import images from '../site/feature-images.json';
+import { createHash } from 'node:crypto';
 import { applyStep, finalState, parseMarks, resetState } from '../src/lib/demo-engine.ts';
 
 const DOCS = join(__dirname, '..', '..', 'src', 'content', 'docs');
@@ -16,8 +19,6 @@ const norm = (s: string) =>
     .replace(/\s+/g, ' ')
     .toLowerCase();
 const read = (p: string) => norm(readFileSync(join(DOCS, p), 'utf8'));
-const walk = (d: string): string[] => readdirSync(d).flatMap((n) => (statSync(join(d, n)).isDirectory() ? walk(join(d, n)) : [join(d, n)]));
-const corpus = walk(DOCS).map((f) => readFileSync(f, 'utf8')).join('\n');
 
 describe('feature registry', () => {
   it('has unique ids and every anchor is in the table of contents source', () => {
@@ -25,7 +26,7 @@ describe('feature registry', () => {
     expect(new Set(ids).size).toBe(ids.length);
     expect(ids).toEqual([
       'attention', 'persistence', 'worktrees-review', 'handover', 'actions-cli-mcp', 'keyboard-layout',
-      'configuration-themes-plugins', 'safety', 'remote-hosts', 'agent-browser', 'tasks-jobs', 'headless',
+      'configuration-themes-plugins', 'plugins', 'safety', 'remote-hosts', 'agent-browser', 'tasks-jobs', 'headless',
       'accessibility', 'platforms', 'measured',
     ]);
   });
@@ -48,17 +49,31 @@ describe('feature registry', () => {
     }
   });
 
-  it('statuses match the docs wording', () => {
+  it('statuses match the docs wording, and a proof never rests on a row of a different status', () => {
     const status = read('help/release-status.md');
-    const experimental = status.slice(status.indexOf('## experimental'), status.indexOf('## not in this release'));
+    const at = (h: string) => status.indexOf(h);
+    const sections = [
+      { name: 'Supported', from: at('## supported'), to: at('## experimental') },
+      { name: 'Experimental', from: at('## experimental'), to: at('## not in this release') },
+      { name: 'Not in this release', from: at('## not in this release'), to: at('## planned') },
+    ];
+    for (const s of sections) expect(s.from, s.name).toBeGreaterThan(-1);
+    const sectionOf = (text: string) => {
+      const i = status.indexOf(norm(text));
+      return i < 0 ? undefined : sections.find((s) => i >= s.from && i < s.to)?.name;
+    };
+    const experimental = status.slice(sections[1]?.from, sections[1]?.to);
     for (const f of FEATURES) {
       expect(f.status, `${f.id}: Available needs a public release, and none exists`).not.toBe('Available');
       expect(f.status, `${f.id}: Planned belongs on Release status and Changelog only`).not.toBe('Planned');
+      const rows = f.proof.filter((x) => x.path === 'help/release-status.md').map((x) => sectionOf(x.text));
       if (f.status === 'Experimental') {
         expect(f.experimentalRow, f.id).toBeTruthy();
         expect(experimental, `${f.id}: row "${f.experimentalRow}"`).toContain(`| ${norm(f.experimentalRow ?? '')} |`);
+        expect(rows, `${f.id}: an Experimental chip needs a proof from the Experimental table`).toContain('Experimental');
       } else {
         expect(f.experimentalRow, f.id).toBeUndefined();
+        expect(rows, `${f.id}: a ${f.status} chip must not rest on an Experimental row`).not.toContain('Experimental');
       }
     }
     expect(status).toContain('the v2026.12.16 github download has been withdrawn');
@@ -79,8 +94,20 @@ describe('feature registry', () => {
     expect(SHOT_COMMIT).toMatch(/^[0-9a-f]{9}$/);
     for (const s of FEATURES.flatMap((f) => f.shots ?? [])) {
       expect(existsSync(join(SCREENS, `${s.file}.png`)), s.file).toBe(true);
-      expect(existsSync(join(__dirname, '..', 'public', 'images', 'features', `${s.file}.jpg`)), s.file).toBe(true);
+      for (const w of [600, 1600]) expect(existsSync(join(__dirname, '..', 'public', 'images', 'features', `${s.file}-${w}.jpg`)), `${s.file} ${w}`).toBe(true);
+      const rec = (images as Record<string, { sha256: string }>)[s.file];
+      expect(rec?.sha256, `${s.file} is in site/feature-images.json`).toBe(createHash('sha256').update(readFileSync(join(SCREENS, `${s.file}.png`))).digest('hex'));
       expect(s.alt.length).toBeGreaterThan(10);
+    }
+  });
+
+  it('links only to routes that exist or are listed as pending', () => {
+    const built = new Set(PAGES.map((p) => p.href));
+    for (const f of FEATURES) {
+      for (const p of [f.docsPath, ...(f.moreDocs ?? [])]) {
+        const href = docsHref(p);
+        expect(built.has(href) || PENDING_DOCS_ROUTES.some((r) => href.startsWith(r.prefix)), `${f.id}: ${href}`).toBe(true);
+      }
     }
   });
 
@@ -100,18 +127,30 @@ describe('demos', () => {
     for (const u of used) expect(DEMOS.some((d) => d.id === u), u).toBe(true);
   });
 
-  it('every command is in the docs', () => {
+  it('every command names actions from the demo\'s own docs, and every output line is a verbatim docs phrase', () => {
     for (const d of DEMOS) {
+      expect(d.docs.length, d.id).toBeGreaterThan(0);
+      for (const p of d.docs) expect(existsSync(join(DOCS, p)), `${d.id}: ${p}`).toBe(true);
+      const own = d.docs.map(read).join('\n');
       for (const s of d.script) {
-        if (s.op !== 'type') continue;
-        const m = /^(seyal --ctl|seyalctl|seyald)\s+(\S+)/.exec(s.text);
-        if (!m) {
-          expect(s.text, d.id).toMatch(/^(export|printf) /); // plain shell lines from the quick start
-          continue;
+        if (s.op === 'type') {
+          const m = /^(seyal --ctl|seyalctl|seyald)\s+(\S+)/.exec(s.text);
+          if (!m) {
+            expect(s.text, d.id).toMatch(/^(export|printf) /); // plain shell lines from the quick start
+            expect(own, `${d.id}: ${s.text}`).toContain(norm(s.text.split(' ')[0] ?? ''));
+            continue;
+          }
+          expect(own.includes(norm(m[2] ?? '')), `${d.id}: ${s.text}`).toBe(true);
+          for (const a of s.text.match(/\b[a-z_]+\.[a-z_]+\b/g) ?? []) {
+            if (!/\.(sh|com|toml)$/.test(a)) expect(own.includes(a), `${d.id}: action ${a} not in ${d.docs.join(', ')}`).toBe(true);
+          }
         }
-        const tok = m?.[2] ?? '';
-        expect(corpus.includes(tok), `${d.id}: ${s.text}`).toBe(true);
-        for (const a of s.text.match(/\b[a-z_]+\.[a-z_]+\b/g) ?? []) if (!/\.(sh|com|toml)$/.test(a)) expect(corpus.includes(a), `${d.id}: action ${a}`).toBe(true);
+        if (s.op === 'out') {
+          for (const line of s.lines) {
+            const plain = parseMarks(line).map((x) => x.text).join('');
+            expect(own.includes(norm(plain)), `${d.id}: output line "${plain}" is not in ${d.docs.join(', ')}`).toBe(true);
+          }
+        }
       }
     }
   });
@@ -128,12 +167,11 @@ describe('demos', () => {
       const fin = finalState(d);
       const cmds = d.script.filter((s) => s.op === 'type').length;
       expect(Object.values(fin.lines).flat().filter((l) => l.kind === 'cmd')).toHaveLength(cmds);
-      for (const p of d.panes) expect(d.script.some((s) => 'pane' in s && s.pane === p.id) || p.id === 'x', `${d.id}:${p.id}`).toBe(true);
+      for (const p of d.panes) expect(d.script.some((s) => 'pane' in s && s.pane === p.id) || p.tile === 'agent', `${d.id}:${p.id}`).toBe(true);
     }
     const needs = DEMOS.find((d) => d.id === 'needs');
     expect(needs && finalState(needs).status.implement).toBe('needs');
-    const safety = DEMOS.find((d) => d.id === 'safety');
-    expect(safety && finalState(safety).shown.approval).toBe(true);
+    expect(needs && finalState(needs).status.review).toBe('idle');
     const keys = DEMOS.find((d) => d.id === 'keys');
     expect(keys && finalState(keys).shown.palette).toBe(false);
     expect(keys && finalState(keys).texts['pal-q']).toBe('split');

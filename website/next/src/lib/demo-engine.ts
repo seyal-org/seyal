@@ -10,7 +10,7 @@ export type DemoState = {
   readonly shown: Readonly<Record<string, boolean>>;
 };
 
-export const STATUS_LABEL: Record<Status, string> = { '': '', work: 'Working', needs: 'Needs input', done: 'Succeeded', fail: 'Failed', run: 'Running' };
+export const STATUS_LABEL: Record<Status, string> = { '': '', work: 'Working', needs: 'Blocked', done: 'Done', idle: 'Idle' };
 
 export function initialState(def: DemoDef): DemoState {
   const status: Record<string, Status> = {};
@@ -35,9 +35,8 @@ export function applyStep(s: DemoState, step: Step): DemoState {
       return { ...s, lines: { ...s.lines, [step.pane]: [...(s.lines[step.pane] ?? []), ...step.lines.map((text) => ({ kind: 'out' as const, text }))] } };
     case 'status':
       return { ...s, status: { ...s.status, [step.id]: step.st } };
-    case 'set':
     case 'field':
-      return { ...s, texts: { ...s.texts, [step.key]: step.op === 'set' ? step.value : step.text } };
+      return { ...s, texts: { ...s.texts, [step.key]: step.text } };
     case 'show':
       return { ...s, shown: { ...s.shown, [step.el]: true } };
     case 'hide':

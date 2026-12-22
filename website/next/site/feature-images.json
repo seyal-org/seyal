@@ -1,0 +1,66 @@
+{
+  "26-activity-sidebar": {
+    "source": "docs/screens/26-activity-sidebar.png",
+    "sha256": "ab3cbdb389b04aa18b810901fbf31b922466675bfe97c511d6b94b3433b1c946",
+    "bytes": {
+      "600": 17428,
+      "1600": 81680
+    }
+  },
+  "07-approval-toast": {
+    "source": "docs/screens/07-approval-toast.png",
+    "sha256": "c4855cf6b1912778d29bb0e854a0ed292dc2037ccb2e912af133555c085d3736",
+    "bytes": {
+      "600": 23827,
+      "1600": 118220
+    }
+  },
+  "09-tabs-agent": {
+    "source": "docs/screens/09-tabs-agent.png",
+    "sha256": "8ba91071cb93c3504dfc8e8ffdd51e138cd3c23e1b46181c0552d5806cefa2eb",
+    "bytes": {
+      "600": 14425,
+      "1600": 64845
+    }
+  },
+  "25-session-switcher": {
+    "source": "docs/screens/25-session-switcher.png",
+    "sha256": "6fe51af99ee7ba9876e50fcc1a0e837ab99b8630d6b9832f665ff2d38d6f5993",
+    "bytes": {
+      "600": 14155,
+      "1600": 64862
+    }
+  },
+  "03-split-right": {
+    "source": "docs/screens/03-split-right.png",
+    "sha256": "856da632992f0fc06469f692b5cd518848b5be22b243bc419b1971921f954bf9",
+    "bytes": {
+      "600": 18830,
+      "1600": 91557
+    }
+  },
+  "05-palette-pane": {
+    "source": "docs/screens/05-palette-pane.png",
+    "sha256": "4ebb421252203fcce5a9703995ad7063bf5122c1c281de5db4ce6c3b885899b4",
+    "bytes": {
+      "600": 21980,
+      "1600": 107314
+    }
+  },
+  "21-zoomed": {
+    "source": "docs/screens/21-zoomed.png",
+    "sha256": "1d58922b253216e78cbc9f630406552690ab34d2f6db80c6a462e14a568445f2",
+    "bytes": {
+      "600": 11219,
+      "1600": 51800
+    }
+  },
+  "11-light-theme": {
+    "source": "docs/screens/11-light-theme.png",
+    "sha256": "8776c462d4f8c1bed24a2ee7a6a496b4e30850dc4a2e7d08bcb465399853fa2c",
+    "bytes": {
+      "600": 10664,
+      "1600": 50126
+    }
+  }
+}
