@@ -78,15 +78,26 @@ fn entry_height(entry: &Entry) -> f32 {
 }
 
 impl PanelsState {
-    /// The agents that are listed: those that are not a subagent of another.
+    /// The agents that are listed: all of them, in every workspace and tab. An agent started by
+    /// another (it has a `parent`) runs in a pane of its own and is as much an agent as the one
+    /// that started it; only a claimed in-process subagent nests, and those are not rows.
     fn listed_agents(&self) -> Vec<usize> {
-        self.activity
-            .agents
-            .iter()
-            .enumerate()
-            .filter(|(_, agent)| agent.parent.is_none())
-            .map(|(index, _)| index)
-            .collect()
+        (0..self.activity.agents.len()).collect()
+    }
+
+    /// What an agent row is called: the agent's own name, else the title of the pane it runs in
+    /// (what the person named that session), else the name derived from its kind.
+    pub(in crate::app) fn agent_label(&self, agent: &AgentNode) -> String {
+        if agent.named {
+            return agent.title.clone();
+        }
+        agent
+            .place
+            .as_ref()
+            .and_then(|place| self.pane_metadata(&place.pane))
+            .map(|row| row.title.trim())
+            .filter(|title| !title.is_empty())
+            .map_or_else(|| agent.title.clone(), str::to_owned)
     }
 
     fn entries(&self) -> Vec<Entry> {
@@ -369,10 +380,18 @@ impl PanelsState {
         .join(" \u{203a} ")
     }
 
-    fn process_detail(&self, item: &BgItem) -> String {
+    pub(in crate::app) fn process_detail(&self, item: &BgItem) -> String {
         let age = super::bell::age_text(item.secs);
+        // Whose it is, as the agent's own row names it.
+        let owner = item.owner.as_deref().map(|name| {
+            self.activity
+                .agents
+                .iter()
+                .find(|agent| agent.name == name)
+                .map_or_else(|| name.to_owned(), |agent| self.agent_label(agent))
+        });
         [
-            item.owner.clone().unwrap_or_default(),
+            owner.unwrap_or_default(),
             self.place_detail(item.place.as_ref()),
             age,
         ]
@@ -405,7 +424,7 @@ impl PanelsState {
                 let detail = self.agent_detail(agent);
                 Some(
                     [
-                        format!("Agent {}", agent.title).as_str(),
+                        format!("Agent {}", self.agent_label(agent)).as_str(),
                         state.as_str(),
                         detail.as_str(),
                     ]
@@ -712,7 +731,7 @@ fn draw_row(
                 return;
             };
             (
-                agent.title.clone(),
+                state.agent_label(agent),
                 state.agent_detail(agent),
                 chip_word(agent),
                 Some(agent_tile(state, agent)),

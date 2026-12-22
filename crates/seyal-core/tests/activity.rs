@@ -320,3 +320,70 @@ fn the_program_in_front_of_a_pane_is_listed_as_running() {
     assert_eq!(found["program"], "sleep");
     assert_eq!(found["workspace"], ws);
 }
+
+#[test]
+fn every_agent_in_every_workspace_is_listed_and_its_pane_is_never_a_foreground_process() {
+    let rt = Runtime::new();
+    rt.call(
+        "settings.set",
+        json!({"key":"activity.min_age_secs","value":0}),
+    )
+    .unwrap();
+    let w2 = rt.call("workspace.create", json!({"name":"two"})).unwrap()["workspace"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    // One top-level agent per kind, one in another workspace, and one started by another agent
+    // (it has a parent): all are agents.
+    for (name, kind) in [
+        ("a-one", "worker"),
+        ("a-two", "other"),
+        ("a-three", "third"),
+    ] {
+        rt.call(
+            "agent.start",
+            json!({"kind":kind,"name":name,"placement":"tab","argv":["sleep","331"]}),
+        )
+        .unwrap();
+    }
+    rt.call(
+        "agent.start",
+        json!({"kind":"worker","name":"a-far","workspace":w2,"placement":"tab","argv":["sleep","332"]}),
+    )
+    .unwrap();
+    let child = rt
+        .call(
+            "agent.start",
+            json!({"kind":"worker","name":"a-child","parent":"a-one","placement":"tab",
+                "argv":["sleep","333"]}),
+        )
+        .unwrap();
+    assert_eq!(child["parent"], "a-one", "{child}");
+    std::thread::sleep(Duration::from_millis(500));
+    let s = rt.call("activity.state", json!({})).unwrap();
+    let names: Vec<&str> = s["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|a| a["agent"].as_str())
+        .collect();
+    for want in ["a-one", "a-two", "a-three", "a-far", "a-child"] {
+        assert!(names.contains(&want), "{want} missing from {names:?}");
+    }
+    let pane_of = |name: &str| {
+        s["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["agent"] == name)
+            .map(|a| a["pane"].clone())
+            .unwrap()
+    };
+    for b in s["background"].as_array().unwrap() {
+        if b["foreground"] == true {
+            for name in ["a-one", "a-two", "a-three", "a-far", "a-child"] {
+                assert_ne!(b["pane"], pane_of(name), "{name}'s pane is a process: {b}");
+            }
+        }
+    }
+}

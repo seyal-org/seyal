@@ -1389,3 +1389,153 @@ fn workspace_headers_are_short_their_tabs_keep_full_rows_and_the_lens_is_on_the_
     );
     assert_eq!(short.rows[0].0[3], sidebar_layout::GROUP_ROW);
 }
+
+/// Four agents of several kinds in two tabs: one top-level, one started from a pane (it has a
+/// `parent`), one observed with a generated name, one exited. Pane titles differ from the tabs'.
+fn agents_across_tabs() -> PanelsState {
+    let agent = |name: &str, kind: &str, state: &str, pane: &str, tab: &str, parent: Value| {
+        json!({"agent": name, "kind": kind, "state": state, "pane": pane, "tab": tab,
+            "workspace": "w1", "parent": parent, "subagents": []})
+    };
+    let mut state = PanelsState::new();
+    state.activity = parse_activity(&json!({"activity":{
+        "agents":[
+            agent("claude-1111", "claude", "working", "p1", "t1", Value::Null),
+            agent("claude-2222", "claude", "idle", "p2", "t1", json!("claude-1111")),
+            agent("codex-3333", "codex", "unknown", "p3", "t2", Value::Null),
+            agent("review-bot", "gemini", "done", "p4", "t2", json!("codex-3333")),
+        ],
+        "background":[
+            {"kind":"process","label":"rust-analyzer","program":"rust-analyzer","foreground":false,
+             "agent":"claude-1111","secs":90,"pane":"p1","tab":"t1","workspace":"w1"}],
+        "active":{"workspace":"w1","tab":"t1"}}}));
+    let row = |pane: &str, tab: &str, title: &str| PaneRow {
+        pane: pane.into(),
+        tab: tab.into(),
+        workspace: "w1".into(),
+        title: title.into(),
+        folder: "f".into(),
+        cwd: None,
+        repo: None,
+        project: None,
+        branch: None,
+        focused: false,
+        agent: None,
+        process: None,
+        argv: Default::default(),
+        tile: None,
+        status: None,
+        status_source: None,
+        wait: None,
+        host: None,
+        saved_host: None,
+    };
+    state.replace_pane_rows(vec![
+        row("p1", "t1", "orch-374"),
+        row("p2", "t1", "orch-approval"),
+        row("p3", "t2", "orch-codex"),
+        row("p4", "t2", "orch-gemini"),
+    ]);
+    state
+}
+
+#[test]
+fn every_agent_is_listed_whatever_its_parent_and_state() {
+    let state = agents_across_tabs();
+    let rect = [0.0, 0.0, 308.0, 700.0];
+    let layout = state.sidebar_view(rect).agents;
+    let agents = layout
+        .rows
+        .iter()
+        .filter(|(_, item)| matches!(item, super::agents::Item::Agent(_)))
+        .count();
+    assert_eq!(agents, 4, "a started or child agent is still an agent row");
+    assert_eq!(state.agents_count(), 5, "four agents and one process");
+    // The rail and the keyboard list see the same agents.
+    assert_eq!(
+        state
+            .activity_items()
+            .iter()
+            .filter(|(key, _)| key.starts_with("agent:"))
+            .count(),
+        4
+    );
+}
+
+#[test]
+fn agent_rows_tell_sessions_apart_by_pane_title_not_the_shared_tab_title() {
+    let state = agents_across_tabs();
+    let titles: Vec<String> = state
+        .activity
+        .agents
+        .iter()
+        .map(|agent| state.agent_label(agent))
+        .collect();
+    assert_eq!(
+        titles,
+        ["orch-374", "orch-approval", "orch-codex", "review-bot"],
+        "pane title for a generated name; an explicit agent name is kept"
+    );
+    let unique: std::collections::HashSet<_> = titles.iter().collect();
+    assert_eq!(unique.len(), titles.len());
+}
+
+#[test]
+fn a_process_of_an_agent_names_the_agent_as_its_row_does() {
+    let state = agents_across_tabs();
+    let detail = state.process_detail(&state.activity.background[0]);
+    assert!(
+        detail.starts_with("orch-374"),
+        "owner shown by pane title, not the generated name: {detail}"
+    );
+    // The pane that hosts an agent is never also a process row here.
+    assert!(
+        state
+            .activity
+            .background
+            .iter()
+            .all(|bg| !bg.foreground || bg.owner.is_none())
+    );
+}
+
+#[test]
+fn sixty_agents_and_sixty_processes_stay_bounded_and_reachable_in_every_tab_placement() {
+    let rect = [0.0, 0.0, 308.0, 640.0];
+    for placement in ["sidebar", "titlebar", "rail"] {
+        let mut state = busy(60, 60);
+        match placement {
+            "titlebar" => state.tabs_titlebar = true,
+            "rail" => state.rail = true,
+            _ => {}
+        }
+        let rect = if placement == "rail" {
+            [0.0, 0.0, RAIL_WIDTH, 640.0]
+        } else {
+            rect
+        };
+        let layout = state.sidebar_view(rect).agents;
+        assert_eq!(state.agents_count(), 120, "{placement}: nothing is dropped");
+        assert!(!layout.rows.is_empty(), "{placement}");
+        assert!(
+            layout.rows.len() < 120 && layout.more.is_some(),
+            "{placement}: rows are bounded to the room and the rest is counted"
+        );
+        let [_, top, _, height] = layout.section;
+        assert!(
+            layout
+                .rows
+                .iter()
+                .all(|(row, _)| row[1] >= top && row[1] + row[3] <= top + height + 0.01),
+            "{placement}: every row sits inside the section"
+        );
+        // Scrolled to the end, the last process is reachable.
+        state.agents_first = usize::MAX;
+        let end = state.sidebar_view(rect).agents;
+        assert!(
+            end.rows
+                .iter()
+                .any(|(_, item)| *item == super::agents::Item::Process(59)),
+            "{placement}: the last row can be scrolled to"
+        );
+    }
+}

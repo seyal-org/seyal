@@ -497,6 +497,8 @@ fn place(x: &Value) -> Option<Place> {
 pub(super) struct AgentNode {
     pub name: String,
     pub title: String,
+    /// Whether the agent has a name of its own, not one Core generated from its kind.
+    pub named: bool,
     pub message: Option<String>,
     pub dot: Dot,
     pub parent: Option<String>,
@@ -567,8 +569,10 @@ pub(super) fn parse_activity(state: &Value) -> Activity {
         .flatten()
         .filter_map(|x| {
             let name = opt(&x["agent"], 48)?;
+            let title = agent_display_name(&name, x["kind"].as_str());
             Some(AgentNode {
-                title: agent_display_name(&name, x["kind"].as_str()),
+                named: title == plain(&name, 48),
+                title,
                 name,
                 message: opt(&x["message"], 160).filter(|text| !text.trim().is_empty()),
                 dot: Dot::with_wait(
