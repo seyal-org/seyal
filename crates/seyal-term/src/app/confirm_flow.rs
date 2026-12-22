@@ -33,6 +33,9 @@ impl App {
         if name == "remote.session" && reply.get("error").is_none() {
             self.ssh_session_opened(&reply);
         }
+        if name == "sshkey.list" {
+            self.keys_listed(&reply);
+        }
     }
 
     /// This action's typed schema (parameters and declared types) with the registry's

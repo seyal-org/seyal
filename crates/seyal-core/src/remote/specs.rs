@@ -154,7 +154,7 @@ pub const SPECS: &[ActionSpec] = &[
     // ---- SSH keys (CONN-010): local tools only; Seyal never stores or reads a private key.
     spec(
         "sshkey.list",
-        "SSH key pairs in the key folder (type, bits, fingerprint, comment, passphrase set or not), the agents that hold them and the saved hosts that offer them (from the local ssh -G). Runs only local tools: no network, no remote command",
+        "SSH key pairs in the key folder (type, bits, fingerprint, comment, passphrase set or not), the agents that hold them and the saved hosts that offer them (from the local ssh -G). Runs only local tools and no remote command; ssh -G connects to nothing, though a `Match exec` line in your ssh config still runs",
         "read",
         "{}",
     ),

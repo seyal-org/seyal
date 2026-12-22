@@ -212,8 +212,9 @@ fn ssh_keys_listing_agents_hosts_and_generation_run_only_local_tools() {
     std::fs::write(
         &config,
         format!(
-            "Host external-agent.test\n  IdentityAgent {}\nHost *\n  IdentityFile {}/id_cfg\n",
+            "Host external-agent.test\n  IdentityAgent {}\nMatch exec \"touch {}/match-exec-ran\"\nHost *\n  IdentityFile {}/id_cfg\n",
             ext_sock.display(),
+            root.display(),
             keys.display()
         ),
     )
@@ -288,6 +289,9 @@ fn phase_no_agent(p: &Paths) {
     // ---- No agent configured.
     let list = ok(&r, "sshkey.list", json!({}));
     assert_eq!(list["omitted"], 0);
+    assert_eq!(list["incomplete"], false);
+    // Documented: ssh -G still runs the user's own `Match exec` lines (locally).
+    assert!(p.root.join("match-exec-ran").exists());
     assert_eq!(list["keys"].as_array().unwrap().len(), 3, "{list}");
     let env_agent = agent_named(&list, None);
     assert_eq!(env_agent["state"], "not_configured");

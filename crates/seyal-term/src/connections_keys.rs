@@ -21,6 +21,12 @@ const PAD: f32 = kit::SURFACE_PADDING;
 const ROW: f32 = kit::ROW_TWO_LINE;
 const LINE: f32 = kit::ROW_MENU;
 const EMPTY: f32 = 150.0;
+/// The row action; on macOS `ssh-add --apple-use-keychain` also keeps the passphrase there.
+const ADD_HINT: &str = if cfg!(target_os = "macos") {
+    "Add to Agent and Keychain"
+} else {
+    "Add to Agent"
+};
 
 // ---------------------------------------------------------------- what Core says
 
@@ -364,7 +370,9 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
         layout.header,
         "SSH Keys",
         None,
-        dir.filter(|dir| !dir.is_empty()),
+        dir.filter(|dir| !dir.is_empty()).or_else(|| {
+            (state.list.is_none() && state.error.is_none()).then_some("Loading\u{2026}")
+        }),
         kit::HeaderStyle::Group,
         colors,
     );
@@ -430,7 +438,7 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
                         hollow: !key.in_agent,
                     },
                     detail: Some(&detail),
-                    hint: (lens && !key.in_agent).then_some("Add to Agent"),
+                    hint: (lens && !key.in_agent).then_some(ADD_HINT),
                     ..RowSpec::new(&title)
                 },
                 if lens {
@@ -501,19 +509,33 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
 // ---------------------------------------------------------------- the app side
 
 impl App {
-    /// Switches the popover to the Keys view and reads `sshkey.list` once: local tools only,
-    /// no remote command, and not again until the person opens the view again.
+    /// Switches the popover to the Keys view and reads `sshkey.list` once, off the window's
+    /// thread (it runs local tools that can take a moment): local tools only, no remote command,
+    /// and not again until the person opens the view again. The answer arrives in `keys_listed`.
     pub(super) fn open_keys(&mut self) {
-        let keys = &mut self.conn.keys;
-        *keys = State {
+        self.conn.keys = State {
             open: true,
             ..State::default()
         };
-        match self.rt.call("sshkey.list", json!({})) {
-            Ok(reply) => self.conn.keys.list = Some(parse_list(&reply)),
-            Err(error) => self.conn.keys.error = Some(problem(&error.code, &error.message)),
-        }
         self.selected = 0;
+        self.force_dirty = true;
+        self.launch_action("sshkey.list".to_owned(), json!({}));
+    }
+
+    /// The `sshkey.list` answer; ignored when the view was closed meanwhile.
+    pub(super) fn keys_listed(&mut self, reply: &Value) {
+        if !self.conn.keys.open {
+            return;
+        }
+        match reply.get("error") {
+            Some(error) => {
+                self.conn.keys.error = Some(problem(
+                    error["code"].as_str().unwrap_or("failed"),
+                    error["message"].as_str().unwrap_or(""),
+                ));
+            }
+            None => self.conn.keys.list = Some(parse_list(reply)),
+        }
         self.force_dirty = true;
     }
 
@@ -663,7 +685,7 @@ impl App {
                     index == self.selected,
                 ));
                 if !key.in_agent {
-                    rows.push((base + 1, format!("Add to Agent: {}", key.name), false));
+                    rows.push((base + 1, format!("{ADD_HINT}: {}", key.name), false));
                 }
             }
         }
