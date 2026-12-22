@@ -567,12 +567,24 @@ impl Session {
 
     pub fn key(&self, press: KeyPress) {
         *self.human.locked() = Some(std::time::Instant::now());
-        // Enter sends the line; Ctrl-C, Ctrl-D and Ctrl-U drop it. Anything else may add to it.
-        let ends = matches!(press.key, crate::engine::api::Key::Enter)
-            || (press.mods.ctrl
-                && matches!(press.key, crate::engine::api::Key::Char('c' | 'd' | 'u')));
-        self.person_unsent
-            .store(!ends, std::sync::atomic::Ordering::Relaxed);
+        // Enter sends the line; Ctrl-C, Ctrl-D and Ctrl-U drop it. Only printable text adds to
+        // it: Escape, arrows, Tab, modifiers and deleting leave what was known as it was.
+        use crate::engine::api::Key;
+        let sets = (!press.mods.ctrl && !press.mods.alt && !press.mods.logo)
+            && (press
+                .text
+                .as_ref()
+                .is_some_and(|t| t.chars().any(|c| !c.is_control()))
+                || matches!(press.key, Key::Char(c) if !c.is_control()));
+        let ends = matches!(press.key, Key::Enter)
+            || (press.mods.ctrl && matches!(press.key, Key::Char('c' | 'd' | 'u')));
+        if sets {
+            self.person_unsent
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+        } else if ends {
+            self.person_unsent
+                .store(false, std::sync::atomic::Ordering::Relaxed);
+        }
         self.send(Msg::Key(press));
     }
     /// A key from automation: encoded like `key` but not counted as a person typing.

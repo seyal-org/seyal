@@ -22,7 +22,8 @@ pub struct InputProfile {
     /// Box-drawing characters trimmed from both ends of the line before the mark is looked for.
     #[serde(default)]
     pub borders: Vec<String>,
-    /// Text on the input line (lower-case compare, contains) that is a hint, not a draft.
+    /// Text the input line starts with (lower-case compare) while the cursor is at its start: a
+    /// hint, not a draft. Dimmed text needs no entry here.
     #[serde(default)]
     pub placeholders: Vec<String>,
 }
@@ -45,10 +46,16 @@ impl InputProfile {
             if list.len() > MAX_ITEMS
                 || list
                     .iter()
-                    .any(|s| s.is_empty() || s.len() > 64 || s.chars().any(char::is_control))
+                    .any(|s| s.len() > 64 || s.chars().any(char::is_control))
             {
                 return Err("bad input profile".into());
             }
+        }
+        // A blank or one-character placeholder would turn every draft into a hint.
+        if self.placeholders.iter().any(|p| p.trim().chars().count() < 3)
+            || self.marks.iter().chain(&self.borders).any(|s| s.trim().is_empty())
+        {
+            return Err("bad input profile".into());
         }
         Ok(())
     }
@@ -65,20 +72,59 @@ pub enum Draft {
     Unknown,
 }
 
+/// How far from the bottom the input line is looked for when the cursor does not show it.
+const SCAN_ROWS: usize = 12;
+
 /// Reads the input line of `screen` with `profile`.
 pub fn read_draft(screen: &Screen, profile: &InputProfile) -> Draft {
+    input_line(screen, profile).0
+}
+
+/// The verdict and the text on the input line (the draft, or the hint, without the mark).
+///
+/// The line is the row the cursor is on, followed upwards over soft-wrapped rows. When the cursor
+/// is hidden, or is not on a row that starts with a mark, the newest row in view that starts
+/// with one is the input line.
+pub fn input_line(screen: &Screen, profile: &InputProfile) -> (Draft, String) {
     if screen.scroll.offset != 0 {
-        return Draft::Unknown;
+        return (Draft::Unknown, String::new());
     }
-    let Some(cursor) = screen.cursor else {
-        return Draft::Unknown;
-    };
-    let mut row = cursor.y as usize;
+    if let Some(cursor) = screen.cursor
+        && let Some(found) = from_row(screen, profile, cursor.y as usize, Some(cursor.x as usize))
+    {
+        return found;
+    }
+    let last = screen.rows.len();
+    for row in (last.saturating_sub(SCAN_ROWS)..last).rev() {
+        if let Some(found) = from_row(screen, profile, row, None) {
+            return found;
+        }
+    }
+    (Draft::Unknown, String::new())
+}
+
+/// The input line only when the cursor itself is on it (a visible cursor on a row that starts
+/// with a mark): the strongest reading, used where a wrong guess would refuse an answer.
+pub fn cursor_line(screen: &Screen, profile: &InputProfile) -> Option<(Draft, String)> {
+    if screen.scroll.offset != 0 {
+        return None;
+    }
+    let cursor = screen.cursor?;
+    from_row(screen, profile, cursor.y as usize, Some(cursor.x as usize))
+}
+
+fn from_row(
+    screen: &Screen,
+    profile: &InputProfile,
+    mut row: usize,
+    cursor_x: Option<usize>,
+) -> Option<(Draft, String)> {
     if row >= screen.rows.len() {
-        return Draft::Unknown;
+        return None;
     }
     loop {
-        let text = row_text(&screen.rows[row]);
+        let cells = &screen.rows[row];
+        let text = row_text(cells);
         let line = trim_borders(&text, &profile.borders);
         if let Some(rest) = profile
             .marks
@@ -87,23 +133,41 @@ pub fn read_draft(screen: &Screen, profile: &InputProfile) -> Draft {
         {
             let rest = rest.trim();
             let low = rest.to_lowercase();
-            let hint = profile
-                .placeholders
-                .iter()
-                .any(|p| low.contains(&p.to_lowercase()));
-            return if rest.is_empty() || hint {
+            // A placeholder is shown with the cursor at the start of the box; text the person
+            // typed has the cursor after it. Where the cursor is not known, the pattern decides.
+            let at_start = cursor_x.is_none_or(|x| x <= lead_cells(cells, profile));
+            let hint = at_start
+                && profile
+                    .placeholders
+                    .iter()
+                    .any(|p| low.starts_with(&p.to_lowercase()));
+            let draft = if rest.is_empty() || hint {
                 Draft::Absent
             } else {
                 Draft::Present
             };
+            return Some((draft, rest.to_string()));
         }
         // A long draft wraps: the mark is on the row the line began on.
         if row > 0 && screen.wrapped.get(row - 1).copied().unwrap_or(false) {
             row -= 1;
         } else {
-            return Draft::Unknown;
+            return None;
         }
     }
+}
+
+/// Cells before the text proper: blanks, borders and the mark.
+fn lead_cells(row: &[seyal_protocol::screen::Cell], profile: &InputProfile) -> usize {
+    let lead = |c: &str| {
+        c.trim().is_empty()
+            || profile
+                .borders
+                .iter()
+                .chain(&profile.marks)
+                .any(|m| m.contains(c))
+    };
+    row.iter().take_while(|c| lead(&c.text)).count()
 }
 
 /// The row's text without its faint cells.

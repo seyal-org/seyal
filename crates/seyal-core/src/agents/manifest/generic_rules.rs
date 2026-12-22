@@ -76,6 +76,21 @@ pub(super) fn rules() -> Vec<Rule> {
         // Not the bare word: output that talks about approving (a review, a changelog) is not a
         // pending approval (#374). The id stays: a manifest may name it in `drop_rules`.
         r("approve", "blocked", &["approve?"], &["Enter"], &["Escape"]),
+        // Prompts the bare word used to catch; not from a recorded screen of a current release.
+        r(
+            "approve-exact-command",
+            "blocked",
+            &["approve this exact command"],
+            &["Enter"],
+            &["Escape"],
+        ),
+        r(
+            "allow-command",
+            "blocked",
+            &["allow command?"],
+            &["Enter"],
+            &["Escape"],
+        ),
         r(
             "confirm",
             "blocked",

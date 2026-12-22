@@ -771,7 +771,7 @@ impl Runtime {
     /// token, an MCP grant or a pane's own token is automation and gets `denied`.
     pub(crate) fn force_allowed(force: bool) -> Result<bool, ErrorBody> {
         let caller = crate::access::current();
-        if force && (caller.restricted() || !caller.has("approve")) {
+        if force && (caller.is_grant() || caller.restricted() || !caller.has("approve")) {
             return Err(err(
                 "denied",
                 "force merges text into a person's draft and is only for a person (it needs the approve scope)",

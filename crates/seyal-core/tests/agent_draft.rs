@@ -190,30 +190,127 @@ fn automation_cannot_force_a_merge() {
     start(&r, "x", "claude", "printf '> '");
     person_types(&r, "x", "half");
     past_grace();
-    let mut token = Caller::full();
-    token.scopes.retain(|s| s != "approve" && s != "admin");
-    let denied = with_caller(Some(token), || {
-        r.call(
-            "agent.prompt",
-            json!({"agent": "x", "text": "AUTOMATED", "force": true}),
-        )
-    })
-    .unwrap_err();
-    assert_eq!(denied.code, "denied", "{}", denied.message);
-    assert!(!screen(&r, "x").contains("AUTOMATED"));
+    let force = json!({"agent": "x", "text": "AUTOMATED", "force": true});
+    let no_approve = {
+        let mut c = Caller::full();
+        c.scopes.retain(|s| s != "approve" && s != "admin");
+        c
+    };
+    // A token without approve, a full-scope grant and a pane-restricted caller are automation.
+    let grant = Caller {
+        token: Some("t".into()),
+        ..Caller::full()
+    };
+    let pane = Caller {
+        panes: Some(vec!["p1".into()]),
+        ..Caller::full()
+    };
+    for who in [no_approve, grant, pane] {
+        let denied = with_caller(Some(who), || r.call("agent.prompt", force.clone())).unwrap_err();
+        assert_eq!(denied.code, "denied", "{}", denied.message);
+        assert!(!screen(&r, "x").contains("AUTOMATED"));
+    }
     // A person accepting the merge may.
-    ok(
-        &r,
-        "agent.prompt",
-        json!({"agent": "x", "text": "AUTOMATED", "force": true}),
-    );
+    with_caller(Some(Caller::full()), || {
+        r.call("agent.prompt", force.clone())
+    })
+    .unwrap();
     until("merged", || {
         screen(&r, "x").contains("got: halfAUTOMATED").then_some(())
     });
 }
 
 #[test]
-fn a_task_waits_for_the_person_and_shows_it_then_goes_through() {
+fn the_screen_decides_where_it_can_read_and_keys_that_do_not_type_change_nothing() {
+    let r = Runtime::new();
+    // Typed then deleted: the screen reads an empty box while the keys said "typed".
+    start(&r, "cleared", "claude", "printf '> '");
+    person_types(&r, "cleared", "abc");
+    let sid = session(&r, "cleared");
+    for _ in 0..3 {
+        ok(
+            &r,
+            "session.send_key",
+            json!({"session": sid, "key": "Backspace"}),
+        );
+    }
+    until("erased", || {
+        (!screen(&r, "cleared").contains("abc")).then_some(())
+    });
+    past_grace();
+    prompt(&r, "cleared", "AUTOMATED").expect("an emptied box takes text");
+    until("delivered", || {
+        screen(&r, "cleared")
+            .contains("got: AUTOMATED")
+            .then_some(())
+    });
+    // Escape alone is not a draft, on a pane the screen cannot read either.
+    start(&r, "esc", "codex", "printf '%% '");
+    let sid = session(&r, "esc");
+    for key in ["Escape", "Up", "Tab"] {
+        ok(&r, "session.send_key", json!({"session": sid, "key": key}));
+    }
+    past_grace();
+    prompt(&r, "esc", "AUTOMATED").expect("keys that type nothing leave no draft");
+    // A draft that merely contains the placeholder words is a draft.
+    start(&r, "tryq", "claude", "printf '> '");
+    person_types(&r, "tryq", "fix it, try \"cargo test -p x\"");
+    past_grace();
+    assert_eq!(prompt(&r, "tryq", "AUTOMATED").unwrap_err(), "person_draft");
+    // A hidden cursor: the input line is still read from its text.
+    start(&r, "hidden", "gemini", "printf '\\033[?25l> '");
+    person_types(&r, "hidden", "half");
+    past_grace();
+    assert_eq!(
+        prompt(&r, "hidden", "AUTOMATED").unwrap_err(),
+        "person_draft"
+    );
+}
+
+#[test]
+fn input_sent_by_a_token_or_a_pane_does_not_type_over_a_draft() {
+    let r = Runtime::new();
+    start(&r, "w", "claude", "printf '> '");
+    person_types(&r, "w", "half");
+    past_grace();
+    let sid = session(&r, "w");
+    let pane = Caller {
+        panes: Some(vec!["p9".into()]),
+        sessions: Some(vec![sid.clone()]),
+        ..Caller::full()
+    };
+    for (m, p) in [
+        (
+            "session.send_text",
+            json!({"session": sid, "text": "AUTOMATED"}),
+        ),
+        (
+            "session.type_text",
+            json!({"session": sid, "text": "AUTOMATED"}),
+        ),
+        ("session.send_key", json!({"session": sid, "key": "Enter"})),
+    ] {
+        let e = with_caller(Some(pane.clone()), || r.call(m, p)).unwrap_err();
+        assert_eq!(e.code, "person_draft", "{m}: {}", e.message);
+    }
+    let grant = Caller {
+        token: Some("t".into()),
+        ..Caller::full()
+    };
+    let e = with_caller(Some(grant), || {
+        r.call("agent.keys", json!({"agent": "w", "keys": ["Enter"]}))
+    })
+    .unwrap_err();
+    assert_eq!(e.code, "person_draft", "agent.keys: {}", e.message);
+    let s = screen(&r, "w");
+    assert!(
+        s.contains("half") && !s.contains("AUTOMATED") && !s.contains("got:"),
+        "{s}"
+    );
+}
+
+#[test]
+fn a_task_waits_for_the_person_shows_it_and_then_goes_through_or_says_why_not() {
     let r = Runtime::new();
     start(&r, "boss", "claude", "printf '> '");
     start(&r, "worker", "codex", "printf '> '");
@@ -226,21 +323,25 @@ fn a_task_waits_for_the_person_and_shows_it_then_goes_through() {
     past_grace();
     let task = ok(
         &r,
-        "agent.handover",
-        json!({"from": "boss", "to": "worker", "task": "TASKTEXT", "delivery_timeout_secs": 60}),
+        "agent.task",
+        json!({"from": "boss", "to": "worker", "task": "TASKTEXT", "delivery_timeout_secs": 30}),
     )["task"]
         .as_str()
         .unwrap()
         .to_string();
-    let delivery = |r: &Arc<Runtime>| {
-        ok(r, "agent.handovers", json!({"task": task}))["delivery"]
-            .as_str()
-            .unwrap()
-            .to_string()
+    let view = |r: &Arc<Runtime>| {
+        let a = ok(
+            r,
+            "agent.await",
+            json!({"tasks": [task], "timeout_ms": 100}),
+        );
+        a["pending"][0].clone()
     };
     until("waiting for the person", || {
-        (delivery(&r) == "waiting_for_person").then_some(())
+        (view(&r)["delivery"] == "waiting_for_person").then_some(())
     });
+    let v = view(&r);
+    assert_ne!(v["status"], "running", "{v}");
     let s = screen(&r, "worker");
     assert!(s.contains("half-written") && !s.contains("TASKTEXT"), "{s}");
     assert_eq!(
@@ -254,11 +355,69 @@ fn a_task_waits_for_the_person_and_shows_it_then_goes_through() {
         "session.send_key",
         json!({"session": sid, "key": "Enter"}),
     );
-    until("delivered", || (delivery(&r) == "delivered").then_some(()));
-    until("task text typed", || {
-        screen(&r, "worker")
-            .contains("got: [seyal handover")
-            .then_some(())
-            .or_else(|| screen(&r, "worker").contains("TASKTEXT").then_some(()))
+    until("delivered", || {
+        screen(&r, "worker").contains("TASKTEXT").then_some(())
     });
+}
+
+#[test]
+fn a_draft_that_outlasts_the_delivery_deadline_ends_the_task_with_its_true_reason() {
+    let r = Runtime::new();
+    start(&r, "boss", "claude", "printf '> '");
+    start(&r, "worker", "codex", "printf '> '");
+    person_types(&r, "worker", "never sent");
+    past_grace();
+    let task = ok(
+        &r,
+        "agent.task",
+        json!({"from": "boss", "to": "worker", "task": "TASKTEXT", "delivery_timeout_secs": 2}),
+    )["task"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    until("undelivered with its reason", || {
+        let a = ok(
+            &r,
+            "agent.await",
+            json!({"tasks": [task], "timeout_ms": 100}),
+        );
+        let t = a["done"][0].clone();
+        (t["delivery"] == "person_draft").then_some(())
+    });
+    assert!(!screen(&r, "worker").contains("TASKTEXT"));
+}
+
+#[test]
+fn an_answer_refuses_when_the_screen_shows_a_draft_the_dialog_is_not() {
+    let r = Runtime::new();
+    start(&r, "dlg", "claude", "printf 'Do you want to proceed?\\n> '");
+    until("blocked", || {
+        (ok(&r, "agent.get", json!({"agent": "dlg"}))["state"] == "blocked").then_some(())
+    });
+    let fp = ok(&r, "agent.blocked", json!({"agent": "dlg"}))["fingerprint"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    // No draft: the answer goes ahead as far as the rule allows.
+    let ans = |r: &Arc<Runtime>| {
+        r.call(
+            "agent.answer",
+            json!({"agent": "dlg", "fingerprint": fp, "choice": "deny"}),
+        )
+    };
+    assert_ne!(ans(&r).err().map(|e| e.code), Some("person_draft".into()));
+    person_types(&r, "dlg", "half");
+    past_grace();
+    // The draft changes the screen, so ask again with the prompt now showing.
+    let fp = ok(&r, "agent.blocked", json!({"agent": "dlg"}))["fingerprint"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let e = r
+        .call(
+            "agent.answer",
+            json!({"agent": "dlg", "fingerprint": fp, "choice": "deny"}),
+        )
+        .unwrap_err();
+    assert_eq!(e.code, "person_draft", "{}", e.message);
 }

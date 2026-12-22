@@ -182,13 +182,26 @@ impl Runtime {
     fn x_keys(self: &Arc<Self>, p: &Value) -> CallResult {
         let name = req_str(p, "agent")?;
         let holder = p["holder"].as_str();
-        let (_, sid) = self.x_guard(name, holder)?;
-        self.x_human_check(&sid, p["force"].as_bool().unwrap_or(false))?;
+        let (v, sid) = self.x_guard(name, holder)?;
+        let force = p["force"].as_bool().unwrap_or(false);
+        self.x_human_check(&sid, force)?;
         let keys = p["keys"]
             .as_array()
             .ok_or_else(|| err("invalid_params", "keys must be a list"))?;
         if keys.is_empty() || keys.len() > MAX_KEYS {
             return Err(err("invalid_params", format!("1..={MAX_KEYS} keys")));
+        }
+        // Keys that type or submit would merge with, or send, a person's unsent draft. Keys that
+        // answer a dialog (the agent is blocked) or only move are not held.
+        let types = keys.iter().filter_map(|k| k.as_str()).any(|k| {
+            let k = k.to_lowercase();
+            k == "enter" || k == "return" || k == "space" || k.chars().count() == 1
+        });
+        if types && !force && v["state"] != "blocked" && self.draft_present(name, &sid, true)? {
+            return Err(err(
+                "person_draft",
+                "a person has an unsent draft in this agent's input; no key was sent",
+            ));
         }
         let mut chords = vec![];
         for k in keys {
@@ -262,7 +275,21 @@ impl Runtime {
                 "the prompt on screen is not the one you saw; call agent.blocked again",
             ));
         }
-        self.x_human_check(&sid, p["force"].as_bool().unwrap_or(false))?;
+        let force = p["force"].as_bool().unwrap_or(false);
+        self.x_human_check(&sid, force)?;
+        // The screen, not the keystroke fallback: with the cursor showing, an input line with text
+        // that the prompt on screen is not itself showing is a person's draft, and Enter would
+        // send it. (A hidden cursor leaves menu rows that start with a mark indistinguishable.)
+        if !force
+            && let Ok(Some((crate::agents::manifest::Draft::Present, row))) =
+                self.input_line_text(name, &sid)
+            && !det.evidence.iter().any(|e| e.contains(row.as_str()))
+        {
+            return Err(err(
+                "person_draft",
+                "a person has an unsent draft in this agent's input; no key was sent",
+            ));
+        }
         let rule = det.rule.ok_or_else(|| err("no_rule", "no rule matched"))?;
         let keys = if choice == "approve" {
             &rule.approve_keys

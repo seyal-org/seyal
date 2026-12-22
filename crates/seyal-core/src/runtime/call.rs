@@ -343,12 +343,20 @@ impl Runtime {
             }
             "session.send_text" => {
                 let a: Text = params(p)?;
+                self.guard_session_input(&a.session)?;
                 self.get(&a.session)?.write_raw(a.text.into_bytes());
                 Ok(Value::Null)
             }
             "session.type_text" => {
                 let a: Text = params(p)?;
-                self.get(&a.session)?.type_text(a.text);
+                self.guard_session_input(&a.session)?;
+                let s = self.get(&a.session)?;
+                // A token or grant is automation: its text is not a person typing.
+                if crate::access::current().is_grant() || crate::access::current().restricted() {
+                    s.write_raw(a.text.into_bytes());
+                } else {
+                    s.type_text(a.text);
+                }
                 Ok(Value::Null)
             }
             "session.insert_path" => {
@@ -369,7 +377,13 @@ impl Runtime {
             }
             "session.paste" => {
                 let a: Text = params(p)?;
-                self.get(&a.session)?.paste(a.text);
+                self.guard_session_input(&a.session)?;
+                let s = self.get(&a.session)?;
+                if crate::access::current().is_grant() || crate::access::current().restricted() {
+                    s.paste_automated(a.text);
+                } else {
+                    s.paste(a.text);
+                }
                 Ok(Value::Null)
             }
             "session.paste_image" => {
@@ -390,6 +404,14 @@ impl Runtime {
             }
             "session.send_key" => {
                 let a: KeyArgs = params(p)?;
+                if !(a.ctrl || a.alt || a.logo)
+                    && (a.key.eq_ignore_ascii_case("enter")
+                        || a.key.eq_ignore_ascii_case("return")
+                        || a.key.eq_ignore_ascii_case("space")
+                        || a.key.chars().count() == 1)
+                {
+                    self.guard_session_input(&a.session)?;
+                }
                 let key = parse_key(&a.key)
                     .ok_or_else(|| err("invalid_params", format!("unknown key {}", a.key)))?;
                 // A plain letter or digit types its character, as a keyboard would report it.
@@ -409,7 +431,7 @@ impl Runtime {
                     },
                     _ => None,
                 };
-                self.get(&a.session)?.key(KeyPress {
+                let press = KeyPress {
                     key,
                     mods: Mods {
                         shift: a.shift,
@@ -418,7 +440,15 @@ impl Runtime {
                         logo: a.logo,
                     },
                     text,
-                });
+                };
+                let automated =
+                    crate::access::current().is_grant() || crate::access::current().restricted();
+                let session = self.get(&a.session)?;
+                if automated {
+                    session.key_automated(press);
+                } else {
+                    session.key(press);
+                }
                 Ok(Value::Null)
             }
             "session.select" => {

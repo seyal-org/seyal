@@ -547,7 +547,7 @@ fn last_line_and_drop_rules_are_bounded() {
     Manifest::builtin().validate().unwrap();
     assert_eq!(
         Manifest::builtin().kinds["generic"].rules.len(),
-        47,
+        49,
         "room is left for shared rules"
     );
 }

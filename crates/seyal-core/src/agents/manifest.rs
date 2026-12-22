@@ -28,7 +28,7 @@ pub const GENERIC: &str = "generic";
 mod generic_rules;
 mod input;
 mod kind_rules;
-pub use input::{Draft, InputProfile, read_draft};
+pub use input::{Draft, InputProfile, cursor_line, input_line, read_draft};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rule {
@@ -1152,7 +1152,8 @@ fn answers_differ(before: &Manifest, after: &Manifest, kind: &str) -> bool {
     })
 }
 
-/// Losing an effective blocked rule can let automation type into an approval prompt. Compare both
+/// Losing an effective blocked rule can let automation type into an approval prompt, and a weaker
+/// input profile can let it type over a person's draft. Compare both
 /// manifests' kinds because removing an entry can also remove its own blocked rules. A change of
 /// what an answer types counts as well.
 fn weakened_blocking(before: &Manifest, after: &Manifest) -> Vec<String> {
@@ -1163,6 +1164,14 @@ fn weakened_blocking(before: &Manifest, after: &Manifest) -> Vec<String> {
         .into_iter()
         .filter(|kind| {
             if answers_differ(before, after, kind) {
+                return true;
+            }
+            // Fewer marks or borders, or a new placeholder, hides a person's draft from the guard.
+            let (was, now) = (before.input_for(kind), after.input_for(kind));
+            if was.marks.iter().any(|m| !now.marks.contains(m))
+                || was.borders.iter().any(|b| !now.borders.contains(b))
+                || now.placeholders.iter().any(|p| !was.placeholders.contains(p))
+            {
                 return true;
             }
             let next: Vec<_> = after

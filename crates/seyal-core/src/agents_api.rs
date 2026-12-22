@@ -205,6 +205,32 @@ impl Runtime {
         }
     }
 
+    /// For input to a session by a token, a grant or a pane's own token: when the session hosts
+    /// an agent whose input line holds a person's unsent draft (and the agent shows no dialog
+    /// that the input answers), refuses with `person_draft` and sends nothing.
+    pub(crate) fn guard_session_input(&self, session: &str) -> Result<(), crate::proto::ErrorBody> {
+        let caller = crate::access::current();
+        if !(caller.is_grant() || caller.restricted()) {
+            return Ok(());
+        }
+        let Some(name) = self
+            .agents
+            .locked()
+            .iter()
+            .find(|(_, a)| a.session == session)
+            .map(|(n, _)| n.clone())
+        else {
+            return Ok(());
+        };
+        let blocked = self
+            .agent_state(&name, Some(session))
+            .is_ok_and(|v| v.lifecycle.0 == State::Blocked);
+        if !blocked {
+            self.draft_gate(&name, session)?;
+        }
+        Ok(())
+    }
+
     /// Refuses automated text while a person's unsent draft is in the agent's input line:
     /// `person_draft`, nothing typed. The screen decides where the kind's input profile can read
     /// it; where it cannot, what the person typed here and never sent counts.
@@ -213,7 +239,7 @@ impl Runtime {
         name: &str,
         session: &str,
     ) -> Result<(), crate::proto::ErrorBody> {
-        let blocked = self.draft_present(name, session)?;
+        let blocked = self.draft_present(name, session, true)?;
         if blocked {
             return Err(err(
                 "person_draft",
@@ -229,17 +255,43 @@ impl Runtime {
         &self,
         name: &str,
         session: &str,
+        heal: bool,
     ) -> Result<bool, crate::proto::ErrorBody> {
         use crate::agents::manifest::Draft;
         let (draft, unsent) = self.input_draft(name, session)?;
         Ok(match draft {
             Draft::Present => true,
             Draft::Absent => {
-                self.get(session)?.clear_person_unsent();
+                // Only a send path settles what the keys suggested; a read leaves it alone.
+                if heal {
+                    self.get(session)?.clear_person_unsent();
+                }
                 false
             }
             Draft::Unknown => unsent,
         })
+    }
+
+    /// The verdict of the agent's screen alone, with the text on its input line, when the cursor
+    /// is on that line.
+    pub(crate) fn input_line_text(
+        &self,
+        name: &str,
+        session: &str,
+    ) -> Result<Option<(crate::agents::manifest::Draft, String)>, crate::proto::ErrorBody> {
+        let kind = self
+            .agents
+            .locked()
+            .get(name)
+            .map(|a| a.kind.clone())
+            .ok_or_else(|| err("not_found", format!("no agent {name}")))?;
+        let screen = self.get(session)?.snapshot().screen;
+        Ok(self.x_inner(|i| {
+            crate::agents::manifest::cursor_line(
+                &screen,
+                &i.manifest.active.manifest.input_for(&kind),
+            )
+        }))
     }
 
     /// What the agent's screen says about a person's draft, and whether the person's own keys
@@ -672,7 +724,7 @@ impl Runtime {
         } = self.sample_agent_state(name, expected)?;
         // Whether a person has an unsent draft: automated text waits while one is there.
         let person_draft = with_text
-            .then(|| self.draft_present(name, &sid).ok())
+            .then(|| self.draft_present(name, &sid, false).ok())
             .flatten();
         let a = self.agents.locked();
         let ag = a
