@@ -79,6 +79,7 @@ impl App {
     /// After a poll: when panes came back with a program that can be resumed, ask once, on its
     /// own card, and only while nothing else is asking. `data` is what the poll read.
     pub(super) fn offer_resume(&mut self, data: &Value) {
+        self.prune_resume_offer();
         if self.restore_offered
             || self.restore_offer.is_some()
             || self.overlay != Overlay::None
@@ -98,6 +99,31 @@ impl App {
         };
         self.restore_offered = true;
         self.restore_offer = Some((offer, 0));
+        self.show_resume_card();
+    }
+
+    /// Takes out of the offer each program whose pane is no longer waiting to be resumed: the
+    /// person typed in it (Core dropped the record, in this or another window), or it ended. A
+    /// card already showing for such a program closes and the next one, if any, is shown, so a
+    /// window never asks about an offer that has ended. Reads the strips the last poll updated.
+    fn prune_resume_offer(&mut self) {
+        let notices = &self.restore_notices;
+        let Some((offer, at)) = self.restore_offer.as_mut() else {
+            return;
+        };
+        let shown = offer.items.get(*at).map(|i| i.session.clone());
+        drop_ended(offer, *at, notices);
+        if shown.is_none() || offer.items.get(*at).map(|i| &i.session) == shown.as_ref() {
+            return;
+        }
+        if self
+            .confirm
+            .as_ref()
+            .is_some_and(|c| c.action == "resume.run")
+        {
+            self.confirm = None;
+            self.set_overlay(Overlay::None);
+        }
         self.show_resume_card();
     }
 
@@ -126,6 +152,18 @@ impl App {
             return;
         }
         *at += 1;
+        // A program the person has since typed in, here or in another window, is not asked about.
+        let notices = &self.restore_notices;
+        if let Some((offer, at)) = self.restore_offer.as_mut() {
+            drop_ended(offer, *at, notices);
+        }
         self.show_resume_card();
     }
+}
+
+/// Removes the items from `at` on whose pane no longer shows the "can be resumed" strip.
+fn drop_ended(offer: &mut restore_offer::Offer, at: usize, notices: &restore_notice::Notices) {
+    let mut rest = offer.items.split_off(at.min(offer.items.len()));
+    rest.retain(|i| notices.kind(&i.session) == Some(restore_notice::Kind::AgentUnavailable));
+    offer.items.extend(rest);
 }

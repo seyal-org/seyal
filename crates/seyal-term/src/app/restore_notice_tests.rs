@@ -83,6 +83,12 @@ fn window_with_resume_record() -> (App, String, std::path::PathBuf) {
 
 /// The runtime behind [`window_with_resume_record`], for tests that open several windows on it.
 fn runtime_with_resume_record() -> (Arc<Runtime>, String, std::path::PathBuf) {
+    let (rt, mut sessions, ran) = runtime_with_resume_records(1);
+    (rt, sessions.remove(0), ran)
+}
+
+/// A runtime that cold-restored `n` panes, each with an allowlisted resume record.
+fn runtime_with_resume_records(n: usize) -> (Arc<Runtime>, Vec<String>, std::path::PathBuf) {
     use std::os::unix::fs::PermissionsExt;
     let dir = crate::test_support::unique_dir("restore-offer");
     let ran = dir.join("ran.txt");
@@ -100,31 +106,36 @@ fn runtime_with_resume_record() -> (Arc<Runtime>, String, std::path::PathBuf) {
         prog.display().to_string(),
         std::fs::canonicalize(&dir).unwrap().display().to_string(),
     );
-    let session = {
+    let sessions = {
         let seed = Runtime::with_state(Some(dir.join("layout.json")));
         let ws = seed.call("workspace.create", json!({"name":"W"})).unwrap()["workspace"]
             .as_str()
             .unwrap()
             .to_owned();
-        seed.call("tab.create", json!({"workspace":ws,"argv":["/bin/sh"]}))
-            .unwrap();
-        let session = seed.call("session.list", json!({})).unwrap()[0]["session"]
-            .as_str()
-            .unwrap()
-            .to_owned();
+        let sessions: Vec<String> = (0..n)
+            .map(|_| {
+                seed.call("tab.create", json!({"workspace":ws,"argv":["/bin/sh"]}))
+                    .unwrap()["session"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned()
+            })
+            .collect();
         seed.call("resume.allow", json!({"set":[{"exe":prog,"flags":[]}]}))
             .unwrap();
-        seed.call(
-            "resume.report",
-            json!({"session":session,"exe":prog,"cwd":cwd,"args":[]}),
-        )
-        .unwrap();
+        for session in &sessions {
+            seed.call(
+                "resume.report",
+                json!({"session":session,"exe":prog,"cwd":cwd,"args":[]}),
+            )
+            .unwrap();
+        }
         seed.shutdown(Duration::from_secs(5));
-        session
+        sessions
     };
     let rt = Runtime::with_state(Some(dir.join("layout.json")));
     rt.cold_restore();
-    (rt, session, ran)
+    (rt, sessions, ran)
 }
 
 /// What the window's poll reads, through the client.
@@ -297,4 +308,42 @@ fn a_window_opened_after_input_is_not_offered_resume() {
     b.offer_resume(&data);
     assert!(b.confirm.is_none() && b.restore_offer.is_none());
     assert!(!ran.exists(), "typing started the program");
+}
+
+#[test]
+fn an_open_card_closes_when_its_program_is_typed_into_in_another_window() {
+    let (rt, sessions, ran) = runtime_with_resume_records(2);
+    let (mut a, mut b) = (
+        App::with_runtime(None, rt.clone()),
+        App::with_runtime(None, rt),
+    );
+    let data = poll(&mut b);
+    b.offer_resume(&data);
+    let card = b.confirm.as_ref().expect("B asks");
+    let first = card.params["session"].as_str().unwrap().to_owned();
+    let second = sessions.iter().find(|s| **s != first).unwrap().clone();
+    assert_eq!(b.overlay, Overlay::Confirm);
+
+    // The person carries on in the first program's pane, in window A.
+    poll(&mut a);
+    a.terminal_input("session.type_text", json!({"session": first, "text": "x"}));
+    // B's next poll: the card about it closes and the other program is asked about.
+    let data = poll(&mut b);
+    b.offer_resume(&data);
+    let card = b
+        .confirm
+        .as_ref()
+        .expect("the other program is still offered");
+    assert_eq!(card.params["session"], second.as_str());
+    assert_eq!(b.restore_offer.as_ref().unwrap().0.items.len(), 1);
+
+    // Then in the second: B's last card closes and nothing else asks.
+    a.terminal_input("session.type_text", json!({"session": second, "text": "x"}));
+    let data = poll(&mut b);
+    b.offer_resume(&data);
+    // The card is gone (its overlay may still be fading out, as after Cancel).
+    assert!(b.confirm.is_none() && b.restore_offer.is_none());
+    // Nothing was tried against a record that is gone: no error, nothing started.
+    assert_eq!(b.notices.open_errors(), 0);
+    assert!(!ran.exists());
 }
