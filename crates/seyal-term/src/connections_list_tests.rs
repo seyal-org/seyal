@@ -278,8 +278,10 @@ fn the_favorite_key_marks_the_host_in_core_and_the_selection_follows_it() {
         .position(|i| i.id.as_deref() == Some(beta.as_str()))
         .unwrap();
     assert_eq!(items(&app)[app.selected].section.title, SAVED);
-    app.modifiers = primary();
-    app.connections_key(&Key::Character("s".into()), Some("s"));
+    // The popover uses the palette's favorite chord, read from Core as it opens.
+    assert_eq!(app.palette_favorite_key, "ctrl+d", "the setting's default");
+    app.modifiers = ModifiersState::CONTROL;
+    app.connections_key(&Key::Character("d".into()), Some("d"));
     app.modifiers = ModifiersState::empty();
     assert!(
         app.query.is_empty(),
@@ -442,5 +444,31 @@ fn groups_that_differ_only_in_case_are_one_section() {
             ("a".into(), "Prod".into()),
             ("c".into(), "Prod".into())
         ]
+    );
+}
+
+#[test]
+fn a_changed_palette_favorite_key_is_the_popover_favorite_key_too() {
+    let (mut app, beta) = with_saved_host();
+    app.call(
+        "settings.set",
+        json!({"key": "palette.favorite_key", "value": "alt+f"}),
+    );
+    app.set_overlay(Overlay::None);
+    app.toggle_connections();
+    assert_eq!(app.palette_favorite_key, "alt+f");
+    app.selected = items(&app)
+        .iter()
+        .position(|i| i.id.as_deref() == Some(beta.as_str()))
+        .unwrap();
+    app.modifiers = ModifiersState::CONTROL;
+    app.connections_key(&Key::Character("d".into()), Some("d"));
+    assert_eq!(app.call("host.list", json!({"favorite": true})), json!([]));
+    app.modifiers = ModifiersState::ALT;
+    app.connections_key(&Key::Character("f".into()), Some("f"));
+    app.modifiers = ModifiersState::empty();
+    assert_eq!(
+        app.call("host.list", json!({"favorite": true}))[0]["host_id"],
+        beta.as_str()
     );
 }

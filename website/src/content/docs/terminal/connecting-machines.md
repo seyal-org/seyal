@@ -50,7 +50,7 @@ Type to search. Hosts that match the label rank first, then those matching `user
 | Left, Right | Choose an action of the row |
 | Enter | Run the chosen action |
 | Cmd+Enter (Ctrl+Enter on Linux) | Open the selected saved host in a new tab |
-| Cmd+S (Ctrl+S on Linux) | Mark or unmark the selected host as a favorite |
+| The palette favorite key, `palette.favorite_key` (default Ctrl+D) | Mark or unmark the selected host as a favorite |
 | Esc | Close the popover |
 
 Screen readers hear each row's section, group and favorite state. Each saved host also offers an **Add to Favorites** or **Remove from Favorites** action. In the command palette, every saved host is listed as **Open SSH: <name>**, which opens a pane on it beside the focused one.

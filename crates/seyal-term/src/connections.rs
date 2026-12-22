@@ -912,6 +912,14 @@ impl App {
         self.conn.first = 0;
         self.conn.action = 0;
         self.refresh_hosts();
+        // The palette's favorite chord also marks a host here; read the live setting.
+        if let Some(chord) =
+            self.call("settings.get", json!({"key": "palette.favorite_key"}))["value"]
+                .as_str()
+                .filter(|chord| !chord.is_empty())
+        {
+            self.palette_favorite_key = chord.to_owned();
+        }
         // A connection that looks up may have died since: ask, off the UI thread.
         let ids: Vec<String> = self
             .conn
@@ -1143,13 +1151,20 @@ impl App {
         } else {
             self.modifiers.control_key()
         };
+        // The favorite chord is the palette's (`palette.favorite_key`), so one setting marks a
+        // favorite everywhere.
+        if super::keyboard::key_chord(key, self.modifiers).as_deref()
+            == Some(self.palette_favorite_key.as_str())
+        {
+            if let Some(id) = items(self).get(self.selected).and_then(|i| i.id.clone()) {
+                self.toggle_connection_favorite(&id);
+            }
+            self.force_dirty = true;
+            self.sync();
+            return;
+        }
         match key {
             WinitKey::Named(NamedKey::Enter) if primary => self.open_selected_connection_in_tab(),
-            WinitKey::Character(c) if primary && c.eq_ignore_ascii_case(FAVORITE_KEY) => {
-                if let Some(id) = items(self).get(self.selected).and_then(|i| i.id.clone()) {
-                    self.toggle_connection_favorite(&id);
-                }
-            }
             WinitKey::Named(NamedKey::Escape) => self.set_overlay(Overlay::None),
             WinitKey::Named(NamedKey::ArrowDown) => {
                 self.selected = (self.selected + 1).min(count.saturating_sub(1));
@@ -1361,8 +1376,6 @@ pub(super) const A11Y_CONNECTIONS: u64 = 0x7800_0000;
 const A11Y_CONNECTIONS_ADD: u64 = A11Y_CONNECTIONS + 0x1000;
 const A11Y_CONNECTIONS_SSH: u64 = A11Y_CONNECTIONS + 0x1001;
 const A11Y_CONNECTIONS_SEARCH: u64 = A11Y_CONNECTIONS + 0x1002;
-/// With ⌘ (Ctrl elsewhere), marks or unmarks the selected host a favorite.
-pub(super) const FAVORITE_KEY: &str = "s";
 pub(super) const A11Y_HOST_CHIP: u64 = 0x7801_0001;
 
 #[cfg(test)]
