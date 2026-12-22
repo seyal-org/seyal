@@ -712,6 +712,17 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             let reply =
                 json!({"sent": false, "needs_confirm": true, "reasons": ["multiple lines"]});
             app.finish_paste(session, Some(text.to_owned()), Ok(reply));
+        } else if let Some(text) = step["paste"].as_str() {
+            // A paste through the real path: Core's own answer decides whether it asks.
+            let session = app.active_session().unwrap_or("").to_owned();
+            let rt = app.rt.clone();
+            let reply = seyal_client::bulk::paste(
+                &mut |method, params| rt.call(method, params),
+                &session,
+                text,
+                false,
+            );
+            app.finish_paste(session, Some(text.to_owned()), reply);
         } else if let Some(text) = step["notice"].as_str() {
             // A notice as the window raises it: `error` (with optional `detail`) or a confirmation.
             let message = step["text"].as_str().unwrap_or("");

@@ -320,6 +320,20 @@ fn an_agent_needs_a_protected_grant_for_a_protected_target() {
             "{m}"
         );
     }
+    // An ad-hoc ssh pane on the same destination carries the saved host's label.
+    let adhoc = ok(&r, "remote.session", json!({"host": "me@prod-web.example"}));
+    let adhoc = adhoc["session"].as_str().unwrap();
+    assert_eq!(
+        as_agent(
+            &plain,
+            &r,
+            "session.send_text",
+            json!({"session": adhoc, "text": "x"})
+        )
+        .unwrap_err()
+        .code,
+        "protected_target"
+    );
     // A target that is not protected is not affected.
     as_agent(
         &plain,

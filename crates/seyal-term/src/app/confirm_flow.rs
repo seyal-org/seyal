@@ -129,10 +129,16 @@ impl App {
                 let pane = row["pane"].as_str().unwrap_or_default();
                 let label = super::environment_tag::parse(&row["environment"])
                     .map_or_else(|| "protected".to_owned(), |tag| tag.words());
-                (
-                    format!("{} \u{b7} {label}", self.pane_title(pane)),
-                    String::new(),
-                )
+                // The pane by the host it runs on, else the name its header shows.
+                let meta = self.panels.pane_metadata(pane);
+                let mut name = meta
+                    .map(|m| m.title.clone())
+                    .filter(|t| !t.is_empty())
+                    .unwrap_or_else(|| self.pane_title(pane));
+                if let Some(place) = self.pane_location(meta).filter(|p| !p.historical) {
+                    name = place.label;
+                }
+                (format!("{name} \u{b7} {label}"), String::new())
             })
             .collect();
         let n = rows.len();
