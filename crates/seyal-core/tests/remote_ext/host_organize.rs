@@ -37,12 +37,12 @@ fn group_tags_and_favorite_are_validated_filtered_and_never_drop_a_connection() 
 
     // Filters: every one given must match; group and tag ignore case.
     let f = |p: Value| ids(&ok(&r, "host.list", p));
-    assert_eq!(f(json!({"group": "production"})), [web.clone()]);
-    assert_eq!(f(json!({"tag": "db"})), [db.clone()]);
-    assert_eq!(f(json!({"favorite": true})), [web.clone()]);
-    assert_eq!(f(json!({"favorite": false})), [db.clone(), lab.clone()]);
-    assert_eq!(f(json!({"text": "EU-"})), [web.clone()]);
-    assert_eq!(f(json!({"text": "stag"})), [db.clone()]);
+    assert_eq!(f(json!({"group": "production"})), [web.as_str()]);
+    assert_eq!(f(json!({"tag": "db"})), [db.as_str()]);
+    assert_eq!(f(json!({"favorite": true})), [web.as_str()]);
+    assert_eq!(f(json!({"favorite": false})), [db.as_str(), lab.as_str()]);
+    assert_eq!(f(json!({"text": "EU-"})), [web.as_str()]);
+    assert_eq!(f(json!({"text": "stag"})), [db.as_str()]);
     assert_eq!(f(json!({"text": "example"})).len(), 3);
     assert!(f(json!({"group": "Staging", "favorite": true})).is_empty());
     assert_eq!(code(&r, "host.list", json!({"grp": "x"})), "invalid_params");
