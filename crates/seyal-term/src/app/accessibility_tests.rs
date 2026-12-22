@@ -807,3 +807,56 @@ fn radio_and_check_controls_can_be_pressed_and_say_whether_they_are_on() {
     );
     assert!(!node(Role::TextInput)[0].supports_action(Action::Click));
 }
+
+#[test]
+fn approval_buttons_can_be_pressed_and_name_their_keyboard_shortcut() {
+    use super::request_layout::{Control, ControlKind, Target};
+    let button = |target, label: &str, enabled| Control {
+        target,
+        kind: ControlKind::Button,
+        label: label.into(),
+        value: None,
+        checked: false,
+        enabled,
+    };
+    let controls = [
+        button(Target::Allow, "Allow", true),
+        button(Target::Deny, "Deny", true),
+        button(Target::NotNow, "Not now", true),
+        button(Target::Allow, "Allow once", false),
+    ];
+    let update = accessibility_tree(
+        &mut AccessibilityIds::default(),
+        &[],
+        "",
+        1.0,
+        AccessibleOverlay::Attention {
+            approval_text: "Allow the agent to run `make`?",
+            controls: &controls,
+            focus: Target::Deny,
+            question: false,
+            focused: true,
+        },
+        "",
+        AccessibleLists {
+            panels: &[],
+            tabs: &[],
+        },
+    );
+    let buttons: Vec<_> = update
+        .nodes
+        .iter()
+        .filter(|(_, n)| n.role() == Role::Button)
+        .map(|(_, n)| n)
+        .collect();
+    assert_eq!(buttons.len(), 4);
+    let shortcuts: Vec<_> = buttons[..3]
+        .iter()
+        .map(|n| {
+            assert!(n.supports_action(Action::Click), "{:?}", n.label());
+            n.keyboard_shortcut().unwrap()
+        })
+        .collect();
+    assert_eq!(shortcuts, ["Y", "N", "Escape"]);
+    assert!(buttons[3].is_disabled() && !buttons[3].supports_action(Action::Click));
+}
