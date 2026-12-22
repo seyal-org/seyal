@@ -216,7 +216,7 @@ fn live_connection_status_forwards_and_idle_pane_run_no_remote_command() {
 /// Sign-in test masters still running on this machine (they carry ControlPersist=5).
 fn common_ssh_masters() -> usize {
     std::process::Command::new("pgrep")
-        .args(["-f", "ControlPersist=5"])
+        .args(["-f", "ControlPersist=5 -N -f"])
         .output()
         .map(|o| String::from_utf8_lossy(&o.stdout).lines().count())
         .unwrap_or(0)

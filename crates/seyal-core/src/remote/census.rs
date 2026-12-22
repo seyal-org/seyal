@@ -149,7 +149,7 @@ pub const REMOTE_COMMANDS: &[RemoteCommand] = &[
         "host.api",
         Command,
         "core.restrict '<limits>', then <method> '<params>'",
-        "with forward_id: protocol calls over the forwarded seyald socket, not ssh commands; core.restrict only for a limited caller",
+        "with forward_id: protocol calls over the forwarded seyald socket, not ssh commands; core.restrict is always sent first",
     ),
     row(
         "host.ports",
