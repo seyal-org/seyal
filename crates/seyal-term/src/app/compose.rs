@@ -940,8 +940,7 @@ impl App {
             } else {
                 self.layout_notice
                     .as_deref()
-                    .or_else(|| self.restart_banner())
-                    .or_else(|| self.health.text())
+                    .or_else(|| self.lasting_condition())
                     .or(self.update_notice.as_deref())
             }
         });

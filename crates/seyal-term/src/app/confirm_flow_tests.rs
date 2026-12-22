@@ -572,7 +572,9 @@ fn hostile_names_reach_no_card_strip_toast_pane_name_or_accessible_node() {
                 }
             }
             pane_close::Plan::Now { toast, .. } => {
-                assert!(!risky_anywhere(&toast.title) && !risky_anywhere(&toast.body));
+                if let Some(toast) = toast {
+                    assert!(!risky_anywhere(&toast.title) && !risky_anywhere(&toast.body));
+                }
             }
         }
     }
@@ -580,7 +582,7 @@ fn hostile_names_reach_no_card_strip_toast_pane_name_or_accessible_node() {
     idle.program = None;
     idle.waiting_agent = None;
     if let pane_close::Plan::Now { toast, .. } = pane_close::plan(&idle, true) {
-        assert!(!risky_anywhere(&toast.title) && !risky_anywhere(&toast.body));
+        assert!(toast.is_none(), "an idle shell closes without a notice");
     }
     // Pane names.
     assert!(!risky_anywhere(&pane_close::pane_name(

@@ -784,9 +784,9 @@ pub const DEFS: &[Def] = &[
     },
     Def {
         key: "notify.channel",
-        kind: Kind::Choice(&["in_app", "system", "outer", "off"]),
+        kind: Kind::Choice(&["in_app", "system", "off"]),
         default: || json!("in_app"),
-        description: "Where alerts for finished or waiting agents show: in the app, as a system notice, in the outer terminal, or not at all",
+        description: "Where alerts for finished or waiting agents show: in the app, as a system notice, or not at all",
     },
     Def {
         key: "notify.delay_ms",

@@ -319,7 +319,7 @@ This appendix includes every original backlog row, with its stable ID, requireme
 | ACT-024 | Settings search and reset | P1 | Evaluate/adopt or implement | Search by action/name, deep-link sections, per-value reset, preserve scroll position and validate config. |
 | ACT-025 | Window preferences | P2 | Planned platform qualification | Restore size/position, display changes, launch behavior, Dock/menu bar visibility and tiling manager compatibility. |
 | ACT-026 | Agent status indicators | P1 | Evaluate/adopt or implement | Shape/text as well as color; optional animation and mute; never encode state by color alone. |
-| ACT-027 | Notifications and sound | P1 | Evaluate/adopt or implement | In-app/system/outer terminal/off, delay, position, per-agent mute, distinct done/request sounds, click target. |
+| ACT-027 | Notifications and sound | P1 | Evaluate/adopt or implement | In-app/system/off (an outer-terminal channel is not offered), delay, position, per-agent mute, distinct done/request sounds, click target. |
 | ACT-028 | Notification suppression | P1 | Evaluate/adopt or implement | Suppress focused-tab and subagent noise; deduplicate delivery and honor unread states. |
 | ACT-029 | Mobile client interactions | P2 | Planned platform qualification | Hardware shortcuts, touch selection, key bar, sticky modifiers, gestures, pane overview and split resize. |
 | ACT-030 | Mobile handoff and OS actions | P3 | Planned platform qualification | Authorized device handoff, Shortcuts/Siri/Spotlight equivalent where available; no hidden action authorization. |

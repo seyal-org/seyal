@@ -44,10 +44,9 @@ impl App {
     /// outcome is shown (see `links.rs`).
     pub(super) fn activate_link(&mut self, url: &str) {
         let outcome = super::links::activate(url);
-        if outcome.done {
-            self.confirm(outcome.text);
-        } else {
-            self.toast(outcome.text);
+        // The browser or the file manager opening is the confirmation: only a failure speaks.
+        if !outcome.done {
+            self.failed("Couldn\u{2019}t open the link", outcome.text);
         }
         self.force_dirty = true;
     }
@@ -721,7 +720,10 @@ impl App {
         };
         if self.query.trim().is_empty() {
             if !field.optional {
-                self.toast(format!("{} is required", field.name));
+                self.failed(
+                    "Can\u{2019}t run yet",
+                    format!("{} is required", field.name),
+                );
                 return;
             }
         } else {

@@ -128,7 +128,7 @@ impl App {
             }) {
                 self.input_transition.pending = true;
             } else {
-                self.toast("Terminal input queue is full");
+                self.input_lost("input_queue_full", "Seyal is busy");
             }
         } else {
             let (text, result) =
@@ -235,7 +235,7 @@ impl App {
             }) {
                 self.input_transition.pending = true;
             } else {
-                self.toast("Terminal input queue is full");
+                self.input_lost("input_queue_full", "Seyal is busy");
             }
         } else {
             let result = seyal_client::bulk::paste(
@@ -255,7 +255,10 @@ impl App {
         result: backend::CallResult,
     ) -> bool {
         if self.active_session() != Some(session.as_str()) {
-            self.toast("Terminal focus changed while pasting");
+            self.input_lost(
+                "focus_changed_while_pasting",
+                "the focus changed while pasting",
+            );
             return false;
         }
         match result {
@@ -284,7 +287,7 @@ impl App {
             }
             Ok(_) => true,
             Err(error) => {
-                self.toast(format!("Could not paste: {}", error.message));
+                self.failed("Couldn\u{2019}t paste", error.message);
                 false
             }
         }

@@ -43,16 +43,30 @@ impl App {
                 let _ = proxy.send_event(UserEvent::ActionComplete(name, result));
             })
         }) {
-            self.launch_failed(&queued_name, "busy", "Window action queue is full".into());
+            self.launch_failed(
+                &queued_name,
+                "queue_full",
+                "Window action queue is full".into(),
+            );
         }
     }
 
     /// The action never started. A task form or a worktree form that was waiting for it comes
-    /// back, with what was typed, and shows the reason; otherwise the reason is a notice.
+    /// back, with what was typed, and shows the reason; otherwise the reason is a notice titled
+    /// by the action. A close that never ran leaves no undo to offer.
     pub(super) fn launch_failed(&mut self, name: &str, code: &str, message: String) {
         let reply = json!({"error": {"code": code, "message": message}});
-        if !self.task_answered(name, &reply) && !self.worktree_form_complete(name, &reply) {
-            self.toast(message);
+        if self.task_answered(name, &reply) || self.worktree_form_complete(name, &reply) {
+            return;
+        }
+        if name == "pane.close" {
+            self.pending_undo = None;
+        }
+        let title = self.failure_title(name);
+        if code == "queue_full" {
+            self.busy(&title, "window_action_queue_full");
+        } else {
+            self.failed(&title, &message);
         }
     }
 }

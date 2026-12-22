@@ -187,7 +187,7 @@ impl App {
                 self.refresh_navigator();
                 self.force_dirty = true;
             }
-            Err(error) => self.toast(error.message),
+            Err(error) => self.failed("Couldn\u{2019}t save the setting", error.message),
         }
     }
 
@@ -314,17 +314,16 @@ impl App {
                         clipboard.set_text(id)
                     })();
                     match result {
-                        Ok(()) => self.confirm("Workspace ID copied"),
-                        Err(error) => self.toast(format!("Could not copy workspace ID: {error}")),
+                        Ok(()) => self.confirm("Copied"),
+                        Err(error) => self
+                            .failed("Couldn\u{2019}t copy", format!("The workspace ID: {error}")),
                     }
                 }
                 (RevealDirectory, NavigationTarget::Workspace(id)) => {
                     if let Some(path) = self.workspace_directory(&id) {
                         let outcome = super::links::reveal_directory(path);
-                        if outcome.done {
-                            self.confirm(outcome.text);
-                        } else {
-                            self.toast(outcome.text);
+                        if !outcome.done {
+                            self.failed("Couldn\u{2019}t reveal", outcome.text);
                         }
                     }
                 }

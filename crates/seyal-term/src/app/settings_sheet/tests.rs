@@ -811,7 +811,7 @@ fn secondary_text_reads_at_four_and_a_half_to_one_on_every_palette() {
 fn a_popup_over_the_settings_sheet_has_its_own_node_ids_and_its_row_changes_no_setting() {
     use super::super::accessibility::{A11Y_POPUPS, A11Y_SETTINGS_FIRST};
     let mut app = open();
-    app.fail("not_found", "a problem");
+    app.fail("pane.focus", "not_found", "a problem");
     assert_eq!(app.popup_layout().len(), 1);
     let before = app.call("settings.list", json!({}));
     // Every node id in the tree is unique with both the sheet and the pop-up in it.

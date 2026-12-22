@@ -52,6 +52,12 @@ its settings carry values and sources only, without the registry's text (`allowe
   thread, source location and the message, masked with Core's secret scrubbing, the home
   directory shortened and the message cut to 200 characters. A Core panic contained by
   `catch_unwind` is recorded too (it is also in `core.health`). The previous hook still runs.
+- **Client notes** (`client_notes`): internal window events that a person cannot act on (a full
+  command, input or resize queue, a focus change that overtook a request) are not shown. The
+  last 50 are kept in `<state dir>/client-notes.jsonl` (owner-only) as kind, detail (cut to 200
+  characters), time and a count: the same kind in a row is one entry. A short-lived thread writes
+  the file one second after the first note of a batch, so the window never waits on the disk. Typing that was really lost also raises one hint, "Some keystrokes were not
+  delivered".
 
 ## Limits
 - Panic messages can quote data (a string slicing panic includes the string); masking is best

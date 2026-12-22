@@ -295,7 +295,7 @@ version = 1
 # max_age_mins = 60
 
 [notify]
-# Where alerts for finished or waiting agents show: in the app, as a system notice, in the outer terminal, or not at all (one of in_app, system, outer, off)
+# Where alerts for finished or waiting agents show: in the app, as a system notice, or not at all (one of in_app, system, off)
 # channel = "in_app"
 # How long a client waits before showing an alert (it drops it if seen meanwhile) (whole number 0 to 30000)
 # delay_ms = 0

@@ -368,7 +368,7 @@ fn the_cursor_over_a_divider_is_only_offered_outside_overlays() {
 }
 
 #[test]
-fn header_buttons_split_zoom_and_close_an_idle_pane_with_undo() {
+fn header_buttons_split_zoom_and_close_an_idle_pane_in_silence() {
     let mut app = window();
     let pane = app.views[0].pane.clone();
     let header = geometry_of(&app, &pane).header;
@@ -396,9 +396,9 @@ fn header_buttons_split_zoom_and_close_an_idle_pane_with_undo() {
         .find(|(_, c)| *c == PaneControl::Close)
         .expect("button");
     ck!(app, [rect[0] + 3.0, rect[1] + 3.0]);
-    // The pane is an idle shell: nothing would be lost, so it closes at once with an undo toast.
+    // The pane is an idle shell: nothing would be lost, so it closes at once and says nothing.
     assert!(app.strip.is_none() && app.overlay == Overlay::None);
-    assert!(app.undo_toast.is_some());
+    assert!(app.undo_toast.is_none());
     app.refresh_layout();
     assert_eq!(app.views.len(), 2);
     assert!(app.views.iter().all(|v| v.pane != target));

@@ -298,8 +298,8 @@ fn a_shortcut_that_replaces_the_paste_prompt_cancels_the_paste_and_a_later_y_pas
 fn the_newest_popup_is_dismissed_from_the_keyboard_and_the_chord_passes_on_when_none_is_up() {
     let sock = serve_for_window_tests(Runtime::new());
     let mut app = window_on(&sock);
-    app.fail("not_found", "first problem");
-    app.fail("not_found", "second problem");
+    app.fail("pane.focus", "not_found", "first problem");
+    app.fail("pane.focus", "not_found", "second problem");
     assert_eq!(app.popup_layout().len(), 2);
     press(
         &mut app,
@@ -327,7 +327,7 @@ fn the_newest_popup_is_dismissed_from_the_keyboard_and_the_chord_passes_on_when_
 fn the_workspace_chords_do_not_dismiss_a_popup_on_either_platform() {
     let sock = serve_for_window_tests(Runtime::new());
     let mut app = window_on(&sock);
-    app.fail("not_found", "a problem");
+    app.fail("pane.focus", "not_found", "a problem");
     // The leader is Command on macOS and Ctrl+Shift elsewhere; leader+"." is next workspace.
     let leader = if cfg!(target_os = "macos") {
         ModifiersState::SUPER
