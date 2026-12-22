@@ -83,7 +83,7 @@ impl App {
             || self.restore_offer.is_some()
             || self.overlay != Overlay::None
             || self.confirm.is_some()
-            || self.call("settings.get", json!({"key":"core.restore_card"}))["value"] == false
+            || data["card_enabled"] != true
         {
             return;
         }

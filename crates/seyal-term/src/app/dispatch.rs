@@ -173,7 +173,12 @@ impl App {
 
     pub(super) fn terminal_input(&self, method: &'static str, params: Value) {
         // The first thing typed into a restored pane ends its "restored" strip for good.
-        if let Some(session) = params["session"].as_str() {
+        // Only typing, a key or a dropped path counts: a mouse report, wheel or focus does not.
+        if matches!(
+            method,
+            "session.type_text" | "session.send_key" | "session.insert_path"
+        ) && let Some(session) = params["session"].as_str()
+        {
             self.restore_notices.clear(session);
         }
         let Some(proxy) = self.proxy.clone() else {

@@ -41,7 +41,7 @@ Seyal never runs a command again for you after a restart, and a restored pane is
 | Quit with **Keep running** | Keep running. | Same. | As above. |
 | Quit with **Stop everything**, or stop the service | End. | Saved. | The next start brings the layout back with new shells. |
 | The service crashes or restarts | End: their terminal goes with the service. | Restored from the saved layout. | New shells in the saved folders. Nothing is run again. |
-| Restart the Mac | End. | Restored when the service next starts. | As for a service restart. Seyal does not start at login unless you set that up. |
+| Restart the Mac | End. | Restored when the service next starts. | As for a service restart. The service starts again when you next open Seyal, or from a login unit you installed yourself (`seyald --print-unit`). |
 | An SSH pane when the service restarts | The connection ends. | The pane returns with its last saved location shown. | The new shell is local. Connecting again starts a new session; it never continues the old one. |
 | An agent or other program that can be resumed | Ends. | Its pane returns with a new shell. | Resuming starts it again only when you choose it; see below. |
 | `core.restore` is `"off"` | End. | Not recreated by the service. | The window starts a fresh shell for each saved pane that has none. |
@@ -54,7 +54,9 @@ A pane that was an SSH location says "the SSH connection ended · this is a loca
 
 If the service ran again while the window was open, the banner line says "Service restarted · shells ended · layout restored" until your next key or click. It says "layout restored" only when panes really came back. (**Not in release 2026.12.16**)
 
-When a program that ended can be resumed, the window asks once, on one card per program: "Restored 4 tabs. 2 programs can be resumed." **Resume** starts exactly that program, in its folder, in the pane that is waiting. **Cancel** starts nothing and ends the questions. A program can be resumed only if it reported how, through an allowlisted executable (`resume.allow`, `resume.report`) and the record has not expired. Turn the card off with `core.restore_card = false` in the config file. (**Not in release 2026.12.16**)
+When a program that ended can be resumed, each window asks once while it is open, on one card per program (a window you open later asks again until the resume record expires): "Restored 4 tabs. 2 programs can be resumed." **Resume** starts exactly that program, in its folder, and replaces the shell now in that pane, so anything running there ends. **Cancel** starts nothing and ends the questions. A program can be resumed only if it reported how, through an allowlisted executable (`resume.allow`, `resume.report`) and the record has not expired. Turn the card off with `core.restore_card = false` in the config file. (**Not in release 2026.12.16**)
+
+A pane where a new process now runs after the original ended (a fresh shell, or a program you chose to resume) shows "Restarted here · a new process, not the original one". (**Not in release 2026.12.16**)
 
 Each pane's state is on `session.list` as `continuity`: `live`, `restored_layout`, `restarted_shell` or `agent_unavailable`. `restore.summary` counts them. Both are read only. (**Not in release 2026.12.16**)
 

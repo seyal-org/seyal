@@ -1026,6 +1026,10 @@ fn restore_poll(rt: &Backend) -> Option<Value> {
     let waiting = sessions
         .as_array()
         .is_some_and(|l| l.iter().any(|s| s["continuity"] == "agent_unavailable"));
+    let card_enabled = waiting
+        && rt
+            .call_background("settings.get", json!({"key": "core.restore_card"}))
+            .map_or(true, |v| v["value"] != false);
     let (summary, records) = if waiting {
         (
             rt.call_background("restore.summary", json!({}))
@@ -1036,5 +1040,7 @@ fn restore_poll(rt: &Backend) -> Option<Value> {
     } else {
         (Value::Null, Value::Null)
     };
-    Some(json!({"sessions": sessions, "summary": summary, "records": records}))
+    Some(
+        json!({"sessions": sessions, "summary": summary, "records": records, "card_enabled": card_enabled}),
+    )
 }

@@ -132,6 +132,7 @@ fn poll(app: &mut App) -> Value {
         "sessions": sessions,
         "summary": app.call("restore.summary", json!({})),
         "records": app.call("resume.list", json!({})),
+        "card_enabled": app.call("settings.get", json!({"key":"core.restore_card"}))["value"] != false,
     })
 }
 
@@ -194,6 +195,7 @@ fn the_card_can_be_turned_off_and_a_pane_already_typed_into_is_not_offered() {
         "settings.set",
         json!({"key":"core.restore_card","value":true}),
     );
+    let data = poll(&mut app);
     app.terminal_input(
         "session.type_text",
         json!({"session": session, "text": "x"}),
@@ -232,4 +234,42 @@ fn a_restored_ssh_pane_never_claims_the_connection_resumed() {
     assert_eq!(kind, restore_notice::Kind::RestoredRemote);
     let words = kind.text();
     assert!(words.contains("connection ended") && words.contains("starts a new session"));
+}
+
+#[test]
+fn only_typing_a_key_or_a_dropped_path_clears_the_strip_not_mouse_reports_wheel_or_focus() {
+    let (mut app, session) = restored_window();
+    let sessions = app.call("session.list", json!({}));
+    app.restore_notices.update(&sessions);
+    let shown = || Some(restore_notice::Kind::RestoredLayout);
+    app.terminal_input(
+        "session.mouse",
+        json!({"session": session, "event": {"action":"Motion","button":0,"x":1,"y":1}}),
+    );
+    app.terminal_input("session.wheel", json!({"session": session, "lines": 1}));
+    app.terminal_input("pane.focus", json!({"pane": "p1"}));
+    assert_eq!(app.restore_notices.kind(&session), shown());
+    app.terminal_input("session.send_key", json!({"session": session, "key": "a"}));
+    assert_eq!(app.restore_notices.kind(&session), None);
+}
+
+#[test]
+fn the_resume_card_says_accepting_replaces_the_shell_in_the_pane() {
+    let (mut app, _s, _ran) = window_with_resume_record();
+    let data = poll(&mut app);
+    app.offer_resume(&data);
+    let note = app
+        .confirm
+        .as_ref()
+        .unwrap()
+        .rich
+        .as_ref()
+        .unwrap()
+        .note
+        .clone()
+        .unwrap();
+    assert!(
+        note.contains("replaces the shell") && note.contains("Cancel"),
+        "{note}"
+    );
 }

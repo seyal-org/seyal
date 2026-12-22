@@ -117,7 +117,7 @@ pub(crate) fn card(offer: &Offer, index: usize) -> Option<Confirm> {
             lead,
             rows,
             note: Some(
-                "It starts only if you choose Resume, in the pane that is waiting. Cancel leaves the fresh shell and stops these questions."
+                "Resume replaces the shell now in that pane with the program, so anything running in it ends. Cancel leaves the pane as it is and stops these questions."
                     .to_owned(),
             ),
             typed: None,

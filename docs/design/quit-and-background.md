@@ -64,7 +64,7 @@ an opt-in "Start at login" toggle belongs to ACT-025). When Seyal next starts:
   tasks continue on resumed agents or end `orphaned`.
 The startup card summarises this once: "Restored 4 tabs. 2 programs can be resumed.". **Built (#147):**
 one confirm card per resumable program (Resume runs `resume.run` for exactly that record; Cancel
-runs nothing and ends the questions), `core.restore_card` turns it off, and each restored pane
+runs nothing and ends the questions; asked once per open window, and the card says Resume replaces the shell now in the pane), `core.restore_card` turns it off, and each restored pane
 carries a window strip (not written into the pane's stream) until the first input or Dismiss.
 Not built: a single card with per-item buttons, and `agents.resume_on_restore` (no code reads it;
 only the explicit `session.resume`/`resume.run` paths exist).
