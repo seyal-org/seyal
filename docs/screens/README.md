@@ -110,6 +110,16 @@ Offscreen captures of a synthetic Git repository at `~/demo`.
 | Search `db`: ranked matches, no captions | [search](connections/search.png) |
 | Group sections in name order | [groups](connections/groups.png) |
 
+Forwards view (CONN-005), made by `connections/capture-forwards.sh` with an `ssh` stand-in that plays only the local control connection:
+
+| State | Capture |
+|---|---|
+| Host list: a connected host offers Forwards, its subtitle and the host chip count open forwards | [forwards-hosts](connections/forwards-hosts.png) |
+| Open (local with Browser, SOCKS), failed with the reason (port held by another Seyal forward), closed | [forwards](connections/forwards.png) |
+| Host not connected: rules offer Edit and Remove, not Open | [forwards-offline](connections/forwards-offline.png) |
+| No rules: empty state | [forwards-empty](connections/forwards-empty.png) |
+| Add Forward form (`forward.rule_add`) | [forwards-add](connections/forwards-add.png) |
+
 Offscreen captures of synthetic `.example` hosts. (**Not in release 2026.12.16**)
 
 ## Visual findings

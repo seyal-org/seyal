@@ -101,6 +101,8 @@ pub(super) struct State {
     pub probed: Option<String>,
     /// "Import from SSH Config…" is showing in place of the host list.
     pub import: Option<import::ImportView>,
+    /// The Forwards view of one host, when it replaces the list (`connections_forwards.rs`).
+    pub forwards: Option<super::connections_forwards::View>,
 }
 
 /// What a click or Enter on `action` of `item` asks Core for: the action and its parameters.
@@ -111,7 +113,7 @@ pub(super) fn host_call(item: &Item, action: Action) -> Option<(&'static str, Va
         Action::Connect | Action::Reconnect => Some(("host.connect", json!({"host_id": id}))),
         // Only an explicit Retry says the person asked again after a failure.
         Action::Retry => Some(("host.connect", json!({"host_id": id, "force": true}))),
-        Action::Focus | Action::OpenPane => None,
+        Action::Focus | Action::OpenPane | Action::Forwards => None,
     }
 }
 
@@ -146,6 +148,8 @@ pub(super) struct Chip {
     pub link: Option<Link>,
     /// The pane has been restored locally; this is its last saved-host location, not a live route.
     pub historical: bool,
+    /// Forwards open on saved hosts (CONN-005): the chip shows the count while there are any.
+    pub forwards: usize,
 }
 
 impl Default for Chip {
@@ -154,6 +158,7 @@ impl Default for Chip {
             label: format!("{LOCAL_HOST} \u{b7} local"),
             link: Some(Link::Local),
             historical: false,
+            forwards: 0,
         }
     }
 }
@@ -161,7 +166,8 @@ impl Default for Chip {
 impl App {
     /// The focused pane's host, else this machine.
     pub(super) fn host_chip(&self) -> Chip {
-        match self.pane_location(self.panels.focused_row()) {
+        let forwards = self.conn.hosts.iter().map(|h| h.forwards_open).sum();
+        let chip = match self.pane_location(self.panels.focused_row()) {
             Some(mut chip) => {
                 if let Some(link) = chip.link {
                     chip.label = format!("{} \u{b7} {}", chip.label, link.word().to_lowercase());
@@ -171,7 +177,8 @@ impl App {
                 chip
             }
             None => Chip::default(),
-        }
+        };
+        Chip { forwards, ..chip }
     }
 
     /// When a pane on a saved, connected host takes the focus, asks Core whether that
@@ -225,6 +232,7 @@ impl App {
                 label,
                 link,
                 historical: false,
+                forwards: 0,
             });
         }
         if row.endpoint_unknown {
@@ -232,12 +240,14 @@ impl App {
                 label: UNKNOWN_LOCATION.to_owned(),
                 link: None,
                 historical: false,
+                forwards: 0,
             });
         }
         row.saved_host.as_ref().map(|saved| Chip {
             label: saved.label.clone(),
             link: None,
             historical: true,
+            forwards: 0,
         })
     }
 
@@ -326,9 +336,10 @@ pub(super) fn draw_chip(
         return;
     }
     draw_dot(scene, [x + 16.0, y + h * 0.5], chip.link, colors);
+    let badge = super::connections_forwards::draw_chip_badge(scene, rect, chip.forwards, colors);
     chrome::label(
         scene,
-        [x + 30.0, y, (w - 30.0 - 26.0).max(0.0), h],
+        [x + 30.0, y, (w - 30.0 - 26.0 - badge).max(0.0), h],
         &chip.label,
         12.0,
         colors.sidebar_text,
@@ -672,6 +683,9 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
     if let Some(view) = &app.conn.import {
         return import::draw(app, view, scene, width, height);
     }
+    if let Some(view) = &app.conn.forwards {
+        return super::connections_forwards::draw(app, view, scene, width, height);
+    }
     let colors = app.chrome_colors();
     let pop = Popover::new(app, width, height);
     kit::popover_surface(scene, pop.panel, kit::Radius::Popover, colors);
@@ -946,6 +960,7 @@ impl App {
         self.conn.first = 0;
         self.conn.action = 0;
         self.conn.import = None;
+        self.conn.forwards = None;
         self.refresh_hosts();
         // The palette's favorite chord also marks a host here; read the live setting.
         if let Some(chord) =
@@ -1021,6 +1036,11 @@ impl App {
                         let pane = self.focused.clone();
                         if let Some((name, params)) = open_saved_host_call(&item, &pane) {
                             self.action(name, params);
+                        }
+                    }
+                    Action::Forwards => {
+                        if let Some(id) = &item.id {
+                            self.open_forwards(id);
                         }
                     }
                     Action::Connect | Action::Reconnect | Action::Retry => {
@@ -1124,6 +1144,9 @@ impl App {
         if self.overlay != Overlay::Connections {
             return false;
         }
+        if self.conn.forwards.is_some() {
+            return true;
+        }
         let [_, _, width, height] = self.geometry().viewport;
         let pop = Popover::new(self, width, height);
         let travel = match delta {
@@ -1198,6 +1221,10 @@ impl App {
             self.sync();
             return;
         }
+        if self.conn.forwards.is_some() {
+            self.forwards_key(key);
+            return self.sync();
+        }
         let count = self.connection_row_count();
         // ⌘ on macOS, Ctrl elsewhere: the popover's own chords.
         let primary = if cfg!(target_os = "macos") {
@@ -1270,6 +1297,11 @@ impl App {
             self.sync();
             return took;
         }
+        if self.conn.forwards.is_some() {
+            let took = self.forwards_click();
+            self.sync();
+            return took;
+        }
         let point = self.logical_pointer();
         let [_, _, width, height] = self.geometry().viewport;
         let pop = Popover::new(self, width, height);
@@ -1296,6 +1328,9 @@ pub(super) const A11Y_CONNECTIONS_IMPORT: u64 = A11Y_CONNECTIONS + 0x1002;
 pub(super) const A11Y_CONNECTIONS_IMPORT_VIEW: u64 = A11Y_CONNECTIONS + 0x2000;
 pub(super) const A11Y_CONNECTIONS_SEARCH: u64 = A11Y_CONNECTIONS + 0x1003;
 pub(super) const A11Y_HOST_CHIP: u64 = 0x7801_0001;
+/// Accessibility ids per row: the row, up to three actions, the favorite toggle.
+pub(super) const A11Y_STRIDE: u64 = 5;
+pub(super) const FAVORITE_SLOT: u64 = 4;
 
 #[path = "connections_a11y.rs"]
 mod a11y;

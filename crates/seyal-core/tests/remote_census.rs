@@ -63,6 +63,18 @@ const TERM_CALLS: &[(&str, &str, usize, &str)] = &[
         "Import from SSH Config pressed: local `ssh -G` only, no connection",
     ),
     (
+        "connections_forwards.rs",
+        "forward.open",
+        1,
+        "Open pressed on a saved forward rule in the Forwards view",
+    ),
+    (
+        "connections_forwards.rs",
+        "forward.close",
+        1,
+        "Close pressed on an open forward in the Forwards view",
+    ),
+    (
         "palette_rows.rs",
         "remote.open_session",
         1,

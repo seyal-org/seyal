@@ -17,7 +17,7 @@ The development popover offers these actions. (**Not in release 2026.12.16**)
 
 | State | Meaning | What the row offers |
 |---|---|---|
-| Connected | The managed connection is up | **Focus** (switch to a pane on that host, when one is open) and **Open Pane** (**Not in release 2026.12.16**) |
+| Connected | The managed connection is up | **Focus** (switch to a pane on that host, when one is open), **Open Pane** and **Forwards** (**Not in release 2026.12.16**) |
 | Connecting | You asked for a managed connection and it has not answered | **Open Pane** (**Not in release 2026.12.16**) |
 | Lost | The managed connection was up and its transport is gone | **Reconnect**, **Open Pane** (**Not in release 2026.12.16**) |
 | Host key rejected | The managed connection rejected a host key. Nothing was trusted | **Retry**, **Open Pane** (**Not in release 2026.12.16**) |
@@ -198,6 +198,35 @@ seyal --ctl forward.list '{"host_id":"HOST_ID"}'
 ```
 
 Close the forward with `forward.close` and its returned `forward_id`. For file transfers, `host.copy_to` and `host.copy_from` verify the copy and require an explicit choice to overwrite. If the host has a compatible Seyal runtime, use `host.api` to call supported actions there.
+
+### Save forwards and a SOCKS proxy
+
+(**Not in release 2026.12.16**) A saved host can keep forward rules, so a port you use every day opens with one press, or opens by itself when the host connects. There are three kinds:
+
+| Kind | `kind` | What it does |
+|---|---|---|
+| Local | `local` | A port on this machine reaches `target_host:target_port` as the remote machine sees it |
+| SOCKS | `dynamic` | A SOCKS proxy on this machine; connections through it leave from the remote machine |
+| Remote | `reverse` | A port on the remote machine reaches `target_host:target_port` on this machine |
+
+In the Connections popover, a connected saved host, or one with rules, offers **Forwards**. Its view lists each rule and each open forward with its state: open, failed with the reason, or closed. Up and Down choose a row, Left and Right choose its action, Enter runs it and Esc goes back to the hosts. A closed rule offers **Open** while the host is connected, plus **Edit** and **Remove**. An open forward offers **Close**. A local forward also offers **Browser**, which opens `http://127.0.0.1:PORT/` in your browser only when you choose it. **Add Forward…** saves a new rule. While forwards are open, the host chip shows how many.
+
+From a terminal:
+
+```sh
+seyal --ctl forward.rule_add '{"host_id":"HOST_ID","kind":"dynamic","listen_port":1080,"label":"proxy","auto_start":true}'
+seyal --ctl forward.rule_list '{"host_id":"HOST_ID"}'
+seyal --ctl forward.open '{"host_id":"HOST_ID","rule_id":"r1"}'
+seyal --ctl forward.open '{"host_id":"HOST_ID","direction":"dynamic","listen_port":1081}'
+```
+
+Point a browser or `curl --socks5-hostname 127.0.0.1:1080` at the proxy. `forward.rule_edit` changes a rule; an open forward keeps its old settings until it is opened again. `forward.rule_remove` deletes a rule and closes its forward. A host keeps at most 16 rules. They are stored in `hosts.json` with the host and hold no secrets.
+
+Rules marked `auto_start` open when `host.connect` brings up a managed connection, and the `host.connect` reply lists each one's result. A rule that cannot open stays closed and reports why, and the connection still succeeds. `host.disconnect` closes every forward on the host. Forwards listen on this machine's loopback address only; listening on every interface (`expose`) needs the `approve` scope.
+
+Before asking ssh for a forward, Seyal checks the local port. If it is taken, the call fails with `port_in_use` and names the holder, either another Seyal forward or the process and its pid, and nothing opens. The same host, kind and port asked twice is `conflict`. `forward.list` lists what is open, and `"include_ended":true` adds the most recent forwards that closed or failed, with the reason.
+
+Forwards ride the host's managed ssh connection and run no command on the remote machine. If Seyal ends without closing them, for example after a crash, the next start cancels them through the old connection. `forward.list` with `include_ended` reports each one with the reason `stale_after_restart`. Revoking an agent's grant closes the forwards that agent opened, including ones it opened from a rule; forwards you opened stay open.
 
 **Not in release 2026.12.16.** A call made with a token keeps that token's limits on the other machine. It holds the same scopes there and can run only the action you named. If the token is limited to some sessions, panes or hosts here, it reaches none on the other machine. A token also cannot use the other machine's clipboard, erase its timeline or change its key bindings. Update Seyal on both machines: an older one answers such a call with `missing_feature` and runs nothing. Calls you make yourself from the window or a terminal outside Seyal work with either version.
 

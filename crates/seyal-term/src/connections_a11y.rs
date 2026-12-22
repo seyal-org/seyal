@@ -2,7 +2,8 @@
 
 use super::{
     A11Y_CONNECTIONS, A11Y_CONNECTIONS_ADD, A11Y_CONNECTIONS_IMPORT, A11Y_CONNECTIONS_IMPORT_VIEW,
-    A11Y_CONNECTIONS_SEARCH, A11Y_CONNECTIONS_SSH, A11Y_HOST_CHIP, App, Overlay, Target, items,
+    A11Y_CONNECTIONS_SEARCH, A11Y_CONNECTIONS_SSH, A11Y_HOST_CHIP, A11Y_STRIDE, App, FAVORITE_SLOT,
+    Overlay, Target, items,
 };
 
 impl App {
@@ -14,6 +15,9 @@ impl App {
                 label: "Import from SSH Config".into(),
                 rows: self.accessible_ssh_import(view, A11Y_CONNECTIONS_IMPORT_VIEW),
             };
+        }
+        if let Some(view) = &self.conn.forwards {
+            return self.accessible_forwards(view);
         }
         let all = items(self);
         let mut rows = Vec::new();
@@ -43,7 +47,7 @@ impl App {
             if !item.section.title.is_empty() {
                 name.push_str(&format!(", in {}", item.section.title));
             }
-            let base = A11Y_CONNECTIONS + 1 + (index as u64) * 4;
+            let base = A11Y_CONNECTIONS + 1 + (index as u64) * A11Y_STRIDE;
             rows.push((base, name, index == self.selected));
             for (k, action) in item.actions().into_iter().enumerate() {
                 rows.push((
@@ -52,15 +56,19 @@ impl App {
                     false,
                 ));
             }
-            // The fourth slot of a saved host's row is its favorite toggle (rows offer at most
-            // two actions).
+            // The last slot of a saved host's row is its favorite toggle (rows offer at most
+            // three actions).
             if item.id.is_some() {
                 let verb = if item.favorite {
                     "Remove from Favorites"
                 } else {
                     "Add to Favorites"
                 };
-                rows.push((base + 3, format!("{verb}: {}", item.label), false));
+                rows.push((
+                    base + FAVORITE_SLOT,
+                    format!("{verb}: {}", item.label),
+                    false,
+                ));
             }
         }
         rows.insert(
@@ -101,7 +109,11 @@ impl App {
             label: "Host".into(),
             rows: vec![(
                 A11Y_HOST_CHIP,
-                format!("Host {}. Opens Connections", chip.label),
+                match chip.forwards {
+                    0 => format!("Host {}. Opens Connections", chip.label),
+                    1 => format!("Host {}, 1 forward open. Opens Connections", chip.label),
+                    n => format!("Host {}, {n} forwards open. Opens Connections", chip.label),
+                },
                 self.overlay == Overlay::Connections,
             )],
         }
@@ -135,6 +147,11 @@ impl App {
             self.sync();
             return true;
         }
+        if self.conn.forwards.is_some() {
+            let took = self.accessible_forwards_click(node);
+            self.sync();
+            return took;
+        }
         if self.conn.import.is_some() {
             if let Some(slot) = node.0.checked_sub(A11Y_CONNECTIONS_IMPORT_VIEW) {
                 self.accessible_ssh_import_click(slot);
@@ -146,12 +163,12 @@ impl App {
             return false;
         };
         let all = items(self);
-        let Some(item) = all.get((slot / 4) as usize) else {
+        let Some(item) = all.get((slot / A11Y_STRIDE) as usize) else {
             return false;
         };
         let actions = item.actions();
-        let k = (slot % 4) as usize;
-        if k == 3 {
+        let k = (slot % A11Y_STRIDE) as usize;
+        if k == FAVORITE_SLOT as usize {
             if let Some(id) = item.id.clone() {
                 self.toggle_connection_favorite(&id);
                 self.sync();
