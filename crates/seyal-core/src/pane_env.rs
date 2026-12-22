@@ -23,8 +23,8 @@ const TOKEN_TTL_SECS: u64 = 30 * 24 * 3600;
 
 /// Default of `terminal.pane_env`. Claude Code shows an image preview only when the terminal's
 /// name is on its list; `CLAUDE_CODE_FORCE_TERMINAL_IMAGES` is its own switch for the rest, which
-/// Seyal can draw. Codex picks its image and notification support from `TERM_PROGRAM` alone and
-/// has no switch; Seyal draws Kitty graphics (including virtual placements) and raises OSC 9
+/// Seyal can draw. Codex picks its image support from `TERM_PROGRAM` alone (its notification method has a
+/// setting, `auto` by default); Seyal draws Kitty graphics (including virtual placements) and raises OSC 9
 /// notifications, which is what it expects of `ghostty`.
 pub(crate) const DEFAULT_PANE_ENV: &str =
     "CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1,TERM_PROGRAM=ghostty";
