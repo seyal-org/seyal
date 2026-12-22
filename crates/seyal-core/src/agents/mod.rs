@@ -767,8 +767,22 @@ impl Runtime {
         Ok(())
     }
 
+    /// Whether `force` (accept merging into a person's text) is honoured: only for a person. A
+    /// token, an MCP grant or a pane's own token is automation and gets `denied`.
+    pub(crate) fn force_allowed(force: bool) -> Result<bool, ErrorBody> {
+        let caller = crate::access::current();
+        if force && (caller.restricted() || !caller.has("approve")) {
+            return Err(err(
+                "denied",
+                "force merges text into a person's draft and is only for a person (it needs the approve scope)",
+            ));
+        }
+        Ok(force)
+    }
+
     /// Refuses to type over a person's draft unless forced.
     pub(crate) fn x_human_check(&self, sid: &str, force: bool) -> Result<(), ErrorBody> {
+        let force = Self::force_allowed(force)?;
         let s = self.get(sid)?;
         if !force && s.human_idle().is_some_and(|d| d < HUMAN_GRACE) {
             return Err(err(
