@@ -26,7 +26,9 @@ const MAX_TAIL: usize = 200;
 pub const GENERIC: &str = "generic";
 
 mod generic_rules;
+mod input;
 mod kind_rules;
+pub use input::{Draft, InputProfile, read_draft};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rule {
@@ -301,6 +303,10 @@ pub struct KindManifest {
     /// Where this kind's transcript may be read from and which lines are assistant text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transcript: Option<TranscriptProfile>,
+    /// Where this kind's input line is and what on it is a hint, not a person's draft. Fields it
+    /// leaves empty come from the shared `generic` entry, then from the built-in defaults.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input: Option<InputProfile>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -507,6 +513,7 @@ impl Manifest {
     pub fn builtin() -> Manifest {
         let generic = KindManifest {
             rules: generic_rules::rules(),
+            input: Some(generic_rules::input()),
             ..Default::default()
         };
         let claude = KindManifest {
@@ -654,6 +661,19 @@ impl Manifest {
         }
     }
 
+    /// The input profile for `kind`: its own over the shared one over the built-in defaults.
+    pub fn input_for(&self, kind: &str) -> InputProfile {
+        let shared = self
+            .kinds
+            .get(GENERIC)
+            .and_then(|g| g.input.as_ref())
+            .map_or_else(generic_rules::input, |g| g.over(&generic_rules::input()));
+        self.kinds
+            .get(kind)
+            .and_then(|k| k.input.as_ref())
+            .map_or(shared.clone(), |k| k.over(&shared))
+    }
+
     /// The rules that read `kind`'s screen, in order, each with where it comes from: the kind's
     /// own (`"kind"`), then each shared rule it neither replaces (an own rule with that `id`) nor
     /// drops (`drop_rules`, `"*"` for all). A kind with no entry reads the shared rules alone.
@@ -746,6 +766,9 @@ impl Manifest {
                 return Err(format!(
                     "{k}: resume is a prefix; the id is appended, no {{}}"
                 ));
+            }
+            if let Some(input) = &m.input {
+                input.validate().map_err(|e| format!("{k}: {e}"))?;
             }
             for rule in &m.rules {
                 s(&rule.id, "rule id")?;
@@ -1528,6 +1551,11 @@ impl Loaded {
                 rule_hits(rule, &joined, &glued, last)
             })
             .count()
+    }
+
+    /// Whether `screen` shows a person's unsent text on the input line of `kind`.
+    pub fn draft(&self, kind: &str, screen: &seyal_protocol::screen::Screen) -> Draft {
+        read_draft(screen, &self.manifest.input_for(kind))
     }
 
     pub fn kind(&self, kind: &str) -> Option<&KindManifest> {
