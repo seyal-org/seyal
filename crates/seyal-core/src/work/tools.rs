@@ -24,8 +24,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::platform::clip;
+use crate::platform::now_ms;
 use crate::runtime::str_arg;
-use crate::work::now_ms;
 use crate::{
     access,
     runtime::{ActionSpec, CallResult, Runtime, err},

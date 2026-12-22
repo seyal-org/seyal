@@ -20,9 +20,9 @@ use seyal_protocol::limits::{
     DIAGNOSTICS_INLINE_TEXT_CHARS as INLINE_TEXT_CHARS,
 };
 
+use crate::platform::now_ms;
 use crate::redact::scrub;
 use crate::runtime::{CallResult, Runtime, err};
-use crate::work::now_ms;
 
 /// Room kept below the budget for the cut markers and the note added after measuring.
 const MARKER_ROOM: usize = 512;

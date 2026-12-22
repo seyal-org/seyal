@@ -16,10 +16,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::platform::clip;
+use crate::platform::now_ms;
 use crate::redact::scrub;
 use crate::runtime::families::{clear_inflight, digest, mark_inflight};
 use crate::runtime::str_arg;
-use crate::work::now_ms;
 use crate::{
     access::{self, Caller},
     runtime::{ActionSpec, CallResult, Runtime, err},
@@ -954,16 +954,16 @@ mod tests {
         let creator = Some(caller);
         assert!(creator_live(&rt, &creator));
         assert!(run_as(&rt, &creator, "session.list", json!({})).is_ok());
-        for g in rt.rx.tokens.locked().items.iter_mut() {
+        for g in rt.st.tokens.locked().items.iter_mut() {
             g.expires = crate::security::token::now();
         }
         assert!(!creator_live(&rt, &creator));
         // A token from another policy revision is as dead as an expired one for stored work.
-        for g in rt.rx.tokens.locked().items.iter_mut() {
+        for g in rt.st.tokens.locked().items.iter_mut() {
             g.expires = crate::security::token::now() + 600;
         }
         assert!(creator_live(&rt, &creator));
-        for g in rt.rx.tokens.locked().items.iter_mut() {
+        for g in rt.st.tokens.locked().items.iter_mut() {
             g.policy_revision = Some(crate::policy::POLICY_REVISION + 1);
         }
         assert!(!creator_live(&rt, &creator));

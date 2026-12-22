@@ -17,8 +17,8 @@ use crate::childenv::run_bounded;
 use crate::gitsafe::git;
 use crate::gitsafe::tree_state;
 use crate::platform::clip;
+use crate::platform::now_ms;
 use crate::runtime::str_arg;
-use crate::work::now_ms;
 use crate::{
     proto::ErrorBody,
     runtime::{ActionSpec, CallResult, Runtime, err},

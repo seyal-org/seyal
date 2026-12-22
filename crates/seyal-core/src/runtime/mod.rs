@@ -710,10 +710,10 @@ impl Runtime {
     /// The token table, validated first if a panic poisoned its lock (see `Tokens::revalidate`).
     /// Every use that decides access goes through here, so a poisoned table is never served as is.
     pub(crate) fn tokens(&self) -> crate::lockrank::RankGuard<'_, crate::security::token::Tokens> {
-        let mut g = self.rx.tokens.locked();
-        if self.rx.tokens.is_poisoned() {
+        let mut g = self.st.tokens.locked();
+        if self.st.tokens.is_poisoned() {
             g.revalidate();
-            self.rx.tokens.clear_poison();
+            self.st.tokens.clear_poison();
         }
         g
     }
@@ -892,7 +892,7 @@ impl Runtime {
     /// and approvals are dropped (a person approves again), so interrupted state never grants.
     pub(crate) fn repair_poisoned_locks(&self) -> Vec<&'static str> {
         let mut out = vec![];
-        if self.rx.tokens.is_poisoned() {
+        if self.st.tokens.is_poisoned() {
             drop(self.tokens());
             out.push("tokens");
         }

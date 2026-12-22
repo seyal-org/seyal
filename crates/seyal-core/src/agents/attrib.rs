@@ -17,9 +17,9 @@ use crate::childenv::run_bounded;
 use crate::gitsafe::git;
 use crate::gitsafe::tree_state;
 use crate::platform::clip;
+use crate::platform::now_ms;
 use crate::runtime::str_arg;
 use crate::runtime::{ActionSpec, CallResult, Runtime, err};
-use crate::work::now_ms;
 
 /// Agent ages are whole seconds, so a start time may read up to a second late.
 const AGE_SLACK_MS: u64 = 1000;

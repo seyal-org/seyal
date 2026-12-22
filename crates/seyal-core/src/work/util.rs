@@ -2,13 +2,6 @@
 
 use super::*;
 
-pub fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
-}
-
 pub(crate) fn text(what: &str, s: &str, max: usize) -> R<()> {
     if s.trim().is_empty() {
         return fail("invalid_params", format!("{what} must not be empty"));

@@ -10,10 +10,10 @@ use serde_json::{Map, Value, json};
 
 use crate::events::sched::{self, New};
 use crate::platform::clip;
+use crate::platform::now_ms;
 use crate::runtime::call_low;
 use crate::runtime::str_arg;
 use crate::runtime::{ActionSpec, CallResult, Runtime, err};
-use crate::work::now_ms;
 
 pub const SPECS: &[ActionSpec] = &[
     ActionSpec {
@@ -157,7 +157,7 @@ mod lane_tests {
             pool::submit_in(Class::Subscription, hold(release.clone())).unwrap();
         }
         rt.emit("session.created", json!({"session": "sx"}));
-        let fired = fire_subs(&rt, crate::work::now_ms(), false);
+        let fired = fire_subs(&rt, crate::platform::now_ms(), false);
         assert_eq!(fired[0]["skipped"], "worker pool busy", "{fired:?}");
         assert_eq!(sub_state(&rt, &id), before, "nothing recorded");
         release.store(true, Ordering::SeqCst);
@@ -169,7 +169,7 @@ mod lane_tests {
             );
             std::thread::sleep(Duration::from_millis(5));
         }
-        let fired = fire_subs(&rt, crate::work::now_ms(), true);
+        let fired = fire_subs(&rt, crate::platform::now_ms(), true);
         assert_eq!(fired[0]["ok"], true, "{fired:?}");
         assert_eq!(sub_state(&rt, &id).0, 1);
     }
