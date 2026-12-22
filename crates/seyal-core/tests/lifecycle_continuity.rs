@@ -630,3 +630,179 @@ fn an_interrupted_layout_write_restores_the_last_complete_layout_with_nothing_re
         rt.shutdown(Duration::from_secs(5));
     }
 }
+
+/// Reports a fresh record for `session`, as the program running in it would.
+fn report(rt: &Arc<Runtime>, d: &Path, session: &str) -> String {
+    let cwd = std::fs::canonicalize(d).unwrap().display().to_string();
+    rt.call(
+        "resume.report",
+        json!({"session": session, "exe": d.join("prog").display().to_string(), "cwd": cwd, "args": []}),
+    )
+    .unwrap()["record"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+/// Every human-input action ends the offer when the person uses it.
+#[test]
+fn each_human_input_action_drops_the_resume_record() {
+    type Params = fn(&str) -> Value;
+    let cases: [(&str, Params); 5] = [
+        ("session.send_key", |s| json!({"session": s, "key": "a"})),
+        ("session.type_text", |s| json!({"session": s, "text": "x"})),
+        ("session.paste", |s| json!({"session": s, "text": "x"})),
+        (
+            "session.paste_image",
+            |s| json!({"session": s, "path": "/tmp/shot.png"}),
+        ),
+        (
+            "session.insert_path",
+            |s| json!({"session": s, "path": "/tmp"}),
+        ),
+    ];
+    for (method, params) in cases {
+        let (d, session, ran) = restored_with_record(&format!(
+            "continuity-input-{}",
+            method.trim_start_matches("session.")
+        ));
+        let rt = rt_in(&d);
+        rt.cold_restore();
+        assert_eq!(records_for(&rt, &session).len(), 1, "{method}");
+        rt.call(method, params(&session)).unwrap();
+        assert!(
+            records_for(&rt, &session).is_empty(),
+            "{method} kept the offer"
+        );
+        assert_eq!(
+            of_in(&continuity(&rt), &session),
+            "restored_layout",
+            "{method}"
+        );
+        assert!(!ran.exists(), "{method} started the program");
+        rt.shutdown(Duration::from_secs(5));
+    }
+}
+
+/// Agents and tools are not the person: MCP (an action allowlist), a pane token (one session) and
+/// a grant typing into a restored pane leave the person's offer alone.
+#[test]
+fn input_from_a_restricted_caller_does_not_drop_the_resume_record() {
+    use seyal_core::access::{Caller, with_caller};
+    let (d, session, _) = restored_with_record("continuity-input-restricted");
+    let rt = rt_in(&d);
+    rt.cold_restore();
+    let callers = [
+        (
+            "action allowlist",
+            Caller {
+                actions: Some(vec![
+                    "session.send_key".into(),
+                    "session.type_text".into(),
+                    "session.paste".into(),
+                ]),
+                ..Caller::full()
+            },
+        ),
+        (
+            "one session",
+            Caller {
+                sessions: Some(vec![session.clone()]),
+                ..Caller::full()
+            },
+        ),
+        (
+            "grant",
+            Caller {
+                remote_grant: true,
+                ..Caller::full()
+            },
+        ),
+    ];
+    for (who, caller) in callers {
+        with_caller(Some(caller), || {
+            for (method, params) in [
+                (
+                    "session.send_key",
+                    json!({"session": session, "key": "Enter"}),
+                ),
+                (
+                    "session.type_text",
+                    json!({"session": session, "text": "x"}),
+                ),
+                ("session.paste", json!({"session": session, "text": "x"})),
+            ] {
+                rt.call(method, params)
+                    .unwrap_or_else(|e| panic!("{who} {method}: {}", e.message));
+            }
+        });
+        assert_eq!(
+            records_for(&rt, &session).len(),
+            1,
+            "{who} dropped the offer"
+        );
+        assert_eq!(
+            of_in(&continuity(&rt), &session),
+            "agent_unavailable",
+            "{who}"
+        );
+    }
+    // The person's own keystroke still ends it.
+    rt.call("session.send_key", json!({"session": session, "key": "a"}))
+        .unwrap();
+    assert!(records_for(&rt, &session).is_empty());
+    rt.shutdown(Duration::from_secs(5));
+}
+
+/// A record reported after the restore belongs to a program running there now: typing into it
+/// must not drop it, whether it was started by resume or by anything else.
+#[test]
+fn a_record_reported_after_the_restore_survives_the_first_keystroke() {
+    // Resume, the resumed program reports, the person types.
+    let (d, session, ran) = restored_with_record("continuity-resume-report");
+    let rt = rt_in(&d);
+    rt.cold_restore();
+    let rec = records_for(&rt, &session)[0]["record"].clone();
+    rt.call(
+        "resume.run",
+        json!({"record": rec, "session": session, "confirm": true}),
+    )
+    .unwrap();
+    wait_file(&ran);
+    let fresh = report(&rt, &d, &session);
+    rt.call(
+        "session.type_text",
+        json!({"session": session, "text": "x"}),
+    )
+    .unwrap();
+    assert!(
+        records_for(&rt, &session)
+            .iter()
+            .any(|r| r["record"] == fresh.as_str()),
+        "typing in the resumed program dropped what it reported"
+    );
+    rt.shutdown(Duration::from_secs(5));
+
+    // Something else started a program in the untouched pane; it reports; the person types.
+    let (d, session, _) = restored_with_record("continuity-report-type");
+    let rt = rt_in(&d);
+    rt.cold_restore();
+    rt.call(
+        "session.send_text",
+        json!({"session": session, "text": "true\n"}),
+    )
+    .unwrap();
+    let fresh = report(&rt, &d, &session);
+    rt.call(
+        "session.type_text",
+        json!({"session": session, "text": "x"}),
+    )
+    .unwrap();
+    assert!(
+        records_for(&rt, &session)
+            .iter()
+            .any(|r| r["record"] == fresh.as_str()),
+        "typing dropped a record reported after the restore"
+    );
+    rt.shutdown(Duration::from_secs(5));
+}

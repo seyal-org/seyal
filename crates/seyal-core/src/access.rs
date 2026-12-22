@@ -475,6 +475,12 @@ impl Caller {
 /// refuses them, so a bridged or stored call is refused too.
 const KEY_CHANGES: &[&str] = &["keys.bind", "keys.unbind", "keys.reset", "keys.preset"];
 
+/// Whether `caller` acts for the person: the embedding app, or a connection holding everything
+/// with no grant (the window or the CLI). MCP (a profile), plugins, grants and pane tokens do not.
+pub(crate) fn acts_for_person(caller: &Caller) -> bool {
+    caller.unlimited()
+}
+
 /// Whether `method` is refused to `caller` whatever it names, because only a person may do it.
 pub(crate) fn person_only(caller: &Caller, method: &str) -> bool {
     caller.is_grant() && KEY_CHANGES.contains(&method)

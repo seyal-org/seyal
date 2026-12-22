@@ -377,13 +377,21 @@ pub fn on_restored(rt: &Arc<Runtime>, session: &str) {
     }
 }
 
-/// Called on human input (typing, keys, paste, dropped paths). The first one in a restored pane
-/// means the person carried on in the new shell: its resume records are dropped for every window
-/// and saved, so no later window offers them. Automated input does not call this. Every other
-/// keystroke costs one set lookup.
+/// Called after human input (typing, keys, paste, dropped paths). The first one in a restored
+/// pane means the person carried on in the new shell: its resume records are dropped for every
+/// window and saved, so no later window offers them. Only a person counts: the app or the CLI
+/// (an unlimited caller, see [`crate::access::acts_for_person`]). `session.send_text`, agent
+/// prompts, and MCP, plugin, grant or pane-token callers of the same actions leave the offer. After
+/// the first input every keystroke costs one set lookup.
 pub fn on_first_input(rt: &Runtime, session: &str) {
-    if !rt.st.restored_untouched.locked().remove(session) {
-        return;
+    {
+        let mut untouched = rt.st.restored_untouched.locked();
+        if !untouched.contains(session)
+            || !crate::access::acts_for_person(&crate::access::current())
+        {
+            return;
+        }
+        untouched.remove(session);
     }
     let records = {
         let mut g = rt.more.d.locked();
@@ -669,6 +677,9 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 },
             );
             drop(g);
+            // A program running in the pane now reported how to resume it: that record is
+            // current, so the person's first keystroke there must not drop it.
+            rt.st.restored_untouched.locked().remove(session);
             rt.more.save();
             Ok(
                 json!({"record": r.id, "source": "claimed", "expires_ms": r.expires_ms, "validated": true}),
