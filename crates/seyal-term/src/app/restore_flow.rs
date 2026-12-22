@@ -113,22 +113,31 @@ impl App {
         let Some((offer, at)) = self.restore_offer.as_mut() else {
             return;
         };
-        let shown = offer.items.get(*at).map(|i| i.session.clone());
         drop_ended(offer, *at, notices);
-        let moved = offer.items.get(*at).map(|i| &i.session) != shown.as_ref();
-        match self.confirm.as_ref().map(|c| c.action == "resume.run") {
-            // Its own card asks about a program that is no longer offered: ask about the next.
-            Some(true) if moved => {
+        let current = offer.items.get(*at).map(|i| i.session.clone());
+        // The session of the resume card the window holds, if it holds one.
+        let card = self
+            .confirm
+            .as_ref()
+            .filter(|c| c.action == "resume.run")
+            .map(|c| c.params["session"].as_str().unwrap_or_default().to_owned());
+        let other_card = self.confirm.is_some() && card.is_none();
+        match self.overlay {
+            // Its own card is on screen and asks about a program that is no longer offered: ask
+            // about the next.
+            Overlay::Confirm if card.is_some() && card != current => {
                 self.confirm = None;
                 self.set_overlay(Overlay::None);
                 self.show_resume_card();
             }
-            // Its own card is current, or another question is on screen: leave it.
-            Some(_) => {}
-            // Nothing asks (another card took the resume card's place and was answered): ask
-            // again about the program still waiting, once no overlay is open or closing.
-            None if self.overlay == Overlay::None => self.show_resume_card(),
-            None => {}
+            // Nothing is on screen: another question (a card, or the quit dialog over the resume
+            // card) took its place and was answered. Ask again about the program still waiting.
+            Overlay::None if !other_card => {
+                self.confirm = None;
+                self.show_resume_card();
+            }
+            // Its own card is current, or another question is on screen or closing: leave it.
+            _ => {}
         }
     }
 

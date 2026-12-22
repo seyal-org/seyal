@@ -396,3 +396,63 @@ fn pruning_the_offer_never_replaces_another_question_on_screen() {
     assert_eq!(card.params["session"], second.as_str());
     assert!(!ran.exists());
 }
+
+#[test]
+fn pruning_the_offer_never_closes_the_quit_dialog_over_the_card() {
+    let (rt, sessions, ran) = runtime_with_resume_records(2);
+    let (mut a, mut b) = (
+        App::with_runtime(None, rt.clone()),
+        App::with_runtime(None, rt),
+    );
+    // Something is running, so closing the window asks first.
+    let ws = b.call("layout.get", json!({}))["model"]["workspaces"][0]["id"].clone();
+    b.call(
+        "tab.create",
+        json!({"workspace": ws, "argv": ["/bin/sh", "-c", "sleep 30"]}),
+    );
+    let end = Instant::now() + Duration::from_secs(10);
+    while b.call("session.running", json!({}))["items"]
+        .as_array()
+        .is_none_or(Vec::is_empty)
+    {
+        assert!(Instant::now() < end, "the program never showed as running");
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    let data = poll(&mut b);
+    b.offer_resume(&data);
+    let first = b.confirm.as_ref().unwrap().params["session"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let second = sessions.iter().find(|s| **s != first).unwrap().clone();
+    // The person clicks the window's close button: the quit dialog opens over the card.
+    b.request_quit(quit::Verb::Close);
+    assert_eq!(b.overlay, Overlay::Quit);
+    assert!(b.quit.is_some());
+
+    poll(&mut a);
+    a.terminal_input("session.type_text", json!({"session": first, "text": "x"}));
+    let data = poll(&mut b);
+    b.offer_resume(&data);
+    assert_eq!(b.overlay, Overlay::Quit, "the poll closed the quit dialog");
+    assert!(b.quit.is_some(), "the poll closed the quit dialog");
+    let offer = &b.restore_offer.as_ref().unwrap().0;
+    assert_eq!(offer.items.len(), 1);
+    assert_eq!(offer.items[0].session, second);
+
+    // Cancel on the quit dialog, and its close has finished: the next poll asks about the program
+    // still waiting, not the one typed into.
+    b.finish_quit(quit::Outcome::Cancel);
+    b.overlay = Overlay::None;
+    b.popover_transition = None;
+    let data = poll(&mut b);
+    b.offer_resume(&data);
+    let card = b
+        .confirm
+        .as_ref()
+        .expect("the remaining program is asked about");
+    assert_eq!(card.action, "resume.run");
+    assert_eq!(card.params["session"], second.as_str());
+    assert_eq!(b.overlay, Overlay::Confirm);
+    assert!(!ran.exists());
+}
