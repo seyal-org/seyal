@@ -91,6 +91,9 @@ pub struct Staged {
     pub active: bool,
 }
 
+/// The most plugins staged at once (active or not); staging a new revision of one replaces it.
+pub const MAX_STAGED: usize = 64;
+
 #[derive(Default)]
 pub struct Plugins {
     pub items: Vec<Staged>,
@@ -412,6 +415,13 @@ impl Runtime {
             "plugin.stage" => {
                 let a: Stage = params(p)?;
                 validate(&a.manifest).map_err(|(c, e)| err(c, e))?;
+                // Refused before the approval request exists: a full store changes nothing.
+                {
+                    let pl = self.plugins.locked();
+                    if pl.items.len() >= MAX_STAGED && !pl.items.iter().any(|s| s.manifest.name == a.manifest.name) {
+                        return Err(err("busy", format!("{MAX_STAGED} plugins are staged; remove one first")));
+                    }
+                }
                 let detail = approval_detail(&a.manifest).map_err(|e| err("invalid_params", e))?;
                 let review = self.approval_review("plugin.activate", &json!({"name": a.manifest.name}), None);
                 let req = self.request_create_reviewed(json!({"kind":"approve","title":format!("Activate plugin {} {}", a.manifest.name, a.manifest.version),"detail":detail,"timeout_ms":3_600_000}), review)?;
@@ -461,7 +471,7 @@ impl Runtime {
                 }
                 Ok(json!({"name": a.name, "migrated": migrated.map(|(f, t)| json!({"from": f, "to": t}))}))
             }
-            "plugin.list" => Ok(json!(self.plugins.locked().items.iter().map(|s| json!({"name": s.manifest.name, "version": s.manifest.version, "active": s.active, "request": s.request, "hooks": s.manifest.hooks, "actions": s.manifest.actions, "panes": s.manifest.panes, "platforms": s.manifest.platforms, "permissions": required_permissions(&s.manifest), "state_version": s.manifest.state_version})).collect::<Vec<_>>())),
+            "plugin.list" => crate::paging::listing(self.plugins.locked().items.iter().map(|s| json!({"name": s.manifest.name, "version": s.manifest.version, "active": s.active, "request": s.request, "hooks": s.manifest.hooks, "actions": s.manifest.actions, "panes": s.manifest.panes, "platforms": s.manifest.platforms, "permissions": required_permissions(&s.manifest), "state_version": s.manifest.state_version})).collect(), params(p)?),
             "plugin.remove" => {
                 let a: Name = params(p)?;
                 let mut pl = self.plugins.locked();

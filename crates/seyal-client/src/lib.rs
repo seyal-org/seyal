@@ -56,6 +56,8 @@ const AUTO_PAGED_LISTINGS: &[&str] = &[
     "inbox.list",
     "request.list",
     "agent.list",
+    "checkpoint.list",
+    "plugin.list",
 ];
 
 /// The service API as typed calls. Implemented by the socket [`Client`] and by the embedded
