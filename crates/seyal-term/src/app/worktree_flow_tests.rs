@@ -92,8 +92,10 @@ fn tab_count(app: &mut App) -> usize {
 
 /// Opens the form and waits until Core's list has `repositories` entries (a pane's folder is read
 /// from its process, which can lag the pane).
+/// Opens the form once Core lists `repositories` (pane folders are discovered asynchronously, so a
+/// loaded machine can take a while). Fails loudly rather than handing a half-ready form to the test.
 fn open_form(app: &mut App, action: &str, repositories: usize) {
-    let end = Instant::now() + Duration::from_secs(10);
+    let end = Instant::now() + Duration::from_secs(60);
     loop {
         app.form = None;
         app.open_palette_for(action);
@@ -103,9 +105,13 @@ fn open_form(app: &mut App, action: &str, repositories: usize) {
             .as_ref()
             .and_then(|f| f.fields.iter().find(|f| f.key == "repo"))
             .map_or(0, |f| f.options().len());
-        if have >= repositories || Instant::now() > end {
+        if have >= repositories {
             return;
         }
+        assert!(
+            Instant::now() < end,
+            "{action}: {have} of {repositories} repositories listed after 60 s"
+        );
         std::thread::sleep(Duration::from_millis(50));
     }
 }
