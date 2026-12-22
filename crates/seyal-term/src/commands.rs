@@ -140,32 +140,88 @@ impl App {
         }
     }
 
-    /// Tells the person something went wrong, in words. It pops up unless toasts are off, stays
-    /// until dismissed, is announced, and is kept in the notification centre.
-    pub(super) fn toast(&mut self, message: impl Into<String>) {
+    /// Something the person asked for did not happen. `title` names the action ("Couldn't
+    /// paste"); `message` says why. It pops up unless toasts are off, stays until dismissed, is
+    /// announced, and is kept in the notification centre. The same failure again is one toast
+    /// with a count.
+    pub(super) fn failed(&mut self, title: &str, message: impl Into<String>) {
         let message = message.into();
-        self.notify_error(&message, None);
+        let (text, _) = super::notices::failure("", "", &message);
+        self.notify_error(title, &text, None);
     }
 
-    /// A failed call: Core's message as the headline, the code behind a disclosure.
-    pub(super) fn fail(&mut self, code: &str, message: &str) {
-        let (text, detail) = super::notices::failure("", code, message);
-        self.notify_error(&text, detail);
+    /// The toast title for a failed registry action: the catalogue's own title for it
+    /// ("Couldn't run Keep Mac Awake"), else its id.
+    pub(super) fn failure_title(&self, action: &str) -> String {
+        let title = self.action_titles.get(action);
+        if title.is_none() {
+            // Never wait for the service here: one background read fills the cache, and
+            // until it has, the action id stands in for the title.
+            self.action_titles.fill_in_background(self.rt.clone());
+        }
+        super::notices::failure_title(title.as_deref(), action)
     }
 
-    pub(super) fn notify_error(&mut self, text: &str, detail: Option<String>) {
-        self.notices
-            .push(super::notices::Level::Error, text, detail, Instant::now());
-        if self.toast_mode != super::notices::Mode::Off {
-            self.announce(format!("Error. {text}"));
+    /// A failed call: the catalogue title of the action, Core's message as the headline, the
+    /// code behind a disclosure.
+    pub(super) fn fail(&mut self, action: &str, code: &str, message: &str) {
+        let (text, detail) = super::notices::failure(action, code, message);
+        let title = self.failure_title(action);
+        self.notify_error(&title, &text, detail);
+    }
+
+    /// An action of the person's was dropped because Seyal could not take it now. One merged
+    /// toast, so a burst of clicks does not stack.
+    pub(super) fn busy(&mut self, title: &str, kind: &'static str) {
+        super::diagnostics::note(kind, title);
+        self.failed(title, "Seyal is busy. Try again in a moment.");
+    }
+
+    pub(super) fn notify_error(&mut self, title: &str, text: &str, detail: Option<String>) {
+        let id = self.notices.push_titled(
+            super::notices::Level::Error,
+            Some(title),
+            text,
+            detail,
+            Instant::now(),
+        );
+        if self.toast_mode != super::notices::Mode::Off
+            && self.notices.should_announce(id, Instant::now())
+        {
+            self.announce(format!("{title}. {text}"));
         }
         self.force_dirty = true;
+    }
+
+    /// An internal race or back-pressure event nobody can act on: it goes to diagnostics, not the
+    /// screen (see `diagnostics::note`).
+    pub(super) fn internal(&mut self, kind: &'static str, detail: &str) {
+        super::diagnostics::note(kind, detail);
+    }
+
+    /// Typed input was really lost (a full queue, a dropped paste, a session that ended):
+    /// diagnostics, plus one hint with the reason that repeats merge into.
+    pub(super) fn input_lost(&mut self, kind: &'static str, reason: &str) {
+        super::diagnostics::note(kind, reason);
+        let reason = crate::app::text_safe::clean(reason);
+        let reason: String = reason
+            .trim()
+            .trim_end_matches('.')
+            .chars()
+            .take(80)
+            .collect();
+        self.confirm(if reason.is_empty() {
+            super::notices::LOST_INPUT.to_owned()
+        } else {
+            format!("{}: {reason}", super::notices::LOST_INPUT)
+        });
     }
 
     /// Feedback for something the person just did. Shown briefly under `important` and `all`;
     /// never kept in the notification centre or counted as unseen.
     pub(super) fn confirm(&mut self, message: impl Into<String>) {
         let message = message.into();
+        self.notices.calm = self.reduced_motion || self.os_reduced_motion;
         self.notices.push(
             super::notices::Level::Transient,
             &message,
@@ -184,7 +240,8 @@ impl App {
                 error["code"].as_str().unwrap_or("error"),
                 message.unwrap_or("That did not work"),
             );
-            self.notify_error(&text, detail);
+            let title = self.failure_title(name);
+            self.notify_error(&title, &text, detail);
         } else {
             self.after_action(name, value);
         }
@@ -294,7 +351,7 @@ impl App {
                     }
                     self.force_dirty = true;
                 }
-                Err(e) => self.fail(&e.code, &e.message),
+                Err(e) => self.fail("attention.jump", &e.code, &e.message),
             },
             Command::ToggleInbox => self.show_notifications(),
             Command::ToggleConnections => self.toggle_connections(),
@@ -328,23 +385,18 @@ impl App {
                         self.settings();
                         self.confirm(format!("Font size {}", v["size"]));
                     }
-                    Err(e) => self.fail(&e.code, &e.message),
+                    Err(e) => self.fail("font.adjust", &e.code, &e.message),
                 }
             }
             Command::Find => self.open_find(),
             Command::ReopenClosed => self.action("pane.reopen", json!({})),
             Command::PopOutPane => self.action("pane.float_toggle", json!({"pane":self.focused})),
             Command::ToggleBroadcast => match self.rt.call("tab.broadcast", json!({})) {
-                Ok(v) => {
-                    let on = v["broadcast"] == true;
+                Ok(_) => {
+                    // The broadcast badge on every pane says so, and keeps saying it.
                     self.refresh_layout();
-                    self.confirm(if on {
-                        "Broadcast on · typing goes to every pane of this tab"
-                    } else {
-                        "Broadcast off"
-                    });
                 }
-                Err(e) => self.fail(&e.code, &e.message),
+                Err(e) => self.fail("tab.broadcast", &e.code, &e.message),
             },
             Command::ScrollLines(n) => self.scroll(session, json!({"lines":n})),
             Command::ScrollPages(n) => self.scroll(session, json!({"pages":n})),
@@ -361,7 +413,7 @@ impl App {
                         "session.prompt_jump",
                         json!({"session":session,"direction":direction}),
                     ) {
-                        self.fail(&e.code, &e.message);
+                        self.fail("session.prompt_jump", &e.code, &e.message);
                     }
                 }
             }
@@ -542,7 +594,7 @@ impl App {
             )
         {
             self.pending_link = None;
-            self.toast("Link changed under the pointer; not opened");
+            self.confirm("Link changed; not opened");
         }
         if pane_move_gesture(cfg!(target_os = "macos"), mods_of(self.modifiers)) {
             self.pane_drag = Some(pane_id);
@@ -818,5 +870,57 @@ mod tests {
             Some(BaseKey::PageUp)
         );
         assert_eq!(base_key(&WinitKey::Named(NamedKey::Enter)), None);
+    }
+}
+
+/// The catalogue titles of actions, read once off the UI thread. A lookup never calls the
+/// service: it answers from what has arrived, or nothing yet.
+#[derive(Clone, Default)]
+pub(super) struct TitleCache {
+    titles: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, String>>>,
+    started: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl TitleCache {
+    pub(super) fn get(&self, action: &str) -> Option<String> {
+        self.titles.try_lock().ok()?.get(action).cloned()
+    }
+
+    pub(super) fn fill_in_background(&self, rt: super::backend::Backend) {
+        if cfg!(test) || self.started.swap(true, std::sync::atomic::Ordering::AcqRel) {
+            return;
+        }
+        let cache = self.clone();
+        if std::thread::Builder::new()
+            .name("action-titles".into())
+            .spawn(move || cache.load(&rt))
+            .is_err()
+        {
+            self.started
+                .store(false, std::sync::atomic::Ordering::Release);
+        }
+    }
+
+    /// Reads the catalogue through `rt` (blocking: call it only off the UI thread).
+    pub(super) fn load(&self, rt: &super::backend::Backend) {
+        let Ok(listed) = rt.call("actions.list", json!({"presentation": true})) else {
+            self.started
+                .store(false, std::sync::atomic::Ordering::Release);
+            return;
+        };
+        let map = listed
+            .as_array()
+            .or(listed["actions"].as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|a| {
+                let id = a["name"].as_str().or(a["id"].as_str())?;
+                let title = a["presentation"]["title"]
+                    .as_str()
+                    .or(a["title"].as_str())?;
+                Some((id.to_owned(), title.to_owned()))
+            })
+            .collect();
+        *self.titles.lock().unwrap_or_else(|e| e.into_inner()) = map;
     }
 }

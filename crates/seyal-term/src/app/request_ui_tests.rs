@@ -163,26 +163,31 @@ fn a_set_aside_request_opens_again_from_its_row_in_the_notification_centre() {
 }
 
 #[test]
-fn with_toasts_off_nothing_opens_by_itself_but_the_mark_and_the_centre_still_show_it() {
+fn with_toasts_off_the_approval_card_still_opens_but_takes_no_keyboard_and_the_mark_still_shows_it()
+{
     let mut app = fresh();
     app.toast_mode = notices::Mode::Off;
     let id = approval(&app);
     app.reload_pending(false);
-    let before = app.last_announcement.clone();
     app.open_attention_if_allowed();
-    assert_eq!(app.overlay, Overlay::None, "no auto-open, no focus taken");
-    assert!(!app.attention_focused);
+    assert_eq!(
+        app.overlay,
+        Overlay::Attention,
+        "a decision is never hidden"
+    );
+    assert!(!app.attention_focused, "but it takes no focus mid-typing");
     assert!(app.attention_count() >= 1, "the badge counts it");
     assert!(
         app.centre_rows()
             .iter()
             .any(|r| r["request_id"] == id.as_str())
     );
-    // A notice: no pop-up, no announcement, but kept and counted.
-    app.toast("Something failed");
+    // A notice: no pop-up, no announcement of it, but kept and counted.
+    app.last_announcement.clear();
+    app.failed("Couldn\u{2019}t paste", "Something failed");
     app.confirm("Saved");
     assert!(app.popup_layout().is_empty());
-    assert_eq!(app.last_announcement, before, "silent");
+    assert_eq!(app.last_announcement, "", "silent");
     assert_eq!(app.notices.open_errors(), 1);
     assert!(
         app.attention_count() >= 2,
@@ -212,9 +217,11 @@ fn with_toasts_off_nothing_opens_by_itself_but_the_mark_and_the_centre_still_sho
 fn an_error_persists_until_dismissed_and_is_announced() {
     let mut app = fresh();
     app.toast_mode = notices::Mode::Important;
-    app.fail("not_found", "no such pane");
+    app.action_titles.load(&app.rt);
+    app.fail("pane.focus", "not_found", "no such pane");
     assert!(
-        app.last_announcement.starts_with("Error."),
+        app.last_announcement
+            .starts_with("Couldn\u{2019}t run Focus Pane."),
         "{}",
         app.last_announcement
     );
@@ -242,7 +249,7 @@ fn feedback_pops_up_under_important_and_all_fades_and_is_never_kept() {
     assert_eq!(app.popup_layout().len(), 1, "important shows feedback too");
     app.toast_mode = notices::Mode::All;
     assert_eq!(app.popup_layout().len(), 1);
-    let soon = Instant::now() + Duration::from_secs(notices::CONFIRMATION_SECS + 1);
+    let soon = Instant::now() + Duration::from_secs(10);
     assert!(app.notices.popups(notices::Mode::All, soon).is_empty());
     app.toast_mode = notices::Mode::Off;
     assert!(app.popup_layout().is_empty(), "off shows nothing");
@@ -516,11 +523,18 @@ fn the_card_and_the_paste_prompt_describe_every_control_to_a_screen_reader() {
 #[test]
 fn a_request_announcement_survives_terminal_output() {
     let mut app = fresh();
-    app.fail("not_found", "no such pane");
-    assert!(app.announcement_now().starts_with("Error."));
+    app.action_titles.load(&app.rt);
+    app.fail("pane.focus", "not_found", "no such pane");
+    assert!(
+        app.announcement_now()
+            .starts_with("Couldn\u{2019}t run Focus Pane.")
+    );
     // Terminal output replaces the throttled slot; the status still says the error.
     app.last_announcement = "$ ls".into();
-    assert!(app.announcement_now().starts_with("Error."));
+    assert!(
+        app.announcement_now()
+            .starts_with("Couldn\u{2019}t run Focus Pane.")
+    );
     app.priority_announcement = Some(("old".into(), Instant::now() - Duration::from_secs(60)));
     assert_eq!(app.announcement_now(), "$ ls", "a stale one gives way");
 }
@@ -677,7 +691,7 @@ fn the_inbox_opens_walks_and_rejects_with_the_keyboard_alone() {
 #[test]
 fn an_error_clears_from_the_inbox_and_the_empty_inbox_says_so() {
     let mut app = fresh();
-    app.toast("Something failed");
+    app.failed("Couldn\u{2019}t paste", "Something failed");
     app.open_bell();
     let entries = app.inbox_entries();
     assert_eq!(entries.len(), 1);
@@ -821,7 +835,11 @@ fn a_toast_goes_when_its_agent_no_longer_waits_and_stays_when_toasts_are_off() {
     app.notices.settle_attention(&[]);
     assert_eq!(app.popup_layout().len(), 1);
     app.toast_mode = notices::Mode::Off;
-    assert!(app.popup_layout().is_empty(), "off shows no toast");
+    assert_eq!(
+        app.popup_layout().len(),
+        1,
+        "an agent that needs you is never hidden"
+    );
 }
 
 fn alert(kind: &str, agent: &str) -> Value {
@@ -857,7 +875,12 @@ fn an_in_app_alert_toasts_by_kind_and_ui_toasts() {
         .collect();
     assert!(finished.iter().any(|t| t == "Finished"));
     app.toast_mode = notices::Mode::Off;
-    assert!(app.popup_layout().is_empty());
+    let off: Vec<String> = app.popup_layout().iter().map(|p| p.title.clone()).collect();
+    assert_eq!(
+        off,
+        ["Agent needs input"],
+        "off keeps only the agent that needs you"
+    );
     // Nothing of it is in the notification centre.
     assert_eq!(app.notices.recent().count(), 0);
 }

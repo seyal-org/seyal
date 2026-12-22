@@ -303,7 +303,6 @@ const THEME: &[(&str, &str)] = &[
 const CHANNEL: &[(&str, &str)] = &[
     ("in_app", "In the app"),
     ("system", "System notification"),
-    ("outer", "Outer terminal"),
     ("off", "Off"),
 ];
 /// `workspaces` is the older name of `tabs` and is not offered; a file that still says it keeps working.

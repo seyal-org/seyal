@@ -101,6 +101,8 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
         app.rt
             .call("config.reload", json!({}))
             .map_err(|e| format!("SEYAL_CONFIG: {}", e.message))?;
+        // The window's launch shows the first problem of the file on the status line.
+        app.config_note();
     }
     // Same font resolution as the live window (setting, else terminal config, else defaults), so
     // snapshots show what users see. `SEYAL_SNAPSHOT_FONT` pins a family for deterministic tests.
@@ -672,6 +674,11 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             } else {
                 return Err(format!("unknown key step {key}"));
             }
+        } else if step["close_pane"].as_bool() == Some(true) {
+            // The window's own close path (Cmd+W): a running program closes with the undo toast.
+            let pane = app.focused.clone();
+            app.request_pane_close(&pane);
+            app.refresh_layout();
         } else if let Some(action) = step["client_action"].as_str() {
             let mut client =
                 Client::connect(&snapshot_socket.path).map_err(|error| error.to_string())?;
@@ -713,10 +720,14 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 json!({"sent": false, "needs_confirm": true, "reasons": ["multiple lines"]});
             app.finish_paste(session, Some(text.to_owned()), Ok(reply));
         } else if let Some(text) = step["notice"].as_str() {
-            // A notice as the window raises it: `error` (with optional `detail`) or a confirmation.
+            // A notice as the window raises it: `error` (with `title` and optional `detail`) or a
+            // quick hint.
             let message = step["text"].as_str().unwrap_or("");
             if text == "error" {
-                app.notify_error(message, step["detail"].as_str().map(str::to_owned));
+                let title = step["title"]
+                    .as_str()
+                    .unwrap_or("Couldn\u{2019}t finish that");
+                app.notify_error(title, message, step["detail"].as_str().map(str::to_owned));
             } else {
                 app.confirm(message);
             }
@@ -780,6 +791,8 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             }
             if action == "request.create" {
                 app.replace_pending(|a| a.refresh_pending());
+                // As the window does when the request event arrives.
+                app.open_attention_if_allowed();
             }
         } else if let Some(destination) = step["open_host_pane"].as_str() {
             // The Open Pane path of the Connections popover, for a fixture host.

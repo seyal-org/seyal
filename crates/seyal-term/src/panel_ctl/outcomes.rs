@@ -82,7 +82,14 @@ impl App {
         match self.rt.call(method, json!({"key": key})) {
             // Hidden at once; for a snooze, the refresh `mark_attention` runs brings Core's end.
             Ok(_) => self.mark_attention(pane, key, Some(None)),
-            Err(error) => self.toast(error.message),
+            Err(error) => self.failed(
+                if snooze {
+                    "Couldn\u{2019}t snooze"
+                } else {
+                    "Couldn\u{2019}t clear"
+                },
+                error.message,
+            ),
         }
     }
 
@@ -90,7 +97,7 @@ impl App {
     pub(super) fn restore_attention(&mut self, pane: &str, key: &str) {
         match self.rt.call("inbox.restore", json!({"key": key})) {
             Ok(_) => self.mark_attention(pane, key, None),
-            Err(error) => self.toast(error.message),
+            Err(error) => self.failed("Couldn\u{2019}t restore", error.message),
         }
     }
 

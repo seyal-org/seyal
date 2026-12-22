@@ -8,8 +8,18 @@ use std::time::{Duration, Instant};
 
 use crate::app::kit::{self, ToastKind};
 
-/// How long action feedback stays on screen.
-pub(super) const CONFIRMATION_SECS: u64 = 4;
+/// A quick hint shows for this long plus [`HINT_PER_CHAR`] for each character: time to read it.
+const HINT_BASE: Duration = Duration::from_secs(2);
+const HINT_PER_CHAR: Duration = Duration::from_millis(60);
+/// With Reduce Motion on, a hint stays at least this long.
+const HINT_CALM_MIN: Duration = Duration::from_secs(5);
+
+/// How long the quick hint `text` stays on screen. `calm` is Reduce Motion: slower readers and
+/// fewer moving things mean it stays longer.
+pub(super) fn hint_lifetime(text: &str, calm: bool) -> Duration {
+    let own = HINT_BASE + HINT_PER_CHAR * text.chars().count() as u32;
+    if calm { own.max(HINT_CALM_MIN) } else { own }
+}
 /// How long news that an agent finished stays on screen (`ui.toasts = all`).
 pub(super) const FINISHED_SECS: u64 = 10;
 /// Notices kept for the centre; the oldest drop first.
@@ -17,6 +27,8 @@ const KEEP: usize = 50;
 /// How long a waiting toast is kept whatever the agent list says: that list may be a read that
 /// started before the toast's news.
 const SETTLE_GRACE: Duration = Duration::from_secs(2);
+/// A repeating failure is announced again no sooner than this.
+const ANNOUNCE_EVERY: Duration = Duration::from_secs(5);
 /// Pop-ups drawn at once; the rest wait in the centre.
 pub(super) const MAX_POPUPS: usize = 3;
 
@@ -66,6 +78,8 @@ pub(super) struct Notice {
     pub id: u64,
     pub level: Level,
     pub text: String,
+    /// What the notice is about, named by the action ("Couldn't paste"). Errors only.
+    pub title: Option<String>,
     /// Technical detail (an action name and error code): behind a disclosure, never the headline.
     pub detail: Option<String>,
     pub at: Instant,
@@ -78,6 +92,11 @@ pub(super) struct Notice {
     pub who: Option<Who>,
     /// How many identical transient notices this one stands for.
     pub count: u32,
+    /// How long a quick hint stays (see [`hint_lifetime`]).
+    pub life: Duration,
+    /// When a screen reader was last told about this notice (merged repeats are not read again
+    /// at once).
+    pub announced: Option<Instant>,
 }
 
 /// The agent an agent toast is about.
@@ -95,6 +114,8 @@ pub(super) struct Who {
 pub(super) struct Notices {
     items: VecDeque<Notice>,
     next: u64,
+    /// Reduce Motion is on: hints stay longer. Set by the window before it raises a hint.
+    pub calm: bool,
 }
 
 impl Notices {
@@ -105,21 +126,49 @@ impl Notices {
         detail: Option<String>,
         now: Instant,
     ) -> u64 {
+        self.push_titled(level, None, text, detail, now)
+    }
+
+    /// [`Self::push`] for an error that names its action. The same failure again is one notice,
+    /// counted and raised again: five identical failures read "\u{d7}5", not five cards.
+    pub(super) fn push_titled(
+        &mut self,
+        level: Level,
+        title: Option<&str>,
+        text: &str,
+        detail: Option<String>,
+        now: Instant,
+    ) -> u64 {
+        if level == Level::Error
+            && let Some(at) = self.items.iter().position(|n| {
+                n.level == Level::Error && n.text == text && n.title.as_deref() == title
+            })
+            && let Some(mut same) = self.items.remove(at)
+        {
+            // It happened again: the newest place in the list, counted, up again.
+            same.count = same.count.saturating_add(1);
+            same.at = now;
+            same.popup_dismissed = false;
+            same.seen = false;
+            let id = same.id;
+            self.items.push_back(same);
+            return id;
+        }
         if level == Level::Transient {
             // The same feedback again is one notice, counted, kept up for another while.
             if let Some(last) = self.items.back_mut()
                 && last.level == Level::Transient
                 && last.text == text
             {
-                last.count += 1;
+                last.count = last.count.saturating_add(1);
                 last.at = now;
+                last.life = hint_lifetime(text, self.calm);
                 last.popup_dismissed = false;
                 return last.id;
             }
             // Feedback that has faded is gone for good.
             self.items.retain(|n| {
-                n.level != Level::Transient
-                    || now.saturating_duration_since(n.at) < Duration::from_secs(CONFIRMATION_SECS)
+                n.level != Level::Transient || now.saturating_duration_since(n.at) < n.life
             });
         }
         self.next += 1;
@@ -128,6 +177,7 @@ impl Notices {
             id,
             level,
             text: text.to_owned(),
+            title: title.map(str::to_owned),
             detail,
             at: now,
             popup_dismissed: false,
@@ -136,6 +186,8 @@ impl Notices {
             details_open: false,
             who: None,
             count: 1,
+            life: hint_lifetime(text, self.calm),
+            announced: None,
         });
         while self.items.len() > KEEP {
             self.items.pop_front();
@@ -173,7 +225,7 @@ impl Notices {
     /// How long a notice stays up, or `None` when it stays until dismissed.
     fn lifetime(n: &Notice) -> Option<Duration> {
         match (n.level, n.who.as_ref().map(|w| w.news)) {
-            (Level::Transient, _) => Some(Duration::from_secs(CONFIRMATION_SECS)),
+            (Level::Transient, _) => Some(n.life),
             (Level::Attention, Some(News::Finished)) => Some(Duration::from_secs(FINISHED_SECS)),
             _ => None,
         }
@@ -182,7 +234,8 @@ impl Notices {
     /// Whether `ui.toasts = mode` shows this notice at all.
     fn shown_in(n: &Notice, mode: Mode) -> bool {
         match mode {
-            Mode::Off => false,
+            // Whatever the person must act on is never hidden: an agent that waits for them.
+            Mode::Off => matches!(n.who.as_ref().map(|w| w.news), Some(News::Request)),
             Mode::All => true,
             Mode::Important => !matches!(n.who.as_ref().map(|w| w.news), Some(News::Finished)),
         }
@@ -229,6 +282,21 @@ impl Notices {
             .filter_map(|n| Self::lifetime(n).map(|life| n.at + life))
             .filter(|at| *at > now)
             .min()
+    }
+
+    /// Whether a screen reader should be told about notice `id` now: the first time, then at
+    /// most once every few seconds while it keeps repeating.
+    pub(super) fn should_announce(&mut self, id: u64, now: Instant) -> bool {
+        let Some(n) = self.items.iter_mut().find(|n| n.id == id) else {
+            return false;
+        };
+        if n.announced
+            .is_some_and(|at| now.saturating_duration_since(at) < ANNOUNCE_EVERY)
+        {
+            return false;
+        }
+        n.announced = Some(now);
+        true
     }
 
     pub(super) fn dismiss_popup(&mut self, id: u64) {
@@ -289,6 +357,19 @@ impl Notices {
     pub(super) fn latest(&self) -> Option<&Notice> {
         self.items.back()
     }
+}
+
+/// What a person sees when typed input could not be delivered. One text, so repeats merge.
+pub(super) const LOST_INPUT: &str = "Some keystrokes were not delivered";
+
+/// The toast title for a failed registry action: "Couldn't run Keep Mac Awake", from the
+/// action's catalogue title, else its id.
+pub(super) fn failure_title(catalogue_title: Option<&str>, action: &str) -> String {
+    let name = catalogue_title.filter(|t| !t.is_empty()).unwrap_or(action);
+    if name.is_empty() {
+        return "That did not work".into();
+    }
+    format!("Couldn\u{2019}t run {name}")
 }
 
 /// A failed call as plain words plus technical detail. The words are Core's own message; the
@@ -352,12 +433,12 @@ pub(super) fn jump_chord() -> String {
     kit::format_chord(if kit::MAC { "cmd+j" } else { "ctrl+shift+j" }, kit::MAC)
 }
 
-fn title_of(n: &Notice) -> &'static str {
+fn title_of(n: &Notice) -> &str {
     match (n.level, n.who.as_ref().map(|w| w.news)) {
         (Level::Attention, Some(News::Finished)) => "Agent finished",
         (Level::Attention, Some(News::Failed)) => "Agent failed",
         (Level::Attention, _) => "Agent needs input",
-        (Level::Error, _) => "Something went wrong",
+        (Level::Error, _) => n.title.as_deref().unwrap_or("That did not work"),
         (Level::Transient, _) => "Notice",
     }
 }
@@ -586,7 +667,11 @@ mod tests {
         };
         assert_eq!(ids(Mode::Important), ["a", "b"]);
         assert_eq!(ids(Mode::All), ["a", "b", "c"]);
-        assert!(ids(Mode::Off).is_empty());
+        assert_eq!(
+            ids(Mode::Off),
+            ["a"],
+            "off hides all but what waits for you"
+        );
         // Only a finish fades; a request and a failure stay.
         let later = t + Duration::from_secs(FINISHED_SECS + 1);
         assert_eq!(n.popups(Mode::All, later).len(), 2);
@@ -702,5 +787,168 @@ mod tests {
         assert!(!text.contains("not_found") && !text.contains("pane.close"));
         assert!(detail.unwrap().contains("not_found"));
         assert_eq!(failure("a", "b", "").0, "That did not work.");
+    }
+
+    #[test]
+    fn five_identical_failures_are_one_notice_titled_by_the_action_with_a_count() {
+        let t = now();
+        let mut n = Notices::default();
+        let mut ids = vec![];
+        for _ in 0..5 {
+            ids.push(n.push_titled(
+                Level::Error,
+                Some("Couldn\u{2019}t paste"),
+                "No clipboard.",
+                None,
+                t,
+            ));
+        }
+        assert!(ids.iter().all(|id| *id == ids[0]));
+        assert_eq!(n.recent().count(), 1);
+        let laid = layout_popups(
+            [0.0, 0.0, 1000.0, 700.0],
+            0.0,
+            &n.popups(Mode::Important, t),
+        );
+        assert_eq!(laid[0].title, "Couldn\u{2019}t paste");
+        assert!(laid[0].body.ends_with("\u{d7}5"), "{}", laid[0].body);
+        // A different failure of the same action, or the same text under another action, is its own.
+        n.push_titled(
+            Level::Error,
+            Some("Couldn\u{2019}t paste"),
+            "Too large.",
+            None,
+            t,
+        );
+        n.push_titled(
+            Level::Error,
+            Some("Couldn\u{2019}t copy"),
+            "No clipboard.",
+            None,
+            t,
+        );
+        assert_eq!(n.recent().count(), 3);
+    }
+
+    #[test]
+    fn a_repeated_failure_comes_back_up_after_it_was_dismissed() {
+        let t = now();
+        let mut n = Notices::default();
+        let id = n.push_titled(
+            Level::Error,
+            Some("Couldn\u{2019}t paste"),
+            "No clipboard.",
+            None,
+            t,
+        );
+        n.dismiss_popup(id);
+        assert!(n.popups(Mode::Important, t).is_empty());
+        n.push_titled(
+            Level::Error,
+            Some("Couldn\u{2019}t paste"),
+            "No clipboard.",
+            None,
+            t,
+        );
+        assert_eq!(n.popups(Mode::Important, t).len(), 1);
+    }
+
+    #[test]
+    fn no_error_is_titled_something_went_wrong() {
+        let t = now();
+        let mut n = Notices::default();
+        n.push(Level::Error, "Plain failure.", None, t);
+        let laid = layout_popups(
+            [0.0, 0.0, 1000.0, 700.0],
+            0.0,
+            &n.popups(Mode::Important, t),
+        );
+        assert!(
+            !laid[0].title.contains("Something went wrong"),
+            "{}",
+            laid[0].title
+        );
+    }
+
+    #[test]
+    fn a_failure_title_is_the_catalogue_title_or_the_action_id() {
+        assert_eq!(
+            failure_title(Some("Keep Mac Awake"), "power.keep_awake"),
+            "Couldn\u{2019}t run Keep Mac Awake"
+        );
+        assert_eq!(
+            failure_title(Some("Focus pane in a direction"), "pane.focus_direction"),
+            "Couldn\u{2019}t run Focus pane in a direction"
+        );
+        assert_eq!(
+            failure_title(None, "session.prompt_jump"),
+            "Couldn\u{2019}t run session.prompt_jump"
+        );
+        assert_eq!(
+            failure_title(Some(""), "pane.close"),
+            "Couldn\u{2019}t run pane.close"
+        );
+        assert_eq!(failure_title(None, ""), "That did not work");
+    }
+
+    #[test]
+    fn a_repeated_failure_moves_to_the_newest_place_and_the_count_saturates() {
+        let t = now();
+        let mut n = Notices::default();
+        let a = n.push_titled(Level::Error, Some("A"), "x.", None, t);
+        n.push_titled(Level::Error, Some("B"), "y.", None, t);
+        n.push_titled(Level::Error, Some("A"), "x.", None, t);
+        assert_eq!(n.recent().next().map(|n| n.id), Some(a), "newest first");
+        n.items.iter_mut().find(|i| i.id == a).unwrap().count = u32::MAX;
+        n.push_titled(Level::Error, Some("A"), "x.", None, t);
+        assert_eq!(n.recent().next().unwrap().count, u32::MAX);
+    }
+
+    #[test]
+    fn a_repeating_failure_is_announced_first_and_then_at_most_every_few_seconds() {
+        let t = now();
+        let mut n = Notices::default();
+        let id = n.push_titled(Level::Error, Some("A"), "x.", None, t);
+        assert!(n.should_announce(id, t));
+        assert!(!n.should_announce(id, t + Duration::from_secs(1)));
+        assert!(n.should_announce(id, t + Duration::from_secs(6)));
+    }
+
+    #[test]
+    fn a_quick_hint_lasts_two_seconds_plus_sixty_milliseconds_a_character() {
+        assert_eq!(hint_lifetime("Copied", false), Duration::from_millis(2360));
+        let forty = "x".repeat(40);
+        assert_eq!(hint_lifetime(&forty, false), Duration::from_millis(4400));
+        // Reduce Motion: at least five seconds.
+        assert_eq!(hint_lifetime("Copied", true), Duration::from_secs(5));
+        assert_eq!(
+            hint_lifetime(&"x".repeat(80), true),
+            Duration::from_millis(6800)
+        );
+        // And it really fades on that clock.
+        let t = now();
+        let mut n = Notices::default();
+        n.push(Level::Transient, "Copied", None, t);
+        assert_eq!(
+            n.popups(Mode::Important, t + Duration::from_millis(2300))
+                .len(),
+            1
+        );
+        assert!(
+            n.popups(Mode::Important, t + Duration::from_millis(2400))
+                .is_empty()
+        );
+        n.calm = true;
+        n.push(Level::Transient, "Font size 14", None, t);
+        assert_eq!(
+            n.popups(Mode::Important, t + Duration::from_millis(4900))
+                .len(),
+            1
+        );
+        assert_eq!(
+            n.recent().count(),
+            0,
+            "hints never reach the bell's list or badge"
+        );
     }
 }

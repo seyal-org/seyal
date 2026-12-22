@@ -38,8 +38,8 @@ impl App {
         }
     }
 
-    fn close_pane_now(&mut self, facts: &Facts, toast: pane_close::Toast) {
-        self.pending_undo = Some((toast, Instant::now()));
+    fn close_pane_now(&mut self, facts: &Facts, toast: Option<pane_close::Toast>) {
+        self.pending_undo = toast.map(|t| (t, Instant::now()));
         let params = json!({"pane":facts.pane,"confirm":true,"close_empty_workspace":facts.closes_workspace});
         self.launch_action("pane.close".into(), params);
         // Without an event loop the action ran in place; with one, its completion shows the toast.

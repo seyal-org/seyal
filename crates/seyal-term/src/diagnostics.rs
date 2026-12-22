@@ -27,6 +27,12 @@ const MAX_WINDOWS: usize = 8;
 /// The client section's share of one control reply: what Core's inline bundle leaves, less room
 /// for this report's fixed fields and the reply envelope.
 const CLIENT_BYTES: usize = CONTROL_FRAME_BYTES - DIAGNOSTICS_INLINE_BYTES - 2048;
+/// Internal events the window keeps for a bug report instead of showing them (queue full, focus
+/// changed under a request): see [`note`].
+const NOTES_FILE: &str = "client-notes.jsonl";
+const MAX_NOTES: usize = 50;
+/// Notes are written to disk in one batch this long after the first of them.
+const NOTE_WRITE_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// Where panics are recorded: beside the default runtime state (`SEYAL_STATE_DIR` redirects it,
 /// as tests do). Named sessions share this one file, which is also where the user looks.
@@ -58,6 +64,97 @@ pub(super) fn record_panics(role: &'static str) {
         }
         previous(info);
     }));
+}
+
+struct Notes {
+    ring: std::collections::VecDeque<Value>,
+}
+
+static NOTES: std::sync::Mutex<Notes> = std::sync::Mutex::new(Notes {
+    ring: std::collections::VecDeque::new(),
+});
+/// A write is already waiting to happen: later notes join it.
+static WRITE_PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Records an internal event of the window that a person cannot act on (a full queue, a focus
+/// change that overtook a request). It is kept, bounded, for `app.diagnostics`; it is never
+/// shown. The same kind again in a row is one entry with a count, so a storm cannot flood it.
+/// The caller only touches memory: the file is written by a short-lived thread at most once a
+/// second, covering every note since the last write, whatever its kind.
+pub(super) fn note(kind: &'static str, detail: &str) {
+    let at_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64);
+    {
+        let mut guard = NOTES.lock().unwrap_or_else(|e| e.into_inner());
+        let notes = &mut *guard;
+        if let Some(last) = notes.ring.back_mut().filter(|n| n["kind"] == kind) {
+            let count = last["count"].as_u64().unwrap_or(1).saturating_add(1);
+            last["count"] = json!(count);
+            last["at_ms"] = json!(at_ms);
+        } else {
+            let detail: String = detail.chars().take(MAX_MESSAGE).collect();
+            notes.ring.push_back(json!({
+                "at_ms": at_ms,
+                "kind": kind,
+                "detail": detail,
+                "count": 1,
+            }));
+            while notes.ring.len() > MAX_NOTES {
+                notes.ring.pop_front();
+            }
+        }
+    }
+    // Tests never touch the user's state directory.
+    if !cfg!(test)
+        && !WRITE_PENDING.swap(true, std::sync::atomic::Ordering::AcqRel)
+        && std::thread::Builder::new()
+            .name("client-notes".into())
+            .spawn(|| {
+                std::thread::sleep(NOTE_WRITE_EVERY);
+                WRITE_PENDING.store(false, std::sync::atomic::Ordering::Release);
+                let snapshot: Vec<Value> = NOTES
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .ring
+                    .iter()
+                    .cloned()
+                    .collect();
+                let all: Vec<&Value> = snapshot.iter().collect();
+                let _ = write_all(&notes_file(), &all);
+            })
+            .is_err()
+    {
+        WRITE_PENDING.store(false, std::sync::atomic::Ordering::Release);
+    }
+}
+
+fn notes_file() -> PathBuf {
+    crash_file().with_file_name(NOTES_FILE)
+}
+
+/// Replaces the notes file with `entries` (write-then-rename, owner-only).
+fn write_all(path: &Path, entries: &[&Value]) -> std::io::Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let tmp = path.with_extension("jsonl.tmp");
+    let _ = std::fs::remove_file(&tmp);
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&tmp)?;
+    for entry in entries {
+        writeln!(f, "{entry}")?;
+    }
+    f.sync_all()?;
+    std::fs::rename(&tmp, path)
+}
+
+/// The notes kept in this process, oldest first (tests read what a code path reported).
+#[cfg(test)]
+pub(super) fn recent_notes() -> Vec<Value> {
+    let notes = NOTES.lock().unwrap_or_else(|e| e.into_inner());
+    notes.ring.iter().cloned().collect()
 }
 
 /// One panic as a record: masked secrets, home shortened to `~`, message bounded.
@@ -166,7 +263,11 @@ pub(super) fn sanitize_gpu(gpu: &Value) -> Option<Value> {
 /// every text cut to [`MAX_MESSAGE`] characters and ended with `…`, at most [`MAX_WINDOWS`]
 /// windows, then the oldest records and the last windows dropped. Returns how many windows and
 /// records were left out and how many texts were cut, for the report's `_truncated` marks.
-fn fit_client(windows: &mut Value, crashes: &mut Value) -> (usize, usize, usize) {
+fn fit_client(
+    windows: &mut Value,
+    crashes: &mut Value,
+    notes: &mut Value,
+) -> (usize, usize, usize, usize) {
     fn clip(v: &mut Value) -> usize {
         match v {
             Value::String(s) if s.chars().count() > MAX_MESSAGE => {
@@ -178,7 +279,7 @@ fn fit_client(windows: &mut Value, crashes: &mut Value) -> (usize, usize, usize)
             _ => 0,
         }
     }
-    let texts_cut = clip(windows) + clip(crashes);
+    let texts_cut = clip(windows) + clip(crashes) + clip(notes);
     let (w, c) = (
         windows
             .as_array_mut()
@@ -189,19 +290,26 @@ fn fit_client(windows: &mut Value, crashes: &mut Value) -> (usize, usize, usize)
             .map(std::mem::take)
             .unwrap_or_default(),
     );
-    let (mut w, mut c) = (
+    let n = notes.as_array_mut().map(std::mem::take).unwrap_or_default();
+    let (mut w, mut c, mut n) = (
         std::collections::VecDeque::from(w),
         std::collections::VecDeque::from(c),
+        std::collections::VecDeque::from(n),
     );
     let mut windows_cut = w.len().saturating_sub(MAX_WINDOWS);
     w.truncate(MAX_WINDOWS);
     let mut crashes_cut = 0;
+    let mut notes_cut = 0;
     let size = |q: &std::collections::VecDeque<Value>| {
         q.iter().map(|v| v.to_string().len() + 1).sum::<usize>()
     };
-    let mut total = size(&w) + size(&c);
+    let mut total = size(&w) + size(&c) + size(&n);
     while total > CLIENT_BYTES {
-        let gone = if let Some(old) = c.pop_front() {
+        // Internal notes go first, then the oldest panics, then the last windows.
+        let gone = if let Some(old) = n.pop_front() {
+            notes_cut += 1;
+            old
+        } else if let Some(old) = c.pop_front() {
             crashes_cut += 1;
             old
         } else if let Some(last) = w.pop_back() {
@@ -214,7 +322,8 @@ fn fit_client(windows: &mut Value, crashes: &mut Value) -> (usize, usize, usize)
     }
     *windows = json!(Vec::from(w));
     *crashes = json!(Vec::from(c));
-    (windows_cut, crashes_cut, texts_cut)
+    *notes = json!(Vec::from(n));
+    (windows_cut, crashes_cut, notes_cut, texts_cut)
 }
 
 /// Registers `app.diagnostics` on the service's runtime.
@@ -231,7 +340,7 @@ fn install_at(
     rt.register_untargeted_action(
         ActionSpec {
             name: "app.diagnostics",
-            description: "Diagnostics for a bug report, never sent anywhere: Core's redacted diagnostics.bundle plus this build, each attached window's GPU adapter and recently recorded panics. Read it before sharing",
+            description: "Diagnostics for a bug report, never sent anywhere: Core's redacted diagnostics.bundle plus this build, each attached window's GPU adapter, recently recorded panics and client_notes (internal window events such as a full queue, kept instead of shown). Read it before sharing",
             scope: "admin",
             params: "{}",
         },
@@ -244,7 +353,12 @@ fn install_at(
             let mut gpus = redact_json_strings(&rt, json!(windows.gpus()));
             let gpus_empty = gpus.as_array().is_none_or(Vec::is_empty);
             let mut crashes = redact_json_strings(&rt, json!(read_records(&crash_path)));
-            let (windows_cut, crashes_cut, texts_cut) = fit_client(&mut gpus, &mut crashes);
+            let mut notes = redact_json_strings(
+                &rt,
+                json!(read_records(&crash_path.with_file_name(NOTES_FILE))),
+            );
+            let (windows_cut, crashes_cut, notes_cut, texts_cut) =
+                fit_client(&mut gpus, &mut crashes, &mut notes);
             let mut report = json!({
                 "schema": "seyal.app-diagnostics/1",
                 "client": {
@@ -255,6 +369,7 @@ fn install_at(
                     "gpu_note": if gpus_empty { "no window is attached: open one for its GPU adapter" } else { "the adapter each attached window renders with" },
                 },
                 "crashes": crashes,
+                "client_notes": notes,
                 "core": core,
                 "privacy": "local only; built-in and configured secrets masked and home shortened best effort; review before sharing",
             });
@@ -263,6 +378,9 @@ fn install_at(
             }
             if crashes_cut > 0 {
                 report["crashes_truncated"] = json!(crashes_cut);
+            }
+            if notes_cut > 0 {
+                report["client_notes_truncated"] = json!(notes_cut);
             }
             if texts_cut > 0 {
                 report["text_values_truncated"] = json!(texts_cut);

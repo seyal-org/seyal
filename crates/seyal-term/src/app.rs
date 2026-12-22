@@ -123,6 +123,9 @@ mod mouse;
 #[cfg(test)]
 #[path = "app/mouse_tests.rs"]
 mod mouse_tests;
+#[cfg(test)]
+#[path = "app/notice_flow_tests.rs"]
+mod notice_flow_tests;
 #[path = "notices.rs"]
 mod notices;
 #[cfg(feature = "embedded")]
@@ -637,6 +640,15 @@ struct App {
     layout_boot: Option<layout_boot::Pending>,
     /// A newer release is available (set by the update check, shown on the banner line).
     update_notice: Option<String>,
+    /// A problem in the config file or the theme, shown on the status line for as long as it is
+    /// there. It is a state, not an event: a reload that finds the same problem changes nothing.
+    config_notice: Option<String>,
+    /// This window runs without the shared service (it could not own the socket).
+    service_notice: Option<String>,
+    /// Action id to catalogue title, filled once off the UI thread (see `failure_title`).
+    action_titles: commands::TitleCache,
+    /// The theme's own problem, kept apart so a config read does not clear it.
+    theme_notice: Option<String>,
     pending_announcement: Option<String>,
     /// What a request, an error or a paste prompt said: a slot terminal output cannot overwrite.
     priority_announcement: Option<(String, Instant)>,
@@ -838,7 +850,7 @@ impl App {
                 take_over(&mut |method, params| worker.call(method, params));
                 let _ = proxy.send_event(UserEvent::SizingTaken);
             }) {
-                self.toast("Terminal resize queue is full");
+                self.internal("resize_queue_full", "terminal resize queue is full");
             }
         } else if self.proxy.is_none() {
             take_over(&mut |method, params| self.rt.call(method, params));

@@ -171,7 +171,7 @@ impl App {
             Ok(_) => {
                 self.read_panel_settings();
             }
-            Err(error) => self.toast(error.message),
+            Err(error) => self.failed("Couldn\u{2019}t save the setting", error.message),
         }
     }
 
@@ -183,7 +183,7 @@ impl App {
         );
         match self.rt.call("settings.set", params) {
             Ok(_) => self.panels.sidebar_width = sidebar_width(cells as f32),
-            Err(error) => self.toast(error.message),
+            Err(error) => self.failed("Couldn\u{2019}t save the sidebar width", error.message),
         }
     }
 
@@ -784,7 +784,7 @@ impl App {
             self.panels.right_first = which != "sidebar" && which != "compact";
         }
         if let Err(e) = self.rt.call("panel.toggle", json!({"panel":which,"on":on})) {
-            self.fail(&e.code, &e.message);
+            self.fail("panel.toggle", &e.code, &e.message);
             return;
         }
         self.read_panel_settings();
@@ -903,7 +903,7 @@ impl App {
         let params =
             appearance_setting_params(key, value, self.saves_portable_preferences("settings.set"));
         if let Err(error) = self.rt.call("settings.set", params) {
-            self.toast(error.message);
+            self.failed("Couldn\u{2019}t save the setting", error.message);
         }
     }
 
