@@ -217,10 +217,7 @@ impl Tokens {
             items: self.items.clone(),
         })
         .map_err(|e| ("internal".to_string(), e.to_string()))?;
-        let r = match &self.inject {
-            Some(i) => crate::store_schema::write_with(f, STORE_SCHEMA, &v, i.as_ref()),
-            None => crate::store_schema::write(f, STORE_SCHEMA, &v),
-        };
+        let r = self.write_table(f, &v);
         self.store.note_write(&r);
         r.map_err(|e| {
             (
@@ -236,55 +233,7 @@ impl Tokens {
     /// Saves after a change that only ever narrows access (revoke, use, removal): the change
     /// stays in effect in memory even if the disk refuses it. See [`Tokens::durable`].
     fn save(&mut self) {
-        if self.commit().is_err() {
-            self.fail_closed();
-        }
-    }
-
-    /// After a narrowing change could not be saved: if the file on disk still holds a broader
-    /// table (a grant that memory has revoked, used or removed), sets it aside so a restart finds
-    /// no grants instead of reviving that one. Renaming needs no new data blocks, so it can work
-    /// where the write failed (disk full). The in-memory table stays the truth: the retry writes
-    /// it whole. If the rename fails too, the reply already says the change is not durable.
-    fn fail_closed(&mut self) {
-        let Some(f) = self.file.clone() else { return };
-        if self.store.frozen.is_some() || !self.disk_is_broader(&f) {
-            return;
-        }
-        if let Ok(aside) = crate::private::set_aside(&f, "revoke-pending") {
-            self.store.quarantined = Some(aside);
-        }
-    }
-
-    /// True when the stored table could authenticate something memory no longer allows. A missing
-    /// or unparseable file cannot (the next load starts empty or quarantines it).
-    fn disk_is_broader(&self, f: &std::path::Path) -> bool {
-        let bytes = match crate::private::read_bounded(f, crate::store_schema::MAX_STATE_BYTES) {
-            Ok(b) => b,
-            Err(e) => return e.kind() != std::io::ErrorKind::NotFound,
-        };
-        let Ok(doc) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
-            return false;
-        };
-        let data = doc.get("data").unwrap_or(&doc);
-        let rows = data.get("items").unwrap_or(data);
-        let Some(rows) = rows.as_array() else {
-            return false;
-        };
-        rows.iter().any(|d| {
-            let flag = |v: &serde_json::Value, k: &str| v.get(k).and_then(|x| x.as_bool()) == Some(true);
-            let Some(id) = d.get("id").and_then(|x| x.as_str()) else {
-                return false;
-            };
-            match self.items.iter().find(|m| m.id == id) {
-                // Gone from memory: only a live row matters (history pruning drops old ones).
-                None => {
-                    !flag(d, "revoked")
-                        && d.get("expires").and_then(|x| x.as_u64()).is_some_and(|e| e > now())
-                }
-                Some(m) => (m.revoked && !flag(d, "revoked")) || (m.used && !flag(d, "used")),
-            }
-        })
+        let _ = self.commit().map_err(|_| self.fail_closed());
     }
 
     /// Persists the table after a lifecycle transaction has released its other locks.
