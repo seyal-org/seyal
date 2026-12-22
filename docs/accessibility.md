@@ -13,6 +13,7 @@ Status: **partially implemented, not qualified.** No screen-reader, zoom or cont
 | Item | Status | Evidence |
 |---|---|---|
 | Text output of screen, agents, inbox, requests | verified (unit/integration tests) | `tests/daemon.rs`, `tests/work.rs` |
+| Inbox Snooze and Clear, and the pane menu's Clear, Snooze and Show Status Again, as named accessibility rows | verified (unit tests) | `app/panel_tests.rs`, `app/ui_tests.rs` |
 | Ids stable within a state file | verified by tests of persistence; reuse across a state wipe not claimed | `tests/state.rs` |
 | Views validated, control characters removed | verified | `tests/final.rs`, `views.rs` tests |
 | Keyboard-only use of every client feature | partial: bindings in `docs/term-keys.md`; every overlay's controls are named and the reader focus is inside it (tested); not audited by a person | `accessibility_tests.rs`, `docs/qualification-input-matrix.md` |
