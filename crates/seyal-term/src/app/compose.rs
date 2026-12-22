@@ -480,12 +480,8 @@ impl App {
             let process = metadata.and_then(|row| row.process.as_deref());
             let tile = metadata.and_then(|row| row.tile.as_deref());
             let status = metadata.and_then(panels::PaneRow::agent_status);
-            // A cleared or snoozed outcome stays in the header's words but no longer marks the
-            // pane's edge or ring.
-            let edge_status = status.filter(|_| {
-                self.appearance.show_status
-                    && metadata.is_none_or(|row| row.attention.hidden.is_none())
-            });
+            let outcome_shown = metadata.is_none_or(|row| row.attention.hidden.is_none()); // not cleared
+            let edge_status = status.filter(|_| self.appearance.show_status && outcome_shown);
             let card_body = chrome::rgb(if snap.screen.rows.is_empty() {
                 self.current_theme.background
             } else {

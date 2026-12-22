@@ -67,3 +67,35 @@ impl Attention {
             .then(|| "State guessed from the terminal text, not reported by the program".to_owned())
     }
 }
+
+impl super::PaneRow {
+    /// What the header's status chip says. An agent's status in its own word; for a pane with no
+    /// agent, only a stated failed or exited outcome ("Failed (exit 2)", "Exited"), which the pane
+    /// already marks (the failed command's bar, the exit notice). A plain pane that runs or idles
+    /// says nothing, and an outcome the person cleared or snoozed is dropped.
+    pub(in crate::app) fn header_status(&self) -> Option<(super::Status, String)> {
+        if let Some(status) = self.agent_status() {
+            return Some((status, status.label()));
+        }
+        if self.agent.is_some()
+            || self.attention.hidden.is_some()
+            || !matches!(
+                self.status_source.as_deref(),
+                Some("shell_integration" | "session_exit")
+            )
+        {
+            return None;
+        }
+        match self.attention.class.as_str() {
+            "failed" => Some((
+                super::Status::Failed,
+                match self.attention.code {
+                    Some(code) => format!("Failed (exit {code})"),
+                    None => super::Status::Failed.label(),
+                },
+            )),
+            "exited" => Some((super::Status::Exited, super::Status::Exited.label())),
+            _ => None,
+        }
+    }
+}
