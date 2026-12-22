@@ -250,6 +250,12 @@ pub const DEFS: &[Def] = &[
         description: "Chord that toggles the selected palette row as a favorite",
     },
     Def {
+        key: "palette.actions_key",
+        kind: Kind::Text,
+        default: || json!(""),
+        description: "Chord that opens the actions menu of the highlighted palette or list row (empty: Command+K on macOS, Ctrl+K elsewhere)",
+    },
+    Def {
         key: "ui.show_process",
         kind: Kind::Bool,
         default: || json!(true),

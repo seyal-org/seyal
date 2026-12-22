@@ -137,6 +137,8 @@ version = 1
 # favorites = ""
 # Chord that toggles the selected palette row as a favorite (text)
 # favorite_key = "ctrl+d"
+# Chord that opens the actions menu of the highlighted palette or list row (empty: Command+K on macOS, Ctrl+K elsewhere) (text)
+# actions_key = ""
 
 [agents]
 # Agents started with placement auto split the pane until the tab holds this many panes, then open a new tab (0: never open one for that reason) (whole number 0 to 64)
