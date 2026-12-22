@@ -1236,6 +1236,15 @@ fn target_restricted_callers_do_not_see_events_for_targets_they_do_not_hold() {
         "session.resumed",
         json!({"session": s, "argv": ["sleep", "30"], "requested": true}),
     );
+    let all = events::poll(&r, &json!({"after": 0})).unwrap();
+    assert!(
+        all["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["kind"] == "session.resumed"),
+        "the unrestricted caller sees the event the restricted ones must not"
+    );
     let mut pane_only = Caller::full();
     pane_only.panes = Some(vec!["p-elsewhere".into()]);
     let mut host_only = Caller::full();
