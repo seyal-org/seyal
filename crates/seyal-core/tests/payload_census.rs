@@ -282,6 +282,10 @@ const CONTENT_ACTIONS: &[(&str, &str)] = &[
     ("pane.broadcast_text", "control frame"),
     ("agent.prompt", "32 KiB (MAX_PROMPT_BYTES)"),
     ("agent.queue_reply", "control frame"),
+    (
+        "activity.remote_export",
+        "48 KiB page of JSON Lines measured as escaped in the reply (EXPORT_PAGE, const-checked under the control frame); `next` pages the rest",
+    ),
     ("agent.mail_send", "control frame"),
     ("agent.report", "control frame"),
     ("agent.start", "control frame"),

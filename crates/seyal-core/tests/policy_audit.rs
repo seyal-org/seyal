@@ -240,6 +240,10 @@ const OBSERVE_REVIEWED: Reviewed = &[
         &["update.check"],
     ),
     (
+        "the local record of remote activity (remote/audit.rs): reads remote-activity.jsonl on this computer and contacts nothing; it names hosts, grants and the masked command text, never a credential value; export returns text, writes no file; untargeted, so a host- or pane-limited grant is denied",
+        &["activity.remote_export", "activity.remote_list"],
+    ),
+    (
         "local records only: names a host, forward or link but contacts nothing",
         &[
             "forward.list",
@@ -456,6 +460,10 @@ const SPAWN_NOT_EXECUTE: Reviewed = &[
 /// Rule 5. A credential (token, nonce, secret) in an argument or result must be `Secret`, unless the
 /// value is the caller's own identity token or a name, never echoed back.
 const CREDENTIAL_NOT_SECRET: Reviewed = &[
+    (
+        "activity.remote_list: its description says credential-shaped text in recorded commands is masked; entries hold no credential value",
+        &["activity.remote_list"],
+    ),
     (
         "takes the caller's own agent or pane identity token as proof of who it is; the result never contains it",
         &["agent.result", "agent.delegation_result", "agent.mail_send"],
