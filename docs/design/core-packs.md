@@ -1,6 +1,6 @@
 # Core and packs — proposed architecture
 
-**Status:** proposal for owner and independent design review. Nothing here is implemented. It changes authority (who may switch a pack), compatibility (a new refusal, a store layout) and recovery (per-pack stores), so it needs an accepted decision before code. Companions: [leadership roadmap](leadership-roadmap.md), [frozen formats](frozen-formats.md).
+**Status:** proposal for owner and independent design review. Nothing here is implemented. It changes authority (who may switch a pack), compatibility (a new refusal, a store layout) and recovery (per-pack stores), so it needs an accepted decision before code. Companions: [leadership roadmap](leadership-roadmap.md), [frozen formats](frozen-formats.md), [intentional differences](intentional-differences.md) (D-07 records the pack choices).
 
 **Baseline:** `main` at `1603c5005`, read on 2026-12-23. Findings below are from reading code and docs. Nothing was built, run or measured for this note.
 

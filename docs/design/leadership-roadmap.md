@@ -1,6 +1,6 @@
 # Leadership roadmap — plan of record for later sessions
 
-**Status:** proposal for owner review. A plan, not a status report: nothing here is implemented by this document. It does not add a release requirement, move a milestone or reorder the Foundation queue; #2 and #3 stay authoritative for the first public beta. Companions: [core and packs](core-packs.md), [frozen formats](frozen-formats.md).
+**Status:** proposal for owner review. A plan, not a status report: nothing here is implemented by this document. It does not add a release requirement, move a milestone or reorder the Foundation queue; #2 and #3 stay authoritative for the first public beta. Companions: [core and packs](core-packs.md), [frozen formats](frozen-formats.md), [intentional differences](intentional-differences.md) (why each deliberate choice was made).
 
 **Baseline:** `main` at `1603c5005`, read on 2026-12-23. Every "today" statement below is from reading code and docs at that commit. **Nothing was run live or with a stand-in for this document.** Where a row cites earlier evidence, it says which kind.
 
