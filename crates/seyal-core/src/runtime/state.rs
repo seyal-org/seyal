@@ -59,7 +59,7 @@ pub const SPECS: &[ActionSpec] = &[
     ),
     spec(
         "restore.summary",
-        "Counts of what came back after a restart: tabs, live, fresh and restarted shells, resumable agents. Per-pane continuity is on session.list. Read only; nothing is re-run",
+        "Counts of what came back after a restart: tabs, live, fresh and restarted shells, resumable agents. Per-pane continuity is on session.list. Read only and changes nothing",
         "read",
         "{}",
     ),
