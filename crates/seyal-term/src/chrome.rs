@@ -520,8 +520,6 @@ pub(super) struct HeaderText<'a> {
     pub status_words: Option<&'a str>,
     /// Where the pane runs, when that is not this machine.
     pub location: Option<&'a super::connections::Chip>,
-    /// The pane's environment label (CONN-004), drawn just before the location.
-    pub environment: Option<&'a super::environment_tag::EnvTag>,
     /// Core guessed from the program's name that the pane works on another machine.
     pub likely_remote: bool,
 }
@@ -642,9 +640,13 @@ pub(super) fn header(
         status,
         status_words,
         location,
-        environment,
         likely_remote,
     } = text;
+    // The pane's environment label (CONN-004), drawn just before the location.
+    let environment = app
+        .panels
+        .pane_metadata(&view.pane)
+        .and_then(|row| row.environment.as_ref());
     let [x, y, w, h] = bounds;
     if w < PANE_CONTROL_SIZE || h < 14.0 {
         return;

@@ -68,6 +68,26 @@ impl EnvTag {
     }
 }
 
+/// A pane's spoken description: the program, then how its identity was inferred, then its
+/// environment label.
+pub(super) fn describe(
+    process: Option<String>,
+    row: Option<&super::panels::PaneRow>,
+) -> Option<String> {
+    let process = match (process, row.and_then(|row| row.inference_note())) {
+        (Some(process), Some(note)) => Some(format!("{process}. {note}")),
+        (None, note) => note,
+        (process, None) => process,
+    };
+    let Some(tag) = row.and_then(|row| row.environment.as_ref()) else {
+        return process;
+    };
+    Some(match process {
+        Some(process) => format!("{process}. Environment: {}", tag.words()),
+        None => format!("Environment: {}", tag.words()),
+    })
+}
+
 /// A small padlock in `color`: a shackle ring over a solid body.
 fn lock(scene: &mut UiScene, [x, y]: [f32; 2], color: UiColor) {
     chrome::shape(scene, [x + 2.0, y, 6.0, 7.0], 3.0, [0; 4], color);

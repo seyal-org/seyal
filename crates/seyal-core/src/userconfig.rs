@@ -246,7 +246,7 @@ fn environments(text: &str, value: &toml::Spanned<DeValue<'_>>, out: &mut Parsed
                 Some(v) => v,
                 None => Value::Null,
             };
-            if let Err(m) = env::check_field(k, &v) {
+            if let Some(m) = env::check_field(k, &v) {
                 out.problems.push(problem(line, format!("{field}.{k}"), m));
                 ok = false;
             } else {
