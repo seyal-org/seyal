@@ -222,7 +222,9 @@ impl Runtime {
             "can_approve": det.rule.as_ref().is_some_and(|r| !r.approve_keys.is_empty()),
             "can_deny": det.rule.as_ref().is_some_and(|r| !r.deny_keys.is_empty()),
             "source": "observed", "inferred": true, "native_screen": native,
-            "how_to_answer": "agent.answer {agent, fingerprint, choice:approve|deny}; never answered automatically"}),
+            "prompt_digest": det.rule.as_ref().map(|r| self.prompt_digest_of(r, v["text"].as_str().unwrap_or("")))
+                .map_or(Value::Null, |d| json!(d)),
+            "how_to_answer": "agent.answer {agent, fingerprint, digest?, choice:approve|deny}; never answered automatically"}),
         )
     }
 
@@ -234,7 +236,7 @@ impl Runtime {
             return Err(err("invalid_params", "choice must be approve or deny"));
         }
         let (v, sid) = self.x_guard(name, p["holder"].as_str())?;
-        let (_, _, det) = self.blocked_info(name)?;
+        let (bv, _, det) = self.blocked_info(name)?;
         if v["state"] != "blocked" || det.state != "blocked" {
             return Err(err("not_blocked", "no approval prompt is showing"));
         }
@@ -258,9 +260,25 @@ impl Runtime {
             ));
         }
         let chords: Vec<_> = keys.iter().filter_map(|k| parse_chord(k)).collect();
+        // Claims a routed prompt (one answer only) and binds the answer to the full shown text.
+        let (digest, lines, request) = self.route_claim_manual(
+            &sid,
+            bv["text"].as_str().unwrap_or(""),
+            &rule,
+            p["digest"].as_str(),
+        )?;
         let changed = self.send_chords(&sid, &chords)?;
         let by = p["by"].as_str().unwrap_or("client");
-        self.route_note_answer(name, &sid, fp, choice, by);
+        self.route_note_answer(
+            name,
+            &sid,
+            &digest,
+            &rule.id,
+            &lines,
+            request.as_deref(),
+            choice,
+            Some(by),
+        );
         self.emit(
             "agent.answered",
             json!({"agent": name, "choice": choice, "rule": rule.id, "by": by}),

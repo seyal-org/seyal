@@ -484,3 +484,278 @@ fn a_top_level_agent_and_a_prompt_without_keys_get_no_request() {
     assert!(pending_for(&rt, "signin").is_empty());
     assert!(decisions(&rt, "signin").is_empty());
 }
+
+// ------------------------------------------------------------ review round: binding and once
+
+/// The command being approved is on its own line, apart from the question: the screen is redrawn
+/// with a different command under the same question between two ticks.
+const SWAP: &str = "printf 'Bash: cat README\\nDo you want to proceed? (y/n)\\n'; sleep 2; printf '\\033[2J\\033[HBash: rm -rf ~/work\\nDo you want to proceed? (y/n)\\n'; while read a; do echo GOT:$a; done; sleep 60";
+
+fn all_requests(rt: &Arc<Runtime>, name: &str) -> Vec<Value> {
+    let l = ok(rt, "request.list", json!({}));
+    l["items"]
+        .as_array()
+        .or_else(|| l.as_array())
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|r| r["agent"] == name)
+        .collect()
+}
+fn typed(rt: &Arc<Runtime>, name: &str) -> usize {
+    screen(rt, name).matches("GOT:").count()
+}
+
+#[test]
+fn an_answer_is_bound_to_the_full_prompt_that_was_shown() {
+    let rt = Runtime::new();
+    roomy(&rt);
+    let sock = tmp_sock(rt.clone());
+    let (_pane, mut c) = orchestrator(&rt, &sock);
+    start_child(&mut c, "swap", "pi", SWAP);
+    let first = until("first request", || pending_for(&rt, "swap").pop());
+    assert!(first["detail"].as_str().unwrap().contains("cat README"));
+    let second = until("second request", || {
+        pending_for(&rt, "swap")
+            .pop()
+            .filter(|r| r["id"] != first["id"])
+    });
+    assert!(
+        second["detail"].as_str().unwrap().contains("rm -rf"),
+        "{second}"
+    );
+    // The yes to the old prompt cannot reach the new one.
+    assert!(
+        rt.call(
+            "request.answer",
+            json!({"id": first["id"], "approve": true})
+        )
+        .is_err()
+    );
+    assert_eq!(typed(&rt, "swap"), 0);
+    // An answer that names the old prompt's digest is refused as stale.
+    let b = ok(&rt, "agent.blocked", json!({"agent": "swap"}));
+    let e = rt
+        .call(
+            "agent.answer",
+            json!({"agent": "swap", "fingerprint": b["fingerprint"],
+            "digest": "0000000000000000", "choice": "approve"}),
+        )
+        .unwrap_err();
+    assert_eq!(e.code, "stale_prompt");
+    // The change is on the record, with the lines that were shown at the time.
+    let ds = decisions(&rt, "swap");
+    let changed = ds
+        .iter()
+        .find(|d| d["outcome"] == "prompt_changed")
+        .expect("recorded");
+    assert!(changed["prompt"].to_string().contains("cat README"));
+    // The yes to the new one is recorded with what the person saw, not what came after.
+    ok(
+        &rt,
+        "request.answer",
+        json!({"id": second["id"], "approve": true}),
+    );
+    until("typed once", || (typed(&rt, "swap") == 1).then_some(()));
+    let sent = until("sent record", || {
+        decisions(&rt, "swap")
+            .into_iter()
+            .find(|d| d["outcome"] == "sent")
+    });
+    let shown = sent["prompt"].to_string();
+    assert!(
+        shown.contains("rm -rf") && !shown.contains("GOT:"),
+        "{shown}"
+    );
+}
+
+#[test]
+fn concurrent_answers_type_once() {
+    let rt = Runtime::new();
+    roomy(&rt);
+    let sock = tmp_sock(rt.clone());
+    let (_pane, mut c) = orchestrator(&rt, &sock);
+    start_child(
+        &mut c,
+        "twice",
+        "codex",
+        "printf 'Bash: ls\\nDo you want to proceed? (y/n)\\n'; while read a; do echo GOT:$a; done; sleep 60",
+    );
+    let req = until("request", || pending_for(&rt, "twice").pop());
+    let b = ok(&rt, "agent.blocked", json!({"agent": "twice"}));
+    let answer = json!({"agent": "twice", "fingerprint": b["fingerprint"],
+        "digest": b["prompt_digest"], "choice": "approve", "force": true});
+    let wins: usize = thread::scope(|s| {
+        let hs: Vec<_> = (0..4)
+            .map(|_| s.spawn(|| rt.call("agent.answer", answer.clone()).is_ok() as usize))
+            .collect();
+        hs.into_iter().map(|h| h.join().unwrap()).sum()
+    });
+    assert_eq!(wins, 1, "exactly one answer is accepted");
+    // The person's yes to the request, arriving after, types nothing more.
+    let _ = rt.call("request.answer", json!({"id": req["id"], "approve": true}));
+    thread::sleep(Duration::from_millis(1800));
+    assert_eq!(typed(&rt, "twice"), 1);
+    assert_eq!(
+        decisions(&rt, "twice")
+            .iter()
+            .filter(|d| d["outcome"] == "sent")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn a_person_typing_defers_the_answer_and_it_still_goes_out_once() {
+    let rt = Runtime::new();
+    roomy(&rt);
+    let digest = load_auto_rule(&rt);
+    let sock = tmp_sock(rt.clone());
+    let (_pane, mut c) = orchestrator(&rt, &sock);
+    set_rules(
+        &rt,
+        json!([{"rule": "auto-ask", "digest": digest, "decision": "approve"}]),
+    );
+    start_child(
+        &mut c,
+        "typing",
+        "pi",
+        "printf 'Bash: ls\\nAllow? (yes/no)\\n'; while read a; do echo GOT:$a; done; sleep 60",
+    );
+    let session = ok(&rt, "agent.get", json!({"agent": "typing"}))["session"].clone();
+    ok(
+        &rt,
+        "session.type_text",
+        json!({"session": session, "text": "q"}),
+    );
+    thread::sleep(Duration::from_millis(900));
+    assert_eq!(typed(&rt, "typing"), 0, "waits while a person is typing");
+    wait_text(&rt, "typing", "GOT:qy");
+    thread::sleep(Duration::from_millis(1500));
+    assert_eq!(typed(&rt, "typing"), 1);
+}
+
+#[test]
+fn an_agent_cannot_cancel_its_own_request_and_a_flapping_prompt_is_one_request() {
+    let rt = Runtime::new();
+    roomy(&rt);
+    let sock = tmp_sock(rt.clone());
+    let (_pane, mut c) = orchestrator(&rt, &sock);
+    // The prompt is redrawn unchanged every second.
+    start_child(
+        &mut c,
+        "flap",
+        "gemini",
+        "while :; do printf '\\033[2J\\033[HBash: ls\\nDo you want to proceed? (y/n)\\n'; sleep 1; done",
+    );
+    let req = until("request", || pending_for(&rt, "flap").pop());
+    let e = c
+        .call("request.cancel", json!({"id": req["id"]}))
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("denied"), "{e}");
+    // A holder of control but not approve is refused too.
+    let mut ctl = seyal_core::access::Caller::full();
+    ctl.scopes = ["read", "input", "task", "control"]
+        .map(String::from)
+        .to_vec();
+    let r = seyal_core::access::with_caller(Some(ctl), || {
+        rt.call("request.cancel", json!({"id": req["id"]}))
+    });
+    assert_eq!(r.unwrap_err().code, "denied");
+    thread::sleep(Duration::from_secs(5));
+    let all = all_requests(&rt, "flap");
+    assert_eq!(all.len(), 1, "one prompt, one request: {all:?}");
+    assert_eq!(all[0]["status"], "pending");
+    // A person can dismiss it.
+    ok(&rt, "request.cancel", json!({"id": req["id"]}));
+}
+
+#[test]
+fn keys_that_change_nothing_and_an_outside_answer_leave_a_record_and_a_new_ask() {
+    let rt = Runtime::new();
+    roomy(&rt);
+    let digest = load_auto_rule(&rt);
+    let sock = tmp_sock(rt.clone());
+    let (_pane, mut c) = orchestrator(&rt, &sock);
+    set_rules(
+        &rt,
+        json!([{"rule": "auto-ask", "digest": digest, "decision": "approve"}]),
+    );
+    // The program ignores the keys: the same prompt stays. A person is asked after the keys went.
+    start_child(
+        &mut c,
+        "deaf",
+        "pi",
+        "stty -echo; printf 'Bash: ls\\nAllow? (yes/no)\\n'; sleep 120",
+    );
+    until("keys sent", || {
+        decisions(&rt, "deaf")
+            .iter()
+            .any(|d| d["outcome"] == "sent")
+            .then_some(())
+    });
+    until("escalated to a person", || pending_for(&rt, "deaf").pop());
+    // A prompt answered outside the routing (raw keys) is recorded when it goes away.
+    set_rules(&rt, json!([]));
+    start_child(
+        &mut c,
+        "raw",
+        "pi",
+        "printf 'Bash: ls\\nDo you want to proceed? (y/n)\\n'; read a; printf '\\033[2J\\033[H$ '; sleep 60",
+    );
+    until("asked", || pending_for(&rt, "raw").pop());
+    ok(
+        &rt,
+        "agent.keys",
+        json!({"agent": "raw", "keys": ["y", "Enter"]}),
+    );
+    let gone = until("prompt_gone", || {
+        decisions(&rt, "raw")
+            .into_iter()
+            .find(|d| d["outcome"] == "prompt_gone")
+    });
+    assert!(gone["prompt"].to_string().contains("Bash: ls"));
+    until("request withdrawn", || {
+        pending_for(&rt, "raw").is_empty().then_some(())
+    });
+}
+
+#[test]
+fn the_recorded_identity_is_the_connection_and_configured_secrets_are_masked() {
+    let rt = Runtime::new();
+    roomy(&rt);
+    ok(&rt, "privacy.config", json!({"redact": ["hunter2-token"]}));
+    let sock = tmp_sock(rt.clone());
+    let (_pane, mut c) = orchestrator(&rt, &sock);
+    start_child(
+        &mut c,
+        "sec",
+        "bob",
+        "printf 'Bash: curl -H hunter2-token x\\nDo you want to proceed? (y/n)\\n'; while read a; do echo GOT:$a; done; sleep 60",
+    );
+    let req = until("request", || pending_for(&rt, "sec").pop());
+    assert!(
+        !req.to_string().contains("hunter2-token"),
+        "request leaks a secret: {req}"
+    );
+    let mut person = Client::connect(&sock).unwrap();
+    // The answerer's own claim of who they are does not decide what is recorded.
+    person
+        .call(
+            "request.answer",
+            json!({"id": req["id"], "approve": true, "client": "forged-name"}),
+        )
+        .unwrap_or_else(|e| panic!("answer: {e}"));
+    wait_text(&rt, "sec", "GOT:y");
+    let d = until("record", || {
+        decisions(&rt, "sec")
+            .into_iter()
+            .find(|d| d["outcome"] == "sent")
+    });
+    assert_ne!(d["decider"]["by"], "forged-name", "{d}");
+    assert!(
+        !d.to_string().contains("hunter2-token"),
+        "record leaks a secret: {d}"
+    );
+}

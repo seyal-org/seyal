@@ -584,7 +584,7 @@ impl Runtime {
                 if method == "request.cancel" {
                     a.cancel = true;
                 }
-                let client = a.client.clone().or_else(ctx_client);
+                let client = ctx_client().or_else(|| a.client.clone());
                 // A held config change is answered, or dismissed, by a person only.
                 self.consent_guard(&a.id)?;
                 // An approval of a schedule or subscription is recorded by the same binding as
@@ -602,6 +602,17 @@ impl Runtime {
                     .items
                     .get_mut(&a.id)
                     .ok_or_else(|| err("not_found", format!("no request {}", a.id)))?;
+                // A routed agent prompt is answered by a person; an agent must not be able to
+                // dismiss it so that nobody is asked.
+                if a.cancel
+                    && r.review.as_ref().is_some_and(|v| v["kind"] == "agent_prompt")
+                    && !crate::access::current().has("approve")
+                {
+                    return Err(err(
+                        "denied",
+                        "an agent's approval prompt is dismissed only by a person (scope approve)",
+                    ));
+                }
                 if r.status != Status::Pending {
                     // The same answer repeated (a lost reply, a retry) is acknowledged, not applied twice.
                     if r.status == Status::Answered

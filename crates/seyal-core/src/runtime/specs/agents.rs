@@ -55,7 +55,7 @@ pub(super) const SPECS: &[ActionSpec] = &[
         name: "agent.answer",
         description: "Answer an observed approval prompt by explicit choice bound to its fingerprint",
         scope: "approve",
-        params: "{agent, fingerprint, choice:approve|deny, by?, holder?, force?}",
+        params: "{agent, fingerprint, digest?, choice:approve|deny, by?, holder?, force?}",
     },
     ActionSpec {
         name: "agent.grant",
