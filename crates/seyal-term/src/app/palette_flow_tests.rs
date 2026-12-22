@@ -1005,3 +1005,105 @@ fn the_palette_stays_responsive_with_many_panes_and_many_rows() {
         );
     }
 }
+
+fn type_text(app: &mut App, text: &str) {
+    for c in text.chars() {
+        let key = WinitKey::Character(c.to_string().into());
+        app.handle_key(&KeyInput {
+            logical: key.clone(),
+            bare: key,
+            text: Some(c.to_string()),
+            repeat: false,
+        });
+    }
+    app.settle_palette();
+}
+
+fn named(app: &mut App, key: NamedKey) {
+    press(app, WinitKey::Named(key), ModifiersState::empty());
+    app.settle_palette();
+}
+
+/// The palette and a decision card, driven with the keyboard only (#145): type, move, run,
+/// Escape at each level, and the window you came from is the one you return to. Decision
+/// surfaces in the window: this card (Cancel is the default; Tab then Enter accepts), the pane
+/// strip (same keys), the form (Escape steps back), and a typed word only for deleting stored
+/// data or removing a checkout with uncommitted changes, never for an ordinary yes or no.
+#[test]
+fn the_palette_and_a_decision_card_work_by_keyboard_alone_and_escape_returns() {
+    let (mut app, _) = app_with_real_tabs(2);
+    app.snapshot_mode = true;
+    app.animations = false;
+    app.viewport_size = (1200, 720);
+    app.call("settings.set", json!({"key":"confirm.tab","value":true}));
+    let before = app.focused.clone();
+    let tab_count = |app: &mut App| {
+        app.refresh_layout();
+        active_workspace_tabs(&app.last_layout).len()
+    };
+    let start = tab_count(&mut app);
+
+    // Escape on an empty palette closes it and nothing changed.
+    app.set_overlay(Overlay::Palette);
+    app.query.clear();
+    app.reset_palette_items();
+    app.settle_palette();
+    named(&mut app, NamedKey::Escape);
+    assert!(app.overlay == Overlay::None);
+    assert_eq!(app.focused, before, "the pane you came from keeps focus");
+
+    // Typing narrows the list, the arrows move, Enter runs the selected command: "Close Tab".
+    app.set_overlay(Overlay::Palette);
+    app.query.clear();
+    app.reset_palette_items();
+    app.settle_palette();
+    type_text(&mut app, "close tab");
+    assert!(!app.filtered.is_empty());
+    assert_eq!(app.query, "close tab");
+    let at = row_titled(&app, "Close Tab");
+    app.selected = at;
+    named(&mut app, NamedKey::ArrowDown);
+    named(&mut app, NamedKey::ArrowUp);
+    assert_eq!(app.selected, at, "arrows move and come back");
+    named(&mut app, NamedKey::Enter);
+    assert!(
+        app.overlay == Overlay::Confirm,
+        "closing a tab with a program running asks first"
+    );
+    {
+        // Enter on the default button cancels: nothing is closed.
+        named(&mut app, NamedKey::Enter);
+        assert!(app.overlay == Overlay::None);
+        assert_eq!(tab_count(&mut app), start, "Enter on Cancel closed nothing");
+        assert_eq!(app.focused, before, "focus is back where it was");
+
+        // Escape cancels the same way.
+        app.set_overlay(Overlay::Palette);
+        app.query.clear();
+        app.reset_palette_items();
+        app.settle_palette();
+        type_text(&mut app, "close tab");
+        let at = row_titled(&app, "Close Tab");
+        app.selected = at;
+        named(&mut app, NamedKey::Enter);
+        assert!(app.overlay == Overlay::Confirm);
+        named(&mut app, NamedKey::Escape);
+        assert!(app.overlay == Overlay::None);
+        assert_eq!(tab_count(&mut app), start);
+
+        // Tab moves to the action and Enter accepts.
+        app.set_overlay(Overlay::Palette);
+        app.query.clear();
+        app.reset_palette_items();
+        app.settle_palette();
+        type_text(&mut app, "close tab");
+        let at = row_titled(&app, "Close Tab");
+        app.selected = at;
+        named(&mut app, NamedKey::Enter);
+        assert!(app.overlay == Overlay::Confirm);
+        named(&mut app, NamedKey::Tab);
+        named(&mut app, NamedKey::Enter);
+        assert!(app.overlay == Overlay::None);
+        assert_eq!(tab_count(&mut app), start - 1, "Tab then Enter accepted");
+    }
+}
