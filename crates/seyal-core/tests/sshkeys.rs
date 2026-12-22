@@ -2,8 +2,9 @@
 //! environment: a temporary key folder, a private `ssh-agent`, and an `ssh` wrapper (SEYAL_SSH)
 //! that adds `-F <test config>`, so nothing reads the developer's ~/.ssh or agent.
 //!
-//! One test function: the agent scenarios change `SSH_AUTH_SOCK`, which is process-wide, so they
-//! run in sequence with nothing else in this binary.
+//! The agent scenarios need their own `SSH_AUTH_SOCK` (process-wide), so the test re-runs itself
+//! as a child process per scenario with that environment (`PHASE`); the parent prepares the keys,
+//! the ssh config and the agents.
 mod common;
 
 use std::{
@@ -80,17 +81,6 @@ fn agent_add(sock: &Path, key: &Path) {
     assert!(st.success());
 }
 
-fn set_env(k: &str, v: Option<&Path>) {
-    // SAFETY: this binary has one test function and no other thread reads the environment while
-    // it changes (the runtime's tool runs are synchronous calls made from this thread).
-    unsafe {
-        match v {
-            Some(v) => std::env::set_var(k, v),
-            None => std::env::remove_var(k),
-        }
-    }
-}
-
 fn agent_named<'a>(list: &'a Value, socket: Option<&Path>) -> &'a Value {
     list["agents"]
         .as_array()
@@ -144,23 +134,85 @@ fn all_text(dir: &Path, out: &mut String) {
     }
 }
 
+const PHASE: &str = "SEYAL_SSHKEYS_PHASE";
+const ROOT: &str = "SEYAL_SSHKEYS_ROOT";
+const TEST: &str = "ssh_keys_listing_agents_hosts_and_generation_run_only_local_tools";
+
+/// The test's paths under its root (the parent makes them; each phase reads them).
+struct Paths {
+    root: PathBuf,
+    keys: PathBuf,
+    ext_sock: PathBuf,
+    env_sock: PathBuf,
+    ssh_log: PathBuf,
+    wrapper: PathBuf,
+    secret: PathBuf,
+    open: PathBuf,
+    cfg_key: PathBuf,
+}
+
+impl Paths {
+    fn at(root: PathBuf) -> Self {
+        let keys = root.join("keys");
+        Self {
+            ext_sock: root.join("ext.sock"),
+            env_sock: root.join("env.sock"),
+            ssh_log: root.join("ssh.log"),
+            wrapper: root.join("ssh"),
+            secret: keys.join("id_secret"),
+            open: keys.join("id_open"),
+            cfg_key: keys.join("id_cfg"),
+            keys,
+            root,
+        }
+    }
+}
+
+/// Runs this test again as a child with `phase` and the given agent socket (None: no agent).
+fn run_phase(p: &Paths, phase: &str, agent_sock: Option<&Path>) {
+    let mut c = Command::new(std::env::current_exe().unwrap());
+    c.args(["--exact", TEST, "--nocapture", "--test-threads=1"])
+        .env(PHASE, phase)
+        .env(ROOT, &p.root)
+        .env("SEYAL_SSH", &p.wrapper);
+    match agent_sock {
+        Some(s) => c.env("SSH_AUTH_SOCK", s),
+        None => c.env_remove("SSH_AUTH_SOCK"),
+    };
+    let out = c.output().unwrap();
+    assert!(
+        out.status.success() && String::from_utf8_lossy(&out.stdout).contains("1 passed"),
+        "phase {phase} failed:\n{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
 #[test]
 fn ssh_keys_listing_agents_hosts_and_generation_run_only_local_tools() {
+    if let Ok(phase) = std::env::var(PHASE) {
+        let p = Paths::at(PathBuf::from(std::env::var(ROOT).unwrap()));
+        match phase.as_str() {
+            "no_agent" => phase_no_agent(&p),
+            "agents" => phase_agents(&p),
+            other => panic!("unknown phase {other}"),
+        }
+        return;
+    }
     for tool in ["ssh", "ssh-keygen", "ssh-add", "ssh-agent"] {
         if !have(tool) {
             common::skipped(&format!("{tool} is not installed"));
             return;
         }
     }
-    let root = common::unique_dir("sshkeys");
+    let p = Paths::at(common::unique_dir("sshkeys"));
+    let root = p.root.clone();
     let keys = root.join("keys");
     std::fs::create_dir_all(&keys).unwrap();
     common::restrict(&keys);
-    let state = root.join("state");
-    std::fs::create_dir_all(&state).unwrap();
 
     // The ssh wrapper: real ssh with the test's own config, recording every argv it is given.
-    let ext_sock = root.join("ext.sock");
+    let ext_sock = p.ext_sock.clone();
     let config = root.join("ssh_config");
     std::fs::write(
         &config,
@@ -171,8 +223,7 @@ fn ssh_keys_listing_agents_hosts_and_generation_run_only_local_tools() {
         ),
     )
     .unwrap();
-    let ssh_log = root.join("ssh.log");
-    let wrapper = root.join("ssh");
+    let (ssh_log, wrapper) = (p.ssh_log.clone(), p.wrapper.clone());
     std::fs::write(
         &wrapper,
         format!(
@@ -183,15 +234,13 @@ fn ssh_keys_listing_agents_hosts_and_generation_run_only_local_tools() {
     )
     .unwrap();
     std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
-    set_env("SEYAL_SSH", Some(&wrapper));
-    set_env("SSH_AUTH_SOCK", None);
 
     // Keys: one with a passphrase (the canary), one without, one used by config only.
-    let secret = keys.join("id_secret");
+    let secret = p.secret.clone();
     keygen(&secret, PASSPHRASE, "canary key");
-    let open = keys.join("id_open");
+    let open = p.open.clone();
     keygen(&open, "", "open key");
-    let cfg_key = keys.join("id_cfg");
+    let cfg_key = p.cfg_key.clone();
     keygen(&cfg_key, "", "config key");
     // A public key with no private key beside it is not a pair.
     std::fs::write(
@@ -199,26 +248,33 @@ fn ssh_keys_listing_agents_hosts_and_generation_run_only_local_tools() {
         std::fs::read(open.with_extension("pub")).unwrap(),
     )
     .unwrap();
-    let secret_body = std::fs::read_to_string(&secret).unwrap();
-    let secret_lines: Vec<&str> = secret_body
-        .lines()
-        .filter(|l| !l.starts_with("-----") && l.len() > 20)
-        .collect();
-    assert!(!secret_lines.is_empty());
 
+    run_phase(&p, "no_agent", None);
+    let _env_agent = agent(&p.env_sock);
+    agent_add(&p.env_sock, &p.open);
+    let _ext_agent = agent(&p.ext_sock);
+    run_phase(&p, "agents", Some(&p.env_sock));
+}
+
+/// A runtime with its own state folder, the key folder setting and the two saved hosts.
+fn runtime(p: &Paths, name: &str) -> (Arc<Runtime>, PathBuf, String, String) {
+    let state = p.root.join(format!("state-{name}"));
+    std::fs::create_dir_all(&state).unwrap();
     let r = Runtime::with_state(Some(state.join("layout.json")));
     ok(
         &r,
         "settings.set",
-        json!({"key": "remote.ssh_key_dir", "value": keys.to_string_lossy()}),
+        json!({"key": "remote.ssh_key_dir", "value": p.keys.to_string_lossy()}),
     );
     let direct = ok(
         &r,
         "host.add",
         json!({"label": "direct", "host": "direct.test", "user": "me",
-            "identity_file": secret.to_string_lossy(), "identities_only": true}),
-    );
-    let direct = direct["host_id"].as_str().unwrap().to_string();
+            "identity_file": p.secret.to_string_lossy(), "identities_only": true}),
+    )["host_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
     let external = ok(
         &r,
         "host.add",
@@ -227,7 +283,13 @@ fn ssh_keys_listing_agents_hosts_and_generation_run_only_local_tools() {
         .as_str()
         .unwrap()
         .to_string();
+    (r, state, direct, external)
+}
 
+fn phase_no_agent(p: &Paths) {
+    let (r, _state, direct, external) = runtime(p, "no_agent");
+    let (secret, open, cfg_key) = (p.secret.clone(), p.open.clone(), p.cfg_key.clone());
+    let (ext_sock, ssh_log) = (p.ext_sock.clone(), p.ssh_log.clone());
     // ---- No agent configured.
     let list = ok(&r, "sshkey.list", json!({}));
     assert_eq!(list["omitted"], 0);
@@ -296,13 +358,19 @@ fn ssh_keys_listing_agents_hosts_and_generation_run_only_local_tools() {
             "ssh ran something other than -G: {line}"
         );
     }
+}
 
+fn phase_agents(p: &Paths) {
+    let (r, state, _direct, _external) = runtime(p, "agents");
+    let (secret, open, cfg_key) = (p.secret.clone(), p.open.clone(), p.cfg_key.clone());
+    let (ext_sock, env_sock, keys) = (p.ext_sock.clone(), p.env_sock.clone(), p.keys.clone());
+    let secret_body = std::fs::read_to_string(&secret).unwrap();
+    let secret_lines: Vec<&str> = secret_body
+        .lines()
+        .filter(|l| !l.starts_with("-----") && l.len() > 20)
+        .collect();
+    assert!(!secret_lines.is_empty());
     // ---- A running agent in the environment, and the external agent.
-    let env_sock = root.join("env.sock");
-    let _env_agent = agent(&env_sock);
-    agent_add(&env_sock, &open);
-    let _ext_agent = agent(&ext_sock);
-    set_env("SSH_AUTH_SOCK", Some(&env_sock));
     let list = ok(&r, "sshkey.list", json!({}));
     let env_agent = agent_named(&list, Some(&env_sock));
     assert_eq!(env_agent["state"], "running");
@@ -372,7 +440,7 @@ fn ssh_keys_listing_agents_hosts_and_generation_run_only_local_tools() {
         json!({"session": session, "text": format!("{PASSPHRASE}\r")}),
     );
     wait_for("the confirmation prompt", || {
-        screen(&r, &session).matches("passphrase").count() >= 2
+        screen(&r, &session).contains("again")
     });
     ok(
         &r,
@@ -450,5 +518,4 @@ fn ssh_keys_listing_agents_hosts_and_generation_run_only_local_tools() {
     for line in &secret_lines {
         assert!(!seen.contains(line), "private key material leaked");
     }
-    set_env("SSH_AUTH_SOCK", None);
 }
