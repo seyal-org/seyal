@@ -43,3 +43,37 @@ fn a_marker_wrapped_by_a_narrow_pane_still_reads_working() {
     // Wrapping does not invent a marker that is not there.
     assert_eq!(observed("esc to\nexit\n❯"), State::Idle);
 }
+
+/// `agent.focus` on an agent in another workspace brings its workspace and tab to the front, not
+/// only its place inside a tab nobody is looking at.
+#[test]
+fn focusing_an_agent_in_another_workspace_shows_it() {
+    use serde_json::{Value, json};
+    let rt = seyal_core::runtime::Runtime::new();
+    let ok = |m: &str, p: Value| {
+        rt.call(m, p)
+            .unwrap_or_else(|e| panic!("{m}: {}", e.message))
+    };
+    let active = || {
+        let l = ok("layout.get", json!({}));
+        let m = &l["model"];
+        m["workspaces"][m["active_workspace"].as_u64().unwrap() as usize]["id"].clone()
+    };
+    let first = ok("workspace.create", json!({"name": "home"}))["workspace"].clone();
+    let far = ok("workspace.create", json!({"name": "far"}))["workspace"].clone();
+    let a = ok(
+        "agent.start",
+        json!({"name": "far-one", "kind": "standin", "argv": ["/bin/sh", "-c", "sleep 30"],
+               "placement": "tab", "workspace": far}),
+    );
+    assert!(a["pane"].is_string());
+    // Go back to the first workspace, away from the agent.
+    ok("workspace.activate", json!({"workspace": first}));
+    assert_eq!(active(), first);
+    ok("agent.focus", json!({"agent": "far-one"}));
+    assert_eq!(active(), far, "the agent's workspace is now the one shown");
+    ok(
+        "pane.terminate",
+        json!({"pane": a["pane"], "confirm": true}),
+    );
+}

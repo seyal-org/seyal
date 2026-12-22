@@ -83,7 +83,7 @@ pub(super) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "agent.focus",
-        description: "Focus the agent's pane and mark it seen",
+        description: "Show the agent's pane (its tab and workspace come forward) and mark it seen",
         scope: "control",
         params: "{agent, client?}",
     },

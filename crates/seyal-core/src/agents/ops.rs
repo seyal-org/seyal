@@ -354,8 +354,12 @@ impl Runtime {
                 json!({"agent": name, "focused": false, "reason": "no_pane", "marked_seen": false}),
             );
         };
-        // The agent was named by an authorized agent.focus; focusing its pane is that action.
-        crate::access::as_embedding(|| self.call("pane.focus", json!({"pane": pane})))?;
+        // The agent was named by an authorized agent.focus; showing its pane is that action. A
+        // pane in a tab or workspace that is not showing is revealed, so the jump is seen (#374);
+        // one that is showing is only focused, which a repeat does not announce again.
+        let shown = self.model.locked().pane_is_shown(pane);
+        let method = if shown { "pane.focus" } else { "pane.reveal" };
+        crate::access::as_embedding(|| self.call(method, json!({"pane": pane})))?;
         let by = p["client"].as_str().unwrap_or("client").to_string();
         let unread = self.x_per(name, &sid, |per| std::mem::take(&mut per.unread));
         if unread {
