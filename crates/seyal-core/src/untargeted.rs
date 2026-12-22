@@ -7,6 +7,9 @@
 //! three, so a new action must be classified when it is added.
 
 pub const UNTARGETED: &[&str] = &[
+    // The record of remote activity spans hosts: a host-limited grant is denied it.
+    "activity.remote_export",
+    "activity.remote_list",
     "browser.open",
     "browser.list",
     "browser.navigate",

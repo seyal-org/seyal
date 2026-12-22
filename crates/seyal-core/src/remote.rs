@@ -3,6 +3,7 @@
 //! `ssh` runs non-interactively (BatchMode) so a missing key fails instead of prompting.
 
 mod calls;
+pub(crate) mod audit;
 pub mod census;
 mod conn;
 pub mod copy;

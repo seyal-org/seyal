@@ -1367,3 +1367,6 @@ fn a_remote_pane_row_names_its_host_and_a_local_one_does_not() {
 
 #[path = "remote_ext/saved_host_panes.rs"]
 mod saved_host_panes;
+
+#[path = "remote_ext/activity.rs"]
+mod activity;

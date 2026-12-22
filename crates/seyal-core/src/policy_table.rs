@@ -17,6 +17,8 @@ pub(super) const EFFECTS: &[(Effect, &[&str])] = &[
             "actions.describe",
             "actions.list",
             "actions.search",
+            "activity.remote_export",
+            "activity.remote_list",
             "activity.state",
             "adapter.get",
             "agent.auto_detect",
@@ -595,6 +597,8 @@ pub(super) const SENSITIVITY: &[(Sensitivity, &[&str])] = &[
     (
         Sensitivity::Content,
         &[
+            "activity.remote_export",
+            "activity.remote_list",
             "agent.blocked",
             "agent.children",
             "agent.delegation",

@@ -96,7 +96,17 @@ fn parse_key(name: &str) -> Option<Key> {
 }
 
 impl Runtime {
+    /// `remote.*` with its one record of remote activity (`remote::audit`).
     fn remote_call(self: &Arc<Self>, method: &str, p: Value) -> CallResult {
+        if !crate::remote::audit::recorded(method) {
+            return self.remote_call_inner(method, p);
+        }
+        let r = self.remote_call_inner(method, p.clone());
+        self.audit_remote(method, &p, None, &r);
+        r
+    }
+
+    fn remote_call_inner(self: &Arc<Self>, method: &str, p: Value) -> CallResult {
         #[derive(Deserialize)]
         struct Rm {
             host: String,
