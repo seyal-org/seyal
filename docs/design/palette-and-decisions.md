@@ -56,7 +56,7 @@ own binding wins. Advanced commands (Tab) and the rows only the window runs (tab
 | Search All Panes… | Navigation | find, look for, search everywhere | — | `session.search` |
 | Select Text with Keyboard | Terminal | — | — | `copymode.enter` |
 | Larger / Smaller Text | Appearance | — | ⌘= / Ctrl+Shift+= | `font.adjust` |
-| Start Agent… | Agents | launch agent, ai, coding agent, assistant, run agent | — | `agent.start` |
+| New Agent Task… | Agents | start agent, launch agent, ai, coding agent, assistant, run agent, task | — | `agent.start` |
 | Stop Agent | Agents | — | — | `agent.close` |
 | Interrupt Agent | Agents | — | — | `agent.interrupt` |
 | Go to Agent That Needs You | Agents | — | ⌘J / Ctrl+Shift+J | `attention.jump` |

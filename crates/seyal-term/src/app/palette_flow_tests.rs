@@ -573,9 +573,8 @@ fn cmd_v_pastes_the_first_clean_line_into_the_focused_field() {
 #[test]
 fn escape_returns_from_a_form_to_the_list_and_a_second_escape_closes() {
     let mut app = opened();
-    app.palette_advanced = true; // Start Agent is an advanced command
     search_for(&mut app, "start agent");
-    let at = row_titled(&app, "Start Agent\u{2026}");
+    let at = row_titled(&app, "New Agent Task\u{2026}");
     app.run_palette_entry(at);
     app.settle_palette();
     assert!(app.form.is_some());

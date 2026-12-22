@@ -532,11 +532,11 @@ group = "Data and Privacy"
 visibility = "advanced"
 
 ["agent.start"]
-title = "Start Agent…"
-description = "Run a coding agent in a new pane or tab."
+title = "New Agent Task…"
+description = "Give an agent a task in its own worktree, branch and tab."
 group = "Agents"
 visibility = "primary"
-keywords = ["launch agent", "ai", "coding agent", "assistant", "run agent"]
+keywords = ["start agent", "launch agent", "ai", "coding agent", "assistant", "run agent", "task"]
 
 ["agent.close"]
 title = "Stop Agent"
