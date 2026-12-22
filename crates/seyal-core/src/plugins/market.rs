@@ -160,7 +160,8 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
         "market.list" => {
             let (_, entries) = load(rt)?;
             let staged: Vec<(String, String)> = rt
-                .plugins
+                .px
+                .table
                 .locked()
                 .items
                 .iter()

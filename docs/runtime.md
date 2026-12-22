@@ -16,7 +16,7 @@ Layer order, lowest first; a domain imports only lower ones (`runtime/` is the k
 | events | event log (`Runtime.log`), schedules, subscriptions, alerts, notifications | `events.poll`, `schedule.*`, `alert.*` | log is the only writer of sequence numbers; emits | agents |
 | terminal | VT engine, `Session` (PTY + engine thread), screens, capture, paste | `Session`, `session.*`, `screen.*` | the engine thread is the only writer of a grid | events |
 | remote | hosts, forwards, remote sessions (`Runtime.rx`) | `host.*`, `remote.*`, `forward.*` | validates host, runs ssh through `remote.rs` | terminal |
-| plugins | manifests, hook gates (`Runtime.plugins`, `sx.plugins`) | `plugin.*` | approval first, then process; emits `plugin.*` | remote |
+| plugins | manifests, hook gates (`Runtime.px`: the plugin table and the host, `plugins/state.rs`) | `plugin.*` | approval first, then process; emits `plugin.*` | remote |
 | persistence | layout file, recovery, history, handoff, session-id mark (`persistence/persist.rs`) | `Runtime::save_layout`, `state.*` | the only code that writes the layout file | plugins |
 | workspace | layout model (`Runtime.model`), panes, settings, themes, keys | `layout.*`, `pane.*`, `settings.*` | owner mutates the model, then `save_layout`, then emits `layout.*` | persistence |
 | adapters | sockets, CLI, MCP, embedded calls, service files | `server::serve_*`, `seyalctl`, `Embedded` | no policy: authenticate, call, format | all |
