@@ -1191,24 +1191,34 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                     row.remove("example");
                 }
             }
-            let hosts = rt.call("host.list", json!({})).ok().map(|v| {
-                json!(
+            let mut cut = Sections::default();
+            // The bundle is a document of sections that grow with the registry and the history
+            // (settings, their origins, hosts, agents, connections): each has a byte budget, a
+            // section that does not fit keeps its first rows and says so (see `Sections`).
+            let settings = cut.rows("settings", settings.as_array().cloned(), SECTION_SETTINGS);
+            let hosts = rt.call("host.list", json!({})).ok().and_then(|v| {
+                cut.rows(
+                    "hosts",
                     v.as_array()
-                        .map(|a| a.iter().map(|h| h["name"].clone()).collect::<Vec<_>>())
+                        .map(|a| a.iter().map(|h| h["name"].clone()).collect()),
+                    SECTION_SMALL,
                 )
+                .into()
             });
             let agents: Vec<Value> = rt.call("agent.list", json!({})).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default().iter().map(|a| json!({"agent": a["agent"], "kind": a["kind"], "state": a["state"], "source": a["source"]})).collect();
+            let all_agents = agents.len();
             // Why each agent was classified as it was: rule, evidence (already redacted) and the
             // manifest it came from; and where each setting came from.
+            // The explanations and origins are only gathered for what the bundle keeps.
+            let agents = cut.rows("agents", Some(agents), SECTION_SMALL);
             let detections: Vec<Value> = agents
                 .iter()
                 .filter_map(|a| a["agent"].as_str())
                 .filter_map(|n| rt.call("agent.explain", json!({"agent": n})).ok())
                 .collect();
+            let detections = cut.rows("detections", Some(detections), SECTION_DETECTIONS);
             let config: Vec<Value> = settings
-                .as_array()
-                .into_iter()
-                .flatten()
+                .iter()
                 .filter_map(|s| s["key"].as_str())
                 .filter_map(|k| {
                     rt.call("config.origin", json!({"key": k}))
@@ -1216,10 +1226,32 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                         .map(|o| json!({"key": k, "origin": o}))
                 })
                 .collect();
-            let doc = json!({"schema": "seyal.diagnostics/1", "connections": rt.st.conns.view(), "detections": detections, "config_sources": config, "at_ms": now_ms(), "version": env!("CARGO_PKG_VERSION"), "protocol": crate::proto::VERSION, "platform": std::env::consts::OS, "arch": std::env::consts::ARCH,
-                "state_dir_set": rt.st.dir.is_some(), "health": health, "settings": settings, "hosts": hosts, "agents": agents, "sessions": rt.sessions.locked().len(),
+            let config = cut.rows("config_sources", Some(config), SECTION_ORIGINS);
+            let mut conns = rt.st.conns.view();
+            for k in ["live", "recent"] {
+                if let Some(rows) = conns[k].as_array().cloned() {
+                    conns[k] =
+                        json!(cut.rows(&format!("connections.{k}"), Some(rows), SECTION_CONNS));
+                }
+            }
+            let resources = dispatch(rt, "resource.sessions", json!({}))
+                .ok()
+                .map(|mut v| {
+                    for k in ["sessions", "items", "rows"] {
+                        if let Some(rows) = v[k].as_array().cloned() {
+                            v[k] = json!(cut.rows(
+                                &format!("resources.{k}"),
+                                Some(rows),
+                                SECTION_SMALL
+                            ));
+                        }
+                    }
+                    v
+                });
+            let doc = json!({"schema": "seyal.diagnostics/1", "connections": conns, "detections": detections, "config_sources": config, "at_ms": now_ms(), "version": env!("CARGO_PKG_VERSION"), "protocol": crate::proto::VERSION, "platform": std::env::consts::OS, "arch": std::env::consts::ARCH,
+                "state_dir_set": rt.st.dir.is_some(), "health": health, "settings": settings, "hosts": hosts, "agents": agents, "sessions": rt.sessions.locked().len(), "agents_total": all_agents,
                 "agent_detection": "per-agent state shows its source (observed or reported); see agent.explain for the reasoning",
-                "resources": dispatch(rt, "resource.sessions", json!({})).ok(), "redaction": "likely credentials and the configured patterns are removed; home directory paths are shortened"});
+                "resources": resources, "truncation": cut.report(), "redaction": "likely credentials and the configured patterns are removed; home directory paths are shortened"});
             let mut text = scrub(&doc.to_string(), &literals);
             if let Some(h) = std::env::var_os("HOME")
                 .and_then(|h| h.into_string().ok())
@@ -1365,5 +1397,86 @@ mod platform_tests {
         assert_eq!(m["supported"], false);
         assert!(m["reason"].as_str().is_some_and(|r| !r.is_empty()));
         assert_eq!(src, "none");
+    }
+}
+
+/// Byte budgets of the sections of `diagnostics.bundle`. Their sum plus the fixed fields stays well
+/// under the metadata frame class (512 KiB) the reply is read under, whatever the settings
+/// registry, the history or the number of agents has grown to.
+const SECTION_SETTINGS: usize = 96 * 1024;
+const SECTION_ORIGINS: usize = 48 * 1024;
+const SECTION_DETECTIONS: usize = 64 * 1024;
+const SECTION_CONNS: usize = 24 * 1024;
+const SECTION_SMALL: usize = 24 * 1024;
+
+/// What each bounded section of the bundle kept: `kept` of `total` rows, `truncated` when rows
+/// were left out (always the later ones), so a reader never mistakes a cut section for a whole one.
+#[derive(Default)]
+struct Sections(serde_json::Map<String, Value>);
+
+impl Sections {
+    /// The leading rows of `rows` that fit in `budget` bytes of JSON.
+    fn rows(&mut self, name: &str, rows: Option<Vec<Value>>, budget: usize) -> Vec<Value> {
+        let rows = rows.unwrap_or_default();
+        let total = rows.len();
+        let mut used = 0usize;
+        let kept: Vec<Value> = rows
+            .into_iter()
+            .take_while(|r| {
+                used += r.to_string().len() + 1;
+                used <= budget
+            })
+            .collect();
+        self.0.insert(
+            name.into(),
+            json!({"kept": kept.len(), "total": total, "truncated": kept.len() < total,
+                "budget_bytes": budget}),
+        );
+        kept
+    }
+
+    fn report(self) -> Value {
+        let truncated = self.0.values().any(|v| v["truncated"] == true);
+        json!({"truncated": truncated, "sections": self.0,
+            "limit_bytes": seyal_protocol::limits::METADATA_FRAME_BYTES})
+    }
+}
+
+#[cfg(test)]
+mod bundle_section_tests {
+    use super::*;
+
+    #[test]
+    fn a_huge_section_keeps_its_first_rows_within_budget_and_says_it_was_cut() {
+        let mut cut = Sections::default();
+        let rows: Vec<Value> = (0..20_000)
+            .map(|i| json!({"key": format!("setting.{i}"), "description": "x".repeat(200)}))
+            .collect();
+        let kept = cut.rows("settings", Some(rows.clone()), SECTION_SETTINGS);
+        assert!(kept.len() < rows.len() && !kept.is_empty());
+        assert_eq!(kept[0], rows[0], "the leading rows are the ones kept");
+        let bytes: usize = kept.iter().map(|r| r.to_string().len() + 1).sum();
+        assert!(bytes <= SECTION_SETTINGS, "{bytes}");
+        // A small section is kept whole and reported as not cut.
+        cut.rows("hosts", Some(vec![json!("a"), json!("b")]), SECTION_SMALL);
+        let report = cut.report();
+        assert_eq!(report["truncated"], true);
+        assert_eq!(report["sections"]["settings"]["total"], 20_000);
+        assert_eq!(report["sections"]["settings"]["truncated"], true);
+        assert_eq!(report["sections"]["hosts"]["truncated"], false);
+        assert_eq!(report["sections"]["hosts"]["kept"], 2);
+    }
+
+    #[test]
+    fn the_section_budgets_leave_the_whole_bundle_inside_the_metadata_frame() {
+        let sections = SECTION_SETTINGS
+            + SECTION_ORIGINS
+            + SECTION_DETECTIONS
+            + 2 * SECTION_CONNS
+            + 4 * SECTION_SMALL;
+        assert!(
+            sections + 64 * 1024 < seyal_protocol::limits::METADATA_FRAME_BYTES,
+            "{sections}"
+        );
     }
 }

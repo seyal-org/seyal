@@ -193,6 +193,10 @@ const METADATA_METHODS: &[&str] = &[
     "pane.timeline",
     "resource.sessions",
     "job.log",
+    // A document of bounded sections (settings, origins, detections, connections), each cut at a
+    // byte budget with a visible `truncated` marker; far above a control frame by design.
+    "diagnostics.bundle",
+    "app.diagnostics",
 ];
 
 /// A listing or search: every `*.list`, `*_list` (`agent.queue_list`) and `*.search` method returns a collection kept under a

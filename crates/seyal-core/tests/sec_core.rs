@@ -1412,4 +1412,19 @@ fn diagnostics_include_connection_history_and_detection_reasons_without_secrets(
         !text.contains("topsecret") && !text.contains("hunter2-lit"),
         "{text}"
     );
+    // Every section says what it kept; here the whole registry fits, and the reply is read under
+    // the metadata frame class (it is far beyond a control frame, by design).
+    let cut = &b["truncation"];
+    assert_eq!(
+        cut["limit_bytes"],
+        seyal_protocol::limits::METADATA_FRAME_BYTES
+    );
+    assert_eq!(cut["truncated"], false, "{cut}");
+    let settings = &cut["sections"]["settings"];
+    assert_eq!(settings["kept"], settings["total"], "{settings}");
+    assert_eq!(
+        b["settings"].as_array().unwrap().len() as u64,
+        settings["kept"].as_u64().unwrap()
+    );
+    assert!(text.len() < seyal_protocol::limits::METADATA_FRAME_BYTES);
 }
