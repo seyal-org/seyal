@@ -76,6 +76,12 @@ pub(super) struct Field {
     pub must_be_on: bool,
     /// A picker with nothing chosen yet: the person must choose, nothing is pre-selected.
     pub unset: bool,
+    /// The first row of a long list that is drawn. Drawing moves it only as far as needed to
+    /// keep the chosen row in view (it is read and kept by the layout, hence the cell).
+    pub window: std::cell::Cell<usize>,
+    /// The person scrolled the list with the wheel: the window stays put, the chosen row may
+    /// be out of it, until the next key or click chooses a row.
+    pub browsing: bool,
 }
 
 impl Field {
@@ -94,6 +100,8 @@ impl Field {
             error: None,
             hint: None,
             must_be_on: false,
+            window: std::cell::Cell::new(0),
+            browsing: false,
         }
     }
 
@@ -203,6 +211,8 @@ pub(super) struct Form {
     pub busy: bool,
     /// The label of the button that leaves the form.
     pub cancel: String,
+    /// Wheel distance (points) not yet worth a whole row.
+    pub wheel: f32,
 }
 
 /// The most a paste adds to one field.
@@ -249,6 +259,7 @@ impl Form {
             selected: false,
             busy: false,
             cancel: "Cancel".into(),
+            wheel: 0.0,
         }
     }
 
@@ -293,6 +304,9 @@ impl Form {
         // While Core works the form is kept as it is; only leaving it is allowed.
         if self.busy && key != FormKey::Escape {
             return Outcome::Nothing;
+        }
+        if let Some(field) = self.fields.get_mut(self.focus) {
+            field.browsing = false;
         }
         match key {
             FormKey::Escape => {
@@ -513,6 +527,7 @@ impl Form {
             field.index = option;
             field.unset = false;
             field.error = None;
+            field.browsing = false;
             self.focus_field(at);
             self.field_changed(at);
         }

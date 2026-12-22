@@ -1115,3 +1115,31 @@ fn every_overlay_names_its_controls_and_puts_the_reader_focus_inside_it() {
         );
     }
 }
+
+#[test]
+fn a_long_picker_exposes_every_option_and_the_selected_one() {
+    use crate::app::form::{Choice, Control, Field, Form};
+    let rows = (0..30)
+        .map(|i| Choice::new(format!("w{i:02}"), format!("worktree-{i:02}")))
+        .collect();
+    let mut field = Field::new("name", "Name", Control::Pick(rows));
+    field.index = 23;
+    let form = Form::new("worktree.remove", "Remove Worktree", "Run", vec![field]);
+    let nodes = overlay_nodes(AccessibleOverlay::Form(&form));
+    let options: Vec<_> = nodes
+        .iter()
+        .map(|(_, n)| n)
+        .filter(|n| n.role() == Role::ListBoxOption)
+        .collect();
+    assert_eq!(
+        options.len(),
+        30,
+        "rows outside the drawn window are exposed too"
+    );
+    let selected: Vec<_> = options
+        .iter()
+        .filter(|n| n.is_selected() == Some(true))
+        .map(|n| n.label())
+        .collect();
+    assert_eq!(selected, [Some("worktree-23")]);
+}

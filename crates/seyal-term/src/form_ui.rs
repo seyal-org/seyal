@@ -23,16 +23,16 @@ const OPTION: f32 = 30.0;
 const NOTE: f32 = 18.0;
 const GAP: f32 = 10.0;
 const GLYPH: f32 = 7.4;
+/// Average advance of the 13 pt text a path and a badge are drawn in (GLYPH is for 14 pt labels).
+const SMALL_GLYPH: f32 = 6.4;
 /// Known repositories shown under a repository box; the list scrolls to keep the chosen one in view.
 const REPOSITORY_ROWS: usize = 5;
-/// Rows a picker shows at once; a longer list scrolls to keep the chosen row in view.
-const PICK_ROWS: usize = 6;
 
 /// A path as a person reads it: under the home folder as `~/...`, and when still too long for
 /// `width` pixels cut in the middle, so the end (the part that tells folders apart) stays.
 fn fit_path(path: &str, width: f32) -> String {
     let shown = crate::app::tabstrip::tilde_path(path);
-    let room = (width / GLYPH).max(8.0) as usize;
+    let room = (width / SMALL_GLYPH).max(8.0) as usize;
     let chars: Vec<char> = shown.chars().collect();
     if chars.len() <= room {
         return shown;
@@ -44,39 +44,42 @@ fn fit_path(path: &str, width: f32) -> String {
     format!("{start}\u{2026}{end}")
 }
 
-/// The options to draw of a list of `count`, with `at` chosen: the first one shown, and how
-/// many, so the chosen one stays in view. `room` is the height the whole field may take.
-fn option_window(count: usize, at: usize, rows: usize, room: f32, fixed: f32) -> (usize, usize) {
+/// The options to draw of a list of `count` with `at` chosen: the first one shown, and how many.
+/// A list that fits `room` (the height the whole field may take) and is under `cap` rows is shown
+/// whole; a longer one shows a window that keeps `at` in view, or stays where the person
+/// scrolled it (`browsing`). `held` is where the window was.
+fn option_window(
+    count: usize,
+    at: usize,
+    cap: usize,
+    room: f32,
+    fixed: f32,
+    (held, browsing): (usize, bool),
+) -> (usize, usize) {
     let fits = ((room - fixed - LABEL - NOTE - GAP) / OPTION)
         .floor()
         .max(1.0) as usize;
-    let shown = count.min(rows).min(fits);
-    (
-        at.saturating_sub(shown.saturating_sub(1))
-            .min(count - shown),
-        shown,
-    )
+    let shown = count.min(cap).min(fits);
+    let first = if browsing {
+        held
+    } else {
+        crate::app::kit::keep_in_view(held, at, count, shown)
+    };
+    (first.min(count - shown), shown)
 }
 
-/// The rows of a repository list or a picker to draw: the first one shown, and how many.
+/// The rows of a repository list or a picker to draw: the first one shown, and how many. The
+/// window is kept on the field so the next draw starts from it.
 fn list_window(field: &Field, room: f32) -> (usize, usize) {
     let count = field.options().len();
-    match &field.control {
-        Control::Repository(_) => option_window(
-            count,
-            field.repository_at().unwrap_or(0),
-            REPOSITORY_ROWS,
-            room,
-            INPUT,
-        ),
-        _ => option_window(
-            count,
-            if field.unset { 0 } else { field.index },
-            PICK_ROWS,
-            room,
-            0.0,
-        ),
-    }
+    let (at, cap, fixed) = match &field.control {
+        Control::Repository(_) => (field.repository_at().unwrap_or(0), REPOSITORY_ROWS, INPUT),
+        _ => (if field.unset { 0 } else { field.index }, usize::MAX, 0.0),
+    };
+    let held = (field.window.get(), field.browsing);
+    let (first, shown) = option_window(count, at, cap, room, fixed, held);
+    field.window.set(first);
+    (first, shown)
 }
 
 /// Where one field's parts are.
@@ -154,6 +157,11 @@ fn note_height(field: &Field) -> f32 {
 
 fn field_height(field: &Field, room: f32) -> f32 {
     LABEL + control_height(field, room) + note_height(field) + GAP
+}
+
+/// What a badge (12 pt, right-aligned) takes from the row.
+fn badge_width(label: &str) -> f32 {
+    label.chars().count() as f32 * SMALL_GLYPH + 16.0
 }
 
 fn option_width(label: &str) -> f32 {
@@ -290,6 +298,27 @@ pub(super) fn layout(form: &Form, width: f32, height: f32) -> Layout {
         run: [panel[0] + w - 20.0 - 110.0, foot_y + 14.0, 110.0, 34.0],
         // `inner` keeps text clear of the panel edge on both sides.
     }
+}
+
+/// The long list under `p`, for the wheel: its field, the first row drawn and how many are drawn.
+pub(super) fn wheel_target(
+    app: &App,
+    width: f32,
+    height: f32,
+    p: crate::app::scene::Point,
+) -> Option<(usize, usize, usize)> {
+    let form = app.form.as_ref()?;
+    let l = layout(form, width, height);
+    l.fields.iter().find_map(|f| {
+        let (top, last) = (f.options.first()?, f.options.last()?);
+        let area = [top[0], top[1], top[2], last[1] + last[3] - top[1]];
+        let long = f.options.len() < form.fields[f.index].options().len();
+        (long && crate::app::scene::contains(area, p)).then_some((
+            f.index,
+            f.first_option,
+            f.options.len(),
+        ))
+    })
 }
 
 pub(super) fn hit(app: &App, width: f32, height: f32, p: crate::app::scene::Point) -> Option<Hit> {
@@ -493,7 +522,7 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
                     }
                     let label = [r[0] + 10.0, r[1], 150.0, r[3]];
                     text(scene, label, o.label.as_str(), colors.primary, 14.0, true);
-                    let badge_w = o.badge.as_ref().map_or(0.0, |b| option_width(b));
+                    let badge_w = o.badge.as_ref().map_or(0.0, |b| badge_width(b));
                     if let Some(detail) = &o.detail {
                         let room = (r[2] - 10.0 - 150.0 - badge_w - 12.0).max(0.0);
                         text(
@@ -670,7 +699,7 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
                     }
                     let label = [r[0] + 34.0, r[1], 150.0, r[3]];
                     text(scene, label, o.label.as_str(), ink, 14.0, true);
-                    let badge_w = o.badge.as_ref().map_or(0.0, |b| option_width(b));
+                    let badge_w = o.badge.as_ref().map_or(0.0, |b| badge_width(b));
                     if let Some(detail) = &o.detail {
                         text(
                             scene,
@@ -709,6 +738,22 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
                     }
                 }
             }
+        }
+        // A list with rows beyond the ones drawn shows it, as the palette does.
+        let total = field.options().len();
+        if let (Some(top), Some(last)) = (f.options.first(), f.options.last())
+            && f.options.len() < total
+            && !matches!(field.control, Control::Choice(_))
+        {
+            crate::app::kit::scroll_affordance(
+                scene,
+                [top[0], top[1], top[2], last[1] + last[3] - top[1]],
+                f.first_option,
+                f.options.len(),
+                total,
+                crate::app::kit::surface_fill(colors.chrome),
+                colors.chrome,
+            );
         }
         if let Some(err) = &field.error {
             text(

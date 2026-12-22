@@ -429,6 +429,21 @@ fn hits(app: &App, width: f32, height: f32) -> Vec<([f32; 2], super::popover::Fo
     found
 }
 
+/// The pointer over `at` (logical points), as the window would hold it.
+fn point_at(app: &mut App, at: [f32; 2]) {
+    app.pointer = (f64::from(at[0] * app.scale), f64::from(at[1] * app.scale));
+}
+
+fn rows_drawn(app: &App, width: f32, height: f32) -> std::collections::BTreeSet<usize> {
+    hits(app, width, height)
+        .into_iter()
+        .filter_map(|(_, h)| match h {
+            super::popover::FormHit::Field(1, Some(i)) => Some(i),
+            _ => None,
+        })
+        .collect()
+}
+
 #[test]
 fn a_long_worktree_picker_scrolls_and_the_buttons_stay_in_the_window() {
     use super::popover::FormHit;
@@ -447,15 +462,9 @@ fn a_long_worktree_picker_scrolls_and_the_buttons_stay_in_the_window() {
                 all.iter().any(|(_, h)| *h == FormHit::Cancel),
                 "{width}x{height}: Cancel on screen at step {step}"
             );
-            // Only a bounded window of rows is drawn, and the chosen one is inside it.
-            let rows: std::collections::BTreeSet<usize> = all
-                .iter()
-                .filter_map(|(_, h)| match h {
-                    FormHit::Field(1, Some(i)) => Some(*i),
-                    _ => None,
-                })
-                .collect();
-            assert!(rows.len() <= 6, "{width}x{height}: {} rows", rows.len());
+            // Only a window of rows is drawn, and the chosen one is inside it.
+            let rows = rows_drawn(&app, width, height);
+            assert!(rows.len() < 30, "{width}x{height}: {} rows", rows.len());
             let chosen = app.form.as_ref().expect("form").fields[1].index;
             if step > 0 {
                 assert!(rows.contains(&chosen), "row {chosen} in view: {rows:?}");
@@ -464,6 +473,67 @@ fn a_long_worktree_picker_scrolls_and_the_buttons_stay_in_the_window() {
             app.form.as_mut().expect("form").key(form::FormKey::Down);
         }
         assert_eq!(seen.len(), 30, "every row reachable by keyboard scrolling");
+    }
+}
+
+#[test]
+fn a_late_row_is_reached_with_the_wheel_and_a_click_alone() {
+    use winit::dpi::PhysicalPosition;
+    use winit::event::{MouseScrollDelta, TouchPhase};
+    let mut app = app_in(&[]);
+    many_worktrees(&mut app, 30);
+    app.set_overlay(Overlay::Palette);
+    let [_, _, width, height] = app.geometry().viewport;
+    let first_row = hits(&app, width, height)
+        .into_iter()
+        .find_map(|(p, h)| (h == super::popover::FormHit::Field(1, Some(0))).then_some(p))
+        .expect("the first row is drawn");
+    point_at(&mut app, first_row);
+    assert!(!rows_drawn(&app, width, height).contains(&27));
+    // A mouse wheel moves whole rows.
+    for _ in 0..40 {
+        app.wheel_phased(MouseScrollDelta::LineDelta(0.0, -1.0), TouchPhase::Moved);
+    }
+    let rows = rows_drawn(&app, width, height);
+    assert!(rows.contains(&29) && !rows.contains(&0), "{rows:?}");
+    // A trackpad's small deltas add up; fingers down bring earlier rows back.
+    let before = *rows.iter().next().expect("rows");
+    let scale = f64::from(app.scale);
+    for _ in 0..10 {
+        app.wheel_phased(
+            MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, 9.0 * scale)),
+            TouchPhase::Moved,
+        );
+    }
+    let after = *rows_drawn(&app, width, height).iter().next().expect("rows");
+    assert_eq!(before - after, 3, "90 points of scroll are three rows");
+    // The keyboard was never used and nothing was chosen by scrolling.
+    assert!(
+        app.form.as_ref().expect("form").fields[1].unset || {
+            app.form.as_ref().expect("form").fields[1].index == 0
+        }
+    );
+    let want = *rows_drawn(&app, width, height).iter().last().expect("rows");
+    let at = hits(&app, width, height)
+        .into_iter()
+        .find_map(|(p, h)| (h == super::popover::FormHit::Field(1, Some(want))).then_some(p))
+        .expect("row");
+    assert!(app.palette_click(width, height, at));
+    assert_eq!(app.form.as_ref().expect("form").fields[1].index, want);
+    assert!(want > 6, "a row that was not on screen at first");
+}
+
+#[test]
+fn a_picker_that_fits_shows_every_row_as_before() {
+    for n in [7usize, 12, 15] {
+        let mut app = app_in(&[]);
+        many_worktrees(&mut app, n);
+        let [_, _, width, height] = app.geometry().viewport;
+        assert_eq!(rows_drawn(&app, width, height).len(), n, "{n} rows");
+        for _ in 0..n {
+            app.form.as_mut().expect("form").key(form::FormKey::Down);
+            assert_eq!(rows_drawn(&app, width, height).len(), n);
+        }
     }
 }
 
@@ -495,19 +565,4 @@ fn every_row_of_a_long_picker_can_be_clicked_after_scrolling() {
         assert!(app.palette_click(width, height, at));
         assert_eq!(app.form.as_ref().expect("form").fields[1].index, want);
     }
-}
-
-#[test]
-fn a_long_picker_still_tells_a_screen_reader_about_every_row() {
-    let mut app = app_in(&[]);
-    many_worktrees(&mut app, 30);
-    for _ in 0..7 {
-        app.form.as_mut().expect("form").key(form::FormKey::Down);
-    }
-    let form = app.form.as_ref().expect("form");
-    let Control::Pick(options) = &form.fields[1].control else {
-        panic!("picker")
-    };
-    assert_eq!(options.len(), 30, "all options stay in the model");
-    assert!(form.fields[1].index < 30 && !form.fields[1].unset);
 }
