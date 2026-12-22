@@ -90,6 +90,9 @@ mod links;
 mod macos_menu;
 // Platform-neutral on purpose: another platform's menu bar can render the same model. Only the
 // macOS renderer (`macos_menu.rs`) uses it today.
+#[cfg(test)]
+#[path = "app/cancel_audit_tests.rs"]
+mod cancel_audit_tests;
 #[path = "connections.rs"]
 mod connections;
 #[cfg(target_os = "macos")]
