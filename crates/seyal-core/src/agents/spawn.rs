@@ -95,20 +95,29 @@ impl Runtime {
                 let ids: Vec<String> = match method {
                     "agent.await" => params["tasks"]
                         .as_array()
-                        .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+                        .map(|a| {
+                            a.iter()
+                                .filter_map(|x| x.as_str().map(String::from))
+                                .collect()
+                        })
                         .unwrap_or_default(),
-                    _ => params["task"].as_str().map(String::from).into_iter().collect(),
+                    _ => params["task"]
+                        .as_str()
+                        .map(String::from)
+                        .into_iter()
+                        .collect(),
                 };
-                let mine = |t: &str| {
-                    self.x_inner(|i| i.tasks.get(t).map(|x| x.parent_session == session))
-                };
+                let mine =
+                    |t: &str| self.x_inner(|i| i.tasks.get(t).map(|x| x.parent_session == session));
                 if !ids.is_empty() && ids.iter().all(|t| mine(t) == Some(true)) {
                     Some(Ok(()))
                 } else if ids.iter().any(|t| mine(t).is_none()) {
                     // Unknown task: the handler answers not_found.
                     Some(Ok(()))
                 } else {
-                    denied(format!("{method}: only tasks you gave (acting as {me} on session {session})"))
+                    denied(format!(
+                        "{method}: only tasks you gave (acting as {me} on session {session})"
+                    ))
                 }
             }
             "agent.start" | "agent.handover" | "agent.task" => {
@@ -129,7 +138,12 @@ impl Runtime {
                         .as_array()
                         .into_iter()
                         .flatten()
-                        .chain(params["context"]["results"].as_array().into_iter().flatten())
+                        .chain(
+                            params["context"]["results"]
+                                .as_array()
+                                .into_iter()
+                                .flatten(),
+                        )
                         .filter_map(|t| t.as_str())
                     {
                         if self.x_inner(|i| i.tasks.get(t).map(|x| x.parent_session != session))
@@ -156,7 +170,9 @@ impl Runtime {
                         .is_some_and(|a| !a.is_empty())
                         || !params["context"]["git"].is_null()
                     {
-                        return denied(format!("{method}: a pane token cannot attach files or repository context"));
+                        return denied(format!(
+                            "{method}: a pane token cannot attach files or repository context"
+                        ));
                     }
                     if !params["new"].is_object() {
                         return Some(Ok(()));
@@ -172,14 +188,7 @@ impl Runtime {
                         "{method}: anchor must be your own pane ({pane}) or a pane you started"
                     ));
                 }
-                for k in [
-                    "workspace",
-                    "host",
-                    "host_id",
-                    "worktree",
-                    "from",
-                    "resume",
-                ] {
+                for k in ["workspace", "host", "host_id", "worktree", "from", "resume"] {
                     if !start[k].is_null() {
                         return denied(format!(
                             "{method}: {k} cannot be chosen from inside a pane"

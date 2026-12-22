@@ -293,7 +293,12 @@ impl Runtime {
         let now = Instant::now();
         let mut open = self.approvals.locked();
         if let Some(a) = open.items.values_mut().find(|a| {
-            a.retry && a.used && a.expires > now && a.pane_owner == owner && a.action == method && a.params == *params
+            a.retry
+                && a.used
+                && a.expires > now
+                && a.pane_owner == owner
+                && a.action == method
+                && a.params == *params
         }) {
             a.used = false;
         }

@@ -106,7 +106,11 @@ fn login_shell_dirs() -> Vec<PathBuf> {
         let Ok(mut g) = SHELL_CACHE.lock() else {
             return vec![];
         };
-        let ttl = if g.dirs.is_empty() { NEGATIVE_TTL } else { CACHE_TTL };
+        let ttl = if g.dirs.is_empty() {
+            NEGATIVE_TTL
+        } else {
+            CACHE_TTL
+        };
         if g.at.is_some_and(|at| at.elapsed() < ttl) || g.refreshing {
             return g.dirs.clone();
         }
@@ -243,6 +247,6 @@ mod tests {
             msg.contains(a.to_str().unwrap()) && msg.contains(b.to_str().unwrap()),
             "{msg}"
         );
-        let _ = std::fs::remove_dir_all(root);
+        let _ = crate::test_support::remove_own(&root);
     }
 }

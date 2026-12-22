@@ -93,9 +93,10 @@ impl Runtime {
             ));
         }
         if self.x_inner(|i| {
-            super::task::evict_finished(i);
+            super::task_table::evict_finished(i);
             i.tasks.len()
-        }) >= MAX_TASKS {
+        }) >= MAX_TASKS
+        {
             return Err(err("busy", "too many delegation tasks"));
         }
         let mut sp = json!({"name": name, "kind": p["kind"], "parent": parent});

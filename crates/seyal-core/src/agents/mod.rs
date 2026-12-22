@@ -35,9 +35,11 @@ pub mod manifest;
 mod meta;
 mod ops;
 mod orch;
-mod task;
 mod ship;
 pub(crate) mod spawn;
+mod task;
+mod task_store;
+mod task_table;
 pub(crate) mod transcript;
 pub(crate) mod workflow;
 
@@ -968,7 +970,11 @@ impl Runtime {
         let refuse = |dirs: &[std::path::PathBuf]| {
             err(
                 "not_installed",
-                sanitize(&crate::agent_path::not_found_message(cmd, dirs), 1200, false),
+                sanitize(
+                    &crate::agent_path::not_found_message(cmd, dirs),
+                    1200,
+                    false,
+                ),
             )
         };
         if cmd.contains('/') {

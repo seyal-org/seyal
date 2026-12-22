@@ -350,7 +350,12 @@ const TOOLS: &[Tool] = &[
         name: "seyal_agent_task_cancel",
         how: How::Direct("agent.task_cancel"),
         description: "Stop a task and what its agent started, children first. The answer says requested or confirmed for each.",
-        schema: || obj(json!({"task": s("Task id."), "tree": b("Include what the agent started (default true).")}), &["task"]),
+        schema: || {
+            obj(
+                json!({"task": s("Task id."), "tree": b("Include what the agent started (default true).")}),
+                &["task"],
+            )
+        },
     },
     Tool {
         name: "seyal_changes_get",

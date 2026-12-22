@@ -715,8 +715,14 @@ mod registered_program_tests {
                 .unwrap()
                 .contains("nonexistent-dir-for-seyal")
         );
-        assert_eq!(missing_registered_program("seyal: /bin/sh - ok", None), None);
-        assert_eq!(missing_registered_program("seyal: seyal-mcp - ok", None), None);
+        assert_eq!(
+            missing_registered_program("seyal: /bin/sh - ok", None),
+            None
+        );
+        assert_eq!(
+            missing_registered_program("seyal: seyal-mcp - ok", None),
+            None
+        );
         // A path with a space that exists is not reported; the one this setup registers never is.
         let dir = std::env::temp_dir().join(format!("seyal mcp {}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -728,7 +734,7 @@ mod registered_program_tests {
             missing_registered_program("seyal: /gone/seyal-mcp - x", Some("/gone/seyal-mcp")),
             None
         );
-        std::fs::remove_dir_all(&dir).unwrap();
+        crate::test_support::remove_own(&dir).unwrap();
         assert!(fragile_location(std::path::Path::new("/a/target/debug/seyal-mcp")).is_some());
         assert!(fragile_location(std::path::Path::new("/usr/local/bin/seyal-mcp")).is_none());
     }

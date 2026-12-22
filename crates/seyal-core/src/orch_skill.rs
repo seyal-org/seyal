@@ -46,16 +46,31 @@ fn skill_body() -> String {
     )
 }
 
+/// Why the guide was not placed.
+#[derive(Debug)]
+enum Refusal {
+    /// The skill file is there and Seyal did not write it.
+    ForeignSkill,
+}
+
+impl Refusal {
+    fn message(&self) -> &'static str {
+        match self {
+            Refusal::ForeignSkill => {
+                "a SKILL.md that Seyal did not write is there; it was not touched"
+            }
+        }
+    }
+}
+
 /// The file text after placing the guide, and what that does to the file.
 fn placed(
     profile: &Instructions,
     existing: Option<&str>,
-) -> Result<(String, &'static str), String> {
+) -> Result<(String, &'static str), Refusal> {
     if profile.mode == "skill_dir" {
         return match existing {
-            Some(t) if !t.contains(MARK) => {
-                Err("a SKILL.md that Seyal did not write is there; it was not touched".into())
-            }
+            Some(t) if !t.contains(MARK) => Err(Refusal::ForeignSkill),
             Some(_) => Ok((skill_body(), "replace")),
             None => Ok((skill_body(), "create")),
         };
@@ -121,23 +136,37 @@ fn read_existing(file: &std::path::Path) -> Result<Option<(String, u32)>, crate:
         ));
     }
     if !meta.is_file() {
-        return Err(err("refused", format!("{} is not a regular file", file.display())));
+        return Err(err(
+            "refused",
+            format!("{} is not a regular file", file.display()),
+        ));
     }
     if meta.len() > MAX_READ {
         return Err(err(
             "refused",
-            format!("{} is larger than {MAX_READ} bytes; it was not touched", file.display()),
+            format!(
+                "{} is larger than {MAX_READ} bytes; it was not touched",
+                file.display()
+            ),
         ));
     }
     let mut text = String::new();
     std::fs::File::open(file)
         .and_then(|f| f.take(MAX_READ).read_to_string(&mut text))
-        .map_err(|e| err("io", format!("{} cannot be read: {e}; it was not touched", file.display())))?;
+        .map_err(|e| {
+            err(
+                "io",
+                format!("{} cannot be read: {e}; it was not touched", file.display()),
+            )
+        })?;
     Ok(Some((text, meta.permissions().mode() & 0o7777)))
 }
 
 fn digest(text: Option<&str>) -> String {
-    text.map_or_else(|| "absent".to_string(), |t| crate::work::util::sha256_hex(t.as_bytes()))
+    text.map_or_else(
+        || "absent".to_string(),
+        |t| crate::work::util::sha256_hex(t.as_bytes()),
+    )
 }
 
 /// A short line diff: the lines that differ with two lines of context, bounded.
@@ -190,7 +219,7 @@ impl Runtime {
         let file = target(&home, &profile);
         let existing = read_existing(&file)?;
         let (text, change) = placed(&profile, existing.as_ref().map(|e| e.0.as_str()))
-            .map_err(|m| err("refused", m))?;
+            .map_err(|m| err("refused", m.message()))?;
         let diff = line_diff(existing.as_ref().map_or("", |e| e.0.as_str()), &text);
         Ok(Plan {
             before: digest(existing.as_ref().map(|e| e.0.as_str())),
@@ -218,9 +247,7 @@ impl Runtime {
         // registering needs the real path and says so if it is missing.
         let found = mcp_launch();
         let launcher_found = found.is_some() || crate::integrations::mcp_program().is_some();
-        let launch = found.or_else(|| {
-            (!launcher_found).then(|| vec!["seyal-mcp".to_string()])
-        });
+        let launch = found.or_else(|| (!launcher_found).then(|| vec!["seyal-mcp".to_string()]));
         match crate::integrations::register_in(&manifest, kind, true, launch) {
             (crate::integrations::Outcome::Registered, cmd) => {
                 json!({"declared": true, "command": cmd, "launcher_found": launcher_found})

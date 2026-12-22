@@ -51,7 +51,7 @@ mod tests {
     #[test]
     fn the_link_follows_the_client_and_is_kept_when_it_already_points_there() {
         let root = std::env::temp_dir().join(format!("seyal-cli-link-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let _ = crate::test_support::remove_own(&root);
         std::fs::create_dir_all(&root).unwrap();
         let (a, b) = (root.join("a-ctl"), root.join("b-ctl"));
         std::fs::write(&a, "x").unwrap();
@@ -67,6 +67,6 @@ mod tests {
             stable(None, "/x/seyalctl"),
             ("/x/seyalctl".to_string(), None)
         );
-        let _ = std::fs::remove_dir_all(&root);
+        let _ = crate::test_support::remove_own(&root);
     }
 }

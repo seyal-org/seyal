@@ -96,9 +96,10 @@ impl Runtime {
             ));
         }
         if self.x_inner(|i| {
-            super::task::evict_finished(i);
+            super::task_table::evict_finished(i);
             i.tasks.len()
-        }) >= MAX_TASKS {
+        }) >= MAX_TASKS
+        {
             return Err(err("busy", "too many delegation tasks"));
         }
         let ctx = &p["context"];
@@ -274,7 +275,9 @@ impl Runtime {
                         if super::task::is_terminal(&x.status) {
                             return;
                         }
-                        if x.status == "queued" || (x.status == "running" && x.delivery == "delivering") {
+                        if x.status == "queued"
+                            || (x.status == "running" && x.delivery == "delivering")
+                        {
                             x.status = status.into();
                         }
                         x.delivery = delivery.into();
@@ -359,7 +362,10 @@ impl Runtime {
                                 || matches!(
                                     e.code.as_str(),
                                     "human_active" | "blocked" | "not_ready"
-                                ) => unclaim(&rt),
+                                ) =>
+                        {
+                            unclaim(&rt)
+                        }
                         Err(e) if matches!(e.code.as_str(), "agent_replaced" | "not_found") => {
                             mark(&rt, "undelivered", "agent_gone");
                             return;
