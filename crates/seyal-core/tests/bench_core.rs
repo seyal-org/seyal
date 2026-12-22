@@ -240,6 +240,36 @@ fn the_daemon_meets_its_startup_latency_idle_flood_and_many_session_budgets() {
     assert!(n >= 64);
     assert!(per < PER_SESSION_RSS_KIB, "per session {per} KiB");
     assert!(c99 < SESSION_CREATE_MS, "create p99 {c99}");
+    // A window's 5 s restore poll at 64 sessions (#147): always one `session.list`; the full set
+    // (`settings.get`, `restore.summary`, `resume.list` as well) only while a pane is
+    // agent_unavailable. Measured, not budgeted: daemon CPU per poll and its share of 5 s.
+    const POLLS: usize = 200;
+    const POLL_EVERY_MS: f64 = 5000.0;
+    let mut timed = |calls: &[(&str, Value)]| {
+        let cpu = cpu_secs(pid);
+        let mut ms = Vec::with_capacity(POLLS);
+        for _ in 0..POLLS {
+            let t = Instant::now();
+            for (method, params) in calls {
+                let _: Value = c.call(method, params.clone()).unwrap();
+            }
+            ms.push(t.elapsed().as_secs_f64() * 1000.0);
+        }
+        let cpu_ms = (cpu_secs(pid) - cpu) * 1000.0 / POLLS as f64;
+        (pct(&mut ms, 0.5), pct(&mut ms, 0.99), cpu_ms)
+    };
+    let (list50, list99, list_cpu) = timed(&[("session.list", json!({}))]);
+    let (full50, full99, full_cpu) = timed(&[
+        ("session.list", json!({})),
+        ("settings.get", json!({"key": "core.restore_card"})),
+        ("restore.summary", json!({})),
+        ("resume.list", json!({})),
+    ]);
+    println!(
+        "poll_list_p50_ms {list50:.3}  poll_list_p99_ms {list99:.3}  poll_full_p50_ms {full50:.3}  poll_full_p99_ms {full99:.3}  cpu_ms_per_poll {list_cpu:.3}  cpu_ms_per_full_poll {full_cpu:.3}  duty_pct {:.4}  full_duty_pct {:.4}",
+        list_cpu / POLL_EVERY_MS * 100.0,
+        full_cpu / POLL_EVERY_MS * 100.0
+    );
     // Background load: 64 idle sessions, 16 idle connections and one client sleeping in a
     // long poll cost (almost) nothing: the daemon wakes only for its own sweepers.
     let idle: Vec<Client> = (0..16).map(|_| Client::connect(&d.sock).unwrap()).collect();
