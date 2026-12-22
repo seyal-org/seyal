@@ -1153,7 +1153,8 @@ fn events_are_filtered_by_capability_and_gaps_force_a_resync() {
             .as_array()
             .unwrap()
             .iter()
-            .all(|e| e["data"].get("session").is_none() || true)
+            .all(|e| e["data"].get("session").is_none()),
+        "a host-restricted caller holds no session"
     );
     assert!(
         !events::visible_to(&only1, &json!({"settings": 1})),
@@ -1161,10 +1162,16 @@ fn events_are_filtered_by_capability_and_gaps_force_a_resync() {
     );
     assert!(events::visible_to(&Caller::full(), &json!({})));
     assert!(!events::visible_to(&only1, &json!({"session": s2})));
-    assert!(
-        !events::visible_to(&only1, &json!({"session": s1, "host_id": "x"}))
-            || only1.hosts.is_none()
-    );
+    assert!(!events::visible_to(
+        &only1,
+        &json!({"session": s1, "host_id": "x"})
+    ));
+    // A caller limited to sessions holds no pane, so an event that also names a pane is withheld,
+    // as a call naming that pane would be refused (#441).
+    assert!(!events::visible_to(
+        &only1,
+        &json!({"session": s1, "pane": "p"})
+    ));
 
     // Over a real socket the restricted connection is allowed to poll and is filtered.
     let sock = serve(r.clone(), "events-sock");
