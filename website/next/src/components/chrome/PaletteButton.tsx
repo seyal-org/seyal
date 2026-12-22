@@ -15,7 +15,6 @@ export function PaletteButton({ variant = 'pill' }: { variant?: 'pill' | 'link' 
     <button
       type="button"
       className={variant === 'pill' ? styles.pill : styles.linkButton}
-      aria-label="Search pages"
       aria-keyshortcuts="Control+K Meta+K /"
       onClick={open}
       onPointerEnter={prefetch}
@@ -26,7 +25,7 @@ export function PaletteButton({ variant = 'pill' }: { variant?: 'pill' | 'link' 
         <path d="m10.5 10.5 3.5 3.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
       </svg>
       <span className={styles.lbl}>Search</span>
-      {variant === 'pill' && <kbd>{apple ? '⌘K' : 'Ctrl K'}</kbd>}
+      {variant === 'pill' && <kbd aria-hidden="true">{apple ? '⌘K' : 'Ctrl K'}</kbd>}
     </button>
   );
 }

@@ -10,5 +10,7 @@ __pycache__/
 /website/next/.next/
 /website/next/out/
 /website/next/deploy/
+/website/next/test-results/
+/website/next/playwright-report/
 /website/next/tsconfig.tsbuildinfo
 /website/next/next-env.d.ts

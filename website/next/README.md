@@ -24,6 +24,52 @@ npm run preview                   # serves out/ at http://127.0.0.1:8767
 Configuration (build-time, validated in `src/lib/env.ts`): `SITE_URL` (absolute origin, **required**
 for a production build), `BASE_PATH` (`''` or e.g. `/seyal`), `HOST_TARGET` (`generic` default).
 
+## Shell (slice 2)
+
+- `site/nav.ts` is the only list of pages: title bar, footer, palette and 404 read it. Routes it names are
+  built in later slices; until then they answer with the 404 page.
+- `site/release-pin.ts` owns the footer's `Describes build:` value (typed, validated). Slice 6 feeds it from
+  `help/release-status.md`; consumers only call `describeBuild`.
+- Theme (`dark` default, `light`) and motion (`on`/`off`, follows `prefers-reduced-motion` until chosen)
+  live in `localStorage` (`seyal.theme`, `seyal.motion`; the mockups' `seyal.v7.motion` is read as a
+  fallback). A blocking inline head script (`site/prefs-script.ts`) sets `<html data-theme data-motion>`
+  before first paint; `usePrefs()` and `MotionConfig` read the same attributes.
+- The palette (Ctrl or Cmd+K, or `/` outside text fields) loads on first open. It searches a list of
+  `PaletteSource`s (`components/chrome/palette-sources.ts`); today only pages, slice 7 adds a Pagefind source.
+
+## Security policy and host files
+
+`site/policy.ts` holds the CSP, security headers, cache rules and redirects. After `next build`,
+`scripts/postbuild.mjs` (npm `postbuild`) rewrites every page with a `<meta http-equiv="Content-Security-Policy">`
+whose `script-src` lists `'self'` plus the SHA-256 of each inline script Next emitted (no `unsafe-inline`; styles
+are `'self'` only), writes meta-refresh stubs for `REDIRECTS`, and writes the files for `HOST_TARGET`:
+
+| `HOST_TARGET` | Output |
+|---|---|
+| `generic`, `github-pages` (default) | meta CSP and redirect stubs only |
+| `cloudflare`, `netlify` | `out/_headers`, `out/_redirects` |
+| `vercel` | `deploy/vercel.json` |
+| `nginx` | `deploy/nginx.conf` (include in a `server` block; with `BASE_PATH` map `out/` to that path) |
+
+Meta CSP cannot carry `frame-ancestors`, `report-uri` or `sandbox`. Header-capable hosts therefore also send
+`frame-ancestors 'none'` and the page-independent directives as a header (the browser applies both policies).
+GitHub Pages cannot send headers, so clickjacking protection is unavailable there; the site has no state-changing
+actions. HTML cache rules are left to each host's default (revalidate); `_next/static/` is immutable.
+Golden files for every format are in `tests/golden/`; change them only by running `npx vitest -u` and reviewing the diff.
+
+## End-to-end tests (Playwright)
+
+```sh
+SITE_URL=http://127.0.0.1:8768 npm run build   # the tests serve out/ on port 8768
+npx playwright install chromium                # or: PW_CHANNEL=chrome to use an installed Chrome
+npm run e2e
+```
+
+They cover theme and motion toggles, a no-flash check with all framework scripts blocked, palette keyboard use,
+zero `securitypolicyviolation` events and an injected-script block, the skip link, the 404 page, target sizes at
+390 px, and `@axe-core/playwright` (WCAG 2.x A/AA and 2.2 AA tags) on home and 404 in both themes at 390 and 1440 px.
+This is axe plus keyboard checks only; no screen-reader qualification. They are not wired into CI yet.
+
 ## Checks
 
 ```sh
@@ -43,11 +89,11 @@ LGPL libvips binaries that `next` lists are covered there).
 
 ## JS size budget
 
-`size-baseline.json` holds the limits: 140,000 B gzip of shared framework JS (what every route loads)
+`size-baseline.json` holds the limits: 146,000 B gzip of shared framework JS (raised from 140,000 in slice 2: the layout now carries the title bar, palette trigger, preferences and `MotionConfig`; measured 142,435) (what every route loads)
 and 35,000 B gzip of route-specific JS (including inline scripts) for every route in `out/`. Measured
 values for turbopack and webpack are recorded beside them. Raising either limit needs a PR that
 edits the numbers and states why. Chunks loaded later (dynamic imports) do not appear in the HTML and
-must be measured separately when a slice adds them.
+must be measured separately when a slice adds them (the palette chunk is about 1.5 KB gzip).
 
 ## Pinned on purpose
 

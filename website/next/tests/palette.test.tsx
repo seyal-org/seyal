@@ -97,7 +97,7 @@ describe('palette', () => {
   it('closes with Escape and returns focus to the opener', async () => {
     const user = userEvent.setup();
     setup();
-    const pill = screen.getByRole('button', { name: 'Search pages' });
+    const pill = screen.getByRole('button', { name: /^Search$/ });
     pill.focus();
     await user.keyboard('{Enter}');
     await dialog();
