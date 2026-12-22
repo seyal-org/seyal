@@ -280,13 +280,16 @@ fn enter_on_stop_all_runs_what_it_asked_for() {
     );
     named(&mut app, NamedKey::Enter);
     assert!(app.quit.is_none(), "Enter left the question open");
+    // The proof that Enter ran Stop all: the real `app.quit_all` action called `core.stop`,
+    // which saved the layout and fired the service's stop hook. Nothing else here calls it.
     stop_asked
         .recv_timeout(Duration::from_secs(10))
         .expect("Enter on Stop all did not stop the service");
-    // What the daemon does next: the ordered stop.
+    // The hook only signals; the daemon's hook then runs the ordered stop, done here by hand.
+    // So the check below shows what that stop ends, not that Enter itself killed anything.
     let _ = rt.shutdown(Duration::from_secs(5));
 
-    // The program it named has ended.
+    // The stop that follows the hook ends the program the dialog named.
     let alive = || {
         std::process::Command::new("kill")
             .args(["-0", &pid.to_string()])
@@ -298,7 +301,7 @@ fn enter_on_stop_all_runs_what_it_asked_for() {
     while alive() {
         assert!(
             Instant::now() < end,
-            "the running program outlived Stop all"
+            "the running program outlived the stop that follows Stop all"
         );
         std::thread::sleep(Duration::from_millis(10));
     }
