@@ -1125,7 +1125,9 @@ impl App {
     /// Reads the rows the inbox groups: requests and notices, then agents.
     fn read_inbox(&mut self) {
         self.panels.bell = self.centre_rows();
-        self.panels.bell.extend(self.bell_items());
+        let agents = self.bell_items();
+        let agents = self.with_attention_keys(agents);
+        self.panels.bell.extend(agents);
         // Background work (processes and jobs an agent or a tab started) is working too.
         let background: Vec<Value> = self
             .panels
@@ -1203,7 +1205,7 @@ impl App {
         let Some(row) = self.panels.bell.get(entry.source).cloned() else {
             return;
         };
-        if act == Act::Clear && self.motion_allowed() {
+        if matches!(act, Act::Clear | Act::Snooze) && self.motion_allowed() {
             // The row slides out while the list closes up (the design's 200 ms exit).
             let g = self.geometry().viewport;
             let layout = super::panels::inbox_layout(g[2], g[3], &entries, self.inbox_first);
@@ -1277,6 +1279,14 @@ impl App {
                 }
                 self.sync();
             }
+            Act::Snooze | Act::Clear if row["attention_key"].is_string() => {
+                let pane = row["pane"].as_str().unwrap_or("").to_owned();
+                let key = row["attention_key"].as_str().unwrap_or("").to_owned();
+                self.hide_attention(&pane, &key, act == Act::Snooze);
+                self.refresh_inbox_after_answer();
+                self.sync();
+            }
+            Act::Snooze => {}
             Act::Clear => {
                 if let Some(id) = row["notice_id"].as_u64() {
                     self.notices.clear(id);
@@ -1453,6 +1463,75 @@ impl App {
         };
         self.selected = index;
         self.inbox_act(index, act);
+    }
+
+    /// Gives each finished or failed agent row the key Core lets a person clear its pane's
+    /// outcome by, and leaves out a row whose pane outcome was cleared or snoozed.
+    fn with_attention_keys(&self, rows: Vec<Value>) -> Vec<Value> {
+        rows.into_iter()
+            .filter_map(|mut row| {
+                let outcome = matches!(row["state"].as_str(), Some("done" | "failed"));
+                let attention = row["pane"]
+                    .as_str()
+                    .and_then(|pane| self.panels.pane_metadata(pane))
+                    .map(|meta| &meta.attention);
+                if let Some(a) = attention.filter(|_| outcome) {
+                    if a.hidden.is_some() {
+                        return None;
+                    }
+                    if let Some(key) = &a.key {
+                        row["attention_key"] = json!(key);
+                    }
+                }
+                Some(row)
+            })
+            .collect()
+    }
+
+    /// Clears (`inbox.dismiss`) or snoozes (`inbox.snooze`, for `ui.attention_snooze_minutes`)
+    /// the outcome of `pane` under Core's key. The row stops asking for notice at once; the next
+    /// look at the panes confirms it.
+    pub(super) fn hide_attention(&mut self, pane: &str, key: &str, snooze: bool) {
+        let (method, params) = if snooze {
+            let minutes = self.call(
+                "settings.get",
+                json!({"key": "ui.attention_snooze_minutes"}),
+            )["value"]
+                .as_u64()
+                .unwrap_or(60)
+                .clamp(1, 1440);
+            (
+                "inbox.snooze",
+                json!({"key": key, "snooze_ms": minutes * 60_000}),
+            )
+        } else {
+            ("inbox.dismiss", json!({"key": key}))
+        };
+        match self.rt.call(method, params) {
+            Ok(_) => self.mark_attention(pane, key, Some(None)),
+            Err(error) => self.toast(error.message),
+        }
+    }
+
+    /// Shows a cleared or snoozed outcome again (`inbox.restore`).
+    pub(super) fn restore_attention(&mut self, pane: &str, key: &str) {
+        match self.rt.call("inbox.restore", json!({"key": key})) {
+            Ok(_) => self.mark_attention(pane, key, None),
+            Err(error) => self.toast(error.message),
+        }
+    }
+
+    fn mark_attention(&mut self, pane: &str, key: &str, hidden: Option<Option<u64>>) {
+        if let Some(row) = self
+            .panels
+            .rows
+            .iter_mut()
+            .find(|r| r.pane == pane && r.attention.key.as_deref() == Some(key))
+        {
+            row.attention.hidden = hidden;
+        }
+        self.force_dirty = true;
+        self.refresh_panels();
     }
 
     /// Agents on every workspace, grouped for the inbox: the ones waiting for a person, then the

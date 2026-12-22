@@ -413,9 +413,15 @@ pub(super) fn pane_rows(state: &Value) -> Vec<PaneRow> {
                 cwd_verified: id["cwd_source"].as_str().map(|s| s == "process"),
                 stale: id["stale"] == true,
             };
+            let a = &row["attention"];
             let attention = Attention {
-                class: opt(&row["attention"]["class"], 24).unwrap_or_default(),
-                inferred: row["attention"]["inferred"] == true,
+                class: opt(&a["class"], 24).unwrap_or_default(),
+                inferred: a["inferred"] == true,
+                code: a["code"].as_i64(),
+                key: opt(&a["key"], 256),
+                hidden: a["hidden"]
+                    .is_object()
+                    .then(|| a["hidden"]["until_ms"].as_u64()),
             };
             Some(PaneRow {
                 identity,
@@ -807,6 +813,12 @@ pub(super) enum SidebarMenuAction {
     RevealDirectory,
     RenameTab,
     RenamePane,
+    /// Clears the pane's failed, exited or finished status (`inbox.dismiss`).
+    ClearStatus,
+    /// Hides it for `ui.attention_snooze_minutes` (`inbox.snooze`).
+    SnoozeStatus,
+    /// Shows a cleared or snoozed status again (`inbox.restore`).
+    RestoreStatus,
     MoveTabsToTitleBar,
     MoveTabsToSidebar,
     NewTab,
@@ -848,6 +860,9 @@ impl SidebarMenuAction {
             Self::RevealDirectory => "Show in File Manager",
             Self::RenameTab => "Rename Tab…",
             Self::RenamePane => "Rename Pane…",
+            Self::ClearStatus => "Clear Status",
+            Self::SnoozeStatus => "Snooze Status",
+            Self::RestoreStatus => "Show Status Again",
             Self::MoveTabsToTitleBar => "Move Tabs to Title Bar",
             Self::MoveTabsToSidebar => "Move Tabs to Sidebar",
             Self::NewTab => "New Tab",
@@ -863,6 +878,7 @@ impl SidebarMenuAction {
             Self::Color(_) | Self::CustomColor => 1,
             Self::CloseWorkspace => 2,
             Self::RenameTab | Self::RenamePane | Self::NewTab => 0,
+            Self::ClearStatus | Self::SnoozeStatus | Self::RestoreStatus => 2,
             Self::MoveTabsToTitleBar
             | Self::MoveTabsToSidebar
             | Self::CollapseToRail

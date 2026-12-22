@@ -51,6 +51,13 @@ pub(crate) struct Attention {
     /// `unknown` or `stale`; empty when Core did not say (an older Core).
     pub class: String,
     pub inferred: bool,
+    /// The exit code Core states with a failed or exited class.
+    pub code: Option<i64>,
+    /// Core's inbox key for an outcome a person may clear or snooze (`inbox.dismiss`,
+    /// `inbox.snooze`); None for anything that needs a person or has no stable occurrence.
+    pub key: Option<String>,
+    /// Cleared (`until_ms` None) or snoozed: the outcome stays true but stops asking for notice.
+    pub hidden: Option<Option<u64>>,
 }
 
 impl Attention {

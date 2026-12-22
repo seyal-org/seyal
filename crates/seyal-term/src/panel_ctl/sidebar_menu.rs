@@ -120,7 +120,23 @@ impl App {
                     MoveTabsToTitleBar
                 },
             ],
-            NavigationTarget::Pane(_) => vec![RenamePane],
+            NavigationTarget::Pane(id) => {
+                let mut actions = vec![RenamePane];
+                // A finished, failed or exited pane whose outcome Core lets a person clear.
+                if let Some(a) = self
+                    .panels
+                    .pane_metadata(id)
+                    .map(|row| &row.attention)
+                    .filter(|a| a.key.is_some())
+                {
+                    if a.hidden.is_some() {
+                        actions.push(RestoreStatus);
+                    } else {
+                        actions.extend([ClearStatus, SnoozeStatus]);
+                    }
+                }
+                actions
+            }
             NavigationTarget::Sidebar => vec![
                 NewTab,
                 if self.panels.rail {
@@ -305,6 +321,19 @@ impl App {
                 }
                 (RenameTab, NavigationTarget::Tab(id)) => self.rename_tab_at(&id),
                 (RenamePane, NavigationTarget::Pane(id)) => self.rename_pane_at(&id),
+                (ClearStatus | SnoozeStatus | RestoreStatus, NavigationTarget::Pane(id)) => {
+                    if let Some(key) = self
+                        .panels
+                        .pane_metadata(&id)
+                        .and_then(|row| row.attention.key.clone())
+                    {
+                        if *action == RestoreStatus {
+                            self.restore_attention(&id, &key);
+                        } else {
+                            self.hide_attention(&id, &key, *action == SnoozeStatus);
+                        }
+                    }
+                }
                 _ => {}
             }
         }

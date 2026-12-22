@@ -113,6 +113,8 @@ version = 1
 # status_item = true
 # Pop-up notices: important shows errors, agents that need you or fail, and brief feedback for what you just did; all also shows agents that finish; off shows none and keeps every item in the notification centre with a count (one of all, important, off)
 # toasts = "important"
+# How long Snooze hides a pane's failed, exited or finished status, in minutes. It comes back quietly when the time is up, and at once if the pane shows a new outcome (whole number 1 to 1440)
+# attention_snooze_minutes = 60
 # Padding between a pane's side edges and its terminal text in logical points; the bottom edge keeps 4 less, and under a header the text starts 4 below it (whole number 0 to 24)
 # pane_padding = 18
 # Spacing between split panes, and half of it around the pane grid, in logical points (whole number 0 to 16)

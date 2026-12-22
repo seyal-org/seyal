@@ -455,6 +455,7 @@ const META: &[Meta] = &[
     m("browser.headed", "browser", "Agent browser", "Show the browser window", "Open agent browsers as visible windows. Off runs them without a window."),
     m("browser.max_instances", "browser", "Agent browser", "Most browsers at once", "How many agent browsers may be open together. Typical: 4.").hidden(),
     // notifications: Toasts
+    m("ui.attention_snooze_minutes", "notifications", "Toasts", "Snooze length", "How long Snooze hides a pane's outcome, in minutes.").u("min").hidden(),
     m("ui.toasts", "notifications", "Toasts", "Pop-up notices", "Important: errors and agents that need you. All adds finished agents. Off: centre only.").o(&[("all", "All"), ("important", "Important only"), ("off", "Off")]),
     m("notify.position", "notifications", "Toasts", "In-app alert corner", "Corner where in-app alerts appear.").o(&[("top_right", "Top right"), ("top_left", "Top left"), ("bottom_right", "Bottom right"), ("bottom_left", "Bottom left")]).c(Control::Tiles),
     // notifications: Alert routing

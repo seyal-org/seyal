@@ -1445,3 +1445,55 @@ fn a_command_line_stays_out_of_debug_prints() {
         "{debug}"
     );
 }
+
+#[test]
+fn a_pane_menu_clears_snoozes_and_restores_a_finished_status() {
+    use panels::SidebarMenuAction::*;
+    let (mut app, tabs) = app_with_real_tabs(1);
+    app.viewport_size = (1200, 720);
+    app.animations = false;
+    let started = app.call(
+        "agent.start",
+        json!({"name":"menu-fin","kind":"shell","argv":["/bin/sh","-c","sleep 30"],"placement":"split"}),
+    );
+    let pane = started["pane"].as_str().unwrap().to_owned();
+    app.action(
+        "workspace.collapse",
+        json!({"workspace":app.workspace, "tab":tabs[0], "collapsed":false}),
+    );
+    app.call("agent.report", json!({"agent":"menu-fin","state":"done"}));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while app
+        .panels
+        .pane_metadata(&pane)
+        .is_none_or(|r| r.attention.key.is_none())
+    {
+        assert!(Instant::now() < deadline, "no clearable status");
+        std::thread::sleep(Duration::from_millis(50));
+        app.refresh_layout();
+        app.refresh_panels();
+    }
+    let core = |app: &App| {
+        app.call("panel.state", json!({"processes": false}))["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["pane"] == pane.as_str())
+            .unwrap()["attention"]["hidden"]
+            .clone()
+    };
+    let open = |app: &mut App| {
+        app.sidebar_menu_for_target(accessibility::NavigationTarget::Pane(pane.clone()));
+        assert!(app.overlay == Overlay::WorkspaceMenu);
+        app.panels.workspace_menu.as_ref().unwrap().actions.clone()
+    };
+    assert_eq!(open(&mut app), [RenamePane, ClearStatus, SnoozeStatus]);
+    app.finish_workspace_menu(Some(1));
+    assert!(core(&app).is_object(), "cleared in Core");
+    assert_eq!(open(&mut app), [RenamePane, RestoreStatus]);
+    app.finish_workspace_menu(Some(1));
+    assert!(core(&app).is_null(), "shown again");
+    assert_eq!(open(&mut app), [RenamePane, ClearStatus, SnoozeStatus]);
+    app.finish_workspace_menu(Some(2));
+    assert!(core(&app)["until_ms"].as_u64().is_some(), "snoozed");
+}

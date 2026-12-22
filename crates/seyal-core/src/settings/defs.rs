@@ -286,6 +286,12 @@ pub const DEFS: &[Def] = &[
         description: "Pop-up notices: important shows errors, agents that need you or fail, and brief feedback for what you just did; all also shows agents that finish; off shows none and keeps every item in the notification centre with a count",
     },
     Def {
+        key: "ui.attention_snooze_minutes",
+        kind: Kind::Int(1, 1440),
+        default: || json!(60),
+        description: "How long Snooze hides a pane's failed, exited or finished status, in minutes. It comes back quietly when the time is up, and at once if the pane shows a new outcome",
+    },
+    Def {
         key: "ui.pane_padding",
         kind: Kind::Int(0, 24),
         default: || json!(18),
