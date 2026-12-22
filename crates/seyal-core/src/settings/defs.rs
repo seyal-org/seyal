@@ -849,6 +849,12 @@ pub const DEFS: &[Def] = &[
         description: "A remote host not heard from for this long is reported stale",
     },
     Def {
+        key: "remote.ssh_config_path",
+        kind: Kind::Text,
+        default: || json!(""),
+        description: "OpenSSH client config that host.import_ssh_config reads when no path is given (empty: ~/.ssh/config). A file other than ~/.ssh/config is passed to ssh with -F when an imported host connects",
+    },
+    Def {
         key: "jobs.retention_secs",
         kind: Kind::Int(0, 604_800),
         default: || json!(3600),

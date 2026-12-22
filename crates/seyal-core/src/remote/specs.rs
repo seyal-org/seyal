@@ -150,6 +150,19 @@ pub const SPECS: &[ActionSpec] = &[
         "{label, kind:'device'|'agent', subject, scopes?:[read|input|task|control], sessions?:[id], panes?:[id], hosts?:[id], ttl_secs, profile?:mcp|agent_hook|plugin, actions?:[remote.open_session], single_use?:bool, confirm?:bool, digest?, clipboard?:[read|write]}",
     ),
     spec("token.list", "Tokens (no secrets)", "approve", "{}"),
+    // OpenSSH config import and export (#447).
+    spec(
+        "host.import_ssh_config",
+        "List the concrete Host aliases of an OpenSSH client config (default ~/.ssh/config or the remote.ssh_config_path setting) with each one's effective settings from the local ssh -G, and their status: new, already_saved, conflict or skipped. A dry run unless confirm:true with select; imported hosts keep the alias so your config keeps applying, and a saved host is never overwritten. No SSH connection is made, but ssh -G runs your config's Match exec commands",
+        "control",
+        "{path?, select?:[alias], confirm?:bool}",
+    ),
+    spec(
+        "host.export_ssh_config",
+        "Write saved hosts as an OpenSSH config snippet: returned as text, or written to a new file (never overwritten, never ~/.ssh/config)",
+        "control",
+        "{host_ids?:[id], path?}",
+    ),
     spec("token.revoke", "Revoke a token", "approve", "{token_id}"),
 ];
 

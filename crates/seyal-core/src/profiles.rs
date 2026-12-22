@@ -103,6 +103,7 @@ const OBSERVE_ONLY: &[&str] = &[
 const NEVER: &[&str] = &[
     "host.add",
     "host.edit",
+    "host.import_ssh_config",
     "host.remove",
     "host.api",
     "remote.open_session",

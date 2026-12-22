@@ -188,6 +188,8 @@ pub const UNTARGETED: &[&str] = &[
     "hooks.uninstall",
     "host.add",
     "host.discover",
+    "host.export_ssh_config",
+    "host.import_ssh_config",
     "host.list",
     "inbox.dismiss",
     "inbox.list",
