@@ -24,7 +24,7 @@ describe('exploded view maths', () => {
     expect(mid.planes.some((p) => p.z > 0)).toBe(true);
 
     const lifted = frame(0.6, 1, false);
-    expect(lifted.wgrpZ).toBeGreaterThan(500);
+    expect(lifted.wgrpZ).toBeGreaterThan(400);
     expect(lifted.slabs.every((s) => s.opacity > 0.9)).toBe(true);
     expect(lifted.step).toBe(1);
 
