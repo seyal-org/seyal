@@ -29,6 +29,7 @@ impl App {
         if name == "worktree.remove" {
             self.worktree_removed(&reply);
         }
+        self.task_answered(name, &reply);
         // Without an event loop the answer arrives here, not as `ActionComplete`.
         if name == "remote.session" && reply.get("error").is_none() {
             self.ssh_session_opened(&reply);
@@ -119,7 +120,13 @@ impl App {
             self.ask_for_value(name, &params, entry.as_ref());
             return;
         }
-        let card = confirm_generic::generic(name, &params, entry.as_ref());
+        let mut card = confirm_generic::generic(name, &params, entry.as_ref());
+        if let Some((action, words)) = self.row_item_words.take()
+            && action == name
+        {
+            card.title = format!("{words}?");
+            card.label = words;
+        }
         let typed = card.rich.as_ref().is_some_and(|r| r.typed.is_some());
         if !typed
             && let Some(pane) = params["pane"].as_str().map(str::to_owned)

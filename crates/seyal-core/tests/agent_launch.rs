@@ -297,3 +297,136 @@ fn preset_verification_never_runs_a_kind_added_without_approval() {
     );
     assert!(!marker.exists(), "the daemon ran a command nobody approved");
 }
+
+/// New Agent Task in the window starts agents through `agent.start_preset` when a mode other than
+/// the default is chosen; the worktree it asks for must reach `agent.start`, not be dropped (#548).
+#[test]
+fn a_preset_start_makes_the_worktree_it_asks_for() {
+    let r = rt();
+    let m = json!({"version": 1, "kinds": {"waiter": {
+        "command": ["/bin/sh", "-c", "sleep 30", "waiter"],
+        "models": ["m1"], "model_args": ["{}"],
+    }}});
+    ok(&r, "agent.manifest_load", json!({"json": m.to_string()}));
+    let repo = common::unique_dir("preset-wt");
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .args(["-c", "user.email=t@example.invalid", "-c", "user.name=t"])
+            .args(args)
+            .current_dir(&repo)
+            .env("LC_ALL", "C")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}: {out:?}");
+    };
+    git(&["init", "-q"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "start"]);
+    let path = repo.to_str().unwrap();
+    let started = ok(
+        &r,
+        "agent.start_preset",
+        json!({"name": "add-retries", "kind": "waiter", "model": "m1", "cwd": path,
+            "worktree": {"repo": path, "name": "add-retries", "branch": "add-retries"}}),
+    );
+    let made = &started["worktree"];
+    assert_eq!(made["name"], "add-retries", "{started}");
+    assert_eq!(
+        made["branch"], "add-retries",
+        "the branch asked for, as typed"
+    );
+    let listed = ok(&r, "worktree.list", json!({"repo": path}));
+    assert!(listed.to_string().contains("add-retries"), "{listed}");
+    let _ = r.call("agent.stop", json!({"agent": "add-retries"}));
+    let _ = common::remove_own(&repo);
+}
+
+/// A start that fails after its worktree was made leaves no worktree behind, keeps the branch,
+/// and the same request works once the cause is fixed; with no name, the agent is named after
+/// the worktree (#548).
+#[test]
+fn a_failed_worktree_start_leaves_nothing_and_can_be_retried() {
+    let r = rt();
+    let repo = common::unique_dir("retry-wt");
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .args(["-c", "user.email=t@example.invalid", "-c", "user.name=t"])
+            .args(args)
+            .current_dir(&repo)
+            .env("LC_ALL", "C")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}: {out:?}");
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    git(&["init", "-q"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "start"]);
+    let path = repo.to_str().unwrap();
+    let missing = repo.join("no-such-agent");
+    let m = json!({"version": 1, "kinds": {"retrier": {
+        "command": [missing.to_str().unwrap()]}}});
+    ok(&r, "agent.manifest_load", json!({"json": m.to_string()}));
+    let ask = json!({"kind": "retrier", "cwd": path,
+        "worktree": {"repo": path, "name": "Fix-2fa-login", "branch": "fix-2fa-login"}});
+    let failed = r.call("agent.start", ask.clone());
+    assert!(failed.is_err(), "{failed:?}");
+    let listed = ok(&r, "worktree.list", json!({"repo": path}));
+    assert!(!listed.to_string().contains("Fix-2fa-login"), "{listed}");
+    assert!(git(&["branch", "--list", "fix-2fa-login"]).contains("fix-2fa-login"));
+    // Fixed: the command now exists. The same request starts, in a worktree on that branch.
+    std::fs::write(&missing, "#!/bin/sh\nsleep 30\n").unwrap();
+    std::fs::set_permissions(
+        &missing,
+        std::os::unix::fs::PermissionsExt::from_mode(0o755),
+    )
+    .unwrap();
+    let started = ok(&r, "agent.start", ask);
+    assert_eq!(started["worktree"]["branch"], "fix-2fa-login", "{started}");
+    assert_eq!(
+        started["agent"], "fix-2fa-login",
+        "named after the worktree: {started}"
+    );
+    let _ = r.call("agent.stop", json!({"agent": "fix-2fa-login"}));
+    let _ = common::remove_own(&repo);
+}
+
+/// A name `agent.start` would refuse is refused before any worktree is made.
+#[test]
+fn a_bad_agent_name_makes_no_worktree() {
+    let r = rt();
+    let repo = common::unique_dir("badname-wt");
+    let out = std::process::Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(&repo)
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let path = repo.to_str().unwrap();
+    let e = r
+        .call(
+            "agent.start",
+            json!({"name": "Has Spaces", "argv": ["/bin/sh", "-c", "sleep 30"], "cwd": path,
+                "worktree": {"repo": path, "name": "has-spaces"}}),
+        )
+        .unwrap_err();
+    assert_eq!(e.code, "invalid_params", "{e:?}");
+    assert!(!repo.join("worktrees").join("has-spaces").exists());
+    let _ = common::remove_own(&repo);
+}
+
+/// `worktree` is documented as a name or `{repo, name}`; the parameter check accepts both on
+/// both starting actions instead of refusing the object (#548).
+#[test]
+fn both_starting_actions_accept_the_worktree_object() {
+    for action in ["agent.start", "agent.start_preset"] {
+        let p = json!({"name": "x", "kind": "x", "worktree": {"repo": "/nope", "name": "x"}});
+        assert!(
+            seyal_core::schema::validate_call(action, &p).is_ok(),
+            "{action}"
+        );
+        let p = json!({"name": "x", "kind": "x", "worktree": "x"});
+        assert!(
+            seyal_core::schema::validate_call(action, &p).is_ok(),
+            "{action}"
+        );
+    }
+}

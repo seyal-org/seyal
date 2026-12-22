@@ -1,0 +1,304 @@
+//! The actions menu of a highlighted row (⌘K) through the window: it opens for a saved layout,
+//! an agent and a tab, lists what Core says the row can do, runs the chosen item on that row
+//! without typing its name, follows the configured key, and never takes the key from a terminal
+//! pane. The model's own rules are in `row_actions.rs`.
+
+use super::keyboard::KeyInput;
+use super::ui_tests::app_with_real_tabs;
+use super::*;
+
+fn key(app: &mut App, key: WinitKey) {
+    app.handle_key(&KeyInput {
+        logical: key.clone(),
+        bare: key,
+        text: None,
+        repeat: false,
+    });
+    app.settle_palette();
+}
+
+fn named(app: &mut App, k: NamedKey) {
+    key(app, WinitKey::Named(k));
+}
+
+/// ⌘K, whatever the platform's own default chord is: the test sets the key it presses.
+fn press_actions_key(app: &mut App) {
+    app.palette_actions_key = "cmd+k".into();
+    app.modifiers = ModifiersState::SUPER;
+    key(app, WinitKey::Character("k".into()));
+    app.modifiers = ModifiersState::empty();
+}
+
+fn titles(app: &App) -> Vec<String> {
+    app.filtered
+        .iter()
+        .filter_map(|r| r["title"].as_str().map(str::to_owned))
+        .collect()
+}
+
+/// The palette on "Open Saved Layout" with these layouts saved, choosing in place.
+fn on_layouts(names: &[&str]) -> App {
+    let (mut app, _) = app_with_real_tabs(1);
+    app.snapshot_mode = true;
+    app.animations = false;
+    let tab = app.tab.clone();
+    for name in names {
+        app.call("layout.template.save", json!({"name": name, "tab": tab}));
+    }
+    app.set_overlay(Overlay::Palette);
+    app.query = "open saved layout".into();
+    app.refilter_now();
+    let at = app
+        .filtered
+        .iter()
+        .position(|r| r["name"] == "layout.template.load")
+        .expect("Open Saved Layout is listed");
+    app.selected = at;
+    named(&mut app, NamedKey::Enter);
+    assert!(app.pick.is_some(), "the layouts are listed in place");
+    app
+}
+
+fn saved_layouts(app: &App) -> Vec<String> {
+    app.call("layout.template.list", json!({}))
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str().map(str::to_owned))
+        .collect()
+}
+
+#[test]
+fn the_key_on_a_saved_layout_lists_its_actions_and_escape_returns_to_the_row() {
+    let mut app = on_layouts(&["dev", "review"]);
+    app.selected = 1;
+    press_actions_key(&mut app);
+    let menu = app
+        .pick
+        .as_ref()
+        .and_then(|p| p.menu.as_ref())
+        .expect("menu");
+    assert_eq!(menu.subject.kind, "layout");
+    assert_eq!(menu.subject.id, "review");
+    assert_eq!(titles(&app), ["Replace This Tab", "Delete Layout"]);
+    assert_eq!(
+        app.pick.as_ref().unwrap().announcement(),
+        "Actions for review, choosing an action",
+        "a screen reader hears whose actions these are"
+    );
+    // The menu has no menu of its own.
+    press_actions_key(&mut app);
+    assert!(app.pick.as_ref().unwrap().menu.is_some());
+    named(&mut app, NamedKey::Escape);
+    assert!(app.pick.as_ref().is_some_and(|p| p.menu.is_none()));
+    assert_eq!(titles(&app), ["dev", "review"], "back on the layouts");
+    assert_eq!(app.selected, 1, "the row is still the highlighted one");
+    assert_eq!(app.overlay, Overlay::Palette);
+}
+
+#[test]
+fn delete_layout_removes_the_chosen_layout_after_a_card_and_without_typing_its_name() {
+    let mut app = on_layouts(&["dev", "review"]);
+    app.selected = 1;
+    press_actions_key(&mut app);
+    app.selected = 1;
+    named(&mut app, NamedKey::Enter);
+    assert_eq!(app.overlay, Overlay::Confirm, "it asks before it deletes");
+    let card = app.confirm.clone().expect("the card");
+    assert_eq!(
+        card.title, "Delete Layout?",
+        "the card uses the menu's words"
+    );
+    assert_eq!(card.label, "Delete Layout");
+    assert!(card.detail.contains("saved layouts"), "{}", card.detail);
+    assert_eq!(card.action, "layout.template.delete");
+    assert_eq!(
+        card.params,
+        json!({"name": "review"}),
+        "the row is the target"
+    );
+    assert_eq!(saved_layouts(&app), ["dev", "review"], "nothing yet");
+    let params = card.accepted_params();
+    assert!(
+        params.get("confirm").is_none(),
+        "the action takes no confirm: {params}"
+    );
+    app.launch_action(card.action, params);
+    assert_eq!(saved_layouts(&app), ["dev"]);
+}
+
+#[test]
+fn replace_this_tab_applies_the_chosen_layout_to_the_current_tab() {
+    let mut app = on_layouts(&["dev"]);
+    press_actions_key(&mut app);
+    app.selected = 0;
+    named(&mut app, NamedKey::Enter);
+    assert_eq!(app.overlay, Overlay::None, "it ran, nothing was asked");
+    assert!(app.pick.is_none() && app.form.is_none() && app.confirm.is_none());
+}
+
+#[test]
+fn a_tab_in_the_palette_list_has_a_menu_and_a_command_row_does_not() {
+    let (mut app, _) = app_with_real_tabs(2);
+    app.snapshot_mode = true;
+    app.animations = false;
+    app.set_overlay(Overlay::Palette);
+    app.query = "split pane".into();
+    app.refilter_now();
+    app.selected = app
+        .filtered
+        .iter()
+        .position(|r| r["name"].is_string() && !r["tab"].is_object())
+        .expect("a command is listed");
+    press_actions_key(&mut app);
+    assert!(app.pick.is_none(), "a command has no menu");
+    app.query.clear();
+    app.refilter_now();
+    let tab_row = app
+        .filtered
+        .iter()
+        .position(|r| r["tab"].is_object())
+        .expect("a tab is listed");
+    app.selected = tab_row;
+    press_actions_key(&mut app);
+    let menu = app
+        .pick
+        .as_ref()
+        .and_then(|p| p.menu.as_ref())
+        .expect("menu");
+    assert_eq!(menu.subject.kind, "tab");
+    assert_eq!(titles(&app), ["Rename Tab", "Close Tab"]);
+    named(&mut app, NamedKey::Escape);
+    assert!(app.pick.is_none(), "back in the list it came from");
+    assert_eq!(app.selected, tab_row);
+}
+
+#[test]
+fn rebinding_the_key_moves_the_menu_to_the_new_chord() {
+    let mut app = on_layouts(&["dev"]);
+    app.palette_actions_key = "ctrl+shift+k".into();
+    app.modifiers = ModifiersState::SUPER;
+    key(&mut app, WinitKey::Character("k".into()));
+    assert!(
+        app.pick.as_ref().is_some_and(|p| p.menu.is_none()),
+        "the old chord does nothing"
+    );
+    app.modifiers = ModifiersState::CONTROL | ModifiersState::SHIFT;
+    key(&mut app, WinitKey::Character("k".into()));
+    app.modifiers = ModifiersState::empty();
+    assert!(app.pick.as_ref().is_some_and(|p| p.menu.is_some()));
+}
+
+#[test]
+fn the_key_in_a_terminal_pane_reaches_the_program_unchanged() {
+    let (mut app, pane, session) = super::pane_close_tests::app_with_cat();
+    let end = Instant::now() + Duration::from_secs(10);
+    while app.call("session.running", json!({"pane":pane}))["items"]
+        .as_array()
+        .is_none_or(Vec::is_empty)
+    {
+        assert!(Instant::now() < end, "cat never showed as running");
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    assert_eq!(app.overlay, Overlay::None);
+    // The platform's own chord for Linux and Windows is Ctrl+K: a control byte the program gets.
+    app.palette_actions_key = "ctrl+k".into();
+    app.modifiers = ModifiersState::CONTROL;
+    app.handle_key(&KeyInput {
+        logical: WinitKey::Character("k".into()),
+        bare: WinitKey::Character("k".into()),
+        text: Some("\u{b}".into()),
+        repeat: false,
+    });
+    app.modifiers = ModifiersState::empty();
+    assert_eq!(
+        app.overlay,
+        Overlay::None,
+        "the palette is not open, so it took nothing"
+    );
+    assert!(app.pick.is_none() && app.form.is_none() && app.confirm.is_none());
+    let end = Instant::now() + Duration::from_secs(5);
+    // `cat` runs on a terminal that echoes a control byte as ^K: that is what it received.
+    while !super::pane_close_tests::screen_has(&mut app, &session, "^K") {
+        assert!(Instant::now() < end, "the key never reached the program");
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
+/// The palette on "Stop Agent" (an agent pick) with two live agents, `bot` and `other`.
+fn on_agents() -> App {
+    let (mut app, _) = app_with_real_tabs(1);
+    app.snapshot_mode = true;
+    app.animations = false;
+    for name in ["bot", "other"] {
+        app.call(
+            "agent.start",
+            json!({"name":name,"kind":"shell","argv":["/bin/sh","-c","sleep 30"],"placement":"split"}),
+        );
+    }
+    app.set_overlay(Overlay::Palette);
+    app.query = "stop agent".into();
+    app.refilter_now();
+    app.selected = app
+        .filtered
+        .iter()
+        .position(|r| r["title"] == "Stop Agent")
+        .expect("Stop Agent is listed");
+    named(&mut app, NamedKey::Enter);
+    assert!(app.pick.is_some(), "the agents are listed in place");
+    app
+}
+
+#[test]
+fn an_agent_menu_lists_show_changes_and_stop_and_show_changes_targets_that_agents_pane() {
+    let mut app = on_agents();
+    app.selected = app
+        .filtered
+        .iter()
+        .position(|r| r["title"] == "bot")
+        .expect("bot is listed");
+    press_actions_key(&mut app);
+    assert_eq!(titles(&app), ["Go to Agent", "Show Changes", "Stop Agent"]);
+    // Another pane has the focus: the menu is about `bot`, not about it.
+    let bot_pane = app.call("agent.get", json!({"agent": "bot"}))["pane"]
+        .as_str()
+        .expect("bot has a pane")
+        .to_owned();
+    app.call("pane.focus", json!({"pane": app.focused.clone()}));
+    let before = app.call("panel.state", json!({}))["focused"]["pane"].clone();
+    assert_ne!(
+        before,
+        json!(bot_pane),
+        "bot's pane was not the one in view"
+    );
+    app.selected = 1;
+    named(&mut app, NamedKey::Enter);
+    assert_eq!(
+        app.overlay,
+        Overlay::None,
+        "Show Changes ran, nothing asked"
+    );
+    let focused = app.call("panel.state", json!({}))["focused"]["pane"].clone();
+    assert_eq!(focused, json!(bot_pane), "bot's pane is the one in view");
+    assert_eq!(
+        app.call("settings.get", json!({"key": "ui.right_panel"}))["value"],
+        "changes"
+    );
+}
+
+#[test]
+fn stop_agent_from_the_menu_asks_first_and_names_the_chosen_agent() {
+    let mut app = on_agents();
+    app.selected = app
+        .filtered
+        .iter()
+        .position(|r| r["title"] == "other")
+        .expect("other is listed");
+    press_actions_key(&mut app);
+    app.selected = 2;
+    named(&mut app, NamedKey::Enter);
+    assert_eq!(app.overlay, Overlay::Confirm, "it asks before it stops");
+    let card = app.confirm.as_ref().expect("the card");
+    assert_eq!(card.action, "agent.close");
+    assert_eq!(card.params["agent"], "other");
+}

@@ -1,8 +1,10 @@
 # Default presentation of actions: display title, one-line description, group and visibility.
 # Data, not code (ADR-0002): the palette, CLI help and MCP derive from it through actions.list/actions.search.
-# visibility: primary (palette), advanced (palette after 'Show advanced'), automation (CLI/MCP only).
+# visibility: primary (palette), advanced (found by typing, after the primary commands), automation (CLI/MCP only).
 # A user overrides any field in config.toml under [actions."<id>"]. Ids not listed fall back to a
 # verb-first title generated from the id.
+# row: the entries of the row menu (⌘K) of a row of some kind (layout, agent, tab, pane, workspace): { kind, rank, title, description, preset }.
+#   The row's own identity fills the action's parameter that refers to that kind; the menu lists its entries by rank (lowest first).
 # keywords: extra plain words and phrases that find the action (aliases); a user adds more under the same key.
 
 ["pane.split"]
@@ -28,6 +30,7 @@ description = "Close this pane; you can reopen it for a few seconds."
 group = "Panes"
 visibility = "primary"
 form = "run"
+row = [{ kind = "pane", rank = 2, title = "Close Pane", description = "Close the pane; you can reopen it for a few seconds." }]
 
 ["pane.close_others"]
 title = "Close Other Panes"
@@ -156,6 +159,7 @@ description = "Give this pane a name."
 group = "Panes"
 visibility = "primary"
 keywords = ["name pane", "retitle"]
+row = [{ kind = "pane", rank = 1, title = "Rename Pane", description = "Give the pane a name." }]
 
 ["pane.icon"]
 title = "Change Pane Icon…"
@@ -266,6 +270,7 @@ title = "Close Tab"
 description = "Close this tab and its panes."
 group = "Tabs"
 visibility = "primary"
+row = [{ kind = "tab", rank = 2, title = "Close Tab", description = "Close the tab and its panes." }]
 
 ["tab.close_others"]
 title = "Close Other Tabs"
@@ -279,6 +284,7 @@ description = "Give this tab a name."
 group = "Tabs"
 visibility = "primary"
 keywords = ["name tab", "retitle"]
+row = [{ kind = "tab", rank = 1, title = "Rename Tab", description = "Give the tab a name." }]
 
 ["tab.navigate"]
 title = "Next Tab / Previous Tab"
@@ -345,6 +351,7 @@ title = "Close Workspace"
 description = "Close this workspace and end its shells."
 group = "Workspaces"
 visibility = "primary"
+row = [{ kind = "workspace", rank = 1, title = "Close Workspace", description = "Close the workspace and end its shells." }]
 
 ["workspace.rename"]
 title = "Rename Workspace…"
@@ -416,6 +423,7 @@ visibility = "advanced"
 ["layout.template.save"]
 title = "Save Layout…"
 description = "Save this tab's arrangement to reuse later."
+submit = "Save"
 group = "Layout"
 visibility = "primary"
 
@@ -424,12 +432,15 @@ title = "Open Saved Layout…"
 description = "Open a layout you saved."
 group = "Layout"
 visibility = "primary"
+row = [{ kind = "layout", rank = 1, title = "Replace This Tab", description = "Apply the layout to the current tab." }]
 
 ["layout.template.delete"]
 title = "Delete Saved Layout…"
 description = "Remove a saved layout."
 group = "Layout"
-visibility = "advanced"
+visibility = "automation"
+consequence = "The layout is removed from your saved layouts."
+row = [{ kind = "layout", rank = 2, title = "Delete Layout", description = "Remove the saved layout." }]
 
 ["layout.template.cycle"]
 title = "Next Saved Layout"
@@ -532,11 +543,11 @@ group = "Data and Privacy"
 visibility = "advanced"
 
 ["agent.start"]
-title = "Start Agent…"
-description = "Run a coding agent in a new pane or tab."
+title = "New Agent Task…"
+description = "Give an agent a task in its own worktree, branch and tab."
 group = "Agents"
 visibility = "primary"
-keywords = ["launch agent", "ai", "coding agent", "assistant", "run agent"]
+keywords = ["start agent", "launch agent", "ai", "coding agent", "assistant", "run agent", "task"]
 
 ["agent.close"]
 title = "Stop Agent"
@@ -544,12 +555,14 @@ description = "End an agent and its pane's program."
 group = "Agents"
 visibility = "primary"
 form = "ask"
+row = [{ kind = "agent", rank = 3, title = "Stop Agent", description = "End the agent and its pane's program." }]
 
 ["agent.focus"]
 title = "Go to Agent"
 description = "Show the pane where an agent runs."
 group = "Agents"
 visibility = "automation"
+row = [{ kind = "agent", rank = 1, title = "Go to Agent", description = "Show the pane where the agent runs." }, { kind = "agent", rank = 2, title = "Show Changes", description = "Open the changed files of the agent's folder.", preset = { panel = "changes" } }]
 
 ["agent.handover"]
 title = "Hand Over to Another Agent…"

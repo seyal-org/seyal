@@ -82,10 +82,10 @@ In release 2026.12.16, open the palette and select an action below. Press **Ente
 | `pane.balance` | Tab ID to equalize the splits. |
 | `pane.rotate_split` | ID of a pane in the split you want to rotate. |
 
-Drag a divider to resize panes. On the development branch, press **Tab** in the palette to find the advanced command **Resize Pane…**. (**Not in release 2026.12.16**)
+Drag a divider to resize panes. On the development branch, search the palette for the advanced command **Resize Pane…**. (**Not in release 2026.12.16**)
 
 ## Restore or reuse a layout
 
-In the release palette, choose `layout.template.save` to save a template or `layout.template.load` to apply one. Type the template name and press **Enter**, then enter the source or destination tab ID and press **Enter** again. The destination needs at least as many tiled panes as the template has slots. A template arranges panes. See [session state and restore](/terminal/session-state/) for what happens to the programs inside them.
+In the release palette, choose `layout.template.save` to save a template or `layout.template.load` to apply one. Type the template name and press **Enter**, then enter the source or destination tab ID and press **Enter** again. The destination needs at least as many tiled panes as the template has slots. A template arranges panes. See [session state and restore](/terminal/session-state/) for what happens to the programs inside them. On the development branch, **Open Saved Layout…** lists your saved layouts in the palette to filter and choose from, with no name to type. Press **⌘K** (**Ctrl+K** elsewhere) on a layout in that list for its menu: **Replace This Tab** or **Delete Layout**, which asks first and needs no name typed. (**Not in release 2026.12.16**)
 
 See [keyboard shortcuts](/start/keyboard/) for focus, zoom, and split controls.

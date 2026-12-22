@@ -516,7 +516,10 @@ impl ApplicationHandler<UserEvent> for App {
                 if name.starts_with("host.") {
                     self.hosts_answered(&name, &value);
                 }
-                self.note_action_result(&name, &value);
+                // A failed task is shown in its reopened form, not as a second notice.
+                if !self.task_answered(&name, &value) {
+                    self.note_action_result(&name, &value);
+                }
                 if name.starts_with("pane.")
                     || name.starts_with("tab.")
                     || name.starts_with("workspace.")

@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use toml::de::{DeTable, DeValue};
 
 use crate::{
-    settings::{DEFS, Kind, validate},
+    settings::{DEFS, Kind, RETIRED, validate},
     workspace::config::{FileKey, MAX_BYTES, Parsed, Problem, VERSION},
     workspace::keys::normalize_in,
 };
@@ -315,6 +315,9 @@ pub fn parse(text: &str) -> Parsed {
             }
             continue;
         }
+        if known.is_none() && RETIRED.contains(&key.as_str()) {
+            continue;
+        }
         let Some(def) = known else {
             let section = key.split('.').next().unwrap_or("");
             let near: Vec<&str> = DEFS
@@ -441,6 +444,19 @@ mod tests {
             Some("/h/.config/seyal/config.toml".into())
         );
         assert_eq!(path_from(o("rel"), None, None), None);
+    }
+
+    #[test]
+    fn a_retired_setting_in_an_old_config_file_is_ignored_without_a_problem() {
+        let p = parse("version = 1\n[palette]\nkeep_advanced = true\n");
+        assert!(p.problems.is_empty(), "{:?}", p.problems);
+        assert!(p.values.is_empty());
+        let p = parse("version = 1\n[palette]\nno_such_key = true\n");
+        assert_eq!(
+            p.problems.len(),
+            1,
+            "a key that never existed is still reported"
+        );
     }
 
     #[test]

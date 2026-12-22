@@ -859,6 +859,19 @@ impl Runtime {
 
     fn ext_start(self: &Arc<Self>, mut p: Value) -> CallResult {
         self.start_defaults(&mut p)?;
+        let made = p["worktree_created"].clone();
+        let started = self.ext_start_made(p);
+        // A worktree made for a start that then failed goes again (it is new and clean; its
+        // branch stays), so the same request can be retried as it is.
+        if started.is_err()
+            && let (Some(repo), Some(name)) = (made["repo"].as_str(), made["name"].as_str())
+        {
+            let _ = self.call("worktree.remove", json!({"repo": repo, "name": name}));
+        }
+        started
+    }
+
+    fn ext_start_made(self: &Arc<Self>, mut p: Value) -> CallResult {
         let prompt = p["prompt"].as_str().map(String::from);
         let name = p["agent_name"]
             .as_str()

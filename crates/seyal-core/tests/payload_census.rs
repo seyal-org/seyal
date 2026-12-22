@@ -335,6 +335,10 @@ const CONTENT_ACTIONS: &[(&str, &str)] = &[
     ("background.detail", "reply: tail at most 64 KiB"),
     ("agent.read", "reply: at most 256 KiB (MAX_READ_BYTES)"),
     (
+        "worktree.repositories",
+        "reply: at most 64 repositories x 64 worktrees (MAX_REPOS, MAX_WORKTREES)",
+    ),
+    (
         "thread.transcript",
         "reply: at most 20 messages, 8 KiB each and 64 KiB in all",
     ),

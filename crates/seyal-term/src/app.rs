@@ -139,6 +139,11 @@ mod palette;
 mod palette_flow_tests;
 #[path = "app/palette_input.rs"]
 mod palette_input;
+#[path = "app/palette_pick.rs"]
+mod palette_pick;
+#[cfg(test)]
+#[path = "app/palette_pick_tests.rs"]
+mod palette_pick_tests;
 #[path = "palette_rows.rs"]
 mod palette_rows;
 #[path = "pane_close.rs"]
@@ -162,6 +167,8 @@ mod panels;
 mod param_cache;
 #[path = "paste_card.rs"]
 mod paste_card;
+#[path = "pick.rs"]
+mod pick;
 #[path = "place.rs"]
 mod place;
 #[path = "popover.rs"]
@@ -199,6 +206,13 @@ mod restore_notice;
 mod restore_notice_tests;
 #[path = "restore_offer.rs"]
 mod restore_offer;
+#[path = "row_actions.rs"]
+mod row_actions;
+#[path = "app/row_actions_flow.rs"]
+mod row_actions_flow;
+#[cfg(test)]
+#[path = "app/row_actions_tests.rs"]
+mod row_actions_tests;
 #[path = "scene.rs"]
 mod scene;
 #[path = "service.rs"]
@@ -650,8 +664,12 @@ struct App {
     workspace_name_caret: usize,
     /// The parameter form of the palette's chosen action, when one is open.
     form: Option<form::Form>,
-    /// Show advanced: lists the advanced commands too. Off again when the palette closes.
-    palette_advanced: bool,
+    /// The palette choosing one thing in place (see `pick.rs`), instead of a form.
+    pick: Option<pick::Pick>,
+    /// The command list as it was when a command was chosen, for going back from a pick.
+    list_before: pick::Saved,
+    /// Tab chose the command: it opens only if it is a pick, otherwise nothing changes.
+    probing: bool,
     /// Names of the commands run from the palette, newest first.
     palette_recent: Vec<String>,
     /// The newest palette search, the one the worker still answers (older ones are skipped).
@@ -660,6 +678,12 @@ struct App {
     palette_pending: bool,
     /// A command chosen whose parameters, presets or agents are being fetched off the UI thread.
     form_prep: Option<PendingForm>,
+    /// The New Agent Task text kept when the form closed without starting, for next time.
+    agent_task_draft: String,
+    /// New Agent Task forms that were started, oldest first, each kept until Core answers so a
+    /// failure reopens it with everything as it was. Window actions run one at a time in order,
+    /// so each `agent.start` answer belongs to the oldest one waiting.
+    agent_task_started: std::collections::VecDeque<form::Form>,
     /// Parameter names per action, asked of the service once (`param_cache.rs`).
     portable_keys: std::sync::Mutex<Option<std::collections::HashSet<String>>>,
     param_cache: std::sync::Mutex<std::collections::HashMap<String, Vec<String>>>,
@@ -681,11 +705,16 @@ struct App {
     palette_agents: Vec<Value>,
     /// Appearance and setting rows, built once per opening.
     palette_presets: Vec<Value>,
-    palette_keep_advanced: bool,
     /// `palette.favorites` as of the last search: keys listed first when nothing is typed.
     palette_favorites: Vec<String>,
     /// `palette.favorite_key`: the chord that toggles the selected row as a favorite.
     palette_favorite_key: String,
+    /// `palette.actions_key`, with the platform's own when none is set: the chord that opens the
+    /// actions menu of the highlighted row.
+    palette_actions_key: String,
+    /// The action a row menu item is about to run and the menu's words for it: a card that asks
+    /// first calls it by the same name the person chose.
+    row_item_words: Option<(String, String)>,
     /// The row to select again when the next search arrives (after a favorite toggle).
     palette_reselect: Option<String>,
     /// A folder chooser is open: no second one starts.

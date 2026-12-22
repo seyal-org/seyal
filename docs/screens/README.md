@@ -70,7 +70,7 @@ cargo test --release -p seyal-term --test mcp_stdio live_window_presents_saved_l
 
 ## Keys and mouse (captures in `keys/`)
 
-Scripts accept key steps written as chords (`"Cmd+Shift+]"`, `"Cmd+Alt+I"`), `Enter`/`Alt+C`/`Escape` while the find bar is open, and mouse steps with `"mods":["cmd"]` (`"mods_after":true` keeps them held for the next step). They run the same commands the window runs for real key and pointer events.
+Scripts accept key steps written as chords (`"Cmd+Shift+]"`, `"Cmd+Alt+I"`), `Enter`/`Alt+C`/`Escape` while the find bar is open, and mouse steps with `"mods":["cmd"]` (`"mods_after":true` keeps them held for the next step). They run the same commands the window runs for real key and pointer events. `"Cmd+K"` opens the actions menu of the highlighted row while the palette is open.
 
 | Feature | Script | Captures |
 |---|---|---|

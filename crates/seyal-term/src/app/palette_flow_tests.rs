@@ -51,25 +51,77 @@ fn the_empty_palette_offers_popular_commands_by_their_titles() {
 }
 
 #[test]
-fn advanced_commands_are_listed_only_after_show_advanced_and_it_resets_on_close() {
+fn advanced_commands_are_found_by_search_after_the_primary_ones_and_not_listed_when_browsing() {
     let mut app = opened();
-    app.query = "split".into();
-    app.refilter_now();
-    let plain = app.filtered.len();
     assert!(app.filtered.iter().all(|r| r["advanced"] != true));
-    app.toggle_palette_advanced();
-    app.settle_palette();
-    assert!(app.palette_advanced);
-    assert!(app.filtered.len() > plain, "advanced rows join the list");
-    app.set_overlay(Overlay::None);
-    assert!(!app.palette_advanced, "closing the palette turns it off");
+    search_for(&mut app, "hand over");
+    let at = app
+        .filtered
+        .iter()
+        .position(|r| r["name"] == "agent.handover")
+        .expect("an advanced catalogue command is found by search");
+    assert_eq!(app.filtered[at]["section"], "Advanced");
+}
+
+#[test]
+fn an_action_without_a_catalogue_entry_is_never_listed() {
+    let ids: Vec<String> = app_ids_without_entries();
+    assert!(!ids.is_empty(), "some actions have no catalogue entry");
+    let mut app = opened();
+    for query in std::iter::once(String::new()).chain(ids.iter().take(8).cloned()) {
+        app.query = query.clone();
+        app.refilter_now();
+        for row in &app.palette_raw {
+            let id = row["id"].as_str().unwrap_or("");
+            assert!(!ids.iter().any(|u| u == id), "{id} listed for {query:?}");
+        }
+        for row in &app.filtered {
+            let name = row["name"].as_str().unwrap_or("");
+            assert!(
+                !ids.iter().any(|u| u == name),
+                "{name} listed for {query:?}"
+            );
+        }
+    }
+}
+
+/// Ids of actions Core has and the catalogue does not list: `actions.search` without
+/// `catalogued` returns every action, with it only the listed ones.
+fn app_ids_without_entries() -> Vec<String> {
+    let (app, _) = app_with_real_tabs(1);
+    let ids = |catalogued: bool| -> Vec<String> {
+        let mut found = Vec::new();
+        let mut offset = 0;
+        loop {
+            let page = app.call(
+                "actions.search",
+                json!({"visibility": ["primary", "advanced", "automation"],
+                    "catalogued": catalogued, "limit": 100, "offset": offset, "brief": true}),
+            );
+            let rows = page["results"].as_array().cloned().unwrap_or_default();
+            if rows.is_empty() {
+                return found;
+            }
+            offset += rows.len();
+            found.extend(
+                rows.iter()
+                    .filter_map(|r| r["id"].as_str().map(str::to_owned)),
+            );
+        }
+    };
+    let listed = ids(true);
+    ids(false)
+        .into_iter()
+        .filter(|i| !listed.contains(i))
+        .collect()
 }
 
 #[test]
 fn the_whole_list_is_reachable_by_a_more_commands_row() {
     let mut app = opened();
-    app.toggle_palette_advanced();
-    app.settle_palette();
+    // A search finds the advanced commands too, more than one page of them.
+    app.query = "e".into();
+    app.refilter_now();
     let first = app.palette_raw.len();
     assert!(
         app.palette_matches > first,
@@ -89,36 +141,17 @@ fn the_whole_list_is_reachable_by_a_more_commands_row() {
 }
 
 #[test]
-fn keep_advanced_setting_survives_a_close() {
-    let mut app = opened();
-    app.call(
-        "settings.set",
-        json!({"key":"palette.keep_advanced","value":true}),
-    );
-    app.reset_palette_items();
-    app.toggle_palette_advanced();
-    app.settle_palette();
-    app.set_overlay(Overlay::None);
-    assert!(app.palette_advanced);
-    app.call(
-        "settings.set",
-        json!({"key":"palette.keep_advanced","value":false}),
-    );
-}
-
-#[test]
 fn an_unavailable_row_carries_core_reason_and_cannot_be_run() {
     // One tab only: Core says why "close other tabs" cannot run.
     let (mut app, _) = app_with_real_tabs(1);
     app.set_overlay(Overlay::Palette);
-    app.palette_advanced = true;
     app.query = "close other tabs".into();
     app.refilter_now();
     let index = app
         .filtered
         .iter()
         .position(|r| r["name"] == "tab.close_others")
-        .expect("listed once advanced is on");
+        .expect("found by search");
     assert_eq!(app.filtered[index]["available"], false);
     assert!(
         app.filtered[index]["reason"]
@@ -144,9 +177,8 @@ fn a_run_command_is_listed_under_recent_next_time() {
 
 /// Typing "launch agent" finds Start Agent with the default filter, without Tab first (#145).
 #[test]
-fn launch_agent_finds_start_agent_without_show_advanced() {
+fn launch_agent_finds_start_agent() {
     let mut app = opened();
-    assert!(!app.palette_advanced);
     app.push_palette_query("launch agent");
     app.refilter_now();
     let actions = actions_only(&app);
@@ -166,13 +198,12 @@ fn start_agent_opens_a_form_built_from_what_core_detects() {
     app.settle_palette();
     let form = app.form.as_ref().expect("a form");
     assert!(matches!(form.kind, form::Kind::StartAgent { .. }));
+    assert_eq!(form.title, "New Agent Task");
     let kinds: Vec<_> = form.fields.iter().map(|f| f.key.as_str()).collect();
-    assert!(
-        kinds.contains(&"kind") && kinds.contains(&"cwd") && kinds.contains(&"where"),
-        "{kinds:?}"
-    );
+    assert_eq!(kinds[..3], ["prompt", "kind", "worktree"], "{kinds:?}");
     let detected = app.call("agent.presets", json!({}));
-    let count = detected.as_array().map_or(0, Vec::len);
+    let all = detected.as_array().cloned().unwrap_or_default();
+    let installed = all.iter().filter(|p| p["installed"] == true).count();
     let offered = form
         .fields
         .iter()
@@ -180,9 +211,67 @@ fn start_agent_opens_a_form_built_from_what_core_detects() {
         .unwrap()
         .options()
         .len();
-    assert_eq!(
-        offered, count,
-        "the picker lists what Core reports, no more"
+    let expected = if (1..=4).contains(&installed) {
+        installed
+    } else {
+        all.len()
+    };
+    assert_eq!(offered, expected, "the agents Core reports, no more");
+}
+
+/// A task Core refuses comes back as it was, with the reason on the field it concerns, and is
+/// not also shown as a separate notice (#548).
+#[test]
+fn a_task_that_fails_to_start_reopens_with_what_was_typed() {
+    let mut app = opened();
+    let presets = vec![
+        json!({"kind": "seyal-test-no-such-agent", "installed": true,
+        "permissions": [], "default_permission": null}),
+    ];
+    let ctx = app.form_context();
+    let mut form = agent_form::start_agent(presets, &ctx, None, "rename the module");
+    assert!(form.validate());
+    app.set_overlay(Overlay::Palette);
+    app.run_form(form);
+    let back = app.form.as_ref().expect("the form is back");
+    assert_eq!(back.fields[0].text, "rename the module");
+    let kind = back.fields.iter().find(|f| f.key == "kind").unwrap();
+    assert!(
+        kind.error
+            .as_deref()
+            .is_some_and(|e| e.starts_with("Couldn't start: ")),
+        "{:?}",
+        kind.error
+    );
+    assert!(app.overlay == Overlay::Palette);
+}
+
+/// Two tasks started before either answers: each failure comes back on its own form.
+#[test]
+fn each_failed_task_reopens_its_own_form() {
+    let mut app = opened();
+    let ctx = app.form_context();
+    let preset = || {
+        vec![
+            json!({"kind": "alpha", "installed": true, "permissions": [],
+        "default_permission": null}),
+        ]
+    };
+    for task in ["first task", "second task"] {
+        let form = agent_form::start_agent(preset(), &ctx, None, task);
+        app.agent_task_started.push_back(form);
+    }
+    app.set_overlay(Overlay::None);
+    let failed = json!({"error": {"message": "no such agent"}});
+    assert!(app.task_answered("agent.start", &failed));
+    assert_eq!(app.form.as_ref().unwrap().fields[0].text, "first task");
+    app.form = None;
+    app.set_overlay(Overlay::None);
+    assert!(app.task_answered("agent.start", &failed));
+    assert_eq!(app.form.as_ref().unwrap().fields[0].text, "second task");
+    assert!(
+        !app.task_answered("agent.start", &failed),
+        "nothing left waiting"
     );
 }
 
@@ -386,26 +475,23 @@ fn stop_agent_picks_from_live_agents_and_hand_over_asks_only_what_it_needs() {
     let at = row_titled(&app, "Stop Agent");
     app.run_palette_entry(at);
     app.settle_palette();
-    let form = app.form.as_ref().expect("which agent is asked");
-    let keys: Vec<_> = form.fields.iter().map(|f| f.key.as_str()).collect();
-    assert_eq!(keys, ["agent"], "no free-text id, no detach box");
-    let names: Vec<_> = form.fields[0]
-        .options()
+    // Which agent is one choice: it is asked in place, with no form and no free-text id.
+    assert!(app.form.is_none(), "no form screen for one choice");
+    let names: Vec<_> = app
+        .filtered
         .iter()
-        .map(|c| c.value.as_str())
+        .filter_map(|r| r["name"].as_str())
         .collect();
     assert!(
         names.contains(&"bot") && names.contains(&"other"),
         "{names:?}"
     );
-    assert!(matches!(form.fields[0].control, form::Control::Pick(_)));
-    app.form = None;
+    app.pick = None;
     app.set_overlay(Overlay::Palette);
     // The pane in focus runs "bot", so "bot" is the agent handing over.
     let focused = app.focused.clone();
     app.agent_status
         .insert(focused, ("bot".into(), "running".into(), String::new()));
-    app.palette_advanced = true; // Hand Over is an advanced command
     search_for(&mut app, "hand over");
     let at = app
         .filtered
@@ -471,7 +557,6 @@ fn rename_agent_asks_for_the_agent_and_a_text_name() {
         json!({"name":"bot","kind":"shell","argv":["/bin/sh","-c","sleep 30"],"placement":"split"}),
     );
     app.set_overlay(Overlay::Palette);
-    app.toggle_palette_advanced();
     search_for(&mut app, "rename agent");
     let at = app
         .filtered
@@ -572,9 +657,8 @@ fn cmd_v_pastes_the_first_clean_line_into_the_focused_field() {
 #[test]
 fn escape_returns_from_a_form_to_the_list_and_a_second_escape_closes() {
     let mut app = opened();
-    app.palette_advanced = true; // Start Agent is an advanced command
     search_for(&mut app, "start agent");
-    let at = row_titled(&app, "Start Agent\u{2026}");
+    let at = row_titled(&app, "New Agent Task\u{2026}");
     app.run_palette_entry(at);
     app.settle_palette();
     assert!(app.form.is_some());
@@ -678,7 +762,8 @@ fn choosing_a_command_never_waits_on_the_ui_thread_and_shows_loading() {
     assert!(app.filtered.is_empty());
     app.settle_palette();
     assert!(app.form_prep.is_none());
-    assert!(app.form.is_some() || app.overlay == Overlay::None);
+    // One choice is asked in place; more than one value is a form.
+    assert!(app.pick.is_some() || app.form.is_some() || app.overlay == Overlay::None);
 }
 
 #[test]
@@ -1173,9 +1258,9 @@ fn the_favorite_key_keeps_a_command_under_favorites_next_time() {
 }
 
 /// An advanced command can be a favorite: it is listed under Favorites with the default filter,
-/// though the rest of the advanced list stays hidden until Tab.
+/// though the rest of the advanced list is only found by searching.
 #[test]
-fn an_advanced_favorite_is_listed_without_show_advanced() {
+fn an_advanced_favorite_is_listed_when_browsing() {
     let mut app = opened();
     app.call(
         "settings.set",
