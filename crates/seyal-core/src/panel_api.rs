@@ -471,6 +471,17 @@ impl Runtime {
             }
         }
         let focused = rows.iter().find(|r| r["focused"] == true).cloned();
+        // The places noted above are part of this reading, not the next one.
+        let mut agents = agents;
+        for agent in &mut agents {
+            let places = self.agent_places(
+                agent["agent"].as_str().unwrap_or(""),
+                agent["session"].as_str().unwrap_or(""),
+            );
+            if let (Some(agent), Value::Object(places)) = (agent.as_object_mut(), places) {
+                agent.extend(places);
+            }
+        }
         let activity = self.activity_view_with_table(&agents, background.then_some(table));
         Ok(json!({"tab": tab, "focused": focused, "rows": rows, "activity": activity}))
     }

@@ -272,7 +272,7 @@ pub(super) fn draw_agent_changes(
                         "Also worked in"
                     },
                     section.loaded.then_some(shown),
-                    Some(&crate::app::tabstrip::tilde_path(&section.repo)),
+                    Some(&crate::app::tabstrip::cwd_name(&section.repo)),
                     kit::HeaderStyle::Group,
                     colors,
                 );

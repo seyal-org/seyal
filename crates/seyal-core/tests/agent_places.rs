@@ -47,6 +47,13 @@ fn an_agent_keeps_its_home_and_lists_the_repositories_it_entered() {
         json!({"kind":"worker","name":"mover","workspace":ws,"cwd":home,"argv":["/bin/sh","-c",script]}),
     )
     .unwrap();
+    // The reading that first sees the agent's folder already carries it.
+    let first = rt.call("panel.state", json!({})).unwrap();
+    assert_eq!(
+        first["activity"]["agents"][0]["repos"],
+        json!([home.display().to_string()]),
+        "{first}"
+    );
     let away_text = away.display().to_string();
     let view = until(&rt, |v| {
         v["repos"]

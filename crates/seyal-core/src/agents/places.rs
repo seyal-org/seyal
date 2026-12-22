@@ -92,7 +92,15 @@ impl Runtime {
             path: path.to_owned(),
             worktree,
         };
-        self.x_per(name, session, |per| per.places.home = Some(home));
+        // Its repository is listed from the start, even if the process has left it by the time
+        // anyone looks.
+        let root = crate::panel_api::repo_of(Path::new(path)).map(|(r, _)| r.display().to_string());
+        self.x_per(name, session, |per| {
+            per.places.home = Some(home);
+            if let Some(root) = root {
+                per.places.repos.push(root);
+            }
+        });
     }
 
     /// Notes where an agent's process is now (its verified directory). Reading the repository

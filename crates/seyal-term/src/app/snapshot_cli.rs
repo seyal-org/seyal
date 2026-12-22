@@ -590,6 +590,8 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 app.reload_pending(false);
                 app.open_attention(true);
                 app.attention_shown_at = Some(Instant::now() - Duration::from_secs(5));
+            } else if key.eq_ignore_ascii_case("Enter") && app.overlay == Overlay::WorkspaceMenu {
+                app.finish_workspace_menu(Some(app.selected));
             } else if key.eq_ignore_ascii_case("Enter") && app.overlay == Overlay::Palette {
                 app.run_palette_entry(app.selected);
             } else if key.eq_ignore_ascii_case("CopyMode") {
