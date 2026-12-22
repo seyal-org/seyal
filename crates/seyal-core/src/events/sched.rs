@@ -70,7 +70,7 @@ pub const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "schedule.tick",
-        description: "Run what is due now (the daemon does this on its own about twice a second); now_ms is for tests",
+        description: "Run what is due now (the daemon does this on its own about twice a second); now_ms is honoured only for the embedding application (tests) and ignored for any other caller",
         scope: "control",
         params: "{now_ms?}",
     },
@@ -516,7 +516,14 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
         }
         "schedule.tick" => {
             rt.sweep_grant_work();
-            Ok(tick(rt, p["now_ms"].as_u64().unwrap_or_else(now_ms), true))
+            // The clock is the daemon's own: a caller-supplied time would let a token holder fire
+            // approved actions early or expire every schedule. Only the embedding application
+            // (in-process tests) may set it; for anyone else it is ignored.
+            let now = match p["now_ms"].as_u64() {
+                Some(at) if crate::access::current().trust == crate::access::Trust::Embedded => at,
+                _ => now_ms(),
+            };
+            Ok(tick(rt, now, true))
         }
         other => Err(err("unknown_method", other.to_string())),
     }
