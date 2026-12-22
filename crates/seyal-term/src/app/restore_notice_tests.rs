@@ -76,7 +76,7 @@ fn a_pane_started_in_this_window_has_no_restored_strip() {
 
 /// A window over a runtime that cold-restored a pane with an allowlisted resume record. The
 /// program writes `ran` when (and only when) something starts it.
-fn window_with_resume_record() -> (App, String, std::path::PathBuf) {
+pub(super) fn window_with_resume_record() -> (App, String, std::path::PathBuf) {
     let (rt, session, ran) = runtime_with_resume_record();
     (App::with_runtime(None, rt), session, ran)
 }
@@ -139,7 +139,7 @@ fn runtime_with_resume_records(n: usize) -> (Arc<Runtime>, Vec<String>, std::pat
 }
 
 /// What the window's poll reads, through the client.
-fn poll(app: &mut App) -> Value {
+pub(super) fn poll(app: &mut App) -> Value {
     let sessions = app.call("session.list", json!({}));
     app.restore_notices.update(&sessions);
     json!({

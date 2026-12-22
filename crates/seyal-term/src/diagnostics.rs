@@ -13,6 +13,7 @@ use std::{
 use serde_json::{Value, json};
 use seyal_core::runtime::{ActionSpec, Runtime};
 use seyal_protocol::ErrorBody;
+use seyal_protocol::limits::{CONTROL_FRAME_BYTES, DIAGNOSTICS_INLINE_BYTES};
 
 use super::windows::Windows;
 
@@ -21,6 +22,11 @@ const MAX_RECORDS: usize = 20;
 /// Longest panic message kept, in characters.
 const MAX_MESSAGE: usize = 200;
 const FILE: &str = "crashes.jsonl";
+/// Windows listed in `app.diagnostics`.
+const MAX_WINDOWS: usize = 8;
+/// The client section's share of one control reply: what Core's inline bundle leaves, less room
+/// for this report's fixed fields and the reply envelope.
+const CLIENT_BYTES: usize = CONTROL_FRAME_BYTES - DIAGNOSTICS_INLINE_BYTES - 2048;
 
 /// Where panics are recorded: beside the default runtime state (`SEYAL_STATE_DIR` redirects it,
 /// as tests do). Named sessions share this one file, which is also where the user looks.
@@ -156,6 +162,61 @@ pub(super) fn sanitize_gpu(gpu: &Value) -> Option<Value> {
     (!out.is_empty()).then_some(Value::Object(out))
 }
 
+/// Holds the client section (windows and crash records, already masked) under [`CLIENT_BYTES`]:
+/// every text cut to [`MAX_MESSAGE`] characters and ended with `…`, at most [`MAX_WINDOWS`]
+/// windows, then the oldest records and the last windows dropped. Returns how many windows and
+/// records were left out and how many texts were cut, for the report's `_truncated` marks.
+fn fit_client(windows: &mut Value, crashes: &mut Value) -> (usize, usize, usize) {
+    fn clip(v: &mut Value) -> usize {
+        match v {
+            Value::String(s) if s.chars().count() > MAX_MESSAGE => {
+                *s = s.chars().take(MAX_MESSAGE).chain(['…']).collect();
+                1
+            }
+            Value::Array(a) => a.iter_mut().map(clip).sum(),
+            Value::Object(o) => o.values_mut().map(clip).sum(),
+            _ => 0,
+        }
+    }
+    let texts_cut = clip(windows) + clip(crashes);
+    let (w, c) = (
+        windows
+            .as_array_mut()
+            .map(std::mem::take)
+            .unwrap_or_default(),
+        crashes
+            .as_array_mut()
+            .map(std::mem::take)
+            .unwrap_or_default(),
+    );
+    let (mut w, mut c) = (
+        std::collections::VecDeque::from(w),
+        std::collections::VecDeque::from(c),
+    );
+    let mut windows_cut = w.len().saturating_sub(MAX_WINDOWS);
+    w.truncate(MAX_WINDOWS);
+    let mut crashes_cut = 0;
+    let size = |q: &std::collections::VecDeque<Value>| {
+        q.iter().map(|v| v.to_string().len() + 1).sum::<usize>()
+    };
+    let mut total = size(&w) + size(&c);
+    while total > CLIENT_BYTES {
+        let gone = if let Some(old) = c.pop_front() {
+            crashes_cut += 1;
+            old
+        } else if let Some(last) = w.pop_back() {
+            windows_cut += 1;
+            last
+        } else {
+            break;
+        };
+        total -= gone.to_string().len() + 1;
+    }
+    *windows = json!(Vec::from(w));
+    *crashes = json!(Vec::from(c));
+    (windows_cut, crashes_cut, texts_cut)
+}
+
 /// Registers `app.diagnostics` on the service's runtime.
 pub(super) fn install(rt: &Arc<Runtime>, windows: Arc<Windows>) -> Result<(), ErrorBody> {
     install_at(rt, windows, crash_file())
@@ -180,10 +241,11 @@ fn install_at(
                 message: "service is stopping".into(),
             })?;
             let core = rt.call("diagnostics.bundle", json!({}))?;
-            let gpus = redact_json_strings(&rt, json!(windows.gpus()));
+            let mut gpus = redact_json_strings(&rt, json!(windows.gpus()));
             let gpus_empty = gpus.as_array().is_none_or(Vec::is_empty);
-            let crashes = redact_json_strings(&rt, json!(read_records(&crash_path)));
-            Ok(json!({
+            let mut crashes = redact_json_strings(&rt, json!(read_records(&crash_path)));
+            let (windows_cut, crashes_cut, texts_cut) = fit_client(&mut gpus, &mut crashes);
+            let mut report = json!({
                 "schema": "seyal.app-diagnostics/1",
                 "client": {
                     "version": env!("CARGO_PKG_VERSION"),
@@ -195,7 +257,17 @@ fn install_at(
                 "crashes": crashes,
                 "core": core,
                 "privacy": "local only; built-in and configured secrets masked and home shortened best effort; review before sharing",
-            }))
+            });
+            if windows_cut > 0 {
+                report["client"]["windows_truncated"] = json!(windows_cut);
+            }
+            if crashes_cut > 0 {
+                report["crashes_truncated"] = json!(crashes_cut);
+            }
+            if texts_cut > 0 {
+                report["text_values_truncated"] = json!(texts_cut);
+            }
+            Ok(report)
         },
     )
 }
@@ -349,6 +421,101 @@ mod tests {
         let path = temp("torn");
         std::fs::write(&path, "{\"n\":1}\n{\"n\":").unwrap();
         assert_eq!(read_records(&path).len(), 1);
+        let _ = crate::test_support::remove_own(path.parent().unwrap());
+    }
+
+    /// #539: Core's worst case (every setting changed to a long escape-heavy value, 40 agents)
+    /// with 20 windows and a full crash file of escaped and multibyte text, in every field, fits
+    /// one control reply; the newest records are kept.
+    #[test]
+    fn a_full_report_fits_one_control_reply() {
+        use seyal_protocol::{Response, encode_frame};
+        let path = temp("worst");
+        let rt = Runtime::with_state(Some(path.with_file_name("layout.json")));
+        let heavy = "\u{1}".repeat(seyal_protocol::limits::SETTING_TEXT_BYTES);
+        for r in rt
+            .call("settings.list", json!({}))
+            .unwrap()
+            .as_array()
+            .unwrap()
+        {
+            let (t, d) = (&r["type"], &r["default"]);
+            let v = if t == "bool" {
+                json!(!d.as_bool().unwrap())
+            } else if let Some([a, b]) = t["int"].as_array().map(Vec::as_slice) {
+                if d == b { a.clone() } else { b.clone() }
+            } else if let Some(c) = t["choice"].as_array() {
+                c.iter().find(|v| *v != d).cloned().unwrap_or(json!(null))
+            } else {
+                json!(heavy)
+            };
+            // Consent settings and formatted text refuse some values; they stay as they are.
+            let _ = rt.call("settings.set", json!({"key": r["key"], "value": v}));
+        }
+        for i in 0..40 {
+            let argv = ["sh", "-c", "sleep 30"];
+            rt.call(
+                "agent.start",
+                json!({"name": format!("a{i}"), "kind": "fake", "argv": argv}),
+            )
+            .unwrap();
+        }
+        // An older file's rows are not bounded by `record`: every field is long.
+        let long = "\u{1}€\"".repeat(400);
+        for i in 0..MAX_RECORDS {
+            let row =
+                json!({"n": i, "role": long, "thread": long, "location": long, "message": long});
+            append(&path, &row, MAX_RECORDS).unwrap();
+        }
+        let windows = Arc::new(Windows::default());
+        for i in 0..20 {
+            let gpu = json!({"name": "\u{1}".repeat(128), "driver_info": "€".repeat(128)});
+            windows.report(
+                &format!("w{i}"),
+                PathBuf::from("/tmp/w.sock"),
+                false,
+                None,
+                Some(gpu),
+            );
+        }
+        install_at(&rt, windows, path.clone()).unwrap();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let explained = |i| {
+            rt.call("agent.explain", json!({"agent": format!("a{i}")}))
+                .is_ok()
+        };
+        while !(0..40).all(explained) {
+            assert!(
+                std::time::Instant::now() < end,
+                "the agents were never detected"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let exported = rt.call("app.diagnostics", json!({})).unwrap();
+        let bytes = exported.to_string().len();
+        assert!(
+            exported["crashes_truncated"].as_u64().unwrap() > 0,
+            "{bytes}"
+        );
+        assert!(exported["text_values_truncated"].as_u64().unwrap() > 0);
+        let kept = exported["crashes"][0]["message"].as_str().unwrap();
+        assert!(kept.ends_with('…') && kept.chars().count() == MAX_MESSAGE + 1);
+        assert_eq!(
+            exported["client"]["windows_truncated"],
+            20 - MAX_WINDOWS as u64
+        );
+        let crashes = exported["crashes"].as_array().unwrap();
+        assert_eq!(
+            crashes.last().unwrap()["n"],
+            MAX_RECORDS - 1,
+            "the newest record is kept"
+        );
+        let reply = Response::success(u64::MAX, exported);
+        assert!(
+            encode_frame(&reply, CONTROL_FRAME_BYTES).is_ok(),
+            "{bytes} bytes"
+        );
+        rt.shutdown(std::time::Duration::from_secs(5));
         let _ = crate::test_support::remove_own(path.parent().unwrap());
     }
 
