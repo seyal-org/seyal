@@ -292,15 +292,15 @@ fn a_poisoned_more_store_is_never_written() {
     let d = dir("f19-poison-more");
     let rt = Runtime::with_state(Some(d.join("layout.json")));
     rt.more.save();
-    let before = std::fs::read(d.join("more/more.json")).unwrap();
+    let before = std::fs::read(d.join("more/core.json")).unwrap();
     poison_with(|| {
-        let _g = rt.more.d.locked();
+        let _g = rt.more.core.d.locked();
         panic!("interrupted mutation");
     });
     rt.more.save();
-    assert_eq!(std::fs::read(d.join("more/more.json")).unwrap(), before);
+    assert_eq!(std::fs::read(d.join("more/core.json")).unwrap(), before);
     // The save itself froze the store (the data is the same here, so the flag is the evidence).
-    assert!(rt.more.store.locked().frozen.is_some());
+    assert!(rt.more.core.store.locked().frozen.is_some());
     assert!(frozen_stores(&rt).contains(&("more".into(), "poisoned_lock".into())));
 }
 
@@ -355,13 +355,13 @@ fn a_save_racing_a_panicking_change_to_more_writes_nothing() {
     let d = dir("f19-more-race");
     let rt = Runtime::with_state(Some(d.join("layout.json")));
     rt.more.save();
-    let before = std::fs::read(d.join("more/more.json")).unwrap();
+    let before = std::fs::read(d.join("more/core.json")).unwrap();
     let (held_tx, held_rx) = channel::<()>();
     let (go_tx, go_rx) = channel::<()>();
     std::thread::scope(|sc| {
         let more = &rt.more;
         let a = sc.spawn(move || {
-            let mut g = more.d.locked();
+            let mut g = more.core.d.locked();
             let _ = held_tx.send(());
             let _ = go_rx.recv_timeout(std::time::Duration::from_secs(10));
             g.restore.next_record = 987_654_321;
@@ -377,8 +377,8 @@ fn a_save_racing_a_panicking_change_to_more_writes_nothing() {
         let _ = a.join();
         b.join().unwrap();
     });
-    assert_eq!(std::fs::read(d.join("more/more.json")).unwrap(), before);
-    assert!(rt.more.store.locked().frozen.is_some());
+    assert_eq!(std::fs::read(d.join("more/core.json")).unwrap(), before);
+    assert!(rt.more.core.store.locked().frozen.is_some());
 }
 
 /// A save that failed earlier is retried by the timer; a store poisoned in between must not be
@@ -444,7 +444,7 @@ fn repair_leaves_the_poison_of_every_persisted_store() {
         panic!("x");
     });
     poison_with(|| {
-        let _g = rt.more.d.locked();
+        let _g = rt.more.core.d.locked();
         panic!("x");
     });
     poison_with(|| {
@@ -457,7 +457,7 @@ fn repair_leaves_the_poison_of_every_persisted_store() {
     });
     rt.repair_poisoned_locks();
     assert!(rt.settings.is_poisoned() && rt.work.is_poisoned() && rt.model.is_poisoned());
-    assert!(rt.more.d.is_poisoned() && rt.rx.hosts.is_poisoned() && rt.st.keys.is_poisoned());
+    assert!(rt.more.core.d.is_poisoned() && rt.rx.hosts.is_poisoned() && rt.st.keys.is_poisoned());
 }
 
 /// ARCH-F19-10: failed writes of the smaller files show in `core.health.write_failures`, and a
@@ -554,7 +554,7 @@ fn poisoned_more_hosts_and_keys_announce_their_dropped_changes() {
     let d = dir("f19-poison-events");
     let rt = Runtime::with_state(Some(d.join("layout.json")));
     poison_with(|| {
-        let _g = rt.more.d.locked();
+        let _g = rt.more.core.d.locked();
         panic!("x");
     });
     poison_with(|| {

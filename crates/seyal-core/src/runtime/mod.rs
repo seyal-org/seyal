@@ -38,6 +38,7 @@ mod layout_call;
 mod layout_id_tests;
 mod layout_ids;
 pub(crate) mod lifecycle;
+pub(crate) mod more_store;
 pub mod scripting;
 mod scripting_specs;
 mod sessions;

@@ -645,7 +645,7 @@ fn update_check(rt: &Arc<Runtime>, p: &Value) -> CallResult {
         }
         _ => json!({"good": false, "reason": "no signature and allowed_signers were given"}),
     };
-    let configured = rt.more.d.locked().secure.channel.clone();
+    let configured = rt.more.core.d.locked().secure.channel.clone();
     // A preview build is only offered to someone who opted in; stable is fine for everyone.
     let channel_ok = channel == "stable" || configured == "preview";
     let current = parse_version(env!("CARGO_PKG_VERSION")).unwrap_or_default();
@@ -697,6 +697,21 @@ fn update_check(rt: &Arc<Runtime>, p: &Value) -> CallResult {
     } else {
         json!({"compatible": false, "migration": format!("the release writes state schema {schema}, older than {ours}: a downgrade is not supported")})
     };
+    // The `more/` files are versioned apart from the layout: an optional `more_schema` names the
+    // marker schema the release writes. An older marker means a release from before the split.
+    let mut state = state;
+    if let Some(n) = m["more_schema"].as_u64() {
+        let mine = u64::from(crate::runtime::more_store::MARKER_SCHEMA);
+        state["more"] = if n == mine {
+            json!({"compatible": true, "migration": "none"})
+        } else if n > mine {
+            json!({"compatible": true, "migration": format!("the more store (schema {mine}) migrates forward to {n}; the pre-split copy and state.rollback {{store:\"more\"}} are kept for the older build")})
+        } else {
+            json!({"compatible": false, "migration": format!("the release writes the single-file more store (schema {n}); this build's per-owner files (schema {mine}) read as a newer store there and are read-only: use state.rollback {{store:\"more\"}} first")})
+        };
+        state["compatible"] =
+            json!(state["compatible"] == true && state["more"]["compatible"] == true);
+    }
     let running = rt
         .call("job.list", json!({}))
         .ok()
@@ -990,7 +1005,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                     "source: {kind:'env',var} | {kind:'file',path (absolute)} | {kind:'keychain',service,account}",
                 ));
             }
-            let mut g = rt.more.d.locked();
+            let mut g = rt.more.core.d.locked();
             g.secure.secrets.retain(|s| s.name != name);
             if g.secure.secrets.len() >= 64 {
                 return Err(err("limit", "too many secrets"));
@@ -1002,11 +1017,12 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 hashes,
             });
             drop(g);
-            rt.more.save();
+            rt.more.core.save();
             Ok(json!({"name": name, "stored": "reference only"}))
         }
         "secret.list" => Ok(json!(
             rt.more
+                .core
                 .d
                 .locked()
                 .secure
@@ -1017,14 +1033,14 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
         )),
         "secret.remove" => {
             let n = str_arg(&p, "name")?;
-            let mut g = rt.more.d.locked();
+            let mut g = rt.more.core.d.locked();
             let before = g.secure.secrets.len();
             g.secure.secrets.retain(|s| s.name != n);
             if before == g.secure.secrets.len() {
                 return Err(err("not_found", "no such secret"));
             }
             drop(g);
-            rt.more.save();
+            rt.more.core.save();
             Ok(json!({"removed": n}))
         }
         "secret.job" => {
@@ -1054,6 +1070,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 }
                 let s = rt
                     .more
+                    .core
                     .d
                     .locked()
                     .secure
@@ -1166,10 +1183,10 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             let b = self_cpu_secs();
             let used = a.zip(b).map(|(a, b)| (b - a).max(0.0));
             let busy = {
-                let g = rt.more.d.locked();
-                !g.sched.schedules.is_empty()
-                    || !g.sched.subs.is_empty()
-                    || g.dispatch.policy.mode == "auto"
+                let a = rt.more.automation.d.locked();
+                let auto = !a.sched.schedules.is_empty() || !a.sched.subs.is_empty();
+                drop(a);
+                auto || rt.more.teamwork.d.locked().dispatch.policy.mode == "auto"
             };
             Ok(
                 json!({"at_ms": now_ms(), "window_ms": w, "daemon_cpu_seconds": used, "daemon_cpu_percent_of_one_core": used.map(|u| (u * 1000.0 / w as f64 * 100.0).round() / 100.0),
@@ -1187,16 +1204,16 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 if !matches!(c, "stable" | "preview") {
                     return Err(err("invalid_params", "stable|preview"));
                 }
-                rt.more.d.locked().secure.channel = c.into();
-                rt.more.save();
+                rt.more.core.d.locked().secure.channel = c.into();
+                rt.more.core.save();
             }
             Ok(
-                json!({"channel": rt.more.d.locked().secure.channel, "default": "stable", "network": false}),
+                json!({"channel": rt.more.core.d.locked().secure.channel, "default": "stable", "network": false}),
             )
         }
         "update.check" if !p["manifest"].is_null() => update_check(rt, &p),
         "update.check" => Ok(
-            json!({"network": false, "performed": false, "channel": rt.more.d.locked().secure.channel, "current": env!("CARGO_PKG_VERSION"),
+            json!({"network": false, "performed": false, "channel": rt.more.core.d.locked().secure.channel, "current": env!("CARGO_PKG_VERSION"),
             "design": {"manifest": "a signed JSON manifest per channel listing version, file name, SHA-256 and a minimum compatible state schema", "verify": "download out of band, check the signature with a key you pinned, then update.verify for the checksum",
                 "migration": format!("state schema {} migrates forward with a backup (state.info); a downgrade uses state.rollback", crate::store_schema::LAYOUT_SCHEMA),
                 "restart_impact": "replacing the binary needs a restart; handoff.plan lists the processes a cold restart ends"}}),

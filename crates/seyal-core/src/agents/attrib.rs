@@ -101,7 +101,7 @@ fn canon(dir: &str) -> Result<String, crate::proto::ErrorBody> {
 /// Gate verdict for a directory: None when no gate is set.
 pub fn status(rt: &Arc<Runtime>, dir: &str) -> Result<Option<Value>, crate::proto::ErrorBody> {
     let dir = canon(dir)?;
-    let Some(g) = rt.more.d.locked().attrib.gates.get(&dir).cloned() else {
+    let Some(g) = rt.more.review.d.locked().attrib.gates.get(&dir).cloned() else {
         return Ok(None);
     };
     let (rev, fp) = tree_state(&dir)?;
@@ -253,18 +253,18 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             {
                 return Err(err("invalid_params", "1-32 check names of up to 64 bytes"));
             }
-            let mut g = rt.more.d.locked();
+            let mut g = rt.more.review.d.locked();
             let e = g.attrib.gates.entry(dir.clone()).or_default();
             e.checks = checks;
             e.allow_claimed = p["allow_claimed"] == true;
             drop(g);
-            rt.more.save();
+            rt.more.review.save();
             Ok(status(rt, &dir)?.unwrap_or(Value::Null))
         }
         "gate.run" | "gate.record" => {
             let dir = canon(str_arg(&p, "dir")?)?;
             let check = str_arg(&p, "check")?.to_string();
-            if !rt.more.d.locked().attrib.gates.contains_key(&dir) {
+            if !rt.more.review.d.locked().attrib.gates.contains_key(&dir) {
                 return Err(err(
                     "not_found",
                     "no gate is set for this directory (gate.require)",
@@ -300,7 +300,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 at_ms: now_ms(),
                 void: void.clone(),
             };
-            let mut g = rt.more.d.locked();
+            let mut g = rt.more.review.d.locked();
             let Some(e) = g.attrib.gates.get_mut(&dir) else {
                 return Err(err("not_found", "no gate for this directory"));
             };
@@ -309,7 +309,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 e.evidence.remove(0);
             }
             drop(g);
-            rt.more.save();
+            rt.more.review.save();
             Ok(
                 json!({"check": check, "passed": passed, "source": source, "void": void, "status": status(rt, &dir)?}),
             )

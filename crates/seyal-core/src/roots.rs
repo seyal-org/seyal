@@ -360,6 +360,7 @@ impl Runtime {
     pub fn read_roots(&self) -> Vec<PathBuf> {
         let mut v: Vec<PathBuf> = self
             .more
+            .core
             .d
             .lock()
             .unwrap_or_else(|e| e.into_inner())

@@ -263,7 +263,7 @@ fn bind_approval(
     id: &str,
     only_request: Option<&str>,
 ) -> Result<(String, Option<String>, String), crate::proto::ErrorBody> {
-    let mut g = rt.more.d.locked();
+    let mut g = rt.more.automation.d.locked();
     let d = &mut g.sched;
     let found = if let Some(s) = d.schedules.iter_mut().find(|s| s.id == id) {
         let h = digest(&s.action, &s.params);
@@ -287,7 +287,7 @@ fn bind_approval(
             format!("no schedule or subscription {id} for this request"),
         )
     })?;
-    rt.more.save();
+    rt.more.automation.save();
     Ok(found)
 }
 
@@ -390,7 +390,7 @@ pub fn add(rt: &Arc<Runtime>, n: New) -> CallResult {
             "catchup is skip|run_once; overlap is skip|allow",
         ));
     }
-    let mut g = rt.more.d.locked();
+    let mut g = rt.more.automation.d.locked();
     if g.sched.schedules.len() >= MAX_SCHEDULES {
         return Err(err("limit", "too many schedules"));
     }
@@ -410,7 +410,7 @@ pub fn add(rt: &Arc<Runtime>, n: New) -> CallResult {
             )
         })
         .flatten();
-    let mut g = rt.more.d.locked();
+    let mut g = rt.more.automation.d.locked();
     if g.sched.schedules.len() >= MAX_SCHEDULES {
         drop(g);
         withdraw_request(rt, request.as_deref());
@@ -436,7 +436,7 @@ pub fn add(rt: &Arc<Runtime>, n: New) -> CallResult {
     let v = json!({"schedule": s.id, "next_ms": s.next_ms, "needs_approval": scope != "read", "approved": false, "persisted": rt.more.dir.is_some()});
     g.sched.schedules.push(s);
     drop(g);
-    rt.more.save();
+    rt.more.automation.save();
     Ok(v)
 }
 
@@ -479,7 +479,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
         ),
         "schedule.list" => {
             let now = now_ms();
-            let g = rt.more.d.locked();
+            let g = rt.more.automation.d.locked();
             Ok(json!(
                 g.sched
                     .schedules
@@ -490,14 +490,14 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
         }
         "schedule.remove" => {
             let id = str_arg(&p, "id")?;
-            let mut g = rt.more.d.locked();
+            let mut g = rt.more.automation.d.locked();
             let n = g.sched.schedules.len();
             g.sched.schedules.retain(|s| s.id != id);
             if g.sched.schedules.len() == n {
                 return Err(err("not_found", format!("no schedule {id}")));
             }
             drop(g);
-            rt.more.save();
+            rt.more.automation.save();
             Ok(json!({"removed": id}))
         }
         "schedule.approve" => {
@@ -731,7 +731,7 @@ fn finish(
     let every = s.every_ms.unwrap_or(0);
     let ran_it = outcome.get("ok").is_some();
     let failed = outcome["ok"] == false;
-    let mut g = rt.more.d.locked();
+    let mut g = rt.more.automation.d.locked();
     if let Some(x) = g.sched.schedules.iter_mut().find(|x| x.id == s.id) {
         x.missed += missed;
         if ran_it {
@@ -753,7 +753,7 @@ fn finish(
         }
     }
     drop(g);
-    rt.more.save();
+    rt.more.automation.save();
 }
 
 /// One firing on a pool worker: runs the action as its creator and records the outcome. The
@@ -782,7 +782,7 @@ fn fire(rt: &Arc<Runtime>, s: &Sched, now: u64, missed: u64) -> Value {
 /// `schedule.tick`) the call returns each firing's outcome; the background driver does not wait.
 pub fn tick(rt: &Arc<Runtime>, now: u64, wait: bool) -> Value {
     let due: Vec<Sched> = {
-        let mut g = rt.more.d.locked();
+        let mut g = rt.more.automation.d.locked();
         g.sched.schedules.iter_mut().for_each(|s| {
             if s.stopped.is_none() && s.expires_ms.is_some_and(|e| e <= now) {
                 s.stopped = Some("expired".into());
@@ -802,6 +802,7 @@ pub fn tick(rt: &Arc<Runtime>, now: u64, wait: bool) -> Value {
             let why = creator_dead_reason(rt, &s.creator);
             if let Some(x) = rt
                 .more
+                .automation
                 .d
                 .locked()
                 .sched
@@ -811,7 +812,7 @@ pub fn tick(rt: &Arc<Runtime>, now: u64, wait: bool) -> Value {
             {
                 x.stopped = Some(why.into());
             }
-            rt.more.save();
+            rt.more.automation.save();
             ran.push(json!({"schedule": s.id, "outcome": {"stopped": why}}));
             continue;
         }
@@ -889,7 +890,7 @@ pub fn start(rt: &Arc<Runtime>) {
             };
             let _scope = admission.enter();
             let busy = {
-                let g = rt.more.d.locked();
+                let g = rt.more.automation.d.locked();
                 !g.sched.schedules.is_empty() || !g.sched.subs.is_empty()
             };
             if busy {
@@ -996,7 +997,7 @@ mod tests {
     }
 
     fn state(rt: &Arc<Runtime>, id: &str) -> (Option<String>, u64, u64) {
-        let g = rt.more.d.locked();
+        let g = rt.more.automation.d.locked();
         let s = g.sched.schedules.iter().find(|s| s.id == id).unwrap();
         (s.stopped.clone(), s.next_ms, s.runs)
     }
@@ -1065,7 +1066,7 @@ mod tests {
         let rt = Runtime::new();
         let at = now_ms() + 60_000;
         let id = one_shot(&rt, at);
-        let s = rt.more.d.locked().sched.schedules[0].clone();
+        let s = rt.more.automation.d.locked().sched.schedules[0].clone();
         assert!(mark_inflight(&rt, &id));
         // What the pool worker holds while it runs the task.
         let admission = rt.life.admit().unwrap();
