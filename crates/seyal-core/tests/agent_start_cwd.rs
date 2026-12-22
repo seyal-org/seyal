@@ -12,6 +12,15 @@ use std::{
 use serde_json::{Value, json};
 use seyal_core::runtime::Runtime;
 
+struct Close(Arc<Runtime>, String);
+impl Drop for Close {
+    fn drop(&mut self) {
+        let _ = self
+            .0
+            .call("agent.close", json!({"agent": self.1, "confirm": true}));
+    }
+}
+
 /// Starts `pwd -P > out` in the agent's directory and returns what it printed.
 fn started_in(rt: &Arc<Runtime>, name: &str, extra: Value, cwd: &Path) -> PathBuf {
     let out = cwd.parent().unwrap().join(format!("{name}.pwd"));
@@ -22,6 +31,8 @@ fn started_in(rt: &Arc<Runtime>, name: &str, extra: Value, cwd: &Path) -> PathBu
         p[k] = v.clone();
     }
     let r = rt.call("agent.start", p).unwrap();
+    // Closed even when an assertion below fails.
+    let guard = Close(rt.clone(), name.to_string());
     let end = Instant::now() + Duration::from_secs(20);
     let got = loop {
         if let Ok(t) = std::fs::read_to_string(&out)
@@ -32,7 +43,7 @@ fn started_in(rt: &Arc<Runtime>, name: &str, extra: Value, cwd: &Path) -> PathBu
         assert!(Instant::now() < end, "the agent never ran: {r}");
         thread::sleep(Duration::from_millis(40));
     };
-    let _ = rt.call("agent.close", json!({"agent": name, "confirm": true}));
+    drop(guard);
     PathBuf::from(got.trim())
 }
 
@@ -74,4 +85,50 @@ fn a_path_in_dir_is_refused_because_dir_is_the_split_direction() {
         e.code, "invalid_params",
         "a bad cwd is refused on the headless path too"
     );
+}
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let o = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        o.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    String::from_utf8_lossy(&o.stdout).into_owned()
+}
+
+#[test]
+fn a_refused_start_creates_no_worktree_or_branch() {
+    let rt = Runtime::new();
+    let base = common::unique_dir("agent-start-refused");
+    let repo = base.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q"]);
+    git(&repo, &["commit", "-q", "--allow-empty", "-m", "init"]);
+    let (trees, branches) = (git(&repo, &["worktree", "list"]), git(&repo, &["branch"]));
+    let e = rt
+        .call(
+            "agent.start",
+            json!({"name": "wt", "kind": "standin", "argv": ["/bin/sh", "-c", "sleep 30"],
+                "worktree": "feat", "cwd": repo.display().to_string(), "dir": "/tmp"}),
+        )
+        .unwrap_err();
+    assert_eq!(e.code, "invalid_params");
+    assert_eq!(
+        git(&repo, &["worktree", "list"]),
+        trees,
+        "a worktree was left behind"
+    );
+    assert_eq!(
+        git(&repo, &["branch"]),
+        branches,
+        "a branch was left behind"
+    );
+    let _ = common::remove_own(&base);
 }

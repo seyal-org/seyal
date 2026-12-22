@@ -213,7 +213,7 @@ const TOOLS: &[Tool] = &[
                     "placement": {"type": "string", "enum": ["tab", "split", "auto"], "description": "Where to put it: tab (default), split (right), auto (grid)."},
                     "anchor": s("Pane to split relative to (default: focused pane)."),
                     "dir": {"type": "string", "enum": ["right", "down"], "description": "Split direction only (right or down; default right). NOT a folder: use cwd for the directory."},
-                    "cwd": s("Absolute path of an existing directory the agent starts in (default: the requesting agent's directory, else the daemon's)."),
+                    "cwd": s("Absolute path of an existing directory the agent starts in (default: the requesting agent's directory per mux.cwd_inherit, else the daemon's)."),
                     "worktree": json!({"description": "Create/use an isolated git worktree: a name, or {repo, name}. Its path becomes the working directory, overriding cwd; cwd then names the repo."}),
                     "prompt": s("First prompt to send once the agent is idle (not during sign-in or approval screens)."),
                     "wait_ready": b("Wait for the agent to show a settled first screen before prompting (default false)."),

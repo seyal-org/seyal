@@ -38,8 +38,8 @@ pub(crate) struct Place {
     pub placement: Option<String>,
     /// The pane the new one relates to (split target, workspace to use); default is the focused pane.
     pub anchor: Option<String>,
+    /// Working directory of the new agent: an existing absolute path (not `dir`).
     pub cwd: Option<String>,
-    /// Working directory of the new agent: an existing absolute path. Not `dir`.
     /// Split direction for `split` ONLY (not a folder): right (default) or down.
     pub dir: Option<String>,
     /// Whether the new pane or tab takes focus. Default: yes for a person, no when an agent asked.
@@ -200,11 +200,8 @@ impl Runtime {
                 ));
             };
             if mode == "split" {
-                let dir = match pl.dir.as_deref() {
-                    None | Some("right") => "right",
-                    Some("down") => "down",
-                    Some(_) => return Err(err("invalid_params", "dir must be right or down")),
-                };
+                // `dir` was validated to be right or down on entry.
+                let dir = pl.dir.as_deref().unwrap_or("right");
                 self.call(
                     "pane.split",
                     json!({"pane": pane, "dir": dir, "argv": argv, "cwd": pl.cwd}),
@@ -300,6 +297,24 @@ impl Runtime {
     /// Fills in what `agent.start` leaves out: a unique name, the parent and anchor from whoever
     /// asked, the placement, a worktree's directory. Never overrides what the caller gave.
     pub(crate) fn start_defaults(self: &Arc<Self>, p: &mut Value) -> Result<(), ErrorBody> {
+        // Refuse a bad `dir` or `cwd` before anything is created (a worktree, below).
+        if let Some(d) = p["dir"].as_str()
+            && !matches!(d, "right" | "down")
+        {
+            return Err(err(
+                "invalid_params",
+                "dir is the split direction (right or down); use cwd for the working directory",
+            ));
+        }
+        if p["worktree"].is_null()
+            && let Some(c) = p["cwd"].as_str()
+            && !(std::path::Path::new(c).is_absolute() && std::path::Path::new(c).is_dir())
+        {
+            return Err(err(
+                "invalid_params",
+                "cwd must be an existing absolute directory",
+            ));
+        }
         let from_caller = self.caller_agent();
         let by_agent = from_caller.is_some();
         let anchor_agent = from_caller
