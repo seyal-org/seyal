@@ -7,7 +7,9 @@ use serde_json::{Value, json};
 pub(crate) mod process;
 pub(crate) mod sys;
 
-pub use process::{SERVICE_MALLOC_ARENAS, limit_allocator_arenas, limit_allocator_arenas_unchecked};
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+pub use process::SERVICE_MALLOC_ARENAS;
+pub use process::limit_allocator_arenas;
 
 /// A directory we own, not a link, with no group/other access.
 pub(crate) fn private_dir_ok(dir: &std::path::Path) -> bool {
