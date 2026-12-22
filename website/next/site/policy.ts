@@ -1,0 +1,92 @@
+// One typed policy for security headers, CSP, caching and redirects. `site/emit.ts` turns it into the
+// format of the chosen host (HOST_TARGET). Dependency-free so Node can run it without a build step.
+
+export type Redirect = {
+  readonly from: string;
+  readonly to: string;
+  /** 301 on hosts with redirect support; every host without it gets a meta-refresh stub. */
+  readonly status: 301 | 302;
+};
+
+/**
+ * Redirects. Empty today: the legacy docs URLs are generated from the docs file list by the docs slice,
+ * which appends them here. Paths are site-relative, start and end with '/', and exclude BASE_PATH.
+ */
+export const REDIRECTS: readonly Redirect[] = [];
+
+/** Build output named by content hash never changes. */
+export const IMMUTABLE_PREFIX = '/_next/static/';
+export const IMMUTABLE_CACHE = 'public, max-age=31536000, immutable';
+/**
+ * HTML must always be revalidated. Static hosts (Pages, Cloudflare, Netlify, Vercel) already default to
+ * this, so only hosts without a default (nginx) get an explicit rule.
+ */
+export const HTML_CACHE = 'public, max-age=0, must-revalidate';
+
+export const PERMISSIONS_POLICY = [
+  'camera=()',
+  'microphone=()',
+  'geolocation=()',
+  'usb=()',
+  'payment=()',
+  'browsing-topics=()',
+  'interest-cohort=()',
+].join(', ');
+
+export const REFERRER_POLICY = 'strict-origin-when-cross-origin';
+
+export type CspOptions = {
+  /** Extra origins for connect-src (analytics, slice 9). */
+  readonly connectSrc?: readonly string[];
+  /** Add upgrade-insecure-requests; only meaningful when the site is served over https. */
+  readonly upgradeInsecure: boolean;
+};
+
+/**
+ * Directives that do not depend on the page, split from `script-src` which carries per-page hashes.
+ * Header-capable hosts also send these (plus frame-ancestors) as a response header, so the browser
+ * enforces the intersection of header and meta policy.
+ */
+export function staticDirectives(opts: CspOptions): string[] {
+  const connect = ["'self'", ...(opts.connectSrc ?? [])].join(' ');
+  return [
+    "default-src 'self'",
+    "style-src 'self'",
+    "img-src 'self' data:",
+    `connect-src ${connect}`,
+    "font-src 'self'",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'none'",
+    ...(opts.upgradeInsecure ? ['upgrade-insecure-requests'] : []),
+  ];
+}
+
+/** The page policy for `<meta http-equiv>`: static directives plus script-src with the page's inline-script hashes. */
+export function metaCsp(scriptHashes: readonly string[], opts: CspOptions): string {
+  const hashes = [...new Set(scriptHashes)].sort().map((h) => `'${h}'`);
+  return [...staticDirectives(opts), ['script-src', "'self'", ...hashes].join(' ')].join('; ');
+}
+
+/**
+ * Header-only CSP. It holds what a meta tag cannot carry (frame-ancestors) and the directives that are
+ * identical on every page. It deliberately has no default-src or script-src: per-page script hashes
+ * live in the meta policy, and a header policy without them would block the page's own inline scripts.
+ */
+export const HEADER_CSP = ["frame-ancestors 'none'", "object-src 'none'", "base-uri 'self'", "form-action 'none'"].join('; ');
+
+export type Header = readonly [name: string, value: string];
+
+export const SECURITY_HEADERS: readonly Header[] = [
+  ['Content-Security-Policy', HEADER_CSP],
+  ['Referrer-Policy', REFERRER_POLICY],
+  ['Permissions-Policy', PERMISSIONS_POLICY],
+  ['X-Content-Type-Options', 'nosniff'],
+  ['Cross-Origin-Opener-Policy', 'same-origin'],
+  // HSTS is sent only where the host terminates TLS for the final domain; emitters add it for https sites.
+];
+
+export const HSTS: Header = ['Strict-Transport-Security', 'max-age=31536000'];
+
+/** Directives a <meta http-equiv="Content-Security-Policy"> ignores. Documented for the README and tests. */
+export const META_CSP_UNSUPPORTED = ['frame-ancestors', 'report-uri', 'sandbox'] as const;

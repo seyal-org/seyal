@@ -20,18 +20,24 @@
     "audit:prod": "npm audit --omit=dev --audit-level=high",
     "audit:moderate": "npm audit --omit=dev --audit-level=moderate",
     "size": "node scripts/check-js-size.mjs",
-    "size:record": "node scripts/check-js-size.mjs --record"
+    "size:record": "node scripts/check-js-size.mjs --record",
+    "postbuild": "node scripts/postbuild.mjs",
+    "e2e": "playwright test"
   },
   "dependencies": {
+    "motion": "15.0.3",
     "next": "16.5.3",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
+    "@playwright/test": "1.66.1",
     "@testing-library/dom": "10.4.2",
     "@testing-library/jest-dom": "8.0.0",
     "@testing-library/react": "16.3.3",
+    "@testing-library/user-event": "14.6.15",
     "@types/node": "24.19.5",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
@@ -42,5 +48,6 @@
     "jsdom": "31.3.0",
     "typescript": "6.0.3",
     "vitest": "5.1.2"
-  }
+  },
+  "type": "module"
 }

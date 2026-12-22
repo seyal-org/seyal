@@ -2,18 +2,18 @@
   "unit": "bytes, gzip level 9",
   "next": "16.5.3",
   "limits": {
-    "sharedAllowanceGz": 140000,
+    "sharedAllowanceGz": 146000,
     "perRouteCapGz": 35000
   },
   "measured": {
     "turbopack": {
-      "sharedGz": 136714,
-      "sharedScripts": 5,
+      "sharedGz": 142435,
+      "sharedScripts": 6,
       "routeGz": {
-        "/404.html": 2544,
-        "/404/": 2544,
-        "/_not-found/": 2544,
-        "/": 2258
+        "/404.html": 3553,
+        "/404/": 3553,
+        "/_not-found/": 3553,
+        "/": 3189
       }
     },
     "webpack": {

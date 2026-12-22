@@ -1,0 +1,181 @@
+import { mkdirSync, mkdtempSync, readFileSync, existsSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import {
+  emitSite,
+  headersFile,
+  inlineScriptHashes,
+  injectMetaCsp,
+  nginxConf,
+  redirectStub,
+  redirectsFile,
+  scriptHash,
+  vercelJson,
+  type EmitInput,
+} from '@site/emit.ts';
+import { META_CSP_UNSUPPORTED, REDIRECTS, SECURITY_HEADERS, metaCsp } from '@site/policy.ts';
+
+const fixture: EmitInput = {
+  siteUrl: 'https://example.org',
+  basePath: '',
+  redirects: [
+    { from: '/start/overview/', to: '/docs/start/overview/', status: 301 },
+    { from: '/about-us/', to: '/about/', status: 302 },
+  ],
+};
+const based: EmitInput = { ...fixture, basePath: '/seyal' };
+const golden = (name: string) => `./golden/${name}`;
+
+describe('CSP', () => {
+  const csp = metaCsp(['sha256-bbb=', 'sha256-aaa=', 'sha256-aaa='], { upgradeInsecure: true });
+
+  it('is strict: no unsafe keywords, scripts only from self and hashes', () => {
+    expect(csp).not.toMatch(/unsafe-|\*/);
+    expect(csp).toContain("script-src 'self' 'sha256-aaa=' 'sha256-bbb='");
+    expect(csp).toContain("default-src 'self'");
+    expect(csp).toContain("object-src 'none'");
+    expect(csp).toContain('upgrade-insecure-requests');
+  });
+
+  it('never carries a directive that a meta tag ignores', () => {
+    for (const d of META_CSP_UNSUPPORTED) expect(csp).not.toContain(d);
+  });
+
+  it('adds upgrade-insecure-requests only for https sites and lists analytics origins', () => {
+    expect(metaCsp([], { upgradeInsecure: false })).not.toContain('upgrade-insecure-requests');
+    expect(metaCsp([], { upgradeInsecure: false, connectSrc: ['https://stats.example'] })).toContain(
+      "connect-src 'self' https://stats.example",
+    );
+  });
+
+  it('sends frame-ancestors in the header policy only', () => {
+    const header = SECURITY_HEADERS.find(([k]) => k === 'Content-Security-Policy')?.[1] ?? '';
+    expect(header).toContain("frame-ancestors 'none'");
+    expect(header).not.toMatch(/script-src|default-src/);
+  });
+});
+
+describe('inline script hashing', () => {
+  it('hashes exactly the executable inline scripts', () => {
+    const html = [
+      '<script src="/a.js" async=""></script>',
+      '<script>self.__next_f.push([1,"x"])</script>',
+      '<script id="d" type="application/ld+json">{"a":1}</script>',
+      '<script nonce="">  </script>',
+      '<script>self.__next_f.push([1,"x"])</script>',
+      '<script type="module">import("/x.js")</script>',
+    ].join('');
+    expect(inlineScriptHashes(html)).toEqual(
+      [scriptHash('self.__next_f.push([1,"x"])'), scriptHash('import("/x.js")')].sort(),
+    );
+  });
+
+  it('matches a known SHA-256 value', () => {
+    expect(scriptHash('alert(1)')).toBe('sha256-bhHHL3z2vDgxUt0W3dWQOrprscmda2Y5pLsLg4GF+pI=');
+  });
+});
+
+describe('meta CSP injection', () => {
+  const page = '<!DOCTYPE html><html><head><meta charSet="utf-8"/><title>t</title><script>1</script></head><body></body></html>';
+
+  it('places the policy right after the charset declaration and before any script', async () => {
+    const out = injectMetaCsp(page, "default-src 'self'");
+    await expect(out).toMatchFileSnapshot(golden('page-with-csp.html'));
+    expect(out.indexOf('Content-Security-Policy')).toBeLessThan(out.indexOf('<script>'));
+    expect(out.indexOf('charSet')).toBeLessThan(out.indexOf('Content-Security-Policy'));
+  });
+
+  it('is idempotent and replaces an older policy', () => {
+    const once = injectMetaCsp(page, "default-src 'self'");
+    expect(injectMetaCsp(once, "default-src 'self'")).toBe(once);
+    expect(injectMetaCsp(once, "default-src 'none'").match(/Content-Security-Policy/g)).toHaveLength(1);
+  });
+
+  it('falls back to <head> and refuses pages without one', () => {
+    expect(injectMetaCsp('<html><head></head></html>', 'x')).toContain('<head><meta http-equiv');
+    expect(() => injectMetaCsp('<p>x</p>', 'x')).toThrow(/head/);
+  });
+});
+
+describe('golden files per host format', () => {
+  it('redirect stub', async () => {
+    await expect(redirectStub({ to: '/docs/a/', canonical: 'https://example.org/docs/a/' })).toMatchFileSnapshot(golden('redirect-stub.html'));
+  });
+  it('cloudflare and netlify _headers', async () => {
+    await expect(headersFile(fixture)).toMatchFileSnapshot(golden('headers.txt'));
+  });
+  it('_headers under a base path', async () => {
+    await expect(headersFile(based)).toMatchFileSnapshot(golden('headers-base.txt'));
+  });
+  it('_redirects', async () => {
+    await expect(redirectsFile(fixture)).toMatchFileSnapshot(golden('redirects.txt'));
+  });
+  it('vercel.json', async () => {
+    await expect(vercelJson(fixture)).toMatchFileSnapshot(golden('vercel.json'));
+    JSON.parse(vercelJson(fixture));
+  });
+  it('nginx include', async () => {
+    await expect(nginxConf(fixture)).toMatchFileSnapshot(golden('nginx.conf'));
+  });
+  it('nginx include under a base path', async () => {
+    await expect(nginxConf(based)).toMatchFileSnapshot(golden('nginx-base.conf'));
+  });
+  it('omits HSTS on http sites', () => {
+    expect(headersFile({ ...fixture, siteUrl: 'http://127.0.0.1:8767' })).not.toContain('Strict-Transport-Security');
+    expect(headersFile(fixture)).toContain('Strict-Transport-Security');
+  });
+});
+
+describe('emitSite', () => {
+  function build(hostTarget: Parameters<typeof emitSite>[0]['hostTarget']) {
+    const root = mkdtempSync(join(tmpdir(), 'seyal-emit-'));
+    const outDir = join(root, 'out');
+    mkdirSync(join(outDir, 'sub'), { recursive: true });
+    writeFileSync(join(outDir, 'index.html'), '<html><head><meta charSet="utf-8"/><script>a()</script></head></html>');
+    writeFileSync(join(outDir, 'sub', 'index.html'), '<html><head><meta charSet="utf-8"/><script>b()</script></head></html>');
+    writeFileSync(join(outDir, 'data.txt'), 'untouched');
+    const result = emitSite({ ...fixture, outDir, deployDir: join(root, 'deploy'), hostTarget });
+    return { root, outDir, result };
+  }
+
+  it('gives every page its own script hashes and writes stubs (generic)', () => {
+    const { outDir, result } = build('generic');
+    expect(result).toEqual({ pages: 2, stubs: 2, files: [] });
+    const a = readFileSync(join(outDir, 'index.html'), 'utf8');
+    const b = readFileSync(join(outDir, 'sub', 'index.html'), 'utf8');
+    expect(a).toContain(scriptHash('a()'));
+    expect(a).not.toContain(scriptHash('b()'));
+    expect(b).toContain(scriptHash('b()'));
+    const stub = readFileSync(join(outDir, 'start', 'overview', 'index.html'), 'utf8');
+    expect(stub).toContain('http-equiv="refresh" content="0;url=/docs/start/overview/"');
+    expect(stub).toContain('rel="canonical" href="https://example.org/docs/start/overview/"');
+    expect(stub).not.toMatch(/<script/);
+    expect(readFileSync(join(outDir, 'data.txt'), 'utf8')).toBe('untouched');
+  });
+
+  it.each([
+    ['github-pages', [], []],
+    ['cloudflare', ['_headers', '_redirects'], ['_headers', '_redirects']],
+    ['netlify', ['_headers', '_redirects'], ['_headers', '_redirects']],
+    ['vercel', ['deploy/vercel.json'], []],
+    ['nginx', ['deploy/nginx.conf'], []],
+  ] as const)('%s writes only its own host files', (target, files, inOut) => {
+    const { outDir, root, result } = build(target);
+    expect(result.files).toEqual(files);
+    for (const f of inOut) expect(existsSync(join(outDir, f))).toBe(true);
+    if (target === 'vercel') expect(existsSync(join(root, 'deploy', 'vercel.json'))).toBe(true);
+    if (target === 'nginx') expect(existsSync(join(root, 'deploy', 'nginx.conf'))).toBe(true);
+    if (target === 'github-pages' || target === 'vercel' || target === 'nginx') expect(existsSync(join(outDir, '_headers'))).toBe(false);
+  });
+});
+
+describe('policy data', () => {
+  it('has redirects that are well-formed site paths', () => {
+    for (const r of REDIRECTS) {
+      expect(r.from).toMatch(/^\/.*\/$/);
+      expect(r.to).toMatch(/^\/.*\/$/);
+      expect(r.from).not.toBe(r.to);
+    }
+  });
+});
