@@ -326,11 +326,11 @@ html[data-theme='light'] .pri {
 @media (max-width: 820px) {
   .split,
   .three {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .cl {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 6px;
   }
 

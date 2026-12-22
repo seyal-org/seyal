@@ -118,6 +118,7 @@
   .links {
     order: 3;
     flex-basis: 100%;
+    flex-wrap: wrap; /* 200 % text at 320 px: the links take a second line instead of widening the page */
     margin: 0;
     gap: 4px;
     border-top: 1px solid var(--line);

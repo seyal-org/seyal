@@ -1,6 +1,5 @@
 'use client';
 
-import { MotionConfig } from 'motion/react';
 import { createContext, useContext, useEffect, useMemo, useSyncExternalStore, type ReactNode } from 'react';
 import {
   followSystemMotion,
@@ -24,8 +23,9 @@ const PrefsContext = createContext<Prefs | null>(null);
 
 /**
  * Theme and motion preferences for every client island. Later slices read `motion` (or the
- * `data-motion` attribute in CSS) instead of probing the OS themselves. Animations built with
- * `motion/react` are switched by MotionConfig: motion off means reduced, motion on means as designed.
+ * `data-motion` attribute in CSS) instead of probing the OS themselves. No animation library is loaded: scenes animate
+ * with CSS and requestAnimationFrame and read `motion` themselves (a `MotionConfig` wrapper was removed in slice 10 because
+ * nothing used the `motion` package, and it cost shared bytes on every route).
  */
 export function PrefsProvider({ children }: { children: ReactNode }) {
   const theme = useSyncExternalStore(subscribe, readTheme, () => 'dark' as const);
@@ -33,9 +33,7 @@ export function PrefsProvider({ children }: { children: ReactNode }) {
   useEffect(() => followSystemMotion(), []);
   const value = useMemo<Prefs>(() => ({ theme, motion, setTheme, setMotion }), [theme, motion]);
   return (
-    <PrefsContext.Provider value={value}>
-      <MotionConfig reducedMotion={motion === 'off' ? 'always' : 'never'}>{children}</MotionConfig>
-    </PrefsContext.Provider>
+    <PrefsContext.Provider value={value}>{children}</PrefsContext.Provider>
   );
 }
 

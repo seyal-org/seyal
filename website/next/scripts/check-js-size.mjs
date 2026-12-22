@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const out = join(root, 'out');
+const out = join(root, process.env.OUT_DIR ?? 'out'); // OUT_DIR=out-plausible measures the analytics-on variant
 const baselinePath = join(root, 'size-baseline.json');
 const base = process.env.BASE_PATH ?? '';
 const gz = (buf) => gzipSync(buf, { level: 9 }).length;
@@ -72,6 +72,7 @@ const measured = { sharedGz: shared, sharedScripts: sharedFiles.length, routeGz:
 const args = process.argv.slice(2);
 const prior = existsSync(baselinePath) ? JSON.parse(readFileSync(baselinePath, 'utf8')) : {};
 if (args.includes('--record')) {
+  if (process.env.OUT_DIR) throw new Error('record the default build (out/) only: unset OUT_DIR');
   const bundler = args.includes('--bundler') ? args[args.indexOf('--bundler') + 1] : 'turbopack';
   const next = {
     unit: 'bytes, gzip level 9',

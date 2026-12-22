@@ -37,10 +37,13 @@
     "postbuild": "node scripts/postbuild.mjs",
     "e2e:variants": "node scripts/e2e-variants.mjs",
     "e2e": "playwright test",
+    "lhci": "node scripts/lighthouse.mjs",
+    "e2e:browsers": "playwright test --config playwright.browsers.config.ts",
+    "e2e:visual": "playwright test --config playwright.visual.config.ts",
+    "e2e:visual:docker": "sh scripts/visual-docker.sh",
     "releases": "node scripts/make-releases.mjs"
   },
   "dependencies": {
-    "motion": "15.0.3",
     "next": "16.5.3",
     "react": "19.3.1",
     "react-dom": "19.3.1",
@@ -76,6 +79,7 @@
     "eslint-config-next": "16.5.3",
     "eslint-plugin-jsx-a11y": "6.10.2",
     "jsdom": "31.3.0",
+    "lighthouse": "13.9.1",
     "pagefind": "1.6.0",
     "sharp": "0.35.6",
     "typescript": "6.0.3",

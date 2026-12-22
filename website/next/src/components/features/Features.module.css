@@ -16,6 +16,7 @@
   margin: 0 auto;
   padding: 24px var(--pad) 80px;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0;
 }
 
@@ -71,6 +72,8 @@
 
 .legend > span {
   display: inline-flex;
+  flex-wrap: wrap;
+  max-width: 100%;
   align-items: center;
   gap: 8px;
 }
@@ -166,6 +169,15 @@
 
 .textlink {
   font-size: 0.9rem;
+  /* A stand-alone link, not part of a sentence: WCAG 2.5.8 needs at least 24 px (44 px on coarse pointers, plan 6a). */
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+}
+@media (pointer: coarse) {
+  .textlink {
+    min-height: 44px;
+  }
 }
 
 .srcline {
@@ -181,7 +193,7 @@
   margin: 0;
   padding: 0;
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--gap);
 }
 
@@ -202,13 +214,13 @@
 
 .shots {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--gap);
   margin-top: var(--gap);
 }
 
 .shots1 {
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .fig {
@@ -276,15 +288,15 @@
 }
 
 .cols_two {
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .cols_side {
-  grid-template-columns: 1fr 250px;
+  grid-template-columns: minmax(0, 1fr) 250px;
 }
 
 .cols_trio {
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .cols_trio > section:nth-child(3) {
@@ -332,6 +344,14 @@
 
 .ph .chip {
   margin-left: auto;
+}
+
+/* Phone width with large text: the status chip drops to its own line instead of being cut off by the card. */
+@media (max-width: 400px) {
+  .ph {
+    flex-wrap: wrap;
+    padding-block: 6px;
+  }
 }
 
 .tile {
@@ -636,13 +656,13 @@
 
   .what,
   .shots {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .cols_two,
   .cols_side,
   .cols_trio {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .cols_trio > section:nth-child(3) {

@@ -98,16 +98,12 @@ export class CellFieldRenderer {
       gl.bindVertexArray(gl.createVertexArray());
       // The context-lost event is not cancelled: the context is not restored, the static word takes over.
       options.canvas.addEventListener('webglcontextlost', this.onContextLost);
-      this.ro.observe(options.host);
-      this.io?.observe(options.host);
       options.host.addEventListener('pointermove', this.onMove, { passive: true });
       options.host.addEventListener('pointerdown', this.onDown, { passive: true });
       options.host.addEventListener('pointerleave', this.onLeave);
       options.host.addEventListener('pointercancel', this.onLeave);
       window.addEventListener('scroll', this.onScroll, { passive: true });
       this.watchDpr();
-      this.layout();
-      this.startIntro();
     } catch (e) {
       // Nothing may outlive a failed construction: observers, listeners and the GL context all go.
       this.dispose();
@@ -115,6 +111,28 @@ export class CellFieldRenderer {
     }
     // Test hook: lets the e2e silhouette check read the mask and grid. Set only by the tests.
     if ((window as unknown as { __cellfieldDebug?: unknown }).__cellfieldDebug === true) (window as unknown as { __cellfield: unknown }).__cellfield = this;
+  }
+
+  /**
+   * Layout, first frame and observers, in separate tasks. The constructor above (shader compile and link) is one task, the
+   * glyph atlas another and the mask a third, so no single task blocks the main thread for long (Total Blocking Time).
+   * A failure disposes everything and rethrows, as the constructor does.
+   */
+  async start(yieldToMain: () => Promise<void>): Promise<void> {
+    try {
+      await yieldToMain();
+      if (this.disposed || this.lost) return;
+      const plan = this.layoutAtlas();
+      await yieldToMain();
+      if (this.disposed || this.lost) return;
+      if (plan) this.layoutGrid(plan);
+      this.startIntro();
+      this.ro.observe(this.o.host);
+      this.io?.observe(this.o.host);
+    } catch (e) {
+      this.dispose();
+      throw e;
+    }
   }
 
   /** Switch between the animated and the still final frame without reloading. */
@@ -201,11 +219,16 @@ export class CellFieldRenderer {
 
   // ---- layout ----
   private layout(): void {
-    if (this.disposed || this.lost) return;
-    const { host, canvas } = this.o;
+    const plan = this.layoutAtlas();
+    if (plan) this.layoutGrid(plan);
+  }
+  /** First half of a layout: measures the host and builds and uploads the glyph atlas (null: nothing to lay out). */
+  private layoutAtlas(): { w: number; h: number; profile: ReturnType<typeof heroProfile> } | null {
+    if (this.disposed || this.lost) return null;
+    const { host } = this.o;
     const w = host.clientWidth;
     const h = host.clientHeight;
-    if (w < 2 || h < 2) return;
+    if (w < 2 || h < 2) return null;
     const coarse = matchMedia('(pointer: coarse)').matches;
     this.dpr = Math.min(window.devicePixelRatio || 1, dprCap(coarse));
     const profile = heroProfile(window.innerWidth, window.innerHeight, coarse);
@@ -221,7 +244,13 @@ export class CellFieldRenderer {
       this.atlas = atlas;
       this.uploadAtlas(atlas);
     }
+    return { w, h, profile };
+  }
+  /** Second half: canvas size, cell buffer and the word mask. */
+  private layoutGrid({ w, h, profile }: { w: number; h: number; profile: ReturnType<typeof heroProfile> }): void {
+    const { canvas } = this.o;
     const atlas = this.atlas;
+    if (!atlas) return;
     canvas.width = Math.max(1, Math.round(w * this.dpr));
     canvas.height = Math.max(1, Math.round(h * this.dpr));
     // Show the backing store 1:1: a CSS box a fraction of a pixel off would resample (blur) every cell edge.

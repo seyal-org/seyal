@@ -11,6 +11,8 @@ const channel = process.env.PW_CHANNEL;
 
 export default defineConfig({
   testDir: 'e2e',
+  // Heavy suites have their own configs (npm run e2e:browsers, npm run e2e:visual).
+  testIgnore: ['**/browsers/**', '**/visual/**'],
   // Software WebGL (SwiftShader) makes the hero heavy when several workers run at once: generous, explicit timeouts.
   timeout: 60_000,
   expect: { timeout: 15_000 },

@@ -37,10 +37,10 @@ expires = 2027-06-01
 
 [[exception]]
 license = "BlueOak-1.0.0"
-packages = ["@isaacs/nonrecursive-glob-match", "minimatch", "lru-cache"]
+packages = ["@isaacs/nonrecursive-glob-match", "minimatch", "lru-cache", "graceful-fs"]
 optional = false
 dev = true
-rationale = "Blue Oak Model License 1.0.0 is a permissive licence comparable to MIT/BSD; used only by lint and test tooling (dev dependencies), never shipped. Re-check if it appears in production dependencies."
+rationale = "Blue Oak Model License 1.0.0 is a permissive licence comparable to MIT/BSD; used only by lint, test and Lighthouse tooling (dev dependencies; graceful-fs comes in through lighthouse configstore), never shipped. Re-check if it appears in production dependencies."
 owner = "seyal-org/maintainers"
 expires = 2027-06-01
 

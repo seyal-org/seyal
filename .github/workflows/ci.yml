@@ -135,6 +135,52 @@ jobs:
             website/next/test-results
           retention-days: 7
 
+  site-quality:
+    # Heavy website/next checks, not a required check (same footing as site-e2e): Lighthouse gates on the production
+    # build, WebKit and Firefox smoke, and the visual-regression run in the pinned Playwright container.
+    # Lighthouse and the visual baselines are lab measurements on a shared runner: read the artifacts before trusting a red run.
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+      SITE_URL: http://127.0.0.1:8768
+      CI: "true"
+    defaults:
+      run:
+        working-directory: website/next
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: website/next/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('website/next/package-lock.json') }}
+      - run: npx playwright install --with-deps chromium webkit firefox
+      - run: npm run build
+      - run: npm run lhci -- --json lighthouse-report.json
+      - run: npm run e2e:browsers
+      - run: npm run e2e:visual:docker
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: site-quality-report
+          path: |
+            website/next/lighthouse-report.json
+            website/next/playwright-report-browsers
+            website/next/playwright-report-visual
+            website/next/test-results-browsers
+            website/next/test-results-visual
+          retention-days: 7
+          if-no-files-found: ignore
+
   security:
     uses: ./.github/workflows/ci-security.yml
     permissions:

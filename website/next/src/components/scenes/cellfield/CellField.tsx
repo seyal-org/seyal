@@ -8,6 +8,12 @@ import type { CellFieldRenderer } from './renderer';
 
 const IDLE_TIMEOUT_MS = 2000;
 
+/** Lets the browser run other tasks (input, paint) before the next step of the start-up. */
+const yieldToMain = (): Promise<void> => {
+  const s = (globalThis as { scheduler?: { yield?: () => Promise<void> } }).scheduler;
+  return s?.yield ? s.yield() : new Promise((resolve) => setTimeout(resolve, 0));
+};
+
 /** Resolves when the browser is idle (or after the timeout), the host is on screen and the tab is visible. */
 function whenReady(host: HTMLElement, cancelled: () => boolean): Promise<void> {
   const idle = new Promise<void>((resolve) => {
@@ -74,7 +80,7 @@ export function CellField() {
         host.insertBefore(cv, anchor);
         canvas = cv;
         // If this throws, the canvas stays (hidden by the static layer, its context lost) until the island unmounts.
-        rendererRef.current = new Renderer({
+        const renderer = new Renderer({
           host,
           canvas: cv,
           tip: tipRef.current,
@@ -87,6 +93,8 @@ export function CellField() {
             setLayer('static');
           },
         });
+        rendererRef.current = renderer;
+        return renderer.start(yieldToMain);
       })
       .catch((e: unknown) => {
         console.info('Hero canvas not started, the static word stays:', e instanceof Error ? e.message : e);

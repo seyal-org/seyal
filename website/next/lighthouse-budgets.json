@@ -1,0 +1,13 @@
+{
+  "//": "Gates for `npm run lhci` (scripts/lighthouse.mjs). Scores are 0 to 1, medians over LH_RUNS runs (default 3). Lab metrics use Lighthouse's own simulated throttling (mobile preset: slow 4G, 4x CPU) and are gated on the mobile preset only; the desktop preset is gated on scores.",
+  "pages": [
+    "/",
+    "/features/",
+    "/docs/start/quick-start/",
+    "/blog/why-the-window-is-only-a-client/",
+    "/download/",
+    "/privacy/"
+  ],
+  "scores": { "performance": 0.9, "accessibility": 1, "best-practices": 0.95, "seo": 1 },
+  "mobileMetrics": { "largest-contentful-paint": 2000, "cumulative-layout-shift": 0.02, "total-blocking-time": 150 }
+}

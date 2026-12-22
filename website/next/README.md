@@ -329,6 +329,67 @@ first pageview is right even if the visitor moves on before the runtime arrives.
   when the page's facts change (git dates are unreliable in the shallow clones CI builds from).
 - **e2e** needs two extra builds: `npm run e2e:variants` (writes `out-console/`, `out-plausible/`), then the default build; `make site-next-check` does it.
 
+## Hardening: quality gates (slice 10)
+
+Fast checks run in `make site-next-check` and the `site-e2e` job; the heavy ones are separate (`make site-next-quality`, CI job
+`site-quality`, **not a required check**, like `site-e2e`).
+
+| Check | Command | Where |
+|---|---|---|
+| Keyboard walk per page type (skip link first, no trap, every stop visible, unobscured, ringed), reduced motion, forced colors, 320 px with text at 200 %, WCAG 2.5.8 target size (24 px) | `npm run e2e` (`e2e/a11y-deep.spec.ts`) | fast |
+| Layout shift on home, features, docs, download at 390 and 1440 px (CLS <= 0.02) and an interaction-latency proxy | `npm run e2e` (`e2e/perf.spec.ts`) | fast |
+| Lighthouse gates, mobile and desktop, median of 3 | `npm run lhci` | heavy |
+| WebKit and Firefox smoke | `npm run e2e:browsers` | heavy |
+| Visual regression (Chromium, pinned container) | `npm run e2e:visual:docker` | heavy |
+
+**Lighthouse.** `scripts/lighthouse.mjs` drives Lighthouse 13.9.1 (the node API, exact-pinned dev dependency) against `out/` on a local
+preview server, with Chromium from the Playwright download. Gates are in `lighthouse-budgets.json`: performance >= 0.9,
+accessibility = 1, best practices >= 0.95, SEO = 1 on home, features, a docs page, a blog post, download and privacy, plus the plan's mobile
+lab budgets (LCP <= 2.0 s, CLS <= 0.02, TBT <= 150 ms). `@lhci/cli` was not used: it pulls 217 packages (express, inquirer, ...) and needs
+a second licence exception (`argparse`, PSF-2.0) on top of `graceful-fs` (BlueOak-1.0.0, dev only, added to the dated exception list); Lighthouse alone
+needs one. Lab numbers use Lighthouse's simulated throttling (slow 4G, 4x CPU) on a machine with no GPU (software WebGL), so they are lower
+bounds for GPU devices and are not field data. Measured on 2026-12-23 (median of 3, load average 25 to 95 on the build machine):
+
+| Preset | Page | Perf / A11y / BP / SEO | LCP ms | CLS | TBT ms |
+|---|---|---|---|---|---|
+| mobile | / | 98 / 100 / 100 / 100 | 1657 | 0 | 149 |
+| mobile | /features/ | 98 / 100 / 100 / 100 | 1804 | 0 | 12 |
+| mobile | /docs/start/quick-start/ | 100 / 100 / 100 / 100 | 1353 | 0 | 13 |
+| mobile | /blog/why-the-window-is-only-a-client/ | 100 / 100 / 100 / 100 | 1204 | 0 | 10 |
+| mobile | /download/ | 100 / 100 / 100 / 100 | 1353 | 0 | 9 |
+| mobile | /privacy/ | 100 / 100 / 100 / 100 | 1054 | 0 | 12 |
+| desktop | all six | 100 / 100 / 100 / 100 | 283 to 445 | <= 0.0011 | 0 |
+
+The home mobile TBT is the one tight number (149 of 150 ms): without the hero chunk it is 0, so the cost is the WebGL start-up (context, shader link,
+atlas, mask). The renderer now starts in three tasks (`CellFieldRenderer.start` yields between GL setup, the glyph atlas and the mask); before that
+split the same page measured 390 to 690 ms. On this machine single runs ranged from 137 to 1,270 ms under load, so a red TBT on a loaded runner means
+"re-run on a quiet machine", not "regression"; read the report before acting.
+
+**Cross-browser.** Supported: the last two stable versions of Chrome, Edge, Firefox and Safari (Next 16 floor: Chrome and Edge 111, Firefox 111, Safari 16.4).
+Everything beyond HTML, CSS and the skip link is enhancement: WebGL2 (hero), `Intl.Segmenter` (Firefox before 125 has none; the hero falls back to
+code-point splitting inside the renderer), `requestIdleCallback` (absent in Safari; a timer is used) and `scheduler.yield` (a timer is used) all have fallbacks.
+`e2e/browsers/smoke.spec.ts` runs home, slider, board, docs and palette, theme and motion toggles, no-JS content and overflow in WebKit and Firefox.
+Playwright's WebKit is not Safari; manual Safari checks on macOS stay on the launch checklist. Results of this slice: see "Results" below.
+
+**Visual regression.** `e2e/visual/visual.spec.ts` takes full-page screenshots of home, features, a docs page, a blog post, download and privacy at 390 and
+1440 px in dark and light (motion off), plus hero and board under forced colors. The hero's WebGL layer and the commit-dependent footer line are masked; nothing else is.
+Baselines (`e2e/visual/__screenshots__`) are only valid in the pinned container
+`mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199` (tag = the `@playwright/test` version, digest pins
+the bytes): `npm run e2e:visual:docker` compares, `npm run e2e:visual:docker -- --update-snapshots` refreshes. The spec refuses to run outside Linux. Never refresh a
+baseline to make a failure pass: read every changed image in the report and commit only intended changes. Raise the Playwright version and the image together.
+VISUAL_STATUS
+
+**Accessibility beyond axe.** `a11y-deep.spec.ts` found and this slice fixed: stand-alone "Source:" links on /features/ were 22 px high (now 24 px, 44 px on
+coarse pointers); at 320 px with text at 200 % every page scrolled horizontally (title-bar links did not wrap; single-column grids without `minmax(0, 1fr)`
+let long words, tables and code widen the page on home, features, docs pager, privacy, download; the phone-width demo header cut its status chip). Fixes: wrap
+and `minmax(0, 1fr)` in the affected CSS and `overflow-wrap: anywhere` for text inside `main` (not `pre`). **Not done (owner or launch checklist):** screen-reader
+passes (VoiceOver, NVDA, TalkBack), real-device zoom and Safari checks, real-GPU hero checks. Forced-colors and `prefers-contrast: more` screenshots of hero and board are
+attached to the `a11y-deep` run as evidence (not baselines).
+
+**Performance notes.** `MotionConfig` and the `motion` package were removed: nothing imported the package except that wrapper, and it cost 219 B gz of shared JS on every
+route. Caching is host-side: `/_next/static/**` is content-hashed and every host emitter sets `Cache-Control: public, max-age=31536000, immutable` for it (slice 2 policy);
+HTML must revalidate. GitHub Pages cannot set headers and serves a fixed 10 minute cache, which is why headers are only a recommendation there.
+
 ## JS size budget
 
 `size-baseline.json` holds the limits: 143,000 B gzip of shared framework JS (raised from 140,000 in slice 2; measured 142,662). The root layout now carries `next/link` (client navigation and prefetch, about 2.8 KB), the title bar, preferences and the palette trigger. `MotionConfig` is only about 0.2 KB. Raising it again needs a PR that says why (what every route loads)
