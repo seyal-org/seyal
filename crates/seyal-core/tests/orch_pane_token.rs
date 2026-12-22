@@ -240,6 +240,38 @@ fn an_agent_program_is_found_on_the_users_own_path_and_a_refusal_says_where_it_l
 }
 
 #[test]
+fn a_launcher_script_finds_its_interpreter_on_the_command_path_too() {
+    use std::os::unix::fs::PermissionsExt;
+    let rt = Runtime::new();
+    let dir = common::root().join("agent-bin-env");
+    std::fs::create_dir_all(&dir).unwrap();
+    // The interpreter exists only in the command_path directory; the launcher names it via env.
+    let interp = dir.join("orch-fake-interp");
+    std::fs::write(&interp, "#!/bin/sh\nshift\necho interp-ran\nsleep 30\n").unwrap();
+    let launcher = dir.join("orch-env-agent");
+    std::fs::write(&launcher, "#!/usr/bin/env orch-fake-interp\nignored\n").unwrap();
+    for f in [&interp, &launcher] {
+        std::fs::set_permissions(f, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    ok(
+        &rt,
+        "settings.set",
+        json!({"key":"agents.command_path","value": dir.display().to_string()}),
+    );
+    ok(
+        &rt,
+        "agent.start",
+        json!({"name":"envagent","kind":"x","argv":["orch-env-agent"],"placement":"tab"}),
+    );
+    until("interpreter ran", || {
+        let t = ok(&rt, "agent.get", json!({"agent":"envagent"}));
+        let text = t["text"].as_str()?;
+        assert!(!text.contains("No such file"), "{text}");
+        text.contains("interp-ran").then_some(())
+    });
+}
+
+#[test]
 fn a_pane_token_must_say_what_a_new_pane_runs() {
     let rt = Runtime::new();
     let sock = tmp_sock(rt.clone());

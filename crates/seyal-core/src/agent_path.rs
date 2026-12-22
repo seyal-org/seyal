@@ -8,6 +8,9 @@
 //! 2. this process's `PATH`,
 //! 3. the `PATH` the user's login shell reports (asked once, cached for a few minutes).
 //!
+//! The started agent gets the same directories as its `PATH` (setting, login shell, this process),
+//! so a launcher that needs an interpreter through `env` finds it too.
+//!
 //! Nothing here names a tool or a directory. A refusal lists every directory searched.
 
 use std::{
@@ -67,29 +70,53 @@ pub(crate) fn parse_shell_path(out: &str) -> Option<Vec<PathBuf>> {
 fn ask_login_shell() -> Vec<PathBuf> {
     let shell = crate::pty::login_shell();
     let script = format!("printf '%s%s%s' '{BEGIN}' \"$PATH\" '{END}'");
-    crate::childenv::run_bounded(
-        &[&shell, "-l", "-i", "-c", &script],
-        None,
-        SHELL_TIMEOUT,
-        64 * 1024,
-    )
-    .and_then(|r| parse_shell_path(&r.out))
-    .unwrap_or_default()
+    // A login shell that is not interactive first (fast, quiet); the interactive form only when
+    // that one reported nothing, since some setups read their PATH from interactive files only.
+    for flags in [&["-l", "-c"][..], &["-l", "-i", "-c"][..]] {
+        let mut argv: Vec<&str> = vec![&shell];
+        argv.extend(flags);
+        argv.push(&script);
+        if let Some(dirs) = crate::childenv::run_bounded(&argv, None, SHELL_TIMEOUT, 64 * 1024)
+            .and_then(|r| parse_shell_path(&r.out))
+        {
+            return dirs;
+        }
+    }
+    vec![]
 }
 
-/// The login shell's `PATH`, cached. An empty list means the shell gave none.
+/// The login shell's `PATH`, cached. An empty list means the shell gave none; only an answer is
+/// cached, so a failed lookup is tried again at the next start. The lock is held across the
+/// lookup, so concurrent callers share one shell instead of each starting their own.
 fn login_shell_dirs() -> Vec<PathBuf> {
-    if let Ok(g) = SHELL_PATH.lock()
-        && let Some((at, dirs)) = g.as_ref()
+    let Ok(mut g) = SHELL_PATH.lock() else {
+        return ask_login_shell();
+    };
+    if let Some((at, dirs)) = g.as_ref()
         && at.elapsed() < CACHE_TTL
     {
         return dirs.clone();
     }
     let dirs = ask_login_shell();
-    if let Ok(mut g) = SHELL_PATH.lock() {
+    if !dirs.is_empty() {
         *g = Some((Instant::now(), dirs.clone()));
     }
     dirs
+}
+
+/// The `PATH` an agent process is started with: the `agents.command_path` directories, then the
+/// login shell's, then this process's, without repeats. A launcher script that names its
+/// interpreter through `env` finds it wherever the program itself was found.
+pub(crate) fn child_path(setting: &str) -> Option<String> {
+    let mut dirs = dirs_of_setting(setting);
+    dirs.extend(login_shell_dirs());
+    if let Some(p) = std::env::var_os("PATH") {
+        dirs.extend(std::env::split_paths(&p));
+    }
+    let mut seen = std::collections::HashSet::new();
+    dirs.retain(|d| seen.insert(d.clone()));
+    dirs.truncate(MAX_DIRS);
+    std::env::join_paths(dirs).ok()?.into_string().ok()
 }
 
 /// The directories to search, first to last, without repeats.

@@ -908,7 +908,7 @@ impl Runtime {
         let path = dir.join(format!("{name}-{}.rep", &token[..8]));
         let kind = p["kind"].as_str().unwrap_or("").to_string();
         let control = dir.join(format!("{name}-{}.ctl", &token[..8]));
-        let env = vec![
+        let mut env = vec![
             ("SEYAL_AGENT_NAME".to_string(), name.clone()),
             ("SEYAL_AGENT_KIND".to_string(), kind),
             ("SEYAL_AGENT_TOKEN".to_string(), token.clone()),
@@ -919,6 +919,11 @@ impl Runtime {
             ),
             ("SEYAL_AGENT_PROTOCOL".to_string(), "1".to_string()),
         ];
+        // The agent's own PATH is the user's, not the app's short one.
+        if let Some(path) = crate::agent_path::child_path(&self.setting_str("agents.command_path"))
+        {
+            env.push(("PATH".to_string(), path));
+        }
         let r = {
             let _g = EnvGuard::set(env);
             self.agent_call("agent.start", p.clone())
