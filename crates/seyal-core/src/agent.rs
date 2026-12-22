@@ -819,16 +819,10 @@ impl Agent {
     ) {
         // The same state again, in the same turn (a hook that fires twice, or a report re-sent to
         // stay fresh), is not a new outcome: it keeps the id, so a cleared outcome stays cleared.
-        let starts_turn = unstamped && self.starts_reported_turn(report.state);
-        let same_turn = if correlated {
-            self.submission_report.as_ref()
-        } else {
-            self.report.as_ref()
-        };
-        let same_generation = self.report_generation == self.submission_generation;
-        if let Some(prev) =
-            same_turn.filter(|p| p.state == report.state && !starts_turn && same_generation)
-        {
+        let new_turn = (unstamped && self.starts_reported_turn(report.state))
+            || self.report_generation != self.submission_generation;
+        let prev = [self.report.as_ref(), self.submission_report.as_ref()][usize::from(correlated)];
+        if let Some(prev) = prev.filter(|p| p.state == report.state && !new_turn) {
             report.id = prev.id;
         }
         if report.state == State::Working {
