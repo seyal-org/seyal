@@ -4,6 +4,7 @@
 
 use std::collections::{HashMap, VecDeque};
 
+use super::token::MAX_TTL_SECS;
 use crate::{proto::ErrorBody, runtime::err};
 
 /// How the id of another machine's grant starts; a token of this one is `t<number>`.
@@ -27,7 +28,7 @@ pub(crate) fn is_remote(id: &str) -> bool {
 /// The grants of other machines that hold connections or work here.
 #[derive(Default)]
 pub(crate) struct Held {
-    /// By id, with the time the grant expires (`u64::MAX`: only when it is ended).
+    /// By id, with the time the grant expires.
     live: HashMap<String, u64>,
     /// Ended ones, oldest first: a call still under way when its grant ended comes too late.
     ended: VecDeque<String>,
@@ -38,6 +39,8 @@ impl Held {
         self.live.get(id).is_some_and(|until| at < *until)
     }
 
+    /// `ttl` is what the grant has left. One without an expiry (`mcp.grant`) stands for the longest
+    /// a token may, counted from its last call: that machine may never be heard of again.
     pub(crate) fn hold(&mut self, id: &str, ttl: Option<u64>, at: u64) -> Result<(), ErrorBody> {
         if self.ended.iter().any(|e| e == id) {
             return Err(err(
@@ -49,12 +52,12 @@ impl Held {
         if self.live.len() >= MAX_HELD && !self.live.contains_key(id) {
             return Err(err("busy", "too many grants of other machines"));
         }
-        let until = ttl.map_or(u64::MAX, |t| at.saturating_add(t));
+        let until = at.saturating_add(ttl.map_or(MAX_TTL_SECS, |t| t.min(MAX_TTL_SECS)));
         self.live.insert(id.into(), until);
         Ok(())
     }
 
-    /// When `id` expires (`u64::MAX`: only when it is ended).
+    /// When `id` expires.
     pub(crate) fn until(&self, id: &str) -> Option<u64> {
         self.live.get(id).copied()
     }
@@ -110,6 +113,10 @@ mod tests {
         assert!(h.end(&id(2)));
         assert_eq!(h.hold(&id(2), None, 20).unwrap_err().code, "auth_failed");
         h.hold(&id(3), None, 20).unwrap();
+        assert!(h.stands(&id(3), 19 + MAX_TTL_SECS));
+        assert!(!h.stands(&id(3), 20 + MAX_TTL_SECS), "none is for ever");
+        h.hold(&id(3), None, 30).unwrap();
+        assert!(h.stands(&id(3), 20 + MAX_TTL_SECS), "each call renews it");
         assert_eq!(h.end_all(), [id(3)]);
         assert!(!h.stands(&id(3), 20));
     }

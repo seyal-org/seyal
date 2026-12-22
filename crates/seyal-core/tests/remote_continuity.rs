@@ -20,7 +20,7 @@ use seyal_core::{
 };
 
 /// Runs the remote command here, against the socket named after the host; a forwarded socket is a
-/// link to it. `old-*` hosts have a `seyalctl` from before a caller's limits were sent.
+/// link to it. `old-*` hosts have a `seyalctl` that cannot be told whose call it makes; `nocli` has none.
 const SSH: &str = r#"#!/bin/sh
 D="$(dirname "$0")"
 for a in "$@"; do
@@ -32,7 +32,7 @@ for a in "$@"; do
   esac
   last="$a"
 done
-[ -e "$D/$host.down" ] && { echo "ssh: connect to host $host port 22: Connection refused" >&2; exit 255; }
+[ -e "$D/$host.down" ] && { [ -z "$op" ] && echo "$last" >> "$D/$host.tried"; echo "ssh: connect to host $host port 22: Connection refused" >&2; exit 255; }
 case "$op" in
   master) touch "$ctl"; exit 0;;
   check) [ -e "$ctl" ] || exit 255; exit 0;;
@@ -40,14 +40,15 @@ case "$op" in
   ?*) exit 0;;
 esac
 echo "$last" >> "$D/$host.log"
-case "$host" in old-*) PATH="$D/old:$PATH";; older.sock) PATH="$D/older:$PATH";; *) PATH="$D/new:$PATH";; esac
+case "$host" in old-*) PATH="$D/old:$PATH";; older.sock) PATH="$D/older:$PATH";; nocli.sock) PATH=/usr/bin:/bin;; *) PATH="$D/new:$PATH";; esac
 unset SEYAL_TOKEN SEYAL_PANE_TOKEN
 SEYAL_SOCKET="$D/$host" exec sh -c "$last"
 "#;
 
-/// What a `seyalctl` that knows no `--limits` makes of it: the name of an action nobody has.
+/// A `seyalctl` that takes the option for the name of an action nobody has. It knows the option of
+/// unreleased builds, which held a call to its scopes but dropped the grant it is made for.
 const OLD: &str = r#"#!/bin/sh
-case "$1" in --*) echo "unknown_method: no action $1" >&2; exit 5;; esac
+case "$1" in --limits) ;; --*) echo "unknown_method: no action $1" >&2; exit 5;; esac
 echo '{"ran":true}'
 "#;
 
@@ -143,7 +144,10 @@ fn the_other_daemon_sees_the_callers_scopes_and_one_action() {
         json!({"host_id": h, "method": "core.info"}),
     );
     let log = std::fs::read_to_string(dir().join("seen.sock.log")).unwrap();
-    assert!(!log.lines().last().unwrap().contains("--limits"), "{log}");
+    assert!(
+        !log.lines().last().unwrap().contains("--as-caller"),
+        "{log}"
+    );
 }
 
 #[test]
@@ -421,9 +425,131 @@ fn a_machine_that_was_away_is_told_when_it_is_back() {
     });
     assert!(running(&there, &s));
     assert!(!log().contains("token.revoke"), "{}", log());
+    let ending = || ok(&here, "host.list", json!({}))[0]["grants_ending"].clone();
+    assert_eq!(ending(), 1);
     std::fs::remove_file(&down).unwrap();
     ok(&here, "host.connect", json!({"host_id": h}));
     until("the work there to end", || !running(&there, &s));
+    until("the notice to be done with", || ending() == 0);
+    until("the event that says so", || {
+        let e = ok(&here, "events.poll", json!({"after": 0}));
+        let e = e.as_array().unwrap().iter();
+        e.filter(|e| e["kind"] == "token.host_ended")
+            .any(|e| e["data"]["outcome"] == "told" && e["data"]["host_id"] == h)
+    });
+}
+
+/// What a token started elsewhere is still known after a restart here, and so is an end that could
+/// not be told before one.
+#[test]
+fn a_restart_here_does_not_keep_the_other_machine_from_being_told() {
+    let sock = dir().join("restart.sock");
+    let there = Runtime::new();
+    let (rt, s) = (there.clone(), sock.clone());
+    thread::spawn(move || server::serve_with(rt, &s, &[]).unwrap());
+    common::wait_ready(&sock);
+    let layout = common::unique_dir("restart").join("layout.json");
+    let start = || Runtime::with_state(Some(layout.clone()));
+    let here = start();
+    let h = add(&here, "restart");
+    let tokens = [0, 1].map(|_| granted(&here, &["read", "control"]));
+    let work = [0, 1].map(|n| start_there(&here, &tokens[n], &h, &Value::Null).unwrap());
+    let here = start();
+    let out = ok(&here, "token.revoke", json!({"token_id": tokens[0].token}));
+    assert_eq!(out["stopped"]["ending_on_hosts"], json!([h]), "{out}");
+    until("the first token's work to end", || {
+        !running(&there, &work[0])
+    });
+    assert!(running(&there, &work[1]), "the other token still stands");
+    let down = dir().join("restart.sock.down");
+    std::fs::write(&down, "").unwrap();
+    ok(&here, "token.revoke", json!({"token_id": tokens[1].token}));
+    let tried = dir().join("restart.sock.tried");
+    until("the attempt to tell it", || tried.exists());
+    std::fs::remove_file(&down).unwrap();
+    let here = start();
+    ok(&here, "host.connect", json!({"host_id": h}));
+    until("the second token's work to end", || {
+        !running(&there, &work[1])
+    });
+}
+
+/// The machine that was called is told, not the one its profile leads to by then.
+#[test]
+fn a_host_edited_or_removed_since_is_still_told() {
+    let (here, there, h) = pair("moved");
+    let (_, elsewhere, _) = pair("elsewhere");
+    let log = |name: &str| {
+        std::fs::read_to_string(dir().join(format!("{name}.sock.log"))).unwrap_or_default()
+    };
+    for change in ["host.edit", "host.remove"] {
+        let c = granted(&here, &["read", "control"]);
+        let s = start_there(&here, &c, &h, &Value::Null).unwrap();
+        let mut p = json!({"host_id": h});
+        if change == "host.edit" {
+            p["host"] = json!("elsewhere.sock");
+        }
+        ok(&here, change, p);
+        ok(&here, "token.revoke", json!({"token_id": c.token}));
+        until(change, || !running(&there, &s));
+        assert!(!log("elsewhere").contains("token.revoke"));
+        if change == "host.edit" {
+            ok(&here, change, json!({"host_id": h, "host": "moved.sock"}));
+        }
+    }
+    drop(elsewhere);
+}
+
+/// With a forward to the daemon open, ending a grant there takes no `seyalctl` on that machine.
+#[test]
+fn an_open_forward_tells_a_machine_without_seyalctl() {
+    let (here, there, h) = pair("nocli");
+    let c = granted(&here, &["read", "control"]);
+    ok(&here, "host.connect", json!({"host_id": h}));
+    let remote = dir().join("nocli.sock").display().to_string();
+    let p = json!({"host_id": h, "remote_socket": remote});
+    let forward = ok(&here, "forward.socket", p)["forward_id"].clone();
+    let s = start_there(&here, &c, &h, &forward).unwrap();
+    ok(&here, "token.revoke", json!({"token_id": c.token}));
+    until("the work there to end", || !running(&there, &s));
+}
+
+/// A second daemon on the machine that is gone for good does not keep the first from being told.
+#[test]
+fn a_daemon_that_is_gone_does_not_hold_up_another_on_its_machine() {
+    let (here, there, h) = pair("first");
+    let (_second, _, _) = pair("second");
+    let c = granted(&here, &["read", "control"]);
+    ok(&here, "host.connect", json!({"host_id": h}));
+    let gone = dir().join("second.sock");
+    let p = json!({"host_id": h, "remote_socket": gone.display().to_string()});
+    let forward = ok(&here, "forward.socket", p)["forward_id"].clone();
+    start_there(&here, &c, &h, &forward).unwrap();
+    let s = start_there(&here, &c, &h, &Value::Null).unwrap();
+    std::fs::remove_file(&gone).unwrap();
+    ok(&here, "token.revoke", json!({"token_id": c.token}));
+    until("the first daemon to be told", || !running(&there, &s));
+}
+
+/// One failed attempt puts off everything that machine is to be told: with many ended grants there
+/// it does not hold up the others.
+#[test]
+fn a_machine_that_does_not_answer_is_tried_once_for_all_its_grants() {
+    let (here, _there, h) = pair("silent");
+    let (_, answers, _) = pair("answers");
+    let h2 = add(&here, "answers");
+    let c = [0, 1, 2].map(|_| granted(&here, &["read", "control"]));
+    for c in &c {
+        start_there(&here, c, &h, &Value::Null).unwrap();
+    }
+    let s = start_there(&here, &c[2], &h2, &Value::Null).unwrap();
+    std::fs::write(dir().join("silent.sock.down"), "").unwrap();
+    ok(&here, "token.revoke_subject", json!({"subject": "w"}));
+    until("the machine that answers to be told", || {
+        !running(&answers, &s)
+    });
+    let tried = std::fs::read_to_string(dir().join("silent.sock.tried")).unwrap();
+    assert_eq!(tried.lines().count(), 1, "{tried}");
 }
 
 /// The other daemon ends the work by itself when the token runs out, told or not.
@@ -475,7 +601,7 @@ fn a_call_that_never_reached_a_daemon_leaves_its_key_free() {
 fn a_real_older_release_refuses_a_limited_call_and_serves_the_persons() {
     let Some(older) = std::env::var_os("SEYAL_TEST_OLDER_SEYAL").map(PathBuf::from) else {
         common::skipped(
-            "set SEYAL_TEST_OLDER_SEYAL to a directory with seyald and seyalctl of a release up to v2026.12.22",
+            "set SEYAL_TEST_OLDER_SEYAL to a directory with seyald and seyalctl of an older Seyal, v2026.12.22 for example",
         );
         return;
     };

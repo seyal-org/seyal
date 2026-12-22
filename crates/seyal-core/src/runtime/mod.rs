@@ -797,6 +797,7 @@ impl Runtime {
     /// refused would otherwise come back after a restart). Called on a timer and at shutdown.
     pub(crate) fn retry_failed_saves(&self) {
         self.tokens().retry_save();
+        self.retry_save_there();
         // A failed settings or work save left newer state in memory than on disk; write it again
         // (a frozen store never writes, so it is left alone).
         self.flush_stores();

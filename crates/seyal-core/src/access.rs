@@ -252,6 +252,21 @@ fn clamp_trust<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Trust, D::Error
     Trust::deserialize(d).map(|_| Trust::Managed)
 }
 
+/// Builds between two releases stored only that another machine's grant was calling, not which:
+/// such a caller names none that stands, so what it left behind does not run.
+fn remote_grant<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Stored {
+        Unnamed(bool),
+        Id(Option<String>),
+    }
+    Ok(match Stored::deserialize(d)? {
+        Stored::Unnamed(was) => was.then(|| "remote:unnamed".to_string()),
+        Stored::Id(id) => id,
+    })
+}
+
 /// A connection's grant.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Caller {
@@ -275,7 +290,11 @@ pub struct Caller {
     pub approved_for: Option<String>,
     /// The grant of another machine this caller acts for, by the id that machine gave it
     /// (`host.api`, `core.restrict {grant}`; see `remote::grants`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "remote_grant"
+    )]
     pub remote_grant: Option<String>,
 }
 
@@ -635,5 +654,24 @@ mod tests {
         let free = Caller::approved(&Caller::full(), "work.create", "control", &json!({}));
         assert_eq!(free.grant(), None);
         assert!(!free.restricted());
+    }
+
+    /// Unreleased builds stored `true` for "another machine's grant": one such row must not make
+    /// the file it is in unreadable, and what it left behind must not run.
+    #[test]
+    fn a_stored_caller_that_names_no_grant_loads_and_never_stands() {
+        let mut stored = serde_json::to_value(Caller::full()).unwrap();
+        assert!(stored.get("remote_grant").is_none());
+        let load = |v: &Value| serde_json::from_value::<Caller>(v.clone());
+        stored["remote_grant"] = serde_json::json!(true);
+        let c = load(&stored).unwrap();
+        assert!(c.is_grant());
+        assert!(!crate::runtime::Runtime::new().grant_alive(c.grant().unwrap()));
+        stored["remote_grant"] = serde_json::json!(false);
+        assert_eq!(load(&stored).unwrap(), Caller::full());
+        stored["remote_grant"] = serde_json::json!("remote:x");
+        assert_eq!(load(&stored).unwrap().grant(), Some("remote:x"));
+        stored["remote_grant"] = serde_json::json!(7);
+        assert!(load(&stored).is_err());
     }
 }

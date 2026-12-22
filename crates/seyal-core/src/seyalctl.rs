@@ -519,7 +519,7 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
     run_action(&method, args.next(), &socket, json, None)
 }
 
-/// Takes `--limits <json>` off the front of `args`: what another Seyal sends with a call it makes
+/// Takes `--as-caller <json>` off the front of `args`: what another Seyal sends with a call it makes
 /// for a caller that holds less than everything (`host.api`). `core.restrict` parameters; they
 /// must name scopes and actions, so a malformed one never means "no limits".
 fn take_limits(args: &mut Vec<String>) -> Option<Value> {

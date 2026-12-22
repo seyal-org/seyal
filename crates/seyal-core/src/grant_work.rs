@@ -204,6 +204,7 @@ impl Runtime {
         let mut ended: Vec<String> = self.rx.tokens.locked().owned.keys().cloned().collect();
         ended.retain(|id| is_opt_in(id) && !self.grant_alive(id));
         self.stop_work_of(&ended);
+        self.sweep_grants_there();
     }
 
     /// Called first by `job.start` and `agent.start`: refuses the start when the calling grant
@@ -307,7 +308,6 @@ impl Runtime {
                 .flat_map(|id| t.owned.remove(id).unwrap_or_default())
                 .collect()
         };
-        let there = self.end_grants_there(tokens);
         let (mut jobs, mut agents) = (vec![], vec![]);
         let (mut sessions, mut forwards, mut hosts) = (vec![], vec![], vec![]);
         let mut kept: Vec<String> = vec![];
@@ -363,6 +363,8 @@ impl Runtime {
                 .push(e.1);
             }
         }
+        // Last: ending the grant's own connections would cut the notice short.
+        let there = self.end_grants_there(tokens);
         json!({"jobs_cancelled": jobs, "agents_closed": agents, "sessions_closed": sessions,
             "forwards_closed": forwards, "hosts_disconnected": hosts, "hosts_kept": kept,
             "ending_on_hosts": there,

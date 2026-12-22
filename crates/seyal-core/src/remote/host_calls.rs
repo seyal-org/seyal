@@ -60,8 +60,10 @@ pub(crate) fn refusal_ran_nothing(code: &str) -> bool {
     )
 }
 
-/// The option of `seyalctl` that holds the call it makes to the limits given with it.
-pub(crate) const LIMITS: &str = "--limits";
+/// The option of `seyalctl` that holds the call it makes to the limits given with it. Its name goes
+/// with what `core.restrict` takes: when that changes so that an older `seyalctl` would drop part
+/// of it, the name must change too, and the older one refuses the call.
+pub(crate) const LIMITS: &str = "--as-caller";
 /// How that `seyalctl` exits when the limits could not be applied, so it made no call.
 pub(crate) const NOT_CALLED: i32 = 75;
 /// The line it writes to stderr once the limits hold, before it calls: a failure without it (an
@@ -534,7 +536,7 @@ impl Runtime {
             // The outer error is the link (nothing known about the outcome); the inner one is the
             // remote daemon's own typed answer, which settles the key like any reply.
             let caller = access::current();
-            let grant = self.grant_there(&caller, &prof.id, Some(&there), changing)?;
+            let grant = self.grant_there(&caller, &prof, Some(&there), changing)?;
             let limits = limits_there(&caller, method, grant);
             let send = || -> Result<Result<Value, ErrorBody>, KeyedErr> {
                 let mut c = crate::client::Client::connect(&sock).map_err(|e| {
@@ -571,7 +573,7 @@ impl Runtime {
         let caller = access::current();
         let limited = !caller.unlimited();
         let cmd = if limited {
-            let grant = self.grant_there(&caller, &prof.id, None, changing)?;
+            let grant = self.grant_there(&caller, &prof, None, changing)?;
             let limits = limits_there(&caller, method, grant).to_string();
             format!("seyalctl {LIMITS} {} {request}", quote(&limits))
         } else {
