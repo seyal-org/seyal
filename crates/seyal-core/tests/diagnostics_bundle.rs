@@ -5,10 +5,9 @@ mod common;
 use std::{sync::Arc, thread, time::Duration};
 
 use serde_json::{Value, json};
+use seyal_core::security::diagnostics::{INLINE_LIST, INLINE_NESTED, INLINE_TEXT_CHARS};
 use seyal_core::{client::Client, runtime::Runtime, server};
-
-/// The inline report's budget (`security::diagnostics::INLINE_BUDGET`).
-const INLINE_BUDGET: usize = 48 * 1024;
+use seyal_protocol::limits::DIAGNOSTICS_INLINE_BYTES as INLINE_BUDGET;
 const SECRET: &str = "SECRET-diag-lit";
 const AGENTS: usize = 40;
 
@@ -47,6 +46,26 @@ fn change_every_setting(rt: &Arc<Runtime>) -> usize {
     changed
 }
 
+fn serve(rt: &Arc<Runtime>) -> Client {
+    let sock = common::unique_socket("diag");
+    let (s, srv) = (sock.clone(), rt.clone());
+    thread::spawn(move || server::serve_with(srv, &s, &[]).unwrap());
+    common::wait_ready(&sock);
+    Client::connect(&sock).unwrap()
+}
+
+/// The inline report over the socket, once `ready` holds; the deadline is only the failure bound.
+fn poll(c: &mut Client, ready: impl Fn(&Value) -> bool) -> Value {
+    let end = std::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        let b = c.call("diagnostics.bundle", json!({})).unwrap();
+        if ready(&b) || std::time::Instant::now() > end {
+            break b;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
 #[test]
 fn the_worst_case_inline_report_fits_one_reply_and_the_file_keeps_everything() {
     let rt = Runtime::new();
@@ -60,26 +79,16 @@ fn the_worst_case_inline_report_fits_one_reply_and_the_file_keeps_everything() {
         )
         .unwrap();
     }
-    let sock = common::unique_socket("diag");
-    let s = sock.clone();
-    let srv = rt.clone();
-    thread::spawn(move || server::serve_with(srv, &s, &[]).unwrap());
-    common::wait_ready(&sock);
-    let mut admin = Client::connect(&sock).unwrap();
+    let mut admin = serve(&rt);
     // Wait until every agent has a detection; the deadline is only the failure bound.
-    let end = std::time::Instant::now() + Duration::from_secs(30);
-    let b = loop {
-        let b = admin.call("diagnostics.bundle", json!({})).unwrap();
-        if b["detections_truncated"] == AGENTS - 32 || std::time::Instant::now() > end {
-            break b;
-        }
-        thread::sleep(Duration::from_millis(50));
-    };
+    let b = poll(&mut admin, |b| {
+        b["detections_truncated"] == AGENTS - INLINE_LIST
+    });
     let text = b.to_string();
     assert!(text.len() <= INLINE_BUDGET, "{} bytes", text.len());
-    assert_eq!(b["detections"].as_array().unwrap().len(), 32);
-    assert_eq!(b["detections_truncated"], AGENTS - 32);
-    assert_eq!(b["agents_truncated"], AGENTS - 32);
+    assert_eq!(b["detections"].as_array().unwrap().len(), INLINE_LIST);
+    assert_eq!(b["detections_truncated"], AGENTS - INLINE_LIST);
+    assert_eq!(b["agents_truncated"], AGENTS - INLINE_LIST);
     assert!(
         b["truncated_note"]
             .as_str()
@@ -98,7 +107,7 @@ fn the_worst_case_inline_report_fits_one_reply_and_the_file_keeps_everything() {
     for row in b["settings"].as_array().unwrap() {
         assert!(row.get("description").is_none(), "{row}");
         if let Some(v) = row["value"].as_str() {
-            assert!(v.chars().count() <= 161, "{row}");
+            assert!(v.chars().count() <= INLINE_TEXT_CHARS + 1, "{row}");
         }
     }
     assert!(
@@ -120,10 +129,62 @@ fn the_worst_case_inline_report_fits_one_reply_and_the_file_keeps_everything() {
         full["settings"].as_array().unwrap().len(),
         full["settings_summary"]["total"].as_u64().unwrap() as usize
     );
-    assert_eq!(full["config_sources"].as_array().unwrap().len(), changed);
+    // Every setting's source, the default ones too.
+    assert_eq!(
+        full["config_sources"].as_array().unwrap().len(),
+        full["settings"].as_array().unwrap().len()
+    );
+    let from = |k: &str| {
+        full["config_sources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|c| c["origin"]["from"] == k)
+            .count()
+    };
+    assert_eq!(from("settings"), changed);
+    assert_eq!(
+        from("default"),
+        full["settings"].as_array().unwrap().len() - changed
+    );
     assert_eq!(full["detections"].as_array().unwrap().len(), AGENTS);
     assert!(full.get("truncated_note").is_none());
     assert!(full_text.len() > INLINE_BUDGET, "{} bytes", full_text.len());
     assert!(!full_text.contains(SECRET));
+    rt.shutdown(Duration::from_secs(5));
+}
+
+/// Agents whose screens repeat a word a detection rule matches carry long evidence: the inline
+/// report still stays within its budget (on 8225d00de it was refused as too large).
+#[test]
+fn evidence_heavy_detections_stay_within_the_budget() {
+    let rt = Runtime::new();
+    let line = format!("approve {}", "€x".repeat(70));
+    let script = format!("for i in $(seq 40); do echo \"$i {line}\"; done; sleep 30");
+    for i in 0..AGENTS {
+        rt.call(
+            "agent.start",
+            json!({"name": format!("ev{i}"), "kind": "fake", "argv": ["sh", "-c", script]}),
+        )
+        .unwrap();
+    }
+    let mut admin = serve(&rt);
+    let heavy = |b: &Value| {
+        b["detections"].as_array().is_some_and(|d| {
+            d.iter()
+                .filter(|x| x["detection"]["evidence_truncated"].as_u64().is_some())
+                .count()
+                > 1
+        }) && b["detections_truncated"].as_u64().is_some()
+    };
+    let b = poll(&mut admin, heavy);
+    let text = b.to_string();
+    assert!(heavy(&b), "the agents' evidence never filled up: {text}");
+    assert!(text.len() <= INLINE_BUDGET, "{} bytes", text.len());
+    for d in b["detections"].as_array().unwrap() {
+        let ev = d["detection"]["evidence"].as_array().unwrap();
+        assert!(ev.len() <= INLINE_NESTED, "{d}");
+    }
+    assert!(b["truncated_note"].is_string());
     rt.shutdown(Duration::from_secs(5));
 }

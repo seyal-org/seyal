@@ -22,15 +22,23 @@ renderer, the window's event loop) leaves no record.
   plus a client section: Term version, OS/arch, each attached window's GPU adapter, and the local
   crash records. An action, so the CLI (`seyal-term --ctl app.diagnostics`), MCP and the UI all
   reach it (ADR-0002). Returned inline; the user redirects it to a file and reads it first.
-- **One reply (#539)**: the reply must fit one 64 KiB control frame, so Core's inline bundle is
-  kept under 48 KiB, leaving room for the client section. It lists settings only where the value
-  differs from this version's default (`{key, value, source}`, plus `settings_summary`), setting
-  sources only where they are not the default, at most 32 agents, detections and resource
-  sessions, 16 live and 16 recent connections, and setting text cut to 160 characters. If it is
-  still too large, setting rows are dropped from the end. Each cut adds a `<name>_truncated` count
-  and `truncated_note`. Masking runs before any cut. `diagnostics.bundle {path, confirm:true}`
-  writes the full report (every row, uncapped) to a file. The schema stays
-  `seyal.diagnostics/1`; the rows lost their per-version fields (description, type, default).
+- **One reply (#539)**: the reply must fit one 64 KiB control frame. Core's inline bundle is held
+  under `DIAGNOSTICS_INLINE_BYTES` (48 KiB), a hard limit. It lists settings only where the value
+  differs from this version's default, setting sources only where they are not the default, at
+  most 32 agents, detections and resource sessions, 16 live and 16 recent connections, 8 items of
+  any list inside a row (a detection's newest evidence lines), and text cut to 160 characters.
+  If it is still too large, rows are dropped from the end of each list (settings first,
+  detections last); if even that is not enough, only a summary (`summary_only`) is returned.
+  Each cut adds a `<name>_truncated` count and `truncated_note`. Masking runs before any cut.
+  The client section keeps the rest of the frame less 2 KiB: text cut to 200 characters, at most
+  8 windows, then the oldest crash records and the last windows dropped (`crashes_truncated`,
+  `windows_truncated`). `diagnostics.bundle {path, confirm:true}` writes the full report (every
+  setting and source, no caps) to a file.
+- **Shape change, schema still `seyal.diagnostics/1`**: a `settings` row is `{key, value,
+  source}` (description, type, default, section, scope, portable, changed and link are fixed per
+  version; `settings.list` has them), with `settings_summary {total, changed, omitted?}` beside
+  it. A `config_sources` entry is `{key, origin: {from, file?, line?}}`; it used to hold the whole
+  `config.origin` reply, whose `value` is already in the settings row.
 - **GPU adapter via `window.report`**: a window adds `{name, backend, device_type, driver,
   driver_info, hardware}` to the report it already sends. The service never opens a GPU itself:
   it reports the adapter a real window used, and says so when no window is attached.
@@ -47,7 +55,5 @@ renderer, the window's event loop) leaves no record.
   panics may drop a record.
 - Hard crashes that do not unwind (abort, SIGSEGV in a driver) leave no record; the OS crash
   reporter remains the source for those.
-- Crash and adapter text made of characters that JSON escapes (control characters) is not
-  budgeted: 20 such crash records can push `app.diagnostics` past the frame.
 - Adoption is measured outside the app: release download counts (`scripts/release-stats.sh`)
   and package manager statistics.

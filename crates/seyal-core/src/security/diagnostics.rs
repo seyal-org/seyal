@@ -1,33 +1,60 @@
 //! `diagnostics.bundle` (SEC-015): one redacted report for a bug.
 //!
 //! The inline reply is one control frame, and `app.diagnostics` wraps it with the client's own
-//! detail, so it stays compact and capped: settings rows only where a value differs from this
-//! version's default (`settings.list` has the defaults), setting sources only where they are not
-//! the default, bounded lists and text, each cut marked with a `<name>_truncated` count. The file
-//! form (`path` + `confirm:true`) is not frame-limited: it keeps every row and list item. Both are
-//! scrubbed before anything is cut, so a cut never leaves part of a secret behind.
+//! detail, so it is held under [`DIAGNOSTICS_INLINE_BYTES`], a hard limit: settings rows only where
+//! a value differs from this version's default (`settings.list` has the defaults), setting sources
+//! only where they are not the default, bounded lists, nested lists and text; then rows are dropped
+//! from the end of each list, and if that is not enough only a summary is returned. Every cut is
+//! marked with a `<name>_truncated` count. The file form (`path` + `confirm:true`) is not
+//! frame-limited: it keeps every row, source and list item. Both are scrubbed before anything is
+//! cut, so a cut never leaves part of a secret behind.
 
 use std::{path::Path, sync::Arc};
 
 use serde_json::{Value, json};
 
+use seyal_protocol::limits::DIAGNOSTICS_INLINE_BYTES;
+
 use crate::redact::scrub;
 use crate::runtime::{CallResult, Runtime, err};
 use crate::work::now_ms;
 
-/// The inline report's size: the rest of the control frame is left for `app.diagnostics`'s GPU
-/// windows and crash records and the reply envelope.
-pub(crate) const INLINE_BUDGET: usize = 48 * 1024;
 /// Room kept below the budget for the cut markers and the note added after measuring.
 const MARKER_ROOM: usize = 512;
 /// Agents, detections and resource sessions in the inline report.
-const INLINE_LIST: usize = 32;
+pub const INLINE_LIST: usize = 32;
 /// Live connections, and the newest finished ones, in the inline report.
-const INLINE_CONNECTIONS: usize = 16;
-/// A setting value or source text in the inline report, in characters.
-const INLINE_TEXT_CHARS: usize = 160;
+pub const INLINE_CONNECTIONS: usize = 16;
+/// One text value in the inline report, in characters (an ellipsis is added after a cut).
+pub const INLINE_TEXT_CHARS: usize = 160;
+/// Items of a list inside one row (a detection's evidence lines, newest first).
+pub const INLINE_NESTED: usize = 8;
+/// The lists of the inline report, in the order rows are dropped from them when it is still
+/// too large; their text is shortened and their rows' own lists capped first.
+const LISTS: &[&[&str]] = &[
+    &["settings"],
+    &["config_sources"],
+    &["hosts"],
+    &["connections", "recent"],
+    &["connections", "live"],
+    &["resources", "sessions"],
+    &["agents"],
+    &["detections"],
+];
 const CUT_NOTE: &str =
     "the inline report is capped; give an absolute path and confirm:true for the full report";
+/// Fields kept when even the emptied lists do not fit (all of fixed size).
+const SUMMARY: &[&str] = &[
+    "schema",
+    "at_ms",
+    "version",
+    "protocol",
+    "platform",
+    "arch",
+    "state_dir_set",
+    "sessions",
+    "settings_summary",
+];
 
 pub(super) fn bundle(rt: &Arc<Runtime>, p: &Value, resources: Option<Value>) -> CallResult {
     let path = p["path"].as_str();
@@ -77,13 +104,14 @@ fn collect(rt: &Arc<Runtime>, resources: Option<Value>, full: bool) -> Value {
     if !full {
         summary["omitted"] = json!("rows at this version's default; settings.list shows them");
     }
-    // Where each setting came from, when it is not the default.
+    // Where each setting came from (inline: only when it is not the default).
     let config: Vec<Value> = rows
         .iter()
         .filter_map(|s| s["key"].as_str())
         .filter_map(|k| {
             let o = rt.call("config.origin", json!({"key": k})).ok()?;
-            (o["origin"]["from"] != "default").then(|| json!({"key": k, "origin": o["origin"]}))
+            (full || o["origin"]["from"] != "default")
+                .then(|| json!({"key": k, "origin": o["origin"]}))
         })
         .collect();
     let hosts = rt.call("host.list", json!({})).ok().map(|v| {
@@ -106,43 +134,81 @@ fn collect(rt: &Arc<Runtime>, resources: Option<Value>, full: bool) -> Value {
         "resources": resources, "redaction": "likely credentials and the configured patterns are removed; home directory paths are shortened"})
 }
 
-/// Caps the scrubbed inline report to [`INLINE_BUDGET`], marking every cut.
+/// Holds the scrubbed inline report under [`DIAGNOSTICS_INLINE_BYTES`], marking every cut.
 fn fit_inline(doc: &mut Value) {
-    let mut cut = cap(doc, "detections", INLINE_LIST, false);
-    cut |= cap(doc, "agents", INLINE_LIST, false);
-    cut |= cap(&mut doc["resources"], "sessions", INLINE_LIST, false);
-    cut |= cap(&mut doc["connections"], "live", INLINE_CONNECTIONS, true);
-    cut |= cap(&mut doc["connections"], "recent", INLINE_CONNECTIONS, true);
-    let clipped = clip(&mut doc["settings"]) + clip(&mut doc["config_sources"]);
+    let mut cut = false;
+    for (path, max, newest) in [
+        (&["detections"][..], INLINE_LIST, false),
+        (&["agents"], INLINE_LIST, false),
+        (&["resources", "sessions"], INLINE_LIST, false),
+        (&["connections", "live"], INLINE_CONNECTIONS, true),
+        (&["connections", "recent"], INLINE_CONNECTIONS, true),
+    ] {
+        cut |= cap(doc, path, max, newest);
+    }
+    let mut clipped = 0;
+    for path in LISTS {
+        if let Some(list) = list_mut(doc, path) {
+            clipped += clip(list);
+        }
+    }
     if clipped > 0 {
         doc["text_values_truncated"] = json!(clipped);
         cut = true;
     }
-    // Still too large (many long values or saved hosts): drop rows from the end.
+    // Still too large (long values, many saved hosts, long evidence): drop rows from the end.
+    let limit = DIAGNOSTICS_INLINE_BYTES - MARKER_ROOM;
     let mut size = doc.to_string().len();
-    for key in ["settings", "config_sources", "hosts"] {
+    for path in LISTS {
         let mut dropped = 0;
-        while size > INLINE_BUDGET - MARKER_ROOM {
-            let Some(item) = doc[key].as_array_mut().and_then(Vec::pop) else {
+        while size > limit {
+            let Some(list) = list_mut(doc, path).and_then(Value::as_array_mut) else {
                 break;
             };
-            size = size.saturating_sub(item.to_string().len() + 1);
+            let Some(item) = list.pop() else {
+                break;
+            };
+            size = size.saturating_sub(item.to_string().len() + usize::from(!list.is_empty()));
             dropped += 1;
         }
         if dropped > 0 {
-            doc[format!("{key}_truncated").as_str()] = json!(dropped);
+            mark(doc, path, dropped);
             cut = true;
         }
     }
     if cut {
         doc["truncated_note"] = json!(CUT_NOTE);
     }
+    if doc.to_string().len() > DIAGNOSTICS_INLINE_BYTES {
+        let mut summary = json!({"summary_only": true, "truncated_note": CUT_NOTE});
+        for key in SUMMARY {
+            summary[*key] = doc[*key].take();
+        }
+        *doc = summary;
+    }
 }
 
-/// Keeps at most `max` items of `parent[key]` (the newest, at the end, when `newest`) and
+/// The list at `path` (an object key path) in `doc`, if there is one.
+fn list_mut<'a>(doc: &'a mut Value, path: &[&str]) -> Option<&'a mut Value> {
+    path.iter().try_fold(doc, |v, k| v.get_mut(*k))
+}
+
+/// Adds `n` to the `<last key>_truncated` count beside the list at `path`.
+fn mark(doc: &mut Value, path: &[&str], n: usize) {
+    let Some((key, parent)) = path.split_last() else {
+        return;
+    };
+    if let Some(Value::Object(o)) = list_mut(doc, parent) {
+        let name = format!("{key}_truncated");
+        let had = o.get(&name).and_then(Value::as_u64).unwrap_or(0) as usize;
+        o.insert(name, json!(had + n));
+    }
+}
+
+/// Keeps at most `max` items of the list at `path` (the newest, at the end, when `newest`) and
 /// records how many were left out.
-fn cap(parent: &mut Value, key: &str, max: usize, newest: bool) -> bool {
-    let Some(list) = parent.get_mut(key).and_then(Value::as_array_mut) else {
+fn cap(doc: &mut Value, path: &[&str], max: usize, newest: bool) -> bool {
+    let Some(list) = list_mut(doc, path).and_then(Value::as_array_mut) else {
         return false;
     };
     let over = list.len().saturating_sub(max);
@@ -154,12 +220,13 @@ fn cap(parent: &mut Value, key: &str, max: usize, newest: bool) -> bool {
     } else {
         list.truncate(max);
     }
-    parent[format!("{key}_truncated").as_str()] = json!(over);
+    mark(doc, path, over);
     true
 }
 
-/// Shortens every string under `v` to [`INLINE_TEXT_CHARS`], ending it with `…`; returns how
-/// many were shortened.
+/// Shortens every string under `v` to [`INLINE_TEXT_CHARS`], ending it with `…`, and every list
+/// inside an object to [`INLINE_NESTED`] items, marked beside it; returns how many strings were
+/// shortened.
 fn clip(v: &mut Value) -> usize {
     match v {
         Value::String(s) if s.chars().count() > INLINE_TEXT_CHARS => {
@@ -167,7 +234,23 @@ fn clip(v: &mut Value) -> usize {
             1
         }
         Value::Array(a) => a.iter_mut().map(clip).sum(),
-        Value::Object(o) => o.values_mut().map(clip).sum(),
+        Value::Object(o) => {
+            let mut marks = Vec::new();
+            let mut n = 0;
+            for (k, x) in o.iter_mut() {
+                if let Some(a) = x.as_array_mut()
+                    && a.len() > INLINE_NESTED
+                {
+                    marks.push((format!("{k}_truncated"), a.len() - INLINE_NESTED));
+                    a.truncate(INLINE_NESTED);
+                }
+                n += clip(x);
+            }
+            for (k, c) in marks {
+                o.insert(k, json!(c));
+            }
+            n
+        }
         _ => 0,
     }
 }
@@ -204,9 +287,43 @@ mod tests {
             .collect();
         let mut doc = json!({"settings": rows});
         fit_inline(&mut doc);
-        assert!(doc.to_string().len() <= INLINE_BUDGET);
+        assert!(doc.to_string().len() <= DIAGNOSTICS_INLINE_BYTES);
         assert_eq!(doc["settings"][0]["key"], "k0");
         let kept = doc["settings"].as_array().unwrap().len();
         assert_eq!(doc["settings_truncated"], 2000 - kept);
+    }
+
+    #[test]
+    fn long_evidence_is_capped_then_whole_rows_go_until_it_fits() {
+        let lines: Vec<String> = (0..40)
+            .map(|i| format!("{i} {}", "\u{1}".repeat(300)))
+            .collect();
+        let det = json!({"agent": "a", "detection": {"evidence": lines}});
+        let mut doc =
+            json!({"detections": vec![det; 32], "agents": vec![json!({"agent": "a"}); 32]});
+        fit_inline(&mut doc);
+        assert!(doc.to_string().len() <= DIAGNOSTICS_INLINE_BYTES);
+        let first = &doc["detections"][0]["detection"];
+        assert_eq!(first["evidence"].as_array().unwrap().len(), INLINE_NESTED);
+        assert_eq!(
+            first["evidence"][0].as_str().unwrap().chars().next(),
+            Some('0')
+        );
+        assert_eq!(first["evidence_truncated"], 40 - INLINE_NESTED);
+        let kept = doc["detections"].as_array().unwrap().len();
+        assert!(kept > 0 && kept < 32, "{kept}");
+        assert_eq!(doc["detections_truncated"], 32 - kept);
+    }
+
+    #[test]
+    fn what_no_list_cut_can_fix_falls_back_to_a_summary() {
+        let mut doc = json!({"schema": "seyal.diagnostics/1", "version": "1",
+            "health": "h".repeat(2 * DIAGNOSTICS_INLINE_BYTES), "settings_summary": {"total": 1}});
+        fit_inline(&mut doc);
+        assert!(doc.to_string().len() <= DIAGNOSTICS_INLINE_BYTES);
+        assert_eq!(doc["summary_only"], true);
+        assert_eq!(doc["schema"], "seyal.diagnostics/1");
+        assert_eq!(doc["settings_summary"]["total"], 1);
+        assert!(doc["truncated_note"].is_string());
     }
 }
