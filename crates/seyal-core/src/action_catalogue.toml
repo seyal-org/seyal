@@ -439,7 +439,7 @@ title = "Delete Saved Layout…"
 description = "Remove a saved layout."
 group = "Layout"
 visibility = "automation"
-consequence = "The layout is removed from your saved layouts. Tabs that are open stay as they are."
+consequence = "The layout is removed from your saved layouts."
 row = [{ kind = "layout", rank = 2, title = "Delete Layout", description = "Remove the saved layout." }]
 
 ["layout.template.cycle"]
