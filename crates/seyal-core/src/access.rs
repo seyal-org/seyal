@@ -606,6 +606,23 @@ pub fn isolation_status() -> Value {
     })
 }
 
+/// The clock for a `*.tick` action. The daemon's own clock for everyone; a `now_ms` is accepted
+/// only from the in-process embedding application (tests and the user's own app) and refused
+/// from any other caller, since a supplied time could fire approved work early, expire it, or
+/// step over quiet hours.
+pub(crate) fn tick_clock(p: &serde_json::Value) -> Result<u64, crate::proto::ErrorBody> {
+    match p.get("now_ms") {
+        None | Some(serde_json::Value::Null) => Ok(crate::work::now_ms()),
+        Some(v) if current().trust == Trust::Embedded => v.as_u64().ok_or_else(|| {
+            crate::runtime::err("invalid_params", "now_ms must be a non-negative integer")
+        }),
+        Some(_) => Err(crate::runtime::err(
+            "invalid_params",
+            "now_ms is not accepted: the clock is the daemon's own (only the embedding application may set it)",
+        )),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
