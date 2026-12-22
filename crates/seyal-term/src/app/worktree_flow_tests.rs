@@ -191,7 +191,7 @@ fn another_folder_can_be_typed_and_a_non_repository_keeps_the_form_with_a_clear_
         repo_field
             .error
             .as_deref()
-            .is_some_and(|e| e.contains("is not a Git repository")),
+            .is_some_and(|e| e == "This folder is not a Git repository."),
         "{:?}",
         repo_field.error
     );

@@ -26,6 +26,22 @@ const GLYPH: f32 = 7.4;
 /// Known repositories shown under a repository box; the list scrolls to keep the chosen one in view.
 const REPOSITORY_ROWS: usize = 5;
 
+/// A path as a person reads it: under the home folder as `~/...`, and when still too long for
+/// `width` pixels cut in the middle, so the end (the part that tells folders apart) stays.
+fn fit_path(path: &str, width: f32) -> String {
+    let shown = crate::app::tabstrip::tilde_path(path);
+    let room = (width / GLYPH).max(8.0) as usize;
+    let chars: Vec<char> = shown.chars().collect();
+    if chars.len() <= room {
+        return shown;
+    }
+    let tail = room * 2 / 3;
+    let head = room - tail - 1;
+    let start: String = chars[..head].iter().collect();
+    let end: String = chars[chars.len() - tail..].iter().collect();
+    format!("{start}\u{2026}{end}")
+}
+
 /// The listed repositories to draw: the first one shown, and how many.
 fn repository_window(field: &Field) -> (usize, usize) {
     let count = field.options().len();
@@ -389,18 +405,25 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
         text(scene, f.label, label, colors.primary, 13.0, true);
         match &field.control {
             Control::Text => input_box(scene, f.control, field, focused, &app.preedit, colors),
-            Control::Value => text(
-                scene,
-                f.control,
-                field.text.as_str(),
-                colors.primary,
-                14.0,
-                false,
-            ),
+            Control::Value => {
+                let shown = if field.key == "path" {
+                    fit_path(&field.text, f.control[2])
+                } else {
+                    field.text.clone()
+                };
+                text(scene, f.control, shown, colors.primary, 14.0, false)
+            }
             Control::Repository(options) => {
                 let mut box_rect = [f.control[0], f.control[1], f.control[2], INPUT];
                 box_rect[2] -= 104.0;
-                input_box(scene, box_rect, field, focused, &app.preedit, colors);
+                // Not being edited, the folder reads as a short path that keeps its end.
+                if focused {
+                    input_box(scene, box_rect, field, focused, &app.preedit, colors);
+                } else {
+                    let mut shown = field.clone();
+                    shown.text = fit_path(&field.text, box_rect[2] - 2.0 * GUTTER);
+                    input_box(scene, box_rect, &shown, focused, &app.preedit, colors);
+                }
                 if let Some(a) = f.aux {
                     if focused && form.on_choose {
                         shape(scene, a, CLEAR, colors.chrome.accent, 8.0, 0.0);
@@ -437,15 +460,11 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
                     text(scene, label, o.label.as_str(), colors.primary, 14.0, true);
                     let badge_w = o.badge.as_ref().map_or(0.0, |b| option_width(b));
                     if let Some(detail) = &o.detail {
+                        let room = (r[2] - 10.0 - 150.0 - badge_w - 12.0).max(0.0);
                         text(
                             scene,
-                            [
-                                label[0] + 150.0,
-                                r[1],
-                                (r[2] - 10.0 - 150.0 - badge_w - 12.0).max(0.0),
-                                r[3],
-                            ],
-                            detail.as_str(),
+                            [label[0] + 150.0, r[1], room, r[3]],
+                            fit_path(detail, room),
                             colors.muted,
                             13.0,
                             false,
@@ -622,7 +641,11 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
                                 (r[2] - 34.0 - 150.0 - badge_w - 12.0).max(0.0),
                                 r[3],
                             ],
-                            detail.as_str(),
+                            &if detail.starts_with('/') {
+                                fit_path(detail, (r[2] - 34.0 - 150.0 - badge_w - 12.0).max(0.0))
+                            } else {
+                                detail.clone()
+                            },
                             colors.muted,
                             13.0,
                             false,

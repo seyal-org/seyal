@@ -112,8 +112,16 @@ impl App {
         } else {
             "name"
         };
+        // The folder is in the box already: say what is wrong with it, not where it is.
+        let shown = if message.ends_with("is not a Git repository") {
+            "This folder is not a Git repository.".to_owned()
+        } else if message.ends_with("is not a folder that exists") {
+            "This folder does not exist.".to_owned()
+        } else {
+            panels::plain(message, 300)
+        };
         if let Some(at) = form.fields.iter().position(|f| f.key == key) {
-            form.fields[at].error = Some(panels::plain(message, 300));
+            form.fields[at].error = Some(shown);
             form.focus_field(at);
         }
         self.announce(format!("Error. {message}"));
