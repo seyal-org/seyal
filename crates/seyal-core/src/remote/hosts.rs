@@ -154,7 +154,7 @@ impl State {
             return;
         }
         if let Ok(b) = serde_json::to_vec_pretty(&h.profiles) {
-            let r = crate::private::write(&d.join("hosts.json"), &b);
+            let r = crate::private::write_durable(&d.join("hosts.json"), &b);
             *crate::sync::LockExt::locked(&self.hosts_write_error) =
                 r.err().map(|e| format!("{:?}", e.kind()));
         }

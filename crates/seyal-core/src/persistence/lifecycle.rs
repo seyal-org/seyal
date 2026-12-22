@@ -162,6 +162,8 @@ impl Runtime {
         }
         let keys = self.st.keys.locked().take_drop_report();
         told.extend(keys.map(|w| ("keys", w)));
+        let privacy = self.st.redact_store.locked().take_drop_report();
+        told.extend(privacy.map(|w| ("privacy", w)));
         for (store, why) in told {
             self.emit(
                 "store.frozen_change_dropped",
@@ -401,6 +403,7 @@ impl Runtime {
                 let work_frozen = self.work.locked().store.frozen.clone();
                 let more_frozen = self.more.store.locked().frozen.clone();
                 let keys_frozen = self.st.keys.locked().frozen.clone();
+                let privacy_frozen = self.st.redact_store.locked().frozen.clone();
                 let frozen: Vec<Value> = [
                     (
                         "layout",
@@ -415,6 +418,10 @@ impl Runtime {
                         or_poisoned(self.rx.hosts.is_poisoned(), self.rx.hosts_frozen.clone()),
                     ),
                     ("keys", or_poisoned(self.st.keys.is_poisoned(), keys_frozen)),
+                    (
+                        "privacy",
+                        or_poisoned(self.st.redact_store.is_poisoned(), privacy_frozen),
+                    ),
                 ]
                 .into_iter()
                 .filter_map(|(store, why)| {
@@ -444,6 +451,8 @@ impl Runtime {
                 failing.extend(hosts_err.map(|e| json!({"store": "hosts", "error": e})));
                 let keys_err = self.st.keys.locked().write_error.clone();
                 failing.extend(keys_err.map(|e| json!({"store": "keys", "error": e})));
+                let privacy_err = self.st.redact_store.locked().write_error.clone();
+                failing.extend(privacy_err.map(|e| json!({"store": "privacy", "error": e})));
                 for (name, e) in self.st.side_writes.locked().iter() {
                     failing.push(json!({"store": name, "error": e}));
                 }

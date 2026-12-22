@@ -119,6 +119,9 @@ struct Override {
     preset: Option<String>,
 }
 
+/// Schema of `keybindings.json` (`store_schema`); schema 0 is the bare list written before it.
+const STORE_SCHEMA: u32 = 1;
+
 #[derive(Default)]
 pub struct Registry {
     /// Bindings from the config file (None: a default switched off). Not persisted; the file is
@@ -251,11 +254,18 @@ impl Registry {
 
     pub fn load(dir: Option<&Path>) -> Registry {
         let file = dir.map(|d| d.join("keybindings.json"));
-        let items: Vec<Override> = file
-            .as_ref()
-            .and_then(|f| std::fs::read(f).ok())
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default();
+        // Through the versioned store: a bare list from before the envelope loads as schema 0, a
+        // damaged file is set aside (listed by `core.health`), and an unreadable or newer one
+        // freezes saving so the next change cannot replace it.
+        let (loaded, status) = match &file {
+            Some(f) => {
+                let (items, st) =
+                    crate::store_schema::open_as::<Vec<Override>>(f, STORE_SCHEMA, &|_, p| Some(p));
+                (items.unwrap_or_default(), st)
+            }
+            None => Default::default(),
+        };
+        let items = loaded;
         let mut user = BTreeMap::new();
         let mut presets = BTreeMap::new();
         let mut dropped = Vec::new();
@@ -312,7 +322,7 @@ impl Registry {
             file,
             dropped,
             write_error: None,
-            frozen: None,
+            frozen: status.frozen,
             change_dropped: false,
             drop_reported: false,
         }
@@ -351,11 +361,9 @@ impl Registry {
                 preset: self.presets.get(&(c.clone(), k.clone())).cloned(),
             })
             .collect();
-        if let Ok(b) = serde_json::to_vec_pretty(&items) {
-            self.write_error = crate::private::write(f, &b)
-                .err()
-                .map(|e| format!("{:?}", e.kind()));
-        }
+        self.write_error = crate::store_schema::write_value(f, STORE_SCHEMA, &items)
+            .err()
+            .map(|e| format!("{:?}", e.kind()));
     }
 
     pub fn export(&self, prefixes: &[String]) -> Value {
