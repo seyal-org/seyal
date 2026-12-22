@@ -263,8 +263,8 @@ fn shell_quote(path: &Path) -> String {
 /// suggest names only this session's service, never the others and their shells.
 fn upgrade_failure(error: &ClientError, exe: &Path, session: Option<&str>) -> String {
     let next = match error {
-        ClientError::Service(e) if e.code == "busy" => {
-            "Finish or stop the running job, then relaunch. Stopping or restarting the older service ends its shells, so do that only if it is acceptable.".to_owned()
+        ClientError::Service(e) if e.code == "busy" && e.message.contains("job(s) running") => {
+            "Finish or stop the running jobs, then relaunch. Stopping or restarting the older service ends its shells, so do that only if it is acceptable.".to_owned()
         }
         ClientError::Service(e)
             if e.code == "not_found" && e.message.contains("no live sessions") =>
@@ -679,10 +679,13 @@ mod tests {
             r"'/tmp/it'\''s $HOME/seyal-term'"
         );
 
-        let busy = ClientError::Service(seyal_protocol::ErrorBody::new("busy", "1 job(s) running"));
+        let busy = ClientError::Service(seyal_protocol::ErrorBody::new(
+            "busy",
+            "1 job(s) running; jobs are not handed off. Wait for them or use core.stop restart (a cold restart)",
+        ));
         let busy = upgrade_failure(&busy, exe, None);
         assert!(
-            busy.contains("Finish or stop the running job, then relaunch."),
+            busy.contains("Finish or stop the running jobs, then relaunch."),
             "{busy}"
         );
         assert!(
@@ -690,6 +693,18 @@ mod tests {
             "{busy}"
         );
         assert!(!busy.contains("--stop-all"), "{busy}");
+
+        // A full worker pool also answers `busy`, but no job is to blame: use the generic advice.
+        let pool = ClientError::Service(seyal_protocol::ErrorBody::new(
+            "busy",
+            "the worker pool is full (8 running, 64 queued)",
+        ));
+        let pool = upgrade_failure(&pool, exe, None);
+        assert!(!pool.contains("running jobs"), "{pool}");
+        assert!(
+            pool.contains("Do not stop it unless you are willing to end its shells"),
+            "{pool}"
+        );
     }
 
     #[cfg(feature = "embedded")]
