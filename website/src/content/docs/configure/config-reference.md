@@ -184,6 +184,17 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `core.restore` | `"on"` | When Seyal's background service starts, recreate the saved layout with fresh shells. |
 | `core.restore_card` | `true` | After a restart, ask once whether to start each program that can be resumed. Nothing starts unless you choose it. |
 
+### Kubernetes
+
+These settings are not shown in the Settings window. See [Kubernetes contexts](/terminal/connecting-machines/#kubernetes-contexts). **Not in release 2026.12.16.**
+
+| Key | Default | Use |
+| --- | --- | --- |
+| `kube.kubectl_path` | `"kubectl"` | The kubectl Seyal runs to list your contexts. A name found on PATH, or a full path. Seyal only runs `kubectl config view`, which reads local files and never contacts a cluster. **Not in release 2026.12.16.** |
+| `kube.kubeconfig` | `""` | Kubeconfig files to read, separated by `:` as in `KUBECONFIG`. `~/` means your home folder. Empty uses `KUBECONFIG` from Seyal's environment, else `~/.kube/config`. **Not in release 2026.12.16.** |
+| `kube.tools` | `"kubectl,k9s,helm,oc"` | Programs whose context Seyal reads from their environment when one is running in a pane. Separate names with commas. Add the cluster tools you use. **Not in release 2026.12.16.** |
+| `kube.context_env` | `""` | Environment variables that name the context in your setup, separated by commas. Seyal checks them before the kubeconfig's current context. Empty: none. **Not in release 2026.12.16.** |
+
 ### Limits
 
 Set these limits in the config file. The development Settings window exposes some, including timeline limits under Advanced. (**Not in release 2026.12.16**) See [Customize](/configure/customize/#what-only-the-config-file-can-do).
