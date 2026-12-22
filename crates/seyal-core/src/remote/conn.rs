@@ -179,11 +179,19 @@ impl Runtime {
         self.open_master(p, &ctl, &format!("{}.err", p.id), "900", to)
     }
 
-    /// The sign-in test for an unmanaged profile: a master on a private control path used only
-    /// for this call, opened with `-N` (no remote command) and closed again at once. It proves
-    /// the link, the host key and authentication without leaving anything in a remote audit log
-    /// beyond the sign-in itself.
+    /// The sign-in test for an unmanaged profile, which runs no remote command. When the user's
+    /// own connection sharing (their ssh config's ControlMaster) is already up for the host, that
+    /// is the answer: it may hold a sign-in BatchMode cannot repeat (MFA). Otherwise a master on a
+    /// private control path used only for this call is opened with `-N` and closed again at once;
+    /// its short ControlPersist ends it even if the close fails.
     pub(crate) fn link_test(&self, p: &Profile, to: Duration) -> Result<(), (Fail, String)> {
+        // census: host.connect
+        let mut users = crate::childenv::command(ssh::program());
+        users.args(ssh::argv(p, None, 5, &["-O", "check"]));
+        if matches!(crate::remote::run(users, None, Duration::from_secs(8)), Ok(o) if o.status == Some(0))
+        {
+            return Ok(());
+        }
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let ctl = self
@@ -191,7 +199,7 @@ impl Runtime {
             .ctl_dir()
             .map_err(|e| (Fail::Other, e))?
             .join(format!("{}.t{n}.sock", p.id));
-        let r = self.open_master(p, &ctl, &format!("{}.t{n}.err", p.id), "no", to);
+        let r = self.open_master(p, &ctl, &format!("{}.t{n}.err", p.id), "5", to);
         if r.is_ok() {
             let _ = exit_master(p, &ctl);
         }

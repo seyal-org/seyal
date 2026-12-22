@@ -25,6 +25,7 @@ const TOKENS: &[&str] = &[
     "remote::exec(",
     "remote::read_file(",
     "remote::write_file_run(",
+    "command(program())",
 ];
 
 /// Tokens that build a remote `seyalctl` command; only searched under `src/remote` (elsewhere
@@ -96,15 +97,68 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// The lines of a source file that count: up to its first test module.
+/// The lines of a source file that count: up to its first inline test module (`mod x {`). A
+/// declaration of a test module in its own file (`mod x_tests;`) does not end the scan.
 fn live_lines(text: &str) -> Vec<&str> {
     let lines: Vec<&str> = text.lines().collect();
     let end = lines
         .windows(2)
-        .position(|w| w[0].trim() == "#[cfg(test)]" && w[1].contains("mod "))
+        .position(|w| w[0].trim() == "#[cfg(test)]" && w[1].contains("mod ") && w[1].contains('{'))
         .unwrap_or(lines.len());
     lines[..end].to_vec()
 }
+
+/// A function signature line (its own name may contain a token, as in `fn transport(`).
+fn is_signature(code: &str) -> bool {
+    let code = code
+        .trim_start_matches("pub(crate) ")
+        .trim_start_matches("pub(super) ")
+        .trim_start_matches("pub ");
+    code.starts_with("fn ")
+}
+
+/// Core files that name remote actions as literals, outside the files that dispatch them
+/// (`remote/calls.rs`, `runtime/call.rs`) and the census itself: (file, count, why). A file that
+/// calls one of them for another action is listed in `census::DELEGATES`; the rest name them as
+/// registry data. A new literal fails until it is listed here.
+const CORE_LITERALS: &[(&str, usize, &str)] = &[
+    ("src/access.rs", 16, "target and scope tables"),
+    (
+        "src/agents/mod.rs",
+        2,
+        "delegates: agent.list/agent.get with host_id",
+    ),
+    (
+        "src/grant_work.rs",
+        2,
+        "delegates: a grant ending closes its forwards and connections",
+    ),
+    ("src/integrations.rs", 2, "grant profile data"),
+    ("src/policy.rs", 1, "dispatch rule for remote.open_session"),
+    (
+        "src/policy_retry.rs",
+        34,
+        "idempotency and cancellation tables",
+    ),
+    ("src/policy_table.rs", 18, "effect and sensitivity tables"),
+    ("src/presentation.rs", 1, "action description"),
+    ("src/profiles.rs", 2, "grant profile data"),
+    (
+        "src/remote/modes.rs",
+        3,
+        "delegates: remote.open_url, remote.fetch_open, compose.call",
+    ),
+    ("src/remote/specs.rs", 13, "action specs"),
+    ("src/runtime/sessions.rs", 1, "event payload"),
+    ("src/runtime/specs/tools.rs", 4, "action specs"),
+    ("src/untargeted.rs", 1, "untargeted action list"),
+    ("src/work/flow.rs", 1, "delegates: files.* with host_id"),
+    (
+        "src/work_review.rs",
+        3,
+        "delegates: inbox.list/dismiss/snooze/restore",
+    ),
+];
 
 fn is_test_file(p: &Path) -> bool {
     let name = p.file_name().unwrap().to_string_lossy();
@@ -154,7 +208,13 @@ fn every_core_remote_command_site_is_listed() {
                 }
             }
             let code = line.trim_start();
-            if code.starts_with("//") || code.contains("fn ") {
+            if code.contains("command(\"ssh\"") || code.contains("Command::new(\"ssh\"") {
+                unmarked.push(format!(
+                    "{rel}:{}: starts ssh by name; use ssh::program()",
+                    i + 1
+                ));
+            }
+            if code.starts_with("//") || is_signature(code) {
                 continue;
             }
             let hit = TOKENS.iter().any(|t| line.contains(t))
@@ -185,6 +245,46 @@ fn every_core_remote_command_site_is_listed() {
     assert!(
         stale.is_empty(),
         "REMOTE_COMMANDS rows that no code site names: {stale:?}"
+    );
+}
+
+#[test]
+fn core_literals_of_remote_actions_are_counted() {
+    let mut files = Vec::new();
+    rust_files(&crate_dir().join("src"), &mut files);
+    files.sort();
+    let mut got: Vec<(String, usize)> = Vec::new();
+    for f in &files {
+        if is_test_file(f) {
+            continue;
+        }
+        let rel = f.strip_prefix(crate_dir()).unwrap().display().to_string();
+        if matches!(
+            rel.as_str(),
+            "src/remote/calls.rs" | "src/runtime/call.rs" | "src/remote/census.rs"
+        ) {
+            continue;
+        }
+        let text = std::fs::read_to_string(f).unwrap();
+        let lines = live_lines(&text);
+        let n: usize = census::actions()
+            .iter()
+            .map(|a| {
+                let lit = format!("\"{a}\"");
+                lines.iter().map(|l| l.matches(&lit).count()).sum::<usize>()
+            })
+            .sum();
+        if n > 0 {
+            got.push((rel, n));
+        }
+    }
+    let want: Vec<(String, usize)> = CORE_LITERALS
+        .iter()
+        .map(|(f, n, _)| (f.to_string(), *n))
+        .collect();
+    assert_eq!(
+        got, want,
+        "Core files naming remote actions changed: a call into one for another action is a delegate (add it to census::DELEGATES and the docs); then update CORE_LITERALS"
     );
 }
 

@@ -232,6 +232,7 @@ pub struct SshTransport {
 
 impl Transport for SshTransport {
     fn run(&self, command: &str, input: Option<&[u8]>, timeout: Duration) -> R<Output> {
+        // census: helper (SshTransport: its callers carry the action)
         let mut c = crate::childenv::command(program());
         c.args(&self.args).arg(command);
         run(c, input, timeout)

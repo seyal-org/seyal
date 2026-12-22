@@ -1,5 +1,8 @@
 //! The census of everything Seyal runs over ssh (CONN-001, #446): each action that can touch a
-//! remote machine and the exact command or ssh request it makes. Nothing else may reach a remote.
+//! saved host or ssh destination and the exact command or ssh request it makes, and the actions
+//! that reach one only by calling a listed action (`DELEGATES`). Nothing else may reach a saved
+//! host or ssh destination. (Git remotes reached by agent git actions are not ssh hosts of Seyal's
+//! and are outside this table.)
 //!
 //! `docs/runtime.md` and the website security page carry this table word for word, and
 //! `tests/remote_census.rs` keeps them equal. That test also scans the source for the tokens that
@@ -78,8 +81,14 @@ pub const REMOTE_COMMANDS: &[RemoteCommand] = &[
     row(
         "host.connect",
         NoCommand,
-        "ssh <base> -o ControlMaster=yes -o ControlPersist=no -N -f -- <dest>, then ssh <base> -O exit -- <dest>",
-        "unmanaged profile: a sign-in test on a private, temporary control path",
+        "ssh <user-base> -O check -- <dest>",
+        "unmanaged profile: is your own ssh connection sharing (ControlMaster) already up for it",
+    ),
+    row(
+        "host.connect",
+        NoCommand,
+        "ssh <base> -o ControlMaster=yes -o ControlPersist=5 -N -f -- <dest>, then ssh <base> -O exit -- <dest>",
+        "unmanaged profile otherwise: a sign-in test on a private, temporary control path",
     ),
     row(
         "host.status",
@@ -115,7 +124,7 @@ pub const REMOTE_COMMANDS: &[RemoteCommand] = &[
         "forward.close",
         NoCommand,
         "ssh -F /dev/null <base> -O cancel -L|-R <spec> -- <dest>",
-        "",
+        "also when the grant that opened the forward ends",
     ),
     row("host.check", Command, CHECK_PROBE, ""),
     row(
@@ -139,8 +148,8 @@ pub const REMOTE_COMMANDS: &[RemoteCommand] = &[
     row(
         "host.api",
         Command,
-        "<method> '<params>'",
-        "with forward_id: sent as a protocol call over the forwarded seyald socket, not as an ssh command",
+        "core.restrict '<limits>', then <method> '<params>'",
+        "with forward_id: protocol calls over the forwarded seyald socket, not ssh commands; core.restrict only for a limited caller",
     ),
     row(
         "host.ports",
@@ -241,6 +250,10 @@ pub const PLACEHOLDERS: &[(&str, &str)] = &[
         "<base>",
         "-o BatchMode=yes -o ConnectTimeout=<s> [-o ServerAliveInterval=<n> -o ServerAliveCountMax=3] [-p <port>] [-i <identity> -o IdentitiesOnly=yes] [-J <jump>] -a|-A -x -o ForwardX11=no [-o ClearAllForwardings=yes] [-o ControlPath=<private socket>]",
     ),
+    (
+        "<user-base>",
+        "`<base>` without `-o ControlPath`: your ssh config's own ControlPath applies",
+    ),
     ("<dest>", "`[user@]host` of the saved profile"),
     ("<host>", "the destination given to the action"),
     ("<part>", "the partial upload, `<remote_path>.seyal-part`"),
@@ -249,6 +262,50 @@ pub const PLACEHOLDERS: &[(&str, &str)] = &[
         "ssh -a -x -o ForwardX11=no -o ClearAllForwardings=yes -o BatchMode=yes -o ConnectTimeout=<s> -o ServerAliveInterval=15 -- <host>",
     ),
     ("<sha256>", crate::remote::ssh::SHA_CMD),
+];
+
+/// An action that reaches a saved host only by calling a listed action, which then runs the
+/// listed command. Its own code builds no ssh run.
+pub struct Delegate {
+    pub action: &'static str,
+    pub via: &'static str,
+    pub when: &'static str,
+}
+
+const fn via(action: &'static str, via: &'static str, when: &'static str) -> Delegate {
+    Delegate { action, via, when }
+}
+
+pub const DELEGATES: &[Delegate] = &[
+    via(
+        "remote.open_url",
+        "forward.open",
+        "a URL on a saved host: opens a loopback forward",
+    ),
+    via(
+        "remote.fetch_open",
+        "host.copy_from",
+        "downloads the file, then opens it here",
+    ),
+    via(
+        "compose.call",
+        "host.api",
+        "an item that lives on another host",
+    ),
+    via("files.list", "host.api", "with host_id"),
+    via("files.preview", "host.api", "with host_id"),
+    via("files.select", "host.api", "with host_id"),
+    via("inbox.list", "host.api", "with hosts"),
+    via("inbox.dismiss", "host.api", "with host_id"),
+    via("inbox.snooze", "host.api", "with host_id"),
+    via("inbox.restore", "host.api", "with host_id"),
+    via("agent.list", "host.api", "with host_id"),
+    via("agent.get", "host.api", "with host_id"),
+    via(
+        "(a grant ends)",
+        "forward.close, host.disconnect",
+        "a revoked or expired grant's forwards and connections are closed; no remote command",
+    ),
 ];
 
 /// Text of one markdown table cell: pipes escaped, wrapped in a code span when asked.
@@ -277,10 +334,26 @@ pub fn markdown() -> Vec<String> {
         ));
     }
     out.push(String::new());
+    out.push("| Action | Reaches the host through | When |".to_string());
+    out.push("|---|---|---|".to_string());
+    for d in DELEGATES {
+        let action = if d.action.starts_with('(') {
+            d.action.to_string()
+        } else {
+            format!("`{}`", d.action)
+        };
+        let vias: Vec<String> = d.via.split(", ").map(|v| format!("`{v}`")).collect();
+        out.push(format!(
+            "| {action} | {} | {} |",
+            vias.join(", "),
+            cell(d.when, false)
+        ));
+    }
+    out.push(String::new());
     out.push("| Placeholder | Stands for |".to_string());
     out.push("|---|---|".to_string());
     for (k, v) in PLACEHOLDERS {
-        let words = matches!(*k, "<dest>" | "<host>" | "<part>");
+        let words = matches!(*k, "<dest>" | "<host>" | "<part>" | "<user-base>");
         out.push(format!("| `{k}` | {} |", cell(v, !words)));
     }
     out
@@ -318,5 +391,15 @@ mod tests {
             format!("head -c {} -- '<path>'", crate::remote::MAX_READ + 1)
         );
         assert_eq!(crate::remote::copy::PART, ".seyal-part");
+        let listed = actions();
+        for d in DELEGATES {
+            for v in d.via.split(", ") {
+                assert!(
+                    listed.contains(&v),
+                    "{} goes through unlisted {v}",
+                    d.action
+                );
+            }
+        }
     }
 }

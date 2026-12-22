@@ -150,6 +150,22 @@ fn live_connection_status_forwards_and_idle_pane_run_no_remote_command() {
     );
     ok(&r, "host.status", json!({"host_id": u}));
     ok(&r, "host.disconnect", json!({"host_id": u}));
+    // Its sign-in test leaves no ssh running, and a refused host key is still reported as such.
+    assert_eq!(
+        common_ssh_masters(),
+        0,
+        "the unmanaged sign-in test left an ssh master running"
+    );
+    let bad = add(
+        &r,
+        "quiet-forged",
+        "forgedbox",
+        json!({"managed_control": false}),
+    );
+    let e = r
+        .call("host.connect", json!({"host_id": bad}))
+        .expect_err("a forged host key must be refused");
+    assert_eq!(e.code, "host_key", "{}", e.message);
     assert_eq!(
         l.exec_log()[before..],
         [] as [String; 0],
@@ -177,6 +193,33 @@ fn live_connection_status_forwards_and_idle_pane_run_no_remote_command() {
         "0",
         "the remote shell history holds something nobody typed"
     );
+
+    // The history check can fail: what a person types does reach it.
+    let (pane, session) = open_pane(&r, &h, &a);
+    wait_until("the second login shell", 20, || {
+        l.exec_log().len() > before + 1
+    });
+    std::thread::sleep(Duration::from_secs(1));
+    ok(
+        &r,
+        "session.send_text",
+        json!({"session": session, "text": "echo census-typed\n"}),
+    );
+    std::thread::sleep(Duration::from_secs(1));
+    ok(&r, "pane.close", json!({"pane": pane, "confirm": true}));
+    wait_until("the typed command in the remote history", 20, || {
+        l.remote("cat /home/tester/.bash_history 2>/dev/null")
+            .contains("echo census-typed")
+    });
+}
+
+/// Sign-in test masters still running on this machine (they carry ControlPersist=5).
+fn common_ssh_masters() -> usize {
+    std::process::Command::new("pgrep")
+        .args(["-f", "ControlPersist=5"])
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).lines().count())
+        .unwrap_or(0)
 }
 
 #[test]
