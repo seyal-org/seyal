@@ -623,6 +623,18 @@ impl Runtime {
         }
         v["lifecycle_state"] = json!(action_state);
         v["lifecycle_source"] = json!(action_source);
+        if action_state.to_string_lower() == "blocked" && !exited {
+            let mut prompt = crate::agents::blocked_prompt(&text, v["detection"]["rule"].as_str());
+            // The configured secrets are masked as well as the patterns the manifest knows.
+            if let Some(lines) = prompt["lines"].as_array_mut() {
+                for l in lines {
+                    if let Some(t) = l.as_str() {
+                        *l = json!(self.redact_text(t));
+                    }
+                }
+            }
+            v["blocked_prompt"] = prompt;
+        }
         v["submission_settled"] = json!(submission_settled);
         v["submission"] =
             json!(

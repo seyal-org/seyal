@@ -53,6 +53,9 @@ pub const WAITING_METHODS: &[&str] = &[
     "job.match",
     "request.wait",
     "agent.wait",
+    "agent.await",
+    // Waits up to 5 s for a delivery that is writing its text before it stops the agent.
+    "agent.task_cancel",
     "agent.prompt",
     "agent.cancel",
     "agent.wait_regex",

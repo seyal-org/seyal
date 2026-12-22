@@ -198,7 +198,25 @@ impl Runtime {
         if has_session_context {
             env.push(("SEYAL_SESSION".into(), session.into()));
             if let Some(cli) = crate::platform::process::cli_path() {
+                // A path that survives an app move or update, and one `seyalctl` on PATH.
+                let (cli, bin) = crate::cli_link::stable(self.st.dir.as_deref(), &cli);
                 env.push(("SEYAL_CLI".into(), cli));
+                if let Some(bin) = bin {
+                    let inherited = env
+                        .iter()
+                        .rev()
+                        .find(|(k, _)| k == "PATH")
+                        .map(|(_, v)| std::ffi::OsString::from(v))
+                        .or_else(|| std::env::var_os("PATH"))
+                        .unwrap_or_default();
+                    let mut dirs = vec![bin];
+                    dirs.extend(std::env::split_paths(&inherited));
+                    if let Ok(joined) = std::env::join_paths(dirs)
+                        && let Some(joined) = joined.to_str()
+                    {
+                        env.push(("PATH".into(), joined.into()));
+                    }
+                }
             }
         }
         let scoped_spawn = !uncredentialed && crate::pane_spawn::origin().is_some();

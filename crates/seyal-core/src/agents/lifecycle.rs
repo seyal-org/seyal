@@ -22,7 +22,13 @@ use crate::{
 };
 
 /// Delegation states that still wait on the child.
-const LIVE_TASK: &[&str] = &["running", "queued", "cancel_requested"];
+const LIVE_TASK: &[&str] = &[
+    "running",
+    "queued",
+    "cancel_requested",
+    "waiting",
+    "blocked",
+];
 
 /// Where `agent.start` puts the new agent.
 #[derive(Deserialize, Default, Clone)]

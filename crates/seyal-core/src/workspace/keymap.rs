@@ -527,6 +527,20 @@ impl Runtime {
         let scope = self.action_scope(method)?;
         let mut params = serde_json::Map::new();
         if caller.allows_action(method) && crate::access::spawn_source(caller).is_some() {
+            // A pane token must say what to run; until the context does, that is what is missing.
+            let ctx = Value::Object(context.clone());
+            if crate::orch_view::explicit_intent(method, &ctx).is_some() {
+                return Some((
+                    "needs_context",
+                    "needs argv: say what to run".to_owned(),
+                    Some("argv".to_owned()),
+                ));
+            }
+            for k in ["argv", "text"] {
+                if let Some(v) = named(k) {
+                    params.insert(k.to_owned(), v.clone());
+                }
+            }
             let by_agent = crate::agents::spawn::decided_by_spawn(method);
             let key = match method {
                 "tab.create" => Some("workspace"),

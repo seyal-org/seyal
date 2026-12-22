@@ -894,6 +894,30 @@ description = "Send or fetch data too big for one message."
 group = "Advanced tools"
 visibility = "automation"
 
+["agent.guide"]
+title = "Orchestration Guide"
+description = "How an agent drives other agents and panes here."
+group = "Advanced tools"
+visibility = "automation"
+
+["agent.task"]
+title = "Give a Task to an Agent"
+description = "Send work to an agent and follow it."
+group = "Advanced tools"
+visibility = "automation"
+
+["agent.await"]
+title = "Wait for Tasks"
+description = "Wait for the tasks you gave to finish."
+group = "Advanced tools"
+visibility = "automation"
+
+["agent.task_cancel"]
+title = "Cancel a Task"
+description = "Stop a task and what its agent started."
+group = "Advanced tools"
+visibility = "automation"
+
 ["agent.handovers"]
 title = "List Handovers"
 description = "List tasks handed between agents."

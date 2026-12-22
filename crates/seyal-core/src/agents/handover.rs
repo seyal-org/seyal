@@ -33,7 +33,7 @@ impl Runtime {
         })
     }
 
-    fn git_state(&self, dir: &str) -> Result<String, crate::proto::ErrorBody> {
+    pub(super) fn git_state(&self, dir: &str) -> Result<String, crate::proto::ErrorBody> {
         let d = std::path::Path::new(dir);
         if !d.is_absolute() || !d.is_dir() {
             return Err(err(
@@ -95,7 +95,11 @@ impl Runtime {
                 format!("delegation depth is limited to {MAX_DEPTH}"),
             ));
         }
-        if self.x_inner(|i| i.tasks.len()) >= MAX_TASKS {
+        if self.x_inner(|i| {
+            super::task_table::evict_finished(i);
+            i.tasks.len()
+        }) >= MAX_TASKS
+        {
             return Err(err("busy", "too many delegation tasks"));
         }
         let ctx = &p["context"];
@@ -194,6 +198,7 @@ impl Runtime {
                     summary: sanitize(task_text.lines().next().unwrap_or(""), 120, false),
                     delivery: "queued".into(),
                     kind: "handover",
+                    ext: None,
                 },
             );
             id
@@ -261,22 +266,61 @@ impl Runtime {
         let (agent, session, text) = (agent.to_string(), session.to_string(), text.to_string());
         self.life.spawn("seyal-handover", move |life| {
             let end = std::time::Instant::now() + Duration::from_secs(secs);
+            // A task that is cancelled, past its deadline or otherwise ended is never delivered:
+            // the status is read and claimed under one lock, right before the text is written.
             let mark = |rt: &Arc<Runtime>, status: &str, delivery: &str| {
                 if let Some(t) = &task {
                     rt.x_inner(|i| {
-                        if let Some(x) = i.tasks.get_mut(t)
-                            && x.status == "queued"
+                        let Some(x) = i.tasks.get_mut(t) else { return };
+                        if super::task::is_terminal(&x.status) {
+                            return;
+                        }
+                        if x.status == "queued"
+                            || (x.status == "running" && x.delivery == "delivering")
                         {
                             x.status = status.into();
-                            x.delivery = delivery.into();
-                        } else if let Some(x) = i.tasks.get_mut(t) {
-                            x.delivery = delivery.into();
+                        }
+                        x.delivery = delivery.into();
+                    });
+                }
+            };
+            let still_wanted = |rt: &Arc<Runtime>| match &task {
+                None => true,
+                Some(t) => rt.x_inner(|i| {
+                    i.tasks
+                        .get(t)
+                        .is_some_and(|x| !super::task::is_terminal(&x.status))
+                }),
+            };
+            let claim = |rt: &Arc<Runtime>| match &task {
+                None => true,
+                Some(t) => rt.x_inner(|i| match i.tasks.get_mut(t) {
+                    Some(x) if x.status == "queued" => {
+                        x.status = "running".into();
+                        x.delivery = "delivering".into();
+                        true
+                    }
+                    _ => false,
+                }),
+            };
+            let unclaim = |rt: &Arc<Runtime>| {
+                if let Some(t) = &task {
+                    rt.x_inner(|i| {
+                        if let Some(x) = i.tasks.get_mut(t)
+                            && x.status == "running"
+                            && x.delivery == "delivering"
+                        {
+                            x.status = "queued".into();
+                            x.delivery = "queued".into();
                         }
                     });
                 }
             };
             loop {
                 let Some(rt) = weak.upgrade() else { return };
+                if !still_wanted(&rt) {
+                    return;
+                }
                 if grant.as_ref().is_some_and(|g| !rt.grant_alive(g)) {
                     mark(&rt, "undelivered", "refused");
                     return;
@@ -295,6 +339,9 @@ impl Runtime {
                     .and_then(|s| s.human_idle())
                     .is_some_and(|d| d < HUMAN_GRACE);
                 if idle && !human_busy {
+                    if !claim(&rt) {
+                        return;
+                    }
                     match rt.ext_prompt(
                         json!({"agent": agent, "text": text}),
                         Some(&session),
@@ -315,7 +362,10 @@ impl Runtime {
                                 || matches!(
                                     e.code.as_str(),
                                     "human_active" | "blocked" | "not_ready"
-                                ) => {}
+                                ) =>
+                        {
+                            unclaim(&rt)
+                        }
                         Err(e) if matches!(e.code.as_str(), "agent_replaced" | "not_found") => {
                             mark(&rt, "undelivered", "agent_gone");
                             return;

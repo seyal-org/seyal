@@ -404,6 +404,7 @@ impl Runtime {
             self.x_inner(|i| {
                 if let Some(t) = i.tasks.get_mut(t)
                     && t.child_session == sid
+                    && !super::task::is_terminal(&t.status)
                 {
                     t.status = if confirmed {
                         "cancelled"

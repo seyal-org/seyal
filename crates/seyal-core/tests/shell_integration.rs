@@ -393,7 +393,16 @@ fn a_pane_token_cannot_reach_an_unrelated_pane_and_dies_with_its_session() {
         "token.issue",
         json!({"label":"x","kind":"agent","subject":"x","scopes":["read"],"ttl_secs":60}),
     );
-    denied(&mut c, "layout.get", json!({}));
+    // The layout is cut to the pane itself and what it started: no other pane, no full model.
+    let own = c.call("layout.get", json!({})).unwrap();
+    assert!(own.get("model").is_none(), "{own}");
+    let panes: Vec<_> = own["panes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["pane"].clone())
+        .collect();
+    assert_eq!(panes, vec![json!(pa)], "{own}");
     // The CLI does the same exchange: `agent report` for its own pane.
     let out = Command::new(env!("CARGO_BIN_EXE_seyalctl"))
         .env("SEYAL_SOCKET", &sock)

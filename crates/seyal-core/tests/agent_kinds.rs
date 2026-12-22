@@ -98,10 +98,10 @@ fn a_fictional_kind_registers_its_mcp_server_from_its_manifest_entry() {
     m.kinds.extend(extra.kinds);
     assert!(registrable(&m).contains(&"zeta".to_string()));
 
-    let launch = Some(vec!["/opt/seyal-mcp".to_string()]);
+    let launch = Some(vec!["/bin/sh".to_string()]);
     let (o, cmd) = register_in(&m, "zeta", true, launch.clone());
     assert_eq!(o, Outcome::Registered, "dry run reports the plan");
-    assert_eq!(cmd[1..], ["attach", "seyal", "--", "/opt/seyal-mcp"]);
+    assert_eq!(cmd[1..], ["attach", "seyal", "--", "/bin/sh"]);
     assert!(!state.exists(), "a dry run registers nothing");
 
     assert_eq!(
@@ -111,12 +111,19 @@ fn a_fictional_kind_registers_its_mcp_server_from_its_manifest_entry() {
     assert!(
         std::fs::read_to_string(&state)
             .unwrap()
-            .starts_with("seyal -- /opt/seyal-mcp")
+            .starts_with("seyal -- /bin/sh")
     );
     // The program lists what it was given, so a second run finds the server and does nothing.
     assert_eq!(
-        register_in(&m, "zeta", false, launch).0,
+        register_in(&m, "zeta", false, launch.clone()).0,
         Outcome::AlreadyRegistered
+    );
+    // A registration naming a program that is gone is reported, not taken for a working one.
+    std::fs::write(&state, "seyal -- /nonexistent-seyal-dir/seyal-mcp\n").unwrap();
+    let (stale, _) = register_in(&m, "zeta", false, launch.clone());
+    assert!(
+        matches!(&stale, Outcome::Failed(m) if m.contains("no longer exists")),
+        "{stale:?}"
     );
     // A kind with no registration form fails plainly instead of guessing one.
     assert!(matches!(
@@ -217,6 +224,8 @@ fn setup_previews_the_active_profile_without_running_it_and_requires_consent() {
     let setup = |args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_seyalctl"))
             .env("SEYAL_SOCKET", &socket)
+            // The test binary sits in target/, which setup refuses by default.
+            .env("SEYAL_MCP_ALLOW_BUILD_PATH", "1")
             .env_remove("SEYAL_TOKEN")
             .env_remove("SEYAL_PANE_TOKEN")
             .args(["setup", "zeta"])
@@ -585,7 +594,10 @@ fn screen_markers_live_only_in_the_built_in_rules() {
     walk(&src, &mut files);
     for f in files {
         let rel = f.strip_prefix(&src).unwrap().to_string_lossy().into_owned();
-        if rel == "agents/manifest/generic_rules.rs" || rel.ends_with("tests.rs") {
+        if rel == "agents/manifest/generic_rules.rs"
+            || rel == "agents/manifest/kind_rules.rs"
+            || rel.ends_with("tests.rs")
+        {
             continue;
         }
         let text = std::fs::read_to_string(&f).unwrap();

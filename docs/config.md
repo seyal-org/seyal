@@ -314,6 +314,8 @@ See [consent hardening](design/consent-hardening.md), [security](security.md) an
 | `agents.autodetect` | `true` | app data | Automatically create agent records when processes matching the manifest appear in a pane |
 | `agents.auto_tab_cap` | `4` | app data | Agents started with placement auto split the pane until the tab holds this many panes, then open a new tab (0: never open one for that reason) |
 | `agents.auto_scheme` | `"longest_side"` | app data | Where an auto-placed agent splits: the longer side of the focused pane (a grid), or the tab's own insertion scheme |
+| `agents.max_parallel_turns` | `4` | app data | Most tasks one orchestrating agent tree may have running at once; more needs a person's approval |
+| `agents.command_path` | `""` | app data | Directories (comma-separated or JSON array of absolute paths) searched first for an agent's program, before this app's PATH and the PATH your login shell reports |
 | `agents.spawn_max_children` | `4` | app data | Most panes, sessions and agents a tool inside a pane may start below it; more needs a person's approval |
 | `agents.spawn_max_depth` | `2` | app data | Deepest spawn tree a tool inside a pane may create; deeper needs a person's approval |
 | `agent.human_grace_secs` | `3` | app data | Automation waits this long after a person last typed |

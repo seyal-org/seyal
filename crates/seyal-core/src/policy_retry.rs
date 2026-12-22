@@ -33,7 +33,9 @@ pub(super) const IDEMPOTENCY: &[(Idempotency, &[&str])] = &[
             "agent.describe",
             "agent.discover",
             "agent.explain",
+            "agent.await",
             "agent.get",
+            "agent.guide",
             "agent.handovers",
             "agent.inbox",
             "agent.list",
@@ -340,6 +342,8 @@ pub(super) const IDEMPOTENCY: &[(Idempotency, &[&str])] = &[
             "agent.delegate",
             "agent.delegation_result",
             "agent.handover",
+            "agent.task",
+            "agent.task_cancel",
             "agent.interrupt",
             "agent.keys",
             "agent.mail_grant",
@@ -585,8 +589,10 @@ pub(super) const IDEMPOTENCY: &[(Idempotency, &[&str])] = &[
 /// The call, its wait, or the delivery it arranges ends at the action's own time limit parameter.
 /// What it started may go on where the action says so (`session.run` stops waiting, not the command).
 pub(super) const DEADLINE: &[&str] = &[
+    "agent.await",
     "agent.cancel",
     "agent.handover",
+    "agent.task",
     "agent.prompt",
     "agent.wait",
     "browser.events",
@@ -680,6 +686,7 @@ pub(super) const RUNS_TO_END: &[&str] = &[
     "agent.answer",
     "agent.attach",
     "agent.close",
+    "agent.task_cancel",
     "agent.delegation_result",
     "agent.focus",
     "agent.interrupt",
