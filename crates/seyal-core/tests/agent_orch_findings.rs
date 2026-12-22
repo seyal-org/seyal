@@ -77,3 +77,32 @@ fn focusing_an_agent_in_another_workspace_shows_it() {
         json!({"pane": a["pane"], "confirm": true}),
     );
 }
+
+/// Spaces inside a row stay: joining wrapped rows must not make words run into a marker.
+#[test]
+fn words_that_only_run_together_when_squashed_are_not_a_marker() {
+    for screen in [
+        "I'll fold the design into the PR\n> ",
+        "moved the catalog into place\n> ",
+        "fn working(x: u8) {}\n> ",
+        "the design\ninto the PR\n> ",
+    ] {
+        assert_eq!(observed(screen), State::Idle, "{screen:?}");
+    }
+}
+
+/// A wrapped marker shows (and fingerprints) only the rows it spans, not what scrolls by.
+#[test]
+fn a_wrapped_prompt_keeps_its_fingerprint_while_output_scrolls() {
+    let store = Store::default();
+    let a = store
+        .active
+        .detect("generic", "old one\nDo you want\nto proceed?\n1. Yes\n");
+    let b = store.active.detect(
+        "generic",
+        "other\nnew output\nDo you want\nto proceed?\n1. Yes\n",
+    );
+    assert_eq!(a.state, "blocked");
+    assert_eq!(a.fingerprint, b.fingerprint);
+    assert!(a.evidence.iter().all(|l| !l.contains("old one")));
+}
