@@ -438,6 +438,8 @@ Set these limits in the config file. Some also appear in Settings, such as the t
 | `browser.max_instances` | `4` | app data | Most agent browsers open at once |
 | `jobs.retention_secs` | `3600` | app data | How long a finished job and its log are kept (a job may override) |
 | `mux.minimum_pane_cells` | `8` | app data | Minimum width and height for pane resize operations |
+| `remote.activity_max_bytes` | `4194304` | app data | Largest size of `remote-activity.jsonl` (64 KiB to 64 MiB); oldest entries dropped first (**Not in release 2026.12.16**) |
+| `remote.activity_max_days` | `90` | app data | Days an entry of `remote-activity.jsonl` is kept (1 to 3650) (**Not in release 2026.12.16**) |
 | `remote.ssh_config_path` | `""` | app data | OpenSSH client config that `host.import_ssh_config` reads when no path is given (empty: `~/.ssh/config`). A file other than `~/.ssh/config` is passed to ssh with `-F` when an imported host connects (**Not in release 2026.12.16**) |
 | `remote.stale_secs` | `60` | app data | A remote host not heard from for this long is reported stale |
 | `term.bell_min_interval_ms` | `1000` | app data | Minimum gap between bell announcements per session |
