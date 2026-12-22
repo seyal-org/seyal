@@ -490,8 +490,15 @@ fn an_agent_that_stops_when_asked_confirms_and_the_task_reads_cancelled() {
             .then_some(())
     });
     let r = ok(&rt, "agent.task_cancel", json!({"task": t}));
-    assert_eq!(r["order"][0]["confirmed"], true, "{r}");
-    assert_eq!(r["status"], "cancelled", "{r}");
+    assert_eq!(r["order"][0]["requested"], true, "{r}");
+    // Confirmed within the call's own window on an idle machine; on a loaded one the stand-in
+    // stops a little later and the task driver confirms it. Either way the agent really stopped:
+    // the record says confirmed (a driver that gave up after its window records confirmed false).
+    let v = until("the task reads cancelled and confirmed", || {
+        let v = await_rt(&rt, &t, 100);
+        (v["status"] == "cancelled" && v["cancel"]["confirmed"] == true).then_some(v)
+    });
+    assert_eq!(v["cancel"]["confirmed"], true, "{v}");
 }
 
 #[test]
@@ -1318,4 +1325,61 @@ fn a_yes_the_pane_gate_spent_comes_back_when_the_call_fails_before_anything_ran(
         );
     }
     assert_eq!(requests(&rt), seen, "nobody was asked again");
+}
+
+#[test]
+fn a_yes_spent_at_the_pane_gate_comes_back_on_every_early_failure() {
+    let rt = Runtime::new();
+    let sock = tmp_sock(rt.clone());
+    ok(
+        &rt,
+        "settings.set",
+        json!({"key":"agents.spawn_max_children","value":1}),
+    );
+    let mut c = orchestrator(&rt, &sock);
+    call(
+        &mut c,
+        "agent.task",
+        json!({"new": new_child("e1"), "task": "a"}),
+    );
+    let variants = [
+        (
+            "verify is a command this pane token may not run",
+            "agent.task",
+            json!({"new": new_child("e4"), "task": "b", "verify": {"command": "true"}}),
+            "job.start",
+        ),
+        (
+            "the name is taken (refused inside agent.start)",
+            "agent.start",
+            new_child("e1"),
+            "e1",
+        ),
+    ];
+    for (what, method, params, mentions) in variants {
+        let e = c.call(method, params.clone()).unwrap_err().to_string();
+        assert!(
+            e.starts_with("approval_required"),
+            "{what}: asked first: {e}"
+        );
+        ok(
+            &rt,
+            "request.answer",
+            json!({"id": request_in(&e), "approve": true}),
+        );
+        let seen = requests(&rt);
+        for _ in 0..2 {
+            let e = c.call(method, params.clone()).unwrap_err().to_string();
+            assert!(
+                !e.starts_with("approval_required"),
+                "{what}: the yes came back, nobody is asked again: {e}"
+            );
+            assert!(
+                e.starts_with("denied") || e.starts_with("conflict"),
+                "{what}: the intended refusal: {e}"
+            );
+            assert!(e.contains(mentions), "{what}: names {mentions}: {e}");
+        }
+        assert_eq!(requests(&rt), seen, "{what}: no new request");
+    }
 }

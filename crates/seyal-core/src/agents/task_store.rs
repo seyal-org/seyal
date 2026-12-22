@@ -15,6 +15,15 @@ use crate::runtime::Runtime;
 static TASKS_IO: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 impl Runtime {
+    /// Runs `f` while no task record is being written. A handoff takes this before it gives up
+    /// the state-directory claim (lock order: `TASKS_IO`, then the claim, as in `persist_task`),
+    /// so a write that passed its ownership check finishes before ownership ends. Nothing that
+    /// holds `TASKS_IO` calls back into a handoff, so this cannot deadlock.
+    pub(crate) fn with_tasks_io<R>(f: impl FnOnce() -> R) -> R {
+        let _io = TASKS_IO.lock().unwrap_or_else(|e| e.into_inner());
+        f()
+    }
+
     fn tasks_file(&self) -> Option<std::path::PathBuf> {
         self.st
             .dir
@@ -50,6 +59,10 @@ impl Runtime {
         use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
         let Some(dir) = file.parent() else { return };
         let _io = TASKS_IO.lock().unwrap_or_else(|e| e.into_inner());
+        // Ownership can change while this waits for the writer (a handoff took the directory).
+        if !self.owns_state_dir() {
+            return;
+        }
         if std::fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)

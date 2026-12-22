@@ -721,6 +721,9 @@ fn every_action_that_can_block_on_a_timeout_is_a_waiting_method_or_a_reviewed_ex
 /// `wait`), with the actions it can hold a caller in. A new file with such a site fails the test
 /// until someone lists it and says which actions block; each listed action must then be a waiting
 /// method or a reviewed exclusion. Internal sites (a child reaped, a lifecycle join) list none.
+// `agent.task_cancel` waits up to 5 s with a `thread::sleep` poll in agents/task.rs (plus 1.5 s for
+// each `agent.cancel` it sends, which itself waits to see the agent stop), which no needle below
+// matches; it is in WAITING_METHODS (the waiting pool) for that reason, so it is not listed here.
 const WAIT_SITES: &[(&str, &[&str])] = &[
     // The browser actions wait inside the seyal-browser crate (a DevTools reply, the event feed);
     // browser.open, navigate, wait, events and pick are waiting methods for that reason.

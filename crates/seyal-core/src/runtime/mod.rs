@@ -292,7 +292,7 @@ pub fn screen_text(s: &Screen) -> String {
     out
 }
 
-/// `core.health.state_lock` after another process took the directory during a failed handoff.
+/// What `core.health.state_lock` says after another process took the directory during a failed handoff.
 const STATE_LOST: &str = "lost: another process took the state directory during a handoff";
 
 impl Runtime {
@@ -338,7 +338,7 @@ impl Runtime {
 
     /// Use the runtime's standard state directory for layout and settings persistence. Takes no
     /// lock on it (see [`Runtime::with_state`]); a program that can meet another owner of the
-    /// default state must use [`Runtime::try_with_default_state`].
+    /// default state must use [`Runtime::try_with_default_state`]. Keeps no task file either.
     pub fn with_default_state() -> Arc<Runtime> {
         Self::with_state(Some(Self::default_state_file()))
     }
@@ -352,7 +352,9 @@ impl Runtime {
     /// A runtime on `state_file`'s directory with NO claim on it: embedders and tests that open
     /// the same files twice (to model a restart) keep working. The daemon, the term service and
     /// `--local` use [`Runtime::try_with_state`], which is what keeps two processes off one
-    /// directory.
+    /// directory. Because it claims nothing it also keeps no task file: `agent.task` records are
+    /// neither read back nor written (`runs/tasks.jsonl` belongs to the runtime that holds the
+    /// claim).
     pub fn with_state(state_file: Option<std::path::PathBuf>) -> Arc<Runtime> {
         Self::build_with_state(state_file, None)
     }
@@ -746,7 +748,8 @@ impl Runtime {
                 .frozen
                 .get_or_insert_with(|| HANDED_OFF.into());
         }
-        *self.state_lock.locked() = None;
+        // A task record that passed its ownership check is written before ownership ends.
+        Self::with_tasks_io(|| *self.state_lock.locked() = None);
     }
 
     /// True while this runtime may write the files of its state directory that hold one owner's
@@ -757,7 +760,8 @@ impl Runtime {
     pub(crate) fn owns_state_dir(&self) -> bool {
         match &*self.state_lock.locked() {
             Some(crate::statelock::Claim::Held(_)) => true,
-            Some(crate::statelock::Claim::Unavailable(why)) => why != STATE_LOST,
+            Some(crate::statelock::Claim::Unavailable(_)) => true,
+            Some(crate::statelock::Claim::Lost) => false,
             None => false,
         }
     }
@@ -767,6 +771,7 @@ impl Runtime {
         match &*self.state_lock.locked() {
             Some(crate::statelock::Claim::Held(_)) => "held".into(),
             Some(crate::statelock::Claim::Unavailable(why)) => why.clone(),
+            Some(crate::statelock::Claim::Lost) => STATE_LOST.into(),
             None => "not claimed".into(),
         }
     }
@@ -809,8 +814,7 @@ impl Runtime {
             }
             Err(e) => {
                 eprintln!("seyal: {}", e.message);
-                *self.state_lock.locked() =
-                    Some(crate::statelock::Claim::Unavailable(STATE_LOST.into()));
+                *self.state_lock.locked() = Some(crate::statelock::Claim::Lost);
             }
         }
     }

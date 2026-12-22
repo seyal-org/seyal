@@ -212,8 +212,8 @@ impl Runtime {
         let covered = crate::pane_spawn::call_was_approved();
         let limits = (enforce && !covered).then_some((max_depth, max_children, max_parallel));
         match place(self, limits) {
-            // A yes the pane-spawn gate spent for this call is given back by the same rule.
-            Ok(id) => Ok((id, crate::pane_spawn::gate_yes())),
+            // A yes the pane-spawn gate spent is given back by the gate itself.
+            Ok(id) => Ok((id, None)),
             Err(why) if why.starts_with("busy:") => Err(err("busy", why)),
             Err(why) => match self.pane_spawn_approval_id("agent.task", p)? {
                 crate::approvals::SpawnApproval::Spent(yes) => match place(self, None) {
@@ -386,6 +386,7 @@ impl Runtime {
             p,
         )?;
         let started = std::cell::Cell::new(false);
+        crate::pane_spawn::clear_started();
         let res = (|| -> CallResult {
             let ctx = &p["context"];
             let packs_more = ctx["recap"] == true
@@ -475,6 +476,7 @@ impl Runtime {
                     let r = self.ext_call("agent.start", sp)?;
                     // From here a program ran: a failure no longer gives the yes back.
                     started.set(true);
+                    crate::pane_spawn::mark_started();
                     placement = json!({"pane": r["pane"], "tab": r["tab"], "placement": p["new"]["placement"]});
                     if cwd.is_none() {
                         cwd = r["worktree"]["path"].as_str().map(String::from);
@@ -621,6 +623,7 @@ impl Runtime {
             // The yes comes back only if nothing ran; a program that started used it.
             if let Some(yes) = spent
                 && !started.get()
+                && !crate::pane_spawn::started()
             {
                 self.pane_spawn_refund(&yes);
             }
@@ -1309,25 +1312,6 @@ impl Runtime {
 
     // ------------------------------------------------------------------ cancel
 
-    fn descendants_deepest_first(&self, root: &str) -> Vec<String> {
-        let a = self.agents.locked();
-        let mut out: Vec<(usize, String)> = vec![];
-        let mut stack = vec![(root.to_string(), 0usize)];
-        while let Some((n, d)) = stack.pop() {
-            for k in a
-                .values()
-                .filter(|x| x.parent.as_deref() == Some(n.as_str()))
-            {
-                if out.len() < 64 {
-                    out.push((d + 1, k.name.clone()));
-                    stack.push((k.name.clone(), d + 1));
-                }
-            }
-        }
-        out.sort_by_key(|x| std::cmp::Reverse(x.0));
-        out.into_iter().map(|x| x.1).collect()
-    }
-
     /// Stops the work of a delivered task: what its agent started (children first, deepest first),
     /// then the agent. Only tasks given from inside that subtree, and the named one, are marked;
     /// tasks other callers gave the same agent are reported and left alone. Returns what was done
@@ -1472,12 +1456,28 @@ impl Runtime {
             Was::Delivering | Was::Delivered => {}
         }
         let (order, left) = self.stop_work(id, tree);
+        // What the stop came to for the task's own agent. When it was confirmed in this call the
+        // agent's cancel already marked the task cancelled; the record still says so.
+        let child_confirmed = self
+            .x_inner(|i| i.tasks.get(id).map(|t| t.child.clone()))
+            .and_then(|c| {
+                order
+                    .iter()
+                    .find(|o| o["agent"] == c.as_str())
+                    .map(|o| o["confirmed"] == true)
+            });
         self.x_inner(|i| {
-            if let Some(t) = i.tasks.get_mut(id).filter(|t| !is_terminal(&t.status))
+            if let Some(t) = i.tasks.get_mut(id)
                 && let Some(e) = t.ext.as_mut()
-                && e.cancel.is_none()
+                && (e.cancel.is_none() || child_confirmed == Some(true))
+                && (!is_terminal(&t.status) || t.status == "cancelled")
             {
-                e.cancel = Some(json!({"requested_ms": now_ms()}));
+                let mut c = e.cancel.clone().unwrap_or_else(|| json!({}));
+                c["requested_ms"] = c["requested_ms"].as_u64().unwrap_or(now_ms()).into();
+                if let Some(ok) = child_confirmed.filter(|ok| *ok) {
+                    c["confirmed"] = json!(ok);
+                }
+                e.cancel = Some(c);
             }
         });
         self.persist_task(id);

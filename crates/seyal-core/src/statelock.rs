@@ -27,6 +27,9 @@ pub enum Claim {
     /// created, or the filesystem has no locks): the runtime starts as before, unprotected, and
     /// says so (stderr and `core.health.state_lock`).
     Unavailable(String),
+    /// Another process took the directory while this runtime had let go of it for a live handoff
+    /// that did not happen: its files are the other process's, and this runtime writes none of them.
+    Lost,
 }
 
 /// Takes the lock for `dir`; `Err` only when another live process holds it.
