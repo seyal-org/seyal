@@ -50,6 +50,10 @@ impl Runtime {
         use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
         let Some(dir) = file.parent() else { return };
         let _io = TASKS_IO.lock().unwrap_or_else(|e| e.into_inner());
+        // Ownership can change while this waits for the writer (a handoff took the directory).
+        if !self.owns_state_dir() {
+            return;
+        }
         if std::fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)

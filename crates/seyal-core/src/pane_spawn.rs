@@ -88,26 +88,57 @@ thread_local! {
     static ORIGIN: RefCell<Option<Origin>> = const { RefCell::new(None) };
 }
 
+/// What a call under the pane-spawn gate knows about the yes that covers it.
+#[derive(Default)]
+struct GateCall {
+    approved: bool,
+    /// The request whose yes the gate spent for this call.
+    yes: Option<String>,
+    /// A program was started (a PTY was forked) by this call.
+    started: bool,
+}
+
 thread_local! {
-    static APPROVED_CALL: RefCell<(bool, Option<String>)> = const { RefCell::new((false, None)) };
+    static APPROVED_CALL: RefCell<GateCall> = RefCell::new(GateCall::default());
 }
 
 /// True while a call runs that a person's yes already covered (a redeemed approval, or a retry
 /// that consumed one): limits inside it are not asked about a second time.
 pub(crate) fn call_was_approved() -> bool {
-    APPROVED_CALL.with(|c| c.borrow().0)
+    APPROVED_CALL.with(|c| c.borrow().approved)
 }
 
-/// The request whose yes the gate spent for the call that runs now, if it spent one, so a call
-/// that fails before anything started can give it back.
-pub(crate) fn gate_yes() -> Option<String> {
-    APPROVED_CALL.with(|c| c.borrow().1.clone())
+/// Says that a program was started: a yes spent for this call is spent for good.
+pub(crate) fn mark_started() {
+    APPROVED_CALL.with(|c| c.borrow_mut().started = true);
 }
 
-struct ApprovedCall((bool, Option<String>));
+/// Whether this call has started a program, and the same thing reset: `x_task` clears it before it
+/// starts anything, so a stale flag from an earlier call on this thread never counts.
+pub(crate) fn started() -> bool {
+    APPROVED_CALL.with(|c| c.borrow().started)
+}
+pub(crate) fn clear_started() {
+    APPROVED_CALL.with(|c| c.borrow_mut().started = false);
+}
+
+struct ApprovedCall(GateCall);
 impl ApprovedCall {
-    fn set(v: bool, yes: Option<String>) -> ApprovedCall {
-        ApprovedCall(APPROVED_CALL.with(|c| c.replace((v, yes))))
+    fn set(approved: bool, yes: Option<String>) -> ApprovedCall {
+        ApprovedCall(APPROVED_CALL.with(|c| {
+            c.replace(GateCall {
+                approved,
+                yes,
+                started: false,
+            })
+        }))
+    }
+    /// The yes to give back: the gate spent one and nothing was started.
+    fn unused_yes(&self) -> Option<String> {
+        APPROVED_CALL.with(|c| {
+            let c = c.borrow();
+            c.yes.clone().filter(|_| !c.started)
+        })
     }
 }
 impl Drop for ApprovedCall {
@@ -438,14 +469,38 @@ impl Runtime {
         }
         drop(serial);
         // A call a person's yes covered is not asked about again by what it does inside.
-        let _approved = ApprovedCall::set(approved || consumed.is_some(), consumed);
-        with_origin(&self.pane_tree, origin, || self.call(method, p))
+        let approved_call = ApprovedCall::set(approved || consumed.is_some(), consumed);
+        let result = with_origin(&self.pane_tree, origin, || self.call(method, p));
+        // Any early failure before a program started (a refusal, a bad parameter, a taken name, a
+        // failed fork) gives the person's yes back: they are not asked twice for nothing.
+        if result.is_err()
+            && let Some(yes) = approved_call.unused_yes()
+        {
+            self.pane_spawn_refund(&yes);
+        }
+        result
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_spent_yes_is_given_back_only_while_no_program_has_started() {
+        let call = ApprovedCall::set(true, Some("r7".into()));
+        assert_eq!(call.unused_yes().as_deref(), Some("r7"));
+        mark_started();
+        assert_eq!(
+            call.unused_yes(),
+            None,
+            "a program ran: the yes is spent for good"
+        );
+        clear_started();
+        assert_eq!(call.unused_yes().as_deref(), Some("r7"));
+        drop(call);
+        assert!(!call_was_approved(), "the previous state is back");
+    }
 
     #[test]
     fn overlapping_restored_resumes_keep_one_incumbent_and_its_pane_tree_record() {

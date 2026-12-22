@@ -212,8 +212,8 @@ impl Runtime {
         let covered = crate::pane_spawn::call_was_approved();
         let limits = (enforce && !covered).then_some((max_depth, max_children, max_parallel));
         match place(self, limits) {
-            // A yes the pane-spawn gate spent for this call is given back by the same rule.
-            Ok(id) => Ok((id, crate::pane_spawn::gate_yes())),
+            // A yes the pane-spawn gate spent is given back by the gate itself.
+            Ok(id) => Ok((id, None)),
             Err(why) if why.starts_with("busy:") => Err(err("busy", why)),
             Err(why) => match self.pane_spawn_approval_id("agent.task", p)? {
                 crate::approvals::SpawnApproval::Spent(yes) => match place(self, None) {
@@ -386,6 +386,7 @@ impl Runtime {
             p,
         )?;
         let started = std::cell::Cell::new(false);
+        crate::pane_spawn::clear_started();
         let res = (|| -> CallResult {
             let ctx = &p["context"];
             let packs_more = ctx["recap"] == true
@@ -475,6 +476,7 @@ impl Runtime {
                     let r = self.ext_call("agent.start", sp)?;
                     // From here a program ran: a failure no longer gives the yes back.
                     started.set(true);
+                    crate::pane_spawn::mark_started();
                     placement = json!({"pane": r["pane"], "tab": r["tab"], "placement": p["new"]["placement"]});
                     if cwd.is_none() {
                         cwd = r["worktree"]["path"].as_str().map(String::from);
@@ -621,6 +623,7 @@ impl Runtime {
             // The yes comes back only if nothing ran; a program that started used it.
             if let Some(yes) = spent
                 && !started.get()
+                && !crate::pane_spawn::started()
             {
                 self.pane_spawn_refund(&yes);
             }

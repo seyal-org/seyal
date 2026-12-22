@@ -1319,3 +1319,53 @@ fn a_yes_the_pane_gate_spent_comes_back_when_the_call_fails_before_anything_ran(
     }
     assert_eq!(requests(&rt), seen, "nobody was asked again");
 }
+
+#[test]
+fn a_yes_spent_at_the_pane_gate_comes_back_on_every_early_failure() {
+    let rt = Runtime::new();
+    let sock = tmp_sock(rt.clone());
+    ok(
+        &rt,
+        "settings.set",
+        json!({"key":"agents.spawn_max_children","value":1}),
+    );
+    let mut c = orchestrator(&rt, &sock);
+    call(
+        &mut c,
+        "agent.task",
+        json!({"new": new_child("e1"), "task": "a"}),
+    );
+    let variants = [
+        (
+            "verify is a command this pane token may not run",
+            "agent.task",
+            json!({"new": new_child("e4"), "task": "b", "verify": {"command": "true"}}),
+        ),
+        (
+            "the name is taken (refused inside agent.start)",
+            "agent.start",
+            new_child("e1"),
+        ),
+    ];
+    for (what, method, params) in variants {
+        let e = c.call(method, params.clone()).unwrap_err().to_string();
+        assert!(
+            e.starts_with("approval_required"),
+            "{what}: asked first: {e}"
+        );
+        ok(
+            &rt,
+            "request.answer",
+            json!({"id": request_in(&e), "approve": true}),
+        );
+        let seen = requests(&rt);
+        for _ in 0..2 {
+            let e = c.call(method, params.clone()).unwrap_err().to_string();
+            assert!(
+                !e.starts_with("approval_required"),
+                "{what}: the yes came back, nobody is asked again: {e}"
+            );
+        }
+        assert_eq!(requests(&rt), seen, "{what}: no new request");
+    }
+}
