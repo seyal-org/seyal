@@ -201,3 +201,35 @@ fn the_card_can_be_turned_off_and_a_pane_already_typed_into_is_not_offered() {
     app.offer_resume(&data);
     assert!(app.confirm.is_none(), "the person already took the pane");
 }
+
+#[test]
+fn a_service_restart_says_shells_ended_and_claims_the_layout_only_when_panes_came_back() {
+    let (mut app, _session) = restored_window();
+    app.service_restarted = true;
+    // Nothing read yet: the shells ended is all that is known.
+    assert_eq!(
+        app.restart_banner(),
+        Some("Service restarted · shells ended")
+    );
+    let sessions = app.call("session.list", json!({}));
+    app.restore_notices.update(&sessions);
+    assert_eq!(
+        app.restart_banner(),
+        Some("Service restarted · shells ended · layout restored")
+    );
+    app.dismiss_restart_banner();
+    assert_eq!(app.restart_banner(), None);
+}
+
+#[test]
+fn a_restored_ssh_pane_never_claims_the_connection_resumed() {
+    let (mut app, session) = restored_window();
+    // Core marks a pane whose saved location was a remote host.
+    let mut sessions = app.call("session.list", json!({}));
+    sessions[0]["previous_host"] = json!("build box");
+    app.restore_notices.update(&sessions);
+    let kind = app.restore_notices.kind(&session).unwrap();
+    assert_eq!(kind, restore_notice::Kind::RestoredRemote);
+    let words = kind.text();
+    assert!(words.contains("connection ended") && words.contains("starts a new session"));
+}

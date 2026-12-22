@@ -28,6 +28,23 @@ impl App {
 }
 
 impl App {
+    /// The banner line after the service ran again under an open window. It says what ended and,
+    /// only when panes really came back, that the layout did.
+    pub(super) fn restart_banner(&self) -> Option<&'static str> {
+        self.service_restarted
+            .then_some(if self.restore_notices.any_shown() {
+                "Service restarted · shells ended · layout restored"
+            } else {
+                "Service restarted · shells ended"
+            })
+    }
+
+    pub(super) fn dismiss_restart_banner(&mut self) {
+        if std::mem::take(&mut self.service_restarted) {
+            self.force_dirty = true;
+        }
+    }
+
     /// After a poll: when panes came back with a program that can be resumed, ask once, on its
     /// own card, and only while nothing else is asking. `data` is what the poll read.
     pub(super) fn offer_resume(&mut self, data: &Value) {

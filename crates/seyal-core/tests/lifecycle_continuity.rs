@@ -197,3 +197,112 @@ fn restore_off_leaves_nothing_restored_and_the_summary_says_so() {
     assert_eq!(sum["fresh_shells"], 0);
     rt.shutdown(Duration::from_secs(5));
 }
+
+// ---- a daemon killed under a window, then started again, on a private socket --------------------
+
+use std::process::{Child, Command, Stdio};
+
+fn start_daemon(sock: &Path, state: &Path) -> Child {
+    Command::new(env!("CARGO_BIN_EXE_seyald"))
+        .arg(sock)
+        .env("SEYAL_STATE_DIR", state)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap()
+}
+
+fn pid_alive(pid: i32) -> bool {
+    // SAFETY: signal 0 only tests for existence.
+    unsafe { libc::kill(pid, 0) == 0 }
+}
+
+#[test]
+fn after_a_daemon_kill_and_restart_the_layout_is_back_with_new_shells_and_nothing_rerun() {
+    use seyal_client::Client;
+    let d = common::unique_dir("continuity-kill");
+    let sock = d.join("core.sock");
+    let pidfile = d.join("shell.pid");
+    let runs = d.join("runs.txt");
+    let mut daemon = start_daemon(&sock, &d);
+    common::wait_ready(&sock);
+    let mut c = Client::connect(&sock).unwrap();
+    let ws = c.call("workspace.create", json!({"name": "w"})).unwrap()["workspace"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let script = format!(
+        "echo $$ > {}; echo run >> {}; exec sleep 600",
+        pidfile.display(),
+        runs.display()
+    );
+    let tab = c
+        .call(
+            "tab.create",
+            json!({"workspace": ws, "argv": ["/bin/sh", "-c", script]}),
+        )
+        .unwrap();
+    let session = tab["session"].as_str().unwrap().to_string();
+    wait_file(&runs);
+    let old_pid = loop {
+        if let Ok(s) = std::fs::read_to_string(&pidfile)
+            && let Ok(p) = s.trim().parse::<i32>()
+        {
+            break p;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    assert_eq!(
+        c.call("session.list", json!({})).unwrap()[0]["continuity"],
+        "live"
+    );
+
+    daemon.kill().unwrap();
+    daemon.wait().unwrap();
+    // The orphan hangs up with its terminal: observable, not assumed.
+    let end = std::time::Instant::now() + Duration::from_secs(30);
+    while pid_alive(old_pid) {
+        assert!(
+            std::time::Instant::now() < end,
+            "the old shell outlived its terminal"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // The pane was a saved SSH location: the restored shell is local, and must say so.
+    let layout = d.join("layout.json");
+    let mut v: Value = serde_json::from_slice(&std::fs::read(&layout).unwrap()).unwrap();
+    v["model"]["panes"][0]["saved_host"] =
+        json!({"id": "h1", "label": "build box", "endpoint": "build.example.invalid"});
+    std::fs::write(&layout, serde_json::to_vec(&v).unwrap()).unwrap();
+
+    let mut daemon = start_daemon(&sock, &d);
+    common::wait_ready(&sock);
+    let mut fresh = Client::connect(&sock).unwrap();
+    let rows = fresh.call("session.list", json!({})).unwrap();
+    let row = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["session"] == session)
+        .unwrap();
+    assert_eq!(row["continuity"], "restored_layout", "{row}");
+    assert_eq!(row["origin"], "restored");
+    assert_eq!(row["previous_host"], "build box", "{row}");
+    let sum = fresh.call("restore.summary", json!({})).unwrap();
+    assert_eq!(
+        (
+            sum["tabs"].clone(),
+            sum["fresh_shells"].clone(),
+            sum["live"].clone()
+        ),
+        (json!(1), json!(1), json!(0)),
+        "{sum}"
+    );
+    // The old command did not run again and its process id was not carried over.
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(std::fs::read_to_string(&runs).unwrap().lines().count(), 1);
+    assert!(!pid_alive(old_pid));
+    fresh.call("core.stop", json!({})).ok();
+    let _ = daemon.wait();
+}

@@ -613,6 +613,9 @@ struct App {
     /// The programs offered for resuming and the card now shown; asked once per window.
     restore_offer: Option<(restore_offer::Offer, usize)>,
     restore_offered: bool,
+    /// The service ran again while this window was open: its shells ended (#147). Until a key or
+    /// click.
+    service_restarted: bool,
     /// The layout could not be read, or the service is slow to start: shown on the banner line until a read works.
     layout_notice: Option<String>,
     /// The start-up layout bootstrap running on a thread (service-backed windows), until

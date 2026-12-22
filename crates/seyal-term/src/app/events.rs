@@ -537,14 +537,17 @@ impl ApplicationHandler<UserEvent> for App {
                 if event.state == ElementState::Pressed
                     && !hints::is_modifier_key(&event.logical_key) =>
             {
+                self.dismiss_restart_banner();
                 self.dismiss_hints();
             }
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
                 ..
+            } => {
+                self.dismiss_restart_banner();
+                self.dismiss_hints();
             }
-            | WindowEvent::MouseWheel { .. }
-            | WindowEvent::Focused(false) => self.dismiss_hints(),
+            WindowEvent::MouseWheel { .. } | WindowEvent::Focused(false) => self.dismiss_hints(),
             _ => {}
         }
         match e {

@@ -161,6 +161,7 @@ impl App {
             restore_notices: Default::default(),
             restore_offer: None,
             restore_offered: false,
+            service_restarted: false,
             layout_notice: None,
             layout_boot: None,
             update_notice: None,

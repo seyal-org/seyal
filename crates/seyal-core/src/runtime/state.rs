@@ -466,7 +466,13 @@ impl Runtime {
                     .filter(|(id, _)| want.as_ref().is_none_or(|w| id.to_lowercase() == *w || model.session_names.get(*id).is_some_and(|n| n.to_lowercase().contains(w.as_str()))))
                     .map(|(id, session)| {
                         let md = meta.get(id).cloned().unwrap_or_default();
-                        json!({"session":id,"name":model.session_names.get(id),"generation":session.generation(),
+                        // A restored pane that used to be a remote connection: the new shell is
+                        // local, and the old connection is not resumed. Said by name, not guessed.
+                        let previous_host = (md.origin == Some("restored"))
+                            .then(|| model.panes.iter().find(|p| p.session == *id)
+                                .and_then(|p| p.saved_host.as_ref().map(|h| h.label.clone())))
+                            .flatten();
+                        json!({"session":id,"previous_host":previous_host,"name":model.session_names.get(id),"generation":session.generation(),
                             "origin":md.origin.unwrap_or("created"),
                             "continuity":crate::persistence::lifecycle::continuity_of(md.origin, with_record.contains(id)),"note":md.note,"host":md.host,
                             "saved_host_id":md.saved_host_id,"saved_host_label":md.saved_host_label,

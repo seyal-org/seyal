@@ -346,6 +346,7 @@ impl App {
         if restarts != self.seen_restarts {
             // A different service run: its terminals are new ones, whatever their ids.
             self.seen_restarts = restarts;
+            self.service_restarted = true;
             self.themed_sessions.clear();
             self.pane_sizes.clear();
             self.generation.clear();
@@ -939,6 +940,7 @@ impl App {
             } else {
                 self.layout_notice
                     .as_deref()
+                    .or_else(|| self.restart_banner())
                     .or_else(|| self.health.text())
                     .or(self.update_notice.as_deref())
             }

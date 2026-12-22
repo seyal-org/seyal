@@ -34,6 +34,9 @@ pub(crate) const DISMISS_LABEL: &str = "Dismiss";
 pub(crate) enum Kind {
     /// The layout came back; the shell is new and the original program ended.
     RestoredLayout,
+    /// The pane used to be an SSH connection. The new shell is local; connecting again is a new
+    /// session, never a continuation.
+    RestoredRemote,
     /// The person asked for a command to be started again here; it is a new process.
     RestartedShell,
     /// A program that could be resumed is not running; resuming is the person's choice.
@@ -41,8 +44,9 @@ pub(crate) enum Kind {
 }
 
 impl Kind {
-    fn parse(continuity: &str) -> Option<Self> {
+    fn parse(continuity: &str, previous_host: bool) -> Option<Self> {
         match continuity {
+            "restored_layout" | "agent_unavailable" if previous_host => Some(Self::RestoredRemote),
             "restored_layout" => Some(Self::RestoredLayout),
             "restarted_shell" => Some(Self::RestartedShell),
             "agent_unavailable" => Some(Self::AgentUnavailable),
@@ -55,6 +59,9 @@ impl Kind {
     pub(crate) fn text(self) -> &'static str {
         match self {
             Self::RestoredLayout => "Restored layout · the original program ended · fresh shell",
+            Self::RestoredRemote => {
+                "Restored layout · the SSH connection ended · this is a local shell · connecting again starts a new session"
+            }
             Self::RestartedShell => "Restarted on your request · a new process, not the original",
             Self::AgentUnavailable => {
                 "Restored layout · the agent is not running · resuming is your choice"
@@ -79,7 +86,10 @@ impl Notices {
             .into_iter()
             .flatten()
             .filter_map(|s| {
-                let kind = Kind::parse(s["continuity"].as_str()?)?;
+                let kind = Kind::parse(
+                    s["continuity"].as_str()?,
+                    s["previous_host"].as_str().is_some(),
+                )?;
                 Some((s["session"].as_str()?.to_owned(), kind))
             })
             .collect();
@@ -88,6 +98,12 @@ impl Notices {
         let changed = next != self.by_session;
         self.by_session = next;
         changed
+    }
+
+    /// Whether any pane still shows a strip.
+    pub(crate) fn any_shown(&self) -> bool {
+        let dismissed = self.dismissed.borrow();
+        self.by_session.keys().any(|s| !dismissed.contains(s))
     }
 
     /// The strip to show for `session`, if any.
@@ -205,6 +221,29 @@ mod tests {
     }
 
     #[test]
+    fn a_restored_ssh_pane_says_the_connection_ended_and_is_never_offered_a_resume() {
+        let mut n = Notices::default();
+        n.update(&json!([
+            {"session": "s1", "continuity": "restored_layout", "previous_host": "build box"},
+            {"session": "s2", "continuity": "agent_unavailable", "previous_host": "build box"}
+        ]));
+        for s in ["s1", "s2"] {
+            assert_eq!(n.kind(s), Some(Kind::RestoredRemote));
+        }
+        let t = Kind::RestoredRemote.text();
+        assert!(
+            t.contains("connection ended")
+                && t.contains("local shell")
+                && t.contains("new session"),
+            "{t}"
+        );
+        assert!(n.any_shown());
+        n.clear("s1");
+        n.clear("s2");
+        assert!(!n.any_shown());
+    }
+
+    #[test]
     fn a_gone_session_is_forgotten() {
         let mut n = Notices::default();
         n.update(&list());
@@ -220,6 +259,7 @@ mod tests {
             Kind::RestoredLayout,
             Kind::RestartedShell,
             Kind::AgentUnavailable,
+            Kind::RestoredRemote,
         ] {
             let t = k.text().to_lowercase();
             assert!(
