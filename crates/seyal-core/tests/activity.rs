@@ -421,7 +421,8 @@ fn the_cap_keeps_an_agents_processes_ahead_of_a_tabs_own() {
     loop {
         std::thread::sleep(Duration::from_millis(100));
         let s = rt.call("activity.state", json!({})).unwrap();
-        if s["counts"]["background"].as_u64().unwrap_or(0) >= 2 {
+        // The tab's shell and sleep, and the agent's sleep: all seen before the cap is judged.
+        if s["counts"]["background"].as_u64().unwrap_or(0) >= 3 {
             assert_eq!(s["background"].as_array().unwrap().len(), 1, "{s}");
             assert_eq!(s["background"][0]["agent"], "own", "{s}");
             break;
