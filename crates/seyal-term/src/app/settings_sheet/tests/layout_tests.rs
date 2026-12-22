@@ -734,6 +734,7 @@ fn the_page_data_is_read_off_the_click_path_and_pages_say_loading_until_it_lands
         let raw = super::super::fetch_page_data(|method, _| match method {
             "actions.search" => Ok(json!({"results": []})),
             "integration.inventory" => Ok(json!({"harnesses": harnesses})),
+            "keys.conflicts" => Ok(json!({"conflicts": [], "problems": []})),
             _ => panic!("unexpected page data request {method}"),
         });
         let sheet = app.settings_sheet.as_mut().unwrap();

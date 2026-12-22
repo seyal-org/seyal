@@ -441,7 +441,12 @@ impl App {
         let actions = self.call("actions.list", json!({"presentation": true}));
         super::overlay_rows::name_bindings(&mut self.key_bindings, &actions);
         self.user_bindings = self.key_bindings.clone();
-        self.key_conflicts = self.call("keys.conflicts", json!({}))["conflicts"]
+        let conflicts = self.call("keys.conflicts", json!({}));
+        self.key_conflicts = conflicts["conflicts"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        self.key_problems = conflicts["problems"]
             .as_array()
             .cloned()
             .unwrap_or_default();

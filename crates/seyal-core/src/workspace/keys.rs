@@ -525,6 +525,22 @@ impl Runtime {
                 .ok_or_else(|| err("invalid_params", "missing chord"))
         };
         let prefixes = self.key_prefixes();
+        // Entries of the config file's `[keys]` table that were not applied, read before the
+        // key registry is locked.
+        let file_problems: Vec<Value> = if m == "keys.conflicts" {
+            self.sx
+                .config_issues
+                .locked()
+                .iter()
+                .filter(|i| i["field"].as_str().is_some_and(|f| f.starts_with("keys.")))
+                .map(|i| {
+                    json!({"source": "config", "line": i["line"], "field": i["field"],
+                        "message": i["message"]})
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         let mut reg = self.st.keys.locked();
         let before = reg.own();
         let out = match m {
@@ -550,7 +566,13 @@ impl Runtime {
                         out.push(json!({"chord": k, "context": c, "action": b.action, "shadows_global": g.action}));
                     }
                 }
-                return Ok(json!({"conflicts": out}));
+                // What the saved bindings file or the config file asked for and did not get,
+                // so a client can tell the person instead of the key silently doing nothing.
+                let mut problems = file_problems;
+                problems.extend(reg.dropped.iter().map(|(c, k, why)| {
+                    json!({"source": "keybindings", "context": c, "chord": k, "message": why})
+                }));
+                return Ok(json!({"conflicts": out, "problems": problems}));
             }
             "keys.bind" => {
                 let chord = need()?;

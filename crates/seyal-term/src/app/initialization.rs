@@ -197,6 +197,9 @@ impl App {
             palette_agents: Vec::new(),
             palette_presets: Vec::new(),
             palette_keep_advanced: false,
+            palette_favorites: Vec::new(),
+            palette_reselect: None,
+            palette_favorite_key: palette_rows::DEFAULT_FAVORITE_KEY.to_owned(),
             chooser_open: false,
             panels: panels::PanelsState::new(),
             filtered: vec![],
@@ -207,6 +210,7 @@ impl App {
             #[cfg(target_os = "macos")]
             keep_awake: None,
             key_conflicts: vec![],
+            key_problems: vec![],
             user_bindings: key_bindings,
             pending_key_sequence: None,
             search_results: vec![],

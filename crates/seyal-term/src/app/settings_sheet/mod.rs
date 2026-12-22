@@ -204,6 +204,8 @@ pub(super) struct SettingsSheet {
     pub(super) cursor: usize,
     pub(super) integrations: Vec<Integration>,
     pub(super) bindings: Vec<Binding>,
+    /// Key bindings a file asked for that were not applied, one line each.
+    pub(super) key_problems: Vec<String>,
     pub(super) binding_filter: String,
     pub(super) recording: Option<Recording>,
     /// What the recorder said about the last chord (a clash, a missing modifier).
@@ -244,6 +246,7 @@ impl SettingsSheet {
             cursor: 0,
             integrations: Vec::new(),
             bindings: Vec::new(),
+            key_problems: Vec::new(),
             binding_filter: String::new(),
             recording: None,
             record_note: None,
@@ -573,6 +576,7 @@ impl App {
         if let Some(sheet) = &mut self.settings_sheet {
             sheet.bindings = bindings;
             sheet.integrations = raw.integrations;
+            sheet.key_problems = raw.key_problems;
             sheet.page_loading = false;
         }
         self.force_dirty = true;
@@ -1106,6 +1110,7 @@ fn program_problem(key: &str, text: &str) -> Option<String> {
 pub(super) struct RawPageData {
     titles: std::collections::HashMap<String, String>,
     integrations: Vec<Integration>,
+    key_problems: Vec<String>,
 }
 
 /// The two reads behind those pages, through whatever calls the service.
@@ -1143,9 +1148,17 @@ pub(super) fn fetch_page_data(
             })
         })
         .collect();
+    let key_problems = call("keys.conflicts", json!({}))
+        .ok()
+        .and_then(|v| v["problems"].as_array().cloned())
+        .unwrap_or_default()
+        .iter()
+        .map(super::overlay_rows::key_problem_text)
+        .collect();
     RawPageData {
         titles,
         integrations,
+        key_problems,
     }
 }
 

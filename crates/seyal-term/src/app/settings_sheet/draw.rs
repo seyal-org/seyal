@@ -739,6 +739,7 @@ fn page_items(sheet: &SettingsSheet, sections: &[Section]) -> Vec<Item> {
             &PageData {
                 integrations: &sheet.integrations,
                 bindings: &sheet.bindings,
+                key_problems: &sheet.key_problems,
                 filter: &sheet.binding_filter,
                 loading: sheet.page_loading,
                 theme_override: sheet.theme_override.as_deref(),

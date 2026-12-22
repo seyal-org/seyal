@@ -438,6 +438,57 @@ fn the_confirm_card_shows_its_question_and_buttons() {
     assert!(texts.iter().any(|t| t.contains("t0")));
 }
 
+/// The Keymap marks every row a conflict touches, not only the first, counts them in the footer
+/// and names the first binding a file asked for that was not applied (#145).
+#[test]
+fn the_keymap_marks_every_conflict_and_names_bindings_that_were_not_applied() {
+    let mut app = bare_app();
+    app.overlay = Overlay::Keymap;
+    app.key_bindings = vec![
+        json!({"context":"global","chord":"ctrl+shift+w","action":"pane.close","title":"Close Pane","detail":"","default":true}),
+        json!({"context":"copymode","chord":"ctrl+shift+w","action":"pane.zoom","title":"Zoom Pane","detail":"","default":false}),
+        json!({"context":"global","chord":"ctrl+shift+k","action":"tab.close","title":"Close Tab","detail":"","default":true}),
+        json!({"context":"search","chord":"ctrl+shift+k","action":"session.find","title":"Find","detail":"","default":false}),
+        json!({"context":"global","chord":"ctrl+shift+t","action":"tab.create","title":"New Tab","detail":"","default":true}),
+    ];
+    app.key_conflicts = vec![
+        json!({"chord":"ctrl+shift+w","context":"copymode","action":"pane.zoom","shadows_global":"pane.close"}),
+        json!({"chord":"ctrl+shift+k","context":"search","action":"session.find","shadows_global":"tab.close"}),
+    ];
+    app.key_problems = vec![
+        json!({"source":"keybindings","context":"global","chord":"ctrl+alt+j","message":"the action no longer exists"}),
+        json!({"source":"config","line":4,"field":"keys.bogus","message":"no such command"}),
+    ];
+    let texts = drawn(&app, 900.0, 800.0);
+    let marked = |what: &str| texts.iter().filter(|t| t.contains(what)).count();
+    assert_eq!(marked("conflict: does something else in"), 2, "{texts:?}");
+    assert_eq!(
+        marked("conflict: replaces the global key in"),
+        2,
+        "{texts:?}"
+    );
+    assert!(
+        texts
+            .iter()
+            .any(|t| t == "custom \u{b7} conflict: replaces the global key in copymode"),
+        "{texts:?}"
+    );
+    assert!(
+        texts.iter().any(|t| t
+            == "2 conflicts (marked) \u{b7} Not applied: Saved shortcut ctrl+alt+j: the action no longer exists (+1 more)"),
+        "{texts:?}"
+    );
+    // Nothing to report: no footer note and no marks.
+    app.key_conflicts.clear();
+    app.key_problems.clear();
+    let texts = drawn(&app, 900.0, 800.0);
+    assert!(
+        !texts
+            .iter()
+            .any(|t| t.contains("conflict") || t.contains("Not applied"))
+    );
+}
+
 #[test]
 fn the_legacy_lists_show_their_rows_and_empty_states() {
     let mut app = bare_app();
@@ -447,12 +498,11 @@ fn the_legacy_lists_show_their_rows_and_empty_states() {
         json!({"chord":"cmd+t","action":"tab.create","title":"New Tab","detail":"","default":true}),
         json!({"chord":"cmd+x","action":"pane.close","title":"Close Pane","detail":"","default":false}),
     ];
-    app.key_conflicts = vec![json!({"action":"pane.close","shadows_global":"quit"})];
     let texts = drawn(&app, 900.0, 600.0);
     // Each binding is named as the palette names it, never by its action id.
     assert!(has(&texts, "New Tab") && !has(&texts, "tab.create"));
     assert!(has(&texts, "Close Pane") && has(&texts, "custom"));
-    assert!(has(&texts, "Conflict: pane.close shadows quit"));
+    assert!(!texts.iter().any(|t| t.contains("conflict")), "{texts:?}");
 
     app.overlay = Overlay::Search;
     // Nothing typed is not "no match": the overlay waits for panes to list.
