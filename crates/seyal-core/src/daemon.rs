@@ -76,7 +76,13 @@ pub fn run(
             rt.clone(),
             &socket,
             || crate::persistence::live::serving(&mut conn),
-            |rt| eprintln!("restore: {}", rt.cold_restore()),
+            |rt| {
+                // A panic is recorded (core.health) and the service keeps serving: this process
+                // now owns the handed-over terminals, so it must not die here.
+                crate::runtime::state::contain(rt, "cold restore", || {
+                    eprintln!("restore: {}", rt.cold_restore());
+                });
+            },
         );
         if let Err(e) = served {
             eprintln!("handoff failed: {e}");

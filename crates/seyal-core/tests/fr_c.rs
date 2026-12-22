@@ -299,6 +299,12 @@ fn live_handoff_for_a_path_at_the_socket_limit_is_refused_and_the_old_daemon_kee
     // The service's state directory is the socket's, so it also holds the handoff socket
     // (`handoff-<pid>.sock`): the file name is what makes the public path long, not the directory.
     let dir = tmp("ll");
+    // The directory must leave room for `handoff-<pid>.sock` (up to 19 characters with the slash).
+    if dir.as_os_str().len() + 19 > limit {
+        common::skipped("TMPDIR is too long to build a public path at the socket limit");
+        let _ = common::remove_own(&dir);
+        return;
+    }
     let sock = dir.join("s".repeat(limit - dir.as_os_str().len() - 1));
     assert_eq!(sock.as_os_str().len(), limit);
     let mut old = start_daemon(&sock);
@@ -324,6 +330,7 @@ fn live_handoff_for_a_path_at_the_socket_limit_is_refused_and_the_old_daemon_kee
     let _ = again.call("core.stop", json!({}));
     let _ = old.wait();
     let _ = Command::new("kill").args(["-9", &pid.to_string()]).status();
+    let _ = common::remove_own(&dir);
 }
 
 #[test]
