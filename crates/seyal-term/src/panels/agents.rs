@@ -744,7 +744,7 @@ fn draw_rail_agent(
         }
         // A process is a tile with the running dot, smaller company for the agents above it.
         Item::Process(index) => {
-            let Some(bg) = state.activity.background.get(index) else {
+            let Some(bg) = state.activity.owned.get(index) else {
                 return;
             };
             (process_tile(state, bg), Some(Status::Running))
@@ -803,7 +803,7 @@ fn draw_row(
             )
         }
         Item::Process(index) => {
-            let Some(bg) = state.activity.background.get(index) else {
+            let Some(bg) = state.activity.owned.get(index) else {
                 return;
             };
             (

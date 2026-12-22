@@ -1778,3 +1778,37 @@ fn an_untitled_pane_names_nothing_and_equal_titles_are_told_apart_by_tab_then_fo
     assert_eq!(state.agent_label(a), "Claude Code \u{b7} orch \u{b7} api");
     assert_eq!(state.agent_label(b), "Claude Code \u{b7} orch \u{b7} web");
 }
+
+#[test]
+fn the_drawn_process_rows_are_the_folded_ones_in_every_placement() {
+    let mut state = agents_across_tabs();
+    state.activity = parse_activity(&json!({"activity":{
+        "agents":[{"agent":"a","kind":"claude","state":"working","pane":"p1","tab":"t1","workspace":"w1"}],
+        "background":[
+            {"kind":"process","label":"zsh","program":"zsh","foreground":false,"agent":"a","secs":3},
+            {"kind":"process","label":"zsh","program":"zsh","foreground":false,"agent":"a","secs":4},
+            {"kind":"process","label":"zsh","program":"zsh","foreground":false,"agent":"a","secs":5},
+            {"kind":"process","label":"rust-analyzer","program":"rust-analyzer","foreground":false,"agent":"a","secs":9},
+            {"kind":"process","label":"npm","program":"npm","foreground":false,"secs":9}]}}));
+    for titlebar in [false, true] {
+        state.tabs_titlebar = titlebar;
+        let words = words_of(&drawn_sidebar(
+            &state,
+            [0.0, 0.0, 308.0, 700.0],
+            [-1.0, -1.0],
+        ));
+        assert!(
+            words.iter().any(|w| w == "3 shells"),
+            "{titlebar}: {words:?}"
+        );
+        assert!(
+            words.iter().any(|w| w == "rust-analyzer"),
+            "{titlebar}: {words:?}"
+        );
+        assert!(
+            !words.iter().any(|w| w == "npm"),
+            "a person's own program is not listed"
+        );
+        assert_eq!(words.iter().filter(|w| *w == "zsh").count(), 0, "{words:?}");
+    }
+}
