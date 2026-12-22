@@ -96,6 +96,17 @@ These are offscreen captures from the real renderer on Apple M5 Pro Metal. Full 
 
 Offscreen captures of a synthetic Git repository at `~/demo`.
 
+## Connections popover (captures in `connections/`, made by `connections/capture.sh`)
+
+| State | Capture |
+|---|---|
+| No saved hosts | [empty](connections/empty.png) |
+| 22 hosts: Live, Favorites, Recent (three opened through an `ssh` stub, so no ssh runs), then groups | [many](connections/many.png) |
+| Search `db`: ranked matches, no captions | [search](connections/search.png) |
+| Group sections in name order | [groups](connections/groups.png) |
+
+Offscreen captures of synthetic `.example` hosts. (**Not in release 2026.12.16**)
+
 ## Visual findings
 
 - The captures use rounded pane chrome, proportional system text and a single blue accent. Review passes adjusted label spacing, tab attention and hover states, panel contrast and the composition behind overlays. Each 4K PNG is under 500 KB.
