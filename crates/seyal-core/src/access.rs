@@ -273,10 +273,10 @@ pub struct Caller {
     /// starts or leaves waiting is the grant's and ends with it: see [`Caller::grant`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approved_for: Option<String>,
-    /// Acts for a grant of another machine, which sent it here (`host.api`, `core.restrict
-    /// {grant:true}`). That grant's id means nothing on this one, so `token` stays empty.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub remote_grant: bool,
+    /// The grant of another machine this caller acts for, by the id that machine gave it
+    /// (`host.api`, `core.restrict {grant}`; see `remote::grants`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_grant: Option<String>,
 }
 
 impl Caller {
@@ -299,20 +299,23 @@ impl Caller {
             actions: None,
             token: None,
             approved_for: None,
-            remote_grant: false,
+            remote_grant: None,
         }
     }
 
     /// The grant this caller's work lives and ends with: its own token, or the one an approved
     /// call was made for. `None` for a person and for the embedding application.
     pub fn grant(&self) -> Option<&str> {
-        self.token.as_deref().or(self.approved_for.as_deref())
+        self.token
+            .as_deref()
+            .or(self.approved_for.as_deref())
+            .or(self.remote_grant.as_deref())
     }
 
     /// Whether a grant is calling, of this machine or another, and not a person: what only a
     /// person may do is refused to it whatever its scopes.
     pub fn is_grant(&self) -> bool {
-        self.token.is_some() || self.remote_grant
+        self.token.is_some() || self.remote_grant.is_some()
     }
 
     /// Every scope, no limit on targets or actions and no grant: what a fresh connection holds.
@@ -464,7 +467,7 @@ impl Caller {
             actions: None,
             token: None,
             approved_for: requester.grant().map(String::from),
-            remote_grant: false,
+            remote_grant: None,
         }
     }
 }

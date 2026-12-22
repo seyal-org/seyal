@@ -149,6 +149,7 @@ pub struct Tokens {
     pub store: crate::store_schema::StoreStatus,
     /// Jobs and agents started under each token id (not persisted: work does not survive a restart).
     pub owned: std::collections::HashMap<String, Vec<Owned>>,
+    pub(crate) remote: super::held::Held,
 }
 
 /// On-disk schema of tokens.json (0 was the bare array).
@@ -195,6 +196,7 @@ impl Tokens {
             file,
             store,
             owned: Default::default(),
+            remote: Default::default(),
         }
     }
 

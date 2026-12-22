@@ -52,6 +52,10 @@ pub struct State {
     pub(crate) tokens: crate::lockrank::Ranked<Tokens>,
     /// State-changing remote requests by idempotency key (see `host_calls::run_op`).
     pub(crate) ops: Mutex<std::collections::HashMap<(String, String, String), Op>>,
+    /// Where this machine's grants called others, and whether a thread is telling those of an end
+    /// (see `grants`).
+    pub(crate) reached: Mutex<Vec<super::grants::Reached>>,
+    pub(crate) telling: std::sync::atomic::AtomicBool,
     /// Why saved hosts are not written (the file could not be read); `None` normally.
     pub(crate) hosts_frozen: Option<String>,
     /// A change to the hosts was dropped because the file is frozen, and whether that was
@@ -135,6 +139,8 @@ impl State {
             }),
             fwd: Mutex::new(Forwards::default()),
             ops: Mutex::new(Default::default()),
+            reached: Default::default(),
+            telling: Default::default(),
             tokens: crate::lockrank::Ranked::new(
                 crate::lockrank::rank::TOKENS,
                 "tokens",

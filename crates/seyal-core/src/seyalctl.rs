@@ -558,11 +558,13 @@ fn run_action(
         None => Value::Object(Default::default()),
     };
     let mut c = connect(socket);
-    if let Some(limits) = limits
-        && let Err(e) = crate::remote::host_calls::narrow(&mut c, limits)
-    {
-        eprintln!("{}: {}", e.code, e.message);
-        std::process::exit(crate::remote::host_calls::NOT_CALLED);
+    if let Some(limits) = limits {
+        use crate::remote::host_calls::{LIMITS_HELD, NOT_CALLED, narrow};
+        if let Err(e) = narrow(&mut c, limits) {
+            eprintln!("{}: {}", e.code, e.message);
+            std::process::exit(NOT_CALLED);
+        }
+        eprintln!("{LIMITS_HELD}");
     }
     // `call_listing` only walks registered read-only listing methods without explicit page params.
     match seyal_client::Calls::call_listing(&mut c, method, params) {

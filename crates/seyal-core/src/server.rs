@@ -595,7 +595,7 @@ fn handle_inner(
         // that changes something (remote and host calls, scripts) runs on regardless.
         let waited = slot.is_some() && limits::ends_with_caller(&req.method);
         let probe = waited
-            .then(|| gone_probe(rt, conn, acc.caller.token.clone()))
+            .then(|| gone_probe(rt, conn, acc.caller.grant().map(String::from)))
             .flatten();
         let resp = if let Some((grant, why)) = ended {
             rt.stop_work_of(&[grant]);
@@ -635,10 +635,12 @@ fn handle_inner(
             let opt_in = rt.mcp_opt_in();
             if let Some(name) = profile {
                 match crate::profiles::find(name) {
-                    None => refused = Some(("invalid_params", format!("no profile {name}"))),
+                    None => {
+                        refused = Some(("invalid_params".to_string(), format!("no profile {name}")))
+                    }
                     Some(_) if name == "mcp" && acc.token.is_none() && opt_in.is_none() => {
                         refused = Some((
-                            "denied",
+                            "denied".to_string(),
                             "the mcp profile is off (mcp.grant false): nothing is granted until a person turns it on (Settings > Agents, or seyalctl) or issues a token with profile mcp; the adapter re-checks on its next call, no restart needed".to_string(),
                         ));
                     }
@@ -659,6 +661,14 @@ fn handle_inner(
                     None => l,
                 });
             }
+            // Only ever set: what a person alone may do is given up, not taken back.
+            if refused.is_none()
+                && !req.params["grant"].is_null()
+                && let Err(e) =
+                    crate::remote::grants::mark(rt, &mut acc.caller, &req.params["grant"])
+            {
+                refused = Some((e.code, e.message));
+            }
             if refused.is_some() {
                 // Fail closed: a refused grant leaves the connection with no scope at all.
                 acc.caller.scopes.clear();
@@ -670,8 +680,6 @@ fn handle_inner(
                 let want = want.unwrap_or_default();
                 acc.caller.scopes.retain(|s| want.contains(s));
             }
-            // Only ever set: what a person alone may do is given up, not taken back.
-            acc.caller.remote_grant |= req.params["grant"] == true;
             let target = &req.params["target"];
             if let Some(l) = strings(&target["sessions"]) {
                 Caller::narrow(&mut acc.caller.sessions, l);
@@ -683,11 +691,11 @@ fn handle_inner(
                 Caller::narrow(&mut acc.caller.hosts, l);
             }
             match refused {
-                Some((code, message)) => failure(req.id, code, message),
+                Some((code, message)) => failure(req.id, &code, message),
                 None => Response {
                     id: req.id,
                     ok: true,
-                    result: json!({"scopes": acc.caller.scopes, "actions": acc.caller.actions, "target": {"sessions": acc.caller.sessions, "panes": acc.caller.panes, "hosts": acc.caller.hosts}, "grant": acc.caller.is_grant()}),
+                    result: json!({"scopes": acc.caller.scopes, "actions": acc.caller.actions, "target": {"sessions": acc.caller.sessions, "panes": acc.caller.panes, "hosts": acc.caller.hosts}, "grant": crate::remote::grants::marked(&acc.caller)}),
                     error: None,
                 },
             }
@@ -851,7 +859,11 @@ pub(crate) fn opt_in_ended(e: &crate::proto::ErrorBody) -> bool {
 /// when it has ended, and what to tell the client. An opt-in turned off and on again is a new one,
 /// which this connection has not asked for.
 fn ended_grant(rt: &Runtime, acc: &Access) -> Option<(String, &'static str)> {
-    let grant = acc.caller.token.clone().filter(|t| !rt.grant_alive(t))?;
+    let grant = acc
+        .caller
+        .grant()
+        .filter(|t| !rt.grant_alive(t))?
+        .to_string();
     let why = if !acc.mcp_opt_in {
         "token expired or revoked; this connection is closed to further requests"
     } else if rt.mcp_grant_enabled() {

@@ -307,6 +307,7 @@ impl Runtime {
                 .flat_map(|id| t.owned.remove(id).unwrap_or_default())
                 .collect()
         };
+        let there = self.end_grants_there(tokens);
         let (mut jobs, mut agents) = (vec![], vec![]);
         let (mut sessions, mut forwards, mut hosts) = (vec![], vec![], vec![]);
         let mut kept: Vec<String> = vec![];
@@ -364,6 +365,7 @@ impl Runtime {
         }
         json!({"jobs_cancelled": jobs, "agents_closed": agents, "sessions_closed": sessions,
             "forwards_closed": forwards, "hosts_disconnected": hosts, "hosts_kept": kept,
+            "ending_on_hosts": there,
             "residual": "sessions, forwards and connections that someone else started are not the grant's and stay; a host connection stays while another caller's forwards are open on it (hosts_kept)"})
     }
 
@@ -380,6 +382,7 @@ impl Runtime {
             self.prune_grant_work(&t);
         }
         self.rx.tokens.locked().owned.retain(|_, v| !v.is_empty());
+        self.sweep_grants_there();
     }
 }
 
