@@ -221,24 +221,20 @@ impl Runtime {
         let Some(f) = t.file.clone() else {
             return Ok(());
         };
-        let refused = |code: &str, why: &str| {
-            err(
-                code,
-                format!("which machines this grant reached could not be saved ({why})"),
-            )
-        };
+        let because =
+            |why: &str| format!("which machines this grant reached could not be saved ({why})");
         if let Some(why) = &t.store.frozen {
-            return Err(refused("store_frozen", why));
+            return Err(err("store_frozen", because(why)));
         }
         t.unsaved = true;
         // A successor owns the file now.
         if self.st.persist.locked().frozen.as_deref() == Some(HANDED_OFF) {
-            return Err(refused("unavailable", HANDED_OFF));
+            return Err(err("unavailable", because(HANDED_OFF)));
         }
         let r = store_schema::write_value(&f, SCHEMA, &t.rows);
         t.unsaved = r.is_err();
         self.st.note_side_write("grants_there", &r);
-        r.map_err(|e| refused("persist_failed", &e.kind().to_string()))
+        r.map_err(|e| err("persist_failed", because(&e.kind().to_string())))
     }
 
     pub(crate) fn retry_save_there(&self) {
