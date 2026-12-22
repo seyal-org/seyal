@@ -508,6 +508,7 @@ const FITS_CONTROL: &[&str] = &[
     "gate.status",
     "files.select",
     "repo.identity",
+    "worktree.repositories",
     "federation.arbitrate",
     "dispatch.status",
     "publish.status",
@@ -897,6 +898,7 @@ const UNMEASURED: &[&str] = &[
     "plugin.info",
     "script.args",
     "repo.identity",
+    "worktree.repositories",
     "view.validate",
     "copymode.state",
 ];
