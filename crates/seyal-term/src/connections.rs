@@ -99,6 +99,8 @@ pub(super) struct State {
     pub wheel: f32,
     /// The destination whose connection was last asked about because its pane took the focus.
     pub probed: Option<String>,
+    /// The Keys view (`connections_keys.rs`), shown in place of the host list while `open`.
+    pub keys: super::connections_keys::State,
 }
 
 /// What a click or Enter on `action` of `item` asks Core for: the action and its parameters.
@@ -409,7 +411,7 @@ pub(super) fn draw_location(
 
 // ---------------------------------------------------------------- the popover
 
-const WIDTH: f32 = 420.0;
+pub(super) const WIDTH: f32 = 420.0;
 const PAD: f32 = kit::SURFACE_PADDING;
 const ROW: f32 = kit::ROW_TWO_LINE;
 const ADD_ROW: f32 = kit::ROW_MENU;
@@ -424,6 +426,8 @@ pub(super) enum Target {
     AddHost,
     /// Ask for a destination and open an ssh pane on it.
     SshPane,
+    /// Switch to the Keys view.
+    Keys,
 }
 
 pub(super) enum Entry {
@@ -445,6 +449,7 @@ pub(super) struct Popover {
     pub rule: f32,
     pub add: UiRect,
     pub ssh: UiRect,
+    pub keys: UiRect,
     pub items: Vec<Item>,
     pub first: usize,
     pub capacity: usize,
@@ -458,7 +463,7 @@ impl Popover {
         let x = anchor[0].min((width - WIDTH - 8.0).max(8.0)).max(8.0);
         let bottom = (anchor[1] - 6.0).min(height - 8.0);
         let top_limit = super::scene::TITLE_HEIGHT + 8.0;
-        let fixed = PAD * 2.0 + kit::FIELD_HEIGHT + 8.0 + kit::RULE_HEIGHT + 2.0 * ADD_ROW;
+        let fixed = PAD * 2.0 + kit::FIELD_HEIGHT + 8.0 + kit::RULE_HEIGHT + 3.0 * ADD_ROW;
         let room = (bottom - top_limit - fixed).max(kit::CAPTION_HEIGHT + ROW);
         let no_hosts = !items.iter().any(|item| item.id.is_some());
         let empty = no_hosts && app.conn.hosts.is_empty() || items.is_empty();
@@ -560,6 +565,8 @@ impl Popover {
         let add = [x + PAD, top, inner, ADD_ROW];
         top += ADD_ROW;
         let ssh = [x + PAD, top, inner, ADD_ROW];
+        top += ADD_ROW;
+        let keys = [x + PAD, top, inner, ADD_ROW];
         top += ADD_ROW + PAD;
         Self {
             panel: [x, y, WIDTH, top - y],
@@ -568,6 +575,7 @@ impl Popover {
             rule,
             add,
             ssh,
+            keys,
             items,
             first,
             capacity,
@@ -582,6 +590,9 @@ impl Popover {
         if super::scene::contains(self.ssh, point) {
             return Some(self.items.len() + 1);
         }
+        if super::scene::contains(self.keys, point) {
+            return Some(self.items.len() + 2);
+        }
         self.entries.iter().find_map(|entry| match entry {
             Entry::Row { rect, index, .. } if super::scene::contains(*rect, point) => Some(*index),
             _ => None,
@@ -595,6 +606,9 @@ impl Popover {
         }
         if super::scene::contains(self.ssh, point) {
             return Some(Target::SshPane);
+        }
+        if super::scene::contains(self.keys, point) {
+            return Some(Target::Keys);
         }
         for entry in &self.entries {
             match entry {
@@ -646,6 +660,9 @@ fn fit(text: &str, size: f32, weight: kit::Weight, width: f32) -> String {
 }
 
 pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
+    if app.conn.keys.open {
+        return super::connections_keys::draw(app, scene, width, height);
+    }
     let colors = app.chrome_colors();
     let pop = Popover::new(app, width, height);
     kit::popover_surface(scene, pop.panel, kit::Radius::Popover, colors);
@@ -658,7 +675,7 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
         colors,
     );
     let pointer = app.logical_pointer();
-    let selected = app.selected.min(pop.items.len());
+    let selected = app.selected.min(pop.items.len() + 2);
     let on_add = super::scene::contains(pop.add, pointer);
     for entry in &pop.entries {
         match entry {
@@ -715,6 +732,7 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
     }
     kit::menu_rule(scene, pop.panel[0], pop.rule, WIDTH, colors);
     let on_ssh = super::scene::contains(pop.ssh, pointer);
+    let on_keys = super::scene::contains(pop.keys, pointer);
     for (rect, title, icon, index, hot) in [
         (
             pop.add,
@@ -729,6 +747,13 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
             Icon::Remote,
             pop.items.len() + 1,
             on_ssh,
+        ),
+        (
+            pop.keys,
+            "SSH Keys\u{2026}",
+            Icon::ChevronRight,
+            pop.items.len() + 2,
+            on_keys,
         ),
     ] {
         kit::menu_row(
@@ -909,6 +934,7 @@ impl App {
         }
         self.query.clear();
         self.preedit.clear();
+        self.conn.keys = Default::default();
         self.conn.first = 0;
         self.conn.action = 0;
         self.refresh_hosts();
@@ -945,8 +971,8 @@ impl App {
     }
 
     pub(super) fn connection_row_count(&self) -> usize {
-        // The Add Host and Open SSH Pane rows are selectable too.
-        items(self).len() + 2
+        // The Add Host, Open SSH Pane and SSH Keys rows are selectable too.
+        items(self).len() + 3
     }
 
     /// Runs a row's action. Focus, Open Pane and Add Host close the popover; the connect actions
@@ -966,6 +992,7 @@ impl App {
                 self.query.clear();
                 self.open_palette_for("remote.session");
             }
+            Target::Keys => self.open_keys(),
             Target::Run { id, action } => {
                 let Some(item) = items(self).into_iter().find(|item| item.id == id) else {
                     return;
@@ -1034,7 +1061,10 @@ impl App {
     /// The row Enter runs.
     pub(super) fn selected_connection_target(&self) -> Option<Target> {
         let all = items(self);
-        let index = self.selected.min(all.len() + 1);
+        let index = self.selected.min(all.len() + 2);
+        if index == all.len() + 2 {
+            return Some(Target::Keys);
+        }
         if index == all.len() + 1 {
             return Some(Target::SshPane);
         }
@@ -1081,6 +1111,9 @@ impl App {
         use winit::event::MouseScrollDelta;
         if self.overlay != Overlay::Connections {
             return false;
+        }
+        if self.conn.keys.open {
+            return self.keys_wheel(delta);
         }
         let [_, _, width, height] = self.geometry().viewport;
         let pop = Popover::new(self, width, height);
@@ -1144,6 +1177,9 @@ impl App {
     /// Keys while the popover is open. Always consumes the key.
     pub(super) fn connections_key(&mut self, key: &winit::keyboard::Key, text: Option<&str>) {
         use winit::keyboard::{Key as WinitKey, NamedKey};
+        if self.conn.keys.open {
+            return self.keys_key(key);
+        }
         let count = self.connection_row_count();
         // ⌘ on macOS, Ctrl elsewhere: the popover's own chords.
         let primary = if cfg!(target_os = "macos") {
@@ -1211,6 +1247,9 @@ impl App {
 
     /// A press while the popover is open. True when it took the press.
     pub(super) fn connections_click(&mut self) -> bool {
+        if self.conn.keys.open {
+            return self.keys_click();
+        }
         let point = self.logical_pointer();
         let [_, _, width, height] = self.geometry().viewport;
         let pop = Popover::new(self, width, height);
@@ -1230,6 +1269,9 @@ impl App {
 
     /// The accessibility rows: each row, then each of its actions, then Add Host.
     pub(super) fn accessible_connections(&self) -> super::panels::AccessiblePanel {
+        if self.conn.keys.open {
+            return self.accessible_keys();
+        }
         let all = items(self);
         let mut rows = Vec::new();
         for (index, item) in all.iter().enumerate() {
@@ -1288,6 +1330,11 @@ impl App {
             "Open SSH Pane Here".to_owned(),
             self.selected == all.len() + 1,
         ));
+        rows.push((
+            A11Y_CONNECTIONS_KEYS,
+            "SSH Keys".to_owned(),
+            self.selected == all.len() + 2,
+        ));
         rows.insert(
             0,
             (
@@ -1326,6 +1373,14 @@ impl App {
         }
         if self.overlay != Overlay::Connections {
             return false;
+        }
+        if self.conn.keys.open {
+            return self.accessible_keys_click(node);
+        }
+        if node.0 == A11Y_CONNECTIONS_KEYS {
+            self.run_connection_target(Target::Keys);
+            self.sync();
+            return true;
         }
         if node.0 == A11Y_CONNECTIONS_ADD {
             self.run_connection_target(Target::AddHost);
@@ -1376,6 +1431,7 @@ pub(super) const A11Y_CONNECTIONS: u64 = 0x7800_0000;
 const A11Y_CONNECTIONS_ADD: u64 = A11Y_CONNECTIONS + 0x1000;
 const A11Y_CONNECTIONS_SSH: u64 = A11Y_CONNECTIONS + 0x1001;
 const A11Y_CONNECTIONS_SEARCH: u64 = A11Y_CONNECTIONS + 0x1002;
+const A11Y_CONNECTIONS_KEYS: u64 = A11Y_CONNECTIONS + 0x1003;
 pub(super) const A11Y_HOST_CHIP: u64 = 0x7801_0001;
 
 #[cfg(test)]

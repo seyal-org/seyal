@@ -63,6 +63,12 @@ const TERM_CALLS: &[(&str, &str, usize, &str)] = &[
         "snapshot fixture steps: fills in the focused pane, calls nothing",
     ),
     (
+        "connections_keys.rs",
+        "sshkey.list",
+        1,
+        "Keys view opened by the person (a refresh opens it again): local tools only, no remote command",
+    ),
+    (
         "connections.rs",
         "host.status",
         2,
