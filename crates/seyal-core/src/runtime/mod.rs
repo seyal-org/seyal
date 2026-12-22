@@ -262,6 +262,22 @@ pub(crate) fn err(code: &str, message: impl Into<String>) -> ErrorBody {
     }
 }
 
+/// Refuses a terminal size whose grid is larger than the protocol allows a client to hold
+/// (`screen_sync::MAX_CELLS`). Every path that sets a session's size passes through this.
+pub(crate) fn check_grid(cols: u16, rows: u16) -> Result<(), ErrorBody> {
+    let cells = usize::from(cols) * usize::from(rows);
+    if cells > seyal_protocol::screen_sync::MAX_CELLS {
+        return Err(err(
+            "invalid_params",
+            format!(
+                "terminal size {cols}x{rows} exceeds the {} cell limit",
+                seyal_protocol::screen_sync::MAX_CELLS
+            ),
+        ));
+    }
+    Ok(())
+}
+
 /// The string parameter `k` of an action's params, or an `invalid_params` error naming it.
 pub(crate) fn need<'a>(p: &'a Value, k: &str) -> Result<&'a str, ErrorBody> {
     p[k].as_str()
