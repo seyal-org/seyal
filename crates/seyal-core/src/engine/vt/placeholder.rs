@@ -25,19 +25,19 @@ fn mark_index(c: char) -> Option<u32> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct CellInfo {
     /// Low 24 bits of the image id, from the foreground colour.
-    pub image_low: u32,
+    pub(super) image_low: u32,
     /// Top 8 bits, from the third mark, when given.
-    pub image_high: Option<u8>,
+    pub(super) image_high: Option<u8>,
     /// From the underline colour; `None` when it is unset.
-    pub placement_id: Option<u32>,
-    pub row: Option<u32>,
-    pub col: Option<u32>,
+    pub(super) placement_id: Option<u32>,
+    pub(super) row: Option<u32>,
+    pub(super) col: Option<u32>,
 }
 
 impl CellInfo {
     /// `fg` and `underline` are the colours as ids (see `color_id`); `marks` are the combining
     /// characters that followed the placeholder. A mark that is not in the list reads as absent.
-    pub fn new(fg: u32, underline: u32, marks: &[char]) -> Self {
+    pub(super) fn new(fg: u32, underline: u32, marks: &[char]) -> Self {
         let row = marks.first().and_then(|&c| mark_index(c));
         let col = marks.get(1).and_then(|&c| mark_index(c));
         let image_high = marks
@@ -67,15 +67,15 @@ pub(super) fn color_id(palette: Option<u8>, rgb: Option<(u8, u8, u8)>) -> u32 {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Run {
     /// First cell, in the viewport.
-    pub x: u16,
-    pub y: u16,
-    pub image_id: u32,
-    pub placement_id: u32,
+    pub(super) x: u16,
+    pub(super) y: u16,
+    pub(super) image_id: u32,
+    pub(super) placement_id: u32,
     /// The slice shown: the image's grid row and column of the first cell.
-    pub row: u32,
-    pub col: u32,
+    pub(super) row: u32,
+    pub(super) col: u32,
     /// Cells in the run.
-    pub width: u32,
+    pub(super) width: u32,
     first: CellInfo,
 }
 
@@ -147,25 +147,25 @@ pub(super) fn runs_in_row(y: u16, cells: &[(u16, CellInfo)]) -> Vec<Run> {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Drawn {
     /// Pixel offset inside the run's first cell.
-    pub x_offset: u32,
-    pub y_offset: u32,
+    pub(super) x_offset: u32,
+    pub(super) y_offset: u32,
     /// Size on screen, in pixels.
-    pub width: u32,
-    pub height: u32,
+    pub(super) width: u32,
+    pub(super) height: u32,
     /// The part of the image shown, in image pixels.
-    pub source: [u32; 4],
+    pub(super) source: [u32; 4],
 }
 
 /// The sizes `draw` needs: the image, the placement's grid and a cell, all in pixels or cells.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Sizes {
-    pub image_width: u32,
-    pub image_height: u32,
+    pub(super) image_width: u32,
+    pub(super) image_height: u32,
     /// The placement's grid in cells (`c` and `r` of the transmit), already defaulted.
-    pub grid_cols: u32,
-    pub grid_rows: u32,
-    pub cell_width: u32,
-    pub cell_height: u32,
+    pub(super) grid_cols: u32,
+    pub(super) grid_rows: u32,
+    pub(super) cell_width: u32,
+    pub(super) cell_height: u32,
 }
 
 /// The grid for a placement that gave `c` or `r` as 0: as many cells as the image needs.
