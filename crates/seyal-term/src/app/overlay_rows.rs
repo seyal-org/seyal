@@ -95,6 +95,65 @@ pub(super) fn name_bindings(bindings: &mut [Value], actions: &Value) {
     }
 }
 
+/// What a Keymap row says about a conflict (Core's `keys.conflicts`): a narrower context's binding
+/// replaces the global one there, and the global binding does something else in that context.
+pub(super) fn conflict_mark(binding: &Value, conflicts: &[Value]) -> Option<String> {
+    let context = binding["context"].as_str().unwrap_or("global");
+    let chord = &binding["chord"];
+    let hit = conflicts
+        .iter()
+        .find(|c| &c["chord"] == chord && (context == "global" || c["context"] == context))?;
+    let other = hit["context"].as_str().unwrap_or("another context");
+    Some(if context == "global" {
+        format!("conflict: does something else in {other}")
+    } else {
+        format!("conflict: replaces the global key in {other}")
+    })
+}
+
+/// One line for a key binding that was asked for and not applied (`keys.conflicts` `problems`):
+/// where it came from, which key, and why.
+pub(super) fn key_problem_text(problem: &Value) -> String {
+    let message = problem["message"].as_str().unwrap_or("not applied");
+    match problem["source"].as_str() {
+        Some("config") => {
+            let field = problem["field"].as_str().unwrap_or("keys");
+            match problem["line"].as_u64() {
+                Some(line) => format!("config.toml line {line}, {field}: {message}"),
+                None => format!("config.toml, {field}: {message}"),
+            }
+        }
+        _ => match problem["chord"].as_str().filter(|c| !c.is_empty()) {
+            Some(chord) => format!("Saved shortcut {chord}: {message}"),
+            None => format!("Saved shortcuts: {message}"),
+        },
+    }
+}
+
+/// The Keymap footer: how many conflicts are marked and how many bindings were not applied, with
+/// the first problem spelled out. None when there is neither.
+pub(super) fn keymap_footer(conflicts: usize, problems: &[Value]) -> Option<String> {
+    let mut parts = Vec::new();
+    if conflicts > 0 {
+        parts.push(format!(
+            "{conflicts} {} (marked)",
+            if conflicts == 1 {
+                "conflict"
+            } else {
+                "conflicts"
+            }
+        ));
+    }
+    if let Some(first) = problems.first() {
+        let more = match problems.len() {
+            1 => String::new(),
+            n => format!(" (+{} more)", n - 1),
+        };
+        parts.push(format!("Not applied: {}{more}", key_problem_text(first)));
+    }
+    (!parts.is_empty()).then(|| parts.join(" \u{b7} "))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

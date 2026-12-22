@@ -131,6 +131,10 @@ version = 1
 [palette]
 # Keep advanced commands visible in the command palette between openings (true or false)
 # keep_advanced = false
+# Command palette favorites: action ids (a variant as id#Title), comma separated, at most 20; listed first when nothing is typed, and an id that no longer exists is skipped (text)
+# favorites = ""
+# Chord that adds the selected command palette row to favorites or takes it out, in normal form (modifiers in the order ctrl, alt, shift, cmd) (text)
+# favorite_key = "ctrl+d"
 
 [agents]
 # Agents started with placement auto split the pane until the tab holds this many panes, then open a new tab (0: never open one for that reason) (whole number 0 to 64)

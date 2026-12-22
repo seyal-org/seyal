@@ -300,6 +300,8 @@ pub(in crate::app) struct Binding {
 pub(super) struct PageData<'a> {
     pub integrations: &'a [Integration],
     pub bindings: &'a [Binding],
+    /// Key bindings a file asked for that were not applied (`keys.conflicts` `problems`).
+    pub key_problems: &'a [String],
     pub filter: &'a str,
     /// The worker has not answered yet.
     pub loading: bool,
@@ -624,6 +626,17 @@ impl Model {
         }
         if section == "shortcuts" {
             items.push(Item::Card("Bindings".to_owned()));
+            if let Some(first) = data.key_problems.first() {
+                let n = data.key_problems.len();
+                items.push(Item::Note(if n == 1 {
+                    format!("A shortcut from your files was not applied. {first}")
+                } else {
+                    format!(
+                        "{n} shortcuts from your files were not applied. {first} (+{} more)",
+                        n - 1
+                    )
+                }));
+            }
             items.push(Item::BindingFilter);
             let q = data.filter.trim().to_lowercase();
             let mut shown = 0;

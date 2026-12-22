@@ -272,11 +272,11 @@ fn arguments_name_what_they_refer_to_per_action() {
 
 /// A person starts `claude` or `codex` in a shell pane and Seyal recognises it, so the agent to
 /// agent orchestration actions are for the CLI, MCP and protocol, not the default palette list.
-/// Presentation only: the registry still lists and runs them.
+/// Presentation only: the registry still lists and runs them. Starting an agent by hand is an
+/// everyday task (#145), so Start Agent is in the default list.
 #[test]
 fn agent_orchestration_is_out_of_the_default_palette_but_still_in_the_registry() {
-    const ORCHESTRATION: [&str; 10] = [
-        "agent.start",
+    const ORCHESTRATION: [&str; 9] = [
         "agent.start_preset",
         "agent.handover",
         "agent.delegate",
@@ -316,18 +316,21 @@ fn agent_orchestration_is_out_of_the_default_palette_but_still_in_the_registry()
             "{id} is not in the default palette list"
         );
     }
-    // The two a person could once pick by hand are advanced, not hidden from the palette.
-    for id in ["agent.start", "agent.handover"] {
-        let row = all
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|a| a["id"] == id)
-            .unwrap();
-        assert_eq!(row["presentation"]["visibility"], "advanced", "{id}");
-    }
+    // Handing over is advanced, not hidden from the palette.
+    let handover = all
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["id"] == "agent.handover")
+        .unwrap();
+    assert_eq!(handover["presentation"]["visibility"], "advanced");
     // What a person does by hand with an agent stays in the default list.
-    for id in ["agent.close", "agent.interrupt", "attention.jump"] {
+    for id in [
+        "agent.start",
+        "agent.close",
+        "agent.interrupt",
+        "attention.jump",
+    ] {
         let row = all
             .as_array()
             .unwrap()
@@ -404,16 +407,16 @@ fn plain_words_find_the_everyday_tasks() {
     assert!(misses.is_empty(), "{}", misses.join("\n"));
 }
 
-/// Start Agent is an advanced command (agent orchestration stays out of the default list), so
-/// its plain words find it once advanced commands are included, which Tab does in the palette.
+/// Start Agent is a primary command, so its plain words find it with the palette's default
+/// filter, without Tab first (#145).
 #[test]
-fn plain_words_find_start_agent_among_advanced_commands() {
+fn plain_words_find_start_agent_without_advanced_commands() {
     let r = Runtime::new();
     for query in ["launch agent", "ai", "coding agent"] {
         let s = ok(
             &r,
             "actions.search",
-            json!({"query": query, "limit": 8, "visibility": ["primary", "advanced"]}),
+            json!({"query": query, "limit": 8, "visibility": ["primary"]}),
         );
         let ids: Vec<&str> = s["results"]
             .as_array()
@@ -423,5 +426,8 @@ fn plain_words_find_start_agent_among_advanced_commands() {
             .take(5)
             .collect();
         assert!(ids.contains(&"agent.start"), "{query:?} got {ids:?}");
+        if query == "launch agent" {
+            assert_eq!(ids.first(), Some(&"agent.start"), "{query:?} got {ids:?}");
+        }
     }
 }

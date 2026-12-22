@@ -431,6 +431,7 @@ const META: &[Meta] = &[
     m("keys.repeat_ms", "shortcuts", "Sequences", "Repeat window", "How long a repeatable binding stays armed after it ran. 0 never repeats.").u("ms").hidden(),
     // shortcuts: Command palette
     m("palette.keep_advanced", "shortcuts", "Command palette", "Keep advanced commands visible", "Keep advanced commands in the command palette when you open it again."),
+    m("palette.favorite_key", "shortcuts", "Command palette", "Favorite key", "Chord that adds the selected palette command to Favorites, or takes it out.").c(Control::Record).hidden(),
     // agents: one switch. It writes the grant; the registration follows it (see integrations).
     m("mcp.grant", "agents", "Integration", "Integrate with installed agents", "Lets installed agents open panes, run commands and read output. Off stops them at their next request.").x("Agent tools on this machine can then use Seyal's actions through its tool server: observe panes, type into them, run tasks and change layout. Approvals, settings, secrets and tokens stay out of their reach, and every approval-gated action still asks you. Turning it off disconnects them at their next call and stops what they started."),
     m("agents.autodetect", "agents", "Agent panes", "Recognise agents in panes", "Notice an agent you start in a pane, so it shows its status and appears in the sidebar."),
@@ -486,6 +487,7 @@ const META: &[Meta] = &[
     m("ui.process_icons", "advanced", "Configuration file only", "Program icons", "Change the glyph and colour for a program: glyph, #RRGGBB colour and names, entries split by semicolons.").f(),
     m("workspace.name_adjectives", "advanced", "Configuration file only", "Workspace name adjectives", "Words for generated workspace names such as quiet-harbor. Separate them with commas.").f(),
     m("workspace.name_nouns", "advanced", "Configuration file only", "Workspace name nouns", "Words for generated workspace names such as quiet-harbor. Separate them with commas.").f(),
+    m("palette.favorites", "advanced", "Configuration file only", "Palette favorites", "Commands listed first in the command palette, as action ids separated by commas.").f(),
     m("ui.sidebar_row", "advanced", "Configuration file only", "Sidebar row text", "What each row of the sidebar.rows action says for other clients. Seyal's own sidebar does not use it.").f().hidden(),
     m("term.title_template", "advanced", "Configuration file only", "Pane title text", "What a pane's title says. Use {title}, {cwd}, {cwd_base}, {session}, {workspace}, {tab}, {host}.").f(),
     m("mux.column_presets", "advanced", "Configuration file only", "Column widths to cycle through", "Widths, 0.2 to 1.0 of the tab, that cycle-columns steps through. Separate them with commas.").f(),
@@ -751,8 +753,9 @@ mod tests {
 
     /// The config-file-only list the owner approved, plus the legacy single fallback font that
     /// `term.font_fallbacks` replaces in the window.
-    const CONFIG_ONLY: [&str; 19] = [
+    const CONFIG_ONLY: [&str; 20] = [
         "update.release_source",
+        "palette.favorites",
         "ui.process_icons",
         "workspace.name_adjectives",
         "workspace.name_nouns",

@@ -89,6 +89,9 @@ pub fn scope_of(key: &str) -> &'static str {
     }
 }
 
+/// Most entries `palette.favorites` may hold.
+pub const PALETTE_FAVORITES_MAX: usize = 20;
+
 /// Most clients and settings per client that keep their own values.
 const MAX_CLIENTS: usize = 32;
 
@@ -105,6 +108,38 @@ pub(crate) fn validate(d: &Def, v: &Value) -> Result<(), String> {
         let (ok, bad) = crate::workspace::keys::parse_prefixes(text);
         if !bad.is_empty() || (ok.len() == 1 && text.trim().is_empty()) {
             return Err(format!("keys.prefix: {}", bad.join("; ")));
+        }
+    }
+    if d.key == "palette.favorites"
+        && let Some(text) = v.as_str()
+    {
+        let ids: Vec<&str> = text
+            .split(',')
+            .map(str::trim)
+            .filter(|x| !x.is_empty())
+            .collect();
+        if ids.len() > PALETTE_FAVORITES_MAX {
+            return Err(format!(
+                "palette.favorites: at most {PALETTE_FAVORITES_MAX} entries"
+            ));
+        }
+        if let Some(bad) = ids
+            .iter()
+            .find(|id| id.len() > 160 || id.chars().any(char::is_control))
+        {
+            return Err(format!("palette.favorites: {bad:?} is not an action id"));
+        }
+    }
+    if d.key == "palette.favorite_key"
+        && let Some(text) = v.as_str()
+    {
+        match crate::workspace::keys::normalize_in("global", text) {
+            Ok(chord) if chord == text && !chord.contains(' ') => {}
+            Ok(chord) if !chord.contains(' ') => {
+                return Err(format!("palette.favorite_key: write it as {chord}"));
+            }
+            Ok(_) => return Err("palette.favorite_key: one chord, not a sequence".into()),
+            Err(e) => return Err(format!("palette.favorite_key: {e}")),
         }
     }
     match d.kind {
