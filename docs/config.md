@@ -90,7 +90,7 @@ visibility = "advanced"
 ```
 
 `popular = true` in the catalogue marks the commands the empty palette suggests. With nothing typed the palette lists the open tabs of every workspace above them. The empty palette lists only
-primary commands (agent-to-agent orchestration such as `agent.start_preset` and `agent.handover` is advanced; **New Agent Task…** is a main command); typing finds advanced catalogue commands too, after the primary ones, under **Advanced**. There is no advanced switch, and Tab only opens the choices of a command that is a single choice. The setting `palette.keep_advanced` is gone; an old config file that still sets it loads without a problem and the value is ignored. (**Not in release 2026.12.16**)
+primary commands (agent-to-agent orchestration such as `agent.handover` is advanced; **New Agent Task…** is a main command). An action with no catalogue entry, such as `agent.start_preset`, is never listed; an `[actions."id"]` entry in config.toml changes how a listed action looks but does not add one to the palette; typing finds advanced catalogue commands too, after the primary ones, under **Advanced**. There is no advanced switch, and Tab only opens the choices of a command that is a single choice. The setting `palette.keep_advanced` is gone; an old config file that still sets it loads without a problem and the value is ignored. (**Not in release 2026.12.16**)
 Parameter arguments carry a `kind` (`pane`, `tab`, `workspace`, `session`, `agent`, `folder`) so a client can offer a picker; the
 action decides what `from`, `to`, `parent` and `target` refer to. An `[actions."id"]` entry may also set the form hints a
 client uses: `form` (`run` runs at once, `ask` always asks), `fields` (optional parameters to ask), `require` (parameters

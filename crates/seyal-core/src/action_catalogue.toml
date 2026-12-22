@@ -1,6 +1,6 @@
 # Default presentation of actions: display title, one-line description, group and visibility.
 # Data, not code (ADR-0002): the palette, CLI help and MCP derive from it through actions.list/actions.search.
-# visibility: primary (palette), advanced (palette after 'Show advanced'), automation (CLI/MCP only).
+# visibility: primary (palette), advanced (found by typing, after the primary commands), automation (CLI/MCP only).
 # A user overrides any field in config.toml under [actions."<id>"]. Ids not listed fall back to a
 # verb-first title generated from the id.
 # keywords: extra plain words and phrases that find the action (aliases); a user adds more under the same key.

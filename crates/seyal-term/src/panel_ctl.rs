@@ -1084,7 +1084,6 @@ impl App {
         self.pending_action = None;
         self.param_fields.clear();
         self.palette_presets = self.preset_rows();
-        // Whether to keep "Show advanced" comes back with the search, off the UI thread.
         self.refilter();
     }
 

@@ -407,6 +407,7 @@ mod tests {
         let mac = |m, k| command(true, m, k);
         assert_eq!(mac(CMD, c('t')), Some(NewTab));
         assert_eq!(mac(CMD_SHIFT, c('n')), Some(NewWorkspace));
+        assert_eq!(mac(CMD_ALT, c('n')), Some(NewAgentTask));
         assert_eq!(mac(CMD, c('1')), Some(TabAt(1)));
         assert_eq!(mac(CMD, c('9')), Some(TabAt(9)));
         assert_eq!(mac(CMD, c('0')), Some(FontReset));
@@ -460,6 +461,11 @@ mod tests {
         let other = |m, k| command(false, m, k);
         assert_eq!(other(CTRL_SHIFT, c('t')), Some(NewTab));
         assert_eq!(other(CTRL_SHIFT, c('n')), Some(NewWorkspace));
+        assert_eq!(
+            other(CTRL_ALT, c('n')),
+            None,
+            "no default for New Agent Task"
+        );
         assert_eq!(other(CTRL_SHIFT, c('4')), Some(TabAt(4)));
         assert_eq!(other(CTRL, Key::PageDown), Some(NextTab));
         assert_eq!(other(CTRL, Key::PageUp), Some(PreviousTab));
