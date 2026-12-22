@@ -66,6 +66,10 @@ pub(crate) fn require_consent(key: &str) -> Result<(), crate::proto::ErrorBody> 
 mod defs;
 pub use defs::DEFS;
 
+/// Settings an older build had, that no longer exist. A config file or store that still sets one
+/// loads without a problem; the value is dropped.
+pub const RETIRED: &[&str] = &["palette.keep_advanced"];
+
 /// Whether a setting is about how one client looks and feels (it may differ per client) or
 /// about the shared session (it is the same for everyone).
 pub fn scope_of(key: &str) -> &'static str {

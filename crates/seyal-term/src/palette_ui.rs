@@ -1,6 +1,6 @@
 //! Drawing and hit-testing of the command palette's list: grouped rows with right-aligned key
 //! caps, greyed unavailable rows with their reason, the empty and no-result states, and the
-//! footer caption (advanced commands: Tab, or the button on an empty result). Child of `popover` so it shares its drawing helpers.
+//! footer caption. Child of `popover` so it shares its drawing helpers.
 
 //! Drawing and hit-testing of the command palette: the borderless search header with its esc cap,
 //! grouped 40 pt rows on the shared menu row (tiles, inline descriptions, plain hint text,
@@ -35,7 +35,6 @@ const NOTICE: f32 = 64.0;
 const EMPTY: f32 = 176.0;
 /// The footer's caption, as in the approved design.
 const CAPTION: &str = "Every action is a typed Core action";
-const INCLUDE_ADVANCED: &str = "Include advanced commands";
 
 /// One line of the list.
 #[derive(Clone, Debug, PartialEq)]
@@ -57,7 +56,6 @@ impl Line {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::app) enum Hit {
     Row(usize),
-    IncludeAdvanced,
 }
 
 /// What stands in for rows when there are none to show.
@@ -75,7 +73,6 @@ pub(super) struct Layout {
     pub head: UiRect,
     note: Note,
     pub notice: Option<UiRect>,
-    pub include_button: Option<UiRect>,
     /// The rows' area (for the scroll cues).
     pub viewport: UiRect,
     pub first_line: usize,
@@ -204,20 +201,11 @@ pub(super) fn layout(app: &App, width: f32, height: f32) -> Layout {
     };
     let footer = [x, body_end, w, FOOT];
     let panel = [x, top, w, footer[1] + FOOT - top];
-    let include_button =
-        (note == Note::Empty && no_results(app) && !app.palette_advanced).then(|| {
-            kit::empty_state_button(
-                [x, top + HEAD + LIST_PAD, w, EMPTY],
-                &no_results_detail(app),
-                INCLUDE_ADVANCED,
-            )
-        });
     Layout {
         panel,
         head: [x, top, w, HEAD],
         note,
         notice: (note != Note::None).then_some([x, top + HEAD + LIST_PAD, w, note_h]),
-        include_button,
         viewport: [x + LIST_PAD, list_top, w - 2.0 * LIST_PAD - lane, used],
         first_line: first,
         total_lines: all.len(),
@@ -227,14 +215,7 @@ pub(super) fn layout(app: &App, width: f32, height: f32) -> Layout {
     }
 }
 
-fn no_results_detail(app: &App) -> String {
-    if app.palette_advanced {
-        "Check the spelling, or try fewer words."
-    } else {
-        "Check the spelling, or include advanced commands."
-    }
-    .to_owned()
-}
+const NO_RESULTS_DETAIL: &str = "Check the spelling, or try fewer words.";
 
 pub(super) fn hit(
     app: &App,
@@ -244,9 +225,6 @@ pub(super) fn hit(
 ) -> Option<Hit> {
     let l = layout(app, width, height);
     let inside = |r: UiRect| crate::app::scene::contains(r, pointer);
-    if l.include_button.is_some_and(inside) {
-        return Some(Hit::IncludeAdvanced);
-    }
     l.rows
         .iter()
         .find(|(i, r)| inside(*r) && app.filtered[*i]["available"] != false)
@@ -441,7 +419,7 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
                 } else {
                     (
                         format!("No commands match \u{201c}{}\u{201d}", app.query.trim()),
-                        no_results_detail(app),
+                        NO_RESULTS_DETAIL.to_owned(),
                     )
                 };
                 kit::empty_state(
@@ -450,8 +428,7 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
                     TileKind::Process(None),
                     &title,
                     &detail,
-                    l.include_button
-                        .map(|_| (INCLUDE_ADVANCED, kit::ButtonKind::Secondary)),
+                    None,
                     chrome,
                 );
             }

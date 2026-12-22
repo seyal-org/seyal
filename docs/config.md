@@ -72,13 +72,13 @@ The colour entry matches the exact workspace name on each machine. Right-click a
 layout state through the API takes priority until you change that workspace's colour in the window.
 
 **Keys**: `[keys] split_right = "cmd+d"`, or `"none"` to switch the name's core default off. A name is an action id or one
-of the short names listed in the example file. Sequences use spaces (`"ctrl+b d"`). Release 2026.12.16 supplies defaults for each configured prefix. On the development branch, press **Tab** in the palette and choose the prefix preset under **Keyboard Shortcut Style…**. It replaces any previous preset and installs sequences for the first prefix. Add explicit bindings for additional prefixes you still use. (**Not in release 2026.12.16** applies to the preset.) The file’s bindings and runtime overrides take precedence over defaults.
+of the short names listed in the example file. Sequences use spaces (`"ctrl+b d"`). Release 2026.12.16 supplies defaults for each configured prefix. On the development branch, search the palette for and choose the prefix preset under **Keyboard Shortcut Style…**. It replaces any previous preset and installs sequences for the first prefix. Add explicit bindings for additional prefixes you still use. (**Not in release 2026.12.16** applies to the preset.) The file’s bindings and runtime overrides take precedence over defaults.
 Term's fixed leader shortcuts (docs/term-keys.md) are outside the registry, so `"none"` cannot disable them. On the development branch, `[keys]` refuses bindings for actions that hold `approve` or `admin`, or change settings, approvals or access. Both `config check` and `config.issues` report the entry as not allowed. The `keys.bind`, `keys.unbind`, `keys.reset` and `keys.preset` actions refuse any token. (**Not in release 2026.12.16**)
 
 **Command names.** The following palette customizations are **Not in release 2026.12.16**. The palette shows customer titles and descriptions that Core ships as data
 (`crates/seyal-core/src/action_catalogue.toml`: title, one-line description, group, visibility `primary`,
-`advanced` or `automation`). An action the catalogue does not list gets a verb-first title generated from its id
-(`pane.split_auto` reads "Split auto pane") and `advanced` visibility (`automation` for read-only and input
+`advanced` or `automation`). An action the catalogue does not list is never shown in the palette; it stays available to the CLI and MCP, where its title is generated from its id
+(`pane.split_auto` reads "Split auto pane") and its visibility is `advanced` (`automation` for read-only and input
 actions). Override any field, or add keywords, per action id; a bad value is ignored and the default stays. An action that approves, answers or administers keeps its shipped title and description:
 
 ```toml
@@ -89,8 +89,8 @@ keywords = ["carve"]
 visibility = "advanced"
 ```
 
-`popular = true` in the catalogue marks the commands the empty palette suggests. With nothing typed the palette lists the open tabs of every workspace above them. The palette starts without advanced
-commands (agent-to-agent orchestration such as `agent.start_preset` and `agent.handover` is advanced; **New Agent Task…** is a main command); Tab ("include advanced commands") lists them and turns off when the palette closes unless `palette.keep_advanced` is true. (**Not in release 2026.12.16**)
+`popular = true` in the catalogue marks the commands the empty palette suggests. With nothing typed the palette lists the open tabs of every workspace above them. The empty palette lists only
+primary commands (agent-to-agent orchestration such as `agent.start_preset` and `agent.handover` is advanced; **New Agent Task…** is a main command); typing finds advanced catalogue commands too, after the primary ones, under **Advanced**. There is no advanced switch, and Tab only opens the choices of a command that is a single choice. The setting `palette.keep_advanced` is gone; an old config file that still sets it loads without a problem and the value is ignored. (**Not in release 2026.12.16**)
 Parameter arguments carry a `kind` (`pane`, `tab`, `workspace`, `session`, `agent`, `folder`) so a client can offer a picker; the
 action decides what `from`, `to`, `parent` and `target` refer to. An `[actions."id"]` entry may also set the form hints a
 client uses: `form` (`run` runs at once, `ask` always asks), `fields` (optional parameters to ask), `require` (parameters
@@ -356,7 +356,6 @@ See [consent hardening](design/consent-hardening.md), [security](security.md) an
 | `keys.prefix` | `"ctrl+b"` | app data | Prefix chords for key sequences, comma separated (at most three aliases) |
 | `keys.sequence_timeout_ms` | `900` | app data | How long a started key sequence waits for its next chord before cancelling |
 | `keys.repeat_ms` | `600` | app data | How long a repeatable binding stays armed after it ran (0: never) |
-| `palette.keep_advanced` | `false` | app data | Keep advanced commands visible in the command palette between openings. (**Not in release 2026.12.16**) |
 | `palette.favorites` | `""` | app data | Commands the palette lists first under **Favorites** when nothing is typed: action ids (a variant as `id#Title`), comma separated, at most 20. An id that no longer exists is skipped. The palette's favorite key and `settings.set` change it; the file can set it too. (**Not in release 2026.12.16**) |
 | `palette.favorite_key` | `"ctrl+d"` | app data | Chord that adds the selected palette row to Favorites or takes it out. One chord in normal form (modifiers in the order `ctrl`, `alt`, `shift`, `cmd`) with `ctrl`, `alt` or `cmd`. (**Not in release 2026.12.16**) |
 

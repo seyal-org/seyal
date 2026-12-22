@@ -148,7 +148,7 @@ fn with_no_saved_layouts_the_list_says_so_and_nothing_runs() {
 }
 
 #[test]
-fn tab_on_a_command_that_is_one_choice_opens_its_choices_and_any_other_keeps_its_old_meaning() {
+fn tab_on_a_command_that_is_one_choice_opens_its_choices_and_on_any_other_does_nothing() {
     let mut app = with_layouts(&["dev"]);
     let at = app
         .filtered
@@ -159,18 +159,23 @@ fn tab_on_a_command_that_is_one_choice_opens_its_choices_and_any_other_keeps_its
     named(&mut app, NamedKey::Tab);
     assert!(app.pick.is_some(), "Tab does what Enter does");
     named(&mut app, NamedKey::Escape);
-    // A command that is not one choice: Tab still switches advanced commands.
+    // A command that is not one choice: Tab changes nothing.
     app.query = "split pane".into();
     app.refilter_now();
-    let advanced = app.palette_advanced;
     app.selected = app
         .filtered
         .iter()
         .position(|r| r["name"] == "pane.split")
         .unwrap();
+    let (rows, selected, query) = (app.filtered.clone(), app.selected, app.query.clone());
     named(&mut app, NamedKey::Tab);
+    app.settle_palette();
     assert!(app.pick.is_none() && app.form.is_none());
-    assert_ne!(app.palette_advanced, advanced);
+    assert_eq!(
+        (app.filtered.clone(), app.selected, app.query.clone()),
+        (rows, selected, query),
+        "the list is as it was"
+    );
     assert_eq!(app.overlay, Overlay::Palette, "the command did not run");
 }
 

@@ -661,10 +661,8 @@ struct App {
     pick: Option<pick::Pick>,
     /// The command list as it was when a command was chosen, for going back from a pick.
     list_before: pick::Saved,
-    /// Tab chose the command: it opens only if it is a pick, otherwise Tab does what it did.
+    /// Tab chose the command: it opens only if it is a pick, otherwise nothing changes.
     probing: bool,
-    /// Show advanced: lists the advanced commands too. Off again when the palette closes.
-    palette_advanced: bool,
     /// Names of the commands run from the palette, newest first.
     palette_recent: Vec<String>,
     /// The newest palette search, the one the worker still answers (older ones are skipped).
@@ -700,7 +698,6 @@ struct App {
     palette_agents: Vec<Value>,
     /// Appearance and setting rows, built once per opening.
     palette_presets: Vec<Value>,
-    palette_keep_advanced: bool,
     /// `palette.favorites` as of the last search: keys listed first when nothing is typed.
     palette_favorites: Vec<String>,
     /// `palette.favorite_key`: the chord that toggles the selected row as a favorite.

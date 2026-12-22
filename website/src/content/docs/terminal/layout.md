@@ -82,7 +82,7 @@ In release 2026.12.16, open the palette and select an action below. Press **Ente
 | `pane.balance` | Tab ID to equalize the splits. |
 | `pane.rotate_split` | ID of a pane in the split you want to rotate. |
 
-Drag a divider to resize panes. On the development branch, press **Tab** in the palette to find the advanced command **Resize Pane…**. (**Not in release 2026.12.16**)
+Drag a divider to resize panes. On the development branch, search the palette for the advanced command **Resize Pane…**. (**Not in release 2026.12.16**)
 
 ## Restore or reuse a layout
 

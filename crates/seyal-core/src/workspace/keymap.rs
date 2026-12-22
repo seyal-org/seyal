@@ -588,6 +588,9 @@ impl Runtime {
             available: bool,
             /// Only these visibilities (primary, advanced, automation). Absent: every action.
             visibility: Option<Vec<String>>,
+            /// Only actions the shipped catalogue has an entry for (plugin actions have none).
+            #[serde(default)]
+            catalogued: bool,
             limit: Option<usize>,
             /// Rows skipped before the page; `matches` is the whole count.
             #[serde(default)]
@@ -636,6 +639,9 @@ impl Runtime {
         };
         let mut rows: Vec<(usize, usize, Value)> = Vec::new();
         for plugin in self.plugin_action_specs() {
+            if a.catalogued {
+                continue;
+            }
             let name = plugin["name"].as_str().unwrap_or("").to_owned();
             let desc = plugin["description"].as_str().unwrap_or("").to_owned();
             let shown = crate::presentation::for_plugin(&name, &desc);
@@ -679,6 +685,9 @@ impl Runtime {
         }
         for spec in ACTIONS.iter() {
             let shown = crate::presentation::resolve(spec, &user);
+            if a.catalogued && !shown.listed {
+                continue;
+            }
             if let Some(only) = &a.visibility
                 && !only.contains(&shown.visibility)
             {

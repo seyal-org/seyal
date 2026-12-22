@@ -1,5 +1,4 @@
-//! The palette as the window runs it: rows from Core's `actions.search`, the Show advanced
-//! switch, keys and clicks, and the hand-off from a chosen row to its parameter form or to the
+//! The palette as the window runs it: rows from Core's `actions.search`, keys and clicks, and the hand-off from a chosen row to its parameter form or to the
 //! action itself. Drawing is `popover::palette_ui` and `popover::form_ui`.
 
 use super::dispatch::Dispatch;
@@ -68,20 +67,23 @@ impl App {
         self.palette_seq += 1;
         let seq = self.palette_seq;
         self.palette_latest.store(seq, Ordering::Release);
-        let visibility = if self.palette_advanced {
-            json!(["primary", "advanced"])
-        } else {
+        // Only commands the catalogue has an entry for are listed. With nothing typed the list
+        // is the primary ones; a search also finds the rest, ranked after them.
+        let visibility = if self.query.trim().is_empty() {
             json!(["primary"])
+        } else {
+            json!(["primary", "advanced"])
         };
         let browsing = self.query.trim().is_empty() && offset == 0;
-        // An advanced favorite is not in a primary-only search: with nothing typed, the worker
-        // asks for the advanced rows too when a favorite is missing from the first page.
-        let favorites_request = (browsing && !self.palette_advanced).then(|| {
-            json!({"query": "", "visibility": ["advanced"], "context": self.palette_scope(),
-                "limit": SEARCH_LIMIT, "brief": true})
+        // A favorite that is not a primary command is not in the first page: with nothing typed,
+        // the worker asks for the other catalogue rows too when a favorite is missing.
+        let favorites_request = browsing.then(|| {
+            json!({"query": "", "visibility": ["advanced"], "catalogued": true,
+                "context": self.palette_scope(), "limit": SEARCH_LIMIT, "brief": true})
         });
         let request = json!({"query": self.query.trim(), "visibility": visibility,
-            "context": self.palette_scope(), "limit": SEARCH_LIMIT, "offset": offset, "brief": true});
+            "catalogued": true, "context": self.palette_scope(), "limit": SEARCH_LIMIT,
+            "offset": offset, "brief": true});
         if self.palette_dispatch.is_none() {
             self.palette_dispatch = Dispatch::start(self.rt.clone(), "palette-search");
         }
@@ -143,9 +145,6 @@ impl App {
                             .unwrap_or(Value::Null),
                         "agents": worker.call("agent.list", json!({})).unwrap_or(Value::Null),
                         "conflicts": worker.call("keys.conflicts", json!({})).unwrap_or(Value::Null),
-                        "keep": worker
-                            .call("settings.get", json!({"key": "palette.keep_advanced"}))
-                            .unwrap_or(Value::Null),
                     })
                     }
                 };
@@ -210,9 +209,6 @@ impl App {
         if let Some(problems) = reply["conflicts"]["problems"].as_array() {
             self.key_problems = problems.clone();
         }
-        if let Some(keep) = reply["keep"]["value"].as_bool() {
-            self.palette_keep_advanced = keep;
-        }
         if let Some(text) = reply["favorites"]["value"].as_str() {
             self.palette_favorites = palette_rows::parse_favorites(text);
         }
@@ -271,7 +267,7 @@ impl App {
             &query,
             &self.palette_recent,
             &self.palette_favorites,
-            self.palette_advanced,
+            !query.is_empty(),
         );
         // Commands share one caption; Favorites, Recent and Advanced keep theirs, and a tab
         // keeps "Tabs".
@@ -362,12 +358,7 @@ impl App {
         self.force_dirty = true;
     }
 
-    pub(super) fn toggle_palette_advanced(&mut self) {
-        self.palette_advanced = !self.palette_advanced;
-        self.refilter();
-    }
-
-    /// Called when the palette goes away. The switch goes back to off unless the person keeps it.
+    /// Called when the palette goes away.
     pub(super) fn palette_closed(&mut self) {
         self.form = None;
         self.pick = None;
@@ -378,9 +369,6 @@ impl App {
         self.palette_latest.store(u64::MAX, Ordering::Release);
         self.palette_pending = false;
         self.form_prep = None;
-        if !self.palette_keep_advanced {
-            self.palette_advanced = false;
-        }
     }
 
     /// What the form needs to know about what exists now.
@@ -988,14 +976,7 @@ impl App {
                 self.set_overlay(Overlay::None);
             }
             WinitKey::Named(NamedKey::Enter) => {
-                if self.filtered.is_empty()
-                    && !self.query.trim().is_empty()
-                    && !self.palette_advanced
-                {
-                    self.toggle_palette_advanced();
-                } else {
-                    self.run_palette_entry(self.selected);
-                }
+                self.run_palette_entry(self.selected);
             }
             WinitKey::Named(NamedKey::ArrowDown) => {
                 self.selected = palette_rows::step_selection(&self.filtered, self.selected, 1)
@@ -1083,7 +1064,6 @@ impl App {
                 self.selected = index;
                 self.run_palette_entry(index);
             }
-            Some(super::popover::PaletteHit::IncludeAdvanced) => self.toggle_palette_advanced(),
             None => return false,
         }
         self.force_dirty = true;

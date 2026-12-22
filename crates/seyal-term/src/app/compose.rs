@@ -1301,7 +1301,6 @@ impl App {
                     query: &self.query,
                     actions: &self.filtered,
                     selected: self.selected,
-                    advanced: self.palette_advanced,
                     choosing: self.pick.as_ref().map(|p| p.announcement()),
                 },
                 Overlay::Attention => AccessibleOverlay::Attention {

@@ -13,7 +13,7 @@ A card added in code is not found automatically: add it to that test file and he
 The palette's default list: every `primary` command of `crates/seyal-core/src/action_catalogue.toml`
 and each variant it defines. Aliases are the catalogue's `keywords`; a user adds more under
 `[actions."<id>"]`. Shortcuts are the window's built-in keys (macOS / other platforms); a user's
-own binding wins. Advanced commands (Tab) and the rows only the window runs (tabs, appearance presets,
+own binding wins. Advanced commands (found only by typing; no switch, Tab opens a row's choices and nothing else), actions the catalogue does not list, and the rows only the window runs (tabs, appearance presets,
 **Settings…**, **Keyboard Shortcuts…**) are not listed. With nothing typed the palette lists
 **Favorites** (`palette.favorites`, toggled with `palette.favorite_key`, default Ctrl+D, shown on the palette's bottom line), then
 **Recent**, then these commands.

@@ -30,24 +30,23 @@ fn can_probe(row: &Value) -> bool {
 
 impl App {
     /// Tab in the command list: a command that is one choice opens its choices, as Enter does.
-    /// Any other row keeps Tab's old meaning, the switch for advanced commands.
+    /// On any other row Tab does nothing.
     pub(super) fn palette_tab(&mut self) {
         let row = self.filtered.get(self.selected).cloned();
         let Some(row) = row.filter(can_probe) else {
-            return self.toggle_palette_advanced();
+            return;
         };
         self.probing = true;
         let name = row["name"].as_str().unwrap_or("").to_owned();
         self.start_palette_action(name, &row, true);
     }
 
-    /// The command was not a pick after all: the list comes back as it was and Tab does its
-    /// old job.
+    /// The command was not a pick after all: the list comes back as it was.
     pub(super) fn leave_probe(&mut self) {
         let saved = std::mem::take(&mut self.list_before);
         self.filtered = saved.rows;
         self.selected = saved.selected;
-        self.toggle_palette_advanced();
+        self.force_dirty = true;
     }
 
     pub(super) fn enter_pick(&mut self, chosen: pick::Pick) {

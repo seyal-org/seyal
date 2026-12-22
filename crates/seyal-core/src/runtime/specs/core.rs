@@ -11,9 +11,9 @@ pub(super) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "actions.search",
-        description: "Palette search: fuzzy-rank actions by title, id and keywords, with each one's presentation (title, description, group, visibility), shortcuts and whether it is available here (with a machine-readable reason)",
+        description: "Palette search: fuzzy-rank actions by title, id and keywords, with each one's presentation (title, description, group, visibility), shortcuts and whether it is available here (with a machine-readable reason); catalogued:true leaves out actions the catalogue has no entry for (the palette lists only those)",
         scope: "read",
-        params: "{query?, scopes?:[string], context?:{pane?, tab?, session?, workspace?, agent?, agents?, to?, task?}, available?, visibility?:[string], limit?, offset?, brief?}",
+        params: "{query?, scopes?:[string], context?:{pane?, tab?, session?, workspace?, agent?, agents?, to?, task?}, available?, visibility?:[string], catalogued?, limit?, offset?, brief?}",
     },
     ActionSpec {
         name: "core.restrict",

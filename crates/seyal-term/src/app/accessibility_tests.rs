@@ -610,7 +610,6 @@ fn a_pick_names_the_command_and_the_thing_chosen_and_reads_each_choice() {
         query: "",
         actions: &rows,
         selected: 0,
-        advanced: false,
         choosing: Some("Open Saved Layout, choosing a saved layout".into()),
     });
     let find = |role: Role| nodes.iter().map(|(_, n)| n).find(|n| n.role() == role);
@@ -618,10 +617,7 @@ fn a_pick_names_the_command_and_the_thing_chosen_and_reads_each_choice() {
         find(Role::TextInput).unwrap().label(),
         Some("Open Saved Layout, choosing a saved layout")
     );
-    assert!(
-        find(Role::Switch).is_none(),
-        "no advanced switch while choosing"
-    );
+    assert!(find(Role::Switch).is_none());
     let option = |label: &str| {
         nodes
             .iter()
@@ -649,7 +645,6 @@ fn palette_options_say_title_description_shortcut_and_why_one_is_unavailable() {
         query: "",
         actions: &rows,
         selected: 0,
-        advanced: true,
         choosing: None,
     });
     let option = |label: &str| {
@@ -671,13 +666,10 @@ fn palette_options_say_title_description_shortcut_and_why_one_is_unavailable() {
             .unwrap()
             .contains("There is only one tab")
     );
-    let switch = nodes
-        .iter()
-        .map(|(_, n)| n)
-        .find(|n| n.role() == Role::Switch)
-        .unwrap();
-    assert_eq!(switch.label(), Some("Show advanced commands"));
-    assert_eq!(switch.toggled(), Some(Toggled::True));
+    assert!(
+        nodes.iter().all(|(_, n)| n.role() != Role::Switch),
+        "the palette has no advanced switch"
+    );
 }
 
 #[test]
@@ -1014,7 +1006,6 @@ fn every_overlay_names_its_controls_and_puts_the_reader_focus_inside_it() {
             query: "",
             actions: &actions,
             selected: 0,
-            advanced: false,
             choosing: None,
         },
         "approval" => AccessibleOverlay::Attention {
@@ -1042,8 +1033,8 @@ fn every_overlay_names_its_controls_and_puts_the_reader_focus_inside_it() {
         },
     };
     // The container each overlay is announced as. The palette is a search field driving a list:
-    // only its options sit inside the list, and the search field (which has the focus) and the
-    // advanced switch are its siblings.
+    // only its options sit inside the list, and the search field (which has the focus) is its
+    // sibling.
     let expected = [
         ("palette", Role::ListBox),
         ("approval", Role::AlertDialog),
