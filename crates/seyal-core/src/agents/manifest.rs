@@ -1422,20 +1422,43 @@ pub fn redact(s: &str) -> (String, usize) {
 }
 
 /// Whether `rule` matches a screen tail: `joined` is the lower-cased last `rule.tail` lines,
-/// `glued` the same without whitespace (a narrow pane wraps a marker over rows) and `last` the
-/// lower-cased, trimmed last non-empty one. The one matcher for detection and for counting how
+/// `glued` and `spaced` the same in screen order with each row's spaces collapsed and the rows
+/// joined with nothing and with a space (a narrow pane wraps a marker over rows), and `last` the
+/// lower-cased, trimmed last non-empty line. The one matcher for detection and for counting how
 /// many rules match (an ambiguous screen is never answered automatically).
-fn rule_hits(rule: &Rule, joined: &str, glued: &str, last: Option<&str>) -> bool {
+fn rule_hits(rule: &Rule, tail: (&str, &str, &str), last: Option<&str>) -> bool {
+    let (joined, glued, spaced) = tail;
     rule.contains.iter().all(|c| {
         let c = c.to_lowercase();
-        joined.contains(&c) || glued.contains(&squash(&c))
+        let w = collapse(&c);
+        joined.contains(&c) || glued.contains(&w) || spaced.contains(&w)
     }) && (rule.last_line.is_empty()
         || last.is_some_and(|l| rule.last_line.iter().any(|w| l == w.to_lowercase())))
 }
 
-/// `text` without any whitespace, so a marker wrapped over two rows still matches.
-fn squash(text: &str) -> String {
-    text.chars().filter(|c| !c.is_whitespace()).collect()
+/// `text` with each run of whitespace made one space: spaces inside a row stay, so a marker
+/// only matches where its words are.
+fn collapse(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The rows (indices into the newest-first `low`) that together hold `needle` wrapped over up
+/// to four rows, trying a join at the row ends with nothing and with a space.
+fn wrapped_rows(low: &[String], n: usize, needle: &str) -> Option<Vec<usize>> {
+    let order: Vec<usize> = (0..n).rev().collect(); // screen order
+    for width in 2..=4usize.min(n) {
+        for start in 0..=(n - width) {
+            let rows = &order[start..start + width];
+            let parts: Vec<String> = rows.iter().map(|&i| collapse(&low[i])).collect();
+            if [parts.join(""), parts.join(" ")]
+                .iter()
+                .any(|j| j.contains(needle))
+            {
+                return Some(rows.to_vec());
+            }
+        }
+    }
+    None
 }
 
 impl Loaded {
@@ -1446,8 +1469,9 @@ impl Loaded {
         // Newest line first, lower-cased once; each distinct tail is joined once.
         let lines: Vec<&str> = text.lines().rev().take(MAX_TAIL).collect();
         let low: Vec<String> = lines.iter().map(|l| l.to_lowercase()).collect();
-        // The same tails with all whitespace removed: a narrow pane wraps a marker over rows.
-        let mut joined: Vec<(usize, String, String)> = Vec::new();
+        // The same tails in screen order with each row's spaces collapsed, joined at the row ends
+        // with nothing and with a space: a narrow pane wraps a marker over rows.
+        let mut joined: Vec<(usize, String, String, String)> = Vec::new();
         for want in ["blocked", "working", "idle"] {
             for (scope, rule) in self
                 .manifest
@@ -1455,52 +1479,45 @@ impl Loaded {
                 .filter(|(_, r)| r.state == want)
             {
                 let n = rule.tail.min(low.len());
-                let at = match joined.iter().position(|(t, _, _)| *t == n) {
+                let at = match joined.iter().position(|(t, _, _, _)| *t == n) {
                     Some(i) => i,
                     None => {
                         let text = low[..n].join("\n");
-                        // Rows are newest first above; a wrapped marker reads in screen order.
-                        let squashed = squash(&low[..n].iter().rev().fold(
-                            String::new(),
-                            |mut acc, l| {
-                                acc.push_str(l);
-                                acc.push('\n');
-                                acc
-                            },
-                        ));
-                        joined.push((n, text, squashed));
+                        let rows: Vec<String> =
+                            low[..n].iter().rev().map(|l| collapse(l)).collect();
+                        joined.push((n, text, rows.join(""), rows.join(" ")));
                         joined.len() - 1
                     }
                 };
                 let last_at = low[..n].iter().position(|l| !l.trim().is_empty());
                 let last = last_at.map(|i| low[i].trim());
-                if !rule_hits(rule, &joined[at].1, &joined[at].2, last) {
+                if !rule_hits(rule, (&joined[at].1, &joined[at].2, &joined[at].3), last) {
                     continue;
                 }
-                let ev: Vec<String> = (0..n)
-                    .rev()
+                // The rows the rule matched on; a marker wrapped over rows is on none alone, so
+                // its rows are the ones it spans (the fingerprint then ignores what scrolls by).
+                let mut show: Vec<usize> = (0..n)
                     .filter(|&i| {
                         rule.contains
                             .iter()
                             .any(|c| low[i].contains(&c.to_lowercase()))
                             || (!rule.last_line.is_empty() && Some(i) == last_at)
                     })
+                    .collect();
+                for c in &rule.contains {
+                    let c = c.to_lowercase();
+                    if !low[..n].iter().any(|l| l.contains(&c))
+                        && let Some(rows) = wrapped_rows(&low, n, &collapse(&c))
+                    {
+                        show.extend(rows);
+                    }
+                }
+                show.sort_unstable_by(|a, b| b.cmp(a));
+                show.dedup();
+                let ev: Vec<String> = show
+                    .into_iter()
                     .map(|i| redact(lines[i].trim()).0.chars().take(200).collect())
                     .collect();
-                // A marker wrapped over rows is on no single row: show the newest rows instead.
-                let ev: Vec<String> = if ev.is_empty() {
-                    let newest: Vec<usize> = (0..n)
-                        .filter(|&i| !low[i].trim().is_empty())
-                        .take(3)
-                        .collect();
-                    newest
-                        .into_iter()
-                        .rev()
-                        .map(|i| redact(lines[i].trim()).0.chars().take(200).collect())
-                        .collect()
-                } else {
-                    ev
-                };
                 let fp = sha_hex(&[&rule.id, &ev.join("\n")])[..16].to_string();
                 return Detection {
                     state: want,
@@ -1547,8 +1564,8 @@ impl Loaded {
                 let n = rule.tail.min(low.len());
                 let joined = low[..n].join("\n");
                 let last = low[..n].iter().map(|l| l.trim()).find(|l| !l.is_empty());
-                let glued = squash(&low[..n].iter().rev().cloned().collect::<Vec<_>>().join("\n"));
-                rule_hits(rule, &joined, &glued, last)
+                let rows: Vec<String> = low[..n].iter().rev().map(|l| collapse(l)).collect();
+                rule_hits(rule, (&joined, &rows.join(""), &rows.join(" ")), last)
             })
             .count()
     }
