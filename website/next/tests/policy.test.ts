@@ -31,8 +31,9 @@ describe('CSP', () => {
   const csp = metaCsp(['sha256-bbb=', 'sha256-aaa=', 'sha256-aaa='], { upgradeInsecure: true });
 
   it('is strict: no unsafe keywords, scripts only from self and hashes', () => {
-    expect(csp).not.toMatch(/unsafe-|\*/);
-    expect(csp).toContain("script-src 'self' 'sha256-aaa=' 'sha256-bbb='");
+    expect(csp).not.toMatch(/'unsafe-|\*/);
+    // The one allowance: WebAssembly compilation for the search engine (no eval, no inline script).
+    expect(csp).toContain("script-src 'self' 'wasm-unsafe-eval' 'sha256-aaa=' 'sha256-bbb='");
     expect(csp).toContain("default-src 'self'");
     expect(csp).toContain("object-src 'none'");
     expect(csp).toContain('upgrade-insecure-requests');
