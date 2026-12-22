@@ -556,9 +556,7 @@ impl Runtime {
     fn state_call(self: &Arc<Self>, m: &str, p: Value) -> CallResult {
         match m {
             "core.stop" | "core.health" | "state.info" | "restore.summary" | "state.rollback"
-            | "session.resume" => {
-                self.lifecycle_call(m, p)
-            }
+            | "session.resume" => self.lifecycle_call(m, p),
             "connection.list" => Ok(self.st.conns.view()),
             "session.search" | "session.resize_owner" => self.mux_call(m, p),
             m if m.starts_with("keys.") => self.keys_call(m, p),
