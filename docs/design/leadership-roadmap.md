@@ -48,7 +48,7 @@ Never ask the owner to paste a credential. Secrets go into the keychain or the r
 
 ## 4. Priorities
 
-A1 and A2 are existing first-beta gates in #2. Group E (adoption by organisations) is ordered inside its own section. A3 is proposed here and is not in #2; the owner decides whether it gates the beta or the first stable release. B follows the beta. C follows B. Inside a group, order is top to bottom.
+A1 and A2 are existing first-beta gates in #2. A2b is the reliability work the A2 journey depends on; #89 and #134 are already beta gates. Group E (adoption by organisations) is ordered inside its own section. A3 is proposed here and is not in #2; the owner decides whether it gates the beta or the first stable release. B follows the beta. C follows B. Inside a group, order is top to bottom.
 
 ### A1. Public build: signed, notarized, one-command install
 
@@ -87,6 +87,31 @@ Acceptance:
 - False idle and false blocked rates measured over a fixed set of real sessions, with the count stated.
 
 Needs from the owner: Claude Code and Codex signed in by the owner on a test profile; a spending limit for the runs; agreement on which program versions count.
+
+### A2b. Multi-agent work that can be trusted
+
+Issues: #134, #388, #89, #418, #424, #469, #471, #472, #493, and the orchestration requirements #273, #274, #275, #283, #289, #282.
+
+Today: delegation, handover, mail, fan-out, tasks and waits are merged and pass with stand-ins. The newer single task model, the structured driver and teams are design only. A separate December 2026 review, from reading the code and not from running it, reports these weaknesses; **each must be reproduced before it is fixed**:
+
+- A task counts as delivered once input is queued, not once the agent has received and submitted it.
+- A child that never reports leaves its task waiting; there is no default deadline.
+- A result is matched only by an id the child quotes, in any state, and can replace an earlier answer.
+- Agent state rests mostly on screen text; a working agent can read as idle (observed once live, #134).
+- Waits are polls; long-lived tables for delegation and fan-out are never pruned, so orchestration degrades until a restart.
+- A caller with input authority can type into another agent's permission prompt, and a caller can assert state on another agent's behalf.
+- A new child shares the parent's folder by default.
+
+Work, in order: reproduce each with the stand-in and then live (A2); one task path with the other verbs as thin wrappers; evidence of delivery and a default deadline; a result bound to its task and accepted once; state from the strongest evidence available (process facts, output activity, the agent's own report) with screen text last and "unknown" preferred to a guess; waits as subscriptions; pruned tables; no input to a pane waiting on a person's approval; a separate worktree for a new child by default.
+
+Acceptance:
+- The mixed journey in A2 (a lead and two workers of different kinds) completes **live** ten times in a row with correct, correlated results.
+- A child that is killed, asks a question or hits a usage limit ends its task with a labelled outcome inside the deadline. Never silence.
+- A late or replayed result is refused.
+- 100 concurrent stand-in agents: no false idle, a waiting call does not delay an unrelated call, and orchestration still works after 1,000 tasks without a restart.
+- A managed caller cannot answer another agent's permission prompt.
+
+Two of these change behaviour people may rely on (a default deadline, a separate worktree by default). Both are default changes and need the owner.
 
 ### A3. Compatibility baseline between window and service (proposed)
 
