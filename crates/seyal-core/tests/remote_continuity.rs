@@ -19,11 +19,25 @@ use seyal_core::{
     server,
 };
 
-/// Runs the remote command here, against the socket named after the host. `old-*` hosts have a
-/// `seyalctl` from before a caller's limits were sent.
+/// Runs the remote command here, against the socket named after the host; a forwarded socket is a
+/// link to it. `old-*` hosts have a `seyalctl` from before a caller's limits were sent.
 const SSH: &str = r#"#!/bin/sh
 D="$(dirname "$0")"
-for a in "$@"; do last="$a"; case "$a" in *@*.sock) host="${a#*@}";; esac; done
+for a in "$@"; do
+  case "$last" in -O) op="$a";; -L) fwd="$a";; esac
+  case "$a" in
+    ControlPath=*) ctl="${a#ControlPath=}";;
+    ControlMaster=yes) op=master;;
+    *@*.sock) host="${a#*@}";;
+  esac
+  last="$a"
+done
+case "$op" in
+  master) touch "$ctl"; exit 0;;
+  check) [ -e "$ctl" ] || exit 255; exit 0;;
+  forward) ln -sf "${fwd#*:}" "${fwd%%:*}"; exit 0;;
+  ?*) exit 0;;
+esac
 echo "$last" >> "$D/$host.log"
 case "$host" in old-*) PATH="$D/old:$PATH";; *) PATH="$D/new:$PATH";; esac
 unset SEYAL_TOKEN SEYAL_PANE_TOKEN
@@ -48,8 +62,7 @@ fn dir() -> &'static PathBuf {
         }
         std::fs::create_dir_all(d.join("new")).unwrap();
         std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_seyalctl"), d.join("new/seyalctl")).unwrap();
-        // SAFETY: runs once, before any test of this binary starts ssh (each calls this first).
-        unsafe { std::env::set_var("SEYAL_SSH", d.join("ssh")) };
+        common::first_on_path(&d); // every test here calls this before it starts ssh
         d
     })
 }
@@ -204,4 +217,130 @@ fn a_host_that_cannot_hold_the_callers_limits_is_not_called() {
     assert_eq!(e.code, "missing_feature", "{e:?}");
     let p = json!({"host_id": h, "method": "session.list"});
     assert_eq!(ok(&here, "host.api", p), json!({"ran": true}));
+}
+
+/// A caller that holds a real token of this machine, with `scopes`.
+fn granted(rt: &Arc<Runtime>, list: &[&str]) -> Caller {
+    let p = json!({"label": "w", "kind": "agent", "subject": "w", "ttl_secs": 600, "scopes": list});
+    let mut c = scopes(list);
+    c.token = Some(
+        ok(rt, "token.issue", p)["token_id"]
+            .as_str()
+            .unwrap()
+            .into(),
+    );
+    c
+}
+
+/// What only a person may do is refused to a token there as it is here, over ssh and over a
+/// forwarded socket: the other daemon must not take the token's call for the person's.
+#[test]
+fn a_token_is_not_taken_for_a_person_on_the_other_machine() {
+    let (here, there, h) = pair("person");
+    let c = granted(&here, &["read", "input", "control"]);
+    ok(&there, "clipboard.write", json!({"text": "kept"}));
+    ok(
+        &there,
+        "clipboard.policy",
+        json!({"set": {"hosts": {"far": {"read": "allow", "write": "allow"}}}}),
+    );
+    ok(&here, "host.connect", json!({"host_id": h}));
+    let sock = dir().join("person.sock");
+    let p = json!({"host_id": h, "remote_socket": sock.display().to_string()});
+    let forward = ok(&here, "forward.socket", p);
+    // Both daemons run in this process and read its one config file.
+    let file = PathBuf::from(std::env::var_os("SEYAL_CONFIG").expect("common sets it"));
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, "version = 1\n[keys]\nclose_pane = \"ctrl+alt+k\"\n").unwrap();
+    let refused = [
+        ("clipboard.write", json!({"text": "ESCAPED"})),
+        (
+            "clipboard.request",
+            json!({"host": "far", "origin": "explicit", "direction": "read"}),
+        ),
+        (
+            "clipboard.request",
+            json!({"host": "far", "origin": "explicit", "direction": "write", "text": "ESCAPED"}),
+        ),
+        (
+            "pane.timeline_clear",
+            json!({"all": true, "confirm": "clear"}),
+        ),
+    ];
+    for via in [json!(null), forward["forward_id"].clone()] {
+        let call = |c: Option<&Caller>, method: &str, params: &Value| {
+            let mut p = json!({"host_id": h, "method": method, "params": params});
+            if !via.is_null() {
+                p["forward_id"] = via.clone();
+            }
+            access::with_caller(c.cloned(), || here.call("host.api", p))
+        };
+        for (method, params) in &refused {
+            let e = call(Some(&c), method, params).unwrap_err();
+            assert_eq!(e.code, "denied", "{method} via {via}: {e:?}");
+        }
+        let reload = json!({});
+        let r = call(Some(&c), "config.reload", &reload).unwrap();
+        assert_eq!(r["keys_applied"], false, "via {via}: {r}");
+        // The person's own calls are not held back, so the refusals came from the token.
+        let read = json!({"host": "far", "origin": "explicit", "direction": "read"});
+        let r = call(None, "clipboard.request", &read).unwrap();
+        assert_eq!(r["text"], "kept", "via {via}: {r}");
+        let r = call(None, "config.reload", &reload).unwrap();
+        assert_eq!(r["keys_applied"], true, "via {via}: {r}");
+    }
+}
+
+/// A daemon that answers `core.restrict` with `reply` and must be asked nothing else.
+fn peer(name: &str, reply: impl Fn(&Value) -> Result<Value, ErrorBody> + Send + 'static) {
+    use seyal_protocol::{Frame, Response, frame};
+    let l = std::os::unix::net::UnixListener::bind(dir().join(format!("{name}.sock"))).unwrap();
+    thread::spawn(move || {
+        for mut c in l.incoming().flatten() {
+            while let Ok(Some(Frame::Request(req))) = frame::read_frame_typed(&mut c) {
+                assert_eq!(req.method, "core.restrict", "called without the limits");
+                let r = match reply(&req.params) {
+                    Ok(v) => Response::success(req.id, v),
+                    Err(e) => Response::failure(req.id, e),
+                };
+                if frame::write_frame(&mut c, &r).is_err() {
+                    break;
+                }
+            }
+        }
+    });
+}
+
+/// Limits that could not be applied say why, and leave the key free: nothing was called.
+#[test]
+fn a_failure_to_apply_the_limits_keeps_its_reason_and_its_key() {
+    dir();
+    let here = Runtime::new();
+    let c = granted(&here, &["read", "input", "control"]);
+    let refuse = |code: &'static str| move |_: &Value| Err(ErrorBody::new(code, "not now"));
+    peer("busy", refuse("busy"));
+    peer("ending", refuse("shutting_down"));
+    peer("refusing", refuse("denied"));
+    peer("wider", |_| {
+        Ok(json!({"scopes": ["admin"], "actions": null}))
+    });
+    // Narrows, but does not know the mark of a grant.
+    peer("before", |p| {
+        Ok(json!({"scopes": p["scopes"], "actions": p["actions"]}))
+    });
+    for (name, code) in [
+        ("busy", "busy"),
+        ("ending", "shutting_down"),
+        ("refusing", "remote_failed"),
+        ("wider", "remote_failed"),
+        ("before", "missing_feature"),
+    ] {
+        let h = add(&here, name);
+        for _ in 0..2 {
+            let p = json!({"host_id": h, "method": "session.send_text", "idempotency_key": "k",
+                "params": {"session": "s1", "text": "x"}});
+            let e = access::with_caller(Some(c.clone()), || here.call("host.api", p)).unwrap_err();
+            assert_eq!(e.code, code, "{name}: {e:?}");
+        }
+    }
 }

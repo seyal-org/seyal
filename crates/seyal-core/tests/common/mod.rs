@@ -77,16 +77,22 @@ pub fn stub_ssh() -> PathBuf {
         )
         .unwrap();
         std::fs::set_permissions(&sh, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let path = format!(
-            "{}:{}",
-            dir.display(),
-            std::env::var("PATH").unwrap_or_default()
-        );
-        // SAFETY: runs once, before any test thread of this binary reads PATH for ssh; the
-        // process environment is only read afterwards.
-        unsafe { std::env::set_var("PATH", path) };
+        first_on_path(&dir);
     });
     dir
+}
+
+/// Puts `dir` first on this process's PATH, so a stand-in program there is the one started. Call it
+/// once per binary, before any of its tests starts a program.
+pub fn first_on_path(dir: &Path) {
+    let path = format!(
+        "{}:{}",
+        dir.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    // SAFETY: runs once, before any test thread of this binary reads PATH for a program it
+    // starts; the process environment is only read afterwards.
+    unsafe { std::env::set_var("PATH", path) };
 }
 
 /// The file the stub `ssh` creates when it is started for `host` (see [`stub_ssh`]).

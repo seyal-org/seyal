@@ -561,8 +561,8 @@ fn run_action(
     if let Some(limits) = limits
         && let Err(e) = crate::remote::host_calls::narrow(&mut c, limits)
     {
-        eprintln!("denied: {e}");
-        std::process::exit(4);
+        eprintln!("{}: {}", e.code, e.message);
+        std::process::exit(crate::remote::host_calls::NOT_CALLED);
     }
     // `call_listing` only walks registered read-only listing methods without explicit page params.
     match seyal_client::Calls::call_listing(&mut c, method, params) {

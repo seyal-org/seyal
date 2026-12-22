@@ -17,9 +17,9 @@ pub(super) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "core.restrict",
-        description: "Narrow this connection to scopes (read,input,task,control,admin,approve) and/or targets; cannot widen. Restricted connections are denied other panes, sessions and hosts. A token-bound socket may always narrow its own authority",
+        description: "Narrow this connection to scopes (read,input,task,control,admin,approve) and/or targets; cannot widen. Restricted connections are denied other panes, sessions and hosts. A token-bound socket may always narrow its own authority. grant:true marks the connection as acting for a grant, not a person; it cannot be undone",
         scope: "read",
-        params: "{scopes?:[string], target?:{sessions?:[string], panes?:[string], hosts?:[string]}}",
+        params: "{scopes?:[string], target?:{sessions?:[string], panes?:[string], hosts?:[string]}, grant?:bool}",
     },
     ActionSpec {
         name: "core.info",

@@ -62,10 +62,13 @@ pub(crate) fn refusal_ran_nothing(code: &str) -> bool {
 
 /// The option of `seyalctl` that holds the call it makes to the limits given with it.
 pub(crate) const LIMITS: &str = "--limits";
+/// How that `seyalctl` exits when the limits could not be applied, so it made no call.
+pub(crate) const NOT_CALLED: i32 = 75;
 
 /// What a caller holds, as `core.restrict` parameters for another daemon: a fresh connection there
 /// holds every scope. It gets this caller's scopes and the one `method`. Target lists are this
-/// daemon's ids and mean nothing there, so a caller limited to some targets gets none.
+/// daemon's ids and mean nothing there, so a caller limited to some targets gets none; a grant is
+/// named as one, or that daemon would take it for a person.
 fn limits_there(caller: &access::Caller, method: &str) -> Value {
     let mut limits = json!({"scopes": caller.scopes, "actions": [method]});
     let none = |l: &Option<Vec<String>>| l.as_ref().map(|_| json!([]));
@@ -73,16 +76,26 @@ fn limits_there(caller: &access::Caller, method: &str) -> Value {
         limits["target"] = json!({"sessions": none(&caller.sessions),
             "panes": none(&caller.panes), "hosts": none(&caller.hosts)});
     }
+    if caller.is_grant() {
+        limits["grant"] = json!(true);
+    }
     limits
 }
 
 /// Narrows `c`, a connection to another daemon, to `limits` (`core.restrict` parameters that name
 /// scopes and actions). Believes the answer, not the request: an error means the connection may
-/// hold more, and nothing may be called over it.
-pub(crate) fn narrow(c: &mut crate::client::Client, limits: &Value) -> Result<(), String> {
+/// hold more, and nothing may be called over it. A passing refusal keeps its code.
+pub(crate) fn narrow(c: &mut crate::client::Client, limits: &Value) -> Result<(), ErrorBody> {
+    use crate::client::ClientError;
     let got = c
         .call("core.restrict", limits.clone())
-        .map_err(|e| format!("remote would not narrow the connection: {e}"))?;
+        .map_err(|e| match e {
+            ClientError::Service(e) if matches!(e.code.as_str(), "busy" | "shutting_down") => e,
+            e => err(
+                "remote_failed",
+                format!("remote would not narrow the connection: {e}"),
+            ),
+        })?;
     let within = |got: &Value, asked: &Value| {
         let (Some(got), Some(asked)) = (got.as_array(), asked.as_array()) else {
             return false;
@@ -93,11 +106,20 @@ pub(crate) fn narrow(c: &mut crate::client::Client, limits: &Value) -> Result<()
         let asked = &limits["target"][*k];
         asked.is_null() || within(&got["target"][*k], asked)
     });
-    if within(&got["scopes"], &limits["scopes"]) && got["actions"] == limits["actions"] && targets {
-        Ok(())
-    } else {
-        Err("remote did not narrow the connection to this caller's limits and this action; nothing was called".into())
+    if !within(&got["scopes"], &limits["scopes"]) || got["actions"] != limits["actions"] || !targets
+    {
+        return Err(err(
+            "remote_failed",
+            "remote did not narrow the connection to this caller's limits and this action; nothing was called",
+        ));
     }
+    if limits["grant"] == true && got["grant"] != true {
+        return Err(err(
+            "missing_feature",
+            "Seyal on the other machine cannot tell a grant from a person; nothing was called. Update Seyal there, or make the call yourself",
+        ));
+    }
+    Ok(())
 }
 
 /// What an ssh run of a state-changing request tells about its key. A spawn failure sent nothing;
@@ -504,8 +526,7 @@ impl Runtime {
                 })?;
                 // The forwarded socket is the remote daemon's own: a fresh connection there holds
                 // every scope. Narrowed before anything is sent; if that fails, nothing is called.
-                narrow(&mut c, &limits_there(&caller, method))
-                    .map_err(|m| KeyedErr::Forget(err("remote_failed", m)))?;
+                narrow(&mut c, &limits_there(&caller, method)).map_err(KeyedErr::Forget)?;
                 match c.call_checked(method, params.clone()) {
                     // A refusal that ran nothing (the client's own size check before anything is
                     // sent, the remote's busy or shutting down) is not a completed operation.
@@ -563,7 +584,7 @@ impl Runtime {
                     )));
                 }
                 let e = remote_error(&o.stderr);
-                if refusal_ran_nothing(&e.code) {
+                if o.status == Some(NOT_CALLED) || refusal_ran_nothing(&e.code) {
                     return Err(KeyedErr::Forget(e));
                 }
             }

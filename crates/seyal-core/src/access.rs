@@ -239,7 +239,7 @@ pub(crate) fn spawn_creates(method: &str, p: &Value) -> bool {
 /// `clipboard` choice when the grant is made). Callers with no grant (the person at the CLI or
 /// the app) are governed by `clipboard.policy` alone.
 pub fn clipboard_allowed(caller: &Caller, direction: &str) -> bool {
-    caller.token.is_none()
+    !caller.is_grant()
         || caller.actions.as_ref().is_some_and(|l| {
             l.iter()
                 .any(|a| a == &format!("clipboard.request:{direction}"))
@@ -273,6 +273,10 @@ pub struct Caller {
     /// starts or leaves waiting is the grant's and ends with it: see [`Caller::grant`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approved_for: Option<String>,
+    /// Acts for a grant of another machine, which sent it here (`host.api`, `core.restrict
+    /// {grant:true}`). That grant's id means nothing on this one, so `token` stays empty.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub remote_grant: bool,
 }
 
 impl Caller {
@@ -295,6 +299,7 @@ impl Caller {
             actions: None,
             token: None,
             approved_for: None,
+            remote_grant: false,
         }
     }
 
@@ -304,13 +309,20 @@ impl Caller {
         self.token.as_deref().or(self.approved_for.as_deref())
     }
 
-    /// Every scope and no limit on targets or actions: what a fresh connection holds.
+    /// Whether a grant is calling, of this machine or another, and not a person: what only a
+    /// person may do is refused to it whatever its scopes.
+    pub fn is_grant(&self) -> bool {
+        self.token.is_some() || self.remote_grant
+    }
+
+    /// Every scope, no limit on targets or actions and no grant: what a fresh connection holds.
     pub(crate) fn unlimited(&self) -> bool {
         ALL_SCOPES
             .iter()
             .all(|s| self.scopes.iter().any(|x| x == s))
             && !self.restricted()
             && self.actions.is_none()
+            && !self.is_grant()
     }
 
     pub fn has(&self, scope: &str) -> bool {
@@ -452,6 +464,7 @@ impl Caller {
             actions: None,
             token: None,
             approved_for: requester.grant().map(String::from),
+            remote_grant: false,
         }
     }
 }
@@ -464,7 +477,7 @@ const KEY_CHANGES: &[&str] = &["keys.bind", "keys.unbind", "keys.reset", "keys.p
 
 /// Whether `method` is refused to `caller` whatever it names, because only a person may do it.
 pub(crate) fn person_only(caller: &Caller, method: &str) -> bool {
-    caller.token.is_some() && KEY_CHANGES.contains(&method)
+    caller.is_grant() && KEY_CHANGES.contains(&method)
 }
 
 impl Runtime {

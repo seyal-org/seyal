@@ -670,6 +670,8 @@ fn handle_inner(
                 let want = want.unwrap_or_default();
                 acc.caller.scopes.retain(|s| want.contains(s));
             }
+            // Only ever set: what a person alone may do is given up, not taken back.
+            acc.caller.remote_grant |= req.params["grant"] == true;
             let target = &req.params["target"];
             if let Some(l) = strings(&target["sessions"]) {
                 Caller::narrow(&mut acc.caller.sessions, l);
@@ -685,7 +687,7 @@ fn handle_inner(
                 None => Response {
                     id: req.id,
                     ok: true,
-                    result: json!({"scopes": acc.caller.scopes, "actions": acc.caller.actions, "target": {"sessions": acc.caller.sessions, "panes": acc.caller.panes, "hosts": acc.caller.hosts}}),
+                    result: json!({"scopes": acc.caller.scopes, "actions": acc.caller.actions, "target": {"sessions": acc.caller.sessions, "panes": acc.caller.panes, "hosts": acc.caller.hosts}, "grant": acc.caller.is_grant()}),
                     error: None,
                 },
             }

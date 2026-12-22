@@ -1154,7 +1154,7 @@ impl Runtime {
     /// token, or a caller with the approve scope can.
     pub(crate) fn require_person_for_timeline(&self) -> Result<(), crate::proto::ErrorBody> {
         let caller = crate::access::current();
-        if caller.token.is_some() && !caller.has("approve") {
+        if caller.is_grant() && !caller.has("approve") {
             return Err(err(
                 "denied",
                 "erasing the timeline needs the approve scope; a grant cannot erase the record",
