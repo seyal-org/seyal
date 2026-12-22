@@ -312,6 +312,23 @@ impl Identity {
     }
 }
 
+/// Core's attention class for a pane and whether it is a guess (`panel.state` row `attention`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct Attention {
+    /// `running`, `needs_input`, `needs_approval`, `success`, `failed`, `exited`, `idle`,
+    /// `unknown` or `stale`; empty when Core did not say (an older Core).
+    pub class: String,
+    pub inferred: bool,
+}
+
+impl Attention {
+    /// Said in words wherever the state is a guess from terminal text.
+    pub(super) fn note(&self) -> Option<String> {
+        (self.inferred && matches!(self.class.as_str(), "running" | "needs_input"))
+            .then(|| "State guessed from the terminal text, not reported by the program".to_owned())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct PaneRow {
     pub pane: String,
@@ -343,6 +360,7 @@ pub(super) struct PaneRow {
     /// This does not imply that the restored process is remote or connected.
     pub saved_host: Option<super::connections::SavedLocation>,
     pub identity: Identity,
+    pub attention: Attention,
 }
 
 impl PaneRow {
@@ -350,8 +368,23 @@ impl PaneRow {
         self.agent.as_ref()?;
         match self.status_source.as_deref() {
             Some("agent_report" | "runtime_approval" | "session_exit") => self.status,
-            _ => None,
+            // No stated status: only an ended process or a lapsed report is worth a word, and
+            // neither claims the work went well. A guess at working or asking is not shown.
+            _ => match self.attention.class.as_str() {
+                "exited" => Some(Status::Exited),
+                "stale" => Some(Status::Stale),
+                _ => None,
+            },
         }
+    }
+
+    /// What is inferred or unverified about this pane, in words (identity, then attention).
+    pub(super) fn inference_note(&self) -> Option<String> {
+        let notes: Vec<String> = [self.identity.note(), self.attention.note()]
+            .into_iter()
+            .flatten()
+            .collect();
+        (!notes.is_empty()).then(|| notes.join(". "))
     }
 
     /// The status word, with when the wait began when Core said (for a spoken name).
@@ -435,8 +468,13 @@ pub(super) fn pane_rows(state: &Value) -> Vec<PaneRow> {
                 cwd_verified: id["cwd_source"].as_str().map(|s| s == "process"),
                 stale: id["stale"] == true,
             };
+            let attention = Attention {
+                class: opt(&row["attention"]["class"], 24).unwrap_or_default(),
+                inferred: row["attention"]["inferred"] == true,
+            };
             Some(PaneRow {
                 identity,
+                attention,
                 tab: opt(&row["tab"], 64).unwrap_or_default(),
                 workspace: opt(&row["workspace"], 64).unwrap_or_default(),
                 cwd: opt(&row["cwd"], 4096),

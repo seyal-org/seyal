@@ -528,7 +528,7 @@ impl App {
                             self.appearance.show_status,
                         )
                     });
-                    let process = match (process, metadata.and_then(|row| row.identity.note())) {
+                    let process = match (process, metadata.and_then(|row| row.inference_note())) {
                         (Some(process), Some(note)) => Some(format!("{process}. {note}")),
                         (None, note) => note,
                         (process, None) => process,
@@ -992,7 +992,7 @@ impl App {
                     // What is only inferred or unverified is said in words, not colour.
                     Some((
                         pane.header,
-                        match metadata.identity.note() {
+                        match metadata.inference_note() {
                             Some(note) => format!("{cwd}  \u{b7}  {note}"),
                             None => cwd,
                         },

@@ -138,3 +138,47 @@ fn asking_again_after_a_reconnect_gives_the_present_state_not_an_old_success() {
         assert_eq!(row["attention"]["class"], "running", "{row}");
     }
 }
+
+#[test]
+fn jumping_to_a_pane_in_another_workspace_lands_focus_on_that_pane() {
+    let rt = Runtime::new();
+    let first = rt
+        .call("workspace.create", json!({"name": "One", "focus": true}))
+        .unwrap()["workspace"]
+        .clone();
+    let origin = rt
+        .call(
+            "tab.create",
+            json!({"workspace": first, "argv": ["/bin/sh"]}),
+        )
+        .unwrap();
+    let other = rt
+        .call("workspace.create", json!({"name": "Two", "focus": true}))
+        .unwrap()["workspace"]
+        .clone();
+    rt.call(
+        "tab.create",
+        json!({"workspace": other, "argv": ["/bin/sh"]}),
+    )
+    .unwrap();
+    let state = rt.call("panel.state", json!({})).unwrap();
+    let row = state["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["pane"] == origin["pane"])
+        .unwrap();
+    assert_ne!(state["tab"], row["tab"], "starts in the other workspace");
+    // The steps the Term takes for an attention row's origin (`goto_actions`).
+    rt.call("workspace.activate", json!({"workspace": row["workspace"]}))
+        .unwrap();
+    rt.call("tab.activate", json!({"tab": row["tab"]})).unwrap();
+    rt.call("pane.reveal", json!({"pane": row["pane"]}))
+        .unwrap();
+    let after = rt.call("panel.state", json!({})).unwrap();
+    assert_eq!(after["tab"], row["tab"]);
+    assert_eq!(
+        after["focused"]["pane"], origin["pane"],
+        "focus is on the origin pane"
+    );
+}
