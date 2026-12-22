@@ -129,23 +129,43 @@ pub(crate) fn cli_path() -> Option<String> {
 /// Malloc arenas a service process keeps on Linux with glibc (see [`limit_allocator_arenas`]).
 pub const SERVICE_MALLOC_ARENAS: i32 = 4;
 
-/// Caps glibc's malloc arenas for a service process, once. glibc gives each allocating thread
-/// its own arena, up to eight per core, and keeps memory freed in an arena for that arena. The
-/// service runs one thread per connection (up to 128), so the memory of replies already sent
-/// stays resident: 128 slow clients asking for `actions.list` grew the test process by about
-/// 630 MiB on a 15-core Linux host, against about 80 to 130 MiB with a few arenas (macOS, which
-/// has no such arenas, about 110 MiB; `docs/limits.md`). A `MALLOC_ARENA_MAX` set in the
-/// environment wins. Elsewhere (macOS, musl) this does nothing.
+/// Caps glibc's malloc arenas for a service process. Call it first in the service's `main`,
+/// before anything starts a thread: it does nothing unless the process has exactly one thread.
+///
+/// glibc gives each allocating thread its own arena, up to eight per core, and keeps memory freed
+/// in an arena for that arena. The service runs one thread per connection (up to 128), so the
+/// memory of replies already sent stays resident: 128 slow clients asking for `actions.list` grew
+/// the process by about 630 MiB on a 15-core Linux host, against about 80 to 130 MiB with a few
+/// arenas (macOS, which keeps no per-thread arenas, about 100 MiB; `docs/limits.md`). glibc fixes
+/// its arena limit for good once more than eight threads have allocated, so a later call would
+/// change nothing. An arena limit set by the user (`MALLOC_ARENA_MAX`, or `glibc.malloc.arena_max`
+/// in `GLIBC_TUNABLES`) wins. Elsewhere (macOS, musl) this does nothing.
 pub fn limit_allocator_arenas() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    if std::fs::read_to_string("/proc/self/status")
+        .is_ok_and(|s| s.lines().any(|l| l.split_whitespace().eq(["Threads:", "1"])))
     {
-        static ONCE: std::sync::Once = std::sync::Once::new();
-        ONCE.call_once(|| {
-            if std::env::var_os("MALLOC_ARENA_MAX").is_none() {
-                // SAFETY: `mallopt` only changes allocator tuning and is safe to call at any time
-                // from any thread; a refusal (0) leaves glibc's default, which is still correct.
-                unsafe { libc::mallopt(libc::M_ARENA_MAX, SERVICE_MALLOC_ARENAS) };
-            }
-        });
+        // SAFETY: this process has one thread (checked just above, and a thread can only be
+        // started by this one), so nothing allocates concurrently with the call.
+        unsafe { limit_allocator_arenas_unchecked() };
+    }
+}
+
+/// [`limit_allocator_arenas`] without the one-thread check, for a test whose harness keeps a
+/// second thread.
+///
+/// # Safety
+/// `mallopt` is MT-unsafe: no other thread may allocate or free memory during the call.
+#[doc(hidden)]
+pub unsafe fn limit_allocator_arenas_unchecked() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        let tuned = std::env::var_os("GLIBC_TUNABLES")
+            .is_some_and(|t| t.to_string_lossy().contains("glibc.malloc.arena_max"));
+        if std::env::var_os("MALLOC_ARENA_MAX").is_none() && !tuned {
+            // SAFETY: the caller guarantees no concurrent allocation (this function's contract).
+            // A refusal (0) leaves glibc's default, which is still correct.
+            unsafe { libc::mallopt(libc::M_ARENA_MAX, SERVICE_MALLOC_ARENAS) };
+        }
     }
 }

@@ -368,8 +368,6 @@ fn serve_listener_with(
 /// ends; connections already running finish on their own threads.
 #[doc(hidden)]
 pub fn serve_accepting<A: Accept>(rt: Arc<Runtime>, source: &A, gauges: Arc<Gauges>) -> Result<()> {
-    // One thread per connection: keep freed reply memory reusable across them (Linux glibc).
-    crate::platform::limit_allocator_arenas();
     let mut failures = 0u32;
     loop {
         let conn = match source.accept() {

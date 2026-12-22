@@ -26,6 +26,8 @@ const FLOOD_MIB_S: f64 = 2.0;
 const FLOOD_RPC_P99_MS: f64 = 200.0;
 const PER_SESSION_RSS_KIB: u64 = 3 * 1024;
 const SESSION_CREATE_MS: f64 = 100.0;
+/// Growth of the daemon's memory while 120 slow clients each hold four unread `actions.list`.
+const SLOW_CLIENTS_RSS_KIB: u64 = 256 * 1024;
 
 /// The measurements run one at a time, so one test's load never shows in another's figures.
 static ALONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -477,4 +479,88 @@ fn control_and_terminal_output_keep_their_budgets_under_slow_bulk_and_waiting_cl
     for h in load {
         let _ = h.join();
     }
+}
+
+/// Peak resident memory of `pid` in KiB: the high-water mark on Linux, the current size elsewhere
+/// (macOS `ps` reports no peak, so read it while the load is held).
+fn peak_rss(pid: u32) -> u64 {
+    std::fs::read_to_string(format!("/proc/{pid}/status"))
+        .ok()
+        .and_then(|s| {
+            s.lines()
+                .find_map(|l| l.strip_prefix("VmHWM:"))
+                .and_then(|v| v.split_whitespace().next()?.parse().ok())
+        })
+        .unwrap_or_else(|| ps(pid, "rss").parse().unwrap_or(0))
+}
+
+/// F10 memory under slow clients, on the real service binary: with 16 sessions already running
+/// (more than eight threads before the load, which is when glibc would fix its arena limit), 120
+/// clients each pipeline four `actions.list` requests and never read. The daemon's peak memory
+/// stays bounded (`docs/limits.md`); on Linux with glibc that needs the arena cap `seyald` sets
+/// first in `main`, without which this load kept about 630 MiB of freed replies resident.
+#[test]
+fn the_service_binary_keeps_slow_clients_memory_bounded() {
+    use std::io::Write;
+    let _alone = alone();
+    let (d, _) = start("slowmem");
+    let pid = d.child.id();
+    let mut c = Client::connect(&d.sock).unwrap();
+    for _ in 0..16 {
+        c.call(
+            "session.create",
+            json!({"argv": ["/bin/sh", "-c", "sleep 600"]}),
+        )
+        .unwrap();
+    }
+    let before = peak_rss(pid);
+    let clients: Vec<_> = (0..120)
+        .map(|_| {
+            let mut s = raw(&d.sock);
+            for id in 0..4u64 {
+                s.write_all(&frame(id, "actions.list", json!({}))).unwrap();
+            }
+            s
+        })
+        .collect();
+    // Held until every client's first reply is parked unsent and the queue stops growing.
+    let t = Instant::now();
+    let mut last = (0u64, Instant::now());
+    // While up to 32 `actions.list` are being built, a health call may be told `busy`: retried.
+    let health = |c: &mut Client| loop {
+        match c.call("core.health", json!({})) {
+            Ok(h) => return h,
+            Err(e) => {
+                assert!(t.elapsed() < Duration::from_secs(60), "health: {e}");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+    };
+    loop {
+        let h = health(&mut c);
+        let high = h["limits"]["bytes"]["high_water"].as_u64().unwrap_or(0);
+        if high != last.0 {
+            last = (high, Instant::now());
+        } else if high > 0 && last.1.elapsed() > Duration::from_secs(2) {
+            break;
+        }
+        assert!(
+            t.elapsed() < Duration::from_secs(60),
+            "load did not settle: {h}"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let peak = peak_rss(pid);
+    let h = health(&mut c);
+    println!(
+        "slow_clients 120 sessions 16 rss_before_kib {before} peak_rss_kib {peak} (+{} KiB) queued_high_water {}",
+        peak.saturating_sub(before),
+        h["limits"]["bytes"]["high_water"]
+    );
+    assert!(
+        peak.saturating_sub(before) < SLOW_CLIENTS_RSS_KIB,
+        "the daemon grew by {} KiB under slow clients",
+        peak.saturating_sub(before)
+    );
+    drop(clients);
 }
