@@ -149,6 +149,8 @@ pub struct Tokens {
     pub store: crate::store_schema::StoreStatus,
     /// Jobs and agents started under each token id (not persisted: work does not survive a restart).
     pub owned: std::collections::HashMap<String, Vec<Owned>>,
+    /// Fault seam for the table's writes (tests only; `None` writes normally).
+    pub inject: Option<std::sync::Arc<dyn crate::private::Inject + Send + Sync>>,
 }
 
 /// On-disk schema of tokens.json (0 was the bare array).
@@ -195,6 +197,7 @@ impl Tokens {
             file,
             store,
             owned: Default::default(),
+            inject: None,
         }
     }
 
@@ -214,7 +217,10 @@ impl Tokens {
             items: self.items.clone(),
         })
         .map_err(|e| ("internal".to_string(), e.to_string()))?;
-        let r = crate::store_schema::write(f, STORE_SCHEMA, &v);
+        let r = match &self.inject {
+            Some(i) => crate::store_schema::write_with(f, STORE_SCHEMA, &v, i.as_ref()),
+            None => crate::store_schema::write(f, STORE_SCHEMA, &v),
+        };
         self.store.note_write(&r);
         r.map_err(|e| {
             (

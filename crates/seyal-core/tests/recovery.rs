@@ -1132,6 +1132,45 @@ fn a_revocation_the_disk_refused_is_saved_by_the_retry_once_the_disk_works() {
     );
 }
 
+/// A token table in `d/ext/tokens.json` with one issued grant and the fault plan armed.
+fn armed_tokens(d: &Path, plan: Plan) -> (seyal_core::security::token::Tokens, String, String) {
+    use seyal_core::security::token::Tokens;
+    let ext = d.join("ext");
+    fs::create_dir_all(&ext).unwrap();
+    let mut t = Tokens::load(Some(ext.join("tokens.json")));
+    let (id, secret) = t
+        .issue("t", "agent", "s", vec!["read".into()], None, 600)
+        .unwrap();
+    t.inject = Some(Arc::new(plan));
+    (t, id, secret)
+}
+
+#[test]
+fn a_revocation_whose_save_fails_never_comes_back_after_a_crash() {
+    use Fault::Fail;
+    use seyal_core::security::token::Tokens;
+    for step in [
+        Step::Create,
+        Step::Write,
+        Step::Sync,
+        Step::Rename,
+        Step::DirSync,
+    ] {
+        let d = dir(&format!("tok-crash-{step:?}"));
+        let (mut t, id, secret) = armed_tokens(&d, Plan::at(step, Fail(ErrorKind::StorageFull)));
+        assert!(t.revoke(&id));
+        assert!(!t.durable(), "{step:?}: the failed save is reported");
+        assert!(t.verify(&secret).is_err(), "{step:?}: revoked in memory");
+        drop(t); // crash: no shutdown, no retry
+        let t2 = Tokens::load(Some(d.join("ext").join("tokens.json")));
+        let back = t2.verify(&secret).is_ok();
+        eprintln!(
+            "F11 | revoke save fails at {step:?}, then crash | revoked grant stays unusable | observed usable_after_restart={back}"
+        );
+        assert!(!back, "{step:?}: the revoked grant authenticates again");
+    }
+}
+
 #[test]
 fn a_corrupt_job_log_is_set_aside_and_listed_in_health() {
     let d = dir("rt-jobs");
