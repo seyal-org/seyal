@@ -22,14 +22,15 @@ pub(crate) const RESTORED_NOTE: &str = "restored; original process ended";
 /// what Core recorded: no PID continuity and no program is ever claimed to be running again.
 /// - `live`: a process this daemon started and still owns.
 /// - `restored_layout`: the layout came back after a restart; the shell is new, the old process ended.
-/// - `restarted_shell`: a restored pane whose new process was started by an explicit resume request.
+/// - `restarted_shell`: a new process started where the original ended: a fresh shell from
+///   `pane.restore` (also the window's own start-up path), or a program started by `session.resume`.
 /// - `agent_unavailable`: restored pane that had a program able to be resumed; it is NOT running,
 ///   and a resume record only offers to start it again on request.
 pub(crate) fn continuity_of(origin: Option<&str>, has_resume_record: bool) -> &'static str {
     match origin {
         Some("restored") if has_resume_record => "agent_unavailable",
         Some("restored") => "restored_layout",
-        Some("resumed") => "restarted_shell",
+        Some("resumed" | "restarted") => "restarted_shell",
         _ => "live",
     }
 }

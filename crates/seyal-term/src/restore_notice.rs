@@ -37,7 +37,8 @@ pub(crate) enum Kind {
     /// The pane used to be an SSH connection. The new shell is local; connecting again is a new
     /// session, never a continuation.
     RestoredRemote,
-    /// The person asked for a command to be started again here; it is a new process.
+    /// A new process now runs where the original ended (a fresh shell, or a program started on
+    /// request); it is not the original.
     RestartedShell,
     /// A program that could be resumed is not running; resuming is the person's choice.
     AgentUnavailable,
@@ -62,7 +63,7 @@ impl Kind {
             Self::RestoredRemote => {
                 "Restored layout · the SSH connection ended · this is a local shell · connecting again starts a new session"
             }
-            Self::RestartedShell => "Restarted on your request · a new process, not the original",
+            Self::RestartedShell => "Restarted here · a new process, not the original one",
             Self::AgentUnavailable => {
                 "Restored layout · the agent is not running · resuming is your choice"
             }

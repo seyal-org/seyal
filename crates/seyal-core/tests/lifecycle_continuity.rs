@@ -306,3 +306,28 @@ fn after_a_daemon_kill_and_restart_the_layout_is_back_with_new_shells_and_nothin
     fresh.call("core.stop", json!({})).ok();
     let _ = daemon.wait();
 }
+
+#[test]
+fn a_fresh_shell_started_in_a_pane_whose_program_ended_is_a_restarted_shell() {
+    let d = common::unique_dir("continuity-pane-restore");
+    let rt = rt_in(&d);
+    let s = two_tabs(&rt, &["/bin/sh"]);
+    let pane = rt.call("layout.get", json!({})).unwrap()["model"]["panes"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let out = rt.call("pane.restore", json!({"pane": pane})).unwrap();
+    let new_session = out["session"].as_str().unwrap();
+    let got = continuity(&rt);
+    let of = |id: &str| got.iter().find(|(s, _)| s == id).unwrap().1.clone();
+    assert_eq!(of(new_session), "restarted_shell", "{got:?}");
+    // The other pane is untouched and still live; the summary counts the restarted shell apart.
+    assert!(
+        got.iter().filter(|(_, c)| c == "live").count() == s.len() - 1,
+        "{got:?}"
+    );
+    let sum = rt.call("restore.summary", json!({})).unwrap();
+    assert_eq!(sum["restarted_shells"], 1, "{sum}");
+    assert_eq!(sum["fresh_shells"], 0, "{sum}");
+    rt.shutdown(Duration::from_secs(5));
+}
