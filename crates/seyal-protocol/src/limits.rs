@@ -15,6 +15,15 @@ pub const INPUT_MESSAGE_BYTES: usize = 16 * 1024;
 /// Largest inline `diagnostics.bundle` reply (#539). A hard limit, so the rest of a control
 /// frame is left for the client section `app.diagnostics` adds and for the reply envelope.
 pub const DIAGNOSTICS_INLINE_BYTES: usize = 48 * 1024;
+/// Agents, detections and resource sessions in the inline `diagnostics.bundle`.
+pub const DIAGNOSTICS_INLINE_LIST: usize = 32;
+/// Live connections, and the newest finished ones, in the inline `diagnostics.bundle`.
+pub const DIAGNOSTICS_INLINE_CONNECTIONS: usize = 16;
+/// One text value in the inline `diagnostics.bundle`, in characters (`…` is added after a cut).
+pub const DIAGNOSTICS_INLINE_TEXT_CHARS: usize = 160;
+/// The last items kept of a list inside one row of the inline `diagnostics.bundle` (a
+/// detection's newest evidence lines).
+pub const DIAGNOSTICS_INLINE_NESTED: usize = 8;
 /// Largest UTF-8 value of a text setting.
 pub const SETTING_TEXT_BYTES: usize = 1024;
 /// Largest metadata reply (layout, listings, the registry's own documentation, event batches).

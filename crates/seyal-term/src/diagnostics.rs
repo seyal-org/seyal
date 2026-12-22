@@ -163,21 +163,22 @@ pub(super) fn sanitize_gpu(gpu: &Value) -> Option<Value> {
 }
 
 /// Holds the client section (windows and crash records, already masked) under [`CLIENT_BYTES`]:
-/// every text cut to [`MAX_MESSAGE`] characters, at most [`MAX_WINDOWS`] windows, then the oldest
-/// records and the last windows dropped. Returns how many windows and records were left out.
-fn fit_client(windows: &mut Value, crashes: &mut Value) -> (usize, usize) {
-    fn clip(v: &mut Value) {
+/// every text cut to [`MAX_MESSAGE`] characters and ended with `…`, at most [`MAX_WINDOWS`]
+/// windows, then the oldest records and the last windows dropped. Returns how many windows and
+/// records were left out and how many texts were cut, for the report's `_truncated` marks.
+fn fit_client(windows: &mut Value, crashes: &mut Value) -> (usize, usize, usize) {
+    fn clip(v: &mut Value) -> usize {
         match v {
             Value::String(s) if s.chars().count() > MAX_MESSAGE => {
-                *s = s.chars().take(MAX_MESSAGE).collect();
+                *s = s.chars().take(MAX_MESSAGE).chain(['…']).collect();
+                1
             }
-            Value::Array(a) => a.iter_mut().for_each(clip),
-            Value::Object(o) => o.values_mut().for_each(clip),
-            _ => {}
+            Value::Array(a) => a.iter_mut().map(clip).sum(),
+            Value::Object(o) => o.values_mut().map(clip).sum(),
+            _ => 0,
         }
     }
-    clip(windows);
-    clip(crashes);
+    let texts_cut = clip(windows) + clip(crashes);
     let (w, c) = (
         windows
             .as_array_mut()
@@ -213,7 +214,7 @@ fn fit_client(windows: &mut Value, crashes: &mut Value) -> (usize, usize) {
     }
     *windows = json!(Vec::from(w));
     *crashes = json!(Vec::from(c));
-    (windows_cut, crashes_cut)
+    (windows_cut, crashes_cut, texts_cut)
 }
 
 /// Registers `app.diagnostics` on the service's runtime.
@@ -243,7 +244,7 @@ fn install_at(
             let mut gpus = redact_json_strings(&rt, json!(windows.gpus()));
             let gpus_empty = gpus.as_array().is_none_or(Vec::is_empty);
             let mut crashes = redact_json_strings(&rt, json!(read_records(&crash_path)));
-            let (windows_cut, crashes_cut) = fit_client(&mut gpus, &mut crashes);
+            let (windows_cut, crashes_cut, texts_cut) = fit_client(&mut gpus, &mut crashes);
             let mut report = json!({
                 "schema": "seyal.app-diagnostics/1",
                 "client": {
@@ -262,6 +263,9 @@ fn install_at(
             }
             if crashes_cut > 0 {
                 report["crashes_truncated"] = json!(crashes_cut);
+            }
+            if texts_cut > 0 {
+                report["text_values_truncated"] = json!(texts_cut);
             }
             Ok(report)
         },
@@ -476,7 +480,11 @@ mod tests {
         }
         install_at(&rt, windows, path.clone()).unwrap();
         let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
-        while rt.call("diagnostics.bundle", json!({})).unwrap()["detections_truncated"] != 8 {
+        let explained = |i| {
+            rt.call("agent.explain", json!({"agent": format!("a{i}")}))
+                .is_ok()
+        };
+        while !(0..40).all(explained) {
             assert!(
                 std::time::Instant::now() < end,
                 "the agents were never detected"
@@ -489,6 +497,9 @@ mod tests {
             exported["crashes_truncated"].as_u64().unwrap() > 0,
             "{bytes}"
         );
+        assert!(exported["text_values_truncated"].as_u64().unwrap() > 0);
+        let kept = exported["crashes"][0]["message"].as_str().unwrap();
+        assert!(kept.ends_with('…') && kept.chars().count() == MAX_MESSAGE + 1);
         assert_eq!(
             exported["client"]["windows_truncated"],
             20 - MAX_WINDOWS as u64

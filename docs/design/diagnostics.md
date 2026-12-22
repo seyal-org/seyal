@@ -25,14 +25,16 @@ renderer, the window's event loop) leaves no record.
 - **One reply (#539)**: the reply must fit one 64 KiB control frame. Core's inline bundle is held
   under `DIAGNOSTICS_INLINE_BYTES` (48 KiB), a hard limit. It lists settings only where the value
   differs from this version's default, setting sources only where they are not the default, at
-  most 32 agents, detections and resource sessions, 16 live and 16 recent connections, 8 items of
-  any list inside a row (a detection's newest evidence lines), and text cut to 160 characters.
-  If it is still too large, rows are dropped from the end of each list (settings first,
-  detections last); if even that is not enough, only a summary (`summary_only`) is returned.
+  most 32 agents, detections and resource sessions, 16 live and 16 recent connections, the last 8
+  items of any list inside a row (evidence is in screen order, so a detection keeps its newest
+  lines, with the line its rule matched last), and text cut to 160 characters. If it is still
+  too large, rows are dropped from the end of each list, agent and client rows first (detections,
+  agents, connections, sessions, hosts) and the user's own setting sources and settings last; if
+  even that is not enough, only a summary (`summary_only`) is returned.
   Each cut adds a `<name>_truncated` count and `truncated_note`. Masking runs before any cut.
-  The client section keeps the rest of the frame less 2 KiB: text cut to 200 characters, at most
-  8 windows, then the oldest crash records and the last windows dropped (`crashes_truncated`,
-  `windows_truncated`). `diagnostics.bundle {path, confirm:true}` writes the full report (every
+  The client section keeps the rest of the frame less 2 KiB: text cut to 200 characters
+  (`text_values_truncated`), at most 8 windows, then the oldest crash records and the last
+  windows dropped (`crashes_truncated`, `windows_truncated`). `diagnostics.bundle {path, confirm:true}` writes the full report (every
   setting and source, no caps) to a file.
 - **Shape change, schema still `seyal.diagnostics/1`**: a `settings` row is `{key, value,
   source}` (description, type, default, section, scope, portable, changed and link are fixed per

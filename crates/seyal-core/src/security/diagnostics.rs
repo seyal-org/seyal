@@ -4,7 +4,8 @@
 //! detail, so it is held under [`DIAGNOSTICS_INLINE_BYTES`], a hard limit: settings rows only where
 //! a value differs from this version's default (`settings.list` has the defaults), setting sources
 //! only where they are not the default, bounded lists, nested lists and text; then rows are dropped
-//! from the end of each list, and if that is not enough only a summary is returned. Every cut is
+//! from the end of each list, what agents and clients control first and the user's own settings
+//! last, and if that is not enough only a summary is returned. Every cut is
 //! marked with a `<name>_truncated` count. The file form (`path` + `confirm:true`) is not
 //! frame-limited: it keeps every row, source and list item. Both are scrubbed before anything is
 //! cut, so a cut never leaves part of a secret behind.
@@ -13,7 +14,11 @@ use std::{path::Path, sync::Arc};
 
 use serde_json::{Value, json};
 
-use seyal_protocol::limits::DIAGNOSTICS_INLINE_BYTES;
+use seyal_protocol::limits::{
+    DIAGNOSTICS_INLINE_BYTES, DIAGNOSTICS_INLINE_CONNECTIONS as INLINE_CONNECTIONS,
+    DIAGNOSTICS_INLINE_LIST as INLINE_LIST, DIAGNOSTICS_INLINE_NESTED as INLINE_NESTED,
+    DIAGNOSTICS_INLINE_TEXT_CHARS as INLINE_TEXT_CHARS,
+};
 
 use crate::redact::scrub;
 use crate::runtime::{CallResult, Runtime, err};
@@ -21,25 +26,18 @@ use crate::work::now_ms;
 
 /// Room kept below the budget for the cut markers and the note added after measuring.
 const MARKER_ROOM: usize = 512;
-/// Agents, detections and resource sessions in the inline report.
-pub const INLINE_LIST: usize = 32;
-/// Live connections, and the newest finished ones, in the inline report.
-pub const INLINE_CONNECTIONS: usize = 16;
-/// One text value in the inline report, in characters (an ellipsis is added after a cut).
-pub const INLINE_TEXT_CHARS: usize = 160;
-/// Items of a list inside one row (a detection's evidence lines, newest first).
-pub const INLINE_NESTED: usize = 8;
 /// The lists of the inline report, in the order rows are dropped from them when it is still
-/// too large; their text is shortened and their rows' own lists capped first.
+/// too large: screen text an agent controls (evidence) and client rows go before the user's own
+/// settings. Their text is shortened and their rows' own lists capped first.
 const LISTS: &[&[&str]] = &[
-    &["settings"],
-    &["config_sources"],
-    &["hosts"],
+    &["detections"],
+    &["agents"],
     &["connections", "recent"],
     &["connections", "live"],
     &["resources", "sessions"],
-    &["agents"],
-    &["detections"],
+    &["hosts"],
+    &["config_sources"],
+    &["settings"],
 ];
 const CUT_NOTE: &str =
     "the inline report is capped; give an absolute path and confirm:true for the full report";
@@ -225,8 +223,9 @@ fn cap(doc: &mut Value, path: &[&str], max: usize, newest: bool) -> bool {
 }
 
 /// Shortens every string under `v` to [`INLINE_TEXT_CHARS`], ending it with `…`, and every list
-/// inside an object to [`INLINE_NESTED`] items, marked beside it; returns how many strings were
-/// shortened.
+/// inside an object to its last [`INLINE_NESTED`] items, marked beside it (evidence is in screen
+/// order, so these are the newest lines, with the line a rule matched last); returns how many
+/// strings were shortened.
 fn clip(v: &mut Value) -> usize {
     match v {
         Value::String(s) if s.chars().count() > INLINE_TEXT_CHARS => {
@@ -242,7 +241,7 @@ fn clip(v: &mut Value) -> usize {
                     && a.len() > INLINE_NESTED
                 {
                     marks.push((format!("{k}_truncated"), a.len() - INLINE_NESTED));
-                    a.truncate(INLINE_NESTED);
+                    a.drain(..a.len() - INLINE_NESTED);
                 }
                 n += clip(x);
             }
@@ -295,9 +294,11 @@ mod tests {
 
     #[test]
     fn long_evidence_is_capped_then_whole_rows_go_until_it_fits() {
-        let lines: Vec<String> = (0..40)
+        // Screen order, as a detection holds it: oldest first, the matched prompt last.
+        let mut lines: Vec<String> = (0..39)
             .map(|i| format!("{i} {}", "\u{1}".repeat(300)))
             .collect();
+        lines.push("PROMPT-LAST approve".into());
         let det = json!({"agent": "a", "detection": {"evidence": lines}});
         let mut doc =
             json!({"detections": vec![det; 32], "agents": vec![json!({"agent": "a"}); 32]});
@@ -305,10 +306,9 @@ mod tests {
         assert!(doc.to_string().len() <= DIAGNOSTICS_INLINE_BYTES);
         let first = &doc["detections"][0]["detection"];
         assert_eq!(first["evidence"].as_array().unwrap().len(), INLINE_NESTED);
-        assert_eq!(
-            first["evidence"][0].as_str().unwrap().chars().next(),
-            Some('0')
-        );
+        let ev = first["evidence"].as_array().unwrap();
+        assert_eq!(ev[0].as_str().unwrap().split(' ').next(), Some("32"));
+        assert_eq!(ev[INLINE_NESTED - 1], "PROMPT-LAST approve");
         assert_eq!(first["evidence_truncated"], 40 - INLINE_NESTED);
         let kept = doc["detections"].as_array().unwrap().len();
         assert!(kept > 0 && kept < 32, "{kept}");
@@ -325,5 +325,19 @@ mod tests {
         assert_eq!(doc["schema"], "seyal.diagnostics/1");
         assert_eq!(doc["settings_summary"]["total"], 1);
         assert!(doc["truncated_note"].is_string());
+    }
+
+    #[test]
+    fn agent_rows_go_before_the_users_settings() {
+        let row = |i| json!({"key": format!("k{i}"), "value": "v".repeat(150)});
+        let det = json!({"agent": "a", "note": "n".repeat(150)});
+        let mut doc = json!({"settings": (0..400).map(row).collect::<Vec<_>>(),
+            "detections": vec![det; 32]});
+        fit_inline(&mut doc);
+        assert!(doc.to_string().len() <= DIAGNOSTICS_INLINE_BYTES);
+        assert!(doc["detections"].as_array().unwrap().is_empty());
+        assert_eq!(doc["detections_truncated"], 32);
+        let kept = doc["settings"].as_array().unwrap().len();
+        assert_eq!(doc["settings_truncated"], 400 - kept);
     }
 }

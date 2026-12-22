@@ -5,9 +5,11 @@ mod common;
 use std::{sync::Arc, thread, time::Duration};
 
 use serde_json::{Value, json};
-use seyal_core::security::diagnostics::{INLINE_LIST, INLINE_NESTED, INLINE_TEXT_CHARS};
 use seyal_core::{client::Client, runtime::Runtime, server};
-use seyal_protocol::limits::DIAGNOSTICS_INLINE_BYTES as INLINE_BUDGET;
+use seyal_protocol::limits::{
+    DIAGNOSTICS_INLINE_BYTES as INLINE_BUDGET, DIAGNOSTICS_INLINE_LIST as INLINE_LIST,
+    DIAGNOSTICS_INLINE_NESTED as INLINE_NESTED, DIAGNOSTICS_INLINE_TEXT_CHARS as INLINE_TEXT_CHARS,
+};
 const SECRET: &str = "SECRET-diag-lit";
 const AGENTS: usize = 40;
 
@@ -79,16 +81,27 @@ fn the_worst_case_inline_report_fits_one_reply_and_the_file_keeps_everything() {
         )
         .unwrap();
     }
-    let mut admin = serve(&rt);
     // Wait until every agent has a detection; the deadline is only the failure bound.
-    let b = poll(&mut admin, |b| {
-        b["detections_truncated"] == AGENTS - INLINE_LIST
-    });
+    let end = std::time::Instant::now() + Duration::from_secs(30);
+    while (0..AGENTS).any(|i| {
+        rt.call("agent.explain", json!({"agent": format!("diag{i}")}))
+            .is_err()
+    }) {
+        assert!(
+            std::time::Instant::now() < end,
+            "the agents were never detected"
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
+    let mut admin = serve(&rt);
+    let b = admin.call("diagnostics.bundle", json!({})).unwrap();
     let text = b.to_string();
     assert!(text.len() <= INLINE_BUDGET, "{} bytes", text.len());
-    assert_eq!(b["detections"].as_array().unwrap().len(), INLINE_LIST);
-    assert_eq!(b["detections_truncated"], AGENTS - INLINE_LIST);
-    assert_eq!(b["agents_truncated"], AGENTS - INLINE_LIST);
+    let count = |k: &str| {
+        b[k].as_array().unwrap().len() + b[format!("{k}_truncated")].as_u64().unwrap() as usize
+    };
+    assert_eq!(count("detections"), AGENTS);
+    assert_eq!(count("agents"), AGENTS);
     assert!(
         b["truncated_note"]
             .as_str()
@@ -97,13 +110,15 @@ fn the_worst_case_inline_report_fits_one_reply_and_the_file_keeps_everything() {
     );
     assert!(b["text_values_truncated"].as_u64().unwrap() > 0, "{text}");
     assert_eq!(b["settings_summary"]["changed"], changed);
-    // Long values push it past the budget: rows are dropped from the end, and counted.
+    // Long values push it past the budget: rows are dropped from the end, and counted, agent
+    // rows before the user's own settings, which go only once every agent row has gone.
+    assert!(count("detections") - b["detections"].as_array().unwrap().len() > AGENTS - INLINE_LIST);
     let kept = b["settings"].as_array().unwrap().len();
-    let dropped = b["settings_truncated"].as_u64().unwrap() as usize;
-    assert!(
-        dropped > 0 && kept + dropped == changed,
-        "{kept} + {dropped}"
-    );
+    let dropped = b["settings_truncated"].as_u64().unwrap_or(0) as usize;
+    assert_eq!(kept + dropped, changed);
+    if dropped > 0 {
+        assert!(b["detections"].as_array().unwrap().is_empty());
+    }
     for row in b["settings"].as_array().unwrap() {
         assert!(row.get("description").is_none(), "{row}");
         if let Some(v) = row["value"].as_str() {
@@ -184,6 +199,11 @@ fn evidence_heavy_detections_stay_within_the_budget() {
     for d in b["detections"].as_array().unwrap() {
         let ev = d["detection"]["evidence"].as_array().unwrap();
         assert!(ev.len() <= INLINE_NESTED, "{d}");
+        // Evidence is in screen order: the newest lines are kept, the last one printed last.
+        assert!(
+            ev.last().unwrap().as_str().unwrap().starts_with("40 "),
+            "{d}"
+        );
     }
     assert!(b["truncated_note"].is_string());
     rt.shutdown(Duration::from_secs(5));
