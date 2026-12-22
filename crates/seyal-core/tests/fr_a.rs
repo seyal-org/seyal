@@ -1218,6 +1218,56 @@ fn events_are_filtered_by_capability_and_gaps_force_a_resync() {
     );
 }
 
+/// #441: a caller limited to panes or hosts holds no session, so a session-only event (such as
+/// `session.resumed`, which carries the redacted argv) is withheld from it, like a call naming a
+/// session it does not hold.
+#[test]
+fn target_restricted_callers_do_not_see_events_for_targets_they_do_not_hold() {
+    let (r, _d) = rt_dir("events-dims");
+    let s = sh(&r, "sleep 30");
+    r.emit(
+        "session.resumed",
+        json!({"session": s, "argv": ["sleep", "30"], "requested": true}),
+    );
+    let mut pane_only = Caller::full();
+    pane_only.panes = Some(vec!["p-elsewhere".into()]);
+    let mut host_only = Caller::full();
+    host_only.hosts = Some(vec!["h-elsewhere".into()]);
+    for (who, caller) in [("pane", &pane_only), ("host", &host_only)] {
+        let res = events::poll_as(&r, &json!({"after": 0}), caller).unwrap();
+        assert_eq!(res["filtered"], true);
+        for e in res["events"].as_array().unwrap() {
+            assert!(
+                e["data"].get("session").is_none(),
+                "{who}-restricted caller received a session event: {e}"
+            );
+        }
+        assert!(!events::visible_to(caller, &json!({"session": s})));
+        assert!(!events::visible_to(
+            caller,
+            &json!({"session": s, "pane": "p-elsewhere"})
+        ));
+    }
+    // A caller that holds the session and its pane still sees the session's events.
+    let mut pane_token = Caller::full();
+    pane_token.panes = Some(vec!["p1".into()]);
+    pane_token.sessions = Some(vec![s.clone()]);
+    assert!(events::visible_to(&pane_token, &json!({"session": s})));
+    assert!(events::visible_to(
+        &pane_token,
+        &json!({"session": s, "pane": "p1"})
+    ));
+    assert!(!events::visible_to(
+        &pane_token,
+        &json!({"session": s, "pane": "p2"})
+    ));
+    // Host events remain visible to the host's caller, and other hosts' are not.
+    let mut h9 = Caller::full();
+    h9.hosts = Some(vec!["h9".into()]);
+    assert!(events::visible_to(&h9, &json!({"host_id": "h9"})));
+    assert!(!events::visible_to(&h9, &json!({"host": "h8"})));
+}
+
 #[test]
 fn slow_consumers_cannot_grow_memory_and_learn_they_missed_events() {
     let (r, _d) = rt_dir("slow");
