@@ -28,8 +28,22 @@ pub(crate) fn holds_every_scope() -> bool {
 }
 
 impl Runtime {
+    /// The host, token, port and copy actions; a remote action writes its one record of remote
+    /// activity (`remote::audit`) when it finishes.
     pub(crate) fn remote_ext_call(self: &Arc<Self>, m: &str, p: Value) -> CallResult {
+        if !super::audit::recorded(m) {
+            return self.remote_ext_dispatch(m, p);
+        }
+        let host = self.audit_host(m, &p);
+        let r = self.remote_ext_dispatch(m, p.clone());
+        self.audit_remote(m, &p, host, &r);
+        r
+    }
+
+    fn remote_ext_dispatch(self: &Arc<Self>, m: &str, p: Value) -> CallResult {
         match m {
+            "activity.remote_list" => self.activity_remote_list(&p),
+            "activity.remote_export" => self.activity_remote_export(&p),
             "remote.open_session" => self.remote_open_session(p),
             "host.import_ssh_config" => self.host_import_ssh_config(p),
             "host.export_ssh_config" => self.host_export_ssh_config(p),

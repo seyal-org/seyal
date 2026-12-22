@@ -1024,3 +1024,17 @@ description = "Show a host's saved port forwards and whether each is open."
 group = "Connections"
 visibility = "automation"
 keywords = ["port forward", "socks", "tunnel", "forward rule"]
+# CONN-006 (#451): the local record of remote activity.
+["activity.remote_list"]
+title = "Show Remote Activity"
+description = "What Seyal and your agents ran on other machines."
+group = "Connections"
+visibility = "advanced"
+keywords = ["audit", "ssh", "remote", "history", "log"]
+
+["activity.remote_export"]
+title = "Export Remote Activity"
+description = "The record of remote activity as JSON Lines."
+group = "Connections"
+visibility = "automation"
+keywords = ["audit", "export", "ssh", "remote"]
