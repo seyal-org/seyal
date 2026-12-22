@@ -117,7 +117,10 @@ mod tests {
     fn unknown_words_and_no_evidence_stay_unknown() {
         assert_eq!(class(&attention(Some(("exploded", "x")), None)), "unknown");
         let none = attention(None, None);
-        assert_eq!((class(&none), none["inferred"].as_bool()), ("unknown", Some(false)));
+        assert_eq!(
+            (class(&none), none["inferred"].as_bool()),
+            ("unknown", Some(false))
+        );
     }
 
     #[test]
@@ -143,8 +146,10 @@ mod tests {
     fn a_lapsed_report_is_stale_not_its_old_state() {
         let a = attention(
             None,
-            Some(&json!({"state": "unknown", "report": {"state": "done", "stale": true},
-                "process": {"exited": false}})),
+            Some(
+                &json!({"state": "unknown", "report": {"state": "done", "stale": true},
+                "process": {"exited": false}}),
+            ),
         );
         assert_eq!(class(&a), "stale");
         assert_eq!(a["inferred"], true);
@@ -152,7 +157,12 @@ mod tests {
 
     #[test]
     fn an_agent_whose_process_ended_is_exited_or_failed() {
-        let ended = |state: &str| attention(None, Some(&json!({"state": state, "process": {"exited": true}})));
+        let ended = |state: &str| {
+            attention(
+                None,
+                Some(&json!({"state": state, "process": {"exited": true}})),
+            )
+        };
         assert_eq!(class(&ended("done")), "exited");
         assert_eq!(class(&ended("working")), "exited");
         assert_eq!(class(&ended("failed")), "failed");
@@ -167,8 +177,15 @@ mod tests {
     #[test]
     fn every_class_has_words() {
         for c in [
-            "running", "needs_input", "needs_approval", "success", "failed", "exited", "idle",
-            "unknown", "stale",
+            "running",
+            "needs_input",
+            "needs_approval",
+            "success",
+            "failed",
+            "exited",
+            "idle",
+            "unknown",
+            "stale",
         ] {
             assert!(!text(c).is_empty());
         }

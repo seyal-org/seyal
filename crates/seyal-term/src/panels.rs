@@ -268,66 +268,9 @@ impl std::fmt::Debug for Argv {
 const ARGV_WORDS: usize = 8;
 const ARGV_WORD_CHARS: usize = 64;
 
-/// Whether a pane works on this machine, as Core's `identity` says. `Unknown` stays unknown: it
-/// is never drawn as local.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(super) enum Connection {
-    Local,
-    Remote,
-    #[default]
-    Unknown,
-}
-
-/// What Core knows about a pane's identity and how it knows it (`panel.state` row `identity`).
-#[derive(Clone, Debug, Default, PartialEq)]
-pub(super) struct Identity {
-    pub connection: Connection,
-    /// Why Core says so: `session_host`, `program_name`, `shell_prompt`, ...
-    pub basis: Option<String>,
-    /// `Some(false)`: only the shell reported the directory, the process table did not vouch.
-    pub cwd_verified: Option<bool>,
-    /// The pane's process exited; what is shown is the last known.
-    pub stale: bool,
-}
-
-impl Identity {
-    /// A guess from the program's name, not a certainty: said as "likely".
-    pub(super) fn likely_remote(&self) -> bool {
-        self.connection == Connection::Remote && self.basis.as_deref() == Some("program_name")
-    }
-
-    /// Plain words for what is inferred or unverified, for a tooltip and a spoken label.
-    pub(super) fn note(&self) -> Option<String> {
-        let mut notes: Vec<&str> = Vec::new();
-        if self.likely_remote() {
-            notes.push("Likely working on another machine, judged by the program's name");
-        }
-        if self.stale {
-            notes.push("Process has exited");
-        }
-        if self.cwd_verified == Some(false) && self.connection != Connection::Remote {
-            notes.push("Folder reported by the shell, not verified");
-        }
-        (!notes.is_empty()).then(|| notes.join(". "))
-    }
-}
-
-/// Core's attention class for a pane and whether it is a guess (`panel.state` row `attention`).
-#[derive(Clone, Debug, Default, PartialEq)]
-pub(super) struct Attention {
-    /// `running`, `needs_input`, `needs_approval`, `success`, `failed`, `exited`, `idle`,
-    /// `unknown` or `stale`; empty when Core did not say (an older Core).
-    pub class: String,
-    pub inferred: bool,
-}
-
-impl Attention {
-    /// Said in words wherever the state is a guess from terminal text.
-    pub(super) fn note(&self) -> Option<String> {
-        (self.inferred && matches!(self.class.as_str(), "running" | "needs_input"))
-            .then(|| "State guessed from the terminal text, not reported by the program".to_owned())
-    }
-}
+#[path = "panels/identity.rs"]
+mod identity;
+pub(crate) use identity::{Attention, Connection, Identity};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct PaneRow {

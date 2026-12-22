@@ -37,8 +37,8 @@ fn base(program: &str) -> String {
 
 /// `ui.remote_programs`: comma-separated or JSON array, lower case.
 pub(super) fn parse_programs(raw: &str) -> HashSet<String> {
-    let list: Vec<String> = serde_json::from_str(raw)
-        .unwrap_or_else(|_| raw.split(',').map(str::to_owned).collect());
+    let list: Vec<String> =
+        serde_json::from_str(raw).unwrap_or_else(|_| raw.split(',').map(str::to_owned).collect());
     list.into_iter()
         .map(|s| base(s.trim()))
         .filter(|s| !s.is_empty())
@@ -118,7 +118,14 @@ mod tests {
 
     #[test]
     fn a_shell_at_its_prompt_is_local_without_a_program() {
-        let id = identity(&Facts { at_prompt: true, program: Some("zsh"), ..facts() }, &defaults());
+        let id = identity(
+            &Facts {
+                at_prompt: true,
+                program: Some("zsh"),
+                ..facts()
+            },
+            &defaults(),
+        );
         assert_eq!(id["connection"], "local");
         assert_eq!(id["confidence"], "high");
         assert!(id["program"].is_null());
@@ -127,8 +134,18 @@ mod tests {
     #[test]
     fn ordinary_programs_are_local_with_medium_confidence() {
         for p in ["python3", "node", "make", "cargo", "vim"] {
-            let id = identity(&Facts { program: Some(p), ..facts() }, &defaults());
-            assert_eq!((id["connection"].as_str(), id["confidence"].as_str()), (Some("local"), Some("medium")), "{p}");
+            let id = identity(
+                &Facts {
+                    program: Some(p),
+                    ..facts()
+                },
+                &defaults(),
+            );
+            assert_eq!(
+                (id["connection"].as_str(), id["confidence"].as_str()),
+                (Some("local"), Some("medium")),
+                "{p}"
+            );
             assert_eq!(id["program"], p);
             assert_eq!(id["program_source"], "process_table");
         }
@@ -137,7 +154,13 @@ mod tests {
     #[test]
     fn a_listed_wrapper_is_remote_by_name_only() {
         for p in ["ssh", "/usr/bin/ssh", "MOSH"] {
-            let id = identity(&Facts { program: Some(p), ..facts() }, &defaults());
+            let id = identity(
+                &Facts {
+                    program: Some(p),
+                    ..facts()
+                },
+                &defaults(),
+            );
             assert_eq!(id["connection"], "remote", "{p}");
             assert_eq!(id["connection_basis"], "program_name");
             assert_eq!(id["confidence"], "medium");
@@ -146,20 +169,53 @@ mod tests {
 
     #[test]
     fn the_wrapper_list_is_data() {
-        let id = identity(&Facts { program: Some("kubectl"), ..facts() }, &defaults());
+        let id = identity(
+            &Facts {
+                program: Some("kubectl"),
+                ..facts()
+            },
+            &defaults(),
+        );
         assert_eq!(id["connection"], "remote", "listed by default");
-        let id = identity(&Facts { program: Some("mytool"), ..facts() }, &defaults());
+        let id = identity(
+            &Facts {
+                program: Some("mytool"),
+                ..facts()
+            },
+            &defaults(),
+        );
         assert_eq!(id["connection"], "local", "not listed");
-        let id = identity(&Facts { program: Some("mytool"), ..facts() }, &parse_programs("ssh,mytool"));
+        let id = identity(
+            &Facts {
+                program: Some("mytool"),
+                ..facts()
+            },
+            &parse_programs("ssh,mytool"),
+        );
         assert_eq!(id["connection"], "remote");
-        let id = identity(&Facts { program: Some("ssh"), ..facts() }, &parse_programs(""));
+        let id = identity(
+            &Facts {
+                program: Some("ssh"),
+                ..facts()
+            },
+            &parse_programs(""),
+        );
         assert_eq!(id["connection"], "local", "an empty list lists nothing");
     }
 
     #[test]
     fn nothing_read_stays_unknown() {
-        let id = identity(&Facts { inspected: false, ..facts() }, &defaults());
-        assert_eq!((id["connection"].as_str(), id["confidence"].as_str()), (Some("unknown"), Some("none")));
+        let id = identity(
+            &Facts {
+                inspected: false,
+                ..facts()
+            },
+            &defaults(),
+        );
+        assert_eq!(
+            (id["connection"].as_str(), id["confidence"].as_str()),
+            (Some("unknown"), Some("none"))
+        );
         assert!(id["program"].is_null() && id["connection_basis"].is_null());
         // Read, but no program could be named away from the prompt.
         let id = identity(&facts(), &defaults());
@@ -169,7 +225,12 @@ mod tests {
     #[test]
     fn a_remote_session_is_remote_and_its_program_is_not_claimed() {
         let id = identity(
-            &Facts { remote_host: Some("dev"), cwd_verified: false, program: Some("zsh"), ..facts() },
+            &Facts {
+                remote_host: Some("dev"),
+                cwd_verified: false,
+                program: Some("zsh"),
+                ..facts()
+            },
             &defaults(),
         );
         assert_eq!(id["connection"], "remote");
@@ -181,7 +242,14 @@ mod tests {
 
     #[test]
     fn an_exited_pane_is_stale_and_names_no_program() {
-        let id = identity(&Facts { exited: true, program: Some("make"), ..facts() }, &defaults());
+        let id = identity(
+            &Facts {
+                exited: true,
+                program: Some("make"),
+                ..facts()
+            },
+            &defaults(),
+        );
         assert_eq!(id["stale"], true);
         assert!(id["program"].is_null());
         assert_eq!(id["connection"], "local");
@@ -189,9 +257,21 @@ mod tests {
 
     #[test]
     fn cwd_says_who_vouches_for_it() {
-        let id = identity(&Facts { cwd_verified: false, ..facts() }, &defaults());
+        let id = identity(
+            &Facts {
+                cwd_verified: false,
+                ..facts()
+            },
+            &defaults(),
+        );
         assert_eq!(id["cwd_source"], "shell_report");
-        let id = identity(&Facts { cwd: None, ..facts() }, &defaults());
+        let id = identity(
+            &Facts {
+                cwd: None,
+                ..facts()
+            },
+            &defaults(),
+        );
         assert!(id["cwd"].is_null() && id["cwd_source"].is_null());
     }
 }

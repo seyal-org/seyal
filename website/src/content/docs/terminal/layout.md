@@ -55,6 +55,8 @@ Search the action palette for **Pane Headers**. Release 2026.12.16 offers **Pane
 
 On the development branch, the presets are **Pane Headers: Folder**, **Pane Headers: Program** and **Pane Headers: Folder and Program**. Each uses one row, with the folder, program or both after the title. **Folder** is the default. (**Not in release 2026.12.16**)
 
+On the development branch, the header also says what Seyal could not confirm. A pane running a program such as `ssh` shows **likely remote** after the program name, because Seyal judges that from the name alone; edit the list in `ui.remote_programs` for your own tools. Hover the header for a plain-words note when the folder came only from the shell, the process has exited, or an agent's state is a guess from the terminal text. An agent that has ended shows **Exited**, and one whose last report has lapsed shows **Out of date**. These are words, not only colours. (**Not in release 2026.12.16**)
+
 Use `ui.pane_gap` to set the distance between split panes. See [configuration](/configure/configuration/#back-up-and-share-preferences) for saving and sharing these preferences.
 
 ## Move a running terminal
