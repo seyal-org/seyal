@@ -33,25 +33,25 @@ On the development branch, `actions.list` accepts `presentation:true`, `offset` 
 
 | Workload | n | p50 | p95 | p99 | max | Class |
 |---|---|---|---|---|---|---|
-| `core.info` | 20 | 1,926 | 1,926 | 1,926 | 1,926 | control |
-| `settings.get` (`ui.sidebar`; 711 bytes with `presentation:true` in development. **Not in release 2026.12.16** applies to that argument.) | 20 | 416 | 416 | 416 | 416 | control |
-| `actions.list` | 5 | 339,687; 391,946 with development presentation (not re-measured, **Not in release 2026.12.16**) | | | | metadata |
-| `api.schema`, `help` | 3 each | 327,760; 159,700 | | | | metadata |
-| `capability.list` | 1 | 357,963 | | | | metadata |
-| `layout.get` (1, 12, 50 panes) | 3 | 6,033 | 24,508 | 24,508 | 24,508 | metadata |
-| `session.list` (1, 12, 50) | 3 | 1,144 | 4,792 | 4,792 | 4,792 | metadata |
+| `core.info` | 20 | 4,392 | 4,392 | 4,392 | 4,392 | control |
+| `settings.get` (`ui.sidebar`; 711 bytes with `presentation:true` in development. **Not in release 2026.12.16** applies to that argument.) | 20 | 380 | 380 | 380 | 380 | control |
+| `actions.list` | 5 | 349,523; 391,946 with development presentation (not re-measured, **Not in release 2026.12.16**) | | | | metadata |
+| `api.schema`, `help` | 3 each | 335,803; 164,830 | | | | metadata |
+| `capability.list` (historical; no longer in the census table, covered by `every_argumentless_read_action_reply_fits_its_class`) | 1 | 357,963 | | | | metadata |
+| `layout.get` (1, 12, 50 panes) | 3 | 6,450 | 26,255 | 26,255 | 26,255 | metadata |
+| `session.list` (1, 12, 50) | 3 | 2,452 | 10,242 | 10,242 | 10,242 | metadata |
 | `session.read` (80x24, 200x60, 400x120, coloured; historical census) | 3 | 9,075 | 11,362 | 11,362 | 11,362 | screen |
-| `session.screen` (same grids) | 3 | 339,285 | 1,347,490 | 1,347,490 | 1,347,490 | screen |
-| `screen.sync` full frame (same grids, attributed cells) | 3 | 33,535 | 79,026 | 79,026 | 79,026 | screen |
+| `session.screen` (same grids) | 3 | 336,720 | 1,344,840 | 1,344,840 | 1,344,840 | screen |
+| `screen.sync` full frame (same grids, attributed cells) | 3 | 17,867 | 66,868 | 66,868 | 66,868 | screen |
 | `events.poll` after a 500-event burst | 1 | 12,058 (128 events; was 136,519 for all 500) | | | | metadata |
-| MCP `tools/list` (curated) line | 1 | 12,632 | | | | MCP |
+| MCP `tools/list` (curated) line | 1 | 17,473 | | | | MCP |
 | `bulk.transfer` chunk (32 KiB raw) | - | about 43,700 on the wire | | | | control |
 | kitty image 1000x900 (3.6 MB of pixels) | 1 | 4 replies, largest 1,398,223 | | | | screen |
 | paste at the 1 MiB ceiling | 1 | 33 chunk requests of about 43.7 KiB, then one `session.paste` | | | | control |
 
-The `session.read` payload figures preserve the original census. Its current reply class is screen, as listed in the budget table above.
+The `session.read` payload figures preserve the original census. Its current reply class is screen, as listed in the budget table above. On the 2026-12-22 run the same filled grids gave 472, 546 and 667 bytes, far below the screen text they hold (`session.screen` of the same screens is unchanged); that drop is recorded, not explained here.
 
-Test process peak RSS for the whole census: 67 MiB. Screens beyond about 150k cells (`session.screen`) are refused with a typed `too_large`; `screen.sync` carries about 20 bytes per attributed cell and keeps the same grids far under the limit. A full 4M-cell frame would not fit; that is the explicit result, not a drop.
+Re-measured 2026-12-22 for #30 (macOS arm64, release; capability, kitty image, bulk and paste rows are from the original census). Test process peak RSS for the census alone: 74 MiB (67 MiB originally); 91 MiB for the whole `payload_census` binary. Screens beyond about 150k cells (`session.screen`) are refused with a typed `too_large`; `screen.sync` carries about 20 bytes per attributed cell and keeps the same grids far under the limit. A full 4M-cell frame would not fit; that is the explicit result, not a drop.
 
 ## What happens at a limit
 
@@ -65,7 +65,7 @@ Test process peak RSS for the whole census: 67 MiB. Screens beyond about 150k ce
 
 `crates/seyal-core/tests/payload_census.rs` fails until every registry action is decided: every action whose params look like content has a reviewed bound (`CONTENT_ACTIONS`); every `scope: read` action is content, a listing/metadata/screen-class reply, or in `FITS_CONTROL` (a small answer of fixed shape); an action whose description says it returns a diff, log, file or output cannot sit in the control class unreviewed (a made-up `{path}` action is the test's mutation); every action that mentions `timeout_ms`, `wait_ms` or `wait` is in `WAITING_METHODS` or a reviewed exclusion. `history.get` and `attachment.get` are paged (`offset`, `limit`/`length`, `total`, `more`); `job.output` and `job.match` report the tail they used (`tail_bytes`, `truncated`). Plugin and extension actions registered at run time are not in the registry: they are control class, take a control slot, and their reply deadline is the 120 s base plus any explicit `timeout_ms`/`wait_ms`. `agent.prompt` text is at most 32 KiB (it is stated in the MCP tool description); longer prompts are refused before anything is sent.
 
-The guard is a measurement: `every_fits_control_action_stays_under_the_control_limit_on_a_large_state` builds a large state (200 tabs, 55 agents with threads, queues and mail, 300 tasks, drafts and works, 200 jobs, 300 requests of 200 options, a full-block 400x120 screen with scrollback, a repository with 400 staged and 400 untracked files), calls every `FITS_CONTROL` action over the socket and fails if one is `too_large` (the largest is `activity.state` at about 16 KiB). Putting `session.wait` back into `FITS_CONTROL` makes it fail at 73 KiB (checked by hand). `FITS_CONTROL` actions the test cannot call (a host, a provider, a record it does not create) are in a reviewed `UNMEASURED` list. A second test lists every source file that blocks on a wait (`pool::wait`, `recv_timeout`, `wait_timeout`) with the actions it holds a caller in; a new file fails until reviewed, and each listed action must be in `WAITING_METHODS` (this is how `schedule.tick` and `tool.call` were found). `agent.wait_regex` has a handler but no registry entry (an embedded caller only); its wait is capped at `MAX_WAIT_MS`.
+The guard is a measurement: `every_fits_control_action_stays_under_the_control_limit_on_a_large_state` builds a large state (200 tabs, 55 agents with threads, queues and mail, 300 tasks, drafts and works, 200 jobs, 300 requests of 200 options, a full-block 400x120 screen with scrollback, a repository with 400 staged and 400 untracked files), calls every `FITS_CONTROL` action over the socket and fails if one is `too_large` (the largest is `activity.state` at about 33 KiB on the 2026-12-22 run; 16 KiB originally). Putting `session.wait` back into `FITS_CONTROL` makes it fail at 73 KiB (checked by hand). `FITS_CONTROL` actions the test cannot call (a host, a provider, a record it does not create) are in a reviewed `UNMEASURED` list. A second test lists every source file that blocks on a wait (`pool::wait`, `recv_timeout`, `wait_timeout`) with the actions it holds a caller in; a new file fails until reviewed, and each listed action must be in `WAITING_METHODS` (this is how `schedule.tick` and `tool.call` were found). `agent.wait_regex` has a handler but no registry entry (an embedded caller only); its wait is capped at `MAX_WAIT_MS`.
 
 ## Service budgets and fairness (`ServerLimits`, reported by `core.health.limits`)
 
@@ -106,7 +106,7 @@ Tests: `crates/seyal-core/tests/waits_cancel.rs`.
 cargo test --release -p seyal-core --test limits_stress -- --nocapture
 ```
 
-128 clients each ask for `actions.list` (about 331 KiB) four times and never read. With a 2 MiB byte budget: queued-bytes high water 2,074,932 (never above the budget), 128 replies refused for want of budget (typed `busy`), the 129th connection refused, peak RSS 4.9 -> 107 MiB (+102 MiB; macOS arm64). The RSS is not the queue: it is the parsed results of at most 32 concurrently served requests (each `actions.list` result is about 3 MiB as a value), which `max_inflight` bounds. Lower `max_inflight` to trade throughput for that figure.
+128 clients each ask for `actions.list` (about 341 KiB) four times and never read. With a 2 MiB byte budget: queued-bytes high water 2,074,932 (never above the budget), 128 replies refused for want of budget (typed `busy`), the 129th connection refused, peak RSS 4.9 -> 107 MiB (+102 MiB; macOS arm64). Re-run 2026-12-22 (release): high water 1,749,892, 109 replies refused for bytes, peak RSS 5.9 -> 117 MiB (+111 MiB). The RSS is not the queue: it is the parsed results of at most 32 concurrently served requests (each `actions.list` result is about 3 MiB as a value), which `max_inflight` bounds. Lower `max_inflight` to trade throughput for that figure.
 
 ## Not covered here
 
