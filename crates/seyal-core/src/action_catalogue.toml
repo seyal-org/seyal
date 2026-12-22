@@ -3,6 +3,8 @@
 # visibility: primary (palette), advanced (palette after 'Show advanced'), automation (CLI/MCP only).
 # A user overrides any field in config.toml under [actions."<id>"]. Ids not listed fall back to a
 # verb-first title generated from the id.
+# settings_home: "section:Card title" when the Settings window now holds this command (a client may list it
+# among settings results and open that page). Shipped words only; not a user override.
 # keywords: extra plain words and phrases that find the action (aliases); a user adds more under the same key.
 
 ["pane.split"]
@@ -412,6 +414,7 @@ title = "Choose Split Style…"
 description = "How new panes are placed when you split."
 group = "Layout"
 visibility = "advanced"
+settings_home = "workspaces:Splits"
 
 ["layout.template.save"]
 title = "Save Layout…"
@@ -530,6 +533,7 @@ title = "Clear Command History…"
 description = "Delete recorded command history."
 group = "Data and Privacy"
 visibility = "advanced"
+settings_home = "privacy:Your data"
 
 ["agent.start"]
 title = "Start Agent…"
@@ -594,12 +598,14 @@ title = "Connect Agent Status…"
 description = "Let a coding agent report its status to Seyal."
 group = "Agents"
 visibility = "advanced"
+settings_home = "agents:Agent status"
 
 ["hooks.uninstall"]
 title = "Disconnect Agent Status…"
 description = "Remove Seyal's status reporting from an agent."
 group = "Agents"
 visibility = "advanced"
+settings_home = "agents:Agent status"
 
 ["panel.toggle"]
 title = "Show / Hide Panel"
@@ -742,18 +748,21 @@ title = "Remove Keyboard Shortcut…"
 description = "Remove a key you assigned."
 group = "Settings"
 visibility = "advanced"
+settings_home = "shortcuts:Bindings"
 
 ["keys.reset"]
 title = "Reset Keyboard Shortcuts"
 description = "Return to the default keys."
 group = "Settings"
 visibility = "advanced"
+settings_home = "shortcuts:Shortcut style"
 
 ["keys.preset"]
 title = "Keyboard Shortcut Style…"
 description = "Choose a set of key bindings."
 group = "Settings"
 visibility = "advanced"
+settings_home = "shortcuts:Shortcut style"
 
 ["config.reload"]
 title = "Reload Configuration File"
@@ -784,12 +793,14 @@ title = "Export My Data…"
 description = "Save settings, layout and history to a file."
 group = "Data and Privacy"
 visibility = "advanced"
+settings_home = "privacy:Your data"
 
 ["privacy.delete"]
 title = "Delete Stored Data…"
 description = "Permanently delete chosen kinds of saved data."
 group = "Data and Privacy"
 visibility = "advanced"
+settings_home = "privacy:Your data"
 
 ["diagnostics.bundle"]
 title = "Create Diagnostics Report…"

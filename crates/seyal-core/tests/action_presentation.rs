@@ -425,3 +425,52 @@ fn plain_words_find_start_agent_among_advanced_commands() {
         assert!(ids.contains(&"agent.start"), "{query:?} got {ids:?}");
     }
 }
+
+#[test]
+fn commands_that_moved_into_settings_name_their_home() {
+    let r = Runtime::new();
+    let all = ok(&r, "actions.list", json!({"presentation": true}));
+    let home = |id: &str| {
+        all.as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["id"] == id)
+            .and_then(|a| {
+                a["presentation"]["settings_home"]
+                    .as_str()
+                    .map(str::to_owned)
+            })
+    };
+    for (id, want) in [
+        ("keys.preset", "shortcuts:Shortcut style"),
+        ("keys.reset", "shortcuts:Shortcut style"),
+        ("keys.unbind", "shortcuts:Bindings"),
+        ("history.clear", "privacy:Your data"),
+        ("privacy.export", "privacy:Your data"),
+        ("privacy.delete", "privacy:Your data"),
+        ("hooks.install", "agents:Agent status"),
+        ("hooks.uninstall", "agents:Agent status"),
+        ("layout.scheme.set", "workspaces:Splits"),
+    ] {
+        assert_eq!(home(id).as_deref(), Some(want), "{id}");
+    }
+    // Every home names a page the settings registry has.
+    let sections: Vec<String> = ok(
+        &r,
+        "settings.list",
+        json!({"presentation": true, "limit": 400}),
+    )
+    .as_array()
+    .unwrap()
+    .iter()
+    .filter_map(|s| s["presentation"]["section"].as_str().map(str::to_owned))
+    .collect();
+    for a in all.as_array().unwrap() {
+        if let Some(h) = a["presentation"]["settings_home"].as_str() {
+            let (section, _) = h.split_once(':').unwrap();
+            assert!(sections.iter().any(|s| s == section), "{h}");
+        }
+    }
+    // An ordinary command has none.
+    assert_eq!(home("pane.split"), None);
+}

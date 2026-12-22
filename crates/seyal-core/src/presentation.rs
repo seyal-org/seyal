@@ -137,6 +137,7 @@ pub(crate) struct Fields {
     consequence: Option<String>,
     labels: Option<serde_json::Map<String, Value>>,
     hints: Option<serde_json::Map<String, Value>>,
+    settings_home: Option<String>,
 }
 
 /// A second palette row for the same action with some parameters decided ("Split Pane Down").
@@ -175,6 +176,9 @@ pub struct Presentation {
     /// Form labels and placeholders by parameter name, where the generated ones read poorly.
     pub labels: Option<serde_json::Map<String, Value>>,
     pub hints: Option<serde_json::Map<String, Value>>,
+    /// Where the Settings window now offers this command: `section:Card title` (the section id
+    /// and the heading of the card that holds it). Absent: the command has no home there.
+    pub settings_home: Option<String>,
     /// Position in the catalogue (unlisted actions sort after every listed one).
     pub order: usize,
     /// False when the action came from the generated fallback.
@@ -247,6 +251,10 @@ fn entries_of(table: &DeTable<'_>) -> Vec<(String, Fields)> {
             consequence: get("consequence").and_then(|v| text(v, 240)),
             labels: get("labels").and_then(preset_of),
             hints: get("hints").and_then(preset_of),
+            settings_home: get("settings_home").and_then(|v| text(v, 64)).filter(|v| {
+                v.split_once(':')
+                    .is_some_and(|(a, b)| !a.is_empty() && !b.is_empty())
+            }),
             variants: match get("variants") {
                 Some(DeValue::Array(a)) => a
                     .iter()
@@ -450,6 +458,7 @@ pub(crate) fn resolve(spec: &ActionSpec, user: &BTreeMap<String, Fields>) -> Pre
         consequence: base.and_then(|f| f.consequence.clone()),
         labels: base.and_then(|f| f.labels.clone()),
         hints: base.and_then(|f| f.hints.clone()),
+        settings_home: base.and_then(|f| f.settings_home.clone()),
         order,
         listed: base.is_some(),
     };
@@ -479,6 +488,7 @@ pub fn for_plugin(name: &str, description: &str) -> Presentation {
         consequence: None,
         labels: None,
         hints: None,
+        settings_home: None,
         order: usize::MAX,
         listed: false,
     }
@@ -587,6 +597,9 @@ impl Presentation {
         }
         if let Some(consequence) = &self.consequence {
             v["consequence"] = json!(consequence);
+        }
+        if let Some(home) = &self.settings_home {
+            v["settings_home"] = json!(home);
         }
         if !self.variants.is_empty() {
             v["variants"] = json!(

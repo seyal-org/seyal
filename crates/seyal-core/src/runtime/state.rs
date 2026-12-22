@@ -113,9 +113,9 @@ pub const SPECS: &[ActionSpec] = &[
     ),
     spec(
         "keys.preset",
-        "Install a key preset (prefix, modal) or remove presets (none); conflicts with your own bindings are kept and reported, unsupported chords are listed",
+        "Install a key preset (prefix, modal) or remove presets (standard; none is the older word for it); conflicts with your own bindings are kept and reported, unsupported chords are listed",
         "control",
-        "{name, dry_run?}",
+        "{name:standard|prefix|modal, dry_run?}",
     ),
     spec(
         "keys.doctor",
