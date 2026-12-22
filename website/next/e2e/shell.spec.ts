@@ -102,9 +102,9 @@ test.describe('palette', () => {
   test('a page that is not built yet ends on the 404 page, not a blank screen', async ({ page }) => {
     await gotoReady(page, '/');
     await page.keyboard.press('Control+k');
-    await page.getByRole('combobox').fill('features');
+    await page.getByRole('combobox').fill('changelog');
     await page.keyboard.press('Enter');
-    await expect(page).toHaveURL(/\/features\/$/);
+    await expect(page).toHaveURL(/\/changelog\/$/);
     await expect(page.getByRole('heading', { level: 1, name: 'Page not found' })).toBeVisible();
   });
 

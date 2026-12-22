@@ -19,4 +19,6 @@ The hero word is not an asset: it is drawn at runtime from `site/langs.ts` with 
 nothing is bundled. The 64 names are transliterations of the product name and still need native-speaker review
 (`reviewed: false`) before launch.
 
+| `public/images/features/*.jpg` (8 files) | `node website/next/scripts/make-feature-images.mjs` (macOS `sips`, no npm dependency) | Scene-runner captures from `docs/screens/` (`26-activity-sidebar`, `07-approval-toast`, `09-tabs-agent`, `25-session-switcher`, `03-split-right`, `05-palette-pane`, `21-zoomed`, `11-light-theme`; last changed at `5495162dd`), scaled to 1600 px wide and compressed to JPEG quality 70. Unretouched. Synthetic content. Captioned on `/features/` as a synthetic sample from the offscreen scene runner. No AVIF or WebP yet: neither encoder is installed here, so there is no `<picture>` fallback chain. |
+
 Not yet generated: the per-page Open Graph images and the Home screenshots (slice 4 and slice 8).

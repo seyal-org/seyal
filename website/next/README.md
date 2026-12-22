@@ -72,6 +72,23 @@ The copy says "native terminal", not "fast": the plan requires an adjective like
   axe with the canvas live in both themes at two widths. Headless Chromium uses SwiftShader (software GL): no hardware-GPU
   claim is made.
 
+## Features page (slice 5)
+
+`/features/` is a Server Component page over `site/features.ts`, the only list of features: id, title, copy, `docsPath`
+(plus `moreDocs`), status, preview kind and `proof` phrases. `tests/features.test.ts` reads `website/src/content/docs` and fails
+when a cited file is missing, a proof phrase is no longer in its docs file, an `Experimental` feature has no row in
+release-status's Experimental table, or a feature claims `Available` (no public release) or `Planned` (allowed only on
+Release status and Changelog). Statuses used: `Preview` (development build) and `Experimental` (release-status wording).
+`components/features/StatusChip.tsx` takes only a status and is meant to be swapped for the claims chip.
+
+Previews are labelled samples. `site/feature-demos.ts` holds typed transcripts (commands from the docs; a test checks every
+action name against the docs corpus). `lib/demo-engine.ts` is a pure state machine; the server renders the final state, so
+with no JavaScript every transcript is readable text. `DemoPlayer` (client) replays it on a button press, never on its own,
+and jumps straight to the end when Motion is off. While replaying, a hidden copy of the final transcript keeps the height
+steady. Marks like `[[g:text]]` become classed spans; nothing is set as HTML. Screenshots are `public/images/features/`
+(see ASSETS.md). Docs links point at the `/docs/` routes that slice 7 builds; until then the router's prefetch answers 404.
+`FEATURE_SHOTS=<dir> npx playwright test e2e/features.spec.ts -g screenshots` writes review screenshots (not baselines).
+
 ## Security policy and host files
 
 `site/policy.ts` holds the CSP, security headers, cache rules and redirects. After `next build`,
