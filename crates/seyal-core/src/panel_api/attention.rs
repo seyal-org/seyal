@@ -73,6 +73,36 @@ pub(super) fn attention(status: Option<(&str, &str)>, agent: Option<&Value>) -> 
     }
 }
 
+/// What tells one occurrence of an attention from the next, so a cleared item comes back when
+/// there is new evidence: the shell's count of finished commands, the agent report's id, or
+/// the session's one exit. Session ids are never reissued, so a key never names another process.
+pub(super) enum Occurrence {
+    /// Finished-command count from the shell's marks (0: none seen).
+    Marks(u64),
+    /// The Core-assigned id of the agent report that stated the class.
+    Report(Option<u64>),
+    /// The session's process ended.
+    Exit,
+}
+
+/// The inbox key under which a pane's attention can be cleared or snoozed (`inbox.dismiss`,
+/// `inbox.snooze`), or None. Only outcomes (`failed`, `exited`, `success`) are informational;
+/// anything that needs a person, and any class without a stable occurrence, gets no key rather
+/// than one that could hide the next occurrence.
+pub(super) fn key(attention: &Value, session: &str, occurrence: Occurrence) -> Option<String> {
+    let class = attention["class"].as_str()?;
+    if session.is_empty() || !matches!(class, "failed" | "exited" | "success") {
+        return None;
+    }
+    let which = match (attention["source"].as_str()?, occurrence) {
+        ("shell_integration", Occurrence::Marks(n)) if n > 0 => format!("mark:{n}"),
+        ("agent_report", Occurrence::Report(Some(seq))) if seq > 0 => format!("report:{seq}"),
+        ("session_exit", Occurrence::Exit) => "exit".to_string(),
+        _ => return None,
+    };
+    Some(format!("pane:{session}:{class}:{which}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -172,6 +202,48 @@ mod tests {
     fn the_same_evidence_gives_the_same_answer() {
         let evidence = Some(("completed", "agent_report"));
         assert_eq!(attention(evidence, None), attention(evidence, None));
+    }
+
+    #[test]
+    fn only_outcomes_with_a_stable_occurrence_have_a_key() {
+        let a = |class: &str, source: &str| json!({"class": class, "source": source});
+        assert_eq!(
+            key(
+                &a("failed", "shell_integration"),
+                "s4",
+                Occurrence::Marks(2)
+            )
+            .as_deref(),
+            Some("pane:s4:failed:mark:2")
+        );
+        assert_eq!(
+            key(
+                &a("success", "agent_report"),
+                "s4",
+                Occurrence::Report(Some(9))
+            )
+            .as_deref(),
+            Some("pane:s4:success:report:9")
+        );
+        assert_eq!(
+            key(&a("exited", "session_exit"), "s4", Occurrence::Exit).as_deref(),
+            Some("pane:s4:exited:exit")
+        );
+        // Needs-you classes are never clearable, and nothing is keyed without an occurrence.
+        for (class, source, occ) in [
+            ("needs_approval", "runtime_approval", Occurrence::Exit),
+            ("needs_input", "agent_report", Occurrence::Report(Some(3))),
+            ("running", "shell_integration", Occurrence::Marks(1)),
+            ("failed", "shell_integration", Occurrence::Marks(0)),
+            ("success", "agent_report", Occurrence::Report(None)),
+            ("failed", "agent_report", Occurrence::Marks(5)),
+        ] {
+            assert_eq!(key(&a(class, source), "s4", occ), None, "{class} {source}");
+        }
+        assert_eq!(
+            key(&a("failed", "session_exit"), "", Occurrence::Exit),
+            None
+        );
     }
 
     #[test]

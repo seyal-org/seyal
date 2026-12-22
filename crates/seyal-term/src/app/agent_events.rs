@@ -72,6 +72,10 @@ impl App {
             _ => return,
         };
         let agent = self.call("agent.get", json!({"agent": name}));
+        if news != notices::News::Request && self.outcome_hidden(agent["pane"].as_str()) {
+            // The person cleared or snoozed this pane's outcome and nothing new has happened.
+            return;
+        }
         let ws = agent["workspace"]
             .as_str()
             .and_then(|id| self.panels.workspace_names.get(id))
@@ -107,6 +111,27 @@ impl App {
             Instant::now(),
         );
         self.force_dirty = true;
+    }
+
+    /// Whether `pane`'s present outcome is cleared or snoozed. The cached row may predate the
+    /// news, so a hidden row is checked against Core's present state: new evidence has a new
+    /// key that nobody has hidden.
+    pub(super) fn outcome_hidden(&self, pane: Option<&str>) -> bool {
+        let Some(pane) = pane else {
+            return false;
+        };
+        if self
+            .panels
+            .pane_metadata(pane)
+            .is_none_or(|row| row.attention.hidden.is_none())
+        {
+            return false;
+        }
+        self.call("panel.state", json!({"processes": false}))["rows"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|row| row["pane"] == pane && row["attention"]["hidden"].is_object())
     }
 
     /// Withdraws the toast of an agent that no longer waits.

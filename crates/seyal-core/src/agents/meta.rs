@@ -677,6 +677,7 @@ impl Runtime {
                 state,
                 message: msg,
                 seq: 0,
+                id: crate::agent::next_report_id(),
                 at: Instant::now(),
                 wait,
                 screen_gen,
