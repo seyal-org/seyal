@@ -283,6 +283,7 @@ impl Runtime {
                         managed_control: true,
                         ssh_alias: Some(al.name.clone()),
                         source: Some(path_s.clone()),
+                        ..Profile::default()
                     };
                     match prof.validate() {
                         Ok(()) => c.profile = Some(prof),
@@ -504,6 +505,7 @@ mod tests {
             managed_control: true,
             ssh_alias: alias.map(Into::into),
             source: alias.map(|_| "/c".into()),
+            ..Profile::default()
         }
     }
 
