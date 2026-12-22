@@ -41,6 +41,7 @@ jobs:
       - run: cargo clippy --release --locked -p seyal-term --features latency-bench --all-targets -- -D warnings
       - run: cargo clippy --release --locked -p seyal-term --features latency-bench --bins -- -D warnings -D unreachable_pub
       - run: scripts/test.sh --release --locked --no-fail-fast --workspace --lib --bins
+      - run: scripts/test.sh --release --locked --no-fail-fast -p seyal-core --test workspace_names
       - run: scripts/test.sh --release --locked -p seyal-term --features latency-bench --bin seyal-latency-bench
 
   docs:

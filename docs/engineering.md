@@ -31,13 +31,13 @@ Prerequisites: Rust 1.100.1 (rust-toolchain.toml; installs rustfmt and clippy), 
 | --- | --- |
 | hygiene: file size, licences, script syntax | `make check` (also runs fmt, clippy and independence below) |
 | fmt (every file), all-target clippy `-D warnings`, `unreachable_pub`, service-only clippy, test hygiene, perf-harness selftest | `make check` (workspace; full CI runs the same checks; `scripts/check-ci-coverage.py` fails when `make check` runs a script or flag set CI does not) |
-| tests, hermetic | `scripts/test.sh --release --locked --no-fail-fast --workspace --lib --bins` (PR and main) or `scripts/test.sh hosted` (weekly and manual), or `make test-full` locally; one binary: `scripts/test.sh --release --locked -p seyal-core --test <name>` |
+| tests, hermetic | `scripts/test.sh --release --locked --no-fail-fast --workspace --lib --bins` plus `scripts/test.sh --release --locked --no-fail-fast -p seyal-core --test workspace_names` (PR and main), or `scripts/test.sh hosted` (weekly and manual), or `make test-full` locally; one binary: `scripts/test.sh --release --locked -p seyal-core --test <name>` |
 | Core independence | `make check` (runs `LOCKED=1 sh scripts/check-independence.sh`) |
 
 [CI](../.github/workflows/ci.yml) runs on pull requests and pushes to `main`. Each run uses one
-macOS Arm64 job for workspace unit tests and shipped-code lints, alongside Linux hygiene and
-supply-chain checks. The required check names are `hygiene` and `test (macos-15)`. A newer commit
-cancels the previous run for that PR or branch.
+macOS Arm64 job for workspace unit/binary tests, the workspace-name action regression tests and
+shipped-code lints, alongside Linux hygiene and supply-chain checks. The required check names are
+`hygiene` and `test (macos-15)`. A newer commit cancels the previous run for that PR or branch.
 
 [Extended CI](../.github/workflows/ci-extended.yml) runs Mondays at 03:23 UTC and on manual dispatch.
 It calls the reusable native-test and security workflows. It runs the hosted hermetic suite on
