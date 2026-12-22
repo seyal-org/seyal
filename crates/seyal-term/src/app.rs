@@ -216,6 +216,9 @@ mod tabstrip;
 mod text_safe;
 #[path = "tile_context.rs"]
 mod tile_context;
+#[cfg(test)]
+#[path = "app/titlebar_jump_tests.rs"]
+mod titlebar_jump_tests;
 #[path = "tokens.rs"]
 mod tokens;
 #[cfg(test)]
