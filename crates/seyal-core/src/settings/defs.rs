@@ -35,9 +35,9 @@ pub const DEFS: &[Def] = &[
     },
     Def {
         key: "mux.close_on_exit",
-        kind: Kind::Choice(&["clean", "always", "never"]),
-        default: || json!("clean"),
-        description: "When the program in a pane exits (for example `exit` at a shell prompt): close the pane after a clean exit (`clean`), after any exit (`always`), or leave it showing its output (`never`). Panes of agents are never closed this way",
+        kind: Kind::Choice(&["always", "clean", "never"]),
+        default: || json!("always"),
+        description: "When the program in a pane exits (for example `exit` at a shell prompt): close the pane after any exit (`always`), only after exit code 0 (`clean`), or leave it showing its output (`never`). Panes of agents are never closed this way",
     },
     Def {
         key: "mux.undo_close_secs",

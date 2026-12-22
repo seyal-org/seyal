@@ -1149,16 +1149,25 @@ fn exit_fixture(rt: &std::sync::Arc<Runtime>, code: u32) -> (String, String) {
 }
 
 #[test]
-fn a_pane_closes_when_its_program_exits_cleanly() {
+fn a_pane_closes_when_its_program_exits() {
     let rt = Runtime::new();
     let (keep, gone) = exit_fixture(&rt, 0);
     wait_until("the exited pane closes", || !pane_ids(&rt).contains(&gone));
     assert!(pane_ids(&rt).contains(&keep), "the other pane stays");
+    let (_keep2, failed) = exit_fixture(&rt, 3);
+    wait_until("a failed exit closes too", || {
+        !pane_ids(&rt).contains(&failed)
+    });
 }
 
 #[test]
-fn a_failed_exit_keeps_its_pane_unless_close_on_exit_is_always() {
+fn clean_mode_keeps_a_failed_pane_until_close_on_exit_is_always() {
     let rt = Runtime::new();
+    rt.call(
+        "settings.set",
+        json!({"key":"mux.close_on_exit","value":"clean"}),
+    )
+    .unwrap();
     let (_keep, failed) = exit_fixture(&rt, 3);
     std::thread::sleep(std::time::Duration::from_millis(1500));
     assert!(
