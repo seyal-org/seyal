@@ -39,7 +39,8 @@ pub(crate) struct Place {
     /// The pane the new one relates to (split target, workspace to use); default is the focused pane.
     pub anchor: Option<String>,
     pub cwd: Option<String>,
-    /// Split direction for `split`: right (default) or down.
+    /// Working directory of the new agent: an existing absolute path. Not `dir`.
+    /// Split direction for `split` ONLY (not a folder): right (default) or down.
     pub dir: Option<String>,
     /// Whether the new pane or tab takes focus. Default: yes for a person, no when an agent asked.
     pub focus: Option<bool>,
@@ -132,21 +133,6 @@ impl Runtime {
         argv: &[String],
         pl: &Place,
     ) -> Result<Placed, ErrorBody> {
-        let mode = match (pl.placement.as_deref(), &pl.workspace) {
-            (Some(m @ ("tab" | "split" | "auto")), _) => m,
-            (Some(_), _) => {
-                return Err(err("invalid_params", "placement is tab, split or auto"));
-            }
-            (None, Some(_)) => "tab",
-            (None, None) => {
-                // No place asked for: a session of its own, shown nowhere until attached.
-                let session = self.new_session(argv, None, None)?;
-                return Ok(Placed {
-                    session,
-                    pane: None,
-                });
-            }
-        };
         if let Some(c) = &pl.cwd
             && !(std::path::Path::new(c).is_absolute() && std::path::Path::new(c).is_dir())
         {
@@ -155,6 +141,31 @@ impl Runtime {
                 "cwd must be an existing absolute directory",
             ));
         }
+        // `dir` is the split direction, never a folder: a path there is a mistake for `cwd`.
+        if let Some(d) = pl.dir.as_deref()
+            && !matches!(d, "right" | "down")
+        {
+            return Err(err(
+                "invalid_params",
+                "dir is the split direction (right or down); use cwd for the working directory",
+            ));
+        }
+        let mode = match (pl.placement.as_deref(), &pl.workspace) {
+            (Some(m @ ("tab" | "split" | "auto")), _) => m,
+            (Some(_), _) => {
+                return Err(err("invalid_params", "placement is tab, split or auto"));
+            }
+            (None, Some(_)) => "tab",
+            (None, None) => {
+                // No place asked for: a session of its own, shown nowhere until attached.
+                let cwd = pl.cwd.as_deref().map(std::path::Path::new);
+                let session = self.new_session_in(argv, None, None, cwd)?;
+                return Ok(Placed {
+                    session,
+                    pane: None,
+                });
+            }
+        };
         let (before_tab, before_focus) = self.active_tab_and_focus();
         let source = crate::pane_spawn::origin();
         let anchor = if let Some(source) = &source {
