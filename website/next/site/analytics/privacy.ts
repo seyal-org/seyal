@@ -1,9 +1,21 @@
 // The privacy page's facts, built from the event registry and the build configuration so the page can only
 // say what the code does. Pure data; `src/app/privacy/page.tsx` renders it.
 import type { AnalyticsConfig } from './config.ts';
-import { EVENTS, EVENT_NAMES, type EventSpec, type PropSpec } from './events.ts';
+import { EVENTS, WIRED_EVENT_NAMES, type EventSpec, type PropSpec } from './events.ts';
+import { OPT_OUT_KEY } from './signals.ts';
 
+/**
+ * Set by hand when the page's facts change. It is not read from git because the static export is built from
+ * shallow clones in CI, where the last commit date of a file is not reliable. A test checks the format.
+ */
 export const PRIVACY_LAST_UPDATED = '2026-12-22';
+
+/** Everything this site keeps in your browser. Nothing here identifies a visitor. */
+export const STORED_KEYS = [
+  { key: 'seyal.theme', holds: 'dark or light, your theme choice' },
+  { key: 'seyal.motion', holds: 'on or off, your motion choice' },
+  { key: OPT_OUT_KEY, holds: 'off, only if you use the switch below; absent otherwise' },
+] as const;
 
 /** Provider facts, quoted from https://plausible.io/data-policy (read 2026-12-22). */
 export const PROVIDER = {
@@ -33,6 +45,8 @@ export type PrivacyModel = {
   /** Host that receives events, when counting is on. */
   readonly endpointHost: string | null;
   readonly events: readonly PrivacyEvent[];
+  /** The switch is offered whenever events could be sent or printed. */
+  readonly canOptOut: boolean;
 };
 
 const describe = (name: string, spec: PropSpec, doc: string): string =>
@@ -40,7 +54,7 @@ const describe = (name: string, spec: PropSpec, doc: string): string =>
 
 export function privacyModel(cfg: AnalyticsConfig): PrivacyModel {
   const state: PrivacyState = cfg.provider === 'plausible' ? 'on' : cfg.provider === 'console' ? 'test' : 'off';
-  const events = EVENT_NAMES.map((n) => {
+  const events = WIRED_EVENT_NAMES.map((n) => {
     const e: EventSpec = EVENTS[n];
     const props = Object.entries<PropSpec>(e.props).map(([k, s]) => describe(k, s, e.propDocs[k] ?? ''));
     return { name: e.name, collects: e.collects, firedBy: e.firedBy, props };
@@ -56,5 +70,6 @@ export function privacyModel(cfg: AnalyticsConfig): PrivacyModel {
     provider: state === 'on' ? PROVIDER : null,
     endpointHost: cfg.provider === 'plausible' ? new URL(cfg.endpoint).host : null,
     events,
+    canOptOut: state !== 'off',
   };
 }

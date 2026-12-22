@@ -1,4 +1,4 @@
-import { parseAnalyticsEnv, type AnalyticsConfig } from '@site/analytics/config.ts';
+import { parseAnalyticsEnv, type AnalyticsConfig } from '../../site/analytics/config.ts';
 import { loadEnv } from './env';
 
 /** Build-time analytics configuration. `none` unless ANALYTICS_PROVIDER names a provider (and never under `next dev`). */

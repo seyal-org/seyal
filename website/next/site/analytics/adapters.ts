@@ -10,6 +10,8 @@ export type WireEvent = {
   /** Origin only, or ''. */
   readonly referrer: string;
   readonly props: Readonly<Record<string, string | number>>;
+  /** false for events that are not a visitor action (web vitals, scrolling): they do not count against bounce rate. */
+  readonly interactive?: false;
 };
 
 export type Adapter = { readonly send: (event: WireEvent) => void };
@@ -25,7 +27,7 @@ export function consoleAdapter(log: (...a: unknown[]) => void = console.debug): 
  * Plausible Events API, documented at https://plausible.io/docs/events-api (read 2026-12-22):
  * `POST <endpoint>` (cloud: https://plausible.io/api/event), `Content-Type: application/json` or `text/plain`
  * (the body is parsed as JSON either way; text/plain avoids a CORS preflight), body
- * `{name, url, domain, referrer?, props?}`. `name` is `pageview` or a custom event name, `props` holds at most
+ * `{name, url, domain, referrer?, props?, interactive?}` (`interactive: false` keeps an event out of bounce rate). `name` is `pageview` or a custom event name, `props` holds at most
  * 30 scalar values (keys up to 300 and values up to 2,000 characters:
  * https://plausible.io/docs/custom-props/introduction). The visitor's User-Agent and IP are read by the server
  * from the request itself; we add no identifier. The API answers 202 even when it drops an event.
@@ -37,6 +39,7 @@ export function plausiblePayload(e: WireEvent, domain: string): string {
     domain,
     ...(e.referrer === '' ? {} : { referrer: e.referrer }),
     ...(Object.keys(e.props).length === 0 ? {} : { props: e.props }),
+    ...(e.interactive === false ? { interactive: false } : {}),
   });
 }
 

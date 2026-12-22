@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { consoleAdapter, createAdapter, noneAdapter, plausibleAdapter, plausiblePayload, type WireEvent } from '@site/analytics/adapters.ts';
 import { PLAUSIBLE_ENDPOINT, connectOrigins, parseAnalyticsEnv } from '@site/analytics/config.ts';
-import { EVENTS, EVENT_NAMES, MAX_PROP_LENGTH, parseEvent, type EventName } from '@site/analytics/events.ts';
+import { EVENTS, EVENT_NAMES, MAX_PROP_LENGTH, WIRED_EVENT_NAMES, parseEvent, type EventName } from '@site/analytics/events.ts';
 import { eventSchema } from '@site/analytics/events-zod.ts';
-import { PRIVACY_LAST_UPDATED, privacyModel } from '@site/analytics/privacy.ts';
+import { PRIVACY_LAST_UPDATED, STORED_KEYS, privacyModel } from '@site/analytics/privacy.ts';
 import { sanitizeReferrer, sanitizeUrl } from '@site/analytics/sanitize.ts';
-import { isOptedOut } from '@site/analytics/signals.ts';
+import { OPT_OUT_KEY, isOptedOut } from '@site/analytics/signals.ts';
 import { createTracker } from '@site/analytics/track.ts';
 import { nextCls, rate, roundValue, startVitals } from '@site/analytics/vitals.ts';
 
@@ -34,9 +34,10 @@ describe('event registry', () => {
     expect(parseEvent('download_click', { state: 'beta', target: 'zip', email: 'a@b.c', extra: 1 })).toEqual({
       name: 'download_click',
       props: { state: 'beta', target: 'zip' },
+      interactive: true,
     });
-    expect(parseEvent('pageview', { anything: 'x' })).toEqual({ name: 'pageview', props: {} });
-    expect(parseEvent('pageview', undefined)).toEqual({ name: 'pageview', props: {} });
+    expect(parseEvent('pageview', { anything: 'x' })).toEqual({ name: 'pageview', props: {}, interactive: true });
+    expect(parseEvent('pageview', undefined)).toEqual({ name: 'pageview', props: {}, interactive: true });
   });
 
   it('drops the event when a prop is missing or invalid', () => {
@@ -61,8 +62,27 @@ describe('event registry', () => {
     expect(parseEvent('docs_search_open', { query: 'secret', q: 'secret' })?.props).toEqual({});
   });
 
+  it('accepts a valid sample of every event and agrees with zod on it', () => {
+    const valid: Record<EventName, Record<string, unknown>> = {
+      pageview: {},
+      download_click: { state: 'stable', target: 'brew' },
+      copy_install_command: { channel: 'beta' },
+      docs_search_open: {},
+      section_reached: { section: 'compare' },
+      demo_replay: { demo: 'split-flap' },
+      language_hover: { script: 'sr-Cyrl' },
+      outbound_github_click: { kind: 'security' },
+      web_vitals: { metric: 'INP', rating: 'needs-improvement', value: 240 },
+    };
+    expect(Object.keys(valid).sort()).toEqual([...EVENT_NAMES].sort());
+    for (const n of EVENT_NAMES) {
+      expect(parseEvent(n, valid[n])?.props, n).toEqual(valid[n]);
+      expect(eventSchema(n).safeParse(valid[n]).success, n).toBe(true);
+    }
+  });
+
   it('agrees with the derived zod schemas on sample values', () => {
-    const samples: unknown[] = ['beta', 'zip', 'a-b', 'A1', 'x?y', '', 'x'.repeat(40), 0, 5, 1.5, -1, 100001, null, undefined, {}];
+    const samples: unknown[] = ['beta', 'zip', 'LCP', 'good', 'a-b', 'A1', 'x?y', '', 'x'.repeat(40), 0, 5, 240, 1.5, -1, 100001, null, undefined, {}];
     for (const n of EVENT_NAMES as EventName[]) {
       const schema = eventSchema(n);
       const keys = Object.keys(EVENTS[n].props);
@@ -107,6 +127,12 @@ describe('opt-out signals', () => {
     [{ msDoNotTrack: '1' }, {}],
     [{}, { doNotTrack: '1' }],
   ])('counts %j %j as opted out', (nav, win) => expect(isOptedOut(nav, win)).toBe(true));
+  it('counts the site switch (seyal.analytics=off) as opted out, and unreadable storage as not', () => {
+    expect(isOptedOut({}, {}, () => ({ getItem: (k) => (k === OPT_OUT_KEY ? 'off' : null) }))).toBe(true);
+    expect(isOptedOut({}, {}, () => ({ getItem: () => null }))).toBe(false);
+    expect(isOptedOut({}, {}, () => ({ getItem: () => 'on' }))).toBe(false);
+    expect(isOptedOut({}, {}, () => { throw new Error('blocked'); })).toBe(false);
+  });
   it.each([[{}], [{ globalPrivacyControl: false }], [{ doNotTrack: '0' }], [{ doNotTrack: null }], [{ globalPrivacyControl: 'true' }]])(
     'does not opt out for %j',
     (nav) => expect(isOptedOut(nav)).toBe(false),
@@ -157,6 +183,9 @@ describe('adapters', () => {
     expect(plausiblePayload({ name: 'pageview', url: 'https://example.org/', referrer: '', props: {} }, 'example.org')).toBe(
       '{"name":"pageview","url":"https://example.org/","domain":"example.org"}',
     );
+    expect(plausiblePayload({ name: 'web_vitals', url: 'https://example.org/', referrer: '', props: { metric: 'LCP' }, interactive: false }, 'example.org')).toBe(
+      '{"name":"web_vitals","url":"https://example.org/","domain":"example.org","props":{"metric":"LCP"},"interactive":false}',
+    );
   });
 
   it('plausible posts text/plain JSON with no credentials, keepalive and no referrer', () => {
@@ -185,7 +214,6 @@ describe('createTracker', () => {
       optedOut: () => false,
       allowed: () => true,
       href: () => 'https://example.org/docs/x/?q=secret#h',
-      referrer: () => 'https://news.example/story?id=1',
       ...over,
     });
     return { send, track };
@@ -196,10 +224,20 @@ describe('createTracker', () => {
     expect(track('download_click', { state: 'none', target: 'releases', stray: 'x' })).toBe(true);
     expect(send).toHaveBeenCalledWith({ name: 'download_click', url: 'https://example.org/docs/x/', referrer: '', props: { state: 'none', target: 'releases' } });
   });
-  it('sends the referrer origin only when asked (first pageview)', () => {
+  it('uses the captured landing address and the referrer origin for the landing pageview only', () => {
     const { send, track } = make();
-    track('pageview', {}, { referrer: true });
-    expect(send.mock.calls[0]?.[0]).toMatchObject({ referrer: 'https://news.example' });
+    track('pageview', {}, { landing: { href: 'https://example.org/start/?utm=1#x', referrer: 'https://news.example/story?id=1' } });
+    expect(send.mock.calls[0]?.[0]).toMatchObject({ url: 'https://example.org/start/', referrer: 'https://news.example' });
+    track('pageview');
+    expect(send.mock.calls[1]?.[0]).toMatchObject({ url: 'https://example.org/docs/x/', referrer: '' });
+  });
+  it('marks web vitals and section views as not interactive, and visitor actions as interactive', () => {
+    const { send, track } = make();
+    track('web_vitals', { metric: 'LCP', rating: 'good', value: 1200 });
+    track('section_reached', { section: 'compare' });
+    track('docs_search_open');
+    const calls = send.mock.calls.map(([e]) => e as WireEvent);
+    expect(calls.map((e) => e.interactive)).toEqual([false, false, undefined]);
   });
   it('sends nothing when opted out, not allowed, unknown, invalid or the url is not http(s)', () => {
     const a = make({ optedOut: () => true });
@@ -281,9 +319,9 @@ describe('web vitals', () => {
 });
 
 describe('privacy model', () => {
-  it('lists every registered event, so the page cannot drift from the code', () => {
+  it('lists every wired event with a description', () => {
     const m = privacyModel({ provider: 'none' });
-    expect(m.events.map((e) => e.name)).toEqual(EVENT_NAMES);
+    expect(m.events.length).toBeGreaterThan(0);
     for (const e of m.events) expect(e.collects.length).toBeGreaterThan(10);
   });
   it('states what is off, test and on', () => {
@@ -292,6 +330,13 @@ describe('privacy model', () => {
     const on = privacyModel(plausible);
     expect(on).toMatchObject({ state: 'on', endpointHost: 'plausible.io', headline: 'This website counts visits without cookies.' });
     expect(on.provider?.region).toBe('European Union');
+  });
+  it('lists only the events that something fires, and the three stored keys', () => {
+    expect(privacyModel({ provider: 'none' }).events.map((e) => e.name)).toEqual(WIRED_EVENT_NAMES);
+    expect(WIRED_EVENT_NAMES).toEqual(['pageview', 'docs_search_open', 'language_hover', 'outbound_github_click', 'web_vitals']);
+    expect(STORED_KEYS.map((k) => k.key)).toEqual(['seyal.theme', 'seyal.motion', OPT_OUT_KEY]);
+    expect(privacyModel({ provider: 'none' }).canOptOut).toBe(false);
+    expect(privacyModel(plausible).canOptOut).toBe(true);
   });
   it('has an ISO last-updated date', () => {
     expect(PRIVACY_LAST_UPDATED).toMatch(/^\d{4}-\d{2}-\d{2}$/);

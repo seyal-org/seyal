@@ -4,6 +4,7 @@ import { Footer } from '@/components/chrome/Footer';
 import { PaletteProvider } from '@/components/chrome/PaletteProvider';
 import { PrefsProvider } from '@/components/chrome/PrefsProvider';
 import { TitleBar } from '@/components/chrome/TitleBar';
+import { AnalyticsTrigger } from '@/components/chrome/AnalyticsTrigger';
 import { loadAnalytics } from '@/lib/analytics';
 import { loadEnv } from '@/lib/env';
 import { THEME_COLORS, PREFS_SCRIPT } from '@site/prefs-script.ts';
@@ -35,8 +36,7 @@ export const viewport: Viewport = {
   themeColor: THEME_COLORS.dark,
 };
 
-export default async function RootLayout({ children }: { children: ReactNode }) {
-  const Trigger = analytics.provider === 'none' ? null : (await import('@/components/chrome/AnalyticsTrigger')).AnalyticsTrigger;
+export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     // data-theme and data-motion are set by the head script before paint, so React must not
     // treat the difference from the server defaults as a mismatch.
@@ -55,7 +55,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
               {children}
             </main>
             <Footer />
-            {Trigger && analytics.provider !== 'none' && <Trigger config={analytics} />}
+            {analytics.provider !== 'none' && <AnalyticsTrigger config={analytics} />}
           </PaletteProvider>
         </PrefsProvider>
       </body>

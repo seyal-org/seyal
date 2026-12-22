@@ -5,7 +5,7 @@
 import { createAdapter } from './adapters.ts';
 import type { ActiveAnalytics } from './config.ts';
 import { isOptedOut } from './signals.ts';
-import { createTracker, type Track } from './track.ts';
+import { createTracker, type Landing, type Track } from './track.ts';
 import { startVitals } from './vitals.ts';
 
 export type Controller = { readonly navigate: () => void; readonly stop: () => void };
@@ -27,20 +27,18 @@ const githubKind = (u: URL) => {
   return seg === 'releases' || seg === 'issues' || seg === 'security' ? seg : 'repo';
 };
 
-export function createAnalytics(cfg: ActiveAnalytics, win: Window = window): Controller {
+export function createAnalytics(cfg: ActiveAnalytics, landing: Landing, win: Window = window): Controller {
   const doc = win.document;
   const nav = win.navigator as Navigator & { msDoNotTrack?: unknown };
   const track: Track = createTracker({
     adapter: createAdapter(cfg),
-    optedOut: () => isOptedOut(nav, win as unknown as { doNotTrack?: unknown }),
+    optedOut: () => isOptedOut(nav, win as unknown as { doNotTrack?: unknown }, () => win.localStorage),
     // A provider build counts only on its own host: previews, localhost and other copies stay silent.
     allowed: () => cfg.provider === 'console' || (cfg.provider === 'plausible' && win.location.hostname === cfg.host),
     href: () => win.location.href,
-    referrer: () => doc.referrer,
   });
 
   let lastPath: string | null = null;
-  let first = true;
   const seen = new Set<string>();
   let sections: IntersectionObserver | undefined;
 
@@ -66,8 +64,7 @@ export function createAnalytics(cfg: ActiveAnalytics, win: Window = window): Con
     if (lastPath === win.location.pathname) return;
     lastPath = win.location.pathname;
     seen.clear();
-    track('pageview', {}, { referrer: first });
-    first = false;
+    track('pageview', {});
     observeSections();
   };
 
@@ -110,6 +107,20 @@ export function createAnalytics(cfg: ActiveAnalytics, win: Window = window): Con
       for (const v of list) track('web_vitals', v);
     });
   }
+  // The landing page is counted with the address and referrer captured at load, even when the visitor has
+  // already moved on; then the current page, if it is a different one.
+  const landed = (() => {
+    try {
+      return new URL(landing.href).pathname;
+    } catch {
+      return null;
+    }
+  })();
+  if (landed !== null) {
+    lastPath = landed;
+    track('pageview', {}, { landing });
+    observeSections();
+  }
   navigate();
   return {
     navigate,
@@ -126,8 +137,8 @@ export function createAnalytics(cfg: ActiveAnalytics, win: Window = window): Con
 let instance: Controller | undefined;
 
 /** Starts counting for this page load. Calling it again does nothing. */
-export function start(cfg: ActiveAnalytics): void {
-  instance ??= createAnalytics(cfg);
+export function start(cfg: ActiveAnalytics, landing: Landing): void {
+  instance ??= createAnalytics(cfg, landing);
 }
 
 /** The route changed inside the site. */

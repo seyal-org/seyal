@@ -1,5 +1,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 import { gotoReady, storePrefs, watchViolations } from './helpers';
 
 // Three builds: the default (analytics off), `out-console` (events printed to the console) and `out-plausible`
@@ -36,6 +38,33 @@ async function storage(page: Page) {
     session: Object.keys(sessionStorage),
   }));
 }
+
+const root = join(import.meta.dirname, '..');
+const filesUnder = (dir: string): string[] =>
+  readdirSync(dir).flatMap((n) => (statSync(join(dir, n)).isDirectory() ? filesUnder(join(dir, n)) : [join(dir, n)]));
+// Strings that only the analytics trigger or runtime contain (the search dialog's one-line `seyal:evt` dispatch is not one).
+const MARKERS = ['[analytics]', 'outbound_github_click', 'AnalyticsTrigger', String.raw`\"provider\":\"`];
+/** Every script chunk, plus the home and 404 pages (their inline payload names every client module they load). */
+const scan = (dir: string) =>
+  filesUnder(join(root, dir))
+    .filter((f) => f.endsWith('.js') || /[\\/](index|404)\.html$/.test(f))
+    .filter((f) => !/[\\/](privacy)[\\/]/.test(f))
+    .flatMap((f) => {
+      const text = readFileSync(f, 'utf8');
+      return MARKERS.filter((m) => text.includes(m)).map((m) => `${f.slice(root.length + 1)}: ${m}`);
+    });
+
+test.describe('analytics code is absent from the default build', () => {
+  test('no script chunk or page of out/ contains analytics code or a reference to it', () => {
+    expect(scan('out')).toEqual([]);
+    expect(readFileSync(join(root, 'out/index.html'), 'utf8')).not.toMatch(/analytics/i);
+  });
+  test('the scan can fail: the configured builds contain the markers', () => {
+    expect(scan('out-plausible').some((h) => h.endsWith('outbound_github_click'))).toBe(true);
+    expect(scan('out-plausible').some((h) => h.endsWith(String.raw`\"provider\":\"`))).toBe(true);
+    expect(scan('out-console').some((h) => h.endsWith('[analytics]'))).toBe(true);
+  });
+});
 
 test.describe('analytics off (default build)', () => {
   test.use({ baseURL: OFF });
@@ -120,6 +149,22 @@ test.describe('console adapter', () => {
     expect(await context.cookies()).toEqual([]);
   });
 
+  test('counts a language hover once per page view', async ({ page }) => {
+    const lines: string[] = [];
+    page.on('console', (m) => m.text().startsWith('[analytics]') && lines.push(m.text()));
+    await gotoReady(page, '/');
+    await page.keyboard.press('Shift');
+    await expect.poll(() => lines.length).toBe(1);
+    await page.locator('summary').filter({ hasText: /Seyal in \d+ languages/ }).click();
+    const items = page.locator('li[data-evt="language_hover"]');
+    await items.nth(3).hover();
+    await items.nth(4).hover();
+    await expect.poll(() => lines.filter((l) => l.includes('language_hover')).length).toBe(1);
+    await page.waitForTimeout(300);
+    expect(lines.filter((l) => l.includes('language_hover'))).toHaveLength(1);
+    expect(lines.find((l) => l.includes('language_hover'))).toMatch(/"props":\{"script":"[A-Za-z-]+"\}/);
+  });
+
   test('reports web vitals once, when the page is hidden', async ({ page }) => {
     const lines: string[] = [];
     page.on('console', (m) => m.text().startsWith('[analytics]') && lines.push(m.text()));
@@ -171,6 +216,50 @@ test.describe('plausible adapter against a mock endpoint', () => {
     expect(s.local).toEqual([]);
     expect(s.session).toEqual([]);
   });
+
+  test('counts the landing page even when the visitor clicks on at once', async ({ context, page }) => {
+    const net = await watchNetwork(context, MOCK);
+    await page.goto('/');
+    await page.getByRole('link', { name: 'Privacy' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Privacy' })).toBeVisible();
+    await expect.poll(() => net.posted.length).toBe(2);
+    expect(net.posted.map((e) => new URL(e.url).pathname)).toEqual(['/', '/privacy/']);
+  });
+
+  test('the privacy page switch stops counting, stores only seyal.analytics=off, and undoes cleanly', async ({ context, page }) => {
+    const net = await watchNetwork(context, MOCK);
+    await gotoReady(page, '/privacy/');
+    await page.keyboard.press('Shift');
+    await expect.poll(() => net.posted.length).toBe(1);
+    expect((await storage(page)).local).toEqual([]);
+    const sw = page.getByRole('switch', { name: "Don't count my visits" });
+    await expect(sw).toHaveAttribute('aria-checked', 'false');
+    await sw.click();
+    await expect(sw).toHaveAttribute('aria-checked', 'true');
+    expect((await storage(page)).local).toEqual(['seyal.analytics']);
+    expect(await page.evaluate(() => localStorage.getItem('seyal.analytics'))).toBe('off');
+    await page.goto('/');
+    await page.keyboard.press('Shift');
+    await page.waitForTimeout(1500);
+    expect(net.posted).toHaveLength(1);
+    await gotoReady(page, '/privacy/');
+    await page.getByRole('switch', { name: "Don't count my visits" }).click();
+    expect((await storage(page)).local).toEqual([]);
+    // Counting resumes with the next event (this page's own pageview was already skipped).
+    await page.keyboard.press('Control+k');
+    await expect.poll(() => net.posted.map((e) => e.name)).toEqual(['pageview', 'docs_search_open']);
+  });
+
+  for (const theme of ['dark', 'light'] as const) {
+    test(`axe on the privacy page with the switch, ${theme}, 390px`, async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await storePrefs(page, { theme });
+      await gotoReady(page, '/privacy/');
+      await expect(page.getByRole('switch')).toBeVisible();
+      const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze();
+      expect(results.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`)).toEqual([]);
+    });
+  }
 
   test('counts a GitHub link by kind', async ({ context, page }) => {
     const net = await watchNetwork(context, MOCK);

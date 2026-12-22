@@ -62,7 +62,7 @@ export function Hero() {
           <p>The name written in each language. These are transliterations of the name, not translations.</p>
           <ul>
             {langs.map((l) => (
-              <li key={l.code}>
+              <li key={l.code} data-evt="language_hover" data-evt-script={l.code}>
                 <span lang={l.lang} dir={RTL_SCRIPTS.has(l.script) ? 'rtl' : undefined} className={styles.nameText}>
                   {l.text}
                 </span>{' '}

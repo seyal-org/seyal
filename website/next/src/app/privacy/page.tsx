@@ -1,14 +1,20 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { loadAnalytics } from '@/lib/analytics';
-import { PRIVACY_LAST_UPDATED, privacyModel } from '@site/analytics/privacy.ts';
+import { PRIVACY_LAST_UPDATED, STORED_KEYS, privacyModel } from '@site/analytics/privacy.ts';
 import { REPO_URL } from '@site/nav.ts';
+import { CountToggle } from './CountToggle';
 import styles from './page.module.css';
 
-export const metadata: Metadata = {
-  title: 'Privacy',
-  description: 'What the Seyal app and this website collect: the app collects nothing; the website counts visits without cookies.',
-};
+export function generateMetadata(): Metadata {
+  const counting = privacyModel(loadAnalytics()).state === 'on';
+  return {
+    title: 'Privacy',
+    description: counting
+      ? 'What the Seyal app and this website collect: the app collects nothing; the website counts visits without cookies.'
+      : 'What the Seyal app and this website collect: the app collects nothing, and this website does not count visits.',
+  };
+}
 
 const ISSUES_URL = `${REPO_URL}/issues`;
 const SECURITY_POLICY_URL = `${REPO_URL}/security/policy`;
@@ -102,11 +108,19 @@ export default function PrivacyPage() {
       <section aria-labelledby="not">
         <h2 id="not">What is not collected</h2>
         <ul>
-          <li>No cookies, and no identifiers in local storage. The only values this site stores in your browser are your theme and motion choices (<code>seyal.theme</code>, <code>seyal.motion</code>); they stay on your device and are never sent.</li>
-          <li>No fingerprinting, no advertising, no tracking across other sites, and nothing sold or shared.</li>
+          <li>No cookies, and no identifiers in local storage. The only values this site keeps in your browser are your own choices, listed below. They stay on your device and are never sent.</li>
+          <li>No fingerprinting, no advertising and no tracking across other sites. Events go only to the provider named on this page, and to nobody else from this site.</li>
           <li>No text you type. Opening search is counted; the words are never read.</li>
           <li>No query strings or fragments from addresses, no names, no email addresses, no account data.</li>
-          <li>Our code never reads or stores your IP address. Like every web request, the request carries it, and the provider handles it as described below.</li>
+          <li>Any web request necessarily shows your IP address and User-Agent to the server that receives it, and that includes the provider&apos;s server when counting is on. Our code never reads or stores them; the provider handles them as described below.</li>
+        </ul>
+        <h3 className={styles.h3}>Kept in your browser</h3>
+        <ul>
+          {STORED_KEYS.map((k) => (
+            <li key={k.key}>
+              <code>{k.key}</code>: {k.holds}
+            </li>
+          ))}
         </ul>
       </section>
 
@@ -114,10 +128,17 @@ export default function PrivacyPage() {
         <h2 id="choices">Your choices</h2>
         <p>
           If your browser sends the Global Privacy Control signal or Do Not Track, this site sends nothing; the check
-          runs before every event. A content blocker also works. Because nothing is stored on your device for tracking
-          and we process no personal data ourselves, no consent banner is shown. This page describes what the site
-          does; it is not a legal opinion.
+          runs before every event. The switch below does the same for this browser, and a content blocker also works.
+          Nothing is stored on your device for tracking, so no banner is shown. This page describes what the site does;
+          it is not a legal opinion.
         </p>
+        {model.canOptOut ? (
+          <div>
+            <CountToggle />
+          </div>
+        ) : (
+          <p>The switch appears here when counting is turned on.</p>
+        )}
       </section>
 
       {provider && (

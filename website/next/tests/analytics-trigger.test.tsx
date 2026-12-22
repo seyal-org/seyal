@@ -23,15 +23,32 @@ beforeEach(async () => {
 afterEach(() => vi.useRealTimers());
 
 describe('AnalyticsTrigger', () => {
-  it('renders nothing and loads nothing before two seconds', async () => {
+  it('renders nothing and loads nothing before the idle time (no requestIdleCallback: 500 ms)', async () => {
     const view = render(<AnalyticsTrigger config={config} />);
     expect(view.container.innerHTML).toBe('');
-    await act(async () => void vi.advanceTimersByTime(1999));
+    await act(async () => void vi.advanceTimersByTime(499));
     expect(boot.start).not.toHaveBeenCalled();
     await act(async () => void vi.advanceTimersByTime(1));
     await flush();
-    expect(boot.start).toHaveBeenCalledWith(config);
+    expect(boot.start).toHaveBeenCalledWith(config, { href: location.href, referrer: document.referrer });
     view.unmount();
+  });
+
+  it('uses requestIdleCallback when the browser has it', async () => {
+    const ric = vi.fn((cb: () => void) => {
+      cb();
+      return 1;
+    });
+    vi.stubGlobal('requestIdleCallback', ric);
+    vi.stubGlobal('cancelIdleCallback', vi.fn());
+    const view = render(<AnalyticsTrigger config={config} />);
+    await flush();
+    expect(ric).toHaveBeenCalledWith(expect.any(Function), { timeout: 2000 });
+    expect(boot.start).toHaveBeenCalledTimes(1);
+    view.unmount();
+    vi.unstubAllGlobals();
+    // 'requestIdleCallback' in window stays true after unstub only if it was defined; make sure later tests see none.
+    delete (window as unknown as Record<string, unknown>).requestIdleCallback;
   });
 
   it('loads on the first key or press, before the timer', async () => {
@@ -48,7 +65,7 @@ describe('AnalyticsTrigger', () => {
     view.rerender(<AnalyticsTrigger config={config} />);
     await flush();
     expect(boot.navigate).not.toHaveBeenCalled();
-    await act(async () => void vi.advanceTimersByTime(2000));
+    await act(async () => void vi.advanceTimersByTime(500));
     await flush();
     path.current = '/after-load/';
     view.rerender(<AnalyticsTrigger config={config} />);

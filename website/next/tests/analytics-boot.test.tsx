@@ -13,8 +13,9 @@ const plausible = (host = 'localhost'): ActiveAnalytics => ({
 let fetchMock: ReturnType<typeof vi.fn>;
 const sent = () => fetchMock.mock.calls.map(([, init]) => JSON.parse((init as RequestInit).body as string) as Record<string, unknown>);
 const stop: (() => void)[] = [];
-const run = (cfg: ActiveAnalytics) => {
-  const c = createAnalytics(cfg);
+const here = () => ({ href: location.href, referrer: document.referrer });
+const run = (cfg: ActiveAnalytics, landing = here()) => {
+  const c = createAnalytics(cfg, landing);
   stop.push(c.stop);
   return c;
 };
@@ -34,6 +35,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   Object.defineProperty(navigator, 'globalPrivacyControl', { value: undefined, configurable: true });
   Object.defineProperty(navigator, 'doNotTrack', { value: null, configurable: true });
+  localStorage.clear();
 });
 
 describe('analytics runtime', () => {
@@ -45,6 +47,45 @@ describe('analytics runtime', () => {
     history.pushState(null, '', '/docs/b/?x=1');
     c.navigate();
     expect(sent().map((e) => e.url)).toEqual(['http://localhost:3000/docs/a/', 'http://localhost:3000/docs/b/']);
+  });
+
+  it('counts the landing page with the address and referrer captured at load, then the page the visitor is on now', () => {
+    const landing = { href: 'http://localhost:3000/?utm=x#top', referrer: 'https://news.example/story?id=1' };
+    history.replaceState(null, '', '/features/');
+    run(plausible(), landing);
+    expect(sent()).toEqual([
+      { name: 'pageview', url: 'http://localhost:3000/', domain: 'example.org', referrer: 'https://news.example' },
+      { name: 'pageview', url: 'http://localhost:3000/features/', domain: 'example.org' },
+    ]);
+  });
+
+  it('does not repeat the landing page when the visitor has not moved', () => {
+    run(plausible(), { href: location.href, referrer: '' });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends section views as not interactive, once each', () => {
+    let cb: IntersectionObserverCallback = () => {};
+    vi.stubGlobal('IntersectionObserver', class { constructor(c: IntersectionObserverCallback) { cb = c; } observe() {} unobserve() {} disconnect() {} });
+    document.body.innerHTML = '<section id="s" data-section="compare"></section>';
+    run(plausible());
+    fetchMock.mockClear();
+    const entry = { isIntersecting: true, target: document.getElementById('s') } as unknown as IntersectionObserverEntry;
+    cb([entry, entry], {} as IntersectionObserver);
+    expect(sent()).toEqual([{ name: 'section_reached', url: 'http://localhost:3000/docs/a/', domain: 'example.org', props: { section: 'compare' }, interactive: false }]);
+  });
+
+  it('sends nothing once the visitor has used the switch on the privacy page', () => {
+    const c = run(plausible());
+    fetchMock.mockClear();
+    localStorage.setItem('seyal.analytics', 'off');
+    document.dispatchEvent(new CustomEvent('seyal:evt', { detail: { name: 'docs_search_open' } }));
+    history.pushState(null, '', '/x/');
+    c.navigate();
+    expect(fetchMock).not.toHaveBeenCalled();
+    localStorage.removeItem('seyal.analytics');
+    document.dispatchEvent(new CustomEvent('seyal:evt', { detail: { name: 'docs_search_open' } }));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it('counts marked clicks with allow-listed props, and GitHub links by kind', () => {
@@ -121,7 +162,7 @@ describe('analytics runtime', () => {
 
   it('stop removes the listeners', () => {
     document.body.innerHTML = '<a id="dl" href="/d/" data-evt="download_click" data-evt-state="none" data-evt-target="source">x</a>';
-    const c = createAnalytics(plausible());
+    const c = createAnalytics(plausible(), here());
     fetchMock.mockClear();
     c.stop();
     document.getElementById('dl')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
