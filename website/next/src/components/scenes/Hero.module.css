@@ -271,23 +271,6 @@
   color: var(--text-secondary);
 }
 
-.next {
-  padding: clamp(48px, 10vh, 120px) var(--pad);
-  max-width: 60rem;
-  display: grid;
-  gap: 12px;
-}
-
-.next h2 {
-  margin: 0;
-  font-size: clamp(1.6rem, 3vw, 2.4rem);
-  letter-spacing: -0.03em;
-}
-
-.next p {
-  color: var(--text-secondary);
-}
-
 /* TABLET_MAX_WIDTH in cellfield/decide.ts */
 @media (max-width: 820px) {
   .term {

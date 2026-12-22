@@ -13,7 +13,6 @@ import styles from './Hero.module.css';
 export function Hero() {
   const langs = parseLangs(LANGS);
   return (
-    <>
       <section className={styles.hero} aria-labelledby="hero-title">
         <div className={styles.term}>
           <div className={styles.tbar} aria-hidden="true">
@@ -75,10 +74,5 @@ export function Hero() {
           </ul>
         </details>
       </section>
-      <section id="compare" className={styles.next} aria-labelledby="compare-title">
-        <h2 id="compare-title">Same work. Different terminal.</h2>
-        <p>Persistent sessions, tabs and panes, and a status that shows which one needs you.</p>
-      </section>
-    </>
   );
 }

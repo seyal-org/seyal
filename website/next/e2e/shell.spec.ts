@@ -133,7 +133,8 @@ test.describe('keyboard and structure', () => {
   test('every control is reachable by keyboard alone and shows a focus ring', async ({ page }) => {
     await gotoReady(page, '/');
     const seen: string[] = [];
-    for (let i = 0; i < 17; i += 1) {
+    // Tab until the last control (GitHub, in the footer); the Home sections add several stops before it.
+    for (let i = 0; i < 40 && !seen.some((s) => s.includes('GitHub')); i += 1) {
       await page.keyboard.press('Tab');
       const info = await page.evaluate(() => {
         const el = document.activeElement as HTMLElement;

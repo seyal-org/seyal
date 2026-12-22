@@ -19,4 +19,31 @@ The hero word is not an asset: it is drawn at runtime from `site/langs.ts` with 
 nothing is bundled. The 64 names are transliterations of the product name and still need native-speaker review
 (`reviewed: false`) before launch.
 
-Not yet generated: the per-page Open Graph images and the Home screenshots (slice 4 and slice 8).
+Not yet generated: the per-page Open Graph images (slice 8).
+
+## Home screenshots (slice 4)
+
+Unretouched captures from `docs/screens/` (synthetic content from the offscreen scene runner, `docs/screens/capture.sh`; the
+source files are the repository's own, Apache-2.0). They are resized, not edited, to three widths (640, 1280, 1920 px) and
+three formats (AVIF, WebP, JPEG fallback) by one deterministic script. The page captions them
+"Synthetic sample, development build, commit <sha>", where the sha is the commit that last changed the source file.
+
+Convert (dev time only; CI does not run it; the outputs and `site/images.json` are committed):
+
+```sh
+cd website/next
+node scripts/make-images.mjs            # rewrite
+node scripts/make-images.mjs --check    # verify the committed files are byte-identical to a fresh conversion
+```
+
+The script uses `sharp`, which is `next`'s optional dependency (no new dependency; its libvips licence exception is in
+`scripts/npm-license-exceptions.toml`). Fixed encoder settings: AVIF q70 effort 6 4:4:4, WebP q88 effort 6, JPEG q84 mozjpeg
+4:4:4, Lanczos3 resize, no metadata.
+
+| Source | sha256 of the source | Outputs | Source commit |
+|---|---|---|---|
+| `docs/screens/26-activity-sidebar.png` | `ab3cbdb389b04aa18b810901fbf31b922466675bfe97c511d6b94b3433b1c946` | `public/images/app/activity-sidebar-{640,1280,1920}.{avif,webp,jpg}` | 5495162dd |
+| `docs/screens/09-tabs-agent.png` | `8ba91071cb93c3504dfc8e8ffdd51e138cd3c23e1b46181c0552d5806cefa2eb` | `public/images/app/tabs-agent-{640,1280,1920}.{avif,webp,jpg}` | 5495162dd |
+| `docs/screens/11-light-theme.png` | `8776c462d4f8c1bed24a2ee7a6a496b4e30850dc4a2e7d08bcb465399853fa2c` | `public/images/app/light-theme-{640,1280,1920}.{avif,webp,jpg}` | 5495162dd |
+
+The tests (`tests/images.test.ts`) check every source hash, every output hash and this table.

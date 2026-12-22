@@ -1,0 +1,257 @@
+{
+  "generator": "website/next/scripts/make-images.mjs",
+  "sharp": "0.35.6",
+  "widths": [
+    640,
+    1280,
+    1920
+  ],
+  "images": [
+    {
+      "id": "activity-sidebar",
+      "source": "docs/screens/26-activity-sidebar.png",
+      "commit": "5495162dd",
+      "sourceSha256": "ab3cbdb389b04aa18b810901fbf31b922466675bfe97c511d6b94b3433b1c946",
+      "sourceWidth": 3840,
+      "sourceHeight": 2160,
+      "variants": [
+        {
+          "file": "activity-sidebar-640.avif",
+          "format": "avif",
+          "width": 640,
+          "height": 360,
+          "bytes": 7021,
+          "sha256": "67380b00185aa0aa0c7f7b8f87d563caf57b64b4cdacbf5a5b565187410639c2"
+        },
+        {
+          "file": "activity-sidebar-640.webp",
+          "format": "webp",
+          "width": 640,
+          "height": 360,
+          "bytes": 9212,
+          "sha256": "71789e4afb14c8de93a8e570267428e4241e69a3188cc06a2e3c1f662425ba09"
+        },
+        {
+          "file": "activity-sidebar-640.jpg",
+          "format": "jpg",
+          "width": 640,
+          "height": 360,
+          "bytes": 13380,
+          "sha256": "860623c52ca793cdbd7959e178293d4942e47433fdc949450fdcd541fc3e3e7c"
+        },
+        {
+          "file": "activity-sidebar-1280.avif",
+          "format": "avif",
+          "width": 1280,
+          "height": 720,
+          "bytes": 18178,
+          "sha256": "8cc868225bb1fbf49ea2f750caaa3aa560fae192068b77b8dbd3c39089ac8622"
+        },
+        {
+          "file": "activity-sidebar-1280.webp",
+          "format": "webp",
+          "width": 1280,
+          "height": 720,
+          "bytes": 25576,
+          "sha256": "0ec3f8ac5cbc2349a0e5e5f60c971f6049cb9cc57ad12cecc2c92c183d73d27c"
+        },
+        {
+          "file": "activity-sidebar-1280.jpg",
+          "format": "jpg",
+          "width": 1280,
+          "height": 720,
+          "bytes": 39207,
+          "sha256": "fc2cedd9496d101313f769b3f4707c7cf7c413560c3f18b2bd3241ce9dba471e"
+        },
+        {
+          "file": "activity-sidebar-1920.avif",
+          "format": "avif",
+          "width": 1920,
+          "height": 1080,
+          "bytes": 30331,
+          "sha256": "0498a3493f6f33d56a0cad1f87d1809b461bce101a6f5060fc70317f6769d86d"
+        },
+        {
+          "file": "activity-sidebar-1920.webp",
+          "format": "webp",
+          "width": 1920,
+          "height": 1080,
+          "bytes": 43730,
+          "sha256": "4bcc3587637fc7b88b357fa02e4df1beced27115352afa0c2a3f5acd74b9fdf6"
+        },
+        {
+          "file": "activity-sidebar-1920.jpg",
+          "format": "jpg",
+          "width": 1920,
+          "height": 1080,
+          "bytes": 69698,
+          "sha256": "fa77ca59ee2ecb89162254d71d23ad44b579947d99e9d3a6b3f54dcc659555bc"
+        }
+      ]
+    },
+    {
+      "id": "tabs-agent",
+      "source": "docs/screens/09-tabs-agent.png",
+      "commit": "5495162dd",
+      "sourceSha256": "8ba91071cb93c3504dfc8e8ffdd51e138cd3c23e1b46181c0552d5806cefa2eb",
+      "sourceWidth": 3840,
+      "sourceHeight": 2160,
+      "variants": [
+        {
+          "file": "tabs-agent-640.avif",
+          "format": "avif",
+          "width": 640,
+          "height": 360,
+          "bytes": 4126,
+          "sha256": "44f707f79944207022a9ae6dce42ca794ce81be2336e7c9c6c92457f7e733b8b"
+        },
+        {
+          "file": "tabs-agent-640.webp",
+          "format": "webp",
+          "width": 640,
+          "height": 360,
+          "bytes": 5638,
+          "sha256": "5615e1357315986f014bf8a913eab05ba6ec76f742714623d6b1d127d8d631b9"
+        },
+        {
+          "file": "tabs-agent-640.jpg",
+          "format": "jpg",
+          "width": 640,
+          "height": 360,
+          "bytes": 12239,
+          "sha256": "adc8cab032dede321b1f910ff3e267a51eb48b9fe2718460a06295f97a449112"
+        },
+        {
+          "file": "tabs-agent-1280.avif",
+          "format": "avif",
+          "width": 1280,
+          "height": 720,
+          "bytes": 9761,
+          "sha256": "a63d7fc361c35e744de75ea9e232b13b8c560593e38cec7aa492d6bdb36c9890"
+        },
+        {
+          "file": "tabs-agent-1280.webp",
+          "format": "webp",
+          "width": 1280,
+          "height": 720,
+          "bytes": 14606,
+          "sha256": "cbc5908beeda62bb06d5274adcbc53108a0222e70e4467247324fccb79597ee8"
+        },
+        {
+          "file": "tabs-agent-1280.jpg",
+          "format": "jpg",
+          "width": 1280,
+          "height": 720,
+          "bytes": 32949,
+          "sha256": "6bee169373c60afca48b86ac3f3246257727fb4a5ec490e122a2f16e7abe8fe0"
+        },
+        {
+          "file": "tabs-agent-1920.avif",
+          "format": "avif",
+          "width": 1920,
+          "height": 1080,
+          "bytes": 15456,
+          "sha256": "b1df810e86c4a40ff2fef27f39d0f4c4f296fb17a8d3f1389c407ccf1972b500"
+        },
+        {
+          "file": "tabs-agent-1920.webp",
+          "format": "webp",
+          "width": 1920,
+          "height": 1080,
+          "bytes": 24424,
+          "sha256": "e2153d2620e5b592712c7c81669ba88bc00d7334d2eeefa324ac86e133a2f810"
+        },
+        {
+          "file": "tabs-agent-1920.jpg",
+          "format": "jpg",
+          "width": 1920,
+          "height": 1080,
+          "bytes": 63640,
+          "sha256": "7cf6819e42db3505e2ba5f95ec2fd6e27a1472079428f0d546dc6d6f00446652"
+        }
+      ]
+    },
+    {
+      "id": "light-theme",
+      "source": "docs/screens/11-light-theme.png",
+      "commit": "5495162dd",
+      "sourceSha256": "8776c462d4f8c1bed24a2ee7a6a496b4e30850dc4a2e7d08bcb465399853fa2c",
+      "sourceWidth": 3840,
+      "sourceHeight": 2160,
+      "variants": [
+        {
+          "file": "light-theme-640.avif",
+          "format": "avif",
+          "width": 640,
+          "height": 360,
+          "bytes": 3199,
+          "sha256": "42ded0052f2c7405cb65d030ffc78b8dbf4a9c2e7e6309f3fbfc2c0d52b97f97"
+        },
+        {
+          "file": "light-theme-640.webp",
+          "format": "webp",
+          "width": 640,
+          "height": 360,
+          "bytes": 4002,
+          "sha256": "f93c555a51d39cb95b7ae3169cd0948cb93c9471974cc8ec64ce4c56e745a948"
+        },
+        {
+          "file": "light-theme-640.jpg",
+          "format": "jpg",
+          "width": 640,
+          "height": 360,
+          "bytes": 7260,
+          "sha256": "93f020b329cd0a3fdb0331b415389edc0801c54be50063d6720c0b23a14a8b33"
+        },
+        {
+          "file": "light-theme-1280.avif",
+          "format": "avif",
+          "width": 1280,
+          "height": 720,
+          "bytes": 7766,
+          "sha256": "194bd12f570770aca9809a9bc6b34707c9a1df3b5ddbdb3ac1e52435c6bf0585"
+        },
+        {
+          "file": "light-theme-1280.webp",
+          "format": "webp",
+          "width": 1280,
+          "height": 720,
+          "bytes": 11068,
+          "sha256": "9d2d95afcaa69631feb7c0b39d0885bddfe0c939b95a1a9cf9c7c29596be68f0"
+        },
+        {
+          "file": "light-theme-1280.jpg",
+          "format": "jpg",
+          "width": 1280,
+          "height": 720,
+          "bytes": 20256,
+          "sha256": "bdefe392b9f38c867e7624537076ebad29f4d71321eebfdd36cc9993fd042836"
+        },
+        {
+          "file": "light-theme-1920.avif",
+          "format": "avif",
+          "width": 1920,
+          "height": 1080,
+          "bytes": 12272,
+          "sha256": "aad1cc63e7cf723e81dafaaa176783f8cef32000e6f723dd623e570c31cc042e"
+        },
+        {
+          "file": "light-theme-1920.webp",
+          "format": "webp",
+          "width": 1920,
+          "height": 1080,
+          "bytes": 18172,
+          "sha256": "f1dbfb06a98f9b452719ad9498dab89073c9776245c567e054aacf9235500bf0"
+        },
+        {
+          "file": "light-theme-1920.jpg",
+          "format": "jpg",
+          "width": 1920,
+          "height": 1080,
+          "bytes": 36099,
+          "sha256": "621ecc0c61f48660014f81a019cd7c1cd77d7c31f2ed45970787eeba8189a666"
+        }
+      ]
+    }
+  ]
+}

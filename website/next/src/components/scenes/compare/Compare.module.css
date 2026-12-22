@@ -1,0 +1,268 @@
+/* Before/after. The panes keep terminal colours in both page themes (a terminal keeps its own palette). */
+.cmp {
+  position: relative;
+  margin-top: 30px;
+  max-width: 1240px;
+  aspect-ratio: 16 / 9;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid #2f3139;
+  background: #16171b;
+  container-type: inline-size;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+  --f: 0.5;
+}
+
+.after,
+.before {
+  position: absolute;
+  inset: 0;
+}
+
+.shot {
+  position: absolute;
+  inset: 0;
+}
+
+.img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+}
+
+.before {
+  clip-path: inset(0 calc((1 - var(--f)) * 100%) 0 0);
+  background: #101114;
+  color: #c9cad2;
+}
+
+.plain {
+  position: absolute;
+  inset: 0;
+  padding: clamp(12px, 3cqw, 28px);
+  font: 400 clamp(9.5px, 1.4cqw, 17px) / 1.5 var(--mono);
+}
+
+.plain pre {
+  margin: 0;
+  font: inherit;
+  white-space: pre-wrap;
+  padding-top: 40px;
+}
+
+.pt,
+.dim {
+  color: #8b8d98;
+}
+
+.warn {
+  color: #e8796c;
+}
+
+.cur {
+  display: inline-block;
+  width: 0.6em;
+  height: 1.1em;
+  background: #c9cad2;
+  vertical-align: -0.2em;
+}
+
+.tagB,
+.tagA {
+  position: absolute;
+  top: 12px;
+  z-index: 3;
+  font: 600 0.8rem / 1 var(--sans);
+  padding: 8px 11px;
+  border-radius: 999px;
+  border: 1px solid #454852;
+  background: rgb(15 16 19 / 85%);
+  color: #ececf0;
+}
+
+.tagB {
+  left: 12px;
+}
+
+.tagA {
+  right: 12px;
+  color: #0b0f1a;
+  background: #82a6ff;
+  border-color: transparent;
+}
+
+.handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--f) * 100%);
+  width: 44px;
+  margin-left: -22px;
+  z-index: 4;
+  display: grid;
+  place-items: center;
+  cursor: ew-resize;
+  touch-action: pan-y;
+}
+
+.handle::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 2px;
+  margin-left: -1px;
+  background: #82a6ff;
+  box-shadow: 0 0 12px rgb(130 166 255 / 70%);
+}
+
+.handle i {
+  position: relative;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: #82a6ff;
+  box-shadow:
+    0 0 0 4px rgb(130 166 255 / 28%),
+    0 6px 18px rgb(0 0 0 / 50%);
+}
+
+.handle i::before,
+.handle i::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  width: 7px;
+  height: 7px;
+  border: solid #0b0f1a;
+  border-width: 0 0 2px 2px;
+  margin-top: -3.5px;
+}
+
+.handle i::before {
+  left: 10px;
+  transform: rotate(45deg);
+}
+
+.handle i::after {
+  right: 10px;
+  transform: rotate(-135deg);
+}
+
+.handle:focus-visible {
+  outline: 3px solid #fff;
+  outline-offset: -3px;
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 6px #0b0f1a;
+}
+
+/* Divider and buttons do nothing until React has attached the handlers (data-ready). */
+:global(html:not([data-ready])) .handle i,
+:global(html:not([data-ready])) .seg {
+  visibility: hidden;
+}
+
+.seg {
+  display: inline-flex;
+  margin-top: 18px;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--surface-tray);
+  border: 1px solid var(--line);
+}
+
+.seg button {
+  min-height: 44px;
+  font: 600 0.92rem / 1 var(--sans);
+  color: var(--text-secondary);
+  background: transparent;
+  border: 0;
+  border-radius: 999px;
+  padding: 0 22px;
+  cursor: pointer;
+}
+
+.seg button:hover {
+  color: var(--text-primary);
+}
+
+.seg button[aria-pressed='true'] {
+  color: #fff;
+  background: var(--accent-fill);
+}
+
+/* Motion off: the two panes side by side, no divider, no buttons. */
+:global(html[data-motion='off']) .cmp {
+  aspect-ratio: auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+  overflow: visible;
+  border: 0;
+  background: none;
+  container-type: normal;
+}
+
+:global(html[data-motion='off']) .after,
+:global(html[data-motion='off']) .before {
+  position: relative;
+  inset: auto;
+  aspect-ratio: 16 / 9;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid #2f3139;
+}
+
+:global(html[data-motion='off']) .after {
+  order: 2;
+}
+
+:global(html[data-motion='off']) .before {
+  order: 1;
+  clip-path: none;
+  container-type: inline-size;
+}
+
+:global(html[data-motion='off']) .handle,
+:global(html[data-motion='off']) .seg {
+  display: none;
+}
+
+@media (max-width: 560px) {
+  .tagB,
+  .tagA {
+    top: 8px;
+    padding: 7px 10px;
+    font-size: 0.75rem;
+  }
+  .tagB {
+    left: 8px;
+  }
+  .tagA {
+    right: 8px;
+  }
+}
+
+@media (max-width: 700px) {
+  :global(html[data-motion='off']) .cmp {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Forced colours: the borders carry the shape. */
+@media (forced-colors: active) {
+  .cmp,
+  .tagB,
+  .tagA {
+    border-color: CanvasText;
+  }
+  .handle::before {
+    background: Highlight;
+  }
+}

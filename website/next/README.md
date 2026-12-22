@@ -72,6 +72,35 @@ The copy says "native terminal", not "fast": the plan requires an adjective like
   axe with the canvas live in both themes at two widths. Headless Chromium uses SwiftShader (software GL): no hardware-GPU
   claim is made.
 
+## Home sections (slice 4a)
+
+`components/home/sections.ts` is the ordered list of Home sections below the hero (`compare`, `needs-you`, `real-app`);
+`HomeSections` renders it and `app/page.tsx` checks the claims each section shows. Slice 4b adds its sections to that list
+(its comment names the places). Every section is a Server Component with plain HTML copy, so no-JS visitors, crawlers and
+agents read everything. No server-rendered `style` attribute anywhere; runtime values are set through CSSOM.
+
+- **Compare.** `CompareSlider` (client, route chunk) wraps two server-rendered panes: a generic plain terminal drawn in HTML and
+  the real capture. State is one CSS variable (`--f`) and a few attributes written straight to the DOM (no React renders while
+  dragging). Pointer capture, arrows, Page keys, Home and End; `role="slider"` with `aria-valuenow` and `aria-valuetext`;
+  the Before and After buttons animate it. Touch drags start only on the handle (`touch-action: pan-y` everywhere, so a swipe over the
+  picture scrolls the page). Without JS it rests at 50 percent; motion off (toggle or OS) shows both panes side by side and hides
+  the divider and buttons. The math is in `compare-math.ts`.
+- **Needs you.** `StatusBoard` shows five fixture rows (`site/demos.ts`, validated by `demos-schema.ts`, states from `site/states.ts`).
+  The server renders the final state: the word as real text (`.sr-only`) plus `aria-hidden` flap cells. When the board is first 60 percent
+  visible (and motion is on) the words flip once from Working to Needs input and Succeeded, one cell after another
+  (`lib/splitflap.ts`: pure `planWord`, WAAPI for the physical flip). A `role="status"` line announces the final state once. Replay
+  button; motion off keeps the final state and hides Replay. After the last flap lands nothing runs.
+- **Claims.** `site/claims.ts` (schema, registry, chip labels) and `site/claims-check.ts` (the build-fail rules, Node only):
+  shipped needs `since` equal to the release pin (none while the pin is a development build), planned only on Release status and
+  Changelog, experimental needs `tested` and `notTested`, preview needs "Not in release <tag>" in the cited docs section, and the source
+  file and anchor must exist. The page runs `assertClaims` at build. Today one claim is used: `jump-to-blocked`, shown as a Preview chip next to Cmd+J.
+- **Real app.** Two captures with sized `<picture>` (AVIF, WebP, JPEG, three widths each), lazy. `Parallax` loads a 0.6 KB chunk
+  that writes `--py` on `[data-depth]` figures on scroll; the CSS makes it a transform, so layout never moves. Nothing runs while the
+  page is still. Provenance and the conversion command: `ASSETS.md`; script: `scripts/make-images.mjs` (`--check` verifies).
+- **Checks specific to this slice:** `tests/claims.test.ts`, `demos`, `splitflap`, `compare`, `parallax`, `images`, `sections`;
+  `e2e/home-sections.spec.ts` (no-JS content, slider keyboard and drag, board plays once and replays, reduced motion, CLS, parallax,
+  CSP, idle frames, axe in both themes at 390 and 1440).
+
 ## Security policy and host files
 
 `site/policy.ts` holds the CSP, security headers, cache rules and redirects. After `next build`,
@@ -139,7 +168,7 @@ and 35,000 B gzip of route-specific JS (including inline scripts) for every rout
 values for turbopack and webpack are recorded beside them. Raising either limit needs a PR that
 edits the numbers and states why. Chunks loaded later (dynamic imports) do not appear in the HTML. `npm run size` finds them as the files in
 `out/_next/static/chunks/` that no page references (legacy `noModule` polyfills excluded) and caps each one at
-`limits.lazyChunkCapGz` (35,000 B gzip) and compared with the recorded sizes (largest to largest, +10 percent; re-record with `npm run size:record` in the PR that grows one). Today: the hero renderer 7.4 KB, the names data 1.7 KB, the palette 1.5 KB and one 3.5 KB chunk.
+`limits.lazyChunkCapGz` (35,000 B gzip) and compared with the recorded sizes (largest to largest, +10 percent; re-record with `npm run size:record` in the PR that grows one). Today: the hero renderer 7.4 KB, the names data 1.7 KB, the palette 1.5 KB, one 3.5 KB chunk and the 0.6 KB parallax engine.
 
 ## Pinned on purpose
 
