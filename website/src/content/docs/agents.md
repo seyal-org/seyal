@@ -57,6 +57,8 @@ seyal --ctl agent.label '{"agent":"review","alias":"Review test failures","label
 
 Blocked rules take precedence over working and idle rules. Within a state, a kind's rules take precedence over the shared `generic` rules. `agent.explain` identifies the matched rule. The shared `prompt-mark` rule reads a line containing only `>`, `❯` or `›` as an idle prompt.
 
+Built-in screen rules exist for Claude Code (including the folder-trust prompt), Codex and OpenCode, taken from recorded screens. An agent with no rule reads `unknown`, never idle: add rules for it with a manifest as below. A startup prompt that blocks the agent is `blocked`. `agent.get` and the `ready` result of `agent.start` with `wait_ready` show its text as `blocked_prompt`/`prompt`. Seyal never answers it; ask the person.
+
 An incoming `generic` entry merges rules by ID and its explicit rules take precedence within each state. Set `drop_rules` to remove specific shared IDs before merging, or use `["*"]` to remove every shared rule. For any other kind, an incoming entry replaces its own rules. It can override a shared rule by reusing the ID or ignore it with `drop_rules`.
 
 ```json

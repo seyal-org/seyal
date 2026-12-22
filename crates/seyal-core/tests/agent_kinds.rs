@@ -585,7 +585,10 @@ fn screen_markers_live_only_in_the_built_in_rules() {
     walk(&src, &mut files);
     for f in files {
         let rel = f.strip_prefix(&src).unwrap().to_string_lossy().into_owned();
-        if rel == "agents/manifest/generic_rules.rs" || rel.ends_with("tests.rs") {
+        if rel == "agents/manifest/generic_rules.rs"
+            || rel == "agents/manifest/kind_rules.rs"
+            || rel.ends_with("tests.rs")
+        {
             continue;
         }
         let text = std::fs::read_to_string(&f).unwrap();

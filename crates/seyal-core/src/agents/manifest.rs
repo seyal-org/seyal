@@ -26,6 +26,7 @@ const MAX_TAIL: usize = 200;
 pub const GENERIC: &str = "generic";
 
 mod generic_rules;
+mod kind_rules;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rule {
@@ -475,13 +476,16 @@ impl Manifest {
             queue: true,
             // From a recorded first screen: the folder trust dialog preselects "No, exit", so
             // Enter must never be sent for a person; no approve keys, answer it natively.
-            rules: vec![r(
-                "trust-folder",
-                "blocked",
-                &["quick safety check", "enter to confirm"],
-                &[],
-                &["Escape"],
-            )],
+            rules: vec![
+                r(
+                    "trust-folder",
+                    "blocked",
+                    &["quick safety check", "enter to confirm"],
+                    &[],
+                    &["Escape"],
+                ),
+                kind_rules::claude_composer(),
+            ],
             command: vec!["claude".into()],
             resume: vec!["claude".into(), "--resume".into()],
             mcp_list: ["mcp", "list"].map(String::from).to_vec(),
@@ -553,10 +557,17 @@ impl Manifest {
             .into_iter()
             .enumerate()
         {
+            // Screen rules only where a real screen was recorded (tests/fixtures/screens); the
+            // other kinds read as `unknown` until a manifest adds rules for them.
+            let rules = match k {
+                "opencode" => kind_rules::opencode(),
+                _ => vec![],
+            };
             kinds.insert(
                 k.to_string(),
                 KindManifest {
                     command: vec![k.into()],
+                    rules,
                     hide_presets: true,
                     order: 3 + i as u32,
                     ..Default::default()

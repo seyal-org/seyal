@@ -1017,7 +1017,11 @@ impl Runtime {
                 );
                 continue;
             };
-            return json!({"ready": ready, "reason": reason, "waited_ms": start.elapsed().as_millis() as u64, "source": view["lifecycle_source"]});
+            let mut out = json!({"ready": ready, "reason": reason, "waited_ms": start.elapsed().as_millis() as u64, "source": view["lifecycle_source"]});
+            if reason == "blocked" {
+                out["prompt"] = view["blocked_prompt"].clone();
+            }
+            return out;
         }
     }
 
@@ -1103,6 +1107,26 @@ impl Runtime {
             }
         });
     }
+}
+
+/// What a blocked agent is asking, for whoever must decide: the last lines of its screen
+/// (masked, bounded) and how to answer. It is never answered for the person.
+pub(crate) fn blocked_prompt(screen: &str, rule: Option<&str>) -> Value {
+    const LINES: usize = 14;
+    let mut tail: Vec<String> = screen
+        .lines()
+        .rev()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.chars().all(|c| matches!(c, '─' | '━' | '-' | '═')))
+        .take(LINES)
+        .map(|l| manifest::redact(l).0.chars().take(200).collect())
+        .collect();
+    tail.reverse();
+    json!({
+        "rule": rule,
+        "lines": tail,
+        "answer": "Seyal never answers this for you: ask the person, or let them answer in the agent's own pane (agent.focus). agent.blocked lists what can be answered safely.",
+    })
 }
 
 const READY_TIMEOUT_MS: u64 = 10_000;
