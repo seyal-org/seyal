@@ -255,12 +255,12 @@ pub(super) fn describe(form: &mut Form) {
         .map(super::tabstrip::cwd_name);
     let branch = field(form, "branch").map(|f| f.text.trim().to_owned());
     let place = match (&branch, &folder) {
-        (Some(b), Some(f)) if !b.is_empty() => format!("in a new worktree of {f} on branch {b}"),
-        (Some(_), Some(f)) => format!("in a new worktree of {f}"),
+        (Some(b), Some(f)) if !b.is_empty() => format!("new worktree of {f} · branch {b}"),
+        (Some(_), Some(f)) => format!("new worktree of {f}"),
         (None, Some(f)) => format!("in {f}"),
         _ => "in the default folder".into(),
     };
-    form.description = kind.map(|k| format!("Runs {k} {place}, in a new tab."));
+    form.description = kind.map(|k| format!("{k} · {place} · new tab"));
 }
 
 /// Keeps the permission choices in step with the chosen agent: the modes that agent reports, or
@@ -488,9 +488,7 @@ mod tests {
         );
         assert_eq!(
             form.description.as_deref(),
-            Some(
-                "Runs alpha in a new worktree of api on branch fix-the-flaky-login-test, in a new tab."
-            )
+            Some("alpha · new worktree of api · branch fix-the-flaky-login-test · new tab")
         );
         form.focus = at(&form, "branch");
         form.key(FormKey::Text("-2".into()));
@@ -554,7 +552,7 @@ mod tests {
         type_task(&mut form, "tidy the readme");
         assert_eq!(
             form.description.as_deref(),
-            Some("Runs alpha in api, in a new tab.")
+            Some("alpha · in api · new tab")
         );
         let (action, params) = submit(&form).unwrap();
         assert_eq!(action, "agent.start");

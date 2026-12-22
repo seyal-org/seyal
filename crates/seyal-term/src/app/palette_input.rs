@@ -383,10 +383,13 @@ impl App {
         };
         let mut ctx = Context::default();
         let focused = (!self.focused.is_empty()).then(|| self.focused.clone());
-        ctx.cwd = focused
-            .as_deref()
-            .and_then(find)
-            .and_then(|p| p["cwd"].as_str().map(str::to_owned));
+        // The folder the pane's shell is in now (as the sidebar shows it), else the layout's.
+        ctx.cwd = focused.as_deref().and_then(|id| {
+            self.panels
+                .pane_metadata(id)
+                .and_then(|m| m.cwd.clone())
+                .or_else(|| find(id).and_then(|p| p["cwd"].as_str().map(str::to_owned)))
+        });
         ctx.pane = focused;
         ctx.tab = (!self.tab.is_empty()).then(|| self.tab.clone());
         ctx.workspace = (!self.workspace.is_empty()).then(|| self.workspace.clone());
