@@ -172,6 +172,7 @@ impl Runtime {
                 env.extend(plan_env);
             }
         }
+        self.apply_identity(env);
         let uncredentialed = matches!(pane, PaneRef::Uncredentialed | PaneRef::Resume);
         let has_session_context = !matches!(pane, PaneRef::Uncredentialed);
         let pane_id = match pane {
@@ -218,6 +219,32 @@ impl Runtime {
             env.push(("SEYAL_PANE_TOKEN".into(), token));
         }
         Ok(argv)
+    }
+
+    /// Tells programs which terminal they run in. Many agent CLIs choose image previews and
+    /// similar features from `TERM_PROGRAM` alone and know no terminal they were not built
+    /// against; Seyal's screen engine is Ghostty's, so `ghostty` is true to what it can draw.
+    /// A `TERM_PROGRAM` the pane's own environment sets is left alone.
+    fn apply_identity(&self, env: &mut Vec<(String, String)>) {
+        if env.iter().any(|(k, _)| k == "TERM_PROGRAM") {
+            return;
+        }
+        let identity = self
+            .settings
+            .locked()
+            .get("terminal.identity")
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .unwrap_or_else(|| "ghostty".into());
+        if identity == "seyal" {
+            env.push(("TERM_PROGRAM".into(), "seyal".into()));
+            env.push((
+                "TERM_PROGRAM_VERSION".into(),
+                env!("CARGO_PKG_VERSION").into(),
+            ));
+        } else {
+            // No version: Seyal is not a Ghostty release, and none is better than a made-up one.
+            env.push(("TERM_PROGRAM".into(), "ghostty".into()));
+        }
     }
 
     fn integration_on(&self, env: &[(String, String)]) -> bool {

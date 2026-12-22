@@ -316,6 +316,36 @@ fn setting_off_and_explicit_programs_get_no_integration_but_keep_the_pane_enviro
     );
 }
 
+#[test]
+fn panes_see_the_configured_terminal_name_and_not_the_one_the_daemon_started_in() {
+    let _l = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let f = Fixture::new(shells()[0]);
+    let probe = |extra: Value, tag: &str| {
+        let mut p = json!({"pane": f.base, "dir": "down", "argv": ["/bin/sh", "-c",
+            format!("echo \"{tag} tp=${{TERM_PROGRAM-unset}} v=${{TERM_PROGRAM_VERSION-unset}}\"; sleep 30")]});
+        if !extra.is_null() {
+            p["env"] = extra;
+        }
+        let r = ok(&f.rt, "pane.split", p);
+        s(&r["session"])
+    };
+    let sid = probe(Value::Null, "a");
+    wait_text(&f.rt, &sid, "a tp=ghostty v=unset");
+    ok(
+        &f.rt,
+        "settings.set",
+        json!({"key": "terminal.identity", "value": "seyal"}),
+    );
+    let sid = probe(Value::Null, "b");
+    wait_text(
+        &f.rt,
+        &sid,
+        &format!("b tp=seyal v={}", env!("CARGO_PKG_VERSION")),
+    );
+    let sid = probe(json!({"TERM_PROGRAM": "custom"}), "c");
+    wait_text(&f.rt, &sid, "c tp=custom v=unset");
+}
+
 fn tmp_sock(rt: Arc<Runtime>) -> PathBuf {
     let dir = tmp("sock");
     std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();

@@ -258,6 +258,7 @@ See [consent hardening](design/consent-hardening.md), [security](security.md) an
 | `term.paste_warning` | `"unsafe"` | app data | Ask before pasting multiline or control-character text when bracketed paste is off. `never` skips the prompt |
 | `terminal.click_to_move_cursor` | `true` | app data | A plain click on the shell's command line moves its text cursor there (needs the shell integration's prompt marks; never when a program asked for the mouse) |
 | `terminal.shell_integration` | `true` | app data | Make the login shell (zsh, bash, fish) report prompts, command status and its directory; applies to shells started afterwards, never to an explicit program |
+| `terminal.identity` | `"ghostty"` | app data | The `TERM_PROGRAM` programs in a pane see: `ghostty` (Seyal's screen engine is Ghostty's; agent CLIs draw image previews only for terminals they list) or `seyal`. A `TERM_PROGRAM` in a pane's own environment wins; applies to panes started afterwards |
 | `terminal.image_paste` | `"auto"` | app data | In release 2026.12.16, `auto` inserts the image file path when the clipboard contains both image and text. Development `auto` pastes nonempty text first and uses the image path when there is no text. (**Not in release 2026.12.16** applies to the text preference.) `path` prefers the image path. `ctrl_v` bypasses image-path pasting |
 | `shell.program` | `""` | app data | Shell to start (empty: login shell) |
 

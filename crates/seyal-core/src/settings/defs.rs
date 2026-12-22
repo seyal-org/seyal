@@ -424,6 +424,12 @@ pub const DEFS: &[Def] = &[
         description: "Make the login shell (zsh, bash, fish) report prompts, command status and its directory; applies to shells started afterwards, never to an explicit program",
     },
     Def {
+        key: "terminal.identity",
+        kind: Kind::Choice(&["ghostty", "seyal"]),
+        default: || json!("ghostty"),
+        description: "The terminal name programs in a pane see in TERM_PROGRAM: ghostty (Seyal's screen engine is Ghostty's, and agent CLIs only draw image previews and similar features for terminals they list) or seyal. A TERM_PROGRAM given in a pane's own environment wins; applies to panes started afterwards",
+    },
+    Def {
         key: "terminal.click_to_move_cursor",
         kind: Kind::Bool,
         default: || json!(true),
