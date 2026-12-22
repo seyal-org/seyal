@@ -85,12 +85,11 @@ fn is_bare(dir: &Path) -> bool {
 
 /// Where a worktree named `name` goes by default: `<repo>/worktrees/<name>`, and for a bare
 /// repository (whose own `worktrees` folder is git's) beside it as `<name>`.
-fn default_path(top: &Path, name: &str) -> R<PathBuf> {
+fn default_path(top: &Path, name: &str) -> Option<PathBuf> {
     if is_bare(top) {
-        let parent = top.parent().ok_or("a bare repository at the root has no folder beside it")?;
-        Ok(parent.join(name))
+        Some(top.parent()?.join(name))
     } else {
-        Ok(top.join("worktrees").join(name))
+        Some(top.join("worktrees").join(name))
     }
 }
 
@@ -223,7 +222,8 @@ pub fn create(repo: &Path, c: &Create<'_>) -> R<Made> {
         ensure_excluded(&top, &common)?;
     }
     let path = match c.path {
-        None => default_path(&top, c.name)?,
+        None => default_path(&top, c.name)
+            .ok_or("a bare repository at the root has no folder beside it")?,
         Some(p) => {
             let p = PathBuf::from(p);
             if !p.is_absolute() || p.components().any(|c| c.as_os_str() == "..") {
@@ -326,7 +326,7 @@ pub fn remove(repo: &Path, name: &str, force: bool) -> R<Value> {
     let path = prov
         .as_ref()
         .and_then(|p| p["path"].as_str().map(PathBuf::from))
-        .or_else(|| default_path(&top, name).ok())
+        .or_else(|| default_path(&top, name))
         .unwrap_or_else(|| top.join("worktrees").join(name));
     if !path.exists() {
         return Err(format!("no worktree {name}"));
