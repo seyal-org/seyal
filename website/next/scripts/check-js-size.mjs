@@ -9,7 +9,8 @@
 // references is a lazy chunk (home hero renderer, palette, ...); each one is capped separately
 // (`lazyChunkCapGz`) and compared with the recorded sizes (+10 percent), so the hero renderer cannot grow unnoticed.
 // Usage: node scripts/check-js-size.mjs                       (after `npm run build`)
-//        node scripts/check-js-size.mjs --record [--bundler turbopack|webpack]
+//        node scripts/check-js-size.mjs --record [--bundler turbopack|webpack]   (default build, out/)
+//        OUT_DIR=out-plausible node scripts/check-js-size.mjs [--record]          (analytics-on build: key turbopack-plausible)
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,6 +18,8 @@ import { gzipSync } from 'node:zlib';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const out = join(root, process.env.OUT_DIR ?? 'out'); // OUT_DIR=out-plausible measures the analytics-on variant
+// Build variant: the analytics-on build (OUT_DIR=out-plausible) carries one extra lazy chunk, so it has its own recorded baseline.
+const variant = process.env.OUT_DIR ? process.env.OUT_DIR.replace(/^out-?/, '') : '';
 const baselinePath = join(root, 'size-baseline.json');
 const base = process.env.BASE_PATH ?? '';
 const gz = (buf) => gzipSync(buf, { level: 9 }).length;
@@ -72,8 +75,7 @@ const measured = { sharedGz: shared, sharedScripts: sharedFiles.length, routeGz:
 const args = process.argv.slice(2);
 const prior = existsSync(baselinePath) ? JSON.parse(readFileSync(baselinePath, 'utf8')) : {};
 if (args.includes('--record')) {
-  if (process.env.OUT_DIR) throw new Error('record the default build (out/) only: unset OUT_DIR');
-  const bundler = args.includes('--bundler') ? args[args.indexOf('--bundler') + 1] : 'turbopack';
+  const bundler = (args.includes('--bundler') ? args[args.indexOf('--bundler') + 1] : 'turbopack') + (variant ? `-${variant}` : '');
   const next = {
     unit: 'bytes, gzip level 9',
     next: JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).dependencies.next,
@@ -93,7 +95,9 @@ if (args.includes('--record')) {
   for (const [p, n] of Object.entries(lazy)) if (n > lazyChunkCapGz) problems.push(`lazy chunk ${p}: ${n} B gz exceeds the ${lazyChunkCapGz} B cap`);
   if (lazyFiles.length === 0) problems.push('no lazy chunks found: the hero renderer and palette must load on demand');
   // Loose check against the recorded numbers: chunk names are hashed, so compare largest to largest, +10 percent.
-  const recorded = prior.measured?.[process.env.SIZE_BUNDLER ?? 'turbopack']?.lazyChunksGz;
+  const key = (process.env.SIZE_BUNDLER ?? 'turbopack') + (variant ? `-${variant}` : '');
+  const recorded = prior.measured?.[key]?.lazyChunksGz;
+  if (variant && !recorded) problems.push(`no recorded lazy-chunk baseline for the ${variant} build: run OUT_DIR=${process.env.OUT_DIR} npm run size:record and say why`);
   if (recorded) {
     const now = Object.values(lazy).sort((a, b) => b - a);
     now.forEach((n, i) => {
