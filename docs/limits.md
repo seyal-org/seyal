@@ -40,16 +40,16 @@ On the development branch, `actions.list` accepts `presentation:true`, `offset` 
 | `capability.list` (historical; no longer in the census table, covered by `every_argumentless_read_action_reply_fits_its_class`) | 1 | 357,963 | | | | metadata |
 | `layout.get` (1, 12, 50 panes) | 3 | 6,450 | 26,255 | 26,255 | 26,255 | metadata |
 | `session.list` (1, 12, 50) | 3 | 2,452 | 10,242 | 10,242 | 10,242 | metadata |
-| `session.read` (80x24, 200x60, 400x120, coloured; historical census) | 3 | 9,075 | 11,362 | 11,362 | 11,362 | screen |
-| `session.screen` (same grids) | 3 | 336,720 | 1,344,840 | 1,344,840 | 1,344,840 | screen |
-| `screen.sync` full frame (same grids, attributed cells) | 3 | 17,867 | 66,868 | 66,868 | 66,868 | screen |
+| `session.read` (80x24, 200x60, 400x120, coloured) | 3 | 11,362 | 23,003 | 23,003 | 23,003 | screen |
+| `session.screen` (same grids) | 3 | 339,284 | 1,350,861 | 1,350,861 | 1,350,861 | screen |
+| `screen.sync` full frame (same grids, attributed cells) | 3 | 33,534 | 99,336 | 99,336 | 99,336 | screen |
 | `events.poll` after a 500-event burst | 1 | 12,058 (128 events; was 136,519 for all 500) | | | | metadata |
-| MCP `tools/list` (curated) line | 1 | 17,473 | | | | MCP |
+| MCP `tools/list` (curated) line | 1 | 17,474 | | | | MCP |
 | `bulk.transfer` chunk (32 KiB raw) | - | about 43,700 on the wire | | | | control |
 | kitty image 1000x900 (3.6 MB of pixels) | 1 | 4 replies, largest 1,398,223 | | | | screen |
 | paste at the 1 MiB ceiling | 1 | 33 chunk requests of about 43.7 KiB, then one `session.paste` | | | | control |
 
-The `session.read` payload figures preserve the original census. Its current reply class is screen, as listed in the budget table above. On the 2026-12-22 run the same filled grids gave 472, 546 and 667 bytes, far below the screen text they hold (`session.screen` of the same screens is unchanged); that drop is recorded, not explained here.
+The census fills each screen before measuring it: it waits for a marker that only the output contains (`{tag}_''done` is typed, `{tag}_done` is printed), since a marker in the typed command line matched the echo and measured a nearly blank screen.
 
 Re-measured 2026-12-22 for #30 (macOS arm64, release; capability, kitty image, bulk and paste rows are from the original census). Test process peak RSS for the census alone: 74 MiB (67 MiB originally); 91 MiB for the whole `payload_census` binary. Screens beyond about 150k cells (`session.screen`) are refused with a typed `too_large`; `screen.sync` carries about 20 bytes per attributed cell and keeps the same grids far under the limit. A full 4M-cell frame would not fit; that is the explicit result, not a drop.
 

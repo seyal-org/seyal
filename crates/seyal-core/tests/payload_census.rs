@@ -56,10 +56,11 @@ fn wait_for(rt: &Arc<Runtime>, s: &str, text: &str) {
     .unwrap();
 }
 
-/// Fill the screen with coloured text so every cell carries attributes (the high-water case).
+/// Fill the screen with coloured text so every cell carries attributes (the high-water case). The
+/// marker is typed as `{tag}_''done` so only the output, not the echoed command line, matches it.
 fn fill_screen(rt: &Arc<Runtime>, s: &str, tag: &str) {
     let cmd = format!(
-        "i=0; while [ $i -lt 400 ]; do printf '\\033[3%d;4%dm%s\\033[1;4m%s\\033[0m\\n' $((i%7+1)) $(((i+3)%7+1)) 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789' 'ZYXWVU'; i=$((i+1)); done; echo {tag}_done\n"
+        "i=0; while [ $i -lt 400 ]; do printf '\\033[3%d;4%dm%s\\033[1;4m%s\\033[0m\\n' $((i%7+1)) $(((i+3)%7+1)) 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789' 'ZYXWVU'; i=$((i+1)); done; echo {tag}_''done\n"
     );
     rt.call("session.send_text", json!({"session": s, "text": cmd}))
         .unwrap();
