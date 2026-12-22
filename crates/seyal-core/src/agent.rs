@@ -758,6 +758,9 @@ pub struct Agent {
     pub lifetime: Lifetime,
     pub report: Option<Report>,
     pub(crate) submission_generation: u64,
+    /// The submission generation `report` was recorded in: a report of the same state in a later
+    /// turn is a new outcome.
+    pub(crate) report_generation: u64,
     pub(crate) submission_report: Option<Report>,
     /// Highest accepted agent.report sequence for this generation.
     pub(crate) submission_seq: u64,
@@ -809,11 +812,25 @@ impl Agent {
     /// Store an accepted report for lifecycle projection.
     pub(crate) fn record_report(
         &mut self,
-        report: Report,
+        mut report: Report,
         correlated: bool,
         unstamped: bool,
         work: Option<ReportedWork>,
     ) {
+        // The same state again, in the same turn (a hook that fires twice, or a report re-sent to
+        // stay fresh), is not a new outcome: it keeps the id, so a cleared outcome stays cleared.
+        let starts_turn = unstamped && self.starts_reported_turn(report.state);
+        let same_turn = if correlated {
+            self.submission_report.as_ref()
+        } else {
+            self.report.as_ref()
+        };
+        let same_generation = self.report_generation == self.submission_generation;
+        if let Some(prev) =
+            same_turn.filter(|p| p.state == report.state && !starts_turn && same_generation)
+        {
+            report.id = prev.id;
+        }
         if report.state == State::Working {
             self.reported_work = work;
         } else if correlated && matches!(report.state, State::Idle | State::Done | State::Failed) {
@@ -835,6 +852,7 @@ impl Agent {
             self.submission_report = None;
         }
         self.report = Some(report);
+        self.report_generation = self.submission_generation;
     }
 
     /// Record work a live sample showed against `work`, the barrier that sample read, with the

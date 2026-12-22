@@ -917,6 +917,7 @@ mod occupant_tests {
             lifetime: Default::default(),
             report: None,
             submission_generation: 0,
+            report_generation: 0,
             submission_report: None,
             submission_seq: 0,
             awaiting_reported_idle: false,

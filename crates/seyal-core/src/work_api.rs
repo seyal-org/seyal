@@ -256,7 +256,7 @@ pub(crate) struct IList {
 #[derive(Deserialize)]
 struct IHide {
     key: String,
-    /// Snooze for this many milliseconds; omit to dismiss.
+    /// Snooze for this many milliseconds; omit for `ui.attention_snooze_minutes`. Ignored by dismiss.
     snooze_ms: Option<u64>,
     /// The item lives on that host's inbox: forward the change there.
     host_id: Option<String>,
@@ -402,7 +402,10 @@ impl Runtime {
         Ok(v.passed && tree_state(w).is_ok_and(|(_, fp)| fp == v.fingerprint))
     }
 
-    fn inbox_extras(self: &Arc<Self>) -> Vec<Item> {
+    /// Items Core derives from present state. `quiet` adds keyed outcomes a person never needs to
+    /// see listed (a shell command that succeeded), so a client holding such a key can still clear
+    /// it.
+    fn inbox_extras(self: &Arc<Self>, quiet: bool) -> Vec<Item> {
         let mut v = vec![];
         let att = self.call("attention.list", json!({})).unwrap_or_default();
         for a in att.as_array().cloned().unwrap_or_default() {
@@ -432,7 +435,8 @@ impl Runtime {
             }
         }
         // A pane's outcome (failed, exited, success) with stated evidence: keyed by its
-        // occurrence (see `panel.state`), so new evidence is a new item. Panes that need a person
+        // occurrence (see `panel.state`), so new evidence is a new item. An idle shell after a
+        // command that worked is listed only when `quiet`. Panes that need a person
         // already arrive above as approvals or blocked agents.
         let panes = self
             .call("panel.state", json!({"processes": false}))
@@ -442,6 +446,9 @@ impl Runtime {
             let Some(key) = a["key"].as_str() else {
                 continue;
             };
+            if !quiet && a["class"] == "success" && a["source"] == "shell_integration" {
+                continue;
+            }
             let label = r["title"]
                 .as_str()
                 .filter(|t| !t.trim().is_empty())
@@ -1132,7 +1139,7 @@ impl Runtime {
                         "group must be blocked, failed, working, done or unknown",
                     ));
                 }
-                let extras = self.inbox_extras();
+                let extras = self.inbox_extras(false);
                 let items = self.work.locked().inbox(
                     extras,
                     now_ms(),
@@ -1162,15 +1169,17 @@ impl Runtime {
             "inbox.dismiss" | "inbox.snooze" => {
                 let a: IHide = params(p)?;
                 let now = now_ms();
-                let until = if method == "inbox.snooze" {
-                    Some(
-                        now + a
-                            .snooze_ms
-                            .ok_or_else(|| err("invalid_params", "snooze_ms is required"))?,
-                    )
-                } else {
-                    None
-                };
+                // Without a length a snooze lasts `ui.attention_snooze_minutes`.
+                let until = (method == "inbox.snooze").then(|| {
+                    now + a.snooze_ms.unwrap_or_else(|| {
+                        let minutes = self
+                            .settings
+                            .locked()
+                            .int("ui.attention_snooze_minutes")
+                            .unwrap_or(1);
+                        minutes as u64 * 60_000
+                    })
+                });
                 if let Some(h) = &a.host_id {
                     return self.forward_inbox(
                         h,
@@ -1179,7 +1188,7 @@ impl Runtime {
                         &json!({"key": a.key, "snooze_ms": a.snooze_ms}),
                     );
                 }
-                let extras = self.inbox_extras();
+                let extras = self.inbox_extras(true);
                 self.with_work(|s, now| {
                     let items: Vec<Item> = s
                         .inbox(extras, now, None, true)

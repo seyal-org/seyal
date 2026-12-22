@@ -176,14 +176,14 @@ struct StateArgs {
 /// this too, so a recorded state can never disagree with the header. `pids` is
 /// `Session::pids()`, passed in because the panel already reads it for the foreground name.
 pub(crate) fn lifecycle_status(
-    session: &crate::session::Session,
+    evidence: (crate::engine::ShellPhase, Option<u32>),
     remote: bool,
     pids: (Option<u32>, Option<i32>),
     agent: Option<&Value>,
     approval: bool,
 ) -> Option<(&'static str, &'static str)> {
     let (child, foreground) = pids;
-    let (shell, exit) = session.process_evidence();
+    let (shell, exit) = evidence;
     let foreground_job = foreground.is_some_and(|group| u32::try_from(group).ok() != child);
     process::status(
         shell,
@@ -337,16 +337,14 @@ impl Runtime {
             }
             let (mut inspected, mut at_prompt, mut exited) = (false, false, false);
             let (mut marks, mut phase, mut exit_code) = (0, None, None);
-            if let Some(session) = &session {
-                let (shell, exit) = session.process_evidence();
-                phase = Some(shell);
-                exit_code = exit.filter(|_| !remote);
-                marks = session.snapshot().screen.commands_finished;
-            }
             if let Some(session) = session {
+                // One reading of the shell's phase, exit and mark count serves the status, the
+                // outcome's code and its key.
+                let (shell, exit, finished) = session.outcome_evidence();
+                (phase, exit_code, marks) = (Some(shell), exit.filter(|_| !remote), finished);
                 let (child, foreground) = if remote { (None, None) } else { session.pids() };
                 inspected = inspect && !remote && foreground.is_some();
-                exited = !remote && session.process_evidence().1.is_some();
+                exited = !remote && exit.is_some();
                 if inspect
                     && let Some(name) = foreground
                         .and_then(|group| {
@@ -402,9 +400,13 @@ impl Runtime {
                                 })
                         }));
                 let approval = !approvals.is_empty() && approvals.contains(&(pane, sid.to_owned()));
-                if let Some((status, source)) =
-                    lifecycle_status(&session, remote, (child, foreground), pane_agent, approval)
-                {
+                if let Some((status, source)) = lifecycle_status(
+                    (shell, exit),
+                    remote,
+                    (child, foreground),
+                    pane_agent,
+                    approval,
+                ) {
                     row["process_status"] = json!(status);
                     row["process_status_source"] = json!(source);
                 }

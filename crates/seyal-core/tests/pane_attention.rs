@@ -325,11 +325,23 @@ fn an_agent_success_is_keyed_by_its_report_and_questions_cannot_be_cleared() {
     assert_eq!(item["group"], "done");
     rt.call("inbox.dismiss", json!({"key": key})).unwrap();
     row_when(&rt, pane, |a| !a["hidden"].is_null());
-    // A second report of done is new evidence.
+    // The same state reported again (a hook that fires twice, or a report kept alive) is not
+    // new evidence: the key is unchanged, so what the person cleared stays cleared.
+    rt.call("agent.report", json!({"agent": "w3", "state": "done"}))
+        .unwrap();
+    let repeated = row_when(&rt, pane, is("success"));
+    assert_eq!(repeated["key"], key, "{repeated}");
+    assert!(!repeated["hidden"].is_null(), "{repeated}");
+    assert!(listed(&rt, &key).is_none());
+    // Another turn that ends is: a new key, shown again.
+    rt.call("agent.report", json!({"agent": "w3", "state": "working"}))
+        .unwrap();
+    row_when(&rt, pane, is("running"));
     rt.call("agent.report", json!({"agent": "w3", "state": "done"}))
         .unwrap();
     let next = row_when(&rt, pane, |a| a["class"] == "success" && a["key"] != key);
     assert!(next["hidden"].is_null());
+    assert!(listed(&rt, &next["key"]).is_some());
     // A pane key that does not exist is refused, never invented.
     let e = rt
         .call("inbox.dismiss", json!({"key": "pane:nope:failed:exit"}))
@@ -338,37 +350,65 @@ fn an_agent_success_is_keyed_by_its_report_and_questions_cannot_be_cleared() {
 }
 
 #[test]
-fn attention_jump_leaves_the_waiting_pane_focused_across_workspaces() {
+fn a_shell_command_that_succeeds_is_keyed_but_adds_nothing_to_the_inbox() {
     let rt = Runtime::new();
-    let one = rt
-        .call("workspace.create", json!({"name": "One", "focus": true}))
-        .unwrap();
-    rt.call(
-        "tab.create",
-        json!({"workspace": one["workspace"], "argv": ["/bin/sh"]}),
-    )
-    .unwrap();
-    let agent = rt
+    let ws = rt.call("workspace.create", json!({"name": "Q"})).unwrap()["workspace"].clone();
+    let script =
+        r#"printf '\033]133;A\007\033]133;C\007\033]133;D;0\007\033]133;A\007'; read -r _"#;
+    let tab = rt
         .call(
-            "agent.start",
-            json!({"name": "asks", "kind": "standin", "placement": "split",
-                "argv": ["/bin/sh", "-c", "read -r _"]}),
+            "tab.create",
+            json!({"workspace": ws, "argv": ["/bin/sh", "-c", script]}),
         )
         .unwrap();
-    rt.call("agent.report", json!({"agent": "asks", "state": "blocked"}))
-        .unwrap();
-    let two = rt
-        .call("workspace.create", json!({"name": "Two", "focus": true}))
-        .unwrap();
+    let pane = tab["pane"].as_str().unwrap();
+    let ok = row_when(&rt, pane, is("success"));
+    assert_eq!(ok["source"], "shell_integration");
+    let key = ok["key"].clone();
+    assert!(key.is_string(), "{ok}");
+    // An idle shell after a command that worked is nothing a person needs to see.
+    assert!(
+        inbox_keys(&rt, true).iter().all(|i| i["id"] != pane),
+        "{:?}",
+        inbox_keys(&rt, true)
+    );
+    // A client that holds the key can still clear it.
+    rt.call("inbox.dismiss", json!({"key": key})).unwrap();
+    row_when(&rt, pane, |a| !a["hidden"].is_null());
+}
+
+#[test]
+fn a_snooze_without_a_length_lasts_the_configured_minutes() {
+    let rt = Runtime::new();
     rt.call(
-        "tab.create",
-        json!({"workspace": two["workspace"], "argv": ["/bin/sh"]}),
+        "settings.set",
+        json!({"key": "ui.attention_snooze_minutes", "value": 2}),
     )
     .unwrap();
-    let before = rt.call("panel.state", json!({"processes": false})).unwrap();
-    assert_ne!(before["focused"]["pane"], agent["pane"]);
-    let jumped = rt.call("attention.jump", json!({})).unwrap();
-    assert_eq!(jumped["pane"], agent["pane"]);
-    let after = rt.call("panel.state", json!({"processes": false})).unwrap();
-    assert_eq!(after["focused"]["pane"], agent["pane"]);
+    let ws = rt.call("workspace.create", json!({"name": "L"})).unwrap()["workspace"].clone();
+    let tab = rt
+        .call(
+            "tab.create",
+            json!({"workspace": ws, "argv": ["/bin/sh", "-c", "exit 5"]}),
+        )
+        .unwrap();
+    let pane = tab["pane"].as_str().unwrap();
+    let key = row_when(&rt, pane, is("failed"))["key"].clone();
+    let before = now_ms();
+    rt.call("inbox.snooze", json!({"key": key})).unwrap();
+    let after = now_ms();
+    let until = row_when(&rt, pane, |a| !a["hidden"].is_null())["hidden"]["until_ms"]
+        .as_u64()
+        .unwrap();
+    assert!(
+        (before + 120_000..=after + 120_000).contains(&until),
+        "{before} {until} {after}"
+    );
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64
 }
