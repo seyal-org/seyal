@@ -525,6 +525,8 @@ pub(super) struct BgItem {
     pub owner: Option<String>,
     pub secs: u64,
     pub place: Option<Place>,
+    /// The client that started a job (Core's `started_by.client`), for owner attribution.
+    pub started_by: Option<String>,
     /// How many identical shells of one agent this row stands for (1 for any other row).
     pub count: usize,
 }
@@ -533,7 +535,15 @@ pub(super) struct BgItem {
 pub(super) struct Activity {
     pub agents: Vec<AgentNode>,
     pub subagent_total: usize,
+    /// Every background job and process Core reported (the Activity view and the inbox list all
+    /// of them).
     pub background: Vec<BgItem>,
+    /// What the sidebar's Processes group lists: only what an agent started, each agent's rows
+    /// together in the agents' order, its background shells folded into one counted row.
+    pub owned: Vec<BgItem>,
+    /// The sidebar's order of `agents`: lineage children right under their parent, the most
+    /// urgent family first. Every agent is in it once.
+    pub tree: Vec<usize>,
     pub blocked: usize,
     pub active_workspace: String,
     pub active_tab: String,
@@ -602,30 +612,31 @@ pub(super) fn parse_activity(state: &Value) -> Activity {
             })
         })
         .collect();
-    let agents = in_tree_order(agents);
-    let background = fold_background(
-        a["background"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|x| x["kind"] == "job" || x["agent"].is_string())
-            .map(|x| BgItem {
-                label: plain(x["label"].as_str().unwrap_or(""), 160),
-                program: plain(x["program"].as_str().unwrap_or(""), 48),
-                foreground: x["foreground"].as_bool().unwrap_or(false),
-                owner: opt(&x["agent"], 48),
-                secs: x["secs"].as_u64().unwrap_or(0),
-                place: place(x),
-                count: 1,
-            })
-            .collect(),
-        &agents,
-    );
+    let mut agents = agents;
+    let tree = tree_order(&mut agents);
+    let background: Vec<BgItem> = a["background"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|x| BgItem {
+            label: plain(x["label"].as_str().unwrap_or(""), 160),
+            program: plain(x["program"].as_str().unwrap_or(""), 48),
+            foreground: x["foreground"].as_bool().unwrap_or(false),
+            owner: opt(&x["agent"], 48),
+            secs: x["secs"].as_u64().unwrap_or(0),
+            place: place(x),
+            started_by: opt(&x["started_by"]["client"], 64),
+            count: 1,
+        })
+        .collect();
+    let owned = owned_processes(&background, &agents, &tree);
     Activity {
         subagent_total: agents.iter().map(|g| g.subagents.len()).sum(),
         blocked: agents.iter().filter(|g| g.dot.needs_you()).count(),
         agents,
         background,
+        owned,
+        tree,
         active_workspace: opt(&a["active"]["workspace"], 64).unwrap_or_default(),
         active_tab: opt(&a["active"]["tab"], 64).unwrap_or_default(),
     }
@@ -634,10 +645,23 @@ pub(super) fn parse_activity(state: &Value) -> Activity {
 /// The deepest indent a lineage draws; deeper agents stay listed at this depth.
 pub(super) const MAX_DEPTH: usize = 3;
 
-/// The agents with each one's lineage children right under it, in Core's order within a level.
-/// Only a `parent` that names a listed agent nests; any other parent leaves the agent at the top.
-/// Every agent is kept, once, whatever the lineage (a cycle falls back to the top level).
-fn in_tree_order(agents: Vec<AgentNode>) -> Vec<AgentNode> {
+/// How urgent an agent is, as Core ranks it: needs you, then failed or unseen, then working.
+fn urgency(agent: &AgentNode) -> u8 {
+    match agent.dot {
+        Dot::Approval | Dot::Blocked => 0,
+        Dot::Failed | Dot::Unseen => 1,
+        Dot::Working => 2,
+        _ => 3,
+    }
+}
+
+/// The sidebar's order of `agents`, and each agent's `depth`: lineage children right under their
+/// parent. A family is placed by the most urgent state anywhere in it, so a blocked child is not
+/// buried under a calm parent; within one rank families, and siblings in a family, keep a stable
+/// order by name. Only a `parent` that names a listed agent nests; any other parent leaves the
+/// agent at the top. Every agent is in the result exactly once, whatever the lineage (a cycle
+/// falls back to the top level).
+fn tree_order(agents: &mut [AgentNode]) -> Vec<usize> {
     let names: std::collections::HashMap<&str, usize> = agents
         .iter()
         .enumerate()
@@ -658,9 +682,38 @@ fn in_tree_order(agents: Vec<AgentNode>) -> Vec<AgentNode> {
             None => roots.push(i),
         }
     }
+    let by_name = |a: &usize, b: &usize| agents[*a].name.cmp(&agents[*b].name);
+    for k in &mut kids {
+        k.sort_by(by_name);
+    }
+    // The most urgent rank in a subtree (cycles are cut by `seen`).
+    fn family_urgency(
+        i: usize,
+        agents: &[AgentNode],
+        kids: &[Vec<usize>],
+        seen: &mut Vec<bool>,
+    ) -> u8 {
+        if std::mem::replace(&mut seen[i], true) {
+            return u8::MAX;
+        }
+        kids[i]
+            .iter()
+            .map(|k| family_urgency(*k, agents, kids, seen))
+            .chain([urgency(&agents[i])])
+            .min()
+            .unwrap_or(3)
+    }
+    let mut ranked: Vec<(u8, usize)> = roots
+        .iter()
+        .map(|r| {
+            let mut seen = vec![false; agents.len()];
+            (family_urgency(*r, agents, &kids, &mut seen), *r)
+        })
+        .collect();
+    ranked.sort_by(|(ra, a), (rb, b)| ra.cmp(rb).then_with(|| by_name(a, b)));
     let mut order: Vec<(usize, usize)> = Vec::with_capacity(agents.len());
     let mut seen = vec![false; agents.len()];
-    let mut stack: Vec<(usize, usize)> = roots.iter().rev().map(|i| (*i, 0)).collect();
+    let mut stack: Vec<(usize, usize)> = ranked.iter().rev().map(|(_, i)| (*i, 0)).collect();
     while let Some((i, depth)) = stack.pop() {
         if std::mem::replace(&mut seen[i], true) {
             continue;
@@ -668,48 +721,42 @@ fn in_tree_order(agents: Vec<AgentNode>) -> Vec<AgentNode> {
         order.push((i, depth));
         stack.extend(kids[i].iter().rev().map(|k| (*k, depth + 1)));
     }
-    // A cycle has no root: its members are listed at the top, in Core's order.
-    for (i, listed) in seen.iter_mut().enumerate() {
-        if !std::mem::replace(listed, true) {
-            order.push((i, 0));
-        }
+    // A cycle has no root: its members are listed at the top, in name order.
+    let mut rest: Vec<usize> = (0..agents.len()).filter(|i| !seen[*i]).collect();
+    rest.sort_by(by_name);
+    order.extend(rest.into_iter().map(|i| (i, 0)));
+    for (i, depth) in &order {
+        agents[*i].depth = (*depth).min(MAX_DEPTH);
     }
-    let mut slots: Vec<Option<AgentNode>> = agents.into_iter().map(Some).collect();
-    order
-        .into_iter()
-        .filter_map(|(i, depth)| {
-            slots[i].take().map(|mut agent| {
-                agent.depth = depth.min(MAX_DEPTH);
-                agent
-            })
-        })
-        .collect()
+    order.into_iter().map(|(i, _)| i).collect()
 }
 
-/// What an agent's processes list: each agent's rows together, in the agents' order, with its
-/// background shells (the tool-call wrappers it leaves behind) folded into one counted row so
-/// they do not drown servers, language servers and watchers. What is a shell is the icon
-/// manifest's call, not a list here.
-fn fold_background(items: Vec<BgItem>, agents: &[AgentNode]) -> Vec<BgItem> {
+/// What the Processes group lists: what an agent started (a process of an agent's pane, or a job
+/// whose starting client is a listed agent), each agent's rows together in the agents' sidebar
+/// order, with its background shells folded into one counted row so they do not drown servers,
+/// language servers and watchers. What a shell is is the icon manifest's call.
+fn owned_processes(all: &[BgItem], agents: &[AgentNode], tree: &[usize]) -> Vec<BgItem> {
     let manifest = crate::app::process_manifest::installed();
-    let rank = |owner: &Option<String>| {
-        owner
-            .as_deref()
-            .and_then(|name| agents.iter().position(|a| a.name == name))
-            .unwrap_or(agents.len())
-    };
+    let is_shell =
+        |item: &BgItem| manifest.is_shell(&crate::app::process_tile::program_name(&item.program));
     let mut out: Vec<BgItem> = Vec::new();
-    for item in items {
-        let shell = !item.foreground
-            && item.owner.is_some()
-            && manifest.is_shell(&crate::app::process_tile::program_name(&item.program));
-        if shell
+    for item in all {
+        let mut item = item.clone();
+        if item.owner.is_none() {
+            // A job has no pane: it is an agent's only when its client is that agent.
+            item.owner = item
+                .started_by
+                .as_deref()
+                .filter(|client| agents.iter().any(|a| a.name == *client))
+                .map(str::to_owned);
+        }
+        if item.owner.is_none() {
+            continue;
+        }
+        if !item.foreground
+            && is_shell(&item)
             && let Some(row) = out.iter_mut().find(|row| {
-                row.count > 0
-                    && row.owner == item.owner
-                    && row.program == item.program
-                    && !row.foreground
-                    && manifest.is_shell(&crate::app::process_tile::program_name(&row.program))
+                row.owner == item.owner && row.program == item.program && !row.foreground
             })
         {
             row.count += 1;
@@ -723,6 +770,13 @@ fn fold_background(items: Vec<BgItem>, agents: &[AgentNode]) -> Vec<BgItem> {
             row.label = format!("{} shells", row.count);
         }
     }
+    let rank = |owner: &Option<String>| {
+        owner
+            .as_deref()
+            .and_then(|name| agents.iter().position(|a| a.name == name))
+            .and_then(|index| tree.iter().position(|t| *t == index))
+            .unwrap_or(usize::MAX)
+    };
     // Real processes first; the folded shells are the tail of the agent's group.
     out.sort_by_key(|row| (rank(&row.owner), row.count > 1));
     out

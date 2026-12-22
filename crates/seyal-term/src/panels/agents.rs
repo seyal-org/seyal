@@ -73,10 +73,6 @@ pub(in crate::app) struct AgentsLayout {
 /// How far a lineage child is indented under its parent, per level.
 const INDENT: f32 = 14.0;
 
-fn colors_rail(state: &PanelsState) -> bool {
-    state.rail_shown()
-}
-
 fn entry_height(entry: &Entry) -> f32 {
     match entry {
         Entry::Caption(_) => CAPTION,
@@ -89,7 +85,7 @@ impl PanelsState {
     /// another (it has a `parent`) runs in a pane of its own and is as much an agent as the one
     /// that started it; only a claimed in-process subagent nests, and those are not rows.
     fn listed_agents(&self) -> Vec<usize> {
-        (0..self.activity.agents.len()).collect()
+        self.activity.tree.clone()
     }
 
     /// What an agent row is called: the agent's own name, else the title of the pane it runs in
@@ -114,9 +110,9 @@ impl PanelsState {
             out.push(Entry::Caption("Agents"));
             out.extend(agents.into_iter().map(|i| Entry::Row(Item::Agent(i))));
         }
-        if !self.activity.background.is_empty() {
+        if !self.activity.owned.is_empty() {
             out.push(Entry::Caption("Processes"));
-            out.extend((0..self.activity.background.len()).map(|i| Entry::Row(Item::Process(i))));
+            out.extend((0..self.activity.owned.len()).map(|i| Entry::Row(Item::Process(i))));
         }
         out
     }
@@ -129,13 +125,15 @@ impl PanelsState {
                 Item::Agent(i),
             )
         });
-        let processes = self.activity.background.iter().enumerate().map(|(i, bg)| {
+        // A process key names its owner and program and counts repeats, so it does not change
+        // when a folded row's label goes from `zsh` to `2 shells`.
+        let mut seen: std::collections::HashMap<(String, String), usize> = Default::default();
+        let processes = self.activity.owned.iter().enumerate().map(|(i, bg)| {
+            let key = (bg.owner.clone().unwrap_or_default(), bg.program.clone());
+            let nth = seen.entry(key.clone()).or_default();
+            *nth += 1;
             (
-                format!(
-                    "process:{}:{}",
-                    bg.owner.as_deref().unwrap_or_default(),
-                    bg.label
-                ),
+                format!("process:{}:{}:{}", key.0, key.1, nth),
                 Item::Process(i),
             )
         });
@@ -147,7 +145,7 @@ impl PanelsState {
         self.listed_agents()
             .into_iter()
             .map(Item::Agent)
-            .chain((0..self.activity.background.len()).map(Item::Process))
+            .chain((0..self.activity.owned.len()).map(Item::Process))
             .collect()
     }
 
@@ -167,7 +165,7 @@ impl PanelsState {
 
     /// How many things the section lists (the header's count).
     pub(in crate::app) fn agents_count(&self) -> usize {
-        self.listed_agents().len() + self.activity.background.len()
+        self.listed_agents().len() + self.activity.owned.len()
     }
 
     /// Splits the sidebar into the tab list on top and the section under it. The section is the
@@ -454,7 +452,7 @@ impl PanelsState {
                 )
             }
             Item::Process(index) => {
-                let item = self.activity.background.get(index)?;
+                let item = self.activity.owned.get(index)?;
                 Some(format!(
                     "Process {}, {}",
                     item.label,
@@ -467,7 +465,7 @@ impl PanelsState {
     pub(in crate::app) fn item_place(&self, item: Item) -> Option<&Place> {
         match item {
             Item::Agent(index) => self.activity.agents.get(index)?.place.as_ref(),
-            Item::Process(index) => self.activity.background.get(index)?.place.as_ref(),
+            Item::Process(index) => self.activity.owned.get(index)?.place.as_ref(),
         }
     }
 }
@@ -771,7 +769,7 @@ fn draw_row(
     let tile_size = crate::app::icon_metrics::TILE_ROW;
     // A child agent sits one step in under the agent that started it.
     let indent = match item {
-        Item::Agent(index) if !colors_rail(state) => {
+        Item::Agent(index) if !state.rail_shown() => {
             state.activity.agents.get(index).map_or(0, |a| a.depth) as f32 * INDENT
         }
         _ => 0.0,

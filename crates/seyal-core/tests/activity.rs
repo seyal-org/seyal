@@ -387,3 +387,48 @@ fn every_agent_in_every_workspace_is_listed_and_its_pane_is_never_a_foreground_p
         }
     }
 }
+
+#[test]
+fn the_cap_keeps_an_agents_processes_ahead_of_a_tabs_own() {
+    let rt = Runtime::new();
+    rt.call(
+        "settings.set",
+        json!({"key":"activity.min_age_secs","value":0}),
+    )
+    .unwrap();
+    // A plain tab first (its program sorts first by session), then an agent with a background job.
+    let ws = rt.call("workspace.create", json!({"name":"w"})).unwrap()["workspace"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    rt.call(
+        "tab.create",
+        json!({"workspace":ws,"argv":["/bin/sh","-c","set -m; sleep 341 & wait"]}),
+    )
+    .unwrap();
+    rt.call(
+        "agent.start",
+        json!({"kind":"worker","name":"own","placement":"tab",
+            "argv":["/bin/sh","-c","set -m; sleep 342 & wait"]}),
+    )
+    .unwrap();
+    rt.call(
+        "settings.set",
+        json!({"key":"activity.max_items","value":1}),
+    )
+    .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        std::thread::sleep(Duration::from_millis(100));
+        let s = rt.call("activity.state", json!({})).unwrap();
+        if s["counts"]["background"].as_u64().unwrap_or(0) >= 2 {
+            assert_eq!(s["background"].as_array().unwrap().len(), 1, "{s}");
+            assert_eq!(s["background"][0]["agent"], "own", "{s}");
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "both processes never listed: {s}"
+        );
+    }
+}

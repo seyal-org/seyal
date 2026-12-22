@@ -687,6 +687,9 @@ impl Runtime {
             self.background_processes(agents, table, &mut bg);
         }
         let bg_total = bg.len();
+        // The cap never lets a tab's own programs push out what an agent started: rows with an
+        // owning agent come first (the order within each part is kept).
+        bg.sort_by_key(|b| b["agent"].is_null());
         bg.truncate(max);
         json!({"agents": items, "background": bg,
             "processes_available": table.map(|table| table.is_some()),

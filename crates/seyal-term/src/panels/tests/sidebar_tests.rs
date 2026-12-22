@@ -972,16 +972,19 @@ fn the_sidebar_lens_is_asked_for_once_and_follows_the_rect_it_is_given() {
 fn a_program_in_front_of_a_pane_is_a_running_process_row() {
     let activity = parse_activity(&json!({"activity":{"agents":[],"background":[
         {"kind":"process","label":"sleep","program":"sleep","foreground":true,"secs":7,
-         "agent":"helper","pane":"p1","workspace":"w1","tab":"t1"},
-        {"kind":"process","label":"node","program":"node","foreground":false,"secs":9,
-         "agent":"helper"}]}}));
+         "pane":"p1","workspace":"w1","tab":"t1"},
+        {"kind":"process","label":"node","program":"node","foreground":false,"secs":9}]}}));
     assert_eq!(activity.background.len(), 2);
     assert!(activity.background[0].foreground);
     assert_eq!(activity.background[0].program, "sleep");
     assert!(!activity.background[1].foreground);
     let mut state = PanelsState::new();
     state.activity = activity;
-    assert_eq!(state.agents_count(), 2);
+    // Nobody owns them: the Activity view and inbox list both, the sidebar's Processes neither.
+    assert_eq!(state.agents_count(), 0);
+    assert!(state.activity.owned.is_empty());
+    state.activity.background[0].owner = Some("helper".into());
+    state.activity.owned = vec![state.activity.background[0].clone()];
     assert_eq!(
         state
             .item_description(crate::app::panels::agents::Item::Process(0))
@@ -1248,16 +1251,13 @@ fn activity_background_rows_say_where_they_run_and_show_no_selection_until_the_k
         .workspace_names
         .insert("w1".to_owned(), "seyal".to_owned());
     state.activity = parse_activity(&json!({"activity":{"agents":[],"background":[
-        {"label":"cargo test","secs":1,"agent":"x","pane":"p0","tab":"t1","workspace":"w1"},
-        {"label":"cargo build","secs":540,"agent":"x","pane":"p0","tab":"t1","workspace":"w1"},
-        {"label":"orphan","secs":1,"agent":"x"}]}}));
+        {"label":"cargo test","secs":1,"pane":"p0","tab":"t1","workspace":"w1"},
+        {"label":"cargo build","secs":540,"pane":"p0","tab":"t1","workspace":"w1"},
+        {"label":"orphan","secs":1}]}}));
     let rows = state.act_rows();
-    assert_eq!(
-        rows[0].sub, "seyal \u{b7} x",
-        "where and whose, no age for a new job"
-    );
-    assert_eq!(rows[1].sub, "seyal \u{b7} x \u{b7} 9m ago");
-    assert_eq!(rows[2].sub, "x", "whose, when no place or age is known");
+    assert_eq!(rows[0].sub, "seyal", "where, and no age for a new job");
+    assert_eq!(rows[1].sub, "seyal \u{b7} 9m ago");
+    assert_eq!(rows[2].sub, "Just started");
     assert!(rows.iter().all(|row| row.sub != "now"));
     // The first row is not filled in on open; the keyboard selects it.
     let drawn = |state: &PanelsState| {
@@ -1549,9 +1549,14 @@ fn a_child_agent_sits_under_its_parent_by_real_lineage_and_stays_a_row() {
     let state = agents_across_tabs();
     let order: Vec<(&str, usize)> = state
         .activity
-        .agents
+        .tree
         .iter()
-        .map(|a| (a.name.as_str(), a.depth))
+        .map(|i| {
+            (
+                state.activity.agents[*i].name.as_str(),
+                state.activity.agents[*i].depth,
+            )
+        })
         .collect();
     assert_eq!(
         order,
@@ -1608,12 +1613,18 @@ fn processes_are_only_what_agents_started_grouped_by_agent_with_shells_folded() 
                 // The person's own shell: no agent owns it, so it is not listed.
                 {"kind":"process","label":"zsh","program":"zsh","foreground":true,"secs":9,
                     "pane":"p9","tab":"t9","workspace":"w1"},
-                {"kind":"job","label":"cargo build","secs":3}]}}));
+                {"kind":"job","label":"cargo build","secs":3,"started_by":{"client":"codex-3333"}},
+                {"kind":"job","label":"make","secs":4,"started_by":{"client":"someone"}}]}}));
         state
     };
+    assert_eq!(
+        state.activity.background.len(),
+        8,
+        "Core's list stays complete"
+    );
     let rows: Vec<(String, usize, Option<&str>)> = state
         .activity
-        .background
+        .owned
         .iter()
         .map(|b| (b.label.clone(), b.count, b.owner.as_deref()))
         .collect();
@@ -1623,12 +1634,12 @@ fn processes_are_only_what_agents_started_grouped_by_agent_with_shells_folded() 
             ("rust-analyzer".to_owned(), 1, Some("claude-1111")),
             ("3 shells".to_owned(), 3, Some("claude-1111")),
             ("zsh".to_owned(), 1, Some("codex-3333")),
-            ("cargo build".to_owned(), 1, None),
+            ("cargo build".to_owned(), 1, Some("codex-3333")),
         ],
         "grouped by agent in agent order; three shells are one counted row"
     );
-    assert_eq!(state.activity.background[1].secs, 30, "the oldest's age");
-    assert!(!state.activity.background.iter().any(|b| b.foreground));
+    assert_eq!(state.activity.owned[1].secs, 30, "the oldest's age");
+    assert!(!state.activity.owned.iter().any(|b| b.foreground));
 }
 
 #[test]
@@ -1674,4 +1685,54 @@ fn each_agent_kind_has_its_own_icon_from_data_and_unknown_kinds_share_one() {
         "python"
     );
     crate::app::process_manifest::install("");
+}
+
+#[test]
+fn a_family_is_placed_by_its_most_urgent_member_and_siblings_keep_a_stable_order() {
+    let activity = parse_activity(&json!({"activity":{"agents":[
+        {"agent":"calm","state":"idle"},
+        {"agent":"b-late","state":"idle","parent":"calm"},
+        {"agent":"a-early","state":"idle","parent":"calm"},
+        {"agent":"lone-worker","state":"working"},
+        {"agent":"stuck-child","state":"blocked","parent":"quiet-parent"},
+        {"agent":"quiet-parent","state":"idle"}]}}));
+    let order: Vec<&str> = activity
+        .tree
+        .iter()
+        .map(|i| activity.agents[*i].name.as_str())
+        .collect();
+    assert_eq!(
+        order,
+        [
+            "quiet-parent",
+            "stuck-child",
+            "lone-worker",
+            "calm",
+            "a-early",
+            "b-late"
+        ],
+        "the blocked child brings its family to the top; siblings sort by name"
+    );
+    // Core's own order of `agents` is untouched (the Activity view uses it).
+    assert_eq!(activity.agents[0].name, "calm");
+}
+
+#[test]
+fn the_sidebar_leaves_core_s_process_list_whole_for_the_activity_view_and_inbox() {
+    let activity = parse_activity(&json!({"activity":{"agents":[
+        {"agent":"a","state":"idle","pane":"p1"}],
+        "background":[
+            {"kind":"process","label":"npm","program":"npm","secs":9},
+            {"kind":"process","label":"node","program":"node","agent":"a","secs":9},
+            {"kind":"job","label":"x","secs":1,"started_by":{"client":"human"}}]}}));
+    assert_eq!(
+        activity.background.len(),
+        3,
+        "nothing is removed from Core's list"
+    );
+    assert_eq!(
+        activity.owned.len(),
+        1,
+        "the sidebar lists what an agent started"
+    );
 }
