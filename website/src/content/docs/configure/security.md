@@ -99,6 +99,9 @@ The first table lists each action that can touch a remote machine and exactly wh
 | `<direct>` | `ssh -a -x -o ForwardX11=no -o ClearAllForwardings=yes -o BatchMode=yes -o ConnectTimeout=<s> -o ServerAliveInterval=15 -- <host>` |
 | `<sha256>` | `{ sha256sum 2>/dev/null \|\| shasum -a 256 2>/dev/null; } \| cut -d' ' -f1` |
 <!-- remote-commands:end -->
+## Protected targets
+
+On the development branch, panes and hosts with a protected environment label (only `prod` by default) need more than an ordinary grant. A token or agent can send input to them, or run commands on them, only when you issued its grant with `"protected":true`; otherwise the call is refused with `protected_target`. A grant of another machine never can. You are asked before a paste of several lines, broadcast input or a broadcast reaches such a pane. One switch, `connections.protection`, turns this off. See [Environment labels](/terminal/connecting-machines/#environment-labels-and-protected-targets). (**Not in release 2026.12.16**)
 
 ## Where these checks apply
 

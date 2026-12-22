@@ -485,6 +485,14 @@ pub fn starter_text() -> String {
                 toml_literal(&(d.default)())
             ));
         }
+        if sec == "connections" {
+            s.push_str(
+                "#\n# Environment labels: one [environments.<name>] table each, over the shipped dev, staging\n\
+                 # and prod (only prod protected). A saved host's own environment wins over its group.\n\
+                 # [environments.prod]\n#   display = \"Production\"\n#   color = \"#C8463D\"\n#   protected = true\n\
+                 #   groups = [\"Production\"]\n#   contexts = [\"prod-eu\"]\n",
+            );
+        }
         if sec == "keys" {
             s.push_str(
                 "#\n# Key bindings share this table: name = \"chord\" (ctrl, alt, shift, cmd + a key; a space\n\
