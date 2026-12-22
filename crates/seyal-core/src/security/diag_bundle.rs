@@ -180,7 +180,7 @@ pub(super) fn bundle(rt: &Arc<Runtime>, p: &Value) -> CallResult {
 pub(super) fn build(
     rt: &Arc<Runtime>,
     budgets: &Budgets,
-) -> Result<(String, Value), crate::runtime::ErrorBody> {
+) -> Result<(String, Value), seyal_protocol::ErrorBody> {
     let literals = rt.redactions();
     let health = rt.call("core.health", json!({})).unwrap_or(Value::Null);
     let mut settings = rt.call("settings.list", json!({})).unwrap_or(Value::Null);
