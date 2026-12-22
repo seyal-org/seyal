@@ -64,6 +64,8 @@ impl Engine for VtEngine {
         std::mem::take(&mut self.replies.borrow_mut())
     }
 
+    // The only writer of `size_report`, which answers CSI 14/16/18 t: any change to the grid or
+    // the cell size must come through here, or those replies go stale.
     fn resize(&mut self, cols: u16, rows: u16) -> Result<()> {
         self.grid = (cols.max(1), rows.max(1));
         self.terminal
@@ -86,6 +88,7 @@ impl Engine for VtEngine {
 
     fn set_cell_size(&mut self, width: u32, height: u32) -> Result<()> {
         self.cell_px = (width, height);
+        // Through `resize` on purpose: it is the one place that refreshes `size_report`.
         self.resize(self.grid.0, self.grid.1)
     }
 
