@@ -560,3 +560,73 @@ fn a_corrupt_layout_fixture_restores_what_it_can_and_says_so() {
         rt.shutdown(Duration::from_secs(5));
     }
 }
+
+/// One injected fault: the process "dies" at `step` of the layout write.
+struct CrashAt(seyal_core::private::Step);
+
+impl seyal_core::private::Inject for CrashAt {
+    fn at(
+        &self,
+        step: seyal_core::private::Step,
+        _target: &Path,
+    ) -> Option<seyal_core::private::Fault> {
+        (step == self.0).then_some(seyal_core::private::Fault::Crash)
+    }
+}
+
+fn layout_temps(d: &Path) -> Vec<String> {
+    std::fs::read_dir(d)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|n| n.contains(".tmp-"))
+        .collect()
+}
+
+#[test]
+fn an_interrupted_layout_write_restores_the_last_complete_layout_with_nothing_rerun() {
+    use seyal_core::{layout::Model, persistence::persist, private::Step};
+    let d = common::unique_dir("continuity-torn-write");
+    let marker = d.join("ran-again");
+    let argv = [
+        "/bin/sh",
+        "-c",
+        &format!("touch {}; exec sleep 600", marker.display()),
+    ];
+    let mut sessions = {
+        let rt = rt_in(&d);
+        let s = two_tabs(&rt, &argv);
+        rt.shutdown(Duration::from_secs(5));
+        s
+    };
+    sessions.sort();
+    wait_file(&marker);
+    std::fs::remove_file(&marker).unwrap();
+    let layout = d.join("layout.json");
+
+    for step in [Step::Create, Step::Write, Step::Sync, Step::Rename] {
+        // Revision N is on disk; the save of N+1 (a different, empty layout) dies part-way.
+        let n = persist::load(Some(&layout)).revision;
+        let r = persist::write_with(&layout, &Model::default(), n + 1, &CrashAt(step));
+        assert!(r.is_err(), "{step:?}");
+
+        let rt = rt_in(&d);
+        rt.cold_restore();
+        let info = state_info(&rt);
+        assert_eq!(info["layout_revision"], n, "{step:?}: {info}");
+        assert!(info["quarantined"].is_null(), "{step:?}: {info}");
+        let got = continuity(&rt);
+        assert_eq!(
+            got.iter().map(|(s, _)| s.clone()).collect::<Vec<_>>(),
+            sessions,
+            "{step:?}"
+        );
+        assert!(
+            got.iter().all(|(_, c)| c == "restored_layout"),
+            "{step:?}: {got:?}"
+        );
+        assert!(layout_temps(&d).is_empty(), "{step:?}: temp file left");
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!marker.exists(), "{step:?}: the old command was run again");
+        rt.shutdown(Duration::from_secs(5));
+    }
+}
