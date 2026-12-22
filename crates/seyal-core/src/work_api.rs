@@ -1181,11 +1181,13 @@ impl Runtime {
                     })
                 });
                 if let Some(h) = &a.host_id {
+                    // The resolved length goes with it: the caller's setting applies, and a
+                    // remote that still requires snooze_ms accepts it.
                     return self.forward_inbox(
                         h,
                         a.forward_id.as_deref(),
                         method,
-                        &json!({"key": a.key, "snooze_ms": a.snooze_ms}),
+                        &json!({"key": a.key, "snooze_ms": until.map(|u| u - now)}),
                     );
                 }
                 let extras = self.inbox_extras(true);

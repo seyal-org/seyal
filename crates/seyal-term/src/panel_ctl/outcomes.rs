@@ -80,29 +80,10 @@ impl App {
             "inbox.dismiss"
         };
         match self.rt.call(method, json!({"key": key})) {
-            Ok(_) => {
-                // A snooze has an end; Core's next answer gives it exactly.
-                let hidden = if snooze {
-                    self.pane_hidden(pane).unwrap_or(Some(None))
-                } else {
-                    Some(None)
-                };
-                self.mark_attention(pane, key, hidden)
-            }
+            // Hidden at once; for a snooze, the refresh `mark_attention` runs brings Core's end.
+            Ok(_) => self.mark_attention(pane, key, Some(None)),
             Err(error) => self.toast(error.message),
         }
-    }
-
-    /// Core's present `hidden` for `pane`'s outcome: Some(None) cleared, Some(Some(until))
-    /// snoozed, None shown (or no such pane).
-    fn pane_hidden(&self, pane: &str) -> Option<Option<Option<u64>>> {
-        let rows = self.call("panel.state", json!({"processes": false}));
-        let row = rows["rows"]
-            .as_array()?
-            .iter()
-            .find(|r| r["pane"] == pane)?;
-        let hidden = &row["attention"]["hidden"];
-        Some(hidden.is_object().then(|| hidden["until_ms"].as_u64()))
     }
 
     /// Shows a cleared or snoozed outcome again (`inbox.restore`).

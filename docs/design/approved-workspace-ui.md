@@ -67,7 +67,7 @@ Header rows come from `ui.pane_header_lines` (TOML only, 1 to 3, default 1). `ui
 | 2 | Terminal icon, pane name, status, existing controls | Detail (working directory, process or both) | |
 | 3 | Terminal icon, pane name, existing controls | Working directory | Active process and verified status |
 
-Each row sits one row height (16 pt) below the one before, the first row's centre included. The header keeps the height its row count gives, so panes side by side stay level. When a row has nothing to show (for example no known directory), the rows below move up, so no blank row sits between the title and the text under it. The status follows the last text, or takes the second row alone.
+Each row sits one row height (16 pt) below the one before, the first row's centre included. The header keeps the height its row count gives, so panes side by side stay level. When a row has nothing to show (for example no directory to show), the rows below move up, so no blank row sits between the title and the text under it. The status follows the last text, or takes the second row alone.
 
 Expose working directory, process label, process icon and status visibility. Show status and dots for agents with verified lifecycle signals. Keep ordinary shell status out of the navigation and header. The one exception is a pane with no agent whose shell stated a failed command or whose program ended. It already carries a colour mark (the failed command's bar or the exit notice), so its header chip puts that outcome in words, such as **Failed (exit 2)** or **Exited**. Running and idle shells get no chip. The directory remains available through the pane tooltip. Elide long metadata before it reaches controls. Retain complete labels in accessibility text and rename fields.
 
