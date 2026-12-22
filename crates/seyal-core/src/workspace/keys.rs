@@ -532,7 +532,13 @@ impl Runtime {
                 .config_issues
                 .locked()
                 .iter()
-                .filter(|i| i["field"].as_str().is_some_and(|f| f.starts_with("keys.")))
+                // `keys.*` also names settings (`keys.prefix`, `keys.repeat_ms`): those are setting
+                // problems, not shortcuts, and `config.issues` reports them.
+                .filter(|i| {
+                    i["field"].as_str().is_some_and(|f| {
+                        f.starts_with("keys.") && !crate::settings::DEFS.iter().any(|d| d.key == f)
+                    })
+                })
                 .map(|i| {
                     json!({"source": "config", "line": i["line"], "field": i["field"],
                         "message": i["message"]})
@@ -541,6 +547,8 @@ impl Runtime {
         } else {
             Vec::new()
         };
+        let favorite_key =
+            (m == "keys.conflicts").then(|| self.setting_str("palette.favorite_key"));
         let mut reg = self.st.keys.locked();
         let before = reg.own();
         let out = match m {
@@ -569,6 +577,18 @@ impl Runtime {
                 // What the saved bindings file or the config file asked for and did not get,
                 // so a client can tell the person instead of the key silently doing nothing.
                 let mut problems = file_problems;
+                // The palette handles its favorite key before any binding in its context, so a
+                // binding on the same chord there would never run.
+                if let Some(chord) = favorite_key.as_deref() {
+                    for ((c, k), (b, _)) in &all {
+                        if c == "palette" && k == chord {
+                            problems.push(json!({"source": "setting", "field": "palette.favorite_key",
+                                "context": c, "chord": k, "message": format!(
+                                    "the palette's favorite key takes this chord, so {} never runs there",
+                                    b.action)}));
+                        }
+                    }
+                }
                 problems.extend(reg.dropped.iter().map(|(c, k, why)| {
                     json!({"source": "keybindings", "context": c, "chord": k, "message": why})
                 }));

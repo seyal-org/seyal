@@ -742,4 +742,77 @@ mod tests {
         assert!(shadow_note(&conflicts, "pane.reopen").is_none());
         assert!(shadow_note(&[], "pane.close").is_none());
     }
+
+    /// A default chord as the inventory writes it: macOS symbols, or Ctrl+Alt+Shift+Key.
+    fn written(mac: bool, (mods, key): (Mods, Key)) -> String {
+        let key = match key {
+            Key::Char(c) => c.to_ascii_uppercase().to_string(),
+            other => format!("{other:?}"),
+        };
+        if mac {
+            let mut out = String::new();
+            for (on, sym) in [
+                (mods.ctrl, "\u{2303}"),
+                (mods.alt, "\u{2325}"),
+                (mods.shift, "\u{21e7}"),
+                (mods.logo, "\u{2318}"),
+            ] {
+                if on {
+                    out.push_str(sym);
+                }
+            }
+            out + &key
+        } else {
+            let mut parts: Vec<String> = [
+                (mods.ctrl, "Ctrl"),
+                (mods.alt, "Alt"),
+                (mods.shift, "Shift"),
+                (mods.logo, "Super"),
+            ]
+            .iter()
+            .filter(|(on, _)| *on)
+            .map(|(_, n)| (*n).to_owned())
+            .collect();
+            parts.push(key);
+            parts.join("+")
+        }
+    }
+
+    /// The inventory's "Default shortcut" column is the window's default table on both platforms
+    /// (#145), so a changed default fails here until the doc says so.
+    #[test]
+    fn the_inventory_shortcuts_are_the_default_keys() {
+        const INVENTORY: &str = include_str!("../../../docs/design/palette-and-decisions.md");
+        let table = INVENTORY
+            .split("## Palette entries")
+            .nth(1)
+            .and_then(|rest| rest.split("\n## ").next())
+            .unwrap();
+        let mut checked = 0;
+        for line in table.lines() {
+            let cells: Vec<&str> = line.trim().trim_matches('|').split(" | ").collect();
+            let Some(id) = cells
+                .last()
+                .and_then(|c| c.trim().strip_prefix('`')?.strip_suffix('`'))
+            else {
+                continue;
+            };
+            let (action, variant) = id.split_once('#').map_or((id, None), |(a, v)| (a, Some(v)));
+            // The split's two rows are told apart by their direction.
+            let dir =
+                (action == "pane.split").then(|| if variant.is_some() { "down" } else { "right" });
+            let on = |mac: bool| keys::default_chord(mac, action, dir).map(|c| written(mac, c));
+            let want = match (on(true), on(false)) {
+                (None, None) => "\u{2014}".to_owned(),
+                (m, o) => format!(
+                    "{} / {}",
+                    m.unwrap_or_else(|| "none".into()),
+                    o.unwrap_or_else(|| "none".into())
+                ),
+            };
+            assert_eq!(cells[3].trim(), want, "shortcut of {id}");
+            checked += 1;
+        }
+        assert!(checked > 40, "the table was read: {checked} rows");
+    }
 }

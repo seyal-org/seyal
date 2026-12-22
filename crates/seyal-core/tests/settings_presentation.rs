@@ -232,6 +232,10 @@ fn palette_favorites_and_their_key_round_trip_and_refuse_bad_values() {
     refused("palette.favorite_key", json!("Shift+Ctrl+F"));
     refused("palette.favorite_key", json!("ctrl+b f"));
     refused("palette.favorite_key", json!("ctrl+nope"));
+    for plain in ["enter", "escape", "down", "shift+tab", "f5"] {
+        refused("palette.favorite_key", json!(plain));
+    }
+    assert_eq!(get("palette.favorite_key"), "ctrl+shift+f");
     let shown = ok(
         &r,
         "settings.get",
