@@ -315,6 +315,7 @@ impl Runtime {
     /// Restoring brings back structure only; processes are never restarted silently.
     pub fn new() -> Arc<Runtime> {
         crate::policy::assert_registry_valid();
+        crate::packs::assert_valid();
         Self::with_state(None)
     }
 
