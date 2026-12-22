@@ -52,6 +52,80 @@ export const CLAIMS = claimsSchema.parse([
     status: 'preview',
     source: 'terminal/notifications.md#check-the-bell',
   },
+  // Features page. Preview: the cited docs mark part of the page "Not in release <tag>". Experimental: a row of the
+  // Experimental table in release-status.md, which holds the limits. Features whose docs carry neither (background jobs,
+  // headless runtime, platform support) have no claim and show no chip.
+  ...(
+    [
+      ['persistence', 'terminal/session-state.md'],
+      ['worktrees-review', 'terminal/git-review.md'],
+      ['actions-cli-mcp', 'reference/cli.md'],
+      ['keyboard-layout', 'start/keyboard.md'],
+      ['configuration-themes-plugins', 'configure/configuration.md'],
+      ['safety', 'reference/mcp.md'],
+    ] as const
+  ).map(([id, source]) => ({
+    id: `feature-${id}`,
+    text: `The ${id} feature has parts that are only on the development branch.`,
+    status: 'preview' as const,
+    source,
+  })),
+  {
+    id: 'feature-attention',
+    text: 'Agent status comes from recognition or reports your agent sends.',
+    status: 'experimental',
+    source: 'help/release-status.md#experimental',
+    tested: 'Tests use stand-in agents.',
+    notTested: 'Live sessions with Claude Code and Codex have not been run.',
+  },
+  {
+    id: 'feature-handover',
+    text: 'Handover between agents rests on the coding-agent integrations.',
+    status: 'experimental',
+    source: 'help/release-status.md#experimental',
+    tested: 'Tests use stand-in agents.',
+    notTested: 'Live sessions with Claude Code and Codex have not been run.',
+  },
+  {
+    id: 'feature-plugins',
+    text: 'Plugins and the marketplace.',
+    status: 'experimental',
+    source: 'help/release-status.md#experimental',
+    tested: 'Unit tests only; nothing was run on the released app.',
+    notTested: 'Not exercised on the released app for this review.',
+  },
+  {
+    id: 'feature-remote-hosts',
+    text: 'Saved SSH hosts.',
+    status: 'experimental',
+    source: 'help/release-status.md#experimental',
+    tested: 'Run against a loopback SSH server: saving a host, the refusal of an unknown host key, host.check, host.connect, host.status and host.disconnect.',
+    notTested: 'Real remote machines, port forwards, file copy and remote.exec.',
+  },
+  {
+    id: 'feature-agent-browser',
+    text: 'The agent browser.',
+    status: 'experimental',
+    source: 'help/release-status.md#experimental',
+    tested: 'Verified headless on Linux.',
+    notTested: 'Headed mode and macOS have not been verified.',
+  },
+  {
+    id: 'feature-accessibility',
+    text: 'Accessibility.',
+    status: 'experimental',
+    source: 'help/release-status.md#experimental',
+    tested: 'An accessibility tree exists and has unit tests.',
+    notTested: 'No screen reader, zoom, or contrast run has happened.',
+  },
+  {
+    id: 'feature-measured',
+    text: 'Performance.',
+    status: 'experimental',
+    source: 'help/release-status.md#experimental',
+    tested: 'One recorded baseline on one machine.',
+    notTested: 'No comparison with other terminals exists.',
+  },
 ]);
 
 export function claim(id: string): Claim {

@@ -2,7 +2,18 @@
 import manifest from './images.json';
 
 export type ImageFormat = 'avif' | 'webp' | 'jpg';
-export type AppImageId = 'activity-sidebar' | 'tabs-agent' | 'light-theme';
+export type AppImageId =
+  | 'activity-sidebar'
+  | 'tabs-agent'
+  | 'light-theme'
+  | 'approval-toast'
+  | 'session-switcher'
+  | 'split-right'
+  | 'palette-pane'
+  | 'zoomed';
+
+/** Image id of a capture named like its file in docs/screens (`26-activity-sidebar` is `activity-sidebar`). */
+export const imageIdForScreen = (file: string): AppImageId => file.replace(/^\d+-/, '') as AppImageId;
 
 type Variant = {
   file: string;

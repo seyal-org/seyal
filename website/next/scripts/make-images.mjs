@@ -34,6 +34,31 @@ const SOURCES = [
     file: 'docs/screens/11-light-theme.png',
     commit: '5495162dd',
   },
+  {
+    id: 'approval-toast',
+    file: 'docs/screens/07-approval-toast.png',
+    commit: '5495162dd',
+  },
+  {
+    id: 'session-switcher',
+    file: 'docs/screens/25-session-switcher.png',
+    commit: '5495162dd',
+  },
+  {
+    id: 'split-right',
+    file: 'docs/screens/03-split-right.png',
+    commit: '5495162dd',
+  },
+  {
+    id: 'palette-pane',
+    file: 'docs/screens/05-palette-pane.png',
+    commit: '5495162dd',
+  },
+  {
+    id: 'zoomed',
+    file: 'docs/screens/21-zoomed.png',
+    commit: '5495162dd',
+  },
 ];
 const WIDTHS = [640, 1280, 1920];
 const FORMATS = [

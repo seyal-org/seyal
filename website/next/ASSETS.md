@@ -21,9 +21,9 @@ nothing is bundled. The 64 names are transliterations of the product name and st
 
 Not yet generated: the per-page Open Graph images (slice 8).
 
-## Home screenshots (slice 4)
+## App screenshots (Home and Features)
 
-Captures, resized and otherwise unchanged, from `docs/screens/` (synthetic content from the offscreen scene runner, `docs/screens/capture.sh`; the
+Captures (the three on Home and the eight on /features/), resized and otherwise unchanged, from `docs/screens/` (synthetic content from the offscreen scene runner, `docs/screens/capture.sh`; the
 source files are the repository's own, Apache-2.0). They are resized, not edited, to three widths (640, 1280, 1920 px) and
 three formats (AVIF, WebP, JPEG fallback) by one deterministic script. The page captions them
 "Synthetic sample from a development build, rendered offscreen by the scene runner. Added to the repository in <sha>", where the sha
@@ -48,5 +48,10 @@ so CI does not run it. Regenerate on macOS and review the diff when the pin chan
 | `docs/screens/26-activity-sidebar.png` | `ab3cbdb389b04aa18b810901fbf31b922466675bfe97c511d6b94b3433b1c946` | `public/images/app/activity-sidebar-{640,1280,1920}.{avif,webp,jpg}` | 5495162dd |
 | `docs/screens/09-tabs-agent.png` | `8ba91071cb93c3504dfc8e8ffdd51e138cd3c23e1b46181c0552d5806cefa2eb` | `public/images/app/tabs-agent-{640,1280,1920}.{avif,webp,jpg}` | 5495162dd |
 | `docs/screens/11-light-theme.png` | `8776c462d4f8c1bed24a2ee7a6a496b4e30850dc4a2e7d08bcb465399853fa2c` | `public/images/app/light-theme-{640,1280,1920}.{avif,webp,jpg}` | 5495162dd |
+| `docs/screens/07-approval-toast.png` | `c4855cf6b1912778d29bb0e854a0ed292dc2037ccb2e912af133555c085d3736` | `public/images/app/approval-toast-{640,1280,1920}.{avif,webp,jpg}` | 5495162dd |
+| `docs/screens/25-session-switcher.png` | `6fe51af99ee7ba9876e50fcc1a0e837ab99b8630d6b9832f665ff2d38d6f5993` | `public/images/app/session-switcher-{640,1280,1920}.{avif,webp,jpg}` | 5495162dd |
+| `docs/screens/03-split-right.png` | `856da632992f0fc06469f692b5cd518848b5be22b243bc419b1971921f954bf9` | `public/images/app/split-right-{640,1280,1920}.{avif,webp,jpg}` | 5495162dd |
+| `docs/screens/05-palette-pane.png` | `4ebb421252203fcce5a9703995ad7063bf5122c1c281de5db4ce6c3b885899b4` | `public/images/app/palette-pane-{640,1280,1920}.{avif,webp,jpg}` | 5495162dd |
+| `docs/screens/21-zoomed.png` | `1d58922b253216e78cbc9f630406552690ab34d2f6db80c6a462e14a568445f2` | `public/images/app/zoomed-{640,1280,1920}.{avif,webp,jpg}` | 5495162dd |
 
 The tests (`tests/images.test.ts`) check every source hash, every output hash and this table.

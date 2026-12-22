@@ -139,6 +139,28 @@ toggle switches it back on without a reload. `lib/keep-position.ts` (in the rout
 - **Checks specific to this slice:** `tests/actions.test.ts`, `exploded.test.ts`, `links.test.tsx`, additions to `sections.test.tsx`;
   `e2e/home-4b.spec.ts` (no-JS content, anchors, pinned progress, pointer light, idle frames, context loss, no WebGL2, motion off,
   phone, CSP, CLS, axe in both themes at 390 and 1440 with both scenes live).
+## Features page (slice 5)
+
+`/features/` is a Server Component page over `site/features.ts`, the only list of features: id, title, copy, `docsPath`
+(plus `moreDocs`), `claim`, preview kind and `proof` phrases. A feature's status chip is `components/ClaimChip.tsx` for the entry
+`feature-<id>` of `site/claims.ts`, the one status vocabulary (shipped, preview, experimental, planned), so the claims rules run on
+every feature: shipped needs a release, planned never reaches this page, a preview's docs must say "Not in release <tag>", an
+experimental claim states what was and was not tested. Features whose docs carry no status marker (jobs, headless, platforms) have
+no claim and show no chip. `tests/features.test.ts` reads `website/src/content/docs` and also fails when a cited file is missing,
+a proof phrase is no longer in its docs file, or a proof rests on a row whose section contradicts the chip.
+
+Decisions:
+- `/docs/...` links are real routes since slice 7 (`/` links are checked by `check-site-links` on `out/`).
+- **Visual baselines are not added here.** They move to slice 10 (hardening), which owns the pinned container. This slice records
+  review screenshots (below) and does not claim visual regression coverage.
+- The `configuration-themes-plugins` anchor holds configuration and themes; plugins (Experimental) have their own `plugins` section.
+
+Previews are labelled samples; every command and output line is traced to the docs files listed in `DemoDef.docs` (verbatim phrases, checked by a test). `site/feature-demos.ts` holds typed transcripts (commands from the docs; a test checks every
+action name against the docs corpus). `lib/demo-engine.ts` is a pure state machine; the server renders the final state, so
+with no JavaScript every transcript is readable text. `DemoPlayer` (client) plays a preview once the first time a third of it is on screen (wide screens, Motion on), then offers Replay.
+Below 820 px, or with Motion off, it stays on the final state and the button says Play; switching Motion off during a replay stops it at the final state. While replaying, a hidden copy of the final transcript keeps the height
+steady. Marks like `[[g:text]]` become classed spans; nothing is set as HTML. Screenshots are the shared `<picture>` set in `public/images/app/` (one pipeline, `scripts/make-images.mjs`; see ASSETS.md).
+`FEATURE_SHOTS=<dir> npx playwright test e2e/features.spec.ts -g screenshots` writes review screenshots (not baselines).
 
 ## Security policy and host files
 
