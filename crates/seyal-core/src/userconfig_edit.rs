@@ -119,6 +119,53 @@ pub(crate) struct Edit {
     pub(crate) after: Option<Stamp>,
 }
 
+/// The edit lock. It removes its file on release so none is left beside the config; a writer that
+/// opened the file just before it was removed notices the inode changed and starts over.
+struct Lock {
+    path: PathBuf,
+    _file: fs::File,
+}
+
+impl Lock {
+    fn acquire(path: &Path) -> Result<Self, ErrorBody> {
+        let io_error = |e: io::Error| err("io", format!("{}: {e}", path.display()));
+        loop {
+            let file = fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .mode(0o600)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+                .open(path)
+                .map_err(io_error)?;
+            match file.try_lock() {
+                Ok(()) => {}
+                Err(fs::TryLockError::WouldBlock) => {
+                    return Err(err(
+                        "busy",
+                        "the TOML file is being edited by another Seyal process",
+                    ));
+                }
+                Err(fs::TryLockError::Error(error)) => return Err(io_error(error)),
+            }
+            let held = file.metadata().map_err(io_error)?.ino();
+            if fs::symlink_metadata(path).is_ok_and(|m| m.ino() == held) {
+                return Ok(Self {
+                    path: path.to_path_buf(),
+                    _file: file,
+                });
+            }
+        }
+    }
+}
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        // Removed while still locked (the file closes after this), so no other writer holds it.
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
 pub(crate) fn write(
     path: &Path,
     section: &str,
@@ -135,24 +182,7 @@ pub(crate) fn write(
             .ok_or_else(|| err("invalid_params", "missing TOML filename"))?,
     );
     lock_name.push(".seyal-lock");
-    let lock = fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(target.with_file_name(lock_name))
-        .map_err(io_error)?;
-    match lock.try_lock() {
-        Ok(()) => {}
-        Err(fs::TryLockError::WouldBlock) => {
-            return Err(err(
-                "busy",
-                "the TOML file is being edited by another Seyal process",
-            ));
-        }
-        Err(fs::TryLockError::Error(error)) => return Err(io_error(error)),
-    }
+    let _lock = Lock::acquire(&target.with_file_name(lock_name))?;
     let before = stamp(path);
     let (source, mode) = read(&target).map_err(io_error)?;
     let mut document: DocumentMut = source

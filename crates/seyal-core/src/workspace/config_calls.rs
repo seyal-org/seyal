@@ -373,7 +373,23 @@ impl Runtime {
     }
 
     fn reload_config(self: &Arc<Self>, p: &Value, apply_keys: bool) -> CallResult {
-        let input = self.config_text(p)?;
+        let input = match self.config_text(p) {
+            Ok(input) => input,
+            Err(e) if e.code == "too_large" => {
+                // Rejected before parsing, but still shown to clients through `config.issues`.
+                let src = self
+                    .config_path(p)
+                    .map(|(path, _)| path.display().to_string());
+                let problem = config::Problem {
+                    line: 0,
+                    field: String::new(),
+                    message: format!("config larger than {} bytes", config::MAX_BYTES),
+                };
+                self.remember_issues(&src.unwrap_or_default(), &[problem]);
+                return Err(e);
+            }
+            Err(e) => return Err(e),
+        };
         let (src, parsed) = match input {
             Some((text, src, true)) => (src, crate::userconfig::parse(&text)),
             Some((text, src, false)) => (src, config::parse(&text)),
