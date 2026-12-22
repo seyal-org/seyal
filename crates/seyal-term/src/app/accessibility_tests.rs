@@ -895,6 +895,33 @@ fn every_overlay_names_its_controls_and_puts_the_reader_focus_inside_it() {
             enabled: true,
         },
     ];
+    // A question card with a choice and a check box, so those roles are audited too.
+    let question_controls = [
+        Control {
+            target: Target::Option(0),
+            kind: ControlKind::Radio,
+            label: "main".into(),
+            value: None,
+            checked: true,
+            enabled: true,
+        },
+        Control {
+            target: Target::Option(1),
+            kind: ControlKind::Check,
+            label: "Remember this answer".into(),
+            value: None,
+            checked: false,
+            enabled: true,
+        },
+        Control {
+            target: Target::Send,
+            kind: ControlKind::Button,
+            label: "Send".into(),
+            value: None,
+            checked: false,
+            enabled: true,
+        },
+    ];
     let make = |name: &str| match name {
         "palette" => AccessibleOverlay::Palette {
             query: "",
@@ -909,6 +936,13 @@ fn every_overlay_names_its_controls_and_puts_the_reader_focus_inside_it() {
             question: false,
             focused: true,
         },
+        "question" => AccessibleOverlay::Attention {
+            approval_text: "Which branch should the agent use?",
+            controls: &question_controls,
+            focus: Target::Option(0),
+            question: true,
+            focused: true,
+        },
         "confirm" => AccessibleOverlay::Confirm(&confirm_card),
         "quit" => AccessibleOverlay::Quit(&quit_dialog),
         _ => AccessibleOverlay::WorkspaceRename {
@@ -919,28 +953,38 @@ fn every_overlay_names_its_controls_and_puts_the_reader_focus_inside_it() {
             enabled: true,
         },
     };
-    for name in ["palette", "approval", "confirm", "quit", "rename"] {
+    // The container each overlay is announced as. The palette is a search field driving a list:
+    // only its options sit inside the list, and the search field (which has the focus) and the
+    // advanced switch are its siblings.
+    let expected = [
+        ("palette", Role::ListBox),
+        ("approval", Role::AlertDialog),
+        ("question", Role::Dialog),
+        ("confirm", Role::AlertDialog),
+        ("quit", Role::AlertDialog),
+        ("rename", Role::Dialog),
+    ];
+    let interactive = |role: Role| {
+        matches!(
+            role,
+            Role::Button
+                | Role::TextInput
+                | Role::ListBoxOption
+                | Role::RadioButton
+                | Role::CheckBox
+                | Role::Switch
+                | Role::Link
+        )
+    };
+    for (name, container_role) in expected {
         let nodes = overlay_nodes(make(name));
         let ids: std::collections::HashSet<_> = nodes.iter().map(|(id, _)| *id).collect();
-        let interactive = nodes
-            .iter()
-            .filter(|(_, n)| {
-                matches!(
-                    n.role(),
-                    Role::Button
-                        | Role::TextInput
-                        | Role::ListBoxOption
-                        | Role::RadioButton
-                        | Role::CheckBox
-                )
-            })
-            .count();
-        assert!(interactive > 0, "{name}: nothing to operate");
+        assert!(
+            nodes.iter().any(|(_, n)| interactive(n.role())),
+            "{name}: nothing to operate"
+        );
         for (id, node) in &nodes {
-            if matches!(
-                node.role(),
-                Role::Button | Role::TextInput | Role::ListBoxOption | Role::RadioButton
-            ) {
+            if interactive(node.role()) {
                 assert!(
                     node.label()
                         .or_else(|| node.value())
@@ -950,15 +994,55 @@ fn every_overlay_names_its_controls_and_puts_the_reader_focus_inside_it() {
                 );
             }
         }
-        // Modal overlays are announced as a dialog (or a list for the palette), and the tree
-        // names a focused node that exists.
-        assert!(
-            nodes.iter().any(|(_, n)| matches!(
-                n.role(),
-                Role::Dialog | Role::AlertDialog | Role::ListBox | Role::ComboBox
-            )),
-            "{name}: no dialog or list container"
+        // Exactly one container of the expected role, and everything to operate is inside it.
+        let containers: Vec<_> = nodes
+            .iter()
+            .filter(|(_, n)| {
+                matches!(
+                    n.role(),
+                    Role::Dialog | Role::AlertDialog | Role::ListBox | Role::ComboBox
+                )
+            })
+            .collect();
+        assert_eq!(
+            containers.iter().map(|(_, n)| n.role()).collect::<Vec<_>>(),
+            [container_role],
+            "{name}: container role"
         );
+        let by_id: std::collections::HashMap<_, _> = nodes.iter().map(|(id, n)| (*id, n)).collect();
+        let mut inside = std::collections::HashSet::new();
+        let mut stack = vec![containers[0].0];
+        while let Some(id) = stack.pop() {
+            let node = by_id
+                .get(&id)
+                .unwrap_or_else(|| panic!("{name}: child {id:?} is not a node"));
+            for child in node.children() {
+                assert!(inside.insert(*child), "{name}: {child:?} listed twice");
+                stack.push(*child);
+            }
+        }
+        let outside_by_design =
+            |role: Role| name == "palette" && matches!(role, Role::TextInput | Role::Switch);
+        for (id, node) in &nodes {
+            if interactive(node.role()) && !outside_by_design(node.role()) {
+                assert!(
+                    inside.contains(id),
+                    "{name}: {:?} {id:?} is outside the {container_role:?}",
+                    node.role()
+                );
+            }
+        }
+        if name == "question" {
+            let roles: Vec<_> = nodes
+                .iter()
+                .filter(|(id, _)| inside.contains(id))
+                .map(|(_, n)| n.role())
+                .collect();
+            assert!(
+                roles.contains(&Role::RadioButton) && roles.contains(&Role::CheckBox),
+                "question: {roles:?}"
+            );
+        }
         let update = accessibility_tree(
             &mut AccessibilityIds::default(),
             &[],
@@ -974,6 +1058,12 @@ fn every_overlay_names_its_controls_and_puts_the_reader_focus_inside_it() {
         assert!(
             update.focus != NodeId::from(0u64) && ids.contains(&update.focus),
             "{name}: focus {:?} is not a node of the overlay",
+            update.focus
+        );
+        let focus_role = by_id[&update.focus].role();
+        assert!(
+            inside.contains(&update.focus) || outside_by_design(focus_role),
+            "{name}: focus {:?} ({focus_role:?}) is outside the {container_role:?}",
             update.focus
         );
     }
