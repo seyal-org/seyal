@@ -45,10 +45,10 @@ Seyal reports PTY pixel dimensions for applications that use them to size images
 
 ## Not verified or known gaps
 
-- Open items for the final pass: #41.
+- Open items for the final pass: #33 (this list), #32 and #148 (screen reader and input matrix, `docs/qualification-input-matrix.md`).
 - **Claude Code 2.1.332 and Codex 0.177.4**: installed, versions recorded, no live session (needs accounts; no paid services). The criterion for prompt, approval, resize and exit evidence is open and depends on F10 for the final pass.
 - **Linux x86_64, macOS x86_64, Windows**: not run; native Linux hardware not run (container only). Real GPU rendering, OS input methods, dead keys, keyboard layouts and bidi shaping (the grid keeps logical order): not run.
-- **Screen reader**: not run (#40 stays open for the pass). The tree structure is tested headless; what VoiceOver, NVDA and Orca actually announce is not. Attention Approve and Reject have shortcuts but no click action.
+- **Screen reader**: not run (#32 stays open for the pass; runbook in `docs/accessibility.md`). The tree structure is tested headless, including click actions and shortcuts on the Attention Allow, Deny and Not now buttons; what VoiceOver, NVDA and Orca actually announce is not.
 - No user setting turns option-as-alt on yet: the engine switch exists and is tested, but nothing in the window sets it (so Option-b on a Mac types its symbol; #169). The scripting recorder ignores Alt (pre-existing).
 - CSI 19 t (screen size in cells) is not answered (safe, but a program that probes it waits for nothing). CSI 14/16/18 t are answered once the window has reported a cell size.
 - ssh to loopback: not repeated; `live_ssh` covers it.
