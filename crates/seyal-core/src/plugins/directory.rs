@@ -783,7 +783,7 @@ impl Runtime {
     /// Scope of a plugin action, if `method` names an active plugin's action.
     pub(crate) fn plugin_action_scope(&self, method: &str) -> Option<String> {
         let (n, a) = split(method)?;
-        let pl = self.plugins.locked();
+        let pl = self.px.table.locked();
         pl.items
             .iter()
             .find(|s| s.active && s.manifest.name == n)?
@@ -796,7 +796,7 @@ impl Runtime {
 
     /// Active plugins' actions for `actions.list`.
     pub(crate) fn plugin_action_specs(&self) -> Vec<Value> {
-        let pl = self.plugins.locked();
+        let pl = self.px.table.locked();
         pl.items
             .iter()
             .filter(|s| s.active)
@@ -813,7 +813,7 @@ impl Runtime {
     }
 
     pub(crate) fn plugin_ext_call(self: &Arc<Self>, m: &str, p: Value) -> CallResult {
-        let host = &self.sx.plugins;
+        let host = &self.px.host;
         match m {
             "plugin.link" | "plugin.install" => {
                 let src = PathBuf::from(need(&p, "dir")?);
@@ -948,7 +948,7 @@ impl Runtime {
                 let name = need(&p, "name")?;
                 let link = host.links.locked().remove(name);
                 let n = {
-                    let mut pl = self.plugins.locked();
+                    let mut pl = self.px.table.locked();
                     let n = pl.items.len();
                     pl.items.retain(|s| s.manifest.name != name);
                     n - pl.items.len()
@@ -977,7 +977,8 @@ impl Runtime {
                     ));
                 }
                 let busy = self
-                    .plugins
+                    .px
+                    .table
                     .locked()
                     .items
                     .iter()
@@ -1005,7 +1006,7 @@ impl Runtime {
             }
             "plugin.disable" => {
                 let name = need(&p, "name")?;
-                let mut pl = self.plugins.locked();
+                let mut pl = self.px.table.locked();
                 let s = pl
                     .items
                     .iter_mut()
@@ -1047,11 +1048,11 @@ impl Runtime {
 
     /// `plugin.<name>.<action>`: argv from the approved manifest, params as JSON on stdin.
     fn plugin_action_run(self: &Arc<Self>, method: &str, p: Value) -> CallResult {
-        let host = &self.sx.plugins;
+        let host = &self.px.host;
         let (name, action) =
             split(method).ok_or_else(|| err("unknown_method", format!("no action {method}")))?;
         let (a, manifest_active) = {
-            let pl = self.plugins.locked();
+            let pl = self.px.table.locked();
             let s = pl
                 .items
                 .iter()

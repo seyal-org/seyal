@@ -136,7 +136,7 @@ pub struct Runtime {
     pub(crate) starting: crate::pane_peer::Starting,
     pub(crate) approvals: Mutex<crate::approvals::Approvals>,
     pub(crate) request_cv: std::sync::Condvar,
-    pub(crate) plugins: Mutex<crate::plugins::Plugins>,
+    pub(crate) px: crate::plugins::state::State,
     pub(crate) jobs: Mutex<crate::jobs::Jobs>,
     pub(crate) work: crate::lockrank::Hooked<crate::work::Store>,
     pub(crate) settings: crate::lockrank::Ranked<crate::settings::Settings>,
@@ -497,7 +497,7 @@ impl Runtime {
             starting: Default::default(),
             approvals: Mutex::new(Default::default()),
             request_cv: std::sync::Condvar::new(),
-            plugins: Mutex::new(Default::default()),
+            px: crate::plugins::state::State::new(data_dir.clone()),
             jobs: Mutex::new(Default::default()),
             work_w: crate::store_writer::Writer::new(work.dirty.clone()),
             settings_w: crate::store_writer::Writer::new(settings.dirty.clone()),
@@ -915,7 +915,7 @@ impl Runtime {
         // what the failed operation half-did is never written. Only a restart clears it.
         crate::unpoison!(out,
             "sessions" => self.sessions, "requests" => self.requests,
-            "plugins" => self.plugins, "jobs" => self.jobs,
+            "jobs" => self.jobs,
             "agents" => self.agents, "next" => self.next,
             "undo_closed" => self.undo_closed, "log" => self.log, "session_wake" => self.session_wake,
             "ext" => self.ext.inner,
@@ -928,6 +928,7 @@ impl Runtime {
         );
         out.extend(self.rx.repair());
         out.extend(self.sx.repair());
+        out.extend(self.px.repair());
         out
     }
 
