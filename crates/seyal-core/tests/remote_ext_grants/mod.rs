@@ -86,6 +86,28 @@ fn revoking_a_grant_closes_its_sessions_forwards_and_host_connection_and_leaves_
         "{out}"
     );
     assert_eq!(stopped["hosts_disconnected"], json!([h]), "{out}");
+    // The record of remote activity (#451): the agent opened the forward under its grant, and
+    // Seyal closed it because that grant ended, not at anyone's request.
+    let rec = mine.call("activity.remote_list", json!({})).unwrap();
+    let of = |a: &str| {
+        rec["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| e["action"] == a)
+            .cloned()
+            .collect::<Vec<Value>>()
+    };
+    let (opened, closed) = (of("forward.open"), of("forward.close"));
+    assert_eq!((opened.len(), closed.len()), (1, 1), "{rec}");
+    assert_eq!(
+        opened[0]["caller"],
+        json!({"kind": "agent", "grant": t["token_id"]})
+    );
+    assert_eq!(
+        closed[0]["caller"],
+        json!({"kind": "system", "reason": "grant_ended", "grant": t["token_id"]})
+    );
     let after = sessions(&mut mine);
     assert!(!after.contains(&s1) && !after.contains(&s2), "{after:?}");
     assert!(
