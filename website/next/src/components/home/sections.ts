@@ -9,19 +9,16 @@ import type { ComponentType } from 'react';
 import { Compare } from '@/components/scenes/compare/Compare';
 import { NeedsYou } from '@/components/scenes/needs-you/NeedsYou';
 import { RealApp } from '@/components/scenes/real-app/RealApp';
-import type { Surface } from '@site/claims.ts';
 
 export type HomeSection = {
   readonly id: string;
   readonly Component: ComponentType;
-  /** Claim ids the section shows (checked against the registry at build). */
-  readonly claims: readonly string[];
 };
 
-export const HOME_SURFACE: Surface = 'home';
+// Status chips on a section come from <ClaimChip>, which runs the claims rules when it renders.
 
 export const HOME_SECTIONS: readonly HomeSection[] = [
-  { id: 'compare', Component: Compare, claims: [] },
-  { id: 'needs-you', Component: NeedsYou, claims: ['jump-to-blocked'] },
-  { id: 'real-app', Component: RealApp, claims: [] },
+  { id: 'compare', Component: Compare },
+  { id: 'needs-you', Component: NeedsYou },
+  { id: 'real-app', Component: RealApp },
 ];

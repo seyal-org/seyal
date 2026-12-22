@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -38,12 +39,31 @@ describe('app images', () => {
     }
   });
 
-  it('appImage gives three widths per format and the synthetic-sample caption with the commit', () => {
+  it('every recorded commit exists and is the last one that touched its source (skipped without full history)', (ctx) => {
+    const git = (...args: string[]) =>
+      execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    try {
+      // A shallow clone (CI's default checkout) cannot know older commits: skip there instead of failing.
+      if (git('rev-parse', '--is-shallow-repository') === 'true') return ctx.skip();
+    } catch {
+      return ctx.skip(); // no git, or not a checkout
+    }
+    for (const img of manifest.images) {
+      expect(() => git('cat-file', '-e', `${img.commit}^{commit}`), `${img.commit} exists`).not.toThrow();
+      const last = git('log', '-1', '--format=%H', '--', join('..', '..', img.source));
+      expect(last.startsWith(img.commit), `${img.source}: last change is ${last}`).toBe(true);
+    }
+  });
+
+  it('appImage gives three widths per format and the caption wording of section 6f with the commit', () => {
     const i = appImage('activity-sidebar');
     expect(i.srcset.avif.split(', ')).toHaveLength(3);
     expect(i.width).toBe(1920);
     expect(i.height).toBe(1080);
-    expect(captionFor(i)).toBe(`Synthetic sample, development build, commit ${i.commit}.`);
+    expect(captionFor(i)).toBe(
+      `Synthetic sample from a development build, rendered offscreen by the scene runner. Added to the repository in ${i.commit}.`,
+    );
+    expect(captionFor(i)).not.toMatch(/retouch/i);
     expect(i.commit).toMatch(/^[0-9a-f]{9}$/);
   });
 });

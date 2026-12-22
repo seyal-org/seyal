@@ -10,13 +10,20 @@ import styles from './NeedsYou.module.css';
 /** Width of the status column in flap cells: the longest state word. */
 const CELLS = Math.max(...Object.values(PROCESS_STATES).map((s) => s.label.length));
 const ROW_GAP_MS = 350;
+/** Below this width nothing autoplays (plan section 3): the final state shows, with a Play button. */
+const SMALL = '(max-width: 820px)';
 const label = (s: ProcessState) => PROCESS_STATES[s].label;
 
+type Agent = BoardRow & { status: NonNullable<BoardRow['status']> };
+const isAgent = (r: BoardRow): r is Agent => r.status !== null;
+
 /**
- * The sample board. The server renders every row in its final state: the word as real text for assistive
- * technology (`.sr`) and as flap cells (`aria-hidden`). Once the board is on screen for the first time, and
- * motion is on, the words are put back to their starting state off-screen and flip to the final state once.
- * A Replay button repeats it. Nothing runs between plays.
+ * The sample board. The server renders every row in its final state: for an agent the status word as real text
+ * (`.sr-only`) plus `aria-hidden` flap cells, for any other program the plain word "Running". When the board
+ * first comes into view on a wide screen, with motion on, the agents' words go back to their starting state
+ * off-screen and flip to the final state once. Narrow screens and motion off keep the final state; the button
+ * plays it on request. The button stays focusable while a play runs (aria-disabled), so focus is never lost.
+ * Nothing runs between plays.
  */
 export function StatusBoard({ rows, hint }: { rows: readonly BoardRow[]; hint: React.ReactNode }) {
   const { motion } = usePrefs();
@@ -25,17 +32,18 @@ export function StatusBoard({ rows, hint }: { rows: readonly BoardRow[]; hint: R
   const latest = useRef(0);
   const played = useRef(false);
   const [playing, setPlaying] = useState(false);
+  const [started, setStarted] = useState(false);
   const [announce, setAnnounce] = useState('');
 
   const rowEl = (id: string) => root.current?.querySelector<HTMLElement>(`[data-row="${id}"]`) ?? null;
   const cellsOf = (el: HTMLElement) => [...el.querySelectorAll<HTMLElement>('[data-fl]')];
 
   const show = useCallback(
-    (state: (r: BoardRow) => ProcessState) => {
-      for (const r of rows) {
+    (state: (s: Agent['status']) => ProcessState) => {
+      for (const r of rows.filter(isAgent)) {
         const el = rowEl(r.id);
         if (!el) continue;
-        const s = state(r);
+        const s = state(r.status);
         el.dataset.state = s;
         setWord(cellsOf(el), label(s));
       }
@@ -44,7 +52,11 @@ export function StatusBoard({ rows, hint }: { rows: readonly BoardRow[]; hint: R
   );
 
   const finalText = useCallback(
-    () => `Sample board. ${rows.map((r) => `${r.name}: ${label(r.to)}`).join('. ')}.`,
+    () =>
+      `Sample board. ${rows
+        .filter(isAgent)
+        .map((r) => `${r.name}: ${label(r.status.to)}, ${r.status.source}`)
+        .join('. ')}.`,
     [rows],
   );
 
@@ -53,58 +65,67 @@ export function StatusBoard({ rows, hint }: { rows: readonly BoardRow[]; hint: R
     const cancelled = () => run.current !== id;
     latest.current = id;
     setPlaying(true);
+    setStarted(true);
     setAnnounce('');
-    show((r) => r.from);
+    show((s) => s.from);
     let t = 0;
     const jobs: Promise<void>[] = [];
-    for (const r of rows) {
-      if (r.from === r.to) continue;
+    for (const r of rows.filter(isAgent)) {
+      if (r.status.from === r.status.to) continue;
       const el = rowEl(r.id);
       if (!el) continue;
       const start = t;
-      const duration = planDuration(planWord(label(r.from), label(r.to)));
+      const duration = planDuration(planWord(label(r.status.from), label(r.status.to)));
       t += Math.max(ROW_GAP_MS, duration * 0.5);
+      const { from, to } = r.status;
       jobs.push(
         (async () => {
           await new Promise((res) => setTimeout(res, start));
           if (cancelled()) return;
-          el.dataset.state = r.to;
-          await playWord(cellsOf(el), label(r.from), label(r.to), cancelled);
+          el.dataset.state = to;
+          await playWord(cellsOf(el), label(from), label(to), cancelled);
         })(),
       );
     }
     await Promise.all(jobs);
-    // A run that was cancelled by the motion toggle still has to release the button; one replaced by a newer play must not.
+    // A run cancelled by the motion toggle still has to release the button; one replaced by a newer play must not.
     if (id === latest.current) setPlaying(false);
     if (cancelled()) return;
-    show((r) => r.to);
+    show((s) => s.to);
     setAnnounce(finalText());
   }, [rows, show, finalText]);
 
-  // First play: when the board is first seen, with motion on. Motion off keeps the server-rendered final state.
+  const onPlay = () => {
+    if (!playing) void play();
+  };
+
+  // First play: when the board first comes into view on a wide screen, with motion on. Motion off, or a narrow
+  // screen, keeps the server-rendered final state and waits for the button.
   useEffect(() => {
     const el = root.current;
     if (!el) return;
     if (motion === 'off') {
       run.current++;
-      show((r) => r.to);
+      show((s) => s.to);
       return;
     }
-    if (played.current || typeof IntersectionObserver === 'undefined') return;
-    show((r) => r.from);
+    if (played.current || typeof IntersectionObserver === 'undefined' || matchMedia(SMALL).matches) return;
+    show((s) => s.from);
+    // Any part of the board inside the middle 70 percent of the viewport counts as seen; a visible-fraction
+    // threshold could never be reached on a short screen.
     const io = new IntersectionObserver(
       (entries) => {
-        if (!entries.some((e) => e.isIntersecting)) return;
-        io.disconnect();
+        if (played.current || !entries.some((e) => e.isIntersecting)) return;
         played.current = true;
+        io.disconnect();
         void play();
       },
-      { threshold: 0.6 },
+      { rootMargin: '-15% 0px -15% 0px' },
     );
     io.observe(el);
     return () => {
       io.disconnect();
-      if (!played.current) show((r) => r.to);
+      if (!played.current) show((s) => s.to);
     };
   }, [motion, play, show]);
 
@@ -116,37 +137,46 @@ export function StatusBoard({ rows, hint }: { rows: readonly BoardRow[]; hint: R
       </div>
       <ul className={styles.rows}>
         {rows.map((r) => {
-          const final = PROCESS_STATES[r.to];
+          const final = r.status ? PROCESS_STATES[r.status.to] : null;
           return (
-            <li key={r.id} className={styles.row} data-row={r.id} data-state={r.to}>
+            <li key={r.id} className={styles.row} data-row={r.id} data-state={r.status ? r.status.to : 'running'}>
               <span className={styles.dot} aria-hidden="true" />
               <span className={styles.name}>{r.name}</span>
-              <code className={styles.proc}>{r.process}</code>
+              <span className={styles.proc}>
+                <code>{r.process}</code>
+                {r.status ? <span className={styles.src}>status {r.status.source}</span> : null}
+              </span>
               <span className={styles.state}>
-                <span className="sr-only">{final.label}</span>
-                <span className={styles.word} aria-hidden="true">
-                  {Array.from({ length: CELLS }, (_, i) => {
-                    const ch = final.label[i] ?? ' ';
-                    return (
-                      <span key={i} className="fl" data-fl data-ch={ch}>
-                        <span className="h t">
-                          <b>{ch === ' ' ? '' : ch}</b>
-                        </span>
-                        <span className="h u">
-                          <b>{ch === ' ' ? '' : ch}</b>
-                        </span>
-                      </span>
-                    );
-                  })}
-                </span>
+                {final ? (
+                  <>
+                    <span className="sr-only">{final.label}</span>
+                    <span className={styles.word} aria-hidden="true">
+                      {Array.from({ length: CELLS }, (_, i) => {
+                        const ch = final.label[i] ?? ' ';
+                        return (
+                          <span key={i} className="fl" data-fl data-ch={ch}>
+                            <span className="h t">
+                              <b>{ch === ' ' ? '' : ch}</b>
+                            </span>
+                            <span className="h u">
+                              <b>{ch === ' ' ? '' : ch}</b>
+                            </span>
+                          </span>
+                        );
+                      })}
+                    </span>
+                  </>
+                ) : (
+                  <span className={styles.running}>Running</span>
+                )}
               </span>
             </li>
           );
         })}
       </ul>
       <div className={styles.foot}>
-        <button type="button" className={styles.replay} onClick={() => void play()} disabled={playing}>
-          Replay sample
+        <button type="button" className={styles.replay} onClick={onPlay} aria-disabled={playing}>
+          {started ? 'Replay sample' : 'Play sample'}
         </button>
       </div>
       <p className="sr-only" role="status" aria-live="polite">

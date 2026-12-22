@@ -3,14 +3,14 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { readMotion } from '@/lib/prefs';
 import {
+  clamp01,
   easeInOut,
   fractionForKey,
-  fractionFromPointer,
-  percent,
+  fromValue,
   pressedSide,
+  toValue,
   TOGGLE_MS,
   valueText,
-  clamp01,
   type Side,
 } from './compare-math';
 import styles from './Compare.module.css';
@@ -18,106 +18,93 @@ import styles from './Compare.module.css';
 type Props = { before: ReactNode; after: ReactNode };
 
 /**
- * Wipe between two panes that are both server-rendered. The state lives in one CSS variable (`--f`) and a few
- * attributes that are written straight to the DOM, so dragging causes no React renders. Without JS the divider
- * rests at 50 percent and shows half of each pane; with motion off (toggle or OS) the CSS shows the two panes
- * side by side and hides the divider and the buttons.
+ * Wipe between two server-rendered panes. The accessible control is a native `<input type="range">` laid over
+ * the picture (pointer, touch and keyboard behaviour come from the browser; `touch-action: pan-y` keeps vertical
+ * scrolling). The divider is drawn from one CSS variable (`--f`), written straight to the DOM, so dragging
+ * causes no React renders. Before and After are a radio group that animates the divider. Without JS (or with
+ * motion off) the CSS shows the two panes side by side and hides the range and the radios.
  */
 export function CompareSlider({ before, after }: Props) {
   const box = useRef<HTMLDivElement>(null);
-  const handle = useRef<HTMLDivElement>(null);
-  const buttons = useRef<HTMLDivElement>(null);
-  const state = useRef({ f: 0.5, raf: 0, drag: false });
+  const range = useRef<HTMLInputElement>(null);
+  const group = useRef<HTMLFieldSetElement>(null);
+  const state = useRef<{ f: number; raf: number; target: Side | null }>({ f: 0.5, raf: 0, target: null });
 
   useEffect(() => {
     const el = box.current;
-    const h = handle.current;
-    const seg = buttons.current;
-    if (!el || !h || !seg) return;
+    const input = range.current;
+    const fs = group.current;
+    if (!el || !input || !fs) return;
     const s = state.current;
+    const radios = [...fs.querySelectorAll<HTMLInputElement>('input[type=radio]')];
 
     const paint = () => {
       el.style.setProperty('--f', s.f.toFixed(4));
-      h.setAttribute('aria-valuenow', String(percent(s.f)));
-      h.setAttribute('aria-valuetext', valueText(s.f));
-      const pressed = pressedSide(s.f);
-      seg.querySelectorAll<HTMLButtonElement>('button[data-side]').forEach((b) => {
-        b.setAttribute('aria-pressed', String(b.dataset.side === pressed));
-      });
+      input.setAttribute('aria-valuetext', valueText(s.f));
+      // While the divider travels to an end, the radio that was chosen stays chosen.
+      const side = s.target ?? pressedSide(s.f);
+      for (const r of radios) r.checked = r.value === side;
     };
     const set = (f: number) => {
       s.f = clamp01(f);
+      input.value = String(toValue(s.f));
       paint();
     };
     const stop = () => {
       cancelAnimationFrame(s.raf);
       s.raf = 0;
+      s.target = null;
     };
     const animate = (to: number) => {
       stop();
-      if (readMotion() === 'off') return set(to);
+      s.target = to === 1 ? 'before' : 'after';
+      if (readMotion() === 'off') {
+        set(to);
+        s.target = null;
+        return;
+      }
       const from = s.f;
       const t0 = performance.now();
       const step = (now: number) => {
         const t = clamp01((now - t0) / TOGGLE_MS);
         set(from + (to - from) * easeInOut(t));
-        s.raf = t < 1 ? requestAnimationFrame(step) : 0;
+        if (t < 1) s.raf = requestAnimationFrame(step);
+        else {
+          s.raf = 0;
+          s.target = null;
+          paint();
+        }
       };
       s.raf = requestAnimationFrame(step);
     };
-    const at = (e: PointerEvent) => {
-      const r = el.getBoundingClientRect();
-      return fractionFromPointer(e.clientX, r.left, r.width);
-    };
 
-    const down = (e: PointerEvent) => {
-      // Touch starts a drag only on the handle, so a swipe over the picture still scrolls the page.
-      const onHandle = h.contains(e.target as Node);
-      if (e.pointerType === 'touch' && !onHandle) return;
-      if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const onInput = () => {
       stop();
-      s.drag = true;
-      try {
-        (onHandle ? h : el).setPointerCapture(e.pointerId);
-      } catch {
-        // Capture can fail for a pointer that has already ended; the drag simply stops.
-      }
-      set(at(e));
-      if (onHandle) h.focus({ preventScroll: true });
+      s.f = fromValue(Number(input.value));
+      paint();
     };
-    const move = (e: PointerEvent) => {
-      if (s.drag) set(at(e));
-    };
-    const up = () => {
-      s.drag = false;
-    };
-    const key = (e: KeyboardEvent) => {
+    // Arrows and Page keys move by 5 and 20 percent instead of a thousandth; Home and End stay native.
+    const onKey = (e: KeyboardEvent) => {
       const next = fractionForKey(e.key, s.f);
       if (next === null) return;
       e.preventDefault();
       stop();
       set(next);
     };
-    const click = (e: MouseEvent) => {
-      const b = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-side]');
-      if (b) animate((b.dataset.side as Side) === 'before' ? 1 : 0);
+    const onChange = (e: Event) => {
+      const r = e.target as HTMLInputElement;
+      if (r.checked) animate((r.value as Side) === 'before' ? 1 : 0);
     };
 
-    el.addEventListener('pointerdown', down);
-    el.addEventListener('pointermove', move);
-    el.addEventListener('pointerup', up);
-    el.addEventListener('pointercancel', up);
-    h.addEventListener('keydown', key);
-    seg.addEventListener('click', click);
+    input.addEventListener('input', onInput);
+    input.addEventListener('keydown', onKey);
+    fs.addEventListener('change', onChange);
     paint();
     return () => {
       stop();
-      el.removeEventListener('pointerdown', down);
-      el.removeEventListener('pointermove', move);
-      el.removeEventListener('pointerup', up);
-      el.removeEventListener('pointercancel', up);
-      h.removeEventListener('keydown', key);
-      seg.removeEventListener('click', click);
+      input.removeEventListener('input', onInput);
+      input.removeEventListener('keydown', onKey);
+      fs.removeEventListener('change', onChange);
     };
   }, []);
 
@@ -126,29 +113,32 @@ export function CompareSlider({ before, after }: Props) {
       <div ref={box} className={styles.cmp} data-compare>
         <div className={styles.after}>{after}</div>
         <div className={styles.before}>{before}</div>
-        <div
-          ref={handle}
-          className={styles.handle}
-          role="slider"
-          tabIndex={0}
-          aria-orientation="horizontal"
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={50}
-          aria-valuetext="50 percent plain terminal, 50 percent Seyal"
-          aria-label="Before and after divider. Left of it is a plain terminal, right of it is Seyal"
-        >
-          <i aria-hidden="true" />
+        <div className={styles.handle} aria-hidden="true">
+          <i />
         </div>
+        <input
+          ref={range}
+          className={styles.range}
+          type="range"
+          min={0}
+          max={1000}
+          step={1}
+          defaultValue={500}
+          aria-label="Before and after divider. Left of it is a plain terminal, right of it is Seyal"
+          aria-valuetext="50 percent plain terminal, 50 percent Seyal"
+        />
       </div>
-      <div ref={buttons} className={styles.seg} role="group" aria-label="Show the plain terminal or Seyal">
-        <button type="button" data-side="before" aria-pressed="false">
-          Before
-        </button>
-        <button type="button" data-side="after" aria-pressed="false">
-          After
-        </button>
-      </div>
+      <fieldset ref={group} className={styles.seg}>
+        <legend className="sr-only">Show the plain terminal or Seyal</legend>
+        <label>
+          <input type="radio" name="compare-side" value="before" />
+          <span>Before</span>
+        </label>
+        <label>
+          <input type="radio" name="compare-side" value="after" />
+          <span>After</span>
+        </label>
+      </fieldset>
     </>
   );
 }

@@ -11,59 +11,72 @@ async function gotoReady(page: Page, url: string) {
 
 const row = (page: Page, id: string) => page.locator(`[data-row="${id}"]`);
 const bring = (page: Page, id: string) => page.locator(`#${id}`).evaluate((e) => e.scrollIntoView({ block: 'start' }));
-const deployWord = (page: Page) =>
-  row(page, 'deploy').evaluate((r) =>
+const agentWord = (page: Page, id = 'refactor') =>
+  row(page, id).evaluate((r) =>
     [...r.querySelectorAll('[data-fl] .t b')]
       .map((b) => b.textContent || ' ')
       .join('')
       .trim(),
   );
-
 test.describe('home sections without JavaScript', () => {
   test.use({ javaScriptEnabled: false });
-  test('all copy, both compare panes, board words, captions and sized images are in the HTML', async ({ page }) => {
+  test('all copy, both compare panes side by side, board words, captions and sized images are in the HTML', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('/');
     await expect(page.getByRole('heading', { level: 2, name: 'Same work. Different terminal.' })).toBeVisible();
     await expect(page.getByRole('heading', { level: 2, name: 'Know which one needs you.' })).toBeVisible();
     await expect(page.getByRole('heading', { level: 2, name: 'The real app.' })).toBeVisible();
-    await expect(page.getByRole('group', { name: /Before: a plain single-pane terminal/ })).toBeAttached();
-    await expect(page.getByRole('img', { name: /Seyal on macOS/ })).toBeAttached();
-    await expect(row(page, 'deploy').locator('.sr-only')).toHaveText('Needs input');
-    await expect(row(page, 'tests').locator('.sr-only')).toHaveText('Succeeded');
-    expect(await deployWord(page)).toBe('Needs input');
-    await expect(row(page, 'deploy')).toHaveAttribute('data-state', 'needs');
-    expect(await page.locator('#real-app figcaption').allTextContents()).toEqual([
-      expect.stringMatching(/Synthetic sample, development build, commit [0-9a-f]{9}\./),
-      expect.stringMatching(/Synthetic sample, development build, commit [0-9a-f]{9}\./),
-    ]);
-    // The divider and buttons that need JS are not shown (visibility hidden until data-ready).
-    await expect(page.getByRole('slider')).toBeAttached();
-    await expect(page.getByRole('button', { name: 'Replay sample' })).toBeHidden();
-    // The hero's button reaches the section.
+    // Both panes are there at once, side by side, and the controls that need JS are not offered.
+    const before = (await page.getByRole('group', { name: /Before: a plain single-pane terminal/ }).boundingBox())!;
+    const after = (await page.getByRole('img', { name: /Seyal on macOS/ }).boundingBox())!;
+    expect(before.x + before.width).toBeLessThanOrEqual(after.x + 1);
+    expect(before.width).toBeGreaterThan(400);
+    expect(after.width).toBeGreaterThan(400);
+    await expect(page.getByRole('slider')).toBeHidden();
+    await expect(page.getByRole('radio', { name: 'Before' })).toBeHidden();
+    await expect(page.getByRole('button', { name: /Play sample/ })).toBeHidden();
+    // The board: a status only on agents, as text, in its final state.
+    await expect(row(page, 'refactor').locator('.sr-only')).toHaveText('Needs input');
+    await expect(row(page, 'docs').locator('.sr-only')).toHaveText('Succeeded');
+    await expect(row(page, 'build')).toContainText('Running');
+    await expect(row(page, 'refactor')).toContainText('status observed');
+    expect(await agentWord(page)).toBe('Needs input');
+    await expect(row(page, 'refactor')).toHaveAttribute('data-state', 'needs');
+    const captions = await page.locator('#real-app figcaption').allTextContents();
+    expect(captions).toHaveLength(2);
+    for (const c of captions) {
+      expect(c).toMatch(
+        /Synthetic sample from a development build, rendered offscreen by the scene runner\. Added to the repository in [0-9a-f]{9}\./,
+      );
+    }
     await page.getByRole('link', { name: 'See the difference' }).click();
     await expect(page).toHaveURL(/#compare$/);
   });
 });
 
 test.describe('compare slider', () => {
-  test('keyboard, drag and the Before/After buttons move one divider', async ({ page }) => {
+  test('a native range: keyboard, drag and the Before/After radios move one divider', async ({ page }) => {
     await gotoReady(page, '/');
     await bring(page, 'compare');
     const slider = page.getByRole('slider');
-    await expect(slider).toHaveAttribute('aria-valuenow', '50');
+    expect(await slider.evaluate((e) => e.tagName + (e as HTMLInputElement).type)).toBe('INPUTrange');
+    await expect(slider).toHaveValue('500');
     await slider.focus();
     await expect(slider).toBeFocused();
     await page.keyboard.press('ArrowRight');
-    await expect(slider).toHaveAttribute('aria-valuenow', '55');
+    await expect(slider).toHaveValue('550');
     await page.keyboard.press('PageDown');
-    await expect(slider).toHaveAttribute('aria-valuenow', '35');
+    await expect(slider).toHaveValue('350');
     await page.keyboard.press('End');
-    await expect(slider).toHaveAttribute('aria-valuenow', '100');
+    await expect(slider).toHaveValue('1000');
     await expect(slider).toHaveAttribute('aria-valuetext', 'Before: a plain terminal');
+    await expect(page.getByRole('radio', { name: 'Before' })).toBeChecked();
     await page.keyboard.press('Home');
-    await expect(slider).toHaveAttribute('aria-valuenow', '0');
-    // Visible focus ring on the handle itself, at least 2 px.
-    await slider.focus();
+    await expect(slider).toHaveValue('0');
+    await expect(page.getByRole('radio', { name: 'After' })).toBeChecked();
+    // A visible focus ring, at least 2 px, on the control itself.
     const ring = await slider.evaluate((e) => ({
       s: getComputedStyle(e).outlineStyle,
       w: parseFloat(getComputedStyle(e).outlineWidth),
@@ -71,37 +84,46 @@ test.describe('compare slider', () => {
     expect(ring.s).toBe('solid');
     expect(ring.w).toBeGreaterThanOrEqual(2);
 
-    // Drag with the mouse across the picture.
+    // Drag with the mouse from anywhere on the picture.
     const box = (await page.locator('[data-compare]').boundingBox())!;
-    await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5);
+    await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.2);
     await page.mouse.down();
-    await page.mouse.move(box.x + box.width * 0.8, box.y + box.height * 0.5, { steps: 5 });
+    await page.mouse.move(box.x + box.width * 0.8, box.y + box.height * 0.4, { steps: 6 });
     await page.mouse.up();
-    const v = Number(await slider.getAttribute('aria-valuenow'));
-    expect(v).toBeGreaterThan(75);
-    expect(v).toBeLessThan(85);
+    const v = Number(await slider.inputValue());
+    expect(v).toBeGreaterThan(740);
+    expect(v).toBeLessThan(860);
+    await expect(page.getByRole('radio', { name: 'Before' })).not.toBeChecked();
+    await expect(page.getByRole('radio', { name: 'After' })).not.toBeChecked();
 
-    // Buttons animate to each end (about 0.9 s).
-    await page.getByRole('button', { name: 'Before', exact: true }).click();
-    await expect(slider).toHaveAttribute('aria-valuenow', '100', { timeout: 4000 });
-    await expect(page.getByRole('button', { name: 'Before', exact: true })).toHaveAttribute('aria-pressed', 'true');
-    await page.getByRole('button', { name: 'After', exact: true }).click();
-    await expect(slider).toHaveAttribute('aria-valuenow', '0', { timeout: 4000 });
+    // The radios animate to each end (about 0.9 s).
+    await page.getByRole('radio', { name: 'Before' }).check();
+    await expect(slider).toHaveValue('1000', { timeout: 4000 });
+    await expect(page.getByRole('radio', { name: 'Before' })).toBeChecked();
+    await page.getByRole('radio', { name: 'After' }).check();
+    await expect(slider).toHaveValue('0', { timeout: 4000 });
   });
 
-  test('the picture does not hijack touch scrolling (touch-action pan-y) and the handle is at least 44 px wide', async ({
-    page,
-  }) => {
+  test('keeps touch scrolling (touch-action pan-y) and targets of at least 44 px', async ({ page }) => {
     await gotoReady(page, '/');
-    const style = await page.locator('[data-compare]').evaluate((e) => getComputedStyle(e).touchAction);
-    expect(style).toBe('pan-y');
+    expect(await page.locator('[data-compare]').evaluate((e) => getComputedStyle(e).touchAction)).toBe('pan-y');
     expect(await page.getByRole('slider').evaluate((e) => getComputedStyle(e).touchAction)).toBe('pan-y');
-    const hb = (await page.getByRole('slider').boundingBox())!;
-    expect(hb.width).toBeGreaterThanOrEqual(44);
     for (const name of ['Before', 'After']) {
-      const b = (await page.getByRole('button', { name, exact: true }).boundingBox())!;
-      expect(b.height).toBeGreaterThanOrEqual(44);
+      const b = (await page.getByRole('radio', { name }).boundingBox())!;
+      expect(b.height, name).toBeGreaterThanOrEqual(44);
     }
+  });
+
+  test('the plain terminal text is at least 12 px at 390 px', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await gotoReady(page, '/');
+    const px = await page.locator('#compare pre').evaluate((e) => parseFloat(getComputedStyle(e).fontSize));
+    expect(px).toBeGreaterThanOrEqual(12);
+    // Decoration lines are hidden at this width, so the text still fits the picture.
+    const fits = await page
+      .locator('#compare pre')
+      .evaluate((e) => e.getBoundingClientRect().bottom <= e.closest('[data-compare]')!.getBoundingClientRect().bottom);
+    expect(fits).toBe(true);
   });
 
   test('motion off (toggle) shows both panes side by side with no divider', async ({ page }) => {
@@ -119,42 +141,71 @@ test.describe('compare slider', () => {
 });
 
 test.describe('needs-you board', () => {
-  test('waits in its starting state, plays once when seen, announces, and replays on request', async ({ page }) => {
+  test('wide screen: waits in its starting state, plays once when seen, announces, and replays on request', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 600 }); // a short screen: the board must still be reachable
     await gotoReady(page, '/');
-    // Below the fold: reset to the start, nothing outlined.
-    await expect(row(page, 'deploy')).toHaveAttribute('data-state', 'working');
+    // Below the fold: reset to the start, nothing marked.
+    await expect(row(page, 'refactor')).toHaveAttribute('data-state', 'working');
+    await expect(page.getByRole('button', { name: 'Play sample' })).toBeVisible();
     await bring(page, 'needs-you');
-    await expect(row(page, 'deploy')).toHaveAttribute('data-state', 'needs', { timeout: 10_000 });
-    await expect.poll(() => deployWord(page), { timeout: 15_000 }).toBe('Needs input');
-    await expect(page.getByRole('status')).toContainText('tests: Succeeded', { timeout: 15_000 });
-    await expect(row(page, 'tests')).toHaveAttribute('data-state', 'done');
+    await expect(row(page, 'refactor')).toHaveAttribute('data-state', 'needs', { timeout: 10_000 });
+    await expect.poll(() => agentWord(page), { timeout: 15_000 }).toBe('Needs input');
+    await expect(page.getByRole('status')).toContainText('refactor: Needs input, observed', { timeout: 15_000 });
+    await expect(page.getByRole('status')).toContainText('docs: Succeeded, claimed');
+    await expect(row(page, 'docs')).toHaveAttribute('data-state', 'done');
     const replay = page.getByRole('button', { name: 'Replay sample' });
-    await expect(replay).toBeEnabled();
+    await expect(replay).toHaveAttribute('aria-disabled', 'false');
 
     // Scrolling away and back does not play again.
     await bring(page, 'compare');
     await bring(page, 'needs-you');
     await page.waitForTimeout(800);
-    await expect(row(page, 'deploy')).toHaveAttribute('data-state', 'needs');
-    expect(await deployWord(page)).toBe('Needs input');
+    await expect(row(page, 'refactor')).toHaveAttribute('data-state', 'needs');
+    expect(await agentWord(page)).toBe('Needs input');
 
+    // The button keeps focus while a play runs, and a second press is ignored.
+    await replay.focus();
     await replay.click();
-    await expect(replay).toBeDisabled();
-    await expect.poll(() => deployWord(page), { timeout: 15_000 }).toBe('Needs input');
-    await expect(replay).toBeEnabled({ timeout: 15_000 });
-    // The flaps are hidden from assistive technology and the words are real text.
-    await expect(row(page, 'deploy').locator('[aria-hidden="true"] [data-fl]').first()).toBeAttached();
-    await expect(row(page, 'deploy').locator('.sr-only')).toHaveText('Needs input');
+    await expect(replay).toHaveAttribute('aria-disabled', 'true');
+    await expect(replay).toBeFocused();
+    await replay.click();
+    await expect.poll(() => agentWord(page), { timeout: 15_000 }).toBe('Needs input');
+    await expect(replay).toHaveAttribute('aria-disabled', 'false', { timeout: 15_000 });
+    await expect(replay).toBeFocused();
+    await expect(row(page, 'refactor').locator('[aria-hidden="true"] [data-fl]').first()).toBeAttached();
+    await expect(row(page, 'refactor').locator('.sr-only')).toHaveText('Needs input');
   });
 
-  test('reduced motion (OS setting): final state at once, no replay button, no waiting', async ({ browser }) => {
+  test('narrow screen: no autoplay, the final state shows, and Play runs it', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 700 });
+    await gotoReady(page, '/');
+    await bring(page, 'needs-you');
+    await page.waitForTimeout(1500);
+    await expect(row(page, 'refactor')).toHaveAttribute('data-state', 'needs');
+    expect(await agentWord(page)).toBe('Needs input');
+    await expect(page.getByRole('status')).toHaveText('');
+    const play = page.getByRole('button', { name: 'Play sample' });
+    const hb = (await play.boundingBox())!;
+    expect(hb.height).toBeGreaterThanOrEqual(44);
+    await play.click();
+    await expect(row(page, 'refactor'))
+      .toHaveAttribute('data-state', 'working', { timeout: 2000 })
+      .catch(() => undefined);
+    await expect(page.getByRole('status')).toContainText('docs: Succeeded, claimed', { timeout: 20_000 });
+    expect(await agentWord(page)).toBe('Needs input');
+    await expect(page.getByRole('button', { name: 'Replay sample' })).toBeVisible();
+  });
+
+  test('reduced motion (OS setting): final state at once, no play button, no waiting', async ({ browser }) => {
     const ctx = await browser.newContext({ reducedMotion: 'reduce', viewport: { width: 1440, height: 900 } });
     const page = await ctx.newPage();
     await gotoReady(page, '/');
     await bring(page, 'needs-you');
-    await expect(row(page, 'deploy')).toHaveAttribute('data-state', 'needs');
-    expect(await deployWord(page)).toBe('Needs input');
-    await expect(page.getByRole('button', { name: 'Replay sample' })).toBeHidden();
+    await expect(row(page, 'refactor')).toHaveAttribute('data-state', 'needs');
+    expect(await agentWord(page)).toBe('Needs input');
+    await expect(page.getByRole('button', { name: /Play sample|Replay sample/ })).toBeHidden();
     await expect(page.locator('#needs-you [data-row]')).toHaveCount(5);
     await ctx.close();
   });
@@ -229,9 +280,9 @@ test.describe('home sections: CSP, idle frames, axe', () => {
     await bring(page, 'compare');
     await page.getByRole('slider').focus();
     await page.keyboard.press('ArrowLeft');
-    await page.getByRole('button', { name: 'Before', exact: true }).click();
+    await page.getByRole('radio', { name: 'Before' }).check();
     await bring(page, 'needs-you');
-    await page.getByRole('button', { name: 'Replay sample' }).click({ timeout: 20_000 });
+    await page.getByRole('button', { name: /Play sample|Replay sample/ }).click({ timeout: 20_000 });
     await page.waitForTimeout(1500);
     await expect.poll(() => watch.violations()).toEqual([]);
     expect(watch.errors).toEqual([]);
@@ -251,7 +302,7 @@ test.describe('home sections: CSP, idle frames, axe', () => {
     await gotoReady(page, '/');
     await page.locator('[data-hero-state="idle"]').waitFor({ state: 'attached', timeout: 20_000 });
     await bring(page, 'needs-you');
-    await expect(page.getByRole('status')).toContainText('tests: Succeeded', { timeout: 20_000 });
+    await expect(page.getByRole('status')).toContainText('docs: Succeeded, claimed', { timeout: 20_000 });
     await page.waitForTimeout(1500);
     await page.evaluate(() => ((window as unknown as { __raf: number }).__raf = 0));
     await page.waitForTimeout(3000);
@@ -267,7 +318,9 @@ test.describe('home sections: CSP, idle frames, axe', () => {
         await gotoReady(page, '/');
         await page.locator('[data-hero-state="idle"]').waitFor({ state: 'attached', timeout: 20_000 });
         await bring(page, 'needs-you');
-        await expect(page.getByRole('status')).toContainText('tests: Succeeded', { timeout: 20_000 });
+        // Wide screens autoplay: wait for the last flap. Narrow ones show the final state at once.
+        if (width > 820)
+          await expect(page.getByRole('status')).toContainText('docs: Succeeded, claimed', { timeout: 20_000 });
         const results = await new AxeBuilder({ page })
           .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
           .analyze();

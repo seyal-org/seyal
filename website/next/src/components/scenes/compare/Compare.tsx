@@ -25,7 +25,7 @@ export function Compare() {
           <div role="group" aria-label="Before: a plain single-pane terminal" className={styles.plain}>
             <pre>
               {PLAIN_TERMINAL.map((l, i) => (
-                <span key={i} className={styles[l.t]}>
+                <span key={i} className={[styles[l.t], l.extra ? styles.extra : ''].filter(Boolean).join(' ')}>
                   {l.t === 'prompt' ? <span className={styles.pt}>$ </span> : null}
                   {l.text}
                   {'\n'}
@@ -41,7 +41,7 @@ export function Compare() {
           <div className={styles.shot}>
             <AppPicture
               id={SHOT}
-              alt="Seyal on macOS. A sidebar lists four tabs: deploy marked Needs input, editor marked Working, tests marked Succeeded. A side panel lists the same three processes with their states."
+              alt="Seyal on macOS. The sidebar lists four tabs: Home, then deploy marked Needs input, editor marked Working and tests marked Succeeded. Its Agents and processes list and the Activity panel on the right show the same three with their states."
               sizes="(min-width: 1280px) 1240px, (min-width: 701px) 94vw, 100vw"
               className={styles.img}
             />
@@ -50,8 +50,8 @@ export function Compare() {
         }
       />
       <p className={section.note}>
-        Before is a generic plain terminal, drawn here. After is a capture of Seyal, not retouched. {captionFor(image)}{' '}
-        Drag the divider, or focus it and use the arrow keys.
+        Before is a generic plain terminal, drawn here. After is a capture of Seyal, resized and otherwise unchanged.{' '}
+        {captionFor(image)} Drag the divider, or focus it and use the arrow keys.
       </p>
     </section>
   );

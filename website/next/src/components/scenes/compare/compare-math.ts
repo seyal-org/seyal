@@ -1,10 +1,10 @@
 // Pure helpers for the before/after slider. `f` is the share of the width that shows "Before" (0 to 1).
 export const clamp01 = (v: number): number => Math.min(1, Math.max(0, v));
 
-/** Divider position for a pointer at `clientX` over a box starting at `left` with `width` pixels. */
-export function fractionFromPointer(clientX: number, left: number, width: number): number {
-  return width > 0 ? clamp01((clientX - left) / width) : 0.5;
-}
+/** The native range input runs 0 to RANGE, so a pointer drag moves the divider about a pixel at a time. */
+export const RANGE = 1000;
+export const toValue = (f: number): number => Math.round(clamp01(f) * RANGE);
+export const fromValue = (v: number): number => clamp01(v / RANGE);
 
 const STEPS: Readonly<Record<string, number>> = {
   ArrowLeft: -0.05,
@@ -15,10 +15,8 @@ const STEPS: Readonly<Record<string, number>> = {
   PageUp: 0.2,
 };
 
-/** New divider position for a key, or null when the key is not one the slider handles. */
+/** Position for an arrow or page key (5 and 20 percent). Home and End are left to the native input. */
 export function fractionForKey(key: string, f: number): number | null {
-  if (key === 'Home') return 0;
-  if (key === 'End') return 1;
   const step = STEPS[key];
   return step === undefined ? null : clamp01(f + step);
 }
@@ -33,7 +31,7 @@ export function valueText(f: number): string {
 }
 
 export type Side = 'before' | 'after';
-/** Which button reads as pressed: only when the divider rests at an end. */
+/** Which option reads as chosen: only when the divider rests at an end. */
 export function pressedSide(f: number): Side | null {
   const v = percent(f);
   return v >= 99 ? 'before' : v <= 1 ? 'after' : null;

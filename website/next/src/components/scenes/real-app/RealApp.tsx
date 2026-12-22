@@ -9,7 +9,7 @@ const SHOTS = [
     id: 'tabs-agent',
     depth: 18,
     alt: 'The Seyal window. A sidebar lists two tabs and one process named builder marked Needs input. The terminal pane has an amber outline and shows the output Darwin arm64.',
-    note: 'The pane that needs input gets an amber outline.',
+    note: 'A pane marked Needs input is drawn with an amber outline.',
   },
   {
     id: 'light-theme',
@@ -19,13 +19,13 @@ const SHOTS = [
   },
 ] as const;
 
-/** "The real app": unretouched captures with the commit they were rendered at. Parallax is CSS-only depth. */
+/** "The real app": captures that are only resized, each with the commit that added it to the repository. Parallax is CSS-only depth. */
 export function RealApp() {
   return (
     <section id="real-app" className={section.section} aria-labelledby="real-app-title">
       <header className={section.head}>
         <h2 id="real-app-title">The real app.</h2>
-        <p>Captures of Seyal on macOS, not retouched.</p>
+        <p>Captures of Seyal on macOS, resized and otherwise unchanged.</p>
       </header>
       <Parallax className={styles.grid}>
         {SHOTS.map((s) => (

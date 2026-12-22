@@ -1,0 +1,10 @@
+.chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface-tray);
+  color: var(--text-primary);
+  font: 600 0.78rem / 1.4 var(--sans);
+}

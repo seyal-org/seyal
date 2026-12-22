@@ -29,6 +29,10 @@
 .board {
   --flap-a: #262831;
   --flap-b: #1a1b21;
+  /* The flaps are a dark physical object in both themes, so their words use the dark-theme status colours. */
+  --flap-working: #82a6ff;
+  --flap-needs: #ffb246;
+  --flap-done: #5fd07a;
   --needs-line: var(--status-needs);
   min-width: 0;
   max-width: 640px;
@@ -100,15 +104,22 @@
   outline-offset: -2px;
   transition: outline-color 0.25s;
   --tone: var(--status-working);
+  --flap-tone: var(--flap-working);
 }
 
 .row[data-state='needs'] {
   --tone: var(--status-needs);
+  --flap-tone: var(--flap-needs);
   outline-color: var(--needs-line);
 }
 
 .row[data-state='done'] {
   --tone: var(--status-done);
+  --flap-tone: var(--flap-done);
+}
+
+.row[data-state='running'] {
+  --tone: var(--status-idle);
 }
 
 .dot {
@@ -124,9 +135,23 @@
 }
 
 .proc {
-  font: 400 0.85rem / 1.3 var(--mono);
+  display: grid;
+  gap: 2px;
   color: var(--text-secondary);
   overflow-wrap: anywhere;
+}
+
+.proc code {
+  font: 400 0.85rem / 1.3 var(--mono);
+}
+
+.src {
+  font-size: 0.78rem;
+}
+
+.running {
+  font: 600 0.9rem / 1 var(--sans);
+  color: var(--text-secondary);
 }
 
 .state {
@@ -137,7 +162,7 @@
 .word {
   display: inline-flex;
   font: 650 1rem / 1 var(--mono);
-  color: var(--tone);
+  color: var(--flap-tone);
 }
 
 .word :global(.fl) {
@@ -182,7 +207,7 @@
   height: 200%;
   font-weight: inherit;
   text-align: center;
-  color: var(--tone);
+  color: var(--flap-tone);
 }
 
 .word :global(.fl .u b),
@@ -245,11 +270,11 @@
   cursor: pointer;
 }
 
-.replay:hover:not(:disabled) {
+.replay:hover:not([aria-disabled='true']) {
   background: var(--surface-hover);
 }
 
-.replay:disabled {
+.replay[aria-disabled='true'] {
   opacity: 0.6;
   cursor: default;
 }

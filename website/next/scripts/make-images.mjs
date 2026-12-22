@@ -2,9 +2,9 @@
 // for the Home page, plus site/images.json (sha256 of every source, size of every output) that the page and
 // the tests read. Output is committed; CI does not run this. Run from website/next:
 //   node scripts/make-images.mjs          (rewrite)     node scripts/make-images.mjs --check   (verify, no writes)
-// Needs sharp. It is not a dependency of this package: it is next's optional dependency (already in the
-// lockfile, with its LGPL libvips binaries covered by scripts/npm-license-exceptions.toml), installed by
-// `npm ci` on macOS and Linux. Nothing here ships to browsers. Encoders run single-threaded settings
+// Needs sharp, a pinned devDependency (0.35.6; its LGPL libvips binaries are covered by
+// scripts/npm-license-exceptions.toml). It is loaded only here, never by the site build, and nothing ships to
+// browsers. Encoders run single-threaded settings
 // with fixed quality, so the same inputs give the same bytes with the pinned sharp version.
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
@@ -47,7 +47,7 @@ try {
   sharp = (await import('sharp')).default;
 } catch {
   console.error(
-    "sharp is not installed. Run `npm ci` in website/next on macOS or Linux (it is next's optional dependency).",
+    "sharp is not installed. Run `npm ci` in website/next.",
   );
   process.exit(1);
 }

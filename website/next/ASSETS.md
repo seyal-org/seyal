@@ -23,10 +23,11 @@ Not yet generated: the per-page Open Graph images (slice 8).
 
 ## Home screenshots (slice 4)
 
-Unretouched captures from `docs/screens/` (synthetic content from the offscreen scene runner, `docs/screens/capture.sh`; the
+Captures, resized and otherwise unchanged, from `docs/screens/` (synthetic content from the offscreen scene runner, `docs/screens/capture.sh`; the
 source files are the repository's own, Apache-2.0). They are resized, not edited, to three widths (640, 1280, 1920 px) and
 three formats (AVIF, WebP, JPEG fallback) by one deterministic script. The page captions them
-"Synthetic sample, development build, commit <sha>", where the sha is the commit that last changed the source file.
+"Synthetic sample from a development build, rendered offscreen by the scene runner. Added to the repository in <sha>", where the sha
+is the commit that last changed the source file (`git log -1 -- <file>`), not the build that rendered it.
 
 Convert (dev time only; CI does not run it; the outputs and `site/images.json` are committed):
 
@@ -36,8 +37,10 @@ node scripts/make-images.mjs            # rewrite
 node scripts/make-images.mjs --check    # verify the committed files are byte-identical to a fresh conversion
 ```
 
-The script uses `sharp`, which is `next`'s optional dependency (no new dependency; its libvips licence exception is in
-`scripts/npm-license-exceptions.toml`). Fixed encoder settings: AVIF q70 effort 6 4:4:4, WebP q88 effort 6, JPEG q84 mozjpeg
+The script uses `sharp`, an exact-pinned devDependency (0.35.6, Apache-2.0; its libvips binaries are LGPL and covered by
+the dated exceptions in `scripts/npm-license-exceptions.toml`). Only the script loads it; the site build and the browser never do.
+`--check` was verified byte-identical on macOS (arm64) only; encoder output can differ on another platform or sharp version,
+so CI does not run it. Regenerate on macOS and review the diff when the pin changes. Fixed encoder settings: AVIF q70 effort 6 4:4:4, WebP q88 effort 6, JPEG q84 mozjpeg
 4:4:4, Lanczos3 resize, no metadata.
 
 | Source | sha256 of the source | Outputs | Source commit |

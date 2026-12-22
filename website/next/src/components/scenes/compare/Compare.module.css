@@ -13,6 +13,8 @@
   user-select: none;
   -webkit-user-select: none;
   --f: 0.5;
+  /* divider x, matching where the native range puts the pointer (a 44px thumb stays inside the box) */
+  --x: calc(22px + (100% - 44px) * var(--f));
 }
 
 .after,
@@ -36,7 +38,7 @@
 }
 
 .before {
-  clip-path: inset(0 calc((1 - var(--f)) * 100%) 0 0);
+  clip-path: inset(0 calc(100% - var(--x)) 0 0);
   background: #101114;
   color: #c9cad2;
 }
@@ -45,7 +47,7 @@
   position: absolute;
   inset: 0;
   padding: clamp(12px, 3cqw, 28px);
-  font: 400 clamp(9.5px, 1.4cqw, 17px) / 1.5 var(--mono);
+  font: 400 clamp(12px, 1.4cqw, 17px) / 1.5 var(--mono);
 }
 
 .plain pre {
@@ -100,14 +102,13 @@
   position: absolute;
   top: 0;
   bottom: 0;
-  left: calc(var(--f) * 100%);
+  left: var(--x);
   width: 44px;
   margin-left: -22px;
   z-index: 4;
   display: grid;
   place-items: center;
-  cursor: ew-resize;
-  touch-action: pan-y;
+  pointer-events: none;
 }
 
 .handle::before {
@@ -155,14 +156,60 @@
   transform: rotate(-135deg);
 }
 
-.handle:focus-visible {
+/* The native range sits over the whole picture, invisible; its focus ring is drawn on the box. */
+.range {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  opacity: 0;
+  background: transparent;
+  cursor: ew-resize;
+  touch-action: pan-y;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.range::-webkit-slider-runnable-track {
+  height: 100%;
+  background: transparent;
+}
+
+.range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 44px;
+  height: 44px;
+  background: transparent;
+  border: 0;
+}
+
+.range::-moz-range-track {
+  background: transparent;
+}
+
+.range::-moz-range-thumb {
+  width: 44px;
+  height: 44px;
+  background: transparent;
+  border: 0;
+}
+
+.range:focus-visible {
+  opacity: 1;
+  background: transparent;
   outline: 3px solid #fff;
   outline-offset: -3px;
-  border-radius: 6px;
   box-shadow: inset 0 0 0 6px #0b0f1a;
 }
 
-/* Divider and buttons do nothing until React has attached the handlers (data-ready). */
+.range:focus-visible::-webkit-slider-thumb {
+  opacity: 0;
+}
+
+/* The knob and the radios do nothing until React has attached the handlers (data-ready). */
 :global(html:not([data-ready])) .handle i,
 :global(html:not([data-ready])) .seg {
   visibility: hidden;
@@ -170,34 +217,52 @@
 
 .seg {
   display: inline-flex;
-  margin-top: 18px;
+  margin: 18px 0 0;
   padding: 3px;
   border-radius: 999px;
   background: var(--surface-tray);
   border: 1px solid var(--line);
 }
 
-.seg button {
-  min-height: 44px;
-  font: 600 0.92rem / 1 var(--sans);
-  color: var(--text-secondary);
-  background: transparent;
-  border: 0;
-  border-radius: 999px;
-  padding: 0 22px;
+.seg label {
+  position: relative;
+  display: block;
+}
+
+.seg input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
   cursor: pointer;
 }
 
-.seg button:hover {
+.seg span {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 22px;
+  font: 600 0.92rem / 1 var(--sans);
+  color: var(--text-secondary);
+  border-radius: 999px;
+  pointer-events: none;
+}
+
+.seg label:hover span {
   color: var(--text-primary);
 }
 
-.seg button[aria-pressed='true'] {
+.seg input:checked + span {
   color: #fff;
   background: var(--accent-fill);
 }
 
-/* Motion off: the two panes side by side, no divider, no buttons. */
+.seg input:focus-visible + span {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Motion off (toggle or OS setting) or no JavaScript: the two panes side by side, no divider, no radios. */
 :global(html[data-motion='off']) .cmp {
   aspect-ratio: auto;
   display: grid;
@@ -230,28 +295,80 @@
 }
 
 :global(html[data-motion='off']) .handle,
+:global(html[data-motion='off']) .range,
 :global(html[data-motion='off']) .seg {
   display: none;
 }
 
-@media (max-width: 560px) {
-  .tagB,
-  .tagA {
-    top: 8px;
-    padding: 7px 10px;
-    font-size: 0.75rem;
+@media (scripting: none) {
+  .cmp {
+    aspect-ratio: auto;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 12px;
+    overflow: visible;
+    border: 0;
+    background: none;
+    container-type: normal;
   }
-  .tagB {
-    left: 8px;
+
+  .after,
+  .before {
+    position: relative;
+    inset: auto;
+    aspect-ratio: 16 / 9;
+    border-radius: 12px;
+    overflow: hidden;
+    border: 1px solid #2f3139;
   }
-  .tagA {
-    right: 8px;
+
+  .after {
+    order: 2;
+  }
+
+  .before {
+    order: 1;
+    clip-path: none;
+    container-type: inline-size;
+  }
+
+  .handle,
+  .range,
+  .seg {
+    display: none;
   }
 }
 
 @media (max-width: 700px) {
   :global(html[data-motion='off']) .cmp {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (scripting: none) and (max-width: 700px) {
+  .cmp {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 560px) {
+  .extra {
+    display: none;
+  }
+
+  .tagB,
+  .tagA {
+    top: 8px;
+    padding: 7px 10px;
+    font-size: 0.75rem;
+  }
+
+  .tagB {
+    left: 8px;
+  }
+
+  .tagA {
+    right: 8px;
   }
 }
 

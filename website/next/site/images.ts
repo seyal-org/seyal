@@ -58,7 +58,10 @@ export function appImage(id: AppImageId): AppImage {
   };
 }
 
-/** The caption wording required by docs/screens/README.md conventions and the website plan. */
+/**
+ * Caption wording (PRODUCTION-PLAN section 6f). The commit is the one that added the capture to the repository
+ * (`git log -1 -- <source>`); it is not the build that rendered it, so the text does not say that.
+ */
 export function captionFor(image: AppImage): string {
-  return `Synthetic sample, development build, commit ${image.commit}.`;
+  return `Synthetic sample from a development build, rendered offscreen by the scene runner. Added to the repository in ${image.commit}.`;
 }

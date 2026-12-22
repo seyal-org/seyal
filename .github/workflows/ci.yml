@@ -85,6 +85,8 @@ jobs:
 
   site-e2e:
     # Browser checks for website/next (not deployed, not a required check): CSP, keyboard, palette, axe.
+    # Playwright runs with retries 0 and failOnFlakyTests (playwright.config.ts): a test that passes only on a retry fails.
+    # Home screenshots are not re-encoded here: `node scripts/make-images.mjs --check` is verified on macOS only (ASSETS.md).
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:

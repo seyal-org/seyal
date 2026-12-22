@@ -80,23 +80,32 @@ The copy says "native terminal", not "fast": the plan requires an adjective like
 agents read everything. No server-rendered `style` attribute anywhere; runtime values are set through CSSOM.
 
 - **Compare.** `CompareSlider` (client, route chunk) wraps two server-rendered panes: a generic plain terminal drawn in HTML and
-  the real capture. State is one CSS variable (`--f`) and a few attributes written straight to the DOM (no React renders while
-  dragging). Pointer capture, arrows, Page keys, Home and End; `role="slider"` with `aria-valuenow` and `aria-valuetext`;
-  the Before and After buttons animate it. Touch drags start only on the handle (`touch-action: pan-y` everywhere, so a swipe over the
-  picture scrolls the page). Without JS it rests at 50 percent; motion off (toggle or OS) shows both panes side by side and hides
-  the divider and buttons. The math is in `compare-math.ts`.
-- **Needs you.** `StatusBoard` shows five fixture rows (`site/demos.ts`, validated by `demos-schema.ts`, states from `site/states.ts`).
-  The server renders the final state: the word as real text (`.sr-only`) plus `aria-hidden` flap cells. When the board is first 60 percent
-  visible (and motion is on) the words flip once from Working to Needs input and Succeeded, one cell after another
-  (`lib/splitflap.ts`: pure `planWord`, WAAPI for the physical flip). A `role="status"` line announces the final state once. Replay
-  button; motion off keeps the final state and hides Replay. After the last flap lands nothing runs.
+  the real capture. The accessible control is a native `<input type="range">` laid invisibly over the picture (0 to 1000, so a drag moves
+  about a pixel at a time); arrows and Page keys are overridden to move 5 and 20 percent, Home and End stay native. The divider is
+  drawn from one CSS variable (`--f`) written straight to the DOM, so dragging causes no React renders, and `touch-action: pan-y`
+  keeps vertical scrolling. Before and After are a native radio group that animates it. Without JS (`@media (scripting: none)`) and with
+  motion off (toggle or OS) the CSS shows both panes side by side and hides the range and the radios. Maths: `compare-math.ts`.
+- **Needs you.** `StatusBoard` shows five sample rows (`site/demos.ts`, validated by `demos-schema.ts`, states from `site/states.ts`).
+  What it says follows the docs: Agents & processes lists running programs; a status in words exists only for agents Seyal can tell the
+  state of, observed on the terminal or claimed by the agent or a hook, and each such row says which; builds, tests and logs are shown
+  as "Running" without one. The server renders the final state: for an agent the word as real text (`.sr-only`) plus `aria-hidden`
+  flap cells. On a screen wider than 820 px, with motion on, the words flip once from Working to the final state when the board first
+  enters the middle 70 percent of the viewport (`lib/splitflap.ts`: pure `planWord`, WAAPI for the flip). Narrower screens and motion off
+  show the final state; the Play button runs it. The button uses `aria-disabled` while a play runs, so focus stays. A `role="status"` line
+  announces the final state once. After the last flap lands nothing runs. The flaps use the dark-theme status colours on dark faces in both
+  page themes (checked by `tests/contrast.test.ts`).
 - **Claims.** `site/claims.ts` (schema, registry, chip labels) and `site/claims-check.ts` (the build-fail rules, Node only):
   shipped needs `since` equal to the release pin (none while the pin is a development build), planned only on Release status and
   Changelog, experimental needs `tested` and `notTested`, preview needs "Not in release <tag>" in the cited docs section, and the source
-  file and anchor must exist. The page runs `assertClaims` at build. Today one claim is used: `jump-to-blocked`, shown as a Preview chip next to Cmd+J.
+  file and anchor must exist. A chip reaches a page only through `components/ClaimChip.tsx`, which runs the rules for its claim and surface
+  when it renders (a test fails if anything else uses `claimChipLabel`). Today one claim is used: `jump-to-blocked`, a Preview chip next to
+  Cmd+J. It is text, not a link, until the docs pages exist (slice 7). `site/denylist.sha256` and `site/denylist.ts` are the hashed
+  denylist of names that must not appear in copy or tests; the names stay private.
 - **Real app.** Two captures with sized `<picture>` (AVIF, WebP, JPEG, three widths each), lazy. `Parallax` loads a 0.6 KB chunk
   that writes `--py` on `[data-depth]` figures on scroll; the CSS makes it a transform, so layout never moves. Nothing runs while the
-  page is still. Provenance and the conversion command: `ASSETS.md`; script: `scripts/make-images.mjs` (`--check` verifies).
+  page is still. Captions follow plan section 6f. Provenance and the conversion command: `ASSETS.md`; script: `scripts/make-images.mjs`
+  (`--check` verifies; sharp is a pinned devDependency, macOS-verified only, so CI does not run it). `tests/images.test.ts` also checks each
+  recorded commit with `git cat-file` and skips on a shallow clone.
 - **Checks specific to this slice:** `tests/claims.test.ts`, `demos`, `splitflap`, `compare`, `parallax`, `images`, `sections`;
   `e2e/home-sections.spec.ts` (no-JS content, slider keyboard and drag, board plays once and replays, reduced motion, CLS, parallax,
   CSP, idle frames, axe in both themes at 390 and 1440).
@@ -134,7 +143,7 @@ island. This is recorded in `site/policy.ts` as well.
 ## End-to-end tests (Playwright)
 
 ```sh
-SITE_URL=http://127.0.0.1:8768 npm run build   # the tests serve out/ on port 8768
+SITE_URL=http://127.0.0.1:8768 npm run build   # the tests serve out/ on a random free-range port per run (E2E_PORT pins it)
 npx playwright install chromium                # or: PW_CHANNEL=chrome to use an installed Chrome
 npm run e2e
 ```

@@ -13,7 +13,7 @@ license = "LGPL-3.0-or-later"
 packages = ["@img/sharp-libvips-*"]
 optional = true
 dev = false
-rationale = "Prebuilt libvips binaries pulled in by next's optional sharp dependency. The site sets images.unoptimized and exports static files, so sharp is never loaded and nothing LGPL is shipped to browsers; only the host platform's binary is installed. --omit=optional would also drop next's SWC compiler binaries, so the entries are excepted instead. Remove when next stops listing sharp."
+rationale = "Prebuilt libvips binaries pulled in by sharp: next lists it as optional, and it is also a pinned devDependency (sharp 0.35.6) loaded only by scripts/make-images.mjs at development time to resize the Home screenshots. The site sets images.unoptimized and exports static files, so sharp is never loaded at build or runtime and nothing LGPL is shipped to browsers or committed (the committed images are the encoder's output, not libvips); only the host platform's binary is installed. --omit=optional would also drop next's SWC compiler binaries, so the entries are excepted instead. Remove when next stops listing sharp."
 owner = "seyal-org/maintainers"
 expires = 2027-06-01
 
@@ -22,7 +22,7 @@ license = "Apache-2.0 AND LGPL-3.0-or-later"
 packages = ["@img/sharp-win32-arm64", "@img/sharp-win32-ia32", "@img/sharp-win32-x64"]
 optional = true
 dev = false
-rationale = "Windows sharp builds bundling libvips; same reasoning as @img/sharp-libvips-*. Optional, never installed on macOS or Linux, never shipped."
+rationale = "Windows sharp builds bundling libvips; same reasoning as @img/sharp-libvips-* (sharp is a pinned devDependency for scripts/make-images.mjs). Optional, never installed on macOS or Linux, never shipped."
 owner = "seyal-org/maintainers"
 expires = 2027-06-01
 

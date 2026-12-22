@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { CLAIMS, claimChipLabel, claimsSchema, claim, type Claim } from '@site/claims.ts';
@@ -86,5 +86,15 @@ describe('claims registry', () => {
     const md = '# T\n## A\nx\n### A1\ny\n## B\nz\n';
     expect(sectionOf(md, 'a')).toBe('## A\nx\n### A1\ny');
     expect(sectionOf(md, 'zzz')).toBeNull();
+  });
+
+  it('only ClaimChip may turn a claim into chip text, and chips are rendered through it', () => {
+    const walk = (dir: string): string[] =>
+      readdirSync(dir).flatMap((f) => {
+        const p = join(dir, f);
+        return statSync(p).isDirectory() ? walk(p) : /\.(tsx?|mjs)$/.test(f) ? [p] : [];
+      });
+    const users = walk(join(process.cwd(), 'src')).filter((p) => readFileSync(p, 'utf8').includes('claimChipLabel'));
+    expect(users.map((p) => p.replace(process.cwd() + '/', ''))).toEqual(['src/components/ClaimChip.tsx']);
   });
 });

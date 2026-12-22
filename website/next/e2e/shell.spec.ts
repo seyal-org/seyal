@@ -131,6 +131,17 @@ test.describe('keyboard and structure', () => {
   });
 
   test('every control is reachable by keyboard alone and shows a focus ring', async ({ page }) => {
+    // The sample board autoplays when it scrolls into view and that would change the controls mid-walk: keep the
+    // board's observer from ever firing in this test (the hero keeps its own).
+    await page.addInitScript(() => {
+      const Native = window.IntersectionObserver;
+      window.IntersectionObserver = class extends Native {
+        override observe(el: Element) {
+          if (typeof el.className === 'string' && el.className.includes('board')) return;
+          super.observe(el);
+        }
+      };
+    });
     await gotoReady(page, '/');
     const seen: string[] = [];
     // Tab until the last control (GitHub, in the footer); the Home sections add several stops before it.
@@ -138,14 +149,25 @@ test.describe('keyboard and structure', () => {
       await page.keyboard.press('Tab');
       const info = await page.evaluate(() => {
         const el = document.activeElement as HTMLElement;
-        return { name: el.getAttribute('aria-label') ?? el.textContent?.trim() ?? '', outline: getComputedStyle(el).outlineStyle };
+        return {
+          body: el === document.body,
+          name: el.getAttribute('aria-label') ?? el.textContent?.trim() ?? '',
+          outline: getComputedStyle(el).outlineStyle,
+        };
       });
+      // Focus must never fall back to the page: a control that disables itself under the cursor would do that.
+      expect(info.body, `focus is on the body after Tab ${i + 1} (last: ${seen.at(-1)})`).toBe(false);
       seen.push(info.name);
-      expect(info.outline).not.toBe('none');
+      expect(info.outline, info.name).not.toBe('none');
     }
     for (const n of ['Seyal home', 'Features', 'Docs', 'Download', 'Search', 'Light theme', 'Motion', 'GitHub']) {
       expect(seen.some((s) => s.includes(n))).toBe(true);
     }
+    for (const n of ['Before and after divider', 'Play sample'])
+      expect(
+        seen.some((s) => s.includes(n)),
+        n,
+      ).toBe(true);
   });
 
   test('has landmarks, lang, one h1 and a build pin', async ({ page }) => {
@@ -163,7 +185,13 @@ test.describe('keyboard and structure', () => {
     await gotoReady(page, '/');
     const names = ['Seyal home', 'Features', 'Docs', 'Download', 'Search', 'Light theme', 'Motion'];
     for (const name of names) {
-      const box = await page.getByRole(name === 'Search' || name.includes('theme') || name === 'Motion' ? 'button' : 'link', { name, exact: true }).first().boundingBox();
+      const box = await page
+        .getByRole(name === 'Search' || name.includes('theme') || name === 'Motion' ? 'button' : 'link', {
+          name,
+          exact: true,
+        })
+        .first()
+        .boundingBox();
       expect(box?.height ?? 0, name).toBeGreaterThanOrEqual(44);
       expect(box?.width ?? 0, name).toBeGreaterThanOrEqual(44);
     }
@@ -176,7 +204,9 @@ test.describe('404', () => {
     const res = await gotoReady(page, '/no/such/page/');
     expect(res?.status()).toBe(404);
     await expect(page.getByRole('heading', { level: 1, name: 'Page not found' })).toBeVisible();
-    const robots = await page.locator('meta[name=robots]').evaluateAll((els) => els.map((e) => e.getAttribute('content')));
+    const robots = await page
+      .locator('meta[name=robots]')
+      .evaluateAll((els) => els.map((e) => e.getAttribute('content')));
     expect(robots.every((c) => /noindex/.test(c ?? ''))).toBe(true);
     await page.getByRole('main').getByRole('button', { name: 'Search', exact: true }).click();
     await expect(page.getByRole('dialog')).toBeVisible();
@@ -192,7 +222,9 @@ test.describe('axe', () => {
           await page.setViewportSize({ width, height: 900 });
           await gotoReady(page, route);
           await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
-          const result = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
+          const result = await new AxeBuilder({ page })
+            .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
+            .analyze();
           expect(result.violations).toEqual([]);
         });
       }
