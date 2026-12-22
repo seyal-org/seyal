@@ -91,6 +91,9 @@ pub struct Staged {
     pub active: bool,
 }
 
+/// The most plugins staged at once (active or not); staging a new revision of one replaces it.
+pub const MAX_STAGED: usize = 64;
+
 #[derive(Default)]
 pub struct Plugins {
     pub items: Vec<Staged>,
@@ -412,6 +415,12 @@ impl Runtime {
             "plugin.stage" => {
                 let a: Stage = params(p)?;
                 validate(&a.manifest).map_err(|(c, e)| err(c, e))?;
+                // Refused before the approval request exists: a full store changes nothing.
+                let full = |pl: &Plugins| pl.items.len() >= MAX_STAGED && !pl.items.iter().any(|s| s.manifest.name == a.manifest.name);
+                let refused = || err("busy", format!("{MAX_STAGED} plugins are staged; remove one first"));
+                if full(&self.plugins.locked()) {
+                    return Err(refused());
+                }
                 let detail = approval_detail(&a.manifest).map_err(|e| err("invalid_params", e))?;
                 let review = self.approval_review("plugin.activate", &json!({"name": a.manifest.name}), None);
                 let req = self.request_create_reviewed(json!({"kind":"approve","title":format!("Activate plugin {} {}", a.manifest.name, a.manifest.version),"detail":detail,"timeout_ms":3_600_000}), review)?;
@@ -420,6 +429,13 @@ impl Runtime {
                     .ok_or_else(|| err("internal", "request.create returned no id"))?
                     .to_string();
                 let mut pl = self.plugins.locked();
+                // Another stage may have filled the store while the request was made: checked
+                // again under the lock, and the request withdrawn, so the cap is never passed.
+                if full(&pl) {
+                    drop(pl);
+                    crate::events::sched::withdraw_request(self, Some(&request));
+                    return Err(refused());
+                }
                 // A new revision replaces any earlier staged one and starts inactive.
                 pl.items.retain(|s| s.manifest.name != a.manifest.name);
                 pl.items.push(Staged { manifest: a.manifest.clone(), request: request.clone(), active: false });
@@ -461,7 +477,7 @@ impl Runtime {
                 }
                 Ok(json!({"name": a.name, "migrated": migrated.map(|(f, t)| json!({"from": f, "to": t}))}))
             }
-            "plugin.list" => Ok(json!(self.plugins.locked().items.iter().map(|s| json!({"name": s.manifest.name, "version": s.manifest.version, "active": s.active, "request": s.request, "hooks": s.manifest.hooks, "actions": s.manifest.actions, "panes": s.manifest.panes, "platforms": s.manifest.platforms, "permissions": required_permissions(&s.manifest), "state_version": s.manifest.state_version})).collect::<Vec<_>>())),
+            "plugin.list" => crate::paging::listing(self.plugins.locked().items.iter().map(|s| json!({"name": s.manifest.name, "version": s.manifest.version, "active": s.active, "request": s.request, "hooks": s.manifest.hooks, "actions": s.manifest.actions, "panes": s.manifest.panes, "platforms": s.manifest.platforms, "permissions": required_permissions(&s.manifest), "state_version": s.manifest.state_version})).collect(), if p.is_null() { crate::paging::Page::default() } else { params(p)? }),
             "plugin.remove" => {
                 let a: Name = params(p)?;
                 let mut pl = self.plugins.locked();

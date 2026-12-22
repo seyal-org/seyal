@@ -159,8 +159,11 @@ pub(crate) fn call(rt: &Arc<Runtime>, method: &str, p: Value) -> CallResult {
             Ok(json!({"id": id, "taken_at": who, "excluded": vcs::worktree::excluded(&a.path)}))
         }
         "checkpoint.list" => {
+            // Git holds the checkpoints, so their number has no cap here: the listing pages.
+            let page: crate::paging::Page = params(p.clone())?;
             let a: At = params(p)?;
-            Ok(json!(vcs::checkpoint_list(&a.path).map_err(ge)?))
+            let ids = vcs::checkpoint_list(&a.path).map_err(ge)?;
+            crate::paging::listing(ids.into_iter().map(Value::String).collect(), page)
         }
         "checkpoint.diff" => {
             let a: At = params(p)?;

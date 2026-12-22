@@ -2,6 +2,12 @@ use super::*;
 
 pub(crate) fn run() {
     let mut args = std::env::args().skip(1).collect::<Vec<_>>();
+    // A service caps the allocator's arenas first, while this is the only thread; a window does
+    // not change its allocator.
+    #[cfg(feature = "embedded")]
+    if args.iter().any(|a| a == "--service" || a == "--adopt") {
+        seyal_core::platform::limit_allocator_arenas();
+    }
     #[cfg(feature = "embedded")]
     seyal_core::redact::install_panic_hook();
     #[cfg(not(feature = "embedded"))]

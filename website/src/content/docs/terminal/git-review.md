@@ -34,6 +34,8 @@ seyal --ctl checkpoint.create '{"path":"/absolute/path/to/checkout","label":"bef
 seyal --ctl checkpoint.list '{"path":"/absolute/path/to/checkout"}'
 ```
 
+**Not in release 2026.12.16:** `checkpoint.list` accepts `offset` and `limit` and then returns one page (`items`, `total`, `more`, `next`). `seyal --ctl` collects every page when you pass neither.
+
 A checkpoint includes tracked and untracked work that Git does not ignore. It leaves the index and current branch in place. Use `checkpoint.diff` to compare the saved state with the current checkout, and `checkpoint.restore` with `preview:true` to see what a restore would change. Seyal creates a safety snapshot before applying a restore.
 
 ## Finish the task

@@ -382,3 +382,94 @@ fn a_remote_mutation_runs_to_completion_when_its_caller_leaves() {
     rt.shutdown(Duration::from_secs(20));
     let _ = common::remove_own(&dir);
 }
+
+/// #470: with every wait slot held by agent readiness waits, a routine list or read and an
+/// immediate `agent.cancel {wait_ms: 0}` are still served, and the cancel reaches the agent. The
+/// cancel is its own request, not the cancellation of a JSON-RPC wait. Parameters decide the pool:
+/// `agent.start` that waits for readiness takes a wait slot, never a control slot.
+#[test]
+fn routine_reads_and_an_immediate_cancel_are_served_while_readiness_waits_hold_every_wait_slot() {
+    let rt = Runtime::new();
+    let g = Arc::new(Gauges::new(ServerLimits {
+        max_waiting: 2,
+        max_inflight: 4,
+        ..Default::default()
+    }));
+    let sock = common::unique_socket("adm");
+    let (r, s, gg) = (rt.clone(), sock.clone(), g.clone());
+    thread::spawn(move || server::serve_new_with(r, &s, gg, || {}).unwrap());
+    common::wait_ready(&sock);
+    until("the readiness probe to disconnect", || g.connections() == 0);
+
+    let ws = rt.call("workspace.create", json!({"name": "adm"})).unwrap()["workspace"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    // An agent that says so when it is interrupted (a hard cancel is Ctrl-C); it never finishes.
+    let script = "trap 'echo cancel-reached-agent' INT; while :; do sleep 1; done";
+    rt.call(
+        "agent.start",
+        json!({"name": "worker", "argv": ["/bin/sh", "-c", script], "placement": "tab", "workspace": ws}),
+    )
+    .unwrap();
+    // Every wait slot: callers waiting for the agent to finish.
+    let mut waiters: Vec<UnixStream> = (0..2).map(|_| connect(&sock)).collect();
+    for (i, w) in waiters.iter_mut().enumerate() {
+        w.write_all(&framed(
+            i as u64 + 1,
+            "agent.wait",
+            json!({"agents": ["worker"], "until": ["done"], "timeout_ms": 60_000}),
+        ))
+        .unwrap();
+    }
+    until("both waits to hold the wait slots", || g.in_flight().1 == 2);
+
+    let mut c = Client::connect(&sock).unwrap();
+    assert!(c.call("agent.list", json!({})).is_ok());
+    assert!(c.call("agent.read", json!({"agent": "worker"})).is_ok());
+    // Waiting for the cancel to take effect is a wait, and the wait pool is full.
+    match c.call("agent.cancel", json!({"agent": "worker"})) {
+        Err(ClientError::Service(e)) => assert_eq!(e.code, "busy"),
+        other => panic!("a waiting cancel should find the wait pool full: {other:?}"),
+    }
+    // An immediate cancel is a control request: served, and the agent is interrupted.
+    let r = c
+        .call(
+            "agent.cancel",
+            json!({"agent": "worker", "wait_ms": 0, "hard": true}),
+        )
+        .unwrap();
+    assert_eq!(r["method"], "interrupt", "{r}");
+    let read_has = |text: &str| {
+        rt.call("agent.read", json!({"agent": "worker"}))
+            .is_ok_and(|v| v.to_string().contains(text))
+    };
+    until("the interrupt to reach the agent", || {
+        read_has("cancel-reached-agent")
+    });
+    // A start that waits for readiness asks for a wait slot; without the wait it is control.
+    match c.call(
+        "agent.start",
+        json!({"name": "second", "argv": ["/bin/sh", "-c", "sleep 300"], "placement": "tab", "workspace": ws, "wait_ready": true}),
+    ) {
+        Err(ClientError::Service(e)) => assert_eq!(e.code, "busy"),
+        other => panic!("a readiness wait should not take a control slot: {other:?}"),
+    }
+    assert!(
+        c.call(
+            "agent.start",
+            json!({"name": "third", "argv": ["/bin/sh", "-c", "sleep 300"], "placement": "tab", "workspace": ws}),
+        )
+        .is_ok()
+    );
+    // All of that happened while both waits were still outstanding.
+    assert_eq!(
+        g.in_flight().1,
+        2,
+        "the waits were still holding their slots"
+    );
+    drop(c);
+    drop(waiters);
+    until("the abandoned waits to release", || at_baseline(&g));
+    rt.shutdown(Duration::from_secs(20));
+}

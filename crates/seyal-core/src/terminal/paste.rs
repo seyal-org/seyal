@@ -49,6 +49,8 @@ const MAX_BUF: usize = 256 * 1024;
 const MAX_NAMED: usize = 64;
 const MAX_RING: usize = 20;
 const MAX_TOTAL: usize = 4 * 1024 * 1024;
+/// Longest owner (a connection's client name, or the name an in-process caller gives).
+const MAX_OWNER: usize = 128;
 
 pub(crate) struct Buf {
     pub text: String,
@@ -89,6 +91,13 @@ impl Buffers {
             return Err((
                 "too_large".into(),
                 format!("buffer larger than {MAX_BUF} bytes"),
+            ));
+        }
+        // The owner is listed with every buffer, so it is bounded like the name.
+        if owner.len() > MAX_OWNER {
+            return Err((
+                "invalid_params".into(),
+                format!("owner longer than {MAX_OWNER} bytes"),
             ));
         }
         let buf = Buf {
@@ -216,6 +225,15 @@ mod tests {
                 .unwrap_err()
                 .0,
             "too_large"
+        );
+        // The owner is listed with every buffer: exactly at its cap is kept, one byte over is not.
+        b.set(Some("own"), "x".into(), &"o".repeat(MAX_OWNER), 1, false)
+            .unwrap();
+        assert_eq!(
+            b.set(None, "x".into(), &"o".repeat(MAX_OWNER + 1), 1, false)
+                .unwrap_err()
+                .0,
+            "invalid_params"
         );
         b.set(Some("sec"), "password: hunter2".into(), "me", 1, false)
             .unwrap();

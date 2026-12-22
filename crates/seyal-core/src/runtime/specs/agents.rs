@@ -143,7 +143,7 @@ pub(super) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "agent.cancel",
-        description: "Interrupt an agent; confirmed only when the screen stops showing work",
+        description: "Interrupt an agent; confirmed only when the screen stops showing work, waiting up to wait_ms (default 2000, at most 10000). wait_ms 0 sends the cancel and returns at once, as a control request that does not need a free wait slot",
         scope: "input",
         params: "{agent, hard?, wait_ms?, task?, holder?}",
     },

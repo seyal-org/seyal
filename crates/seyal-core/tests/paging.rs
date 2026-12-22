@@ -480,3 +480,97 @@ fn a_listing_too_large_for_one_reply_is_walked_page_by_page() {
         assert!(e.contains("not_found"), "{e}");
     }
 }
+
+fn git(dir: &std::path::Path, args: &[&str]) {
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "git {args:?}: {out:?}");
+}
+
+/// #58: git holds the checkpoints, so their number has no cap in Seyal; the listing pages like the
+/// work listings, and without paging params it answers the bare array as before.
+#[test]
+fn checkpoint_list_pages_and_keeps_its_bare_array_without_paging_params() {
+    let rt = Runtime::new();
+    let d = common::unique_dir("cp-paging");
+    git(&d, &["init", "-q", "--template=", "-b", "main"]);
+    git(&d, &["config", "user.name", "t"]);
+    git(&d, &["config", "user.email", "t@t"]);
+    std::fs::write(d.join("a.txt"), "1\n").unwrap();
+    git(&d, &["add", "."]);
+    git(&d, &["commit", "-qm", "init"]);
+    for i in 0..3 {
+        std::fs::write(d.join("a.txt"), format!("{i}\n")).unwrap();
+        rt.call(
+            "checkpoint.create",
+            json!({"path": d, "label": format!("c{i}")}),
+        )
+        .unwrap();
+    }
+    let all = rt.call("checkpoint.list", json!({"path": d})).unwrap();
+    assert_eq!(all.as_array().map(Vec::len), Some(3), "{all}");
+    let first = rt
+        .call("checkpoint.list", json!({"path": d, "limit": 2}))
+        .unwrap();
+    assert_eq!(
+        (&first["total"], &first["more"], &first["next"]),
+        (&json!(3), &json!(true), &json!(2)),
+        "{first}"
+    );
+    let rest = rt
+        .call("checkpoint.list", json!({"path": d, "offset": 2}))
+        .unwrap();
+    assert_eq!(rest["more"], false, "{rest}");
+    let mut walked: Vec<Value> = first["items"].as_array().unwrap().clone();
+    walked.extend(rest["items"].as_array().unwrap().iter().cloned());
+    assert_eq!(Value::Array(walked), all);
+    // The client walks it whole when no page is asked for.
+    let mut c = serve(rt);
+    let collected = c
+        .call_listing("checkpoint.list", json!({"path": d}))
+        .unwrap();
+    assert_eq!(collected, all);
+}
+
+/// #58: at most `MAX_STAGED` plugins are staged. One more is refused before its approval request
+/// exists; a new revision of a staged one still replaces it; the listing pages.
+#[test]
+fn plugin_staging_is_capped_before_any_request_and_the_listing_pages() {
+    use seyal_core::plugins::MAX_STAGED;
+    let rt = Runtime::new();
+    let stage = |name: &str, version: &str| {
+        rt.call(
+            "plugin.stage",
+            json!({"manifest": {"name": name, "version": version,
+                "actions": [{"name": "a", "description": "d", "argv": ["/bin/true"], "scope": "read"}]}}),
+        )
+    };
+    for i in 0..MAX_STAGED {
+        stage(&format!("p{i}"), "1").unwrap();
+    }
+    let pending = |rt: &Arc<Runtime>| {
+        rt.call("request.list", json!({"limit": 1})).unwrap()["total"]
+            .as_u64()
+            .unwrap()
+    };
+    let before = pending(&rt);
+    let e = stage("one-too-many", "1").unwrap_err();
+    assert_eq!(e.code, "busy", "{e:?}");
+    assert_eq!(pending(&rt), before, "a refused stage created no request");
+    stage("p0", "2").unwrap();
+    let all = rt.call("plugin.list", json!({})).unwrap();
+    assert_eq!(all.as_array().map(Vec::len), Some(MAX_STAGED));
+    let page = rt.call("plugin.list", json!({"limit": 10})).unwrap();
+    assert_eq!(
+        (&page["total"], &page["more"]),
+        (&json!(MAX_STAGED), &json!(true)),
+        "{page}"
+    );
+    // Removing one makes room again.
+    rt.call("plugin.remove", json!({"name": "p1"})).unwrap();
+    stage("one-too-many", "1").unwrap();
+}

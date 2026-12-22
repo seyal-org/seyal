@@ -31,6 +31,8 @@ EMBEDDED = {
     "integrations::Outcome::Registered",
     "integrations::ensure_registered",
     "integrations::mcp_stdio",
+    # `seyal-term --service` caps the allocator's arenas first in main, as `seyald` does.
+    "platform::limit_allocator_arenas",
     "runtime::ActionSpec",
     # The embedded Term panic recorder uses the same loaded mask as Core.
     "redact::install_panic_hook",

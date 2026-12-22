@@ -107,9 +107,9 @@ pub(super) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "checkpoint.list",
-        description: "List checkpoints",
+        description: "List checkpoints (ids); with offset or limit, one page {items, total, offset, more, next}",
         scope: "read",
-        params: "{path}",
+        params: "{path, offset?, limit?}",
     },
     ActionSpec {
         name: "checkpoint.diff",
@@ -263,9 +263,9 @@ pub(super) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "plugin.list",
-        description: "Plugins and activation state",
+        description: "Plugins and activation state (at most 64 staged); with offset or limit, one page {items, total, offset, more, next}",
         scope: "read",
-        params: "{}",
+        params: "{offset?, limit?}",
     },
     ActionSpec {
         name: "plugin.remove",

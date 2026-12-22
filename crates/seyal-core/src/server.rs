@@ -586,7 +586,7 @@ fn handle_inner(
         let is_hello = req.method == "core.hello";
         let method_name = req.method.clone();
         // One request at a time per connection; this is the slot all connections share.
-        let slot = g.slot(limits::waits(&req.method));
+        let slot = g.slot(limits::waits(&req.method, &req.params));
         let ended = ended_grant(rt, &acc);
         // An observing wait (`limits::CANCELLED_WITH_CALLER`) is cancelled when its caller leaves
         // (closes the socket) or its grant ends (a token is revoked or expires, the MCP opt-in is

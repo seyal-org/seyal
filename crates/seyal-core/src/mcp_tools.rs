@@ -216,7 +216,7 @@ const TOOLS: &[Tool] = &[
                     "cwd": s("Working directory."),
                     "worktree": json!({"description": "Create/use an isolated git worktree: a name, or {repo, name}."}),
                     "prompt": s("First prompt to send once the agent is idle (not during sign-in or approval screens)."),
-                    "wait_ready": b("Wait for the agent to show a settled first screen before prompting (default true)."),
+                    "wait_ready": b("Wait for the agent to show a settled first screen before prompting (default false)."),
                     "ready_timeout_ms": i("Maximum time to wait for readiness before prompting (default 10000 ms)."),
                     "focus": b("Take focus when created (default: yes for a person, no when an agent asked)."),
                 }),

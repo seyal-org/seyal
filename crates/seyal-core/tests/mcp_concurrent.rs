@@ -1008,3 +1008,91 @@ fn an_input_only_in_band_token_can_run_a_command_on_a_wait_lane() {
     assert!(adapter.wait().unwrap().success());
     rt.shutdown(Duration::from_secs(5));
 }
+
+/// #470 through the real adapter and a real daemon: with every MCP wait lane held by callers
+/// waiting for an agent, a list and an immediate `agent.cancel {wait_ms: 0}` are answered, and the
+/// cancel reaches the agent. This is a cancel request of its own, not `notifications/cancelled`.
+/// The adapter and the service use one rule, so a cancel that waits for its effect needs a lane.
+#[test]
+fn a_list_and_an_immediate_cancel_are_answered_while_agent_waits_hold_every_lane() {
+    use seyal_core::{limits::Gauges, mcp::MAX_IN_FLIGHT, runtime::Runtime, server};
+
+    let rt = Runtime::new();
+    rt.call("settings.set", json!({"key":"mcp.grant", "value":true}))
+        .unwrap();
+    let ws = rt
+        .call("workspace.create", json!({"name": "lanes"}))
+        .unwrap()["workspace"]
+        .clone();
+    let script = "trap 'echo cancel-reached-agent' INT; while :; do sleep 1; done";
+    rt.call(
+        "agent.start",
+        json!({"name": "worker", "argv": ["/bin/sh", "-c", script], "placement": "tab", "workspace": ws}),
+    )
+    .unwrap();
+    let socket = common::unique_socket("mcp-lanes");
+    let gauges = Arc::new(Gauges::default());
+    std::thread::spawn({
+        let (rt, socket, gauges) = (rt.clone(), socket.clone(), gauges.clone());
+        move || server::serve_new_with(rt, &socket, gauges, || {}).unwrap()
+    });
+    common::wait_ready(&socket);
+    let (mut adapter, mut input, mut output) = real_adapter(&socket);
+    for id in 0..MAX_IN_FLIGHT as u64 {
+        let msg = json!({"jsonrpc":"2.0","id":100 + id,"method":"tools/call",
+            "params":{"name":"seyal_call","arguments":{"action":"agent.wait",
+                "params":{"agents":["worker"],"until":["done"],"timeout_ms":60_000}}}});
+        writeln!(input, "{msg}").unwrap();
+    }
+    let deadline = Instant::now() + BOUND;
+    while gauges.in_flight().1 < MAX_IN_FLIGHT {
+        assert!(
+            Instant::now() < deadline,
+            "the waits did not all reach the daemon"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let list = call_action(&mut input, &mut output, 1, "agent.list", json!({}));
+    assert!(!is_error(&list), "{list}");
+    // Waiting to see the cancel take effect is a wait: every lane is taken.
+    let waiting = call_action(
+        &mut input,
+        &mut output,
+        2,
+        "agent.cancel",
+        json!({"agent":"worker"}),
+    );
+    assert!(
+        waiting["error"]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("wait workers are busy")),
+        "{waiting}"
+    );
+    let cancel = call_action(
+        &mut input,
+        &mut output,
+        3,
+        "agent.cancel",
+        json!({"agent":"worker","wait_ms":0,"hard":true}),
+    );
+    assert!(!is_error(&cancel), "{cancel}");
+    let deadline = Instant::now() + BOUND;
+    while !rt
+        .call("agent.read", json!({"agent": "worker"}))
+        .is_ok_and(|v| v.to_string().contains("cancel-reached-agent"))
+    {
+        assert!(
+            Instant::now() < deadline,
+            "the cancel did not reach the agent"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(
+        gauges.in_flight().1,
+        MAX_IN_FLIGHT,
+        "the waits were still outstanding"
+    );
+    drop(input);
+    assert!(adapter.wait().unwrap().success());
+    rt.shutdown(Duration::from_secs(5));
+}

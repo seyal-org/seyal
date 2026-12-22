@@ -173,13 +173,8 @@ fn is_wait(msg: &Value) -> bool {
         "run_command" => return args["wait"] != false,
         _ => (action_name(tool), args),
     };
-    match action {
-        Some("agent.start") => args["wait_ready"] == true,
-        Some("agent.delegate") => args["prompt"].is_string(),
-        Some("agent.prompt") => args["wait"] == true,
-        Some(action) => seyal_protocol::limits::is_waiting(action),
-        None => false,
-    }
+    // The service's own rule (`limits::waits`), so a call is a wait on both sides or neither.
+    action.is_some_and(|action| crate::limits::waits(action, args))
 }
 
 /// The action this tool call dispatches. A command creates a pane before waiting.
