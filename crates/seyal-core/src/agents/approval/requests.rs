@@ -8,6 +8,36 @@ use super::{Phase, Route, ScreenRule};
 use crate::{runtime::Runtime, sync::LockExt};
 
 impl Runtime {
+    /// Withdraws a request this tick opened but could not attach to a route (the route moved on
+    /// while it was being made). If a person answered it in that gap, nothing is typed, so the
+    /// answer is recorded as unused and the request says so, instead of reading as handled.
+    pub(super) fn drop_request(
+        &self,
+        id: &str,
+        name: &str,
+        session: &str,
+        digest: &str,
+        rule: &ScreenRule,
+    ) {
+        let answered = {
+            let mut rq = self.requests.locked();
+            match rq.items.get_mut(id) {
+                Some(r) if r.status == crate::requests::Status::Answered => {
+                    r.reason = Some("the prompt changed before this answer could be used; nothing was typed, so it is asked again".into());
+                    true
+                }
+                _ => false,
+            }
+        };
+        if answered {
+            self.push_record(json!({"agent": name, "session": session, "digest": digest,
+                "rule": rule.id, "choice": null, "decider": {"type": "none"}, "request": id,
+                "outcome": "answer_unused", "prompt": []}));
+        } else {
+            self.withdraw_request(id, "prompt_changed");
+        }
+    }
+
     /// The one request of a prompt that keeps changing: it names the agent and says to answer in
     /// its own pane. It offers no keys, so nothing a person answers to it is typed.
     pub(super) fn open_churn_request(

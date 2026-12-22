@@ -127,7 +127,8 @@ needs `approve`; the recorded decider is the connection's identity, not what the
 while a child's prompt is open (a route that is not over, or a blocked child with spawn ancestors),
 every `input`-scope action that can type an answer into it (keys, text, paste, mouse, tapes,
 buffer paste, `agent.keys`, `agent.prompt`, a broadcast) is refused to a caller without `approve`.
-Selection, scrolling, theme, copy mode, the recorder, `agent.interrupt` (the safe direction), mail,
+Selection, viewport scrolling (`session.scroll`; not `session.wheel`, which can encode arrow keys
+or mouse presses for the program), theme, copy mode, the recorder, `agent.interrupt` (the safe direction), mail,
 results and an agent hook's own claims (`pane.report`, `pane.subagent`) are not gated; `review.send`
 types into the agent and stays gated (`INPUT_NOT_GATED`; a test lists the registry against it, so a new input action is gated
 until listed). Limits: this is Core's gate, not an OS boundary (same user: a process outside

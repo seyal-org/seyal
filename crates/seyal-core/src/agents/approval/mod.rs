@@ -23,6 +23,7 @@ use serde_json::{Value, json};
 
 mod api;
 mod gate;
+mod manual;
 mod policy;
 mod requests;
 mod seam;
@@ -36,7 +37,7 @@ use store::{decider_json, tail_lines};
 use super::{manifest::Rule as ScreenRule, ops::parse_chord};
 use crate::{
     agent::State,
-    runtime::{CallResult, Runtime, err},
+    runtime::{CallResult, Runtime},
 };
 use policy::{Choice, Grant, PolicyRule, Prompt, RuleError, decide, parse_rules};
 
@@ -79,6 +80,8 @@ struct Route {
     /// The agent stopped reading as blocked; the route survives a short flap (any phase).
     missing_since: Option<Instant>,
     first_seen_ms: u64,
+    /// Unique per route made: tells a route from a later one of the same prompt in the same slot.
+    serial: u64,
     /// Set once the prompt kept changing: the route is then informational (no answer to the
     /// request is typed) and this is when it last changed.
     churned: Option<Instant>,
@@ -107,6 +110,7 @@ impl Route {
             escalations: 0,
             missing_since: None,
             first_seen_ms: now_ms(),
+            serial: SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             churned: None,
             checked: Instant::now(),
         }
@@ -129,6 +133,7 @@ pub(crate) struct Routes {
 const MAX_CHANGES: u32 = 4;
 const CHURN_WINDOW: Duration = Duration::from_secs(60);
 /// A churning prompt that held still this long is routed as a new prompt again.
+static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 const CHURN_QUIET: Duration = Duration::from_secs(10);
 /// A finished or claimed route's screen is looked at this often, not every tick.
 const RECHECK: Duration = Duration::from_secs(2);
@@ -311,7 +316,7 @@ impl Runtime {
             Idle,
             Poll(String),
             Retry(Choice, Value, Option<String>),
-            Escalate,
+            Escalate(u64),
             New,
         }
         let step = self.x_inner(|i| match i.approvals.routes.get_mut(session) {
@@ -334,7 +339,7 @@ impl Runtime {
                     Phase::Claimed => {
                         let stuck = r.sent_at.is_some_and(|t| t.elapsed() >= INEFFECTIVE);
                         if stuck && r.escalations < MAX_ESCALATIONS {
-                            Step::Escalate
+                            Step::Escalate(r.serial)
                         } else {
                             Step::Idle
                         }
@@ -363,7 +368,7 @@ impl Runtime {
                 request.as_deref(),
                 ancestors,
             ),
-            Step::Escalate => {
+            Step::Escalate(serial) => {
                 // The keys went out and the same prompt is still there: a person must look.
                 let id =
                     self.open_request(name, session, kind, &digest, &rule, &lines, ancestors)?;
@@ -372,7 +377,10 @@ impl Runtime {
                 // another prompt while it was being opened.
                 let taken = self.x_inner(|i| {
                     match i.approvals.routes.get_mut(session).filter(|r| {
-                        r.digest == digest && r.phase == Phase::Claimed && r.churned.is_none()
+                        r.digest == digest
+                            && r.phase == Phase::Claimed
+                            && r.churned.is_none()
+                            && r.serial == serial
                     }) {
                         Some(r) => {
                             r.escalations += 1;
@@ -385,7 +393,7 @@ impl Runtime {
                     }
                 });
                 if !taken {
-                    self.withdraw_request(&id, "prompt_changed");
+                    self.drop_request(&id, name, session, &digest, &rule);
                 }
                 Ok(())
             }
@@ -443,7 +451,7 @@ impl Runtime {
                     );
                     route.churned = Some(Instant::now());
                     if let Err(Some(id)) = self.insert_new_route(session, route) {
-                        self.withdraw_request(&id, "prompt_changed");
+                        self.drop_request(&id, name, session, &digest, &rule);
                     }
                     return Ok(());
                 }
@@ -492,7 +500,7 @@ impl Runtime {
                     // An answer claimed this prompt while the rules were being read: it types, we
                     // do not (a second yes would be typed over the first).
                     if let Some(id) = request {
-                        self.withdraw_request(&id, "answered_directly");
+                        self.drop_request(&id, name, session, &digest, &rule);
                     }
                     return Ok(());
                 }
@@ -581,13 +589,29 @@ impl Runtime {
                     "outcome": "request_ended", "prompt": tail_lines(&lines)}));
                 if status == Status::Expired {
                     let kind = view["kind"].as_str().unwrap_or("");
+                    let serial =
+                        self.x_inner(|i| i.approvals.routes.get(session).map(|r| r.serial));
                     let again =
                         self.open_request(name, session, kind, digest, rule, &lines, ancestors)?;
-                    self.x_inner(|i| {
-                        if let Some(r) = i.approvals.routes.get_mut(session) {
-                            r.request = Some(again);
+                    gap_hook(self, session, "reask");
+                    // Only the very route whose request lapsed takes the new one.
+                    let taken = self.x_inner(|i| {
+                        match i.approvals.routes.get_mut(session).filter(|r| {
+                            Some(r.serial) == serial
+                                && r.digest == digest
+                                && r.phase == Phase::Open
+                                && r.request.as_deref() == Some(id)
+                        }) {
+                            Some(r) => {
+                                r.request = Some(again.clone());
+                                true
+                            }
+                            None => false,
                         }
                     });
+                    if !taken {
+                        self.drop_request(&again, name, session, digest, rule);
+                    }
                 } else {
                     self.set_phase(session, Phase::Closed);
                 }
@@ -689,17 +713,19 @@ impl Runtime {
         ancestors: &[(String, Option<String>)],
     ) -> Result<(), crate::proto::ErrorBody> {
         // Only the route of this very prompt, and only one nobody else has claimed.
-        let has = self.x_inner(|i| {
-            i.approvals
-                .routes
-                .get_mut(session)
-                .filter(|r| r.digest == digest && r.phase != Phase::Claimed && r.churned.is_none())
-                .is_none_or(|r| {
-                    r.decision = None;
-                    r.phase = Phase::Open;
-                    r.request.is_some()
-                })
-        });
+        let (has, serial) =
+            self.x_inner(|i| {
+                match i.approvals.routes.get_mut(session).filter(|r| {
+                    r.digest == digest && r.phase != Phase::Claimed && r.churned.is_none()
+                }) {
+                    Some(r) => {
+                        r.decision = None;
+                        r.phase = Phase::Open;
+                        (r.request.is_some(), r.serial)
+                    }
+                    None => (true, 0),
+                }
+            });
         if has {
             return Ok(());
         }
@@ -717,6 +743,7 @@ impl Runtime {
                     && r.phase == Phase::Open
                     && r.request.is_none()
                     && r.churned.is_none()
+                    && r.serial == serial
             }) {
                 Some(r) => {
                     r.request = Some(id.clone());
@@ -726,7 +753,7 @@ impl Runtime {
             }
         });
         if !taken {
-            self.withdraw_request(&id, "prompt_changed");
+            self.drop_request(&id, name, session, digest, rule);
         }
         Ok(())
     }
@@ -890,93 +917,5 @@ impl Runtime {
             &lines,
         );
         Ok(())
-    }
-
-    /// An explicit `agent.answer` is a decision for the prompt the answerer saw (`digest` when they
-    /// name it). It claims the route like any other path, so it cannot double an answer already
-    /// given, and is recorded with the lines that were shown. A prompt that is not routed (the
-    /// agent has no ancestor) is only recorded.
-    pub(crate) fn route_claim_manual(
-        self: &Arc<Self>,
-        session: &str,
-        text: &str,
-        rule: &ScreenRule,
-        want_digest: Option<&str>,
-    ) -> Result<(String, Vec<String>, Option<String>), crate::proto::ErrorBody> {
-        let (lines, digest) = self.shown_prompt(text, rule);
-        if want_digest.is_some_and(|d| d != digest) {
-            return Err(err(
-                "stale_prompt",
-                "the prompt on screen is not the one you saw; call agent.blocked again",
-            ));
-        }
-        // A child (it has spawn ancestors) always has its answer claimed, even before the tick made
-        // its route: the tick then finds a claimed route for this very prompt and types nothing.
-        let routed = !self.pane_tree.locked().ancestors_of(session).is_empty();
-        let (out, stale) = self.x_inner(|i| {
-            let routes = &mut i.approvals.routes;
-            match routes.get_mut(session) {
-                Some(r) if r.digest == digest => {
-                    match r.phase {
-                        Phase::Open => {}
-                        Phase::Claimed => {
-                            return Err(err("already_decided", "this prompt was already answered"));
-                        }
-                        Phase::Closed if r.churned.is_some() => {
-                            return Err(err(
-                                "conflict",
-                                "this prompt keeps changing, so an answer cannot be bound to it: answer it in the agent's own pane",
-                            ));
-                        }
-                        Phase::Closed => {
-                            return Err(err(
-                                "conflict",
-                                "routing of this prompt is over (its request was cancelled or ended, it had no keys to type, or it went stale): answer it in the agent's own pane",
-                            ));
-                        }
-                    }
-                    r.phase = Phase::Claimed;
-                    r.sent_at = Some(Instant::now());
-                    Ok(((r.lines.clone(), r.request.clone()), None))
-                }
-                _ if routed => {
-                    let old = routes.insert(
-                        session.to_string(),
-                        Route::new(&digest, &rule.id, lines.clone(), None, Phase::Claimed, None),
-                    );
-                    let stale = stale_request(old);
-                    Ok(((lines.clone(), None), stale))
-                }
-                _ => Ok(((lines.clone(), None), None)),
-            }
-        })?;
-        if let Some(id) = stale {
-            self.withdraw_request(&id, "prompt_changed");
-        }
-        Ok((digest, out.0, out.1))
-    }
-
-    /// After the keys of `agent.answer` went out.
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn route_note_answer(
-        &self,
-        name: &str,
-        session: &str,
-        digest: &str,
-        rule: &str,
-        lines: &[String],
-        request: Option<&str>,
-        choice: &str,
-        claimed_by: Option<&str>,
-    ) {
-        if let Some(id) = request {
-            self.withdraw_request(id, "answered_directly");
-        }
-        self.push_record(
-            json!({"agent": name, "session": session, "digest": digest, "rule": rule,
-            "choice": Choice::parse(choice).map(Choice::name),
-            "decider": {"type": "person", "by": who(claimed_by)},
-            "request": request, "outcome": "sent", "prompt": tail_lines(lines)}),
-        );
     }
 }

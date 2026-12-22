@@ -894,6 +894,7 @@ fn input_without_approve_is_refused_on_every_input_path_while_a_prompt_is_open()
             "session.mouse",
             json!({"session": session, "event": {"kind": "press", "x": 1, "y": 1}}),
         ),
+        ("session.wheel", json!({"session": session, "lines": 3})),
         (
             "session.click_cursor",
             json!({"session": session, "x": 1, "y": 1}),

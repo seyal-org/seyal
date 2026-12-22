@@ -152,6 +152,7 @@ fn every_input_scope_action_is_gated_or_listed_as_not_typing_an_answer() {
         "session.paste_image",
         "session.insert_path",
         "session.mouse",
+        "session.wheel",
         "session.click_cursor",
         "tape.run",
         "buffer.paste",
@@ -162,7 +163,8 @@ fn every_input_scope_action_is_gated_or_listed_as_not_typing_an_answer() {
         assert!(input.contains(&needed), "{needed} is an input action");
         assert!(rt.gates_input(needed), "{needed} must be gated");
     }
-    for exempt in INPUT_NOT_GATED {
+    for (exempt, reason) in INPUT_NOT_GATED {
+        assert!(reason.len() > 10, "{exempt} needs its reason");
         assert!(
             input.contains(exempt),
             "{exempt} is listed but is not an input action"
@@ -230,27 +232,40 @@ fn pending_requests(rt: &Arc<Runtime>) -> usize {
         .map_or(0, Vec::len)
 }
 
-fn claimed_elsewhere(session: &str, at: &'static str) {
-    let s = session.to_string();
+/// Lands, once, in the named unlocked gap of this runtime's tick, what an answer does there.
+fn in_gap(
+    rt: &Arc<Runtime>,
+    session: &str,
+    at: &'static str,
+    f: impl Fn(&Arc<Runtime>) + Send + 'static,
+) {
     GAP.lock().unwrap().push((
+        Arc::as_ptr(rt) as usize,
         session.to_string(),
         at,
-        Box::new(move |rt| {
-            // What `agent.answer` does when it lands in the gap: claim another prompt's route.
-            rt.x_inner(|i| {
-                i.approvals
-                    .routes
-                    .insert(s.clone(), route("other", Phase::Claimed, None));
-            });
-        }),
+        Box::new(f),
     ));
+}
+
+/// `agent.answer` claiming another prompt's route (what `route_claim_manual` leaves behind).
+fn claimed_elsewhere(rt: &Arc<Runtime>, session: &str, at: &'static str) {
+    let s = session.to_string();
+    in_gap(rt, session, at, move |rt| {
+        // The request the tick just opened is really there (the no-keys case would pass vacuously).
+        assert_eq!(pending_requests(rt), 1, "a request was opened in the gap");
+        rt.x_inner(|i| {
+            i.approvals
+                .routes
+                .insert(s.clone(), route("other", Phase::Claimed, None));
+        });
+    });
 }
 
 #[test]
 fn route_one_does_not_overwrite_a_route_an_answer_claimed_while_its_request_was_made() {
     let rt = Runtime::new();
     let (sid, _rule, _digest, _lines) = blocked_agent(&rt, "gap-new");
-    claimed_elsewhere(&sid, "new");
+    claimed_elsewhere(&rt, &sid, "new");
     rt.route_one("gap-new", &sid, "kind-a", &[("pane-x".into(), None)])
         .unwrap();
     let (digest, phase) = rt.x_inner(|i| {
@@ -272,7 +287,7 @@ fn an_escalation_does_not_reopen_a_route_that_moved_on_while_its_request_was_mad
     let mut stuck = Route::new(&digest, "r", lines, None, Phase::Claimed, None);
     stuck.sent_at = Instant::now().checked_sub(Duration::from_secs(10));
     rt.x_inner(|i| i.approvals.routes.insert(sid.clone(), stuck));
-    claimed_elsewhere(&sid, "escalate");
+    claimed_elsewhere(&rt, &sid, "escalate");
     rt.route_one("gap-esc", &sid, "kind-a", &[("pane-x".into(), None)])
         .unwrap();
     let (digest, phase, request) = rt.x_inner(|i| {
@@ -296,7 +311,7 @@ fn handing_a_prompt_to_a_person_does_not_attach_a_request_to_another_prompts_rou
             Route::new(&digest, &rule.id, lines.clone(), None, Phase::Open, None),
         )
     });
-    claimed_elsewhere(&sid, "ask");
+    claimed_elsewhere(&rt, &sid, "ask");
     rt.ask_person(
         "gap-ask",
         &sid,
@@ -312,4 +327,163 @@ fn handing_a_prompt_to_a_person_does_not_attach_a_request_to_another_prompts_rou
     });
     assert_eq!((d.as_str(), request), ("other", None));
     assert_eq!(pending_requests(&rt), 0);
+}
+
+#[test]
+fn an_escalation_is_not_fooled_by_two_answers_that_leave_the_same_prompt_claimed_again() {
+    let rt = Runtime::new();
+    let (sid, _rule, digest, lines) = blocked_agent(&rt, "gap-aba");
+    let mut stuck = Route::new(&digest, "r", lines.clone(), None, Phase::Claimed, None);
+    stuck.sent_at = Instant::now().checked_sub(Duration::from_secs(10));
+    rt.x_inner(|i| i.approvals.routes.insert(sid.clone(), stuck));
+    let (s2, d2, l2) = (sid.clone(), digest.clone(), lines);
+    in_gap(&rt, &sid, "escalate", move |rt| {
+        // D2 then D again: the slot ends up as Claimed(D) with a fresh send time.
+        rt.x_inner(|i| {
+            i.approvals
+                .routes
+                .insert(s2.clone(), route("other", Phase::Claimed, None));
+            let mut again = Route::new(&d2, "r", l2.clone(), None, Phase::Claimed, None);
+            again.sent_at = Some(Instant::now());
+            i.approvals.routes.insert(s2.clone(), again);
+        });
+    });
+    rt.route_one("gap-aba", &sid, "kind-a", &[("pane-x".into(), None)])
+        .unwrap();
+    let (phase, request) = rt.x_inner(|i| {
+        let r = &i.approvals.routes[&sid];
+        (r.phase, r.request.clone())
+    });
+    assert_eq!(
+        (phase, request),
+        (Phase::Claimed, None),
+        "the fresh claim stands"
+    );
+    assert_eq!(pending_requests(&rt), 0);
+}
+
+#[test]
+fn an_answer_to_a_request_that_could_not_be_attached_is_recorded_as_unused() {
+    let rt = Runtime::new();
+    let (sid, _rule, _digest, _lines) = blocked_agent(&rt, "gap-answered");
+    let s = sid.clone();
+    in_gap(&rt, &sid, "new", move |rt| {
+        // A person answers the request in the gap, and another answer claims the route.
+        let l = rt
+            .call("request.list", json!({"status": "pending"}))
+            .unwrap();
+        let id = l["items"].as_array().or_else(|| l.as_array()).unwrap()[0]["id"].clone();
+        rt.call("request.answer", json!({"id": id, "approve": true}))
+            .unwrap();
+        rt.x_inner(|i| {
+            i.approvals
+                .routes
+                .insert(s.clone(), route("other", Phase::Claimed, None));
+        });
+    });
+    rt.route_one("gap-answered", &sid, "kind-a", &[("pane-x".into(), None)])
+        .unwrap();
+    let kept = rt.x_inner(|i| {
+        i.approvals
+            .records
+            .iter()
+            .any(|r| r["outcome"] == "answer_unused")
+    });
+    assert!(kept, "the dropped answer is on record");
+    let l = rt.call("request.list", json!({})).unwrap();
+    let items = l["items"].as_array().or_else(|| l.as_array()).unwrap();
+    assert!(
+        items.iter().any(|r| r["reason"]
+            .as_str()
+            .is_some_and(|x| x.contains("nothing was typed"))),
+        "the person sees that nothing was typed: {items:?}"
+    );
+}
+
+#[test]
+fn an_answer_on_a_churning_prompt_is_refused_whatever_the_tick_last_saw() {
+    let rt = Runtime::new();
+    let (sid, rule, digest, lines) = blocked_agent(&rt, "gap-churn");
+    let text = rt.blocked_info("gap-churn").unwrap().0["text"]
+        .as_str()
+        .unwrap_or("")
+        .to_string();
+    for seen in [digest.as_str(), "an-older-frame"] {
+        let mut r = Route::new(
+            seen,
+            &rule.id,
+            lines.clone(),
+            Some("r1".into()),
+            Phase::Closed,
+            None,
+        );
+        r.churned = Some(Instant::now());
+        rt.x_inner(|i| i.approvals.routes.insert(sid.clone(), r));
+        let e = rt.route_claim_manual(&sid, &text, &rule, None).unwrap_err();
+        assert_eq!(e.code, "conflict", "{seen}: {e:?}");
+        assert!(
+            e.message.contains("keeps changing"),
+            "{seen}: {}",
+            e.message
+        );
+        let phase = rt.x_inner(|i| i.approvals.routes[&sid].phase);
+        assert_eq!(phase, Phase::Closed, "nothing was claimed");
+    }
+}
+
+#[test]
+fn a_lapsed_request_is_not_replaced_on_a_route_that_moved_on() {
+    use crate::requests::Status;
+    let rt = Runtime::new();
+    let (sid, rule, digest, lines) = blocked_agent(&rt, "gap-reask");
+    // An open route whose request has expired.
+    let old = rt
+        .open_request(
+            "gap-reask",
+            &sid,
+            "kind-a",
+            &digest,
+            &rule,
+            &lines,
+            &[("pane-x".into(), None)],
+        )
+        .unwrap();
+    rt.x_inner(|i| {
+        i.approvals.routes.insert(
+            sid.clone(),
+            Route::new(
+                &digest,
+                &rule.id,
+                lines.clone(),
+                Some(old.clone()),
+                Phase::Open,
+                None,
+            ),
+        )
+    });
+    rt.requests.locked().items.get_mut(&old).unwrap().status = Status::Expired;
+    claimed_elsewhere_after_expiry(&rt, &sid);
+    rt.route_one("gap-reask", &sid, "kind-a", &[("pane-x".into(), None)])
+        .unwrap();
+    let (d, request) = rt.x_inner(|i| {
+        let r = &i.approvals.routes[&sid];
+        (r.digest.clone(), r.request.clone())
+    });
+    assert_eq!((d.as_str(), request), ("other", None));
+    assert_eq!(
+        pending_requests(&rt),
+        0,
+        "the re-asked request is withdrawn"
+    );
+}
+
+fn claimed_elsewhere_after_expiry(rt: &Arc<Runtime>, session: &str) {
+    let s = session.to_string();
+    in_gap(rt, session, "reask", move |rt| {
+        rt.x_inner(|i| {
+            i.approvals
+                .routes
+                .insert(s.clone(), route("other", Phase::Claimed, None));
+        });
+    });
 }
