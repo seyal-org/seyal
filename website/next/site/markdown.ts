@@ -149,8 +149,10 @@ export async function renderMarkdown(markdown: string, opts: RenderOptions): Pro
     .use(rehypeSite(opts, headings))
     .use(rehypeAutolinkHeadings, {
       behavior: 'append',
-      properties: { className: ['hanchor'], ariaLabel: 'Link to this section' },
-      content: { type: 'element', tagName: 'span', properties: { ariaHidden: 'true' }, children: [{ type: 'text', value: '#' }] },
+      // data-pagefind-ignore keeps the '#' out of search results (heading titles).
+      properties: { className: ['hanchor'], ariaLabel: 'Link to this section', dataPagefindIgnore: '' },
+      // No text inside the link: the '#' is drawn by CSS, so it is never part of a heading's text or search results.
+      content: [],
     })
     .use(rehypeStringify)
     .process(markdown);

@@ -2,6 +2,7 @@
 title: Why the window is only a client
 description: A background service owns your shells, so closing the window, or upgrading the app, does not have to end the programs running in them.
 date: 2026-12-22
+checked_at: 9bdcb38be8d00e23980389336aa9deb68f428226
 author: Seyal maintainers
 tags:
   - engineering
@@ -13,7 +14,7 @@ sources:
 draft: false
 ---
 
-Seyal splits its work in two so that closing the window does not have to end the programs running in it. This post explains the split, what survives each kind of restart, and what does not. Each statement names the repository file it comes from, and the "Describes build" line above says which build the statements were checked against.
+Seyal splits its work in two so that closing the window does not have to end the programs running in it. This post explains the split, what survives each kind of restart, and what does not. Each statement names the repository file it comes from, and the "Checked against" line above names the repository commit whose documents were read for this post.
 
 ## Two roles in one binary
 
@@ -41,9 +42,9 @@ The design, from the architecture decision record (`docs/adr/0004-live-handoff.m
 1. The old service stops accepting work, takes a snapshot of its sessions and starts the new binary with a private socket pair.
 2. It passes each terminal's master descriptor to the new service with `SCM_RIGHTS`. The programs keep their process IDs because they never see their controlling terminal change.
 3. The new service adopts the descriptors, rebuilds each screen from a replay and takes over the listening socket. The old service exits only after the new one answers `core.hello`.
-4. A verification step compares the snapshot with the running state. Any mismatch, unknown schema version or failed step falls back to a cold restart, and nothing is reported as continuous without that evidence.
+4. A verification step compares the snapshot with the running state: the process IDs are alive and unchanged, and the output generation is not behind. The design reports nothing as continuous without that evidence.
 
-A failed or refused handoff leaves the old service running and the window does not open. It reports the reason on stderr, or in an alert when the app is launched from Finder or the Dock. The app never stops a service on its own (`docs/service.md`, `help/updates.md`).
+As implemented, a failed step, a protocol mismatch or a running job leaves the old service serving (`docs/adr/0004-live-handoff.md`, Status). The window then does not open. It reports the reason on stderr, or in an alert when the app is launched from Finder or the Dock. The app never stops a service on its own, so nothing is cold-stopped automatically (`docs/service.md`, `help/updates.md`). A cold restart, `core.stop {restart:true}`, stays a separate, labelled fallback that a person chooses (`docs/adr/0004-live-handoff.md`).
 
 ## What it does not carry
 

@@ -12,7 +12,7 @@
   min-width: 0;
   font-size: 1rem;
   line-height: 1.7;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 
 :global(:root[data-theme='light']) .prose {
@@ -85,7 +85,14 @@
   padding: 0.1em 0.38em;
   border-radius: 6px;
   background: var(--surface-tray);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+}
+
+/* Settings keys such as ui.light_palette must not break mid-word: the table scrolls instead. */
+.prose td code,
+.prose th code {
+  overflow-wrap: normal;
+  white-space: nowrap;
 }
 
 .prose pre:global(.code) {
@@ -193,7 +200,13 @@
 }
 
 /* Heading anchors: shown on hover and keyboard focus, always reachable. */
+.prose :global(.hanchor)::after {
+  content: '#';
+}
+
 .prose :global(.hanchor) {
+  display: inline-block;
+  min-width: 1.2em;
   margin-inline-start: 0.4em;
   color: var(--text-secondary);
   text-decoration: none;

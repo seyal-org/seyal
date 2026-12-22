@@ -11,6 +11,7 @@ import {
   redirectStub,
   redirectsFile,
   scriptHash,
+  stubScript,
   vercelJson,
   type EmitInput,
 } from '@site/emit.ts';
@@ -176,7 +177,10 @@ describe('emitSite', () => {
     const stub = readFileSync(join(outDir, 'start', 'overview', 'index.html'), 'utf8');
     expect(stub).toContain('http-equiv="refresh" content="0;url=/docs/start/overview/"');
     expect(stub).toContain('rel="canonical" href="https://example.org/docs/start/overview/"');
-    expect(stub).not.toMatch(/<script/);
+    // One inline script keeps the #fragment; its hash is the only script source in the stub's own policy.
+    expect(stub.match(/<script/g)).toHaveLength(1);
+    expect(stub).toContain(`script-src '${scriptHash(stubScript('/docs/start/overview/'))}'`);
+    expect(stub).toContain('location.replace("/docs/start/overview/"+location.hash)');
     expect(readFileSync(join(outDir, 'data.txt'), 'utf8')).toBe('untouched');
   });
 

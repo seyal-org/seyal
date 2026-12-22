@@ -13,7 +13,7 @@ const DARK: Record<Role | 'fg', string> = { fg: '#ececf0', keyword: '#9db7ff', s
 const LIGHT: Record<Role | 'fg', string> = { fg: '#1c1c1f', keyword: '#0a50fb', string: '#1a6e32', comment: '#5e5e66', number: '#8a4b00', function: '#6636bd', type: '#07627a' };
 
 const SCOPES: Record<Role, string[]> = {
-  keyword: ['keyword', 'storage', 'keyword.operator', 'support.type.property-name.toml.NEVER'],
+  keyword: ['keyword', 'storage', 'keyword.operator'],
   string: ['string', 'markup.inline.raw'],
   comment: ['comment', 'punctuation.definition.comment'],
   number: ['constant.numeric', 'constant.language', 'constant.character'],

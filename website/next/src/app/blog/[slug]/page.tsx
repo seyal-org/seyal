@@ -7,7 +7,6 @@ import { blogPosts } from '@site/blog-content.ts';
 import { formatDate } from '@site/docs-view.ts';
 import { readRendered } from '@site/rendered.ts';
 import { REPO_URL } from '@site/nav.ts';
-import { RELEASE_PIN, describeBuild } from '@site/release-pin.ts';
 import styles from '@/components/blog/blog.module.css';
 
 type Params = { slug: string };
@@ -40,7 +39,6 @@ export default async function BlogPost({ params }: { params: Promise<Params> }) 
   if (!post) notFound();
   const env = loadEnv();
   const { html } = readRendered('blog', post.slug, post.body, env.basePath);
-  const build = describeBuild(RELEASE_PIN);
   return (
     <article className={`${styles.wrap} ${styles.post}`}>
       <Breadcrumbs crumbs={[{ label: 'Blog', href: '/blog/' }, { label: post.title }]} />
@@ -55,7 +53,9 @@ export default async function BlogPost({ params }: { params: Promise<Params> }) 
         )}{' '}
         · {post.tags.join(', ')}
       </p>
-      <p className={styles.pin}>Describes build: {build.label}</p>
+      <p className={styles.pin}>
+        Checked against commit <a href={`${REPO_URL}/commit/${post.checked_at}`}>{post.checked_at.slice(0, 9)}</a>
+      </p>
       <Prose html={html} />
       <section className={styles.sources} aria-labelledby="sources">
         <h2 id="sources">Sources</h2>

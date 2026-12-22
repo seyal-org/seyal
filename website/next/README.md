@@ -111,6 +111,10 @@ island. This is recorded in `site/policy.ts` as well.
 - **Routes.** `/docs/<path>/`, `/blog/`, `/blog/<slug>/`, `/blog/feed.xml`. Legacy Starlight URLs redirect from `site/legacy-redirects.ts` (derived from the sidebar) through `site/policy.ts` to every host emitter and the meta-refresh stubs.
 - **Postbuild.** Copies `website/public/images` to `out/images`, writes `/raw/<path>.md` twins (same bytes as the old route; the only difference is the base-path prefix), then builds the Pagefind index. Search loads `/pagefind/pagefind.js` on the first typed query only. The page CSP allows `'wasm-unsafe-eval'` for Pagefind's WebAssembly (no eval, no inline script).
 - **Link check.** `node scripts/check-site-links.mjs --dir website/next/out --base "" --pending ...` (`--pending` lists routes later slices still build).
+- **Feeds.** Atom at `/blog/feed.xml`, aliased at `/feed.xml`. Entry ids and links are built from `SITE_URL` + `BASE_PATH`, so changing the host or domain changes them.
+- **Redirect stubs** keep a `#fragment` through one inline script allowed by its hash in the stub's own policy; with JavaScript off the meta refresh still lands on the page, without the fragment.
+- **Outside a git checkout** (a source tarball) set `SEYAL_REPO_ROOT` to the repository root; without git history only "last updated" dates are left out.
+- **Sidebar on phones** is a CSS-only disclosure (closed from the first byte, so no layout shift; the e2e test caps CLS at 0.02).
 - `next dev` does not serve `/images/`, `/raw/` or `/pagefind/`; use `npm run build && npm run preview`.
 
 ## End-to-end tests (Playwright)

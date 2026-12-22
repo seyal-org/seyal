@@ -69,15 +69,34 @@ test.describe('docs navigation', () => {
 
 test.describe('docs on a phone', () => {
   test.use({ viewport: { width: 390, height: 800 } });
-  test('the sidebar starts collapsed and opens on tap, with focus order intact', async ({ page }) => {
+  test('the sidebar starts collapsed and opens on tap, with no horizontal scroll', async ({ page }) => {
     await gotoReady(page, DOCS);
-    const details = page.locator('details[class*="side"]');
-    await expect(details).not.toHaveAttribute('open', '');
+    const nav = page.getByRole('navigation', { name: 'Docs' });
+    await expect(nav).toBeHidden();
     await page.getByText(/Docs pages: CLI reference/).click();
-    await expect(details).toHaveAttribute('open', '');
-    await expect(page.getByRole('navigation', { name: 'Docs' }).getByRole('link', { name: 'Install Seyal' }).first()).toBeVisible();
+    await expect(nav.getByRole('link', { name: 'Install Seyal' }).first()).toBeVisible();
+    await page.getByText(/Docs pages: CLI reference/).click();
+    await expect(nav).toBeHidden();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   });
+});
+
+test.describe('layout stability', () => {
+  for (const width of [390, 1440]) {
+    test(`cumulative layout shift stays at or below 0.02 on a docs page at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.addInitScript(() => {
+        const w = window as unknown as { __cls: number };
+        w.__cls = 0;
+        new PerformanceObserver((list) => {
+          for (const e of list.getEntries() as unknown as { value: number; hadRecentInput: boolean }[]) if (!e.hadRecentInput) w.__cls += e.value;
+        }).observe({ type: 'layout-shift', buffered: true });
+      });
+      await gotoReady(page, '/docs/reference/cli/');
+      await page.waitForTimeout(1500);
+      expect(await page.evaluate(() => (window as unknown as { __cls: number }).__cls)).toBeLessThanOrEqual(0.02);
+    });
+  }
 });
 
 test.describe('search', () => {
@@ -97,6 +116,8 @@ test.describe('search', () => {
     // The query is never part of a URL.
     expect(requests.some((u) => u.includes('worktree'))).toBe(false);
     // Keyboard only: arrow to a docs result and Enter navigates.
+    // Heading results carry the heading text only (the anchor's '#' is not indexed).
+    for (const t of await dialog.getByRole('option').allTextContents()) expect(t).not.toMatch(/#/);
     await page.getByRole('combobox').press('ArrowDown');
     const text = (await dialog.getByRole('option', { selected: true }).textContent()) ?? '';
     await page.getByRole('combobox').press('Enter');
@@ -125,6 +146,13 @@ test.describe('legacy URLs and twins', () => {
     await expect(page.locator('h1')).toHaveText(/Layouts|layout/i);
   });
 
+  test('the stub keeps the #fragment and runs within its own CSP', async ({ page }) => {
+    const watch = await watchViolations(page);
+    await page.goto('/terminal/layout/#move-a-running-terminal');
+    await expect(page).toHaveURL(/\/docs\/terminal\/layout\/#move-a-running-terminal$/);
+    expect(await watch.violations()).toEqual([]);
+  });
+
   test('the Markdown twins answer at the old raw paths', async ({ request }) => {
     for (const [path, title] of [['/raw/index.md', '# Seyal documentation'], ['/raw/agents/agent-guide.md', '# Agent guide'], ['/raw/agents.md', '# Agents']] as const) {
       const res = await request.get(path);
@@ -142,7 +170,7 @@ test.describe('blog', () => {
     await page.getByRole('link', { name: 'Why the window is only a client' }).click();
     await expect(page).toHaveURL(new RegExp(`${POST}$`));
     await expect(page.locator('h1')).toHaveText('Why the window is only a client');
-    await expect(page.locator('main').getByText(/^Describes build: /)).toBeVisible();
+    await expect(page.locator('main').getByText(/^Checked against commit 9bdcb38be$/)).toBeVisible();
     const sources = page.getByRole('region', { name: 'Sources' }).getByRole('link');
     await expect(sources).toHaveCount(4);
     await expect(sources.first()).toHaveAttribute('href', /github\.com\/seyal-org\/seyal\/blob\/main\/docs\/service\.md$/);

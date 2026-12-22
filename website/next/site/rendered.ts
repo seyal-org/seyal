@@ -16,7 +16,8 @@ export type RenderedEntry = {
   readonly headings: readonly Heading[];
 };
 
-export const CONTENT_DIR = (): string => join(APP_ROOT, '.content');
+/** SEYAL_CONTENT_DIR lets tests render into a temporary directory. */
+export const CONTENT_DIR = (): string => process.env.SEYAL_CONTENT_DIR ?? join(APP_ROOT, '.content');
 export const entryFile = (kind: 'docs' | 'blog', slug: string): string => join(CONTENT_DIR(), kind, `${slug === '' ? 'index' : slug.replace(/\//g, '__')}.json`);
 export const sourceHash = (markdown: string): string => createHash('sha256').update(markdown).digest('hex');
 

@@ -22,6 +22,9 @@ export default function Palette({ onClose, sources = DEFAULT_SOURCES }: Props) {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<PaletteResult[]>([]);
   const [active, setActive] = useState(0);
+  // Sources that have not answered the current query yet; "No results" is only said when none are pending.
+  const [done, setDone] = useState({ q: '', n: 0 });
+  const pending = sources.length - (done.q === query ? done.n : 0);
   const dialogRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -41,15 +44,20 @@ export default function Palette({ onClose, sources = DEFAULT_SOURCES }: Props) {
     // Each source shows its results as soon as it answers (pages at once; docs search after its index loads),
     // in source order, so a slow source never holds back or reorders what is already listed.
     const groups: PaletteResult[][] = sources.map(() => []);
+    const answered = () => setDone((d) => ({ q: query, n: (d.q === query ? d.n : 0) + 1 }));
     sources.forEach((source, n) => {
       void Promise.resolve(source.search(query)).then(
         (found) => {
           if (stale) return;
+          answered();
           groups[n] = found;
           setResults(groups.flat().slice(0, 40));
           if (n === 0) setActive(0);
         },
-        () => undefined,
+        () => {
+          if (stale) return;
+          answered();
+        },
       );
     });
     return () => {
@@ -145,10 +153,10 @@ export default function Palette({ onClose, sources = DEFAULT_SOURCES }: Props) {
             ))}
           </ul>
         ) : (
-          <p className={styles.empty}>Nothing matches.</p>
+          pending === 0 && <p className={styles.empty}>Nothing matches.</p>
         )}
         <p className="sr-only" role="status" aria-live="polite">
-          {results.length === 0 ? 'No results' : `${results.length} results`}
+          {results.length > 0 ? `${results.length} results` : pending > 0 ? 'Searching' : 'No results'}
         </p>
       </div>
     </div>

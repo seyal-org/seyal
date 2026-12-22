@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { isTypingTarget } from '../chrome/PaletteProvider';
 import styles from './docs.module.css';
 
 type Props = {
@@ -46,7 +47,7 @@ export function CopyActions({ rawPath, rawUrl, title }: Props) {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && e.code === 'KeyM') {
+      if (e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && e.code === 'KeyM' && !isTypingTarget(e.target)) {
         e.preventDefault();
         void copyMarkdown();
       }

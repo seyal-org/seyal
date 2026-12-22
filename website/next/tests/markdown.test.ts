@@ -64,7 +64,7 @@ describe('structure', () => {
   it('slugs headings like Starlight (github-slugger), with collision suffixes', async () => {
     const r = await renderMarkdown('## Hello, World!\n\n## Hello, World!\n\n### `code` & more\n', opts());
     expect(r.headings.map((h) => h.id)).toEqual(['hello-world', 'hello-world-1', 'code--more']);
-    expect(r.html).toContain('<a class="hanchor" aria-label="Link to this section" href="#hello-world">');
+    expect(r.html).toMatch(/<a class="hanchor" aria-label="Link to this section" data-pagefind-ignore(="")? href="#hello-world"><\/a>/);
   });
   it('refuses an h1 in content', async () => {
     await expect(html('# Title\n')).rejects.toThrow(/h1/);

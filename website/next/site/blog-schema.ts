@@ -11,6 +11,8 @@ export const blogFrontmatter = z.strictObject({
   date: isoDate,
   updated: isoDate.optional(),
   author: z.string().min(1),
+  /** The repository commit whose documents the post was checked against; frozen when the post is written. */
+  checked_at: z.string().regex(/^[0-9a-f]{7,40}$/, 'a git commit hash'),
   tags: z.array(z.enum(BLOG_TAGS)).min(1),
   /** Repository paths the post is based on. Each must exist; the post links to them. */
   sources: z.array(z.string().regex(/^[A-Za-z0-9._/-]+$/, 'a repository path without spaces or ..').refine((p) => !p.split('/').includes('..'), 'no .. segments')).min(1),

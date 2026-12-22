@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,7 +13,7 @@ function post(over: Record<string, unknown> = {}, name = '2026-01-02-example.md'
   writeFileSync(join(repo, 'README.md'), 'x');
   const root = join(repo, 'posts');
   mkdirSync(root);
-  const fm = { title: 'T', description: GOOD_DESC, date: '2026-01-02', author: 'A', tags: ['engineering'], sources: ['README.md'], draft: false, ...over };
+  const fm = { title: 'T', description: GOOD_DESC, date: '2026-01-02', author: 'A', checked_at: 'abc1234', tags: ['engineering'], sources: ['README.md'], draft: false, ...over };
   const yaml = Object.entries(fm).map(([k, v]) => `${k}: ${JSON.stringify(v)}`).join('\n');
   writeFileSync(join(root, name), `---\n${yaml}\n---\n\nBody\n`);
   return { root, repo };
@@ -33,6 +34,7 @@ describe('blog rules', () => {
     ['a source that climbs out of the repository', { sources: ['../x'] }, /sources/],
     ['a date that differs from the file name', { date: '2026-01-03' }, /file name/],
     ['updated before date', { updated: '2026-01-01' }, /updated/],
+    ['a checked_at that is not a commit hash', { checked_at: 'main' }, /checked_at/],
     ['a missing draft flag', { draft: undefined }, /draft/],
   ])('rejects %s', (_l, over, message) => {
     const { root, repo } = post(over);
@@ -55,6 +57,22 @@ describe('the real blog', () => {
     const first = posts.find((p) => p.slug === 'why-the-window-is-only-a-client');
     expect(first?.sources).toEqual(['docs/service.md', 'docs/recovery.md', 'docs/adr/0004-live-handoff.md', 'website/src/content/docs/help/updates.md']);
     expect(() => loadBlog(undefined, { repo: repoRoot() })).not.toThrow();
+  });
+});
+
+describe('the first post is pinned to a real commit', () => {
+  const post = blogPosts().find((p) => p.slug === 'why-the-window-is-only-a-client');
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: repoRoot(), stdio: 'ignore' });
+  const hasHistory = (() => {
+    try {
+      git('cat-file', '-e', `${post?.checked_at ?? 'HEAD'}^{commit}`);
+      return true;
+    } catch {
+      return false; // shallow checkout without that commit: skip, do not fail
+    }
+  })();
+  it.skipIf(!hasHistory)('has checked_at as a commit that contains every source', () => {
+    for (const s of post?.sources ?? []) expect(() => git('cat-file', '-e', `${post?.checked_at}:${s}`), s).not.toThrow();
   });
 });
 

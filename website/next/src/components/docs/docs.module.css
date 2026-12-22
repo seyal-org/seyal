@@ -23,7 +23,8 @@
   padding: 12px 8px;
 }
 
-.side summary {
+.toggle,
+.toggleLabel {
   display: none;
 }
 
@@ -201,12 +202,19 @@
   }
 
   .side {
-    position: static;
+    position: relative;
     max-height: none;
     padding: 4px 8px;
   }
 
-  .side summary {
+  .toggle {
+    position: absolute;
+    opacity: 0;
+    width: 1px;
+    height: 1px;
+  }
+
+  .toggleLabel {
     display: flex;
     align-items: center;
     min-height: 44px;
@@ -216,9 +224,34 @@
     cursor: pointer;
   }
 
-  .side[open] summary {
-    border-bottom: 1px solid var(--line);
-    margin-bottom: 6px;
+  .toggleLabel::after {
+    content: '';
+    margin-inline-start: auto;
+    width: 8px;
+    height: 8px;
+    border-inline-end: 2px solid currentcolor;
+    border-block-end: 2px solid currentcolor;
+    transform: rotate(45deg);
+  }
+
+  .toggle:checked + .toggleLabel::after {
+    transform: rotate(-135deg);
+  }
+
+  .toggle:focus-visible + .toggleLabel {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+    border-radius: 9px;
+  }
+
+  .side nav {
+    display: none;
+  }
+
+  .toggle:checked ~ nav {
+    display: block;
+    border-top: 1px solid var(--line);
+    margin-top: 6px;
   }
 
   .toc {

@@ -1,7 +1,6 @@
 import Link from 'next/link';
 import { DOCS_SIDEBAR, START_HERE, docsPath } from '@site/docs-nav.ts';
 import { docsPage } from '@site/docs-content.ts';
-import { NavDisclosure } from './NavDisclosure';
 import styles from './docs.module.css';
 
 /** Grouped docs navigation with the "Start here" shortcuts first; collapsible on narrow screens. */
@@ -14,8 +13,14 @@ export function Sidebar({ slug, title }: { readonly slug: string; readonly title
     </li>
   );
   return (
-    <NavDisclosure label={`Docs pages: ${title}`} className={`${styles.card} ${styles.side}`}>
-      <nav aria-label="Docs">
+    <div className={`${styles.card} ${styles.side}`}>
+      {/* CSS-only disclosure: closed on narrow screens from the first byte (no layout shift), always open on wide
+          ones, and it works without JavaScript. The checkbox is the control; the label is its visible text. */}
+      <input id="docs-nav-toggle" type="checkbox" className={styles.toggle} />
+      <label htmlFor="docs-nav-toggle" className={styles.toggleLabel}>
+        Docs pages: {title}
+      </label>
+      <nav aria-label="Docs" id="docs-nav">
         <div className={styles.start}>
           <p className={styles.gl}>Start here</p>
           <ul>{START_HERE.map(link)}</ul>
@@ -27,6 +32,6 @@ export function Sidebar({ slug, title }: { readonly slug: string; readonly title
           </div>
         ))}
       </nav>
-    </NavDisclosure>
+    </div>
   );
 }
