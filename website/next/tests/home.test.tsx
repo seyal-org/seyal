@@ -57,7 +57,7 @@ describe('Home hero (server-rendered content)', () => {
     const body = container.querySelector('[data-layer]');
     expect(body).toHaveAttribute('aria-hidden', 'true');
     expect(body).toHaveAttribute('data-layer', 'static');
-    expect(container.querySelector('canvas')).toHaveAttribute('aria-hidden', 'true');
+    expect(container.querySelector('canvas')).toBeNull(); // made by the lazy chunk, fresh for every start
     expect(container.querySelector('[data-word="Seyal"]')).not.toBeNull();
   });
 });

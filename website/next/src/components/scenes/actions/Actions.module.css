@@ -1,34 +1,78 @@
-/* The action section. The panel is a terminal-like object that keeps the dark terminal palette in both page themes
-   (like the hero window), so text drawn on it has the same contrast in either theme. */
+/* The action section: a full-bleed dark stage in both page themes (like the hero terminal), so every colour on it,
+   canvas or text, has one contrast. The cell field fills the stage; the words sit over its quiet left side. */
+.section {
+  --text-primary: #ececf0;
+  --text-secondary: #b4b5bd;
+  --text-tertiary: #8d8f99;
+  --accent: #4b82ff;
+  --accent-text: #82a6ff;
+  --surface-tray: rgb(255 255 255 / 8%);
+  --line: rgb(255 255 255 / 14%);
+  --p-bg: #0f1013;
+  --p-card: #16171b;
+  --p-t1: #ececf0;
+  --p-t2: #a8a9b1;
+  --p-blue: #82a6ff;
+  --p-line: #6e7280;
+  color-scheme: dark;
+  position: relative;
+  background: var(--p-bg);
+  color: var(--text-primary);
+}
+
 .pinwrap {
   position: relative;
 }
 
 .pin {
+  position: relative;
+  padding: 0 var(--pad);
   display: grid;
-  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
-  gap: clamp(28px, 5vw, 72px);
-  align-items: center;
+  gap: 22px;
+  align-content: start;
 }
 
-/* Wide screen, motion on, with scripting: the section holds a sticky stage for the scroll-driven animation. The reserved height
-   is in the first paint (html[data-motion] is set before it), so nothing moves when the script arrives. */
-@media (scripting: enabled) and (min-width: 900px) {
-  :global(html[data-motion='on']) .pinwrap:not([data-pin='off']) {
-    height: 260svh;
-  }
+/* The field: on phones a block above the words, on wide screens the whole stage. */
+.field {
+  position: relative;
+  height: clamp(300px, 52svh, 460px);
+  margin: 0 calc(var(--pad) * -1);
+  overflow: hidden;
+  background: var(--p-bg);
+  /* Touch scrolls the page; only a fine pointer lights cells. */
+  touch-action: pan-y;
+}
 
-  :global(html[data-motion='on']) .pinwrap:not([data-pin='off']) .pin {
-    position: sticky;
-    top: 64px;
-    height: calc(100svh - 64px);
-  }
+.canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.field[data-view='canvas'] .canvas {
+  opacity: 1;
 }
 
 .copy {
+  position: relative;
+  z-index: 1;
   display: grid;
   gap: 18px;
   max-width: 32rem;
+  padding-bottom: clamp(40px, 8vh, 80px);
+}
+
+.copy h2 {
+  margin: 0;
+  font-weight: 620;
+  letter-spacing: -0.038em;
+  font-size: clamp(2.1rem, 4vw, 3.6rem);
+  line-height: 1.03;
+  text-wrap: balance;
 }
 
 .copy p {
@@ -57,46 +101,16 @@
   text-underline-offset: 4px;
 }
 
-.fig {
-  margin: 0;
-  min-width: 0;
-}
-
-.fig figcaption {
-  margin-top: 12px;
-  font-size: 0.9rem;
-  color: var(--text-secondary);
-  max-width: 60ch;
-}
-
-.panel {
-  --p-bg: #0f1013;
-  --p-card: #16171b;
-  --p-t1: #ececf0;
-  --p-t2: #a8a9b1;
-  --p-blue: #82a6ff;
-  --p-line: #6e7280;
-  position: relative;
-  height: clamp(400px, 62svh, 560px);
-  overflow: hidden;
-  border-radius: 16px;
-  border: 1px solid #2f3139;
-  background: var(--p-bg);
-  color: var(--p-t1);
-  box-shadow: 0 24px 60px rgb(0 0 0 / 30%);
-  /* Touch scrolls the page; only a fine pointer lights cells. */
-  touch-action: pan-y;
-}
-
+/* The still diagram, in the field's right side on wide screens. */
 .diagram {
   position: absolute;
   inset: 0;
   display: grid;
   align-content: center;
   justify-items: center;
-  gap: 0;
   padding: clamp(14px, 3vw, 28px);
   font: 400 clamp(12px, 1.5vw, 14px) / 1.45 var(--mono);
+  color: var(--p-t2);
 }
 
 .callers {
@@ -174,7 +188,6 @@
   border: 1px solid var(--p-line);
   border-radius: 4px;
   background: var(--p-card);
-  color: var(--p-t2);
 }
 
 .term p,
@@ -191,48 +204,54 @@
   color: var(--p-t1);
 }
 
-.canvas {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  display: block;
-  opacity: 0;
-  pointer-events: none;
-}
-
-.panel[data-view='canvas'] .canvas {
-  opacity: 1;
-}
-
 @media (forced-colors: active) {
   .canvas {
     display: none;
   }
 }
 
-@media (max-width: 899px) {
+@media (min-width: 900px) {
   .pin {
+    min-height: 80svh;
+    align-content: center;
     grid-template-columns: minmax(0, 1fr);
-    gap: 22px;
-    align-content: start;
+  }
+
+  .field {
+    position: absolute;
+    inset: 0;
+    height: auto;
+    margin: 0;
+  }
+
+  .diagram {
+    left: 45%;
+    padding: 0 var(--pad) 0 0;
   }
 
   .copy {
-    gap: 12px;
+    max-width: min(31rem, 40vw);
+    padding-block: 80px;
+  }
+}
+
+/* Wide screen, motion on, with scripting: a sticky stage whose scroll length drives the scene. The height is in the
+   first paint (html[data-motion] is set before it), so nothing moves when the script arrives. */
+@media (scripting: enabled) and (min-width: 900px) {
+  :global(html[data-motion='on']) .pinwrap:not([data-pin='off']) {
+    height: 260svh;
   }
 
-  /* On a phone the scene sits above the words so both fit one screen while it plays. */
-  .fig {
-    order: -1;
+  :global(html[data-motion='on']) .pinwrap:not([data-pin='off']) .pin {
+    position: sticky;
+    top: 64px;
+    height: calc(100svh - 64px);
+    min-height: 0;
+    padding-block: 0;
   }
 
-  .panel {
-    height: clamp(300px, 40svh, 420px);
-  }
-
-  .copy .aside,
-  .link {
-    font-size: 0.9rem;
+  :global(html[data-motion='on']) .pinwrap:not([data-pin='off']) .copy {
+    padding-block: 0;
+    align-self: center;
   }
 }

@@ -1,5 +1,10 @@
 /* The exploded view. The panel is a dark object in both page themes (like the hero window), so what is drawn on it
    has one contrast in either theme. Every transform of the scene is written through CSSOM by the lazy chunk. */
+.how {
+  /* The tilted layers may reach past the column; clip them at the page edge, not at the section padding. */
+  overflow-x: clip;
+}
+
 .pinwrap {
   position: relative;
 }
@@ -82,23 +87,22 @@
 }
 
 .panel {
-  --p-bg: #0f1013;
-  --p-card: #1b1c21;
-  --p-t1: #ececf0;
-  --p-t2: #a8a9b1;
-  --p-blue: #82a6ff;
-  --p-amber: #ffb246;
-  --p-green: #5fd07a;
-  --p-line: #6e7280;
+  /* Unboxed, as in the approved prototype: the layers float on the page, so they take the page's tokens. */
+  --p-card: var(--surface-card);
+  --p-t1: var(--text-primary);
+  --p-t2: var(--text-secondary);
+  --p-blue: var(--accent);
+  --p-green: var(--status-done);
+  --p-line: color-mix(in srgb, var(--text-primary) 38%, transparent);
+  --p-shadow: rgb(0 0 0 / 45%);
   position: relative;
-  height: clamp(400px, 64svh, 600px);
-  overflow: hidden;
-  border-radius: 16px;
-  border: 1px solid #2f3139;
-  background: var(--p-bg);
-  color: var(--p-t1);
-  box-shadow: 0 24px 60px rgb(0 0 0 / 30%);
+  height: clamp(420px, 72svh, 660px);
   touch-action: pan-y;
+}
+
+:global(:root[data-theme='light']) .panel {
+  --p-shadow: rgb(30 30 40 / 25%);
+  --p-green: #1f7a37;
 }
 
 /* The still diagram: three layers, stacked with a small offset. */
@@ -170,7 +174,6 @@
 .scene {
   position: absolute;
   inset: 0;
-  background: var(--p-bg);
   perspective: 1700px;
   perspective-origin: 50% 40%;
   opacity: 0;
@@ -178,6 +181,11 @@
 
 .panel[data-view='scene'] .scene {
   opacity: 1;
+}
+
+/* The words of the diagram stay in the page for assistive technology; the scene replaces them visually. */
+.panel[data-view='scene'] .diagram {
+  opacity: 0;
 }
 
 .cam {
@@ -190,7 +198,7 @@
   position: absolute;
   inset: 0;
   margin: auto;
-  width: min(86%, 700px);
+  width: min(96%, 760px);
   aspect-ratio: 2200 / 1237;
   transform-style: preserve-3d;
 }
@@ -208,7 +216,7 @@
   border-radius: 10px;
   box-shadow:
     0 0 0 1px var(--p-line),
-    0 18px 40px -16px rgb(0 0 0 / 55%);
+    0 18px 40px -16px var(--p-shadow);
   background: var(--p-card);
 }
 
@@ -225,7 +233,7 @@
   background: var(--p-card);
   box-shadow:
     0 0 0 1px var(--p-line),
-    0 26px 50px -20px rgb(0 0 0 / 55%);
+    0 26px 50px -20px var(--p-shadow);
   container-type: inline-size;
   padding: 3cqw 4cqw;
   display: flex;
@@ -266,7 +274,7 @@
 .slabService {
   box-shadow:
     0 0 0 1.5px var(--p-blue),
-    0 26px 50px -20px rgb(0 0 0 / 55%);
+    0 26px 50px -20px var(--p-shadow);
 }
 
 .slabPrograms .chips span {
@@ -284,7 +292,7 @@
 }
 
 .ghost span {
-  background: var(--p-bg);
+  background: var(--surface-window);
   padding: 0.6em 1.2em;
   border-radius: 999px;
   box-shadow: 0 0 0 1px var(--p-line);
@@ -331,6 +339,10 @@
   .scene {
     display: none;
   }
+
+  .panel[data-view='scene'] .diagram {
+    opacity: 1;
+  }
 }
 
 @media (max-width: 899px) {
@@ -344,7 +356,7 @@
   }
 
   .panel {
-    height: clamp(300px, 46svh, 460px);
+    height: clamp(320px, 52svh, 480px);
   }
 
   .deck {

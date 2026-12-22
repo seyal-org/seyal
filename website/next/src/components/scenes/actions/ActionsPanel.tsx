@@ -1,36 +1,45 @@
 'use client';
 
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { usePrefs } from '@/components/chrome/PrefsProvider';
+import { keepPosition, trackPosition, restorePosition } from '@/lib/keep-position';
 import styles from './Actions.module.css';
 
 /**
- * The dark panel of the action section. The server-rendered diagram (children) is always in the page; when motion
- * is on and WebGL2 works, the animated canvas is loaded when the section is near the screen and laid over it.
- * Any failure (no WebGL2, chunk error, lost context) leaves or restores the diagram and tells the section to stop
- * reserving scroll length for the animation (`data-pin="off"`).
+ * The field behind the action section: the server-rendered diagram (children) is always in the page. With motion on
+ * and WebGL2 working, the animated canvas (made by the engine chunk, a fresh element for every start) is loaded when
+ * the section is near the screen and laid over it, filling the whole stage. If it cannot start at all (no WebGL2,
+ * chunk error) the section stops reserving scroll length (`data-pin="off"`, position kept). A lost context only
+ * brings the diagram back: the stage keeps its size, and a restored context starts a fresh stage.
  */
 export function ActionsPanel({ children }: { children: ReactNode }) {
-  const panelRef = useRef<HTMLDivElement>(null);
-  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const fieldRef = useRef<HTMLDivElement>(null);
   const { motion } = usePrefs();
+  const first = useRef(true);
+  useEffect(() => trackPosition(), []);
+  // A motion change moves the layout (the scenes reserve scroll length only while motion is on): put the page back
+  // before paint.
+  useLayoutEffect(() => {
+    if (first.current) first.current = false;
+    else restorePosition();
+  }, [motion]);
 
   useEffect(() => {
-    const panel = panelRef.current;
-    const canvas = canvasRef.current;
-    const section = panel?.closest<HTMLElement>('[data-stage]');
+    const field = fieldRef.current;
+    const section = field?.closest<HTMLElement>('[data-stage]');
     const pinEl = section?.firstElementChild as HTMLElement | null | undefined;
-    if (!panel || !canvas || !section || !pinEl) return;
+    if (!field || !section || !pinEl) return;
     let cancelled = false;
     let dispose: (() => void) | undefined;
-    const layer = (l: 'static' | 'canvas') => {
-      panel.dataset.view = l;
+    const view = (v: 'static' | 'canvas') => {
+      field.dataset.view = v;
     };
-    const pin = (on: boolean) => {
-      if (on) delete section.dataset.pin;
-      else section.dataset.pin = 'off';
-    };
-    layer('static');
+    const pin = (on: boolean) =>
+      keepPosition(() => {
+        if (on) delete section.dataset.pin;
+        else section.dataset.pin = 'off';
+      });
+    view('static');
     if (motion === 'off') {
       pin(true); // the CSS already shows the still layout for motion off
       return;
@@ -40,39 +49,39 @@ export function ActionsPanel({ children }: { children: ReactNode }) {
       return;
     }
     pin(true);
-    const start = () => {
+    const begin = () => {
+      dispose?.();
+      dispose = undefined;
       void import('./engine')
         .then(({ ActionStage }) => {
           if (cancelled) return;
           const stage = new ActionStage({
             section,
             pin: pinEl,
-            panel,
-            canvas,
-            onDrawn: () => layer('canvas'),
-            onLost: () => {
-              stage.dispose();
-              dispose = undefined;
-              layer('static');
-              pin(false);
+            field,
+            canvasClass: styles.canvas ?? '',
+            onDrawn: () => view('canvas'),
+            onLost: () => view('static'),
+            onRestored: () => {
+              if (!cancelled) begin();
             },
           });
           dispose = () => stage.dispose();
         })
         .catch((e: unknown) => {
           console.info('Action scene not started, the diagram stays:', e instanceof Error ? e.message : e);
-          layer('static');
+          view('static');
           pin(false);
         });
     };
     let io: IntersectionObserver | undefined;
-    if (typeof IntersectionObserver === 'undefined') start();
+    if (typeof IntersectionObserver === 'undefined') begin();
     else {
       io = new IntersectionObserver(
         (entries) => {
           if (!entries.some((e) => e.isIntersecting)) return;
           io?.disconnect();
-          start();
+          begin();
         },
         { rootMargin: '600px 0px' },
       );
@@ -82,14 +91,13 @@ export function ActionsPanel({ children }: { children: ReactNode }) {
       cancelled = true;
       io?.disconnect();
       dispose?.();
-      layer('static');
+      view('static');
     };
   }, [motion]);
 
   return (
-    <div ref={panelRef} className={styles.panel} data-view="static" data-testid="actions-panel">
+    <div ref={fieldRef} className={styles.field} data-view="static" data-testid="actions-panel">
       {children}
-      <canvas ref={canvasRef} className={styles.canvas} aria-hidden="true" />
     </div>
   );
 }

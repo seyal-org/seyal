@@ -14,12 +14,12 @@ export function Follow() {
     <section id="follow" className={`${section.section} ${styles.follow}`} aria-labelledby="follow-title">
       <h2 id="follow-title">Seyal is in preview.</h2>
       <p className={styles.lede}>
-        There is no public release yet. Follow the repository to hear when the first one ships, or read the docs to see
+        There is no public release yet. Watch the repository&rsquo;s releases page on GitHub to hear when the first one ships, or read the docs to see
         what Seyal does today.
       </p>
       <p className={styles.actions}>
         <a className={styles.btn} href={`${REPO_URL}/releases`} rel="noopener noreferrer">
-          Follow progress
+          Watch releases on GitHub
         </a>
         <Link className={styles.secondary} href="/docs/">
           Read the docs

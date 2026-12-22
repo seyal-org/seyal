@@ -1,7 +1,8 @@
 'use client';
 
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { usePrefs } from '@/components/chrome/PrefsProvider';
+import { keepPosition, trackPosition, restorePosition } from '@/lib/keep-position';
 import styles from './Exploded.module.css';
 
 /**
@@ -12,6 +13,14 @@ import styles from './Exploded.module.css';
 export function ExplodedPanel({ children, src }: { children: ReactNode; src: string }) {
   const panelRef = useRef<HTMLDivElement>(null);
   const { motion } = usePrefs();
+  const first = useRef(true);
+  useEffect(() => trackPosition(), []);
+  // A motion change moves the layout (the scenes reserve scroll length only while motion is on): put the page back
+  // before paint.
+  useLayoutEffect(() => {
+    if (first.current) first.current = false;
+    else restorePosition();
+  }, [motion]);
 
   useEffect(() => {
     const panel = panelRef.current;
@@ -31,7 +40,9 @@ export function ExplodedPanel({ children, src }: { children: ReactNode; src: str
       stop?.();
       stop = undefined;
       panel.dataset.view = 'static';
-      section.dataset.pin = 'off';
+      keepPosition(() => {
+        section.dataset.pin = 'off';
+      });
     };
     const start = () => {
       void import('./engine')

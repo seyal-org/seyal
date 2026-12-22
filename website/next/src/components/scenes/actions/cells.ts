@@ -208,9 +208,14 @@ export function compose(out: Buf, a: Buf, b: Buf, r: number, X: Layout): void {
   }
 }
 
-/** Where the scene may draw: the whole panel with a one cell margin. */
-export function region(cols: number, rows: number): Region {
-  return { x: 1, y: 1, w: Math.max(1, cols - 2), h: Math.max(1, rows - 2) };
+/**
+ * Where the scene may draw. Wide screens: the right 55 percent of the full-bleed field, the headline on the left
+ * (as in the prototype). Phones: the whole field, which is its own block above the words.
+ */
+export function region(cols: number, rows: number, wide = false, padCells = 2): Region {
+  if (!wide) return { x: 1, y: 1, w: Math.max(1, cols - 2), h: Math.max(1, rows - 2) };
+  const x = Math.floor(cols * 0.45);
+  return { x, y: 1, w: Math.max(1, cols - x - Math.max(2, padCells - 1)), h: Math.max(1, rows - 4) };
 }
 
 /** Progress of the reflow (r) and of the scene (q) for a section whose top is `top` px from the viewport top. */

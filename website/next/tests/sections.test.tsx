@@ -120,8 +120,11 @@ describe('closing view, actions and follow sections', () => {
     const text = how.textContent ?? '';
     expect(text).toMatch(/A diagram, not a live view/);
     expect(text).toMatch(/Close the window:.*shells keep running in the background service/);
-    expect(text).toMatch(/Close a pane and confirm:.*shell ends/);
-    expect(text).toMatch(/Quit Seyal and end all shells/);
+    expect(text).toMatch(/Close the window:.*quit\.behavior = "ask".*development branch|development branch.*quit\.behavior = "ask"/);
+    expect(text).toMatch(/Close a pane:.*10 seconds by default.*mux\.undo_close_secs.*Cmd\+Shift\+T/);
+    expect(text).not.toMatch(/Close a pane and confirm/);
+    expect(text).toMatch(/--local.*shells end when it closes/);
+    expect(text).toMatch(/Quit Seyal and End All Shells/);
     expect(text).toMatch(/Restart the service or the Mac:.*fresh shells/);
     expect(text).not.toMatch(/scrollback|handoff|seyald|socket/i);
     expect(within(how).getByText(/Title bar, tabs, panes, side panel/)).toBeInTheDocument();
@@ -140,14 +143,14 @@ describe('closing view, actions and follow sections', () => {
     }
     expect(text).toMatch(/A sample, not a live session/);
     expect(within(a).getByRole('link', { name: 'Read the CLI reference' })).toHaveAttribute('href', expect.stringMatching(/^\/docs\/reference\/cli\/?$/));
-    expect(a.querySelector('canvas')).toHaveAttribute('aria-hidden', 'true');
+    expect(a.querySelector('canvas')).toBeNull(); // made by the lazy chunk, aria-hidden, fresh for every start
   });
 
   it('follow: no public release, so follow and read, with no install command', () => {
     renderHome();
     const f = document.getElementById('follow')!;
     expect(f.textContent).toMatch(/There is no public release yet/);
-    expect(within(f).getByRole('link', { name: 'Follow progress' })).toHaveAttribute('href', expect.stringMatching(/\/releases$/));
+    expect(within(f).getByRole('link', { name: 'Watch releases on GitHub' })).toHaveAttribute('href', expect.stringMatching(/\/releases$/));
     expect(within(f).getByRole('link', { name: 'Read the docs' })).toHaveAttribute('href', expect.stringMatching(/^\/docs\/?$/));
     expect(within(f).getByRole('link', { name: 'Download' })).toHaveAttribute('href', expect.stringMatching(/^\/download\/?$/));
     expect(f.textContent).not.toMatch(/brew|install\b.*seyal|\.zip|\.dmg/i);
@@ -161,6 +164,9 @@ describe('needs-you section copy and chips', () => {
     expect(text).toMatch(/observed/);
     expect(text).toMatch(/claimed/);
     expect(text).toMatch(/Other programs are listed as running, without a status/);
+    expect(text).toMatch(/activity\.ignore/);
+    expect(text).toMatch(/2 seconds/);
+    expect(text).not.toMatch(/everything you run/i);
     expect(text).not.toMatch(/any command/i);
     expect(text).not.toMatch(/outlines?/i);
   });

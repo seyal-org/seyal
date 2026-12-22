@@ -120,7 +120,7 @@ wrapper with a sticky stage from the first paint (`html[data-motion]` is set bef
 is pinned: the scene plays as its panel crosses the screen. The client sets `data-view` on the panel (`static`, `scene` or
 `canvas`) once the animated layer has drawn, and `data-pin="off"` on the wrapper if it cannot run (no WebGL2, chunk or image error,
 lost context), which also drops the reserved height. Motion off (toggle or OS) shows the still diagram and no reserved height; the
-toggle switches it back on without a reload.
+toggle switches it back on without a reload. `lib/keep-position.ts` (in the route chunk, not the shared bundle) records an anchor (the sticky stage at the reading line, else the block there) while scrolling and a layout effect puts it back after a motion change, so the page does not jump when the reserved scroll length comes or goes (right at the end of the page the browser clamps the scroll position and nothing can undo that).
 
 - **How (exploded view).** `scenes/exploded/`. CSS 3D transforms only; `exploded-math.ts` is the tested maths, `engine.ts` (about
   2 KB gzip, lazy) cuts five planes from the real capture (`activity-sidebar`, 1280 px WebP, passed in as a prop) and adds two slabs
@@ -129,12 +129,11 @@ toggle switches it back on without a reload.
   restarting each do. Live handoff (ADR-0004) is not claimed, it has no customer docs. The figure says it is a diagram.
 - **Actions.** `scenes/actions/`. The earlier cell-field animation, ported from the approved prototype: `cells.ts` (cell buffer,
   the routes scene, the diagonal reflow), `gl.ts` (atlas, one-triangle WebGL2 shader with bloom and the cell-snapped pointer
-  light), `engine.ts` (lazy, about 6 KB gzip). The panel keeps the dark terminal palette in both themes, so no page text sits over
-  the canvas. Frames: only while the scroll eases to its target, when the pointer enters another cell and on resize; none off screen,
+  light), `engine.ts` (lazy, about 6 KB gzip). The section is a full-bleed dark stage in both themes (local tokens), the canvas fills it behind the words (the scene on the right 55 percent, the '+' grid everywhere) and the pointer light follows the mouse anywhere over the section; page text sits over the quiet left side in light colours on #0f1013. The canvas is created fresh for every start (a context released with loseContext() cannot be reused); a lost context shows the diagram without changing the section's height, a restored one starts a new canvas, and a change of device pixel ratio rebuilds the grid. Frames: only while the scroll eases to its target, when the pointer enters another cell and on resize; none off screen,
   with the tab hidden or at rest (the prototype's cursor blink was dropped). DPR capped at 2 (1.5 coarse). A lost context disposes
   everything and returns to the diagram. The facts shown (`site/actions-sample.ts`) are checked against the docs by
   `tests/actions.test.ts`; the output list is labelled a shortened sample.
-- **Follow.** The closing section: no public release, so "Follow progress" (the repository's releases page) and "Read the docs".
+- **Follow.** The closing section: no public release, so "Watch releases on GitHub" (the repository's releases page) and "Read the docs".
   No install command. `site/pending-routes.ts` lists the routes later slices build (`/docs/`, `/features/`, `/download/`);
   `tests/links.test.tsx` fails an internal link that is neither built nor listed.
 - **Checks specific to this slice:** `tests/actions.test.ts`, `exploded.test.ts`, `links.test.tsx`, additions to `sections.test.tsx`;
@@ -208,7 +207,7 @@ and 35,000 B gzip of route-specific JS (including inline scripts) for every rout
 values for turbopack and webpack are recorded beside them. Raising either limit needs a PR that
 edits the numbers and states why. Chunks loaded later (dynamic imports) do not appear in the HTML. `npm run size` finds them as the files in
 `out/_next/static/chunks/` that no page references (legacy `noModule` polyfills excluded) and caps each one at
-`limits.lazyChunkCapGz` (35,000 B gzip) and compared with the recorded sizes (largest to largest, +10 percent; re-record with `npm run size:record` in the PR that grows one). Today: the hero renderer 7.4 KB, the names data 1.7 KB, the palette 1.5 KB, the action scene 6.0 KB, the exploded view 2.0 KB, one 3.5 KB chunk and the 0.6 KB parallax engine. Home's route JS is 17.9 KB of 35 KB.
+`limits.lazyChunkCapGz` (35,000 B gzip) and compared with the recorded sizes (largest to largest, +10 percent; re-record with `npm run size:record` in the PR that grows one). Today: the hero renderer 7.4 KB, the names data 1.7 KB, the palette 1.5 KB, the action scene 6.4 KB, the exploded view 2.0 KB, one 3.5 KB chunk and the 0.6 KB parallax engine. Home's route JS is 19.0 KB of 35 KB.
 
 ## Pinned on purpose
 

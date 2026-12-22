@@ -19,7 +19,9 @@ export function NeedsYou() {
       <div className={styles.copy}>
         <h2 id="needs-title">Know which one needs you.</h2>
         <p>
-          A build, a deploy, a log, a test, an agent: everything you run is listed in one place. When Seyal can tell
+          A build, a deploy, a log, a test, an agent: the programs you run are listed in one place. Very short-lived programs
+          and any you hide by name with <code>activity.ignore</code> are left out; on the development branch a foreground
+          program appears after it has run for 2 seconds. When Seyal can tell
           what an agent is doing, its row says so in words, and <kbd>⌘J</kbd> jumps to the next agent that is blocked.
         </p>
         <p className={styles.aside}>

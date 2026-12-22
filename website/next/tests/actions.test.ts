@@ -33,6 +33,16 @@ describe('action scene facts', () => {
   });
 });
 
+describe('scene region', () => {
+  it('wide: the right side of the field, with the left 45 percent left to the words; narrow: the whole field', () => {
+    const w = region(160, 45, true, 6);
+    expect(w.x).toBe(72);
+    expect(w.x + w.w).toBeLessThanOrEqual(160 - 2);
+    expect(w.y + w.h).toBeLessThanOrEqual(45);
+    expect(region(40, 24)).toEqual({ x: 1, y: 1, w: 38, h: 22 });
+  });
+});
+
 describe('routes scene (cell buffer)', () => {
   it('draws the whole story at the end: callers, registry, command and the three names', () => {
     const X = layout();

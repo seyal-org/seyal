@@ -22,7 +22,7 @@ export function Exploded() {
   if (!file) throw new Error('activity-sidebar has no 1280 px WebP');
   const src = `${loadEnv().basePath}/${file}`;
   return (
-    <section id="how" className={section.section} aria-labelledby="how-title">
+    <section id="how" className={`${section.section} ${styles.how}`} aria-labelledby="how-title">
       <div className={styles.pinwrap} data-stage="">
         <div className={styles.pin}>
           <div className={styles.copy}>
@@ -48,7 +48,10 @@ export function Exploded() {
               </li>
               <li>
                 <h3>Close the window. The work stays.</h3>
-                <p>The service keeps running with no window. Reopen Seyal and you are back in the same panes.</p>
+                <p>
+                  The service keeps running with no window, and reopening Seyal puts you back in the same panes. On the
+                  development branch closing may ask first; see below.
+                </p>
               </li>
             </ol>
           </div>
@@ -86,13 +89,23 @@ export function Exploded() {
         <ul>
           <li>
             <strong>Close the window:</strong> the shells keep running in the background service. Reopen Seyal to
-            return to them.
+            return to them. On the development branch the default setting, <code>quit.behavior = &quot;ask&quot;</code>,
+            asks when something is running: choose <em>Keep running in background and close</em>, or set it to{' '}
+            <code>keep</code>.
           </li>
           <li>
-            <strong>Close a pane and confirm:</strong> that pane&rsquo;s shell ends.
+            <strong>Close a pane:</strong> Seyal keeps its shell for a short time, 10 seconds by default
+            (<code>mux.undo_close_secs</code>), so that Cmd+Shift+T can reopen it if its tab is unchanged. After that,
+            or with the setting at 0, the shell ends.
           </li>
           <li>
-            <strong>Quit Seyal and end all shells:</strong> the service ends its shells and keeps the saved layout.
+            <strong>Stop the service</strong> (<em>Quit Seyal and End All Shells</em> in the palette&rsquo;s advanced
+            commands): the service ends its shells and keeps the saved layout. On the development branch Cmd+Q does
+            the same without asking when nothing is running.
+          </li>
+          <li>
+            <strong>A window started with <code>--local</code>:</strong> it hosts its own runtime, so its shells end
+            when it closes.
           </li>
           <li>
             <strong>Restart the service or the Mac:</strong> Seyal can restore the layout and working directories, with

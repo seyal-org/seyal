@@ -20,6 +20,14 @@
   font-size: 0.95rem;
 }
 
+.copy code {
+  font: 0.88em var(--mono);
+  color: var(--text-primary);
+  background: var(--surface-tray);
+  border-radius: 6px;
+  padding: 1px 6px;
+}
+
 .copy kbd {
   color: var(--text-primary);
   background: var(--surface-tray);

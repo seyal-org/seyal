@@ -36,7 +36,7 @@ function whenReady(host: HTMLElement, cancelled: () => boolean): Promise<void> {
  * failure (no WebGL2, chunk error, context loss) leaves or restores `data-layer="static"`.
  */
 export function CellField() {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const anchorRef = useRef<HTMLSpanElement>(null);
   const tipRef = useRef<HTMLDivElement>(null);
   const rendererRef = useRef<CellFieldRenderer | null>(null);
   const { motion } = usePrefs();
@@ -48,10 +48,16 @@ export function CellField() {
   }, [motion]);
 
   useEffect(() => {
-    const canvas = canvasRef.current;
-    const host = canvas?.parentElement;
-    if (!canvas || !host) return;
+    const anchor = anchorRef.current;
+    const host = anchor?.parentElement;
+    if (!anchor || !host) return;
     let cancelled = false;
+    // A fresh canvas for every start: a context released with loseContext() cannot be reused on the same element.
+    let canvas: HTMLCanvasElement | null = null;
+    const dropCanvas = () => {
+      canvas?.remove();
+      canvas = null;
+    };
     const setLayer = (layer: 'static' | 'canvas') => {
       host.dataset.layer = layer;
     };
@@ -61,9 +67,16 @@ export function CellField() {
       .then(() => Promise.all([import('./renderer'), import('@site/langs.ts')]))
       .then(([{ CellFieldRenderer: Renderer }, { LANGS }]) => {
         if (cancelled) return;
+        const cv = document.createElement('canvas');
+        cv.className = styles.herogl ?? '';
+        cv.setAttribute('aria-hidden', 'true');
+        cv.dataset.testid = 'hero-canvas';
+        host.insertBefore(cv, anchor);
+        canvas = cv;
+        // If this throws, the canvas stays (hidden by the static layer, its context lost) until the island unmounts.
         rendererRef.current = new Renderer({
           host,
-          canvas,
+          canvas: cv,
           tip: tipRef.current,
           langs: LANGS,
           motion: motionRef.current,
@@ -83,12 +96,13 @@ export function CellField() {
       cancelled = true;
       rendererRef.current?.dispose();
       rendererRef.current = null;
+      dropCanvas();
     };
   }, []);
 
   return (
     <>
-      <canvas ref={canvasRef} className={styles.herogl} aria-hidden="true" />
+      <span ref={anchorRef} hidden />
       <div ref={tipRef} className={styles.tip} aria-hidden="true" />
     </>
   );

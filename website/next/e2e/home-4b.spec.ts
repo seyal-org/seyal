@@ -42,7 +42,7 @@ test.describe('closing sections without JavaScript', () => {
     await expect(page.locator('#actions')).toContainText('seyalctl actions.list');
     await expect(page.locator('#actions')).toContainText('agent.explain');
     await expect(page.locator('#actions')).toContainText('A sample, not a live session');
-    await expect(page.getByRole('link', { name: 'Follow progress' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Watch releases on GitHub' })).toBeVisible();
     // No scroll length is reserved for animations that cannot run.
     expect(await sectionHeight(page, 'how')).toBeLessThan(900);
     expect(await sectionHeight(page, 'actions')).toBeLessThan(900);
@@ -182,19 +182,39 @@ test.describe('action scene', () => {
     expect(await page.evaluate(() => (window as unknown as { __raf: number }).__raf)).toBe(0);
   });
 
-  test('a lost WebGL context hands back to the diagram and drops the reserved scroll length', async ({ page }) => {
+  test('a lost WebGL context hands back to the diagram without collapsing the stage', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await gotoReady(page, '/');
     await through(page, 'actions', 0.5);
     await expect(panel(page, 'actions')).toHaveAttribute('data-view', 'canvas', { timeout: 30_000 });
+    const before = await sectionHeight(page, 'actions');
+    const y = await page.evaluate(() => scrollY);
     await page.evaluate(() => {
       const c = document.querySelector('#actions canvas') as HTMLCanvasElement;
       c.getContext('webgl2')!.getExtension('WEBGL_lose_context')!.loseContext();
     });
     await expect(panel(page, 'actions')).toHaveAttribute('data-view', 'static');
-    await expect(page.locator('#actions [data-stage]')).toHaveAttribute('data-pin', 'off');
-    expect(await sectionHeight(page, 'actions')).toBeLessThan(900);
+    await expect(page.locator('#actions [data-stage]')).not.toHaveAttribute('data-pin', 'off');
+    expect(await sectionHeight(page, 'actions')).toBe(before);
+    expect(Math.abs((await page.evaluate(() => scrollY)) - y)).toBeLessThan(2);
     await expect(page.locator('#actions')).toContainText('agent.explain');
+  });
+
+  test('a restored context starts a fresh canvas', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await gotoReady(page, '/');
+    await through(page, 'actions', 0.5);
+    await expect(panel(page, 'actions')).toHaveAttribute('data-view', 'canvas', { timeout: 30_000 });
+    await page.evaluate(() => {
+      const w = window as unknown as { __ext: WEBGL_lose_context };
+      const c = document.querySelector('#actions canvas') as HTMLCanvasElement;
+      w.__ext = c.getContext('webgl2')!.getExtension('WEBGL_lose_context')!;
+      w.__ext.loseContext();
+    });
+    await expect(panel(page, 'actions')).toHaveAttribute('data-view', 'static');
+    await page.evaluate(() => (window as unknown as { __ext: WEBGL_lose_context }).__ext.restoreContext());
+    await expect(panel(page, 'actions')).toHaveAttribute('data-view', 'canvas', { timeout: 20_000 });
+    await expect(page.locator('#actions canvas')).toHaveCount(1);
   });
 
   test('without WebGL2 the diagram stays and nothing is pinned', async ({ page }) => {
@@ -220,7 +240,7 @@ test.describe('action scene', () => {
     await page.waitForTimeout(800);
     await expect(panel(page, 'actions')).toHaveAttribute('data-view', 'static');
     expect(await sectionHeight(page, 'actions')).toBeLessThan(900);
-    await expect(page.locator('#actions canvas')).toHaveCSS('opacity', '0');
+    await expect(page.locator('#actions canvas')).toHaveCount(0);
   });
 
   test('phone: no pin, the panel is above the words and touch scrolls the page', async ({ page }) => {
@@ -234,6 +254,30 @@ test.describe('action scene', () => {
   });
 });
 
+test.describe('motion toggle', () => {
+  test('off and on twice: both scenes draw again and the page does not jump', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await gotoReady(page, '/');
+    const motion = page.getByRole('button', { name: 'Motion' });
+    const stageTop = (id: 'how' | 'actions') => pinEl(page, id).evaluate((e) => e.getBoundingClientRect().top);
+    for (let round = 0; round < 2; round++) {
+      for (const id of ['how', 'actions'] as const) {
+        await through(page, id, 0.5);
+        await expect(panel(page, id)).toHaveAttribute('data-view', id === 'how' ? 'scene' : 'canvas', { timeout: 30_000 });
+        const before = await stageTop(id);
+        await motion.click();
+        await expect(page.locator('html')).toHaveAttribute('data-motion', 'off');
+        expect(Math.abs((await stageTop(id)) - before)).toBeLessThan(2);
+        await expect(panel(page, id)).toHaveAttribute('data-view', 'static');
+        await motion.click();
+        await expect(page.locator('html')).toHaveAttribute('data-motion', 'on');
+        expect(Math.abs((await stageTop(id)) - before)).toBeLessThan(2);
+        await expect(panel(page, id)).toHaveAttribute('data-view', id === 'how' ? 'scene' : 'canvas', { timeout: 30_000 });
+      }
+    }
+  });
+});
+
 test.describe('closing section', () => {
   test('states the status and the two calls to action, no install command', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
@@ -241,7 +285,7 @@ test.describe('closing section', () => {
     const f = page.locator('#follow');
     await f.scrollIntoViewIfNeeded();
     await expect(f).toContainText('There is no public release yet');
-    for (const name of ['Follow progress', 'Read the docs']) {
+    for (const name of ['Watch releases on GitHub', 'Read the docs']) {
       const b = (await f.getByRole('link', { name }).boundingBox())!;
       expect(b.height).toBeGreaterThanOrEqual(44);
     }
