@@ -85,6 +85,26 @@ pub fn is_waiting(method: &str) -> bool {
     WAITING_METHODS.contains(&method)
 }
 
+/// Whether one request waits and so belongs in the waiting pool. A method in [`WAITING_METHODS`]
+/// waits unless its parameters say it answers at once; a few control methods wait only when their
+/// parameters ask for it. The service, its MCP adapter and clients all decide with this one
+/// function, so a request is never a wait on one side and a control request on the other.
+///
+/// - `agent.start` waits for a settled first screen only with `wait_ready: true` (up to 60 s).
+/// - `agent.delegate` with a `prompt` waits for the child to be ready and the prompt submitted.
+/// - `agent.cancel` with `wait_ms: 0` sends the cancel and answers at once without waiting to see
+///   the agent stop, so it stays a control request even when every wait slot is taken.
+pub fn request_waits(method: &str, params: &serde_json::Value) -> bool {
+    match method {
+        "agent.start" => params.get("wait_ready") == Some(&serde_json::Value::Bool(true)),
+        "agent.delegate" => params
+            .get("prompt")
+            .is_some_and(serde_json::Value::is_string),
+        "agent.cancel" => params.get("wait_ms").and_then(serde_json::Value::as_u64) != Some(0),
+        _ => is_waiting(method),
+    }
+}
+
 /// The most a reply to `method` with `params` may be waited for beyond the base reply deadline:
 /// the explicit wait (clamped), or for a waiting method with no explicit wait the full
 /// [`MAX_WAIT_MS`] (its default is smaller, and the service ends it first).
@@ -336,6 +356,24 @@ mod tests {
         assert_eq!(parts.concat(), text);
         assert!(parts.len() >= 3);
         assert!(split_input("").is_empty());
+    }
+
+    #[test]
+    fn a_request_waits_by_its_method_and_the_wait_its_parameters_ask_for() {
+        use serde_json::json;
+        let none = json!({});
+        assert!(request_waits("agent.wait", &none));
+        assert!(request_waits("events.poll", &none));
+        assert!(!request_waits("agent.list", &none));
+        assert!(!request_waits("plugin.x.do", &none));
+        assert!(!request_waits("agent.start", &none));
+        assert!(!request_waits("agent.start", &json!({"wait_ready": false})));
+        assert!(request_waits("agent.start", &json!({"wait_ready": true})));
+        assert!(!request_waits("agent.delegate", &json!({"parent": "a"})));
+        assert!(request_waits("agent.delegate", &json!({"prompt": "go"})));
+        assert!(request_waits("agent.cancel", &none));
+        assert!(request_waits("agent.cancel", &json!({"wait_ms": 1})));
+        assert!(!request_waits("agent.cancel", &json!({"wait_ms": 0})));
     }
 
     #[test]

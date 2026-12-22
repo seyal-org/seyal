@@ -656,7 +656,7 @@ const NOT_WAITING: &[(&str, &str)] = &[
     ),
     (
         "agent.start",
-        "ready_timeout_ms is at most 60 s, inside the 120 s base reply deadline",
+        "waits only with wait_ready: true (at most 60 s, inside the 120 s base reply deadline), and then takes a waiting slot by its parameters (`request_waits`)",
     ),
     (
         "agent.report",
