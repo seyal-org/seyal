@@ -770,3 +770,19 @@ fn a_control_character_in_a_reported_directory_or_link_is_not_reported() {
             .is_none_or(|u| !u.chars().any(char::is_control))
     );
 }
+
+#[test]
+fn size_queries_answer_from_the_grid_and_cell_size_and_stay_silent_without_one() {
+    let mut e = VtEngine::new(80, 24).unwrap();
+    e.feed(b"\x1b[14t\x1b[16t\x1b[18t");
+    assert!(e.take_replies().is_empty(), "no pixel size known: silence");
+    e.set_cell_size(9, 18).unwrap();
+    e.feed(b"\x1b[14t\x1b[16t\x1b[18t");
+    assert_eq!(
+        e.take_replies(),
+        b"\x1b[4;432;720t\x1b[6;18;9t\x1b[8;24;80t".to_vec()
+    );
+    e.resize(100, 40).unwrap();
+    e.feed(b"\x1b[14t\x1b[18t");
+    assert_eq!(e.take_replies(), b"\x1b[4;720;900t\x1b[8;40;100t".to_vec());
+}
