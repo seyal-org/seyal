@@ -888,10 +888,13 @@ fn copy_puts_exactly_the_selected_text_on_the_clipboard_and_nothing_without_a_se
     let mut app = window();
     let pane = app.views[0].pane.clone();
     let session = view(&app, &pane).session;
+    let mut clipboard = crate::clipboard::FakeClipboard {
+        text: Some("before".into()),
+        image: None,
+    };
     // Nothing selected yet: Copy leaves the clipboard as it was.
-    app.fake_clipboard = Some("before".into());
-    app.apply_menu_action(super::menu_model::MenuAction::Copy);
-    assert_eq!(app.fake_clipboard.as_deref(), Some("before"));
+    app.copy_selection(&mut clipboard);
+    assert_eq!(clipboard.text.as_deref(), Some("before"));
     type_line(&mut app, "echo 0123456789abcdef");
     wait_for(&mut app, "the echoed line", |a| {
         screen_text_of(a).matches("0123456789abcdef").count() >= 2
@@ -902,8 +905,8 @@ fn copy_puts_exactly_the_selected_text_on_the_clipboard_and_nothing_without_a_se
     mv!(app, cell_point(&app, &pane, col + 6, row));
     release(&mut app);
     expect_selection(&mut app, &session, "23456");
-    app.apply_menu_action(super::menu_model::MenuAction::Copy);
-    assert_eq!(app.fake_clipboard.as_deref(), Some("23456"));
+    app.copy_selection(&mut clipboard);
+    assert_eq!(clipboard.text.as_deref(), Some("23456"));
 }
 
 #[test]

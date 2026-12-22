@@ -107,7 +107,7 @@ impl App {
             MenuAction::Command(command) => self.run_command(command),
             MenuAction::Palette => self.open_palette_list(""),
             MenuAction::GoToWorkspace => self.open_palette_list("workspace."),
-            MenuAction::Copy => self.copy_selection(),
+            MenuAction::Copy => self.copy_selection(&mut crate::clipboard::RealClipboard),
             MenuAction::Paste => self.handle_paste(),
             MenuAction::CloseTab => {
                 let tab = self.tab.clone();

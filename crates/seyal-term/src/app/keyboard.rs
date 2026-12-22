@@ -107,23 +107,12 @@ impl App {
         })
     }
     /// Puts the focused pane's selected text on the clipboard (nothing when nothing is selected).
-    pub(super) fn copy_selection(&mut self) {
-        let Some(session) = self.active_session() else {
-            return;
-        };
-        let selection = self.call("session.selection", json!({"session":session}));
-        let Some(text) = selection["text"].as_str() else {
-            return;
-        };
-        // Tests write to the stand-in that a paste reads, never the person's clipboard.
-        #[cfg(test)]
-        {
-            self.fake_clipboard = Some(text.to_owned());
-        }
-        #[cfg(not(test))]
-        {
-            use crate::clipboard::Clipboard as _;
-            let _ = crate::clipboard::RealClipboard.set_text(text);
+    pub(super) fn copy_selection(&mut self, clipboard: &mut impl Clipboard) {
+        if let Some(session) = self.active_session() {
+            let selection = self.call("session.selection", json!({"session":session}));
+            if let Some(text) = selection["text"].as_str() {
+                let _ = clipboard.set_text(text);
+            }
         }
     }
 
@@ -623,7 +612,7 @@ impl App {
             && (shortcut_text.eq_ignore_ascii_case("c") || shortcut_text.eq_ignore_ascii_case("v"))
         {
             if shortcut_text.eq_ignore_ascii_case("c") {
-                self.copy_selection();
+                self.copy_selection(&mut crate::clipboard::RealClipboard);
             } else {
                 self.handle_paste();
             }

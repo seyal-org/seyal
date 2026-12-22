@@ -7,7 +7,7 @@ pub(crate) struct ImageData {
 pub(crate) trait Clipboard {
     fn get_text(&mut self) -> Result<String, String>;
     fn get_image(&mut self) -> Result<ImageData, String>;
-    fn set_text(&mut self, text: &str) -> Result<(), String>;
+    fn set_text(&mut self, text: &str) -> Result<(), arboard::Error>;
 }
 
 pub(crate) struct RealClipboard;
@@ -34,12 +34,8 @@ impl Clipboard for RealClipboard {
         })
     }
 
-    fn set_text(&mut self, text: &str) -> Result<(), String> {
-        let mut clipboard =
-            arboard::Clipboard::new().map_err(|e| format!("Failed to access clipboard: {e}"))?;
-        clipboard
-            .set_text(text.to_owned())
-            .map_err(|e| format!("Failed to put text on the clipboard: {e}"))
+    fn set_text(&mut self, text: &str) -> Result<(), arboard::Error> {
+        arboard::Clipboard::new()?.set_text(text.to_owned())
     }
 }
 
@@ -110,7 +106,7 @@ impl Clipboard for FakeClipboard {
             .ok_or_else(|| "No image in clipboard".to_string())
     }
 
-    fn set_text(&mut self, text: &str) -> Result<(), String> {
+    fn set_text(&mut self, text: &str) -> Result<(), arboard::Error> {
         self.text = Some(text.to_owned());
         Ok(())
     }
