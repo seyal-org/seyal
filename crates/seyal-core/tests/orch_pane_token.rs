@@ -297,3 +297,61 @@ fn the_orchestration_guide_is_placed_per_kind_profile_diff_first_and_idempotent(
     let g = ok(&rt, "skill.get", json!({"topic": "orchestrate"}));
     assert!(g["text"].as_str().unwrap().len() < 8 * 1024);
 }
+
+#[test]
+fn the_same_orchestration_works_for_every_kind() {
+    let rt = Runtime::new();
+    let sock = tmp_sock(rt.clone());
+    let (_pane, mut c) = orchestrator(&rt, &sock);
+    // Stand-ins (a shell script as the program), not the real programs. A kind only names the
+    // manifest entry; nothing below depends on which one it is.
+    for kind in [
+        "claude",
+        "codex",
+        "gemini",
+        "opencode",
+        "amp",
+        "pi",
+        "droid",
+        "copilot",
+        "bob",
+        "manifest-only-kind",
+    ] {
+        let name = format!("w-{kind}");
+        let started = call(
+            &mut c,
+            "agent.start",
+            json!({"name":name,"kind":kind,"argv":standin(),"placement":"split","focus":false}),
+        );
+        assert!(started["pane"].is_string(), "{kind}: {started}");
+        until("screen shows", || {
+            call(&mut c, "agent.read", json!({"agent":name}))["text"]
+                .as_str()?
+                .contains("standin-ready")
+                .then_some(())
+        });
+        call(&mut c, "agent.prompt", json!({"agent":name,"text":"ping"}));
+        until("echoed", || {
+            call(&mut c, "agent.read", json!({"agent":name}))["text"]
+                .as_str()?
+                .contains("got: ping")
+                .then_some(())
+        });
+        let w = call(
+            &mut c,
+            "agent.wait",
+            json!({"agents":[name],"timeout_ms":200}),
+        );
+        assert!(w["agents"][0]["state"].is_string(), "{kind}: {w}");
+        // Honest: a stand-in with no recorded screen is never claimed idle or done.
+        assert_ne!(w["agents"][0]["state"], "done", "{kind}: {w}");
+        call(&mut c, "agent.close", json!({"agent":name,"confirm":true}));
+        until("closed", || {
+            let l = call(&mut c, "agent.list", json!({}));
+            l.as_array()?
+                .iter()
+                .all(|a| a["agent"] != name.as_str())
+                .then_some(())
+        });
+    }
+}
