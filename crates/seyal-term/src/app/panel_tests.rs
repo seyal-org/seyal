@@ -1095,12 +1095,33 @@ fn a_finished_agent_is_snoozed_or_cleared_from_the_bell_and_new_evidence_brings_
     );
     assert!(app.outcome_hidden(Some(&pane)), "no pop-up for it");
 
-    // A new report of done is new evidence: listed again, with its own key.
+    // The same state reported again is not news: it stays cleared.
+    app.call("agent.report", json!({"agent":"fin","state":"done"}));
+    assert!(
+        app.outcome_hidden(Some(&pane)),
+        "a repeated done is not news"
+    );
+    app.open_bell();
+    assert!(
+        entry_for(&app, "fin").is_none(),
+        "and stays out of the bell"
+    );
+    // Another turn that ends is new evidence: listed again, with its own key, even before the
+    // panes are read again (the bell asks Core, not the rows it saw before the news).
+    app.call("agent.report", json!({"agent":"fin","state":"working"}));
     app.call("agent.report", json!({"agent":"fin","state":"done"}));
     assert!(
         !app.outcome_hidden(Some(&pane)),
         "the row seen before the news is not trusted to silence it"
     );
+    assert!(
+        app.panels
+            .pane_metadata(&pane)
+            .is_some_and(|r| r.attention.hidden.is_some()),
+        "the cached row still says cleared"
+    );
+    app.open_bell();
+    assert!(entry_for(&app, "fin").is_some(), "listed again at once");
     app.refresh_agent_status();
     let second = pane_row_when(&mut app, &pane, |r| {
         r.attention.key.as_deref().is_some_and(|k| k != first) && r.attention.hidden.is_none()
@@ -1126,4 +1147,9 @@ fn a_finished_agent_is_snoozed_or_cleared_from_the_bell_and_new_evidence_brings_
         "{until} vs {before}"
     );
     assert!(entry_for(&app, "fin").is_none());
+    // The row says snoozed until then, not cleared.
+    assert_eq!(
+        app.panels.pane_metadata(&pane).map(|r| r.attention.hidden),
+        Some(Some(Some(until)))
+    );
 }

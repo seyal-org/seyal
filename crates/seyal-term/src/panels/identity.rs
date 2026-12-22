@@ -77,8 +77,22 @@ impl super::PaneRow {
         if let Some(status) = self.agent_status() {
             return Some((status, status.label()));
         }
+        self.attention
+            .hidden
+            .is_none()
+            .then(|| self.plain_outcome())
+            .flatten()
+    }
+
+    /// The pane shows this outcome, or would if the person had not hidden it: only then is there
+    /// anything to clear, snooze or show again.
+    pub(in crate::app) fn shows_outcome(&self) -> bool {
+        self.agent_status().is_some() || self.plain_outcome().is_some()
+    }
+
+    /// A pane with no agent: a failed or exited outcome its shell or its exit stated.
+    fn plain_outcome(&self) -> Option<(super::Status, String)> {
         if self.agent.is_some()
-            || self.attention.hidden.is_some()
             || !matches!(
                 self.status_source.as_deref(),
                 Some("shell_integration" | "session_exit")

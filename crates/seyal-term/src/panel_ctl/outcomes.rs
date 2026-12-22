@@ -35,20 +35,33 @@ impl App {
     }
 
     /// Gives each finished or failed agent row the key Core lets a person clear its pane's
-    /// outcome by, and leaves out a row whose pane outcome was cleared or snoozed.
+    /// outcome by, and leaves out a row whose pane outcome was cleared or snoozed. Asks Core
+    /// once, so news that arrived after the panes were last read is not filtered out.
     pub(super) fn with_attention_keys(&self, rows: Vec<Value>) -> Vec<Value> {
+        let outcome = |row: &Value| matches!(row["state"].as_str(), Some("done" | "failed"));
+        if !rows.iter().any(outcome) {
+            return rows;
+        }
+        let state = self.call("panel.state", json!({"processes": false}));
+        let attention = |pane: &str| {
+            state["rows"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|r| r["pane"] == pane)
+                .map(|r| r["attention"].clone())
+        };
         rows.into_iter()
             .filter_map(|mut row| {
-                let outcome = matches!(row["state"].as_str(), Some("done" | "failed"));
-                let attention = row["pane"]
+                let a = row["pane"]
                     .as_str()
-                    .and_then(|pane| self.panels.pane_metadata(pane))
-                    .map(|meta| &meta.attention);
-                if let Some(a) = attention.filter(|_| outcome) {
-                    if a.hidden.is_some() {
+                    .filter(|_| outcome(&row))
+                    .and_then(attention);
+                if let Some(a) = a {
+                    if !a["hidden"].is_null() {
                         return None;
                     }
-                    if let Some(key) = &a.key {
+                    if let Some(key) = a["key"].as_str() {
                         row["attention_key"] = json!(key);
                     }
                 }
@@ -57,29 +70,39 @@ impl App {
             .collect()
     }
 
-    /// Clears (`inbox.dismiss`) or snoozes (`inbox.snooze`, for `ui.attention_snooze_minutes`)
-    /// the outcome of `pane` under Core's key. The row stops asking for notice at once; the next
-    /// look at the panes confirms it.
+    /// Clears (`inbox.dismiss`) or snoozes (`inbox.snooze`, for as long as Core's
+    /// `ui.attention_snooze_minutes` says) the outcome of `pane` under Core's key. The row stops
+    /// asking for notice at once; the next look at the panes confirms it.
     pub(super) fn hide_attention(&mut self, pane: &str, key: &str, snooze: bool) {
-        let (method, params) = if snooze {
-            let minutes = self.call(
-                "settings.get",
-                json!({"key": "ui.attention_snooze_minutes"}),
-            )["value"]
-                .as_u64()
-                .unwrap_or(60)
-                .clamp(1, 1440);
-            (
-                "inbox.snooze",
-                json!({"key": key, "snooze_ms": minutes * 60_000}),
-            )
+        let method = if snooze {
+            "inbox.snooze"
         } else {
-            ("inbox.dismiss", json!({"key": key}))
+            "inbox.dismiss"
         };
-        match self.rt.call(method, params) {
-            Ok(_) => self.mark_attention(pane, key, Some(None)),
+        match self.rt.call(method, json!({"key": key})) {
+            Ok(_) => {
+                // A snooze has an end; Core's next answer gives it exactly.
+                let hidden = if snooze {
+                    self.pane_hidden(pane).unwrap_or(Some(None))
+                } else {
+                    Some(None)
+                };
+                self.mark_attention(pane, key, hidden)
+            }
             Err(error) => self.toast(error.message),
         }
+    }
+
+    /// Core's present `hidden` for `pane`'s outcome: Some(None) cleared, Some(Some(until))
+    /// snoozed, None shown (or no such pane).
+    fn pane_hidden(&self, pane: &str) -> Option<Option<Option<u64>>> {
+        let rows = self.call("panel.state", json!({"processes": false}));
+        let row = rows["rows"]
+            .as_array()?
+            .iter()
+            .find(|r| r["pane"] == pane)?;
+        let hidden = &row["attention"]["hidden"];
+        Some(hidden.is_object().then(|| hidden["until_ms"].as_u64()))
     }
 
     /// Shows a cleared or snoozed outcome again (`inbox.restore`).
