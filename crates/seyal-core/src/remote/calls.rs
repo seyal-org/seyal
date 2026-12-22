@@ -538,13 +538,14 @@ impl Runtime {
                     json!({"saved": true, "token_id": id, "token": secret, "note": "shown once; only its hash is stored"}),
                 )
             }
-            "token.list" => Ok(json!(
-                self.tokens()
-                    .items
-                    .iter()
-                    .map(|g| g.view())
-                    .collect::<Vec<_>>()
-            )),
+            "token.list" => {
+                let mut list: Vec<Value> = self.tokens().items.iter().map(|g| g.view()).collect();
+                for v in &mut list {
+                    let id = v["token_id"].as_str().unwrap_or_default();
+                    v["ending_on_hosts"] = json!(self.hosts_ending(id));
+                }
+                Ok(json!(list))
+            }
             "token.revoke" => {
                 let id = need(&p, "token_id")?;
                 let again = {

@@ -308,6 +308,7 @@ impl Runtime {
                 .flat_map(|id| t.owned.remove(id).unwrap_or_default())
                 .collect()
         };
+        let there = self.end_grants_there(tokens);
         let (mut jobs, mut agents) = (vec![], vec![]);
         let (mut sessions, mut forwards, mut hosts) = (vec![], vec![], vec![]);
         let mut kept: Vec<String> = vec![];
@@ -363,8 +364,8 @@ impl Runtime {
                 .push(e.1);
             }
         }
-        // Last: ending the grant's own connections would cut the notice short.
-        let there = self.end_grants_there(tokens);
+        // Only now: ending the grant's own connections would cut the notice short.
+        self.tell_due();
         json!({"jobs_cancelled": jobs, "agents_closed": agents, "sessions_closed": sessions,
             "forwards_closed": forwards, "hosts_disconnected": hosts, "hosts_kept": kept,
             "ending_on_hosts": there,

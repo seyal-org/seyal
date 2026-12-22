@@ -20,7 +20,8 @@ use seyal_core::{
 };
 
 /// Runs the remote command here, against the socket named after the host; a forwarded socket is a
-/// link to it. `old-*` hosts have a `seyalctl` that cannot be told whose call it makes; `nocli` has none.
+/// link to it. `<host>.down` makes it unreachable, with the text in that file as the reason.
+/// `old-*` hosts have a `seyalctl` that cannot be told whose call it makes; `nocli` has none.
 const SSH: &str = r#"#!/bin/sh
 D="$(dirname "$0")"
 for a in "$@"; do
@@ -32,7 +33,7 @@ for a in "$@"; do
   esac
   last="$a"
 done
-[ -e "$D/$host.down" ] && { [ -z "$op" ] && echo "$last" >> "$D/$host.tried"; echo "ssh: connect to host $host port 22: Connection refused" >&2; exit 255; }
+[ -e "$D/$host.down" ] && { [ -z "$op" ] && echo "$*" >> "$D/$host.tried"; [ -s "$D/$host.down" ] && cat "$D/$host.down" >&2 || echo "ssh: connect to host $host port 22: Connection refused" >&2; exit 255; }
 case "$op" in
   master) touch "$ctl"; exit 0;;
   check) [ -e "$ctl" ] || exit 255; exit 0;;
@@ -427,6 +428,8 @@ fn a_machine_that_was_away_is_told_when_it_is_back() {
     assert!(!log().contains("token.revoke"), "{}", log());
     let ending = || ok(&here, "host.list", json!({}))[0]["grants_ending"].clone();
     assert_eq!(ending(), 1);
+    let listed = ok(&here, "token.list", json!({}));
+    assert_eq!(listed[0]["ending_on_hosts"], json!([h]), "{listed}");
     std::fs::remove_file(&down).unwrap();
     ok(&here, "host.connect", json!({"host_id": h}));
     until("the work there to end", || !running(&there, &s));
@@ -435,7 +438,7 @@ fn a_machine_that_was_away_is_told_when_it_is_back() {
         let e = ok(&here, "events.poll", json!({"after": 0}));
         let e = e.as_array().unwrap().iter();
         e.filter(|e| e["kind"] == "token.host_ended")
-            .any(|e| e["data"]["outcome"] == "told" && e["data"]["host_id"] == h)
+            .any(|e| e["data"] == json!({"grant": c.token, "host_id": h, "outcome": "told"}))
     });
 }
 
@@ -529,6 +532,82 @@ fn a_daemon_that_is_gone_does_not_hold_up_another_on_its_machine() {
     std::fs::remove_file(&gone).unwrap();
     ok(&here, "token.revoke", json!({"token_id": c.token}));
     until("the first daemon to be told", || !running(&there, &s));
+}
+
+/// A daemon that accepts and never answers holds up the others for seconds, not minutes.
+#[test]
+fn a_daemon_that_never_answers_does_not_hold_up_another_machine() {
+    let (here, there, h) = pair("prompt");
+    let (_hung, _, _) = pair("hung");
+    let h2 = add(&here, "hung");
+    let c = granted(&here, &["read", "control"]);
+    ok(&here, "host.connect", json!({"host_id": h2}));
+    let sock = dir().join("hung.sock");
+    let p = json!({"host_id": h2, "remote_socket": sock.display().to_string()});
+    let forward = ok(&here, "forward.socket", p)["forward_id"].clone();
+    start_there(&here, &c, &h2, &forward).unwrap();
+    let s = start_there(&here, &c, &h, &Value::Null).unwrap();
+    std::fs::remove_file(&sock).unwrap();
+    let _silent = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+    ok(&here, "token.revoke", json!({"token_id": c.token}));
+    until("the machine that answers to be told", || {
+        !running(&there, &s)
+    });
+}
+
+/// A removed host gets no use of the person's ssh agent, and one refusal is the end of it.
+#[test]
+fn a_removed_host_is_told_without_the_agent_and_not_again_once_it_refuses() {
+    let (here, _there, _) = pair("agent");
+    let p = json!({"label": "a", "host": "agent.sock", "user": "you", "forward_agent": true});
+    let h = ok(&here, "host.add", p)["host_id"].clone();
+    let h = h.as_str().unwrap();
+    let c = granted(&here, &["read", "control"]);
+    start_there(&here, &c, h, &Value::Null).unwrap();
+    let why = "you@agent.sock: Permission denied (publickey).\n";
+    std::fs::write(dir().join("agent.sock.down"), why).unwrap();
+    ok(&here, "host.remove", json!({"host_id": h}));
+    let out = ok(&here, "token.revoke", json!({"token_id": c.token}));
+    assert_eq!(out["stopped"]["ending_on_hosts"], json!([h]), "{out}");
+    until("the refusal to settle it", || {
+        let e = ok(&here, "events.poll", json!({"after": 0}));
+        let mut e = e.as_array().unwrap().iter();
+        e.any(|e| e["kind"] == "token.host_ended" && e["data"]["outcome"] == "refused")
+    });
+    let tried = std::fs::read_to_string(dir().join("agent.sock.tried")).unwrap();
+    let args: Vec<&str> = tried.split_whitespace().collect();
+    assert!(args.contains(&"-a") && !args.contains(&"-A"), "{tried}");
+    let listed = ok(&here, "token.list", json!({}));
+    assert_eq!(listed[0]["ending_on_hosts"], json!([]), "{listed}");
+}
+
+/// What could not be ended after a restart is not started; reading, and the person, go on.
+#[test]
+fn work_that_cannot_be_recorded_is_not_started_on_the_other_machine() {
+    let (_, there, _) = pair("unsaved");
+    let state = common::unique_dir("unsaved");
+    let start = || Runtime::with_state(Some(state.join("layout.json")));
+    let here = start();
+    let h = add(&here, "unsaved");
+    let c = granted(&here, &["read", "control"]);
+    let file = state.join("ext/grants-there.json");
+    std::fs::create_dir_all(&file).unwrap(); // nothing can be written over a directory
+    let e = start_there(&here, &c, &h, &Value::Null).unwrap_err();
+    assert_eq!(e.code, "persist_failed", "{e:?}");
+    bridge(&here, &c, &h, "session.list", json!({})).unwrap();
+    // Also once the machine is known from a call that started nothing.
+    let e = start_there(&here, &c, &h, &Value::Null).unwrap_err();
+    assert_eq!(e.code, "persist_failed", "{e:?}");
+    assert_eq!(ok(&there, "session.list", json!({})), json!([]));
+    start_there(&here, &Caller::full(), &h, &Value::Null).unwrap();
+    std::fs::remove_dir(&file).unwrap();
+    let s = start_there(&here, &c, &h, &Value::Null).unwrap();
+    assert!(running(&there, &s));
+    // Written by a newer build: left alone.
+    std::fs::write(&file, r#"{"store_schema": 99, "data": []}"#).unwrap();
+    let here = start();
+    let e = start_there(&here, &c, &h, &Value::Null).unwrap_err();
+    assert_eq!(e.code, "store_frozen", "{e:?}");
 }
 
 /// One failed attempt puts off everything that machine is to be told: with many ended grants there

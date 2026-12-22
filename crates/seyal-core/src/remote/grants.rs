@@ -8,14 +8,19 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, atomic::Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
 use crate::{
     access::Caller,
     proto::ErrorBody,
-    remote::{host_calls::remote_error, profile::Profile, quote, ssh::Transport},
+    remote::{
+        host_calls::remote_error,
+        profile::Profile,
+        quote,
+        ssh::{Fail, Transport},
+    },
     runtime::{HANDED_OFF, Runtime, err},
     security::{
         held::{ID_BYTES, is_remote, remote_id},
@@ -30,6 +35,8 @@ const MAX_REACHED: usize = 1024;
 const RETRY_SECS: u64 = 30;
 const MAX_RETRY_SECS: u64 = 3600;
 const TELL_TIMEOUT: Duration = Duration::from_secs(15);
+/// The same over an open forward, where nothing has to be connected first.
+const FORWARD_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// On-disk schema of grants-there.json.
 const SCHEMA: u32 = 1;
@@ -147,14 +154,18 @@ impl Runtime {
             .map_err(|e| err("internal", format!("no randomness for a grant id: {e}")))?;
         let id = {
             let mut there = self.rx.reached.locked();
-            let known = there.rows.iter_mut().find(|r| {
+            let known = there.rows.iter().position(|r| {
                 r.end.is_none() && r.grant == grant && r.at(host) && r.socket.as_deref() == socket
             });
-            if let Some(r) = known {
+            if let Some(at) = known {
+                let r = &mut there.rows[at];
                 let id = r.id.clone();
                 if work && !r.work {
                     r.work = true;
-                    self.save_there(&mut there);
+                    if let Err(e) = self.save_there(&mut there) {
+                        there.rows[at].work = false;
+                        return Err(e);
+                    }
                 }
                 id
             } else {
@@ -170,7 +181,13 @@ impl Runtime {
                     work,
                     end: None,
                 });
-                self.save_there(&mut there);
+                // Work that a restart would make this daemon forget is not started. A call that
+                // starts nothing leaves nothing to end.
+                let saved = self.save_there(&mut there);
+                if work && let Err(e) = saved {
+                    there.rows.pop();
+                    return Err(e);
+                }
                 id
             }
         };
@@ -200,24 +217,34 @@ impl Runtime {
     }
 
     /// Writes the rows. A failure is in `core.health`, and `retry_failed_saves` writes again.
-    fn save_there(&self, t: &mut There) {
-        let Some(f) = t.file.clone().filter(|_| t.store.frozen.is_none()) else {
-            return;
+    fn save_there(&self, t: &mut There) -> Result<(), ErrorBody> {
+        let Some(f) = t.file.clone() else {
+            return Ok(());
         };
+        let refused = |code: &str, why: &str| {
+            err(
+                code,
+                format!("which machines this grant reached could not be saved ({why})"),
+            )
+        };
+        if let Some(why) = &t.store.frozen {
+            return Err(refused("store_frozen", why));
+        }
         t.unsaved = true;
         // A successor owns the file now.
         if self.st.persist.locked().frozen.as_deref() == Some(HANDED_OFF) {
-            return;
+            return Err(refused("unavailable", HANDED_OFF));
         }
         let r = store_schema::write_value(&f, SCHEMA, &t.rows);
         t.unsaved = r.is_err();
         self.st.note_side_write("grants_there", &r);
+        r.map_err(|e| refused("persist_failed", &e.kind().to_string()))
     }
 
     pub(crate) fn retry_save_there(&self) {
         let mut t = self.rx.reached.locked();
         if t.unsaved {
-            self.save_there(&mut t);
+            let _ = self.save_there(&mut t);
         }
     }
 
@@ -228,15 +255,41 @@ impl Runtime {
         t.rows.iter().filter(pending).count()
     }
 
+    /// The hosts still to be told that `grant` ended, also ones removed since.
+    pub(crate) fn hosts_ending(&self, grant: &str) -> Vec<String> {
+        let t = self.rx.reached.locked();
+        let pending = t
+            .rows
+            .iter()
+            .filter(|r| r.end.is_some() && r.grant == grant);
+        let mut hosts: Vec<String> = pending.map(|r| r.host.id.clone()).collect();
+        hosts.sort();
+        hosts.dedup();
+        hosts
+    }
+
+    /// Done with `r`: forgets it and says how it went.
     fn told(&self, r: &Reached, outcome: &str) {
+        {
+            let mut there = self.rx.reached.locked();
+            let before = there.rows.len();
+            there.rows.retain(|x| x.id != r.id);
+            if there.rows.len() == before {
+                return; // another thread was first, and said so
+            }
+            // Lost only by a restart now, which would tell that machine once more.
+            let _ = self.save_there(&mut there);
+        }
+        // Not `token_id`: values under a key that names a token are masked in events.
         self.emit(
             "token.host_ended",
-            json!({"token_id": r.grant, "host_id": r.host.id, "outcome": outcome}),
+            json!({"grant": r.grant, "host_id": r.host.id, "outcome": outcome}),
         );
     }
 
-    /// The `grants` ended: tells the machines where they started work. Returns those hosts.
-    pub(crate) fn end_grants_there(self: &Arc<Self>, grants: &[String]) -> Vec<String> {
+    /// The `grants` ended: marks the machines where they started work as to be told (`tell_due`
+    /// does it). Returns those hosts, with any a sweep has marked already.
+    pub(crate) fn end_grants_there(&self, grants: &[String]) -> Vec<String> {
         let at = now();
         let until: HashMap<&str, u64> = grants
             .iter()
@@ -251,9 +304,13 @@ impl Runtime {
         let mut there = self.rx.reached.locked();
         let mut changed = false;
         there.rows.retain_mut(|r| {
-            let Some(until) = until.get(r.grant.as_str()).filter(|_| r.end.is_none()) else {
+            let Some(until) = until.get(r.grant.as_str()) else {
                 return true;
             };
+            if r.end.is_some() {
+                hosts.push(r.host.id.clone());
+                return true;
+            }
             changed = true;
             // Expired: that machine knows by itself. No work: nothing to stop.
             if !r.work || *until <= at {
@@ -264,16 +321,15 @@ impl Runtime {
                 due: at,
                 tries: 0,
             });
-            if !hosts.contains(&r.host.id) {
-                hosts.push(r.host.id.clone());
-            }
+            hosts.push(r.host.id.clone());
             true
         });
         if changed {
-            self.save_there(&mut there);
+            // Not saved, a restart finds the grant ended and marks them again.
+            let _ = self.save_there(&mut there);
         }
-        drop(there);
-        self.tell_due();
+        hosts.sort();
+        hosts.dedup();
         hosts
     }
 
@@ -288,6 +344,7 @@ impl Runtime {
         grants.dedup();
         grants.retain(|g| !self.grant_alive(g));
         self.end_grants_there(&grants);
+        self.tell_due();
     }
 
     /// `host` can be reached again: tells it now what it could not be told before.
@@ -304,14 +361,14 @@ impl Runtime {
     fn next_due(&self) -> Option<Reached> {
         let at = now();
         let (over, next) = {
-            let mut there = self.rx.reached.locked();
-            let past = |r: &mut Reached| r.end.as_ref().is_some_and(|e| e.until <= at);
-            let over: Vec<Reached> = there.rows.extract_if(.., past).collect();
-            if !over.is_empty() {
-                self.save_there(&mut there);
-            }
+            let there = self.rx.reached.locked();
+            let past = |r: &&Reached| r.end.as_ref().is_some_and(|e| e.until <= at);
+            let over: Vec<Reached> = there.rows.iter().filter(past).cloned().collect();
             // The one that has waited longest, so no machine holds up the others for good.
-            let due = |r: &Reached| r.end.as_ref().map(|e| e.due).filter(|due| *due <= at);
+            let due = |r: &Reached| {
+                let e = r.end.as_ref().filter(|e| e.due <= at && at < e.until);
+                e.map(|e| e.due)
+            };
             let next = there.rows.iter().filter(|r| due(r).is_some());
             (over, next.min_by_key(|r| due(r)).cloned())
         };
@@ -323,7 +380,7 @@ impl Runtime {
 
     /// Tells every machine that is due, one after the other on one thread of its own: a machine
     /// that does not answer holds up neither the caller nor the scheduler.
-    fn tell_due(self: &Arc<Self>) {
+    pub(crate) fn tell_due(self: &Arc<Self>) {
         if self.next_due().is_none() || self.rx.telling.swap(true, Ordering::SeqCst) {
             return;
         }
@@ -334,15 +391,11 @@ impl Runtime {
                 while !life.stopping()
                     && let Some(r) = rt.next_due()
                 {
-                    let told = rt.tell(&r);
-                    let mut there = rt.rx.reached.locked();
-                    if told {
-                        there.rows.retain(|x| x.id != r.id);
-                        rt.save_there(&mut there);
-                        drop(there);
-                        rt.told(&r, "told");
+                    if let Some(outcome) = rt.tell(&r) {
+                        rt.told(&r, outcome);
                         continue;
                     }
+                    let mut there = rt.rx.reached.locked();
                     // What else that daemon is to be told would fail the same way now. Not what
                     // another one there is: this one may be gone for good.
                     let same = |x: &&mut Reached| x.at(&r.host) && x.socket == r.socket;
@@ -362,8 +415,9 @@ impl Runtime {
         });
     }
 
-    /// Ends the grant on the other machine. False when that has to be tried again.
-    fn tell(&self, r: &Reached) -> bool {
+    /// Ends the grant on the other machine. `None` when that has to be tried again.
+    fn tell(&self, r: &Reached) -> Option<&'static str> {
+        const TOLD: Option<&str> = Some("told");
         let params = json!({"token_id": r.id});
         let current = self.host(&r.host.id).ok().filter(|p| r.at(p));
         if let Some(p) = &current {
@@ -374,12 +428,18 @@ impl Runtime {
                 f.items.iter().filter(to).find_map(|x| x.socket.clone())
             });
             if let Some(mut c) = sock.and_then(|s| crate::client::Client::connect(&s).ok())
-                && let Ok(Ok(_)) = c.call_checked("token.revoke", params.clone())
+                && c.set_reply_timeout(Some(FORWARD_TIMEOUT)).is_ok()
             {
-                return true;
+                let asked = Instant::now();
+                match c.call_checked("token.revoke", params.clone()) {
+                    Ok(Ok(_)) => return TOLD,
+                    // Connected but silent: asking the same daemon through ssh would hang too.
+                    Err(_) if asked.elapsed() >= FORWARD_TIMEOUT => return None,
+                    _ => {}
+                }
             }
             if self.guard_blocked(&p.id, false).is_err() {
-                return false;
+                return None;
             }
         }
         let socket = r
@@ -391,17 +451,27 @@ impl Runtime {
             quote(&params.to_string())
         );
         let out = match current {
-            Some(p) => self.host_run(&p, &cmd, None, TELL_TIMEOUT).ok(),
+            Some(mut p) => {
+                p.forward_agent = false; // this needs nobody's keys
+                self.host_run(&p, &cmd, None, TELL_TIMEOUT).ok()?
+            }
             // The host was removed, or leads to another machine now: a connection of its own that
-            // leaves the state of the present host alone.
+            // leaves the state of the present host alone, and is not tried again once refused.
             None => {
                 let mut p = r.host.clone();
+                p.forward_agent = false;
                 p.managed_control = false;
-                self.transport(&p, TELL_TIMEOUT.as_secs())
-                    .ok()
-                    .and_then(|t| t.run(&cmd, None, TELL_TIMEOUT).ok())
+                let ssh = self.transport(&p, TELL_TIMEOUT.as_secs()).ok()?;
+                let o = ssh.run(&cmd, None, TELL_TIMEOUT).ok()?;
+                if o.status == Some(255)
+                    && matches!(super::ssh::classify(&o.stderr), Fail::Auth | Fail::HostKey)
+                {
+                    return Some("refused");
+                }
+                o
             }
         };
-        out.is_some_and(|o| o.status == Some(0) || remote_error(&o.stderr).code == "not_found")
+        let done = out.status == Some(0) || remote_error(&out.stderr).code == "not_found";
+        TOLD.filter(|_| done)
     }
 }
