@@ -350,17 +350,18 @@ impl Runtime {
         }
         // A worktree for the agent to work in: its path becomes the working directory.
         if !p["worktree"].is_null() {
-            let (repo, wname) = match &p["worktree"] {
-                Value::String(n) => (None, Some(n.clone())),
+            let (repo, wname, branch) = match &p["worktree"] {
+                Value::String(n) => (None, Some(n.clone()), None),
                 Value::Object(o) => (
                     o.get("repo").and_then(|v| v.as_str()).map(String::from),
                     o.get("name").and_then(|v| v.as_str()).map(String::from),
+                    o.get("branch").and_then(|v| v.as_str()).map(String::from),
                 ),
-                Value::Bool(true) => (None, None),
+                Value::Bool(true) => (None, None, None),
                 _ => {
                     return Err(err(
                         "invalid_params",
-                        "worktree is a name or {repo?, name?}",
+                        "worktree is a name or {repo?, name?, branch?}",
                     ));
                 }
             };
@@ -368,10 +369,11 @@ impl Runtime {
                 .or_else(|| p["cwd"].as_str().map(String::from))
                 .ok_or_else(|| err("invalid_params", "worktree needs a repo (or cwd)"))?;
             let wname = wname.unwrap_or_else(|| p["name"].as_str().unwrap_or("agent").to_string());
-            let w = self.call(
-                "worktree.create",
-                json!({"repo": repo, "name": wname, "by": p["name"]}),
-            )?;
+            let mut create = json!({"repo": repo, "name": wname, "by": p["name"]});
+            if let Some(branch) = branch {
+                create["branch"] = json!(branch);
+            }
+            let w = self.call("worktree.create", create)?;
             p["cwd"] = w["path"].clone();
             p["worktree_created"] =
                 json!({"name": w["name"], "path": w["path"], "branch": w["branch"]});

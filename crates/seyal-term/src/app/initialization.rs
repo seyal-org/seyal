@@ -181,6 +181,7 @@ impl App {
             palette_latest: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             palette_pending: false,
             form_prep: None,
+            agent_task_draft: String::new(),
             param_cache: Default::default(),
             portable_keys: Default::default(),
             #[cfg(test)]

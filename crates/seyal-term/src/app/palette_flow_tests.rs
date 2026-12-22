@@ -166,13 +166,12 @@ fn start_agent_opens_a_form_built_from_what_core_detects() {
     app.settle_palette();
     let form = app.form.as_ref().expect("a form");
     assert!(matches!(form.kind, form::Kind::StartAgent { .. }));
+    assert_eq!(form.title, "New Agent Task");
     let kinds: Vec<_> = form.fields.iter().map(|f| f.key.as_str()).collect();
-    assert!(
-        kinds.contains(&"kind") && kinds.contains(&"cwd") && kinds.contains(&"where"),
-        "{kinds:?}"
-    );
+    assert_eq!(kinds[..3], ["prompt", "kind", "worktree"], "{kinds:?}");
     let detected = app.call("agent.presets", json!({}));
-    let count = detected.as_array().map_or(0, Vec::len);
+    let all = detected.as_array().cloned().unwrap_or_default();
+    let installed = all.iter().filter(|p| p["installed"] == true).count();
     let offered = form
         .fields
         .iter()
@@ -180,10 +179,12 @@ fn start_agent_opens_a_form_built_from_what_core_detects() {
         .unwrap()
         .options()
         .len();
-    assert_eq!(
-        offered, count,
-        "the picker lists what Core reports, no more"
-    );
+    let expected = if (1..=4).contains(&installed) {
+        installed
+    } else {
+        all.len()
+    };
+    assert_eq!(offered, expected, "the agents Core reports, no more");
 }
 
 #[test]

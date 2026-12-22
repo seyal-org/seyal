@@ -533,6 +533,8 @@ impl App {
         self.prep_seq += 1;
         let id = self.prep_seq;
         let scope = self.palette_scope();
+        // A task's worktree needs a git repository: Core says whether the pane's folder is one.
+        let task_folder = need_presets.then(|| self.form_context().cwd).flatten();
         let (tx, proxy) = (self.prep_tx.clone(), self.proxy.clone());
         let ask = name.clone();
         let job = move |worker: &mut super::dispatch::ServiceWorker| {
@@ -549,6 +551,13 @@ impl App {
                 out["presets"] = worker
                     .call("agent.presets", json!({}))
                     .unwrap_or(Value::Null);
+                if let Some(folder) = &task_folder
+                    && worker
+                        .call("worktree.list", json!({"repo": folder}))
+                        .is_ok()
+                {
+                    out["repo"] = json!(folder);
+                }
             }
             if need_agents {
                 out["agents"] = worker.call("agent.list", json!({})).unwrap_or(Value::Null);
@@ -600,7 +609,8 @@ impl App {
         worktree_flow::add_repositories(&mut ctx, &fetched["repositories"]);
         if name == "agent.start" {
             let presets = fetched["presets"].as_array().cloned().unwrap_or_default();
-            let mut form = agent_form::start_agent(presets, &ctx);
+            let repo = fetched["repo"].as_str().map(str::to_owned);
+            let mut form = agent_form::start_agent(presets, &ctx, repo, &self.agent_task_draft);
             form.can_back = from_list;
             self.form = Some(form);
             self.force_dirty = true;
@@ -688,6 +698,9 @@ impl App {
             return;
         }
         self.form = None;
+        if matches!(form.kind, form::Kind::StartAgent { .. }) {
+            self.agent_task_draft.clear();
+        }
         if form.confirm {
             self.open_confirm(&name, params);
             return;
@@ -703,8 +716,19 @@ impl App {
         }
     }
 
+    /// Keeps the text of a task that was not started, so reopening New Agent Task restores it.
+    fn keep_task_draft(&mut self) {
+        if let Some(form) = &self.form
+            && matches!(form.kind, form::Kind::StartAgent { .. })
+            && let Some(task) = form.fields.iter().find(|f| f.key == "prompt")
+        {
+            self.agent_task_draft = task.text.clone();
+        }
+    }
+
     /// Closes the form and returns to the list as it was (the rows are still there).
     fn form_back(&mut self) {
+        self.keep_task_draft();
         self.form = None;
         self.force_dirty = true;
     }
@@ -713,6 +737,7 @@ impl App {
         match outcome {
             Outcome::Nothing | Outcome::Changed => {}
             Outcome::Cancel => {
+                self.keep_task_draft();
                 self.form = None;
                 self.set_overlay(Overlay::None);
             }
@@ -793,6 +818,7 @@ impl App {
         } else {
             match key {
                 WinitKey::Named(NamedKey::Escape) => FormKey::Escape,
+                WinitKey::Named(NamedKey::Enter) if self.modifiers.alt_key() => FormKey::AltEnter,
                 WinitKey::Named(NamedKey::Enter) => FormKey::Enter,
                 WinitKey::Named(NamedKey::Tab) if shift => FormKey::BackTab,
                 WinitKey::Named(NamedKey::Tab) => FormKey::Tab,

@@ -831,18 +831,10 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
     );
 }
 
-/// "Start claude" style: the submit word plus the chosen agent, when the form picks one.
+/// The submit word. The agent a task runs is named in the form's "What runs" line, not here.
 fn run_label(form: &Form) -> String {
     if form.busy {
         return "Working\u{2026}".into();
     }
-    match form.kind {
-        crate::app::form::Kind::StartAgent { .. } => {
-            form.fields.first().and_then(Field::picked).map_or_else(
-                || form.submit.clone(),
-                |c| format!("{} {}", form.submit, c.label),
-            )
-        }
-        _ => form.submit.clone(),
-    }
+    form.submit.clone()
 }

@@ -1,21 +1,22 @@
-//! The Start Agent form. Which agents exist, whether each is installed, and which permission
-//! modes each reports all come from Core (`agent.presets`: the detection manifest plus a PATH
-//! check); this file only lays them out. Nothing here names an agent.
+//! New Agent Task: describe a task, and Seyal makes a worktree on a new branch, opens it in a
+//! tab, starts the agent there with the task, and the sidebar tracks it. Which agents exist,
+//! whether each is installed, and which permission modes each reports come from Core
+//! (`agent.presets`); whether the folder is a git repository comes from Core too
+//! (`worktree.list`). This file only lays them out. Nothing here names an agent.
 
 use serde_json::{Value, json};
 
 use super::form::{Choice, Control, Field, Form, Kind};
 use super::form_build::{Context, humanize};
 
-const WHERE: [(&str, &str); 4] = [
-    ("tab", "New tab"),
-    ("right", "Split right"),
-    ("down", "Split below"),
-    ("auto", "Auto layout"),
-];
-
 /// A "not installed" explanation that does not assume where the command should be.
 const NOT_INSTALLED: &str = "Not installed. Seyal can't find this command on your PATH.";
+
+/// The most characters a branch name made from the task keeps.
+const BRANCH_MAX: usize = 40;
+
+/// Up to this many installed agents show side by side; more become a list.
+const SIDE_BY_SIDE: usize = 4;
 
 fn agent_choice(preset: &Value) -> Choice {
     let kind = preset["kind"].as_str().unwrap_or("");
@@ -48,11 +49,7 @@ fn permission_field(preset: &Value) -> Option<Field> {
             Some(c)
         })
         .collect();
-    let mut field = Field::new(
-        "permission",
-        "What may it do without asking?",
-        Control::Choice(options),
-    );
+    let mut field = Field::new("permission", "Approvals", Control::Choice(options));
     if let Some(default) = preset["default_permission"].as_str() {
         field.index = field
             .options()
@@ -67,62 +64,214 @@ fn preset_of<'a>(presets: &'a [Value], kind: &str) -> Option<&'a Value> {
     presets.iter().find(|p| p["kind"] == kind)
 }
 
-/// The form for `presets` (Core's `agent.presets` answer) in the current context.
-pub(super) fn start_agent(presets: Vec<Value>, ctx: &Context) -> Form {
+fn field<'a>(form: &'a Form, key: &str) -> Option<&'a Field> {
+    form.fields.iter().find(|f| f.key == key)
+}
+
+fn position(form: &Form, key: &str) -> Option<usize> {
+    form.fields.iter().position(|f| f.key == key)
+}
+
+/// A branch name made from the task's words: lower case, words joined by `-`, at most
+/// `BRANCH_MAX` characters, never ending in a dash. Empty when the task has no usable word.
+pub(super) fn branch_from(task: &str) -> String {
+    let mut out = String::new();
+    for word in task
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+    {
+        let word = word.to_lowercase();
+        let extra = usize::from(!out.is_empty()) + word.chars().count();
+        if out.chars().count() + extra > BRANCH_MAX {
+            if out.is_empty() {
+                out = word.chars().take(BRANCH_MAX).collect();
+            }
+            break;
+        }
+        if !out.is_empty() {
+            out.push('-');
+        }
+        out.push_str(&word);
+    }
+    out
+}
+
+/// Why `name` cannot be a branch, by git's own rules for a ref name; `None` when it can.
+pub(super) fn branch_problem(name: &str) -> Option<&'static str> {
+    if name.trim().is_empty() {
+        return Some("Name the branch.");
+    }
+    let bad_char = name.chars().any(|c| {
+        c.is_whitespace() || c.is_control() || matches!(c, '~' | '^' | ':' | '?' | '*' | '[' | '\\')
+    });
+    if bad_char {
+        return Some("Use letters, numbers, dashes, dots and slashes only.");
+    }
+    if name.starts_with('-')
+        || name.starts_with('/')
+        || name.ends_with('/')
+        || name.ends_with('.')
+        || name.ends_with(".lock")
+        || name.contains("..")
+        || name.contains("//")
+        || name.contains("@{")
+        || name.split('/').any(|part| part.starts_with('.'))
+    {
+        return Some("That isn't a valid branch name.");
+    }
+    None
+}
+
+/// The New Agent Task form for `presets` (Core's `agent.presets` answer). `repo` is the focused
+/// pane's folder when Core confirmed it is in a git repository; `draft` is task text kept from
+/// the last time the form was closed without starting.
+pub(super) fn start_agent(
+    presets: Vec<Value>,
+    ctx: &Context,
+    repo: Option<String>,
+    draft: &str,
+) -> Form {
     let mut presets = presets;
-    presets.sort_by_key(|p| p["kind"].as_str().unwrap_or("").to_owned());
-    let options: Vec<Choice> = presets.iter().map(agent_choice).collect();
-    let mut agent = Field::new("kind", "Agent", Control::Pick(options));
+    // Installed agents first, then by name.
+    presets.sort_by_key(|p| {
+        (
+            p["installed"] != true,
+            p["kind"].as_str().unwrap_or("").to_owned(),
+        )
+    });
+    let installed: Vec<Choice> = presets
+        .iter()
+        .filter(|p| p["installed"] == true)
+        .map(agent_choice)
+        .collect();
+    let mut task = Field::new("prompt", "Task", Control::Text);
+    task.placeholder = Some("Describe the task for the agent".into());
+    task.text = draft.to_owned();
+    let agent_control = if !installed.is_empty() && installed.len() <= SIDE_BY_SIDE {
+        Control::Choice(installed)
+    } else {
+        Control::Pick(presets.iter().map(agent_choice).collect())
+    };
+    let mut agent = Field::new("kind", "Agent", agent_control);
     agent.index = agent
         .options()
         .iter()
         .position(|c| !c.disabled)
         .unwrap_or(0);
-    agent.help = Some("Only agents found on this computer can be started.".into());
-    let mut name = Field::new("name", "Name", Control::Text);
-    name.optional = true;
-    name.help = Some("Shown in the sidebar and pane header. Empty uses the agent's name.".into());
-    let mut folder = Field::new("cwd", "Folder", Control::Folder);
-    folder.optional = true;
-    folder.text = ctx.cwd.clone().unwrap_or_default();
-    folder.help = Some("Starts here. Defaults to this pane's folder.".into());
-    let mut place = Field::new(
-        "where",
-        "Open in",
-        Control::Choice(WHERE.iter().map(|(v, l)| Choice::new(*v, *l)).collect()),
-    );
-    // Without a pane to split there is only a new tab.
-    if ctx.pane.is_none() {
-        place.control = Control::Choice(vec![Choice::new("tab", "New tab")]);
-    }
-    let mut task = Field::new("prompt", "First task", Control::Text);
-    task.optional = true;
-    task.help = Some("Optional. Sent once the agent is ready.".into());
+    let worktree_choices = if repo.is_some() {
+        vec![
+            Choice::new("new", "New worktree and branch"),
+            Choice::new("here", "This folder"),
+        ]
+    } else {
+        let mut here = Choice::new("here", "This folder");
+        here.detail = Some("Not a git repository, so no worktree can be made.".into());
+        vec![here]
+    };
+    let place = Field::new("worktree", "Works in", Control::Choice(worktree_choices));
     let mut form = Form::new(
         "agent.start",
-        "Start Agent",
-        "Start",
-        vec![agent, name, folder, place, task],
+        "New Agent Task",
+        "Start Task",
+        vec![task, agent, place],
     );
-    form.kind = Kind::StartAgent { presets };
+    form.kind = Kind::StartAgent {
+        presets,
+        repo,
+        branch_edited: false,
+    };
     if let Some(pane) = &ctx.pane {
         form.preset.insert("anchor".into(), json!(pane));
     }
-    if form.fields[0].options().iter().all(|c| c.disabled) {
+    if let Some(cwd) = &ctx.cwd {
+        form.preset.insert("cwd".into(), json!(cwd));
+    }
+    if field(&form, "kind").is_none_or(|f| f.options().iter().all(|c| c.disabled)) {
         form.blocked = Some("No supported agent was found on this computer.".into());
     }
+    worktree_changed(&mut form);
     agent_changed(&mut form);
     form.focus = 0;
     form
 }
 
+/// Shows the branch field while a new worktree is chosen, filled from the task until the person
+/// edits it.
+pub(super) fn worktree_changed(form: &mut Form) {
+    let new = field(form, "worktree")
+        .and_then(Field::picked)
+        .is_some_and(|c| c.value == "new");
+    let has = position(form, "branch").is_some();
+    if new && !has {
+        let at = position(form, "worktree").map_or(form.fields.len(), |i| i + 1);
+        let mut branch = Field::new("branch", "Branch", Control::Text);
+        branch.placeholder = Some("made from the task".into());
+        form.fields.insert(at, branch);
+        task_changed(form);
+    } else if !new && has {
+        form.fields.retain(|f| f.key != "branch");
+        form.focus = form.focus.min(form.fields.len());
+    }
+    describe(form);
+}
+
+/// Keeps the branch name in step with the task while the person has not typed one.
+pub(super) fn task_changed(form: &mut Form) {
+    let edited = matches!(
+        form.kind,
+        Kind::StartAgent {
+            branch_edited: true,
+            ..
+        }
+    );
+    if !edited {
+        let task = field(form, "prompt")
+            .map(|f| f.text.clone())
+            .unwrap_or_default();
+        if let Some(at) = position(form, "branch") {
+            form.fields[at].text = branch_from(&task);
+        }
+    }
+    describe(form);
+}
+
+/// The person typed in the branch field: from now on it is theirs.
+pub(super) fn branch_changed(form: &mut Form) {
+    if let Kind::StartAgent { branch_edited, .. } = &mut form.kind {
+        *branch_edited = true;
+    }
+    describe(form);
+}
+
+/// The "What runs" line: the agent, where it works and where it opens, before anything starts.
+pub(super) fn describe(form: &mut Form) {
+    let kind = field(form, "kind")
+        .and_then(Field::picked)
+        .map(|c| c.label.clone());
+    let folder = form
+        .preset
+        .get("cwd")
+        .and_then(Value::as_str)
+        .map(super::tabstrip::cwd_name);
+    let branch = field(form, "branch").map(|f| f.text.trim().to_owned());
+    let place = match (&branch, &folder) {
+        (Some(b), Some(f)) if !b.is_empty() => format!("in a new worktree of {f} on branch {b}"),
+        (Some(_), Some(f)) => format!("in a new worktree of {f}"),
+        (None, Some(f)) => format!("in {f}"),
+        _ => "in the default folder".into(),
+    };
+    form.description = kind.map(|k| format!("Runs {k} {place}, in a new tab."));
+}
+
 /// Keeps the permission choices in step with the chosen agent: the modes that agent reports, or
 /// none when it reports none.
 pub(super) fn agent_changed(form: &mut Form) {
-    let Kind::StartAgent { presets } = &form.kind else {
+    let Kind::StartAgent { presets, .. } = &form.kind else {
         return;
     };
-    let kind = form.fields[0].picked().map(|c| c.value.clone());
+    let kind = field(form, "kind")
+        .and_then(Field::picked)
+        .map(|c| c.value.clone());
     let wanted = kind
         .as_deref()
         .and_then(|k| preset_of(presets, k))
@@ -130,17 +279,21 @@ pub(super) fn agent_changed(form: &mut Form) {
     form.fields
         .retain(|f| f.key != "permission" && f.key != "allow_weaken");
     if let Some(field) = wanted {
-        form.fields.insert(3, field);
+        form.fields.push(field);
     }
+    form.focus = form.focus.min(form.fields.len());
     permission_changed(form);
+    describe(form);
 }
 
 /// Whether `mode` of the agent chosen in `form` weakens approvals, by what that agent reports.
 fn weakens(form: &Form, mode: &str) -> bool {
-    let Kind::StartAgent { presets } = &form.kind else {
+    let Kind::StartAgent { presets, .. } = &form.kind else {
         return false;
     };
-    let kind = form.fields[0].picked().map(|c| c.value.clone());
+    let kind = field(form, "kind")
+        .and_then(Field::picked)
+        .map(|c| c.value.clone());
     kind.as_deref()
         .and_then(|k| preset_of(presets, k))
         .and_then(|p| p["permissions"].as_array())
@@ -152,20 +305,13 @@ fn weakens(form: &Form, mode: &str) -> bool {
 /// A mode that skips approval prompts needs its own consent: a switch, off, that must be turned
 /// on before Start works. Any other mode has no such switch.
 pub(super) fn permission_changed(form: &mut Form) {
-    let mode = form
-        .fields
-        .iter()
-        .find(|f| f.key == "permission")
-        .and_then(|f| f.picked())
+    let mode = field(form, "permission")
+        .and_then(Field::picked)
         .map(|c| c.value.clone());
     let needs = mode.as_deref().is_some_and(|m| weakens(form, m));
-    let has = form.fields.iter().any(|f| f.key == "allow_weaken");
+    let has = position(form, "allow_weaken").is_some();
     if needs && !has {
-        let at = form
-            .fields
-            .iter()
-            .position(|f| f.key == "permission")
-            .map_or(form.fields.len(), |i| i + 1);
+        let at = position(form, "permission").map_or(form.fields.len(), |i| i + 1);
         let mut consent = Field::new(
             "allow_weaken",
             "Allow this agent to skip approval prompts",
@@ -173,7 +319,7 @@ pub(super) fn permission_changed(form: &mut Form) {
         );
         consent.must_be_on = true;
         consent.help = Some(
-            "Off by default. The agent will not ask before doing what this mode allows.".into(),
+            "Off by default, and only for this task. The agent will not ask before doing what this mode allows.".into(),
         );
         form.fields.insert(at, consent);
     } else if !needs && has {
@@ -182,41 +328,65 @@ pub(super) fn permission_changed(form: &mut Form) {
     }
 }
 
+/// Checks the fields generic validation cannot: the branch name. Returns whether it passed.
+pub(super) fn check(form: &mut Form) -> bool {
+    let Some(at) = position(form, "branch") else {
+        return true;
+    };
+    match branch_problem(form.fields[at].text.trim()) {
+        Some(problem) => {
+            form.fields[at].error = Some(problem.into());
+            false
+        }
+        None => true,
+    }
+}
+
 /// The action and parameters Start runs. A permission mode other than the agent's own default
-/// goes through `agent.start_preset`, which validates it against the manifest.
+/// goes through `agent.start_preset`, which validates it against the manifest. `split`: ⌥⏎ was
+/// pressed, so it opens beside the focused pane instead of in a new tab.
 pub(super) fn submit(form: &Form) -> Option<(String, Value)> {
-    let Kind::StartAgent { presets } = &form.kind else {
+    let Kind::StartAgent { presets, repo, .. } = &form.kind else {
         return None;
     };
-    let values = form.values();
-    let kind = values.get("kind")?.as_str()?.to_owned();
+    let kind = field(form, "kind")?.picked()?.value.clone();
     let mut params = serde_json::Map::new();
     params.insert("kind".into(), json!(kind));
-    if let Some(name) = values.get("name") {
-        params.insert("name".into(), name.clone());
+    if let Some(task) = field(form, "prompt")
+        .map(|f| f.text.trim())
+        .filter(|t| !t.is_empty())
+    {
+        params.insert("prompt".into(), json!(task));
     }
-    for key in ["cwd", "prompt"] {
-        if let Some(v) = values.get(key) {
-            params.insert(key.into(), v.clone());
-        }
+    if let Some(cwd) = form.preset.get("cwd") {
+        params.insert("cwd".into(), cwd.clone());
     }
-    match values.get("where").and_then(Value::as_str) {
-        Some("right" | "down") => {
+    let new = field(form, "worktree")
+        .and_then(Field::picked)
+        .is_some_and(|c| c.value == "new");
+    if new && let (Some(repo), Some(branch)) = (repo, field(form, "branch")) {
+        let branch = branch.text.trim();
+        params.insert(
+            "worktree".into(),
+            json!({"repo": repo, "name": branch, "branch": branch}),
+        );
+        // The agent is named after its task, so the sidebar tells two tasks apart.
+        params.insert("name".into(), json!(branch));
+    }
+    match form.preset.get("anchor") {
+        Some(anchor) if form.split => {
             params.insert("placement".into(), json!("split"));
-            params.insert("dir".into(), values["where"].clone());
-            if let Some(anchor) = form.preset.get("anchor") {
-                params.insert("anchor".into(), anchor.clone());
-            }
-        }
-        Some("auto") => {
-            params.insert("placement".into(), json!("auto"));
+            params.insert("dir".into(), json!("right"));
+            params.insert("anchor".into(), anchor.clone());
         }
         _ => {
             params.insert("placement".into(), json!("tab"));
         }
     }
     let preset = preset_of(presets, &kind)?;
-    let chosen = values.get("permission").and_then(Value::as_str);
+    let chosen = field(form, "permission")
+        .and_then(Field::picked)
+        .map(|c| c.value.as_str());
     let default = preset["default_permission"].as_str();
     if let Some(mode) = chosen.filter(|m| Some(*m) != default) {
         let weakens = preset["permissions"]
@@ -227,7 +397,7 @@ pub(super) fn submit(form: &Form) -> Option<(String, Value)> {
         params.entry("name").or_insert(json!(kind));
         params.insert("permission".into(), json!(mode));
         // Consent is never implied: only the switch the person turned on sends it.
-        if weakens && values.get("allow_weaken") == Some(&json!(true)) {
+        if weakens && field(form, "allow_weaken").is_some_and(|f| f.on) {
             params.insert("confirm_weaken".into(), json!(true));
         }
         return Some(("agent.start_preset".into(), Value::Object(params)));
@@ -237,7 +407,7 @@ pub(super) fn submit(form: &Form) -> Option<(String, Value)> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::form::FormKey;
+    use super::super::form::{FormKey, Outcome};
     use super::*;
 
     fn presets() -> Vec<Value> {
@@ -259,117 +429,232 @@ mod tests {
         }
     }
 
+    fn task(repo: bool) -> Form {
+        start_agent(presets(), &ctx(), repo.then(|| "/work/api".into()), "")
+    }
+
+    fn keys(form: &Form) -> Vec<&str> {
+        form.fields.iter().map(|f| f.key.as_str()).collect()
+    }
+
+    fn at(form: &Form, key: &str) -> usize {
+        position(form, key).unwrap()
+    }
+
+    fn type_task(form: &mut Form, text: &str) {
+        form.focus = at(form, "prompt");
+        assert_eq!(form.key(FormKey::Text(text.into())), Outcome::Changed);
+    }
+
     #[test]
-    fn the_picker_lists_what_core_reports_and_starts_on_an_installed_agent() {
-        let form = start_agent(presets(), &ctx());
-        let agent = &form.fields[0];
-        let labels: Vec<_> = agent
-            .options()
-            .iter()
-            .map(|c| (c.label.as_str(), c.disabled))
-            .collect();
-        assert_eq!(labels, [("alpha", false), ("beta", false), ("zeta", true)]);
-        assert_eq!(agent.options()[2].badge.as_deref(), Some("Not installed"));
-        assert_eq!(agent.options()[2].detail.as_deref(), Some(NOT_INSTALLED));
-        assert_eq!(agent.index, 0);
+    fn the_task_comes_first_and_only_installed_agents_are_offered_side_by_side() {
+        let form = task(true);
+        assert_eq!(form.title, "New Agent Task");
         assert_eq!(
-            form.fields[2].text, "/work/api",
-            "the folder defaults to the current pane's"
+            keys(&form),
+            ["prompt", "kind", "worktree", "branch", "permission"]
+        );
+        assert_eq!(form.focus, 0, "typing goes straight into the task");
+        let agent = &form.fields[at(&form, "kind")];
+        assert!(matches!(agent.control, Control::Choice(_)));
+        let labels: Vec<_> = agent.options().iter().map(|c| c.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            ["alpha", "beta"],
+            "not-installed agents are left out"
         );
         assert!(form.blocked.is_none());
     }
 
     #[test]
-    fn permission_modes_follow_the_chosen_agent_and_vanish_when_it_reports_none() {
-        let mut form = start_agent(presets(), &ctx());
-        let keys = |f: &Form| f.fields.iter().map(|x| x.key.clone()).collect::<Vec<_>>();
+    fn many_installed_agents_become_a_list_that_still_shows_the_missing_ones() {
+        let many: Vec<Value> = (0..6)
+            .map(|i| json!({"kind": format!("a{i}"), "installed": i != 5, "permissions": []}))
+            .collect();
+        let form = start_agent(many, &ctx(), None, "");
+        let agent = &form.fields[at(&form, "kind")];
+        assert!(matches!(agent.control, Control::Pick(_)));
+        assert_eq!(agent.options().len(), 6);
+        assert!(agent.options()[5].disabled);
+    }
+
+    #[test]
+    fn the_branch_follows_the_task_until_the_person_types_one() {
+        let mut form = task(true);
+        type_task(&mut form, "Fix the flaky login test!");
         assert_eq!(
-            keys(&form),
-            ["kind", "name", "cwd", "permission", "where", "prompt"]
+            form.fields[at(&form, "branch")].text,
+            "fix-the-flaky-login-test"
         );
-        let perm = &form.fields[3];
-        assert_eq!(perm.options().len(), 3);
         assert_eq!(
-            perm.options()[perm.index].value,
-            "ask",
-            "the agent's own default"
+            form.description.as_deref(),
+            Some(
+                "Runs alpha in a new worktree of api on branch fix-the-flaky-login-test, in a new tab."
+            )
         );
-        form.key(FormKey::Down);
-        assert_eq!(form.fields[0].picked().unwrap().value, "beta");
-        assert_eq!(keys(&form), ["kind", "name", "cwd", "where", "prompt"]);
-        form.key(FormKey::Down);
+        form.focus = at(&form, "branch");
+        form.key(FormKey::Text("-2".into()));
+        type_task(&mut form, " now");
         assert_eq!(
-            form.fields[0].picked().unwrap().value,
-            "beta",
-            "not-installed cannot be chosen"
+            form.fields[at(&form, "branch")].text,
+            "fix-the-flaky-login-test-2",
+            "an edited branch is the person's"
         );
+    }
+
+    #[test]
+    fn branch_names_are_short_and_checked_by_git_rules() {
+        assert_eq!(
+            branch_from("  Ünïcode café  migration "),
+            "ünïcode-café-migration"
+        );
+        let long = branch_from("one two three four five six seven eight nine ten eleven");
+        assert!(
+            long.chars().count() <= BRANCH_MAX && !long.ends_with('-'),
+            "{long}"
+        );
+        assert_eq!(branch_from("!!!"), "");
+        assert_eq!(branch_problem("feature/login"), None);
+        for bad in [
+            "", "a b", "-x", "x..y", "x.lock", "a/.b", "x~1", "x/", "a@{b",
+        ] {
+            assert!(branch_problem(bad).is_some(), "{bad:?}");
+        }
+        let mut form = task(true);
+        type_task(&mut form, "!!!");
+        assert!(!form.validate());
+        assert_eq!(
+            form.fields[at(&form, "branch")].error.as_deref(),
+            Some("Branch is required.")
+        );
+        let b = at(&form, "branch");
+        form.fields[b].text = "a b".into();
+        assert!(!form.validate());
+        assert_eq!(
+            form.fields[at(&form, "branch")].error.as_deref(),
+            Some("Use letters, numbers, dashes, dots and slashes only.")
+        );
+        assert_eq!(form.focus, at(&form, "branch"));
+    }
+
+    #[test]
+    fn a_task_is_required() {
+        let mut form = task(true);
+        assert!(!form.validate());
+        assert_eq!(form.fields[0].error.as_deref(), Some("Task is required."));
+    }
+
+    #[test]
+    fn outside_a_repository_it_starts_in_this_folder_with_no_branch() {
+        let mut form = task(false);
+        assert_eq!(keys(&form), ["prompt", "kind", "worktree", "permission"]);
+        let place = &form.fields[at(&form, "worktree")];
+        assert_eq!(place.options().len(), 1);
+        assert_eq!(place.options()[0].value, "here");
+        type_task(&mut form, "tidy the readme");
+        assert_eq!(
+            form.description.as_deref(),
+            Some("Runs alpha in api, in a new tab.")
+        );
+        let (action, params) = submit(&form).unwrap();
+        assert_eq!(action, "agent.start");
+        assert!(params.get("worktree").is_none());
+        assert_eq!(params["cwd"], "/work/api");
+        assert_eq!(params["prompt"], "tidy the readme");
+    }
+
+    #[test]
+    fn start_makes_a_worktree_on_the_branch_and_opens_a_tab() {
+        let mut form = task(true);
+        type_task(&mut form, "add retries");
+        assert!(form.validate());
+        let (action, params) = submit(&form).unwrap();
+        assert_eq!(action, "agent.start");
+        assert_eq!(params["kind"], "alpha");
+        assert_eq!(
+            params["worktree"],
+            json!({"repo": "/work/api", "name": "add-retries", "branch": "add-retries"})
+        );
+        assert_eq!(params["name"], "add-retries");
+        assert_eq!(params["placement"], "tab");
+        assert_eq!(params["prompt"], "add retries");
+        assert!(params.get("permission").is_none());
+    }
+
+    #[test]
+    fn choosing_this_folder_drops_the_branch_and_the_worktree() {
+        let mut form = task(true);
+        type_task(&mut form, "add retries");
+        assert!(form.select(at(&form, "worktree"), 1));
+        assert!(position(&form, "branch").is_none());
+        let (_, params) = submit(&form).unwrap();
+        assert!(params.get("worktree").is_none());
+    }
+
+    #[test]
+    fn option_enter_opens_beside_the_focused_pane() {
+        let mut form = task(true);
+        type_task(&mut form, "add retries");
+        assert_eq!(form.key(FormKey::AltEnter), Outcome::Submit);
+        let (_, params) = submit(&form).unwrap();
+        assert_eq!(params["placement"], "split");
+        assert_eq!(params["dir"], "right");
+        assert_eq!(params["anchor"], "p1");
+        assert_eq!(form.key(FormKey::Enter), Outcome::Submit);
+        let (_, params) = submit(&form).unwrap();
+        assert_eq!(params["placement"], "tab", "plain Enter is a tab again");
+    }
+
+    #[test]
+    fn a_mode_that_skips_approvals_needs_its_own_consent_and_keeps_the_worktree() {
+        let mut form = task(true);
+        type_task(&mut form, "add retries");
+        assert!(form.select(at(&form, "permission"), 2));
+        let consent = at(&form, "allow_weaken");
+        assert!(!form.fields[consent].on, "off by default");
+        assert!(!form.can_run());
+        assert!(!form.validate());
+        let (_, params) = submit(&form).unwrap();
+        assert!(params.get("confirm_weaken").is_none(), "never implied");
+        form.toggle(consent);
+        assert!(form.validate());
+        let (action, params) = submit(&form).unwrap();
+        assert_eq!(action, "agent.start_preset");
+        assert_eq!(params["permission"], "free");
+        assert_eq!(params["confirm_weaken"], true);
+        assert_eq!(params["worktree"]["name"], "add-retries");
+        assert!(form.select(at(&form, "permission"), 1));
+        assert!(position(&form, "allow_weaken").is_none());
+    }
+
+    #[test]
+    fn permission_modes_follow_the_chosen_agent() {
+        let mut form = task(true);
+        assert!(form.select(at(&form, "kind"), 1));
+        assert_eq!(
+            form.fields[at(&form, "kind")].picked().unwrap().value,
+            "beta"
+        );
+        assert!(position(&form, "permission").is_none());
+    }
+
+    #[test]
+    fn a_kept_draft_is_restored() {
+        let form = start_agent(
+            presets(),
+            &ctx(),
+            Some("/work/api".into()),
+            "half a thought",
+        );
+        assert_eq!(form.fields[0].text, "half a thought");
+        assert_eq!(form.fields[at(&form, "branch")].text, "half-a-thought");
     }
 
     #[test]
     fn with_no_agent_installed_the_form_says_so_and_will_not_run() {
         let none = vec![json!({"kind":"zeta","installed":false,"permissions":[]})];
-        let mut form = start_agent(none, &ctx());
+        let mut form = start_agent(none, &ctx(), None, "x");
         assert!(form.blocked.is_some());
         assert!(!form.validate());
-    }
-
-    #[test]
-    fn start_sends_placement_folder_and_only_a_non_default_mode_uses_a_preset() {
-        let mut form = start_agent(presets(), &ctx());
-        form.fields[1].text = "builder".into();
-        form.fields[5].text = "run the tests".into();
-        let (action, params) = submit(&form).unwrap();
-        assert_eq!(action, "agent.start");
-        assert_eq!(params["kind"], "alpha");
-        assert_eq!(params["name"], "builder");
-        assert_eq!(params["cwd"], "/work/api");
-        assert_eq!(params["placement"], "tab");
-        assert_eq!(params["prompt"], "run the tests");
-        assert!(params.get("permission").is_none());
-        // A mode that weakens approvals: nothing is consented to until the switch is turned on.
-        assert!(form.select(3, 2));
-        let consent = form
-            .fields
-            .iter()
-            .position(|f| f.key == "allow_weaken")
-            .unwrap();
-        assert!(!form.fields[consent].on, "off by default");
-        assert!(!form.can_run());
-        assert!(!form.validate());
-        assert_eq!(
-            form.fields[consent].error.as_deref(),
-            Some("Turn this on to continue.")
-        );
-        let (_, params) = submit(&form).unwrap();
-        assert!(params.get("confirm_weaken").is_none(), "never implied");
-        form.toggle(consent);
-        assert!(form.can_run() && form.validate());
-        let place = form.fields.iter().position(|f| f.key == "where").unwrap();
-        form.fields[place].index = 2;
-        let (action, params) = submit(&form).unwrap();
-        assert_eq!(action, "agent.start_preset");
-        assert_eq!(params["permission"], "free");
-        assert_eq!(params["confirm_weaken"], true);
-        assert_eq!(params["placement"], "split");
-        assert_eq!(params["dir"], "down");
-        assert_eq!(params["anchor"], "p1");
-        form.fields[place].index = 3;
-        let (_, params) = submit(&form).unwrap();
-        assert_eq!(
-            params["placement"], "auto",
-            "the grid layout the old palette offered"
-        );
-        // Choosing a mode that does not weaken removes the switch and sends no consent.
-        assert!(form.select(3, 1));
-        assert!(form.fields.iter().all(|f| f.key != "allow_weaken"));
-        let (_, params) = submit(&form).unwrap();
-        assert!(params.get("confirm_weaken").is_none());
-    }
-
-    #[test]
-    fn without_a_pane_to_split_the_only_place_is_a_new_tab() {
-        let form = start_agent(presets(), &Context::default());
-        let place = form.fields.iter().find(|f| f.key == "where").unwrap();
-        assert_eq!(place.options().len(), 1);
     }
 }

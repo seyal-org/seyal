@@ -409,6 +409,7 @@ impl Runtime {
             "tab",
             "dir",
             "cwd",
+            "worktree",
             "prompt",
             "focus",
             "from",

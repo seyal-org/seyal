@@ -297,3 +297,65 @@ fn preset_verification_never_runs_a_kind_added_without_approval() {
     );
     assert!(!marker.exists(), "the daemon ran a command nobody approved");
 }
+
+/// New Agent Task in the window starts agents through `agent.start_preset` when a mode other than
+/// the default is chosen; the worktree it asks for must reach `agent.start`, not be dropped (#548).
+#[test]
+fn a_preset_start_makes_the_worktree_it_asks_for() {
+    let r = rt();
+    let m = json!({"version": 1, "kinds": {"waiter": {
+        "command": ["/bin/sh", "-c", "sleep 30", "waiter"],
+        "models": ["m1"], "model_args": ["{}"],
+    }}});
+    ok(&r, "agent.manifest_load", json!({"json": m.to_string()}));
+    let repo = std::env::temp_dir().join(format!("seyal-preset-wt-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&repo);
+    std::fs::create_dir_all(&repo).unwrap();
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .args(["-c", "user.email=t@example.invalid", "-c", "user.name=t"])
+            .args(args)
+            .current_dir(&repo)
+            .env("LC_ALL", "C")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}: {out:?}");
+    };
+    git(&["init", "-q"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "start"]);
+    let path = repo.to_str().unwrap();
+    let started = ok(
+        &r,
+        "agent.start_preset",
+        json!({"name": "add-retries", "kind": "waiter", "model": "m1", "cwd": path,
+            "worktree": {"repo": path, "name": "add-retries", "branch": "add-retries"}}),
+    );
+    let made = &started["worktree"];
+    assert_eq!(made["name"], "add-retries", "{started}");
+    assert_eq!(
+        made["branch"], "add-retries",
+        "the branch asked for, as typed"
+    );
+    let listed = ok(&r, "worktree.list", json!({"repo": path}));
+    assert!(listed.to_string().contains("add-retries"), "{listed}");
+    let _ = r.call("agent.stop", json!({"agent": "add-retries"}));
+    let _ = std::fs::remove_dir_all(&repo);
+}
+
+/// `worktree` is documented as a name or `{repo, name}`; the parameter check accepts both on
+/// both starting actions instead of refusing the object (#548).
+#[test]
+fn both_starting_actions_accept_the_worktree_object() {
+    for action in ["agent.start", "agent.start_preset"] {
+        let p = json!({"name": "x", "kind": "x", "worktree": {"repo": "/nope", "name": "x"}});
+        assert!(
+            seyal_core::schema::validate_call(action, &p).is_ok(),
+            "{action}"
+        );
+        let p = json!({"name": "x", "kind": "x", "worktree": "x"});
+        assert!(
+            seyal_core::schema::validate_call(action, &p).is_ok(),
+            "{action}"
+        );
+    }
+}

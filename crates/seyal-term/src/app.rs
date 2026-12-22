@@ -660,6 +660,8 @@ struct App {
     palette_pending: bool,
     /// A command chosen whose parameters, presets or agents are being fetched off the UI thread.
     form_prep: Option<PendingForm>,
+    /// The New Agent Task text kept when the form closed without starting, for next time.
+    agent_task_draft: String,
     /// Parameter names per action, asked of the service once (`param_cache.rs`).
     portable_keys: std::sync::Mutex<Option<std::collections::HashSet<String>>>,
     param_cache: std::sync::Mutex<std::collections::HashMap<String, Vec<String>>>,
