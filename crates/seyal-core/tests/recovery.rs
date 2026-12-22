@@ -856,6 +856,18 @@ fn an_unreadable_id_mark_stops_new_sessions_instead_of_guessing() {
         .unwrap_err();
     assert_eq!(e.code, "unavailable");
     assert!(e.message.contains("layout-id-hwm"), "{}", e.message);
+    // Nor are pane, tab or workspace ids issued (#525): the refusal names the file to repair.
+    let e = rt
+        .call("workspace.create", json!({"name": "w"}))
+        .unwrap_err();
+    assert_eq!(e.code, "unavailable");
+    assert!(
+        e.message.contains("layout-id-hwm is corrupt")
+            && e.message
+                .contains("repair or remove it in the state directory"),
+        "{}",
+        e.message
+    );
     assert_eq!(fs::read(d.join("layout-id-hwm")).unwrap(), b"not a number");
 }
 
