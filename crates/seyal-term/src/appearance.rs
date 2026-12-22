@@ -17,6 +17,10 @@ pub(super) enum Status {
     Completed,
     Failed,
     Idle,
+    /// The program ended; that says it is over, not that the work succeeded.
+    Exited,
+    /// The last report lapsed and nothing newer says what the program is doing.
+    Stale,
 }
 
 impl Status {
@@ -53,6 +57,8 @@ impl Status {
             Self::Completed => "Done",
             Self::Failed => "Failed",
             Self::Idle => "Idle",
+            Self::Exited => "Exited",
+            Self::Stale => "Out of date",
         }
     }
 
@@ -67,7 +73,7 @@ impl Status {
             Self::Approval | Self::AwaitingInput => 3,
             Self::Working => 2,
             Self::Running | Self::Succeeded | Self::Background(_) => 1,
-            Self::Idle | Self::Completed => 0,
+            Self::Idle | Self::Completed | Self::Exited | Self::Stale => 0,
         }
     }
 }
@@ -420,7 +426,7 @@ impl ChromeColors {
             Status::AwaitingInput | Status::Approval => 1,
             Status::Running | Status::Succeeded | Status::Completed => 2,
             Status::Failed => 3,
-            Status::Idle | Status::Background(_) => 4,
+            Status::Idle | Status::Background(_) | Status::Exited | Status::Stale => 4,
         }
     }
 

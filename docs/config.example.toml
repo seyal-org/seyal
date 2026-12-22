@@ -43,6 +43,8 @@ version = 1
 # sidebar = "expanded"
 # File or folder names (comma-separated) that mark the root of a project: a tab nobody renamed is named after the nearest folder above its shell that holds one. Empty uses the default (text)
 # project_markers = ".git,.hg,.jj,.svn"
+# Program names (comma-separated or JSON array) that, in front of a pane's shell, mark the pane as working on another machine or cluster. The match is by name only, so panes report it with medium confidence (a listed command may still run locally); add launchers of your own (text)
+# remote_programs = "ssh,mosh,et,telnet,kubectl"
 # Where the active workspace's tabs are listed: in the sidebar, or as tabs in the title bar. With the tabs in the title bar the sidebar stays and shows only agents and background processes. They are in the title bar whenever the sidebar is hidden or does not fit (one of sidebar, titlebar)
 # tabs = "sidebar"
 # The panel on the right: the focused pane's changed files and diff, its folder, or the agents and background work; hidden until opened, and auto shows it while the pane has an agent or its repository has changes (one of auto, changes, files, activity, hidden)

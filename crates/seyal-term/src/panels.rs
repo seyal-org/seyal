@@ -268,6 +268,10 @@ impl std::fmt::Debug for Argv {
 const ARGV_WORDS: usize = 8;
 const ARGV_WORD_CHARS: usize = 64;
 
+#[path = "panels/identity.rs"]
+mod identity;
+pub(crate) use identity::{Attention, Connection, Identity};
+
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct PaneRow {
     pub pane: String,
@@ -298,15 +302,34 @@ pub(super) struct PaneRow {
     /// Saved profile identity retained as historical display metadata after a cold restore.
     /// This does not imply that the restored process is remote or connected.
     pub saved_host: Option<super::connections::SavedLocation>,
+    pub identity: Identity,
+    pub attention: Attention,
 }
 
 impl PaneRow {
     pub(super) fn agent_status(&self) -> Option<Status> {
         self.agent.as_ref()?;
         match self.status_source.as_deref() {
+            // The agent's process ended with code 0: over, not proof the work succeeded.
+            Some("session_exit") if self.attention.class == "exited" => Some(Status::Exited),
             Some("agent_report" | "runtime_approval" | "session_exit") => self.status,
-            _ => None,
+            // No stated status: only an ended process or a lapsed report is worth a word, and
+            // neither claims the work went well. A guess at working or asking is not shown.
+            _ => match self.attention.class.as_str() {
+                "exited" => Some(Status::Exited),
+                "stale" => Some(Status::Stale),
+                _ => None,
+            },
         }
+    }
+
+    /// What is inferred or unverified about this pane, in words (identity, then attention).
+    pub(super) fn inference_note(&self) -> Option<String> {
+        let notes: Vec<String> = [self.identity.note(), self.attention.note()]
+            .into_iter()
+            .flatten()
+            .collect();
+        (!notes.is_empty()).then(|| notes.join(". "))
     }
 
     /// The status word, with when the wait began when Core said (for a spoken name).
@@ -379,7 +402,24 @@ pub(super) fn pane_rows(state: &Value) -> Vec<PaneRow> {
                 source: opt(&row["agent"]["source"], 24).unwrap_or_else(|| "unknown".into()),
                 message: opt(&row["agent"]["message"], 160),
             });
+            let id = &row["identity"];
+            let identity = Identity {
+                connection: match id["connection"].as_str() {
+                    Some("local") => Connection::Local,
+                    Some("remote") => Connection::Remote,
+                    _ => Connection::Unknown,
+                },
+                basis: opt(&id["connection_basis"], 32),
+                cwd_verified: id["cwd_source"].as_str().map(|s| s == "process"),
+                stale: id["stale"] == true,
+            };
+            let attention = Attention {
+                class: opt(&row["attention"]["class"], 24).unwrap_or_default(),
+                inferred: row["attention"]["inferred"] == true,
+            };
             Some(PaneRow {
+                identity,
+                attention,
                 tab: opt(&row["tab"], 64).unwrap_or_default(),
                 workspace: opt(&row["workspace"], 64).unwrap_or_default(),
                 cwd: opt(&row["cwd"], 4096),
