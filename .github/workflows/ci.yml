@@ -46,7 +46,8 @@ jobs:
 
   docs:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # 20: the Astro docs gate plus the website/next install and build (the old limit was 10 for one site).
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
@@ -61,7 +62,7 @@ jobs:
             website/next/package-lock.json
       - run: make docs-check
       # Migration scaffold (website/next): build and check only, never deployed. See website/next/README.md.
-      - name: Next scaffold install, licences, audit
+      - name: Next scaffold install, licences, audit (high and critical block)
         working-directory: website/next
         env:
           NEXT_TELEMETRY_DISABLED: "1"

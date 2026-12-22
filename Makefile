@@ -4,7 +4,7 @@ ZIG := sh crates/seyal-core/scripts/with-zig.sh sh -c 'cd "$(CURDIR)" && exec "$
 APP := target/Seyal.app
 
 .DEFAULT_GOAL := help
-.PHONY: help setup build run test test-full test-cross-uid load-runs fuzz audit soak soak-smoke coverage check docs-check verify-release-docs bundle package install-cli stop clean-tools
+.PHONY: help setup build run test test-full test-cross-uid load-runs fuzz audit soak soak-smoke coverage check docs-check site-next-check verify-release-docs bundle package install-cli stop clean-tools
 
 help:
 	@echo "make setup        install Zig 0.15.2 into .tools/ if the one on PATH is not exact"
@@ -14,6 +14,7 @@ help:
 	@echo "make test-full    full tier: every test binary of both products (hermetic)"
 	@echo "make check        fmt (every source file) + clippy -D warnings (+ unreachable_pub on shipped code) + file-size + licences + script syntax + perf-harness selftest + core independence + dependency boundaries + service-only term build + supply-chain static checks (CI's non-test checks)"
 	@echo "make docs-check  customer docs gate: release claims and examples, self-test, locked production build, rendered link/anchor/structure check (needs Node 22+; docs/engineering.md)"
+	@echo "make site-next-check  website/next scaffold (not deployed): licences, audit, typecheck, lint, tests, build, JS size (needs Node 22+; website/next/README.md)"
 	@echo "make verify-release-docs  replay the customer quick start and release-specific doc checks against a downloaded release (RELEASE, APP, ZIP, SHA256; isolated state, no install; docs/engineering.md)"
 	@echo "make test-cross-uid  ignored test: another OS user cannot reach the socket (needs a second user and passwordless sudo)"
 	@echo "make load-runs flake finder: the whole suite N times under CPU hogs (RUNS=5 HOGS=4); prints the failing tests of each run"
@@ -68,6 +69,9 @@ docs-check:
 	@python3 -I scripts/verify-release-quickstart.py --from-docs --docs-only
 	@cd website && npm ci --no-audit --no-fund && npm run build
 	@node scripts/check-site-links.mjs website/dist --base /seyal --lockfile website/package-lock.json
+
+site-next-check:
+	@cd website/next && export NEXT_TELEMETRY_DISABLED=1 SITE_URL=$${SITE_URL:-https://example.org} && npm ci --no-audit --no-fund && npm run licenses:self-test && npm run licenses && npm run audit:prod && npm run typecheck && npm run lint && npm test && npm run build && npm run size
 
 verify-release-docs:
 	@test -n "$(RELEASE)" -a -n "$(APP)" || { echo 'usage: make verify-release-docs RELEASE=2026.12.16 APP=/path/Seyal.app [ZIP=archive.zip SHA256=hex]' >&2; exit 2; }

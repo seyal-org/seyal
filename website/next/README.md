@@ -29,10 +29,27 @@ for a production build), `BASE_PATH` (`''` or e.g. `/seyal`), `HOST_TARGET` (`ge
 ```sh
 npm run typecheck && npm run lint && npm test
 npm run licenses:self-test && npm run licenses   # lockfile licences vs deny.toml [licenses] allow
-npm run audit:prod                               # npm audit --omit=dev --audit-level=moderate
-npm run size                                     # home first-load JS vs size-baseline.json
+npm run audit:prod                               # npm audit --omit=dev, high and critical (blocks CI)
+npm run audit:moderate                           # moderate advisories (weekly job in ci-extended.yml, not a PR gate)
+npm run size                                     # shared and per-route JS vs size-baseline.json
+make site-next-check                             # from the repo root: all of the above, as CI runs them
 ```
 
+The licence check also verifies that every lockfile entry has an integrity hash and resolves from
+the npm registry. Exceptions that claim `optional` or `dev` are enforced against the lockfile flags.
+
 Licence exceptions are dated entries in `scripts/npm-license-exceptions.toml` (the optional `sharp`
-LGPL libvips binaries that `next` lists are covered there). Re-record the size baseline with
-`npm run size:record` only in a PR that explains the change.
+LGPL libvips binaries that `next` lists are covered there).
+
+## JS size budget
+
+`size-baseline.json` holds the limits: 140,000 B gzip of shared framework JS (what every route loads)
+and 35,000 B gzip of route-specific JS (including inline scripts) for every route in `out/`. Measured
+values for turbopack and webpack are recorded beside them. Raising either limit needs a PR that
+edits the numbers and states why. Chunks loaded later (dynamic imports) do not appear in the HTML and
+must be measured separately when a slice adds them.
+
+## Pinned on purpose
+
+`eslint` 9.39.5 is a deliberate pin (npm marks it deprecated) until `eslint-config-next`,
+`eslint-plugin-react` and `eslint-plugin-import` support ESLint 10. Review by 2027-03-01.

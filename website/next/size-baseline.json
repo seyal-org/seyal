@@ -1,10 +1,30 @@
 {
-  "route": "/",
-  "unit": "bytes gzip level 9",
-  "sharedFirstLoadGz": 136714,
-  "budgetGz": 150386,
-  "ceilingGz": 122880,
-  "baselineOverCeiling": true,
-  "scripts": 5,
-  "next": "16.5.3"
+  "unit": "bytes, gzip level 9",
+  "next": "16.5.3",
+  "limits": {
+    "sharedAllowanceGz": 140000,
+    "perRouteCapGz": 35000
+  },
+  "measured": {
+    "turbopack": {
+      "sharedGz": 136714,
+      "sharedScripts": 5,
+      "routeGz": {
+        "/404.html": 2544,
+        "/404/": 2544,
+        "/_not-found/": 2544,
+        "/": 2258
+      }
+    },
+    "webpack": {
+      "sharedGz": 134173,
+      "sharedScripts": 4,
+      "routeGz": {
+        "/404.html": 2032,
+        "/404/": 2032,
+        "/_not-found/": 2032,
+        "/": 2015
+      }
+    }
+  }
 }

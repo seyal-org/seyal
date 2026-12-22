@@ -1,4 +1,5 @@
 import type { NextConfig } from 'next';
+import { fileURLToPath } from 'node:url';
 import { loadEnv } from './src/lib/env';
 
 const env = loadEnv();
@@ -11,6 +12,8 @@ const config: NextConfig = {
   productionBrowserSourceMaps: false,
   reactStrictMode: true,
   poweredByHeader: false,
+  // Pin the workspace root: the repo also has website/package-lock.json (the Astro site).
+  turbopack: { root: fileURLToPath(new URL('.', import.meta.url)) },
 };
 
 export default config;

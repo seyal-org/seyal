@@ -4,6 +4,7 @@
   "private": true,
   "description": "Migration scaffold for the Seyal website. Not deployed.",
   "license": "Apache-2.0",
+  "//eslint": "eslint 9.39.5 is a deliberate pin until eslint-config-next, eslint-plugin-react and eslint-plugin-import support ESLint 10; review by 2027-03-01.",
   "engines": {
     "node": ">=22.23.4"
   },
@@ -16,7 +17,8 @@
     "test": "vitest run",
     "licenses": "node scripts/check-npm-licenses.mjs package-lock.json",
     "licenses:self-test": "node scripts/check-npm-licenses.mjs --self-test",
-    "audit:prod": "npm audit --omit=dev --audit-level=moderate",
+    "audit:prod": "npm audit --omit=dev --audit-level=high",
+    "audit:moderate": "npm audit --omit=dev --audit-level=moderate",
     "size": "node scripts/check-js-size.mjs",
     "size:record": "node scripts/check-js-size.mjs --record"
   },
