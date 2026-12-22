@@ -1,0 +1,4 @@
+Include @DIR@/conf.d/*.conf
+
+Host laptop
+    HostName laptop.example

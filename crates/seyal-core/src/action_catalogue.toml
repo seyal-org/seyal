@@ -951,3 +951,18 @@ description = "Write a bridge descriptor file you name."
 group = "Advanced tools"
 visibility = "advanced"
 consequence = "A bridge descriptor is written to the file you named. The previous file is kept as a backup."
+
+# OpenSSH config import and export (#447). The Connections popover has its own import flow.
+["host.import_ssh_config"]
+title = "Import Hosts from SSH Config"
+description = "List the hosts in your OpenSSH config and save the ones you choose."
+group = "Connections"
+visibility = "automation"
+keywords = ["ssh config", "import hosts", "ssh_config"]
+
+["host.export_ssh_config"]
+title = "Export Hosts as SSH Config"
+description = "Write saved hosts as an OpenSSH config snippet."
+group = "Connections"
+visibility = "automation"
+keywords = ["ssh config", "export hosts", "ssh_config"]

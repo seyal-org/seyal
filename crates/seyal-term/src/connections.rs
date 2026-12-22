@@ -169,6 +169,8 @@ pub(super) struct State {
     pub wheel: f32,
     /// The destination whose connection was last asked about because its pane took the focus.
     pub probed: Option<String>,
+    /// "Import from SSH Config…" is showing in place of the host list.
+    pub import: Option<import::ImportView>,
 }
 
 // ---------------------------------------------------------------- rows and actions
@@ -650,6 +652,8 @@ pub(super) enum Target {
     AddHost,
     /// Ask for a destination and open an ssh pane on it.
     SshPane,
+    /// List the hosts of the ssh config and import the chosen ones.
+    ImportSshConfig,
 }
 
 pub(super) enum Entry {
@@ -671,6 +675,7 @@ pub(super) struct Popover {
     pub rule: f32,
     pub add: UiRect,
     pub ssh: UiRect,
+    pub import: UiRect,
     pub items: Vec<Item>,
     pub first: usize,
     pub capacity: usize,
@@ -684,7 +689,7 @@ impl Popover {
         let x = anchor[0].min((width - WIDTH - 8.0).max(8.0)).max(8.0);
         let bottom = (anchor[1] - 6.0).min(height - 8.0);
         let top_limit = super::scene::TITLE_HEIGHT + 8.0;
-        let fixed = PAD * 2.0 + kit::FIELD_HEIGHT + 8.0 + kit::RULE_HEIGHT + 2.0 * ADD_ROW;
+        let fixed = PAD * 2.0 + kit::FIELD_HEIGHT + 8.0 + kit::RULE_HEIGHT + 3.0 * ADD_ROW;
         let room = (bottom - top_limit - fixed - 2.0 * kit::CAPTION_HEIGHT).max(ROW);
         let capacity = (room / ROW).floor().max(1.0) as usize;
         let no_hosts = !items.iter().any(|item| item.id.is_some());
@@ -764,6 +769,8 @@ impl Popover {
         let add = [x + PAD, top, inner, ADD_ROW];
         top += ADD_ROW;
         let ssh = [x + PAD, top, inner, ADD_ROW];
+        top += ADD_ROW;
+        let import = [x + PAD, top, inner, ADD_ROW];
         top += ADD_ROW + PAD;
         Self {
             panel: [x, y, WIDTH, top - y],
@@ -772,6 +779,7 @@ impl Popover {
             rule,
             add,
             ssh,
+            import,
             items,
             first,
             capacity,
@@ -786,6 +794,9 @@ impl Popover {
         if super::scene::contains(self.ssh, point) {
             return Some(self.items.len() + 1);
         }
+        if super::scene::contains(self.import, point) {
+            return Some(self.items.len() + 2);
+        }
         self.entries.iter().find_map(|entry| match entry {
             Entry::Row { rect, index, .. } if super::scene::contains(*rect, point) => Some(*index),
             _ => None,
@@ -799,6 +810,9 @@ impl Popover {
         }
         if super::scene::contains(self.ssh, point) {
             return Some(Target::SshPane);
+        }
+        if super::scene::contains(self.import, point) {
+            return Some(Target::ImportSshConfig);
         }
         for entry in &self.entries {
             match entry {
@@ -850,6 +864,9 @@ fn fit(text: &str, size: f32, weight: kit::Weight, width: f32) -> String {
 }
 
 pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
+    if let Some(view) = &app.conn.import {
+        return import::draw(app, view, scene, width, height);
+    }
     let colors = app.chrome_colors();
     let pop = Popover::new(app, width, height);
     kit::popover_surface(scene, pop.panel, kit::Radius::Popover, colors);
@@ -919,6 +936,7 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
     }
     kit::menu_rule(scene, pop.panel[0], pop.rule, WIDTH, colors);
     let on_ssh = super::scene::contains(pop.ssh, pointer);
+    let on_import = super::scene::contains(pop.import, pointer);
     for (rect, title, icon, index, hot) in [
         (
             pop.add,
@@ -933,6 +951,13 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
             Icon::Remote,
             pop.items.len() + 1,
             on_ssh,
+        ),
+        (
+            pop.import,
+            "Import from SSH Config\u{2026}",
+            Icon::Remote,
+            pop.items.len() + 2,
+            on_import,
         ),
     ] {
         kit::menu_row(
@@ -1115,6 +1140,7 @@ impl App {
         self.preedit.clear();
         self.conn.first = 0;
         self.conn.action = 0;
+        self.conn.import = None;
         self.refresh_hosts();
         // A connection that looks up may have died since: ask, off the UI thread.
         let ids: Vec<String> = self
@@ -1141,8 +1167,8 @@ impl App {
     }
 
     pub(super) fn connection_row_count(&self) -> usize {
-        // The Add Host and Open SSH Pane rows are selectable too.
-        items(self).len() + 2
+        // The Add Host, Open SSH Pane and Import rows are selectable too.
+        items(self).len() + 3
     }
 
     /// Runs a row's action. Focus, Open Pane and Add Host close the popover; the connect actions
@@ -1162,6 +1188,7 @@ impl App {
                 self.query.clear();
                 self.open_palette_for("remote.session");
             }
+            Target::ImportSshConfig => self.start_ssh_import(None),
             Target::Run { id, action } => {
                 let Some(item) = items(self).into_iter().find(|item| item.id == id) else {
                     return;
@@ -1230,7 +1257,10 @@ impl App {
     /// The row Enter runs.
     pub(super) fn selected_connection_target(&self) -> Option<Target> {
         let all = items(self);
-        let index = self.selected.min(all.len() + 1);
+        let index = self.selected.min(all.len() + 2);
+        if index == all.len() + 2 {
+            return Some(Target::ImportSshConfig);
+        }
         if index == all.len() + 1 {
             return Some(Target::SshPane);
         }
@@ -1250,6 +1280,9 @@ impl App {
         if name == "host.connect" {
             // The id is not in the reply of a failure; nothing is connecting any more.
             self.conn.connecting.clear();
+        }
+        if name == "host.import_ssh_config" {
+            self.ssh_import_answered(value);
         }
         let _ = value;
         self.refresh_hosts();
@@ -1280,13 +1313,20 @@ impl App {
         }
         let [_, _, width, height] = self.geometry().viewport;
         let pop = Popover::new(self, width, height);
-        if !super::scene::contains(pop.panel, self.logical_pointer()) {
-            return false;
-        }
         let travel = match delta {
             MouseScrollDelta::LineDelta(_, y) => -y * ROW,
             MouseScrollDelta::PixelDelta(p) => -(p.y as f32) / self.scale,
         };
+        if self.conn.import.is_some() {
+            if travel.is_finite() {
+                self.ssh_import_wheel(travel / ROW);
+                self.sync();
+            }
+            return true;
+        }
+        if !super::scene::contains(pop.panel, self.logical_pointer()) {
+            return false;
+        }
         let total = pop.items.len();
         if !travel.is_finite() || total <= pop.capacity {
             return true;
@@ -1309,6 +1349,11 @@ impl App {
     /// Keys while the popover is open. Always consumes the key.
     pub(super) fn connections_key(&mut self, key: &winit::keyboard::Key, text: Option<&str>) {
         use winit::keyboard::{Key as WinitKey, NamedKey};
+        if self.conn.import.is_some() {
+            self.ssh_import_key(key);
+            self.sync();
+            return;
+        }
         let count = self.connection_row_count();
         match key {
             WinitKey::Named(NamedKey::Escape) => self.set_overlay(Overlay::None),
@@ -1357,6 +1402,11 @@ impl App {
 
     /// A press while the popover is open. True when it took the press.
     pub(super) fn connections_click(&mut self) -> bool {
+        if self.conn.import.is_some() {
+            let took = self.ssh_import_click();
+            self.sync();
+            return took;
+        }
         let point = self.logical_pointer();
         let [_, _, width, height] = self.geometry().viewport;
         let pop = Popover::new(self, width, height);
@@ -1373,118 +1423,20 @@ impl App {
         self.sync();
         true
     }
-
-    /// The accessibility rows: each row, then each of its actions, then Add Host.
-    pub(super) fn accessible_connections(&self) -> super::panels::AccessiblePanel {
-        let all = items(self);
-        let mut rows = Vec::new();
-        for (index, item) in all.iter().enumerate() {
-            let place = match item.panes.len() {
-                0 => String::new(),
-                1 => ", 1 pane".to_owned(),
-                n => format!(", {n} panes"),
-            };
-            let name = if item.id.is_none() {
-                format!("{}, local, {}{place}", item.label, item.link.word())
-            } else {
-                format!(
-                    "{}, {}, {}, {}{place}",
-                    item.label,
-                    item.destination,
-                    item.link.word(),
-                    item.subtitle.split(" \u{b7} ").next().unwrap_or("")
-                )
-            };
-            let base = A11Y_CONNECTIONS + 1 + (index as u64) * 4;
-            rows.push((base, name, index == self.selected));
-            for (k, action) in item.actions().into_iter().enumerate() {
-                rows.push((
-                    base + 1 + k as u64,
-                    format!("{}: {}", action.label(), item.label),
-                    false,
-                ));
-            }
-        }
-        rows.push((
-            A11Y_CONNECTIONS_ADD,
-            "Add Host".to_owned(),
-            self.selected == all.len(),
-        ));
-        rows.push((
-            A11Y_CONNECTIONS_SSH,
-            "Open SSH Pane Here".to_owned(),
-            self.selected == all.len() + 1,
-        ));
-        super::panels::AccessiblePanel {
-            id: A11Y_CONNECTIONS,
-            label: "Connections".into(),
-            rows,
-        }
-    }
-
-    /// The host chip as one accessibility row.
-    pub(super) fn accessible_host_chip(&self) -> super::panels::AccessiblePanel {
-        let chip = self.host_chip();
-        super::panels::AccessiblePanel {
-            id: A11Y_HOST_CHIP - 1,
-            label: "Host".into(),
-            rows: vec![(
-                A11Y_HOST_CHIP,
-                format!("Host {}. Opens Connections", chip.label),
-                self.overlay == Overlay::Connections,
-            )],
-        }
-    }
-
-    /// A screen reader's press on a row, an action or Add Host. True when it was one of ours.
-    pub(super) fn accessible_connections_click(&mut self, node: accesskit::NodeId) -> bool {
-        if node.0 == A11Y_HOST_CHIP {
-            self.toggle_connections();
-            self.sync();
-            return true;
-        }
-        if self.overlay != Overlay::Connections {
-            return false;
-        }
-        if node.0 == A11Y_CONNECTIONS_ADD {
-            self.run_connection_target(Target::AddHost);
-            self.sync();
-            return true;
-        }
-        if node.0 == A11Y_CONNECTIONS_SSH {
-            self.run_connection_target(Target::SshPane);
-            self.sync();
-            return true;
-        }
-        let Some(slot) = node.0.checked_sub(A11Y_CONNECTIONS + 1) else {
-            return false;
-        };
-        let all = items(self);
-        let Some(item) = all.get((slot / 4) as usize) else {
-            return false;
-        };
-        let actions = item.actions();
-        let k = (slot % 4) as usize;
-        let action = if k == 0 {
-            actions.first().copied()
-        } else {
-            actions.get(k - 1).copied()
-        };
-        if let Some(action) = action {
-            self.run_connection_target(Target::Run {
-                id: item.id.clone(),
-                action,
-            });
-            self.sync();
-        }
-        true
-    }
 }
 
 pub(super) const A11Y_CONNECTIONS: u64 = 0x7800_0000;
-const A11Y_CONNECTIONS_ADD: u64 = A11Y_CONNECTIONS + 0x1000;
-const A11Y_CONNECTIONS_SSH: u64 = A11Y_CONNECTIONS + 0x1001;
+pub(super) const A11Y_CONNECTIONS_ADD: u64 = A11Y_CONNECTIONS + 0x1000;
+pub(super) const A11Y_CONNECTIONS_SSH: u64 = A11Y_CONNECTIONS + 0x1001;
+pub(super) const A11Y_CONNECTIONS_IMPORT: u64 = A11Y_CONNECTIONS + 0x1002;
+/// The import view's rows and buttons (`connections_import.rs`).
+pub(super) const A11Y_CONNECTIONS_IMPORT_VIEW: u64 = A11Y_CONNECTIONS + 0x2000;
 pub(super) const A11Y_HOST_CHIP: u64 = 0x7801_0001;
+
+#[path = "connections_a11y.rs"]
+mod a11y;
+#[path = "connections_import.rs"]
+mod import;
 
 #[cfg(test)]
 #[path = "connections_tests.rs"]

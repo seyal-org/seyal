@@ -470,6 +470,8 @@ pub(super) const EFFECTS: &[(Effect, &[&str])] = &[
             "host.copy_from",
             "host.copy_to",
             "host.exec",
+            "host.export_ssh_config",
+            "host.import_ssh_config",
             "isolation.run",
             "job.start",
             "pane.new",

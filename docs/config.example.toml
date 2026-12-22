@@ -347,6 +347,8 @@ version = 1
 # remote_write = false
 
 [remote]
+# OpenSSH client config that host.import_ssh_config reads when no path is given (empty: ~/.ssh/config). A file other than ~/.ssh/config is passed to ssh with -F when an imported host connects (text)
+# ssh_config_path = ""
 # A remote host not heard from for this long is reported stale (whole number 5 to 86400)
 # stale_secs = 60
 

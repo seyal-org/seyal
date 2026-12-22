@@ -31,6 +31,8 @@ impl Runtime {
     pub(crate) fn remote_ext_call(self: &Arc<Self>, m: &str, p: Value) -> CallResult {
         match m {
             "remote.open_session" => self.remote_open_session(p),
+            "host.import_ssh_config" => self.host_import_ssh_config(p),
+            "host.export_ssh_config" => self.host_export_ssh_config(p),
             "host.add" => {
                 let mut prof = Profile {
                     id: String::new(),
@@ -43,6 +45,8 @@ impl Runtime {
                     forward_agent: false,
                     keepalive_secs: Some(15),
                     managed_control: true,
+                    ssh_alias: None,
+                    source: None,
                 };
                 profile::patch(&mut prof, &p).map_err(|e| err("invalid_params", e))?;
                 let mut h = self.rx.hosts.locked();

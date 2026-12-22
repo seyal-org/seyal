@@ -15,11 +15,24 @@ pub fn program() -> String {
     crate::remote::ssh_program()
 }
 
-/// The `[user@]host` destination.
+/// The `[user@]host` destination; an imported host uses its ssh config alias instead of `host`,
+/// so the user's config for that alias keeps applying.
 pub fn destination(p: &Profile) -> String {
+    let target = p.ssh_alias.as_deref().unwrap_or(&p.host);
     match &p.user {
-        Some(u) => format!("{u}@{}", p.host),
-        None => p.host.clone(),
+        Some(u) => format!("{u}@{target}"),
+        None => target.to_string(),
+    }
+}
+
+/// `-F <file>` when the host came from a config file other than the user's default one (which
+/// ssh reads by itself, together with the system-wide config that `-F` would skip).
+fn config_args(p: &Profile) -> Vec<String> {
+    match (&p.ssh_alias, &p.source) {
+        (Some(_), Some(src)) if !crate::remote::ssh_config::is_default_config(src) => {
+            vec!["-F".into(), src.clone()]
+        }
+        _ => Vec::new(),
     }
 }
 
@@ -28,6 +41,7 @@ pub fn destination(p: &Profile) -> String {
 /// the user's config remain in effect.
 pub fn pane_argv(p: &Profile) -> Vec<String> {
     let mut argv = vec![program(), "-tt".into()];
+    argv.extend(config_args(p));
     if let Some(port) = p.port {
         argv.extend(["-p".into(), port.to_string()]);
     }
@@ -71,6 +85,8 @@ pub fn base_args_for(
     // be used here (it clears the requested one too), so the config is not read at all.
     if forwarding {
         a.extend(["-F".into(), "/dev/null".into()]);
+    } else {
+        a.extend(config_args(p));
     }
     a.extend([
         "-o".into(),
@@ -284,6 +300,8 @@ pub(crate) mod tests {
             forward_agent: false,
             keepalive_secs: Some(20),
             managed_control: true,
+            ssh_alias: None,
+            source: None,
         }
     }
 
@@ -334,6 +352,45 @@ pub(crate) mod tests {
         let a = pane_argv(&p);
         assert!(a.contains(&"-a".into()));
         assert!(!a.contains(&"-A".into()));
+    }
+
+    #[test]
+    fn an_imported_host_connects_by_alias_with_only_its_overrides() {
+        let mut p = prof();
+        p.user = None;
+        p.port = None;
+        p.identity_file = None;
+        p.keepalive_secs = None;
+        p.ssh_alias = Some("web".into());
+        p.source = Some("/elsewhere/ssh_config".into());
+        let a = pane_argv(&p);
+        assert!(a.windows(2).any(|x| x == ["-F", "/elsewhere/ssh_config"]));
+        assert!(
+            !a.iter()
+                .any(|x| x == "-p" || x == "-i" || x == "-J" || x.starts_with("ServerAlive"))
+        );
+        assert_eq!(&a[a.len() - 2..], ["--", "web"]);
+        let a = argv(&p, None, 5, &[]);
+        assert!(a.windows(2).any(|x| x == ["-F", "/elsewhere/ssh_config"]));
+        assert_eq!(&a[a.len() - 2..], ["--", "web"]);
+        // A forward request never reads any config file, the imported one included.
+        let a = argv_forward(&p, None, 5, &[]);
+        assert!(a.windows(2).any(|x| x == ["-F", "/dev/null"]));
+        assert!(!a.iter().any(|x| x == "/elsewhere/ssh_config"));
+        // An override the person set is passed; the default config is read by ssh without -F.
+        p.user = Some("ops".into());
+        p.port = Some(2201);
+        if let Some(home) = crate::remote::ssh_config::home() {
+            p.source = Some(
+                crate::remote::ssh_config::default_config_in(&home)
+                    .display()
+                    .to_string(),
+            );
+            let a = pane_argv(&p);
+            assert!(!a.iter().any(|x| x == "-F"));
+            assert!(a.windows(2).any(|x| x == ["-p", "2201"]));
+            assert_eq!(&a[a.len() - 2..], ["--", "ops@web"]);
+        }
     }
 
     #[test]
