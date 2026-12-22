@@ -79,7 +79,7 @@ fn top_of(repo: &Path, trust: &[PathBuf]) -> R<PathBuf> {
     Ok(top)
 }
 
-fn is_bare(dir: &Path) -> bool {
+pub(crate) fn is_bare(dir: &Path) -> bool {
     git(dir, &["rev-parse", "--is-bare-repository"], None).is_ok_and(|v| v == "true")
 }
 
@@ -96,14 +96,14 @@ fn default_path(top: &Path, name: &str) -> Option<PathBuf> {
 /// Whether `remove` accepts this entry of `list` for the repository at `root`: one Seyal
 /// recorded, or (not for a bare repository, where siblings are the user's own) one at the default
 /// `<repo>/worktrees/<name>`. What a picker offers and what remove accepts are the same.
-pub(crate) fn removable(root: &Path, entry: &Value) -> bool {
+pub(crate) fn removable(root: &Path, bare: bool, entry: &Value) -> bool {
     if entry["provenance"].is_object() {
         return true;
     }
     let (Some(path), Some(name)) = (entry["path"].as_str(), entry["name"].as_str()) else {
         return false;
     };
-    !is_bare(root)
+    !bare
         && std::fs::canonicalize(path).ok() == std::fs::canonicalize(root.join("worktrees").join(name)).ok()
 }
 
