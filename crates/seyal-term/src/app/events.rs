@@ -507,6 +507,9 @@ impl ApplicationHandler<UserEvent> for App {
                 if name == "worktree.remove" {
                     self.worktree_removed(&value);
                 }
+                if matches!(name.as_str(), "tab.broadcast" | "pane.multifocus") {
+                    self.ask_protected_broadcast(&name, &value);
+                }
                 if name == "pane.reopen" && value.get("error").is_none() {
                     self.undo_toast = None;
                 }

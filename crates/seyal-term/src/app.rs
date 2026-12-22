@@ -95,6 +95,8 @@ mod macos_menu;
 mod cancel_audit_tests;
 #[path = "connections.rs"]
 mod connections;
+#[path = "environment_tag.rs"]
+mod environment_tag;
 #[path = "connections_list.rs"]
 mod connections_list;
 #[cfg(test)]

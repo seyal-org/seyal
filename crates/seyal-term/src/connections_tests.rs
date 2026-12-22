@@ -531,3 +531,67 @@ fn the_screen_reader_gets_each_row_its_actions_and_add_host() {
     let ids: HashSet<_> = panel.rows.iter().map(|(id, _, _)| *id).collect();
     assert_eq!(ids.len(), panel.rows.len(), "node ids are unique");
 }
+
+/// #449: a pane's environment label is drawn in its header, and a protected one says so in
+/// words and with the lock, not by colour alone. A pane without a label draws nothing new.
+#[test]
+fn a_protected_pane_header_says_its_label_and_protected_in_words() {
+    let mut app = app();
+    let mut rows = crate::app::panels::pane_rows(&json!({"rows":[
+        {"pane":"p1","title":"db","focused":true,"host":"me@alpha.example",
+         "environment":{"name":"prod","display":"prod","color":"#C8463D","protected":true}},
+        {"pane":"p2","title":"web","focused":false,
+         "environment":{"name":"staging","display":"staging","color":"#B8892A","protected":false}},
+        {"pane":"p3","title":"plain","focused":false}]}));
+    app.panels.rows.append(&mut rows);
+    let tag = app.panels.rows[0].environment.clone().unwrap();
+    assert!(tag.protected);
+    assert_eq!(
+        app.panels.rows[1].environment.as_ref().unwrap().words(),
+        "staging"
+    );
+    assert!(app.panels.rows[2].environment.is_none());
+
+    let colors = app.chrome_colors();
+    let mut scene = crate::app::gpu::UiScene::default();
+    let used = crate::app::environment_tag::draw(&mut scene, [0.0, 0.0, 300.0, 28.0], &tag, colors);
+    assert!(used > 0.0);
+    let words: Vec<String> = scene.texts().iter().map(|t| t.text.clone()).collect();
+    assert_eq!(words, ["prod", "\u{b7} Protected"]);
+    for t in scene.texts() {
+        assert_eq!(
+            t.color, colors.text,
+            "the words keep the readable text colour"
+        );
+    }
+    // Short of room the word goes and the label and lock stay.
+    let mut narrow = crate::app::gpu::UiScene::default();
+    crate::app::environment_tag::draw(&mut narrow, [0.0, 0.0, 60.0, 28.0], &tag, colors);
+    let words: Vec<String> = narrow.texts().iter().map(|t| t.text.clone()).collect();
+    assert_eq!(words, ["prod"]);
+    assert!(narrow.shapes().len() >= 3, "tray, shackle and body");
+}
+
+/// #449: Core asks before typing broadcast reaches a protected pane; the card names it and
+/// accepting repeats Core's call with confirm.
+#[test]
+fn turning_broadcast_on_over_a_protected_pane_asks_with_the_pane_named() {
+    let mut app = app();
+    let reply = json!({"needs_confirm": true, "reasons": ["protected"],
+        "protected_panes": [{"pane": "p1", "session": "s1",
+            "environment": {"name": "prod", "display": "prod", "protected": true}}],
+        "params": {"tab": "t1", "on": true}});
+    assert!(app.ask_protected_broadcast("tab.broadcast", &reply));
+    let card = app.confirm.clone().unwrap();
+    assert_eq!(card.title, "Send typing to protected panes?");
+    assert_eq!(card.focus, 0, "Cancel is first in focus");
+    let rows = &card.rich.as_ref().unwrap().rows;
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].0.ends_with("prod, protected"), "{rows:?}");
+    assert_eq!(
+        card.accepted_params(),
+        json!({"tab": "t1", "on": true, "confirm": true})
+    );
+    let plain = json!({"broadcast": true, "tab": "t1"});
+    assert!(!app.ask_protected_broadcast("tab.broadcast", &plain));
+}

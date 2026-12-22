@@ -534,6 +534,13 @@ impl App {
                         (None, note) => note,
                         (process, None) => process,
                     };
+                    let process = match metadata.and_then(|row| row.environment.as_ref()) {
+                        Some(tag) => Some(match process {
+                            Some(process) => format!("{process}. Environment: {}", tag.words()),
+                            None => format!("Environment: {}", tag.words()),
+                        }),
+                        None => process,
+                    };
                     match self.pane_location(metadata) {
                         Some(place) => {
                             let at = if place.historical {
@@ -571,6 +578,7 @@ impl App {
                     status: header_status.as_ref().map(|(status, _)| *status),
                     status_words: header_status.as_ref().map(|(_, words)| words.as_str()),
                     location: location.as_ref(),
+                    environment: metadata.and_then(|row| row.environment.as_ref()),
                     likely_remote: metadata.is_some_and(|row| row.identity.likely_remote()),
                 },
                 header_colors,

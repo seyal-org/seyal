@@ -434,10 +434,12 @@ impl crate::runtime::Runtime {
             .collect()
     }
 
-    /// The answer that asks before a broadcast set includes protected panes (nothing changed).
-    pub(crate) fn protected_broadcast_question(protected: Vec<Value>, next: &str) -> Value {
+    /// The answer that asks before a broadcast set includes protected panes (nothing changed):
+    /// `params` are the call's own, to repeat with `confirm: true`.
+    pub(crate) fn protected_broadcast_question(protected: Vec<Value>, params: Value) -> Value {
         json!({"needs_confirm": true, "reasons": ["protected"], "protected_panes": protected,
-            "next": next})
+            "params": params,
+            "next": "repeat with confirm:true to send typing to these protected panes too"})
     }
 }
 
