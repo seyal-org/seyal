@@ -1434,6 +1434,8 @@ fn agents_across_tabs() -> PanelsState {
         wait: None,
         host: None,
         saved_host: None,
+        identity: Default::default(),
+        attention: Default::default(),
     };
     state.replace_pane_rows(vec![
         row("p1", "t1", "orch-374"),
