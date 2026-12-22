@@ -51,7 +51,7 @@ On the development branch, `actions.list` accepts `presentation:true`, `offset` 
 
 The census fills each screen before measuring it: it waits for a marker that only the output contains (`{tag}_''done` is typed, `{tag}_done` is printed), since a marker in the typed command line matched the echo and measured a nearly blank screen.
 
-Re-measured 2026-12-22 for #30 (macOS arm64, release; capability, kitty image, bulk and paste rows are from the original census). Test process peak RSS for the census alone: 74 MiB (67 MiB originally); 91 MiB for the whole `payload_census` binary. Screens beyond about 150k cells (`session.screen`) are refused with a typed `too_large`; `screen.sync` carries about 20 bytes per attributed cell and keeps the same grids far under the limit. A full 4M-cell frame would not fit; that is the explicit result, not a drop.
+Re-measured 2026-12-22 for #30 (macOS arm64, release; capability, kitty image, bulk and paste rows are from the original census). Test process peak RSS for the census alone: 74 MiB (67 MiB originally); 91 MiB for the whole `payload_census` binary. Screens beyond about 150k cells (`session.screen`) are refused with a typed `too_large`; `screen.sync` is far smaller (99,336 bytes for the filled 400x120 grid, about 2 bytes a cell) and keeps the same grids far under the limit. A full 4M-cell frame would not fit; that is the explicit result, not a drop.
 
 ## What happens at a limit
 
