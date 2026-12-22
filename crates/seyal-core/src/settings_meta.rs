@@ -760,7 +760,8 @@ mod tests {
 
     /// The config-file-only list the owner approved, plus the legacy single fallback font that
     /// `term.font_fallbacks` replaces in the window.
-    const CONFIG_ONLY: [&str; 20] = [
+    const CONFIG_ONLY: [&str; 21] = [
+        "remote.ssh_config_path",
         "update.release_source",
         "palette.favorites",
         "ui.process_icons",
