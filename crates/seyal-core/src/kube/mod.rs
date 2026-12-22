@@ -72,12 +72,24 @@ pub struct PaneKube {
     pub namespace: Option<String>,
     /// The pane's front kubeconfig, removed when the session ends.
     pub file: PathBuf,
+    /// What Seyal wrote there. Once the file differs (kubectl changed the pane's context or
+    /// namespace in it), the record no longer says where the pane is.
+    pub written: Vec<u8>,
+}
+
+impl PaneKube {
+    /// Whether the pane's front file is still as written, so the record still holds.
+    pub(crate) fn intact(&self) -> bool {
+        front::intact(&self.file, &self.written)
+    }
 }
 
 /// What `panel.state` says about Kubernetes for each pane row, read once per reply: the launch
-/// records and the `kube.tools` list. Nothing here runs kubectl or reads a process.
+/// records (each checked against its front file) and the `kube.tools` list. Nothing here runs
+/// kubectl.
 pub(crate) struct PanelView {
-    launched: std::collections::HashMap<String, (String, Option<String>)>,
+    /// `None`: the pane's front file was changed since, so its context is not known.
+    launched: std::collections::HashMap<String, Option<(String, Option<String>)>>,
     tools: Vec<String>,
 }
 
@@ -88,8 +100,12 @@ impl PanelView {
     /// `kube.pane_context` finds it, so a client that asks for a row with `kube_tool` is asking
     /// about the same program.
     pub(crate) fn mark(&self, row: &mut Value, session: &str, front: Option<u32>) {
-        if let Some((context, namespace)) = self.launched.get(session) {
-            row["kube"] = json!({"context": context, "namespace": namespace});
+        match self.launched.get(session) {
+            Some(Some((context, namespace))) => {
+                row["kube"] = json!({"context": context, "namespace": namespace});
+            }
+            Some(None) => row["kube"] = json!({"changed": true}),
+            None => {}
         }
         if self.tools.is_empty() {
             return;
@@ -309,14 +325,19 @@ impl Runtime {
 
     /// The Kubernetes part of `panel.state` (see [`PanelView`]).
     pub(crate) fn kube_panel_view(&self) -> PanelView {
-        let launched = self
+        let records: Vec<(String, PaneKube)> = self
             .st
             .meta
             .locked()
             .iter()
-            .filter_map(|(session, m)| {
-                let k = m.kube.as_ref()?;
-                Some((session.clone(), (k.context.clone(), k.namespace.clone())))
+            .filter_map(|(session, m)| Some((session.clone(), m.kube.clone()?)))
+            .collect();
+        // Read outside the lock: one small private file per pane opened on a context.
+        let launched = records
+            .into_iter()
+            .map(|(session, k)| {
+                let place = k.intact().then_some((k.context, k.namespace));
+                (session, place)
             })
             .collect();
         PanelView {
@@ -471,7 +492,7 @@ impl Runtime {
             .filter_map(|m| m.kube.as_ref().map(|k| k.file.clone()))
             .collect();
         front::sweep(&dir_path, &live);
-        let file = front::write(&dir_path, &ctx, a.namespace.as_deref())
+        let (file, written) = front::write(&dir_path, &ctx, a.namespace.as_deref())
             .map_err(|e| err("io", format!("could not write the pane's kubeconfig: {e}")))?;
         let kubeconfig = join_paths(
             &std::iter::once(file.clone())
@@ -496,6 +517,7 @@ impl Runtime {
             // The namespace the pane uses: the chosen one, else the context's own default.
             namespace: a.namespace.clone().or_else(|| ctx.namespace.clone()),
             file: file.clone(),
+            written,
         };
         // Record first, then check the session is still there, with no lock held across both
         // (`end_session` takes the sessions lock before this one). A session that ended

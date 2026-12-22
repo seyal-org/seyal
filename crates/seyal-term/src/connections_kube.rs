@@ -10,6 +10,7 @@
 //! polls, watches or keeps a timer.
 
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
@@ -26,6 +27,8 @@ pub(super) const UNKNOWN: &str = "unknown";
 const NAME: usize = 253;
 /// The most reads still unanswered that are remembered as this window's own.
 const MAX_QUIET: usize = 64;
+/// How long a read may stay unanswered before it is taken as lost (Core gives kubectl 10 s).
+const QUIET_WAIT: Duration = Duration::from_secs(15);
 
 /// One context as `kube.contexts` reports it: names only.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -41,6 +44,15 @@ pub(super) struct Context {
 pub(super) struct Place {
     pub context: String,
     pub namespace: Option<String>,
+}
+
+/// A `panel.state` row's `kube`: the context the pane was opened on, or `Some(None)` when Core
+/// says the pane's kubeconfig was changed since (`{changed: true}`), so the context is not known.
+pub(super) fn row_place(value: &Value) -> Option<Option<Place>> {
+    if value["changed"] == true {
+        return Some(None);
+    }
+    place_of(value).map(Some)
 }
 
 /// Reads a `{context, namespace}` object (a `panel.state` row's `kube`, a `kube.pane_context`
@@ -263,10 +275,14 @@ impl App {
     /// [`App::connection_read_answered`], which shows nothing when the read fails. With no event
     /// loop (a scene, a test) the answer is taken in place.
     pub(super) fn ask_quietly(&mut self, name: &str, params: Value) {
+        let now = Instant::now();
+        self.conn
+            .quiet
+            .retain(|(_, asked)| now.duration_since(*asked) < QUIET_WAIT);
         if self.conn.quiet.len() >= MAX_QUIET {
             self.conn.quiet.remove(0);
         }
-        self.conn.quiet.push(name.to_owned());
+        self.conn.quiet.push((name.to_owned(), now));
         if self.proxy.is_some() {
             self.launch_action(name.to_owned(), params);
             return;
@@ -286,7 +302,7 @@ impl App {
             self.request_layout();
             return false;
         }
-        let Some(at) = self.conn.quiet.iter().position(|asked| asked == name) else {
+        let Some(at) = self.conn.quiet.iter().position(|(asked, _)| asked == name) else {
             return false;
         };
         self.conn.quiet.remove(at);
@@ -300,9 +316,20 @@ impl App {
         true
     }
 
+    /// Whether a read of `name` this window asked for is still on its way. The popover's reads
+    /// go through one worker, so opening it again does not queue the same read behind itself.
+    pub(super) fn awaiting(&self, name: &str) -> bool {
+        self.conn
+            .quiet
+            .iter()
+            .any(|(asked, at)| asked == name && at.elapsed() < QUIET_WAIT)
+    }
+
     /// Asks for the contexts when the popover opens.
     pub(super) fn ask_contexts(&mut self) {
-        self.ask_quietly("kube.contexts", json!({}));
+        if !self.awaiting("kube.contexts") {
+            self.ask_quietly("kube.contexts", json!({}));
+        }
     }
 
     /// Open Pane on a context row: a shell on that context beside the focused pane, or in a new
@@ -349,13 +376,14 @@ impl App {
         }
     }
 
-    /// A pane's context badge: `Some(None)` is a Kubernetes tool whose context is unknown.
+    /// A pane's context badge: `Some(None)` is a context that cannot be told (a Kubernetes tool
+    /// Core could not read, or a pane whose kubeconfig was changed since it was opened).
     pub(super) fn pane_context(&self, row: &PaneRow) -> Option<Option<Place>> {
         if row.kube_tool {
             // Until Core answers there is nothing to say.
             return self.conn.kube.seen.get(&row.pane)?.answer.clone();
         }
-        row.kube.clone().map(Some)
+        row.kube.clone()
     }
 
     /// What a pane header shows after the title: the host the pane runs on, else its Kubernetes

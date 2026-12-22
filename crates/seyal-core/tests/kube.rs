@@ -392,6 +392,22 @@ fn two_panes_on_two_contexts_leave_the_global_kubeconfig_alone() {
         "{}",
         row(&plain["pane"])
     );
+    // Switching context inside the pane rewrites its front file: the launch record is no longer
+    // where the pane is, so Seyal says unknown instead of the context it opened on.
+    run_in(
+        &r,
+        dev["session"].as_str().unwrap(),
+        &format!("{k} config use-context prod >/dev/null; echo switched"),
+        "SWITCH",
+    );
+    assert_eq!(row(&dev["pane"])["kube"], json!({"changed": true}));
+    let pc = ok(&r, "kube.pane_context", json!({"pane": dev["pane"]}));
+    assert_eq!(pc["source"], "unknown", "{pc}");
+    assert_eq!(
+        row(&prod["pane"])["kube"],
+        json!({"context": "prod", "namespace": "payments"}),
+        "the other pane is untouched"
+    );
 
     assert_eq!(
         (std::fs::read(&f.a).unwrap(), std::fs::read(&f.b).unwrap()),

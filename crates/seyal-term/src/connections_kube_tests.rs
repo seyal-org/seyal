@@ -29,8 +29,7 @@ fn kube_rows(app: &App) -> Vec<Item> {
 /// A private directory with a kubectl stand-in that prints `view` for `config view` and records
 /// that it ran. Core is pointed at it by setting, so no real kubectl or kubeconfig is read.
 fn fake_kubectl(app: &mut App, name: &str, view: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("seyal-term-kube-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = crate::test_support::unique_dir(&format!("kube-{name}"));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("view.json"), view).unwrap();
     let tool = dir.join("kubectl");
@@ -203,14 +202,10 @@ fn opening_the_popover_reads_the_contexts_through_core_and_enter_dispatches_open
             .and_then(|notice| notice.detail.as_deref()),
         Some("Error code: not_found")
     );
-    // The primary chord asks for a tab on the same path.
+    // The list follows the kubeconfig at the next open.
     app.toggle_connections();
-    app.selected = items(&app).len().saturating_sub(1);
-    assert!(
-        kube_rows(&app).is_empty(),
-        "the list follows the kubeconfig"
-    );
-    let _ = std::fs::remove_dir_all(dir);
+    assert!(kube_rows(&app).is_empty());
+    let _ = crate::test_support::remove_own(&dir);
 }
 
 #[test]
@@ -239,7 +234,7 @@ fn the_primary_chord_opens_a_context_in_a_tab_and_does_nothing_on_a_note() {
     app.connections_key(&Key::Named(NamedKey::Enter), None);
     assert_eq!(app.overlay, Overlay::None);
     assert_eq!(runs(&dir), 1, "Core was asked to open the context");
-    let _ = std::fs::remove_dir_all(dir);
+    let _ = crate::test_support::remove_own(&dir);
 }
 
 #[test]
@@ -250,20 +245,41 @@ fn a_quiet_read_that_fails_is_not_reported_and_only_this_windows_reads_are_taken
         !app.connection_read_answered("kube.contexts", &failed),
         "an answer nobody here asked for is the caller's to report"
     );
-    app.conn.quiet.push("kube.contexts".into());
+    app.conn
+        .quiet
+        .push(("kube.contexts".into(), std::time::Instant::now()));
     assert!(app.connection_read_answered("kube.contexts", &failed));
     assert!(app.conn.quiet.is_empty());
     assert_eq!(app.notices.recent().count(), 0);
     assert!(!app.connection_read_answered("host.list", &json!([])));
-    // Reads never answered do not pile up.
-    for _ in 0..200 {
-        app.conn.quiet.push("kube.contexts".into());
-        if app.conn.quiet.len() > MAX_QUIET {
-            app.conn.quiet.remove(0);
-        }
-    }
+}
+
+#[test]
+fn a_read_still_on_its_way_is_not_asked_again_and_lost_reads_do_not_pile_up() {
+    let mut app = app();
+    let dir = fake_kubectl(&mut app, "once", r#"{"contexts":[]}"#);
+    let now = std::time::Instant::now();
+    // As with an event loop: the read was sent and has not answered.
+    app.conn.quiet.push(("kube.contexts".into(), now));
+    app.conn.quiet.push(("activity.remote_list".into(), now));
     app.ask_contexts();
-    assert!(app.conn.quiet.len() <= MAX_QUIET);
+    app.ask_recent_activity();
+    assert_eq!(runs(&dir), 0, "opening again does not queue the same read");
+    assert_eq!(app.conn.quiet.len(), 2);
+    // A read that never answered is taken as lost after a while, and asked again.
+    let Some(long_ago) = now.checked_sub(QUIET_WAIT * 2) else {
+        return;
+    };
+    app.conn.quiet = (0..200)
+        .map(|_| ("kube.contexts".to_owned(), long_ago))
+        .collect();
+    app.ask_contexts();
+    assert_eq!(runs(&dir), 1);
+    assert!(
+        app.conn.quiet.is_empty(),
+        "lost reads were dropped, this one answered"
+    );
+    let _ = crate::test_support::remove_own(&dir);
 }
 
 fn state(rows: Value) -> Vec<PaneRow> {
@@ -277,6 +293,7 @@ fn a_pane_opened_on_a_context_wears_it_and_two_panes_differ() {
         {"pane": "p1", "title": "one", "kube": {"context": "dev", "namespace": "team-a"}},
         {"pane": "p2", "title": "two", "kube": {"context": "prod", "namespace": null}},
         {"pane": "p3", "title": "three"},
+        {"pane": "p4", "title": "four", "kube": {"changed": true}},
     ]));
     app.panels.replace_pane_rows(rows.clone());
     app.kube_rows_changed();

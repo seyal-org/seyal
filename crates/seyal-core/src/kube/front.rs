@@ -40,12 +40,12 @@ pub(super) fn content(ctx: &Context, namespace: Option<&str>) -> serde_json::Val
     v
 }
 
-/// Writes a new front file in `dir` (created 0700) and returns its path.
+/// Writes a new front file in `dir` (created 0700) and returns its path and what was written.
 pub(super) fn write(
     dir: &Path,
     ctx: &Context,
     namespace: Option<&str>,
-) -> std::io::Result<PathBuf> {
+) -> std::io::Result<(PathBuf, Vec<u8>)> {
     crate::private::create_dir(dir)?;
     crate::private::tighten_dir(dir)?;
     let path = dir.join(format!(
@@ -55,7 +55,14 @@ pub(super) fn write(
     let bytes =
         serde_json::to_vec_pretty(&content(ctx, namespace)).map_err(std::io::Error::other)?;
     crate::private::write(&path, &bytes)?;
-    Ok(path)
+    Ok((path, bytes))
+}
+
+/// Whether the file still holds exactly `written`. kubectl writes a changed current context or
+/// namespace (`kubectl config use-context`, `set-context --current`) into the first KUBECONFIG
+/// file, which is this one: after that the launch record no longer says where the pane is.
+pub(super) fn intact(path: &Path, written: &[u8]) -> bool {
+    crate::private::read_bounded(path, written.len() as u64 + 1).is_ok_and(|now| now == written)
 }
 
 /// Removes one front file; one already gone is fine.
@@ -114,8 +121,15 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let base = crate::test_support::unique_dir("kube-front");
         let dir = base.join("kube");
-        let a = write(&dir, &ctx(), None).unwrap();
-        let b = write(&dir, &ctx(), Some("x")).unwrap();
+        let (a, wrote) = write(&dir, &ctx(), None).unwrap();
+        let (b, _) = write(&dir, &ctx(), Some("x")).unwrap();
+        assert!(intact(&a, &wrote));
+        std::fs::write(&a, r#"{"current-context":"prod"}"#).unwrap();
+        assert!(!intact(&a, &wrote), "a changed file is noticed");
+        assert!(
+            !intact(&dir.join("pane-gone.json"), &wrote),
+            "so is a missing one"
+        );
         let other = dir.join("keep-me.txt");
         std::fs::write(&other, "x").unwrap();
         assert_eq!(
