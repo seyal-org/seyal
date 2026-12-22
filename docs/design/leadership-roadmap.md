@@ -30,10 +30,10 @@ Never ask the owner to paste a credential. Secrets go into the keychain or the r
 | No signed, notarized public build | **True** | The bundle is ad-hoc signed. No Developer ID, notarization or stapling anywhere. The release workflow refuses beta and stable while #26 is open, runs no tests and does not check CI for the commit. A script that signs a release manifest exists and nothing calls it. No SBOM or provenance is attached to the app release |
 | No one-command install | **Partly** | A Homebrew cask install is documented and generated for beta and stable, with a checksum. No public release exists, so it cannot be used yet. No installer verifies a signature |
 | Real agents are not live-tested | **True** | Two kinds have full support in code. Agent tests use shell stand-ins; the one real-program test is opt-in and only checks that a first screen appears. Recorded live runs cover start-up screens, image previews and notifications. Prompts, approvals, hook delivery, resume and results were never verified live |
-| 22 agent kinds | **Gap confirmed** | 9 built in: 2 with detection, hooks, resume and MCP setup; 1 generic; 6 launch-only that are not detected when typed by hand |
+| Number of supported agent kinds | **Gap confirmed** | 9 built in: 2 with detection, hooks, resume and MCP setup; 1 generic; 6 launch-only that are not detected when typed by hand |
 | No signed, opt-in updates for detection rules | **True** | Rules load at run time from a path, inline data or a hash-pinned URL, with approval when they change what runs. They are held in memory only and lost at restart. No signature, no feed |
 | No full remote attach | **True** | Saved hosts, SSH panes, forwards, copies and a command-line bridge to a remote runtime exist. The sidebar never asks a remote host for its agents. The service binds a local socket only; no network listener exists |
-| No frozen compatibility baseline | **Partly** | Version constants, negotiation and typed errors exist. No shipped client negotiates. A snapshot guards action names and policy attributes; nothing guards parameter or result shapes. An old window against a newer service has no check |
+| No frozen compatibility baseline | **Partly** | Version constants, negotiation and typed errors exist. The window, the CLI and the MCP bridge do not negotiate; only the remote-host bridge does. A snapshot guards action names and policy attributes; nothing guards parameter or result shapes. An old window against a newer service has no check |
 | No simple way for agent makers to integrate | **Partly** | A report-file contract, an in-band status sequence, pane environment, hooks and MCP all exist. One author page covers the report file only and is out of date in one detail. The in-band sequence is undocumented for customers |
 | Plugins cannot install from a Git host | **True** | Install takes a local folder or a hash-pinned local index. The approval step is real: it shows permissions, hooks and commands, and any byte change needs approval again. No sandbox |
 | Performance is not measured for hidden panes and idle CPU | **Partly** | Idle CPU is measured and budgeted in the full local test tier, not in hosted CI. Hidden panes are not measured, and the service rebuilds a full screen for every busy session at up to 8 ms intervals whether or not a window is watching. The service also wakes on fixed 100 to 1000 ms timers |
@@ -48,7 +48,7 @@ Never ask the owner to paste a credential. Secrets go into the keychain or the r
 
 ## 4. Priorities
 
-Priority A is the existing first-beta gate. B follows the beta. C follows B. Inside a group, order is top to bottom.
+A1 and A2 are existing first-beta gates in #2. A3 is proposed here and is not in #2; the owner decides whether it gates the beta or the first stable release. B follows the beta. C follows B. Inside a group, order is top to bottom.
 
 ### A1. Public build: signed, notarized, one-command install
 
@@ -88,7 +88,7 @@ Acceptance:
 
 Needs from the owner: Claude Code and Codex signed in by the owner on a test profile; a spending limit for the runs; agreement on which program versions count.
 
-### A3. Compatibility baseline between window and service
+### A3. Compatibility baseline between window and service (proposed)
 
 Issues: #485, #306, #305; F05 and F06 are closed and define the mechanism. A new issue is needed for the baseline itself.
 
@@ -108,11 +108,11 @@ Needs from the owner: decide whether the baseline blocks the first public beta o
 
 ### B1. Core and packs
 
-Design: [core-packs.md](core-packs.md), slices P0 to P6 and its acceptance tests. Starts after A; needs the A3 baseline first. Owner approvals: the Settings design, and the store migration.
+Design: [core-packs.md](core-packs.md), slices M and P0 to P6 and its acceptance tests. Starts after A; needs the A3 baseline first, and its baseline measurement (slice M) needs the wake-up measurement from B2, so B2's measurement work runs first. Owner approvals: the Settings design, and the store migration.
 
 ### B2. Measured performance: hidden panes and idle
 
-Issues: #149, #156, #20, #150, #390, #313.
+Issues: #149, #156, #20, #390, #313.
 
 Work: add hidden-pane, hidden-tab and occluded-window workloads to the harness; measure wake-ups and energy, which the harness reports as unsupported today; publish screens only for sessions a client follows; replace fixed timers with event-driven waits; move the idle budget tests into a gate that runs on every candidate.
 
@@ -136,17 +136,17 @@ Work: one customer page that takes an author from nothing to a reported state in
 
 Acceptance: a person outside the project integrates a small sample program using only the page, with no source reading; the self-check reports which capabilities pass; a user-added kind survives a restart.
 
-### B5. More built-in kinds, to the owner's target of 22
+### B5. More built-in kinds, to the owner-set target
 
 Issues: #95 to #113, #279, #263, #267.
 
 Each kind is data plus fixtures. A kind is listed as supported only with an A2 matrix row. Detection must read the command line and unwrap launchers and interpreters, so a kind started through a wrapper is still recognised.
 
-Acceptance: the matrix shows 22 kinds with their tested level stated; no kind is claimed beyond its row.
+Acceptance: the matrix shows the target number of kinds with their tested level stated; no kind is claimed beyond its row.
 
 ### B6. Signed, opt-in updates for detection rules
 
-Issues: #265, ADR-0006.
+Issues: ADR-0006; #265 is the data model it builds on. A new issue is needed for the signed channel.
 
 Work: rule data signed with a key pinned in the build; off by default; fetched only when the person opts in; persisted; one-step rollback; rule updates can never change what a kind runs without the existing approval.
 
@@ -176,7 +176,7 @@ Ask first: a network fetch from Core, and whether an unpinned branch is ever all
 
 ### C3. Linux, then Windows
 
-Issues: #33, #367, #562, #213.
+Issues: #33, #367, #213.
 
 Linux acceptance: the window run on real GPU hardware, required CI on Linux, packaging and signature verification per #26. Windows starts only after Linux is supported and needs a console adapter and a local transport; it is a design task first.
 
