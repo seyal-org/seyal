@@ -16,12 +16,14 @@ export const PRIMARY_NAV: readonly NavLink[] = [
 
 export type FooterLink = NavLink & { readonly external?: true };
 
-/** CONTENT.md sitemap footer: Docs, Release status, Security, Changelog, GitHub, License. */
+/** CONTENT.md sitemap footer: Docs, Release status, Security, Changelog, GitHub, License; plus FAQ and About. */
 export const FOOTER_NAV: readonly FooterLink[] = [
   { label: 'Docs', href: '/docs/' },
   { label: 'Release status', href: '/docs/help/release-status/' },
   { label: 'Security', href: '/security/' },
   { label: 'Changelog', href: '/changelog/' },
+  { label: 'FAQ', href: '/faq/' },
+  { label: 'About', href: '/about/' },
   { label: 'GitHub', href: REPO_URL, external: true },
   { label: 'License (Apache-2.0)', href: LICENSE_URL, external: true },
 ];

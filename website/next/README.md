@@ -28,8 +28,7 @@ for a production build), `BASE_PATH` (`''` or e.g. `/seyal`), `HOST_TARGET` (`ge
 
 - `site/nav.ts` is the only list of pages: title bar, footer, palette and 404 read it. Routes it names are
   built in later slices; until then they answer with the 404 page.
-- `site/release-pin.ts` owns the footer's `Describes build:` value (typed, validated). Slice 6 feeds it from
-  `help/release-status.md`; consumers only call `describeBuild`.
+- `site/releases.ts` owns the footer's `Describes build:` value (see Release data below); consumers use `BUILD`.
 - Theme (`dark` default, `light`) and motion (`on`/`off`, follows `prefers-reduced-motion` until chosen)
   live in `localStorage` (`seyal.theme`, `seyal.motion`; the mockups' `seyal.v7.motion` is read as a
   fallback). A blocking inline head script (`site/prefs-script.ts`) sets `<html data-theme data-motion>`
@@ -71,6 +70,23 @@ The copy says "native terminal", not "fast": the plan requires an adjective like
   paint, zero rAF and zero draws over 3 s at idle, context loss, missing WebGL2, motion off, pointer tooltip, resize, keyboard,
   axe with the canvas live in both themes at two widths. Headless Chromium uses SwiftShader (software GL): no hardware-GPU
   claim is made.
+
+## Release data, Download, Changelog, Security, FAQ, About (slice 6)
+
+- `scripts/make-releases.mjs` (run by `npm run releases` and by the `pre` hook of dev, build, typecheck, lint and test) writes
+  `site/generated/releases.json` (git-ignored) from `git tag` and the commit each tag points to. It is deterministic (no clock),
+  validated by `site/releases-schema.ts` (zod), and without Git or tags it writes an empty list, which the site reads as
+  "no public release". **Git cannot say whether a tag is public**, so `site/release-states.ts` is the one hand-kept table
+  (tag to `tag-only | draft | withdrawn | beta | stable`); a tag not in it is `tag-only`. Public release notes go in the same
+  file and are refused by the schema for any other state (draft notes are not public text).
+- `deriveDownloadState` gives `no-public-release | preview-available | stable`. `site/download.ts` `installOptions` is the only
+  source of install commands and archive links and returns nothing without a public release; the Download page, a build-from-source
+  pointer (README commands) and links to follow progress are what remains. Tests render all three states and grep the HTML.
+- The footer pin comes from the same data: a public release names its tag, otherwise `main @ <commit>` (development build).
+- `site/faq.ts`, `site/security-points.ts`, `site/milestones.ts` and `site/about.ts` are typed content; every entry lists
+  repository paths (`tests/sources.test.ts` checks they exist). FAQPage JSON-LD is a later slice and will reuse `FAQ`.
+  Pages use a local `StateChip`; claim chips come from the claims registry in another slice.
+- Source links point at the default branch on GitHub until the docs routes exist (slice 7).
 
 ## Security policy and host files
 

@@ -1,0 +1,70 @@
+import { doc } from './sources.ts';
+import { REPO_URL } from './nav.ts';
+import { latestIn, type DownloadState, type Release } from './releases-schema.ts';
+
+// What the Download page may show, per state. The ONLY way to obtain an install command or a download
+// link is `installOptions`, which returns nothing while no public release exists. Commands are copied
+// from website/src/content/docs/start/install.md.
+
+export const RELEASES_URL = `${REPO_URL}/releases`;
+export const ISSUE_26_URL = `${REPO_URL}/issues/26`;
+export const README_BUILD_SOURCE = 'README.md';
+
+export type InstallOption = {
+  readonly channel: 'beta' | 'stable';
+  readonly tag: string;
+  readonly releaseUrl: string;
+  readonly verify: string;
+  readonly cask: string;
+};
+
+const VERIFY = 'cd ~/Downloads\nshasum -a 256 -c SHA256SUMS';
+
+export const releaseUrlFor = (tag: string): string => `${RELEASES_URL}/tag/${tag}`;
+
+/**
+ * Install options for the state, primary first. Empty when no public release exists: callers render no
+ * command, no link to an archive and no button. `stable` lists the beta second when one is public.
+ */
+export function installOptions(state: DownloadState, releases: readonly Release[]): readonly InstallOption[] {
+  if (state === 'no-public-release') return [];
+  const out: InstallOption[] = [];
+  const stable = latestIn(releases, 'stable');
+  const beta = latestIn(releases, 'beta');
+  if (stable) {
+    out.push({
+      channel: 'stable',
+      tag: stable.tag,
+      releaseUrl: releaseUrlFor(stable.tag),
+      verify: VERIFY,
+      cask: 'brew install --cask seyal-org/tap/seyal',
+    });
+  }
+  if (beta) {
+    out.push({
+      channel: 'beta',
+      tag: beta.tag,
+      releaseUrl: releaseUrlFor(beta.tag),
+      verify: VERIFY,
+      cask: 'brew install --cask seyal-org/tap/seyal@beta',
+    });
+  }
+  return out;
+}
+
+/** Repository files the page rests on (checked by tests). */
+export const DOWNLOAD_SOURCES = {
+  install: doc('start/install.md'),
+  updates: doc('help/updates.md'),
+  platforms: doc('help/platforms.md'),
+  releaseStatus: doc('help/release-status.md'),
+  support: doc('help/support.md'),
+  readme: README_BUILD_SOURCE,
+} as const;
+
+export const BUILD_COMMANDS = [
+  'make run       # release build, then start seyal-term',
+  'make check     # fmt, clippy, licences, boundaries (no tests)',
+  'make test      # fast tier: unit and light integration tests',
+  'make bundle    # macOS: target/Seyal.app, ad-hoc signed, not notarized',
+].join('\n');

@@ -1,10 +1,10 @@
 import { FOOTER_NAV } from '@site/nav.ts';
-import { RELEASE_PIN, describeBuild } from '@site/release-pin.ts';
+import { BUILD } from '@site/releases.ts';
 import Link from 'next/link';
 import styles from './Footer.module.css';
 
 export function Footer() {
-  const build = describeBuild(RELEASE_PIN);
+  const build = BUILD;
   return (
     <footer className={styles.footer}>
       <nav aria-label="Footer" className={styles.inner}>

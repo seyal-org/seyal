@@ -9,11 +9,16 @@
     "node": ">=22.23.4"
   },
   "scripts": {
+    "predev": "node scripts/make-releases.mjs",
     "dev": "NEXT_TELEMETRY_DISABLED=1 next dev --hostname 127.0.0.1 --port 8766",
+    "prebuild": "node scripts/make-releases.mjs",
     "build": "NEXT_TELEMETRY_DISABLED=1 next build",
     "preview": "node scripts/preview.mjs",
+    "pretypecheck": "node scripts/make-releases.mjs",
     "typecheck": "tsc --noEmit",
+    "prelint": "node scripts/make-releases.mjs",
     "lint": "NEXT_TELEMETRY_DISABLED=1 eslint .",
+    "pretest": "node scripts/make-releases.mjs",
     "test": "vitest run",
     "licenses": "node scripts/check-npm-licenses.mjs package-lock.json",
     "licenses:self-test": "node scripts/check-npm-licenses.mjs --self-test",
@@ -22,7 +27,8 @@
     "size": "node scripts/check-js-size.mjs",
     "size:record": "node scripts/check-js-size.mjs --record",
     "postbuild": "node scripts/postbuild.mjs",
-    "e2e": "playwright test"
+    "e2e": "playwright test",
+    "releases": "node scripts/make-releases.mjs"
   },
   "dependencies": {
     "motion": "15.0.3",

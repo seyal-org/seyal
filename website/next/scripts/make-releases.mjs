@@ -1,0 +1,37 @@
+// Writes site/generated/releases.json from Git tags (run by the npm pre-scripts before build, test,
+// typecheck, lint and dev). Deterministic: no timestamps. Without Git or tags it writes an empty list,
+// which the site reads as "no public release". Usage: node scripts/make-releases.mjs [--out <file>]
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { buildReleasesData } from '../site/releases-build.ts';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const outIdx = process.argv.indexOf('--out');
+const outFile = outIdx > 0 ? process.argv[outIdx + 1] : join(root, 'site', 'generated', 'releases.json');
+
+function git(...args) {
+  try {
+    return execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  } catch {
+    return null;
+  }
+}
+
+const data = buildReleasesData({
+  tags: () => (git('tag', '--list', 'v*') ?? '').split('\n').filter(Boolean),
+  tagInfo(tag) {
+    const out = git('log', '-1', '--format=%h %cs', '--abbrev=9', `refs/tags/${tag}^{commit}`);
+    const m = /^([0-9a-f]{7,40}) (\d{4}-\d{2}-\d{2})$/.exec(out ?? '');
+    return m ? { commit: m[1], date: m[2] } : null;
+  },
+  head: () => {
+    const h = git('rev-parse', '--short=9', 'HEAD');
+    return h && /^[0-9a-f]{7,40}$/.test(h) ? h : null;
+  },
+});
+
+mkdirSync(dirname(outFile), { recursive: true });
+writeFileSync(outFile, `${JSON.stringify(data, null, 2)}\n`);
+console.log(`releases: ${data.releases.length} tag(s), build ${data.buildCommit ?? 'unknown'} -> ${outFile}`);
