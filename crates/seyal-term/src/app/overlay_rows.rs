@@ -209,4 +209,26 @@ mod tests {
         assert_eq!(rows[1]["pane"], "p2");
         assert_eq!(rows[1]["tab_name"], "dev");
     }
+
+    /// Each kind of key problem reads as where it came from, then what is wrong (#145).
+    #[test]
+    fn each_key_problem_names_its_source() {
+        let config =
+            json!({"source":"config","line":4,"field":"keys.bogus","message":"no such command"});
+        assert_eq!(
+            key_problem_text(&config),
+            "config.toml line 4, keys.bogus: no such command"
+        );
+        let saved = json!({"source":"keybindings","chord":"ctrl+alt+j","message":"the action no longer exists"});
+        assert_eq!(
+            key_problem_text(&saved),
+            "Saved shortcut ctrl+alt+j: the action no longer exists"
+        );
+        let setting = json!({"source":"setting","field":"palette.favorite_key","context":"palette",
+            "chord":"ctrl+d","message":"the palette's favorite key takes this chord, so pane.zoom_toggle never runs there"});
+        assert_eq!(
+            key_problem_text(&setting),
+            "palette.favorite_key ctrl+d: the palette's favorite key takes this chord, so pane.zoom_toggle never runs there"
+        );
+    }
 }
