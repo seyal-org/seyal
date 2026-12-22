@@ -260,6 +260,8 @@ pub struct SessMeta {
     /// Where the session runs is not known (a live handoff that could not say): treated as
     /// another machine, never as this one (#431).
     pub endpoint_unknown: bool,
+    /// The environment label the session was opened with (CONN-004), by name.
+    pub environment: Option<String>,
 }
 
 impl SessMeta {

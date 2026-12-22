@@ -68,6 +68,10 @@ pub struct Pane {
     /// keeps this label for display while the restored process itself is local.
     #[serde(default)]
     pub saved_host: Option<SavedHost>,
+    /// The environment label the pane was opened with (CONN-004), by name. Kept for restore and
+    /// handoff; whether it protects the pane is read from the current label set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

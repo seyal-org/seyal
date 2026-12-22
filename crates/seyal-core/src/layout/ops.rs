@@ -33,6 +33,7 @@ impl Model {
             icon: None,
             cwd: None,
             saved_host: None,
+            environment: None,
             selected: false,
         });
         Ok(new)
@@ -526,6 +527,40 @@ impl Model {
     /// Turns broadcast on or off for every pane of a tab (the shown tab when `tab` is `None`);
     /// `on: None` flips it. Returns the tab and whether broadcast is now on. Membership is the
     /// same `selected` flag `pane.multifocus` sets, so broadcast text and typing share it.
+    /// The panes (id, session) that `set_tab_broadcast` would make receive the same typing, or
+    /// `None` when it would turn broadcast off or the tab has a single pane. Changes nothing.
+    pub fn tab_broadcast_preview(
+        &self,
+        tab: Option<&str>,
+        on: Option<bool>,
+    ) -> R<Option<Vec<(String, String)>>> {
+        let mut probe = self.clone();
+        let (tab_id, now_on) = probe.set_tab_broadcast(tab, on)?;
+        if !now_on {
+            return Ok(None);
+        }
+        Ok(Some(probe.tab_selected_panes(&tab_id)))
+    }
+
+    /// The selected panes (id, session) of a tab.
+    pub fn tab_selected_panes(&self, tab: &str) -> Vec<(String, String)> {
+        let mut ids = Vec::new();
+        if let Some(root) = self
+            .workspaces
+            .iter()
+            .flat_map(|w| &w.tabs)
+            .find(|t| t.id == tab)
+            .and_then(|t| t.root.as_ref())
+        {
+            root.panes(&mut ids);
+        }
+        self.panes
+            .iter()
+            .filter(|p| p.selected && ids.contains(&p.id))
+            .map(|p| (p.id.clone(), p.session.clone()))
+            .collect()
+    }
+
     pub fn set_tab_broadcast(&mut self, tab: Option<&str>, on: Option<bool>) -> R<(String, bool)> {
         let t = match tab {
             Some(id) => self

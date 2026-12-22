@@ -568,13 +568,16 @@ impl Runtime {
                     label: metadata.saved_host_label.clone().unwrap_or_default(),
                     endpoint: metadata.host.clone().unwrap_or_default(),
                 };
-                commit_saved_host_placement(model, id, target, held, saved).map(|result| {
-                    if let Some(before) = shape_before.as_ref() {
-                        model.remember_active_tab();
-                        model.settle_topology(before, balance.unwrap_or(true));
-                    }
-                    Some(result)
-                })
+                let environment = metadata.environment.clone();
+                commit_saved_host_placement(model, id, target, held, saved, environment).map(
+                    |result| {
+                        if let Some(before) = shape_before.as_ref() {
+                            model.remember_active_tab();
+                            model.settle_topology(before, balance.unwrap_or(true));
+                        }
+                        Some(result)
+                    },
+                )
             }
             (Some(_), None) => Err(err(
                 "internal",
@@ -1029,6 +1032,7 @@ fn commit_saved_host_placement(
     placement: &SavedHostPlacement,
     held: &HeldIds,
     saved_host: crate::layout::SavedHost,
+    environment: Option<String>,
 ) -> Result<SavedHostPlacementResult, ErrorBody> {
     let (pane, tab) = match placement {
         SavedHostPlacement::Split { anchor, dir } => {
@@ -1073,6 +1077,7 @@ fn commit_saved_host_placement(
         .find(|entry| entry.id == pane)
         .ok_or_else(|| err("internal", "new saved-host pane was not recorded"))?;
     record.saved_host = Some(saved_host);
+    record.environment = environment;
     Ok(SavedHostPlacementResult { pane, tab })
 }
 
@@ -1295,6 +1300,7 @@ mod tests {
                 used: false,
                 policy_revision: Some(crate::policy::POLICY_REVISION),
                 origin: None,
+                protected: false,
             })
             .collect::<Vec<_>>();
         std::fs::write(

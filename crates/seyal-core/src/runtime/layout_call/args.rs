@@ -164,6 +164,8 @@ pub(super) struct Slot {
 pub(super) struct PaneSelection {
     pub(super) pane: String,
     pub(super) selected: bool,
+    #[serde(default)]
+    pub(super) confirm: bool,
 }
 #[derive(Deserialize)]
 pub(super) struct PaneTitle {

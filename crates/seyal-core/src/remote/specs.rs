@@ -21,13 +21,13 @@ pub const SPECS: &[ActionSpec] = &[
         "host.add",
         "Save a validated host profile (explicit host id afterwards; never falls back to local)",
         "control",
-        "{label, host, user?, port?, identity_file?, proxy_jump?, forward_agent?=false, keepalive_secs?=15|null, managed_control?=true, group?, tags?:[string], favorite?=false}",
+        "{label, host, user?, port?, identity_file?, proxy_jump?, forward_agent?=false, keepalive_secs?=15|null, managed_control?=true, group?, tags?:[string], favorite?=false, environment?}",
     ),
     spec(
         "host.edit",
         "Edit a profile; a live connection is dropped if connection fields change",
         "control",
-        "{host_id, label?, host?, user?, port?, identity_file?, proxy_jump?, forward_agent?, keepalive_secs?, managed_control?, group?|null, tags?:[string], favorite?}",
+        "{host_id, label?, host?, user?, port?, identity_file?, proxy_jump?, forward_agent?, keepalive_secs?, managed_control?, group?|null, tags?:[string], favorite?, environment?|null}",
     ),
     spec(
         "host.remove",
@@ -40,6 +40,12 @@ pub const SPECS: &[ActionSpec] = &[
         "Saved hosts with their last known connection state, group, tags, favorite and last opened time (no network access); every filter given must match",
         "read",
         "{group?, tag?, favorite?:bool, text?}",
+    ),
+    spec(
+        "connections.environments",
+        "Environment labels (CONN-004) as they apply now: name, display, colour, whether the label is protected (`label_protected`) and whether that protection is on (`protected`, off when `connections.protection` is), with the host groups and Kubernetes contexts each label is assigned. Read from the config file's [environments.<name>] tables over the shipped dev, staging and prod; contacts nothing",
+        "read",
+        "{}",
     ),
     spec(
         "remote.open_session",
@@ -145,9 +151,9 @@ pub const SPECS: &[ActionSpec] = &[
     ),
     spec(
         "token.issue",
-        "Issue a scoped, expiring device/agent token (secret shown once, stored hashed). With profile (mcp|agent_hook|plugin) the grant is limited to the profile's resolved actions, and without confirm:true only previews them",
+        "Issue a scoped, expiring device/agent token (secret shown once, stored hashed). With profile (mcp|agent_hook|plugin) the grant is limited to the profile's resolved actions, and without confirm:true only previews them. protected:true lets it send input to and run commands on protected targets (CONN-004); without it those are refused with protected_target",
         "approve",
-        "{label, kind:'device'|'agent', subject, scopes?:[read|input|task|control], sessions?:[id], panes?:[id], hosts?:[id], ttl_secs, profile?:mcp|agent_hook|plugin, actions?:[remote.open_session], single_use?:bool, confirm?:bool, digest?, clipboard?:[read|write]}",
+        "{label, kind:'device'|'agent', subject, scopes?:[read|input|task|control], sessions?:[id], panes?:[id], hosts?:[id], ttl_secs, profile?:mcp|agent_hook|plugin, actions?:[remote.open_session], single_use?:bool, confirm?:bool, digest?, clipboard?:[read|write], protected?:bool}",
     ),
     spec("token.list", "Tokens (no secrets)", "approve", "{}"),
     // OpenSSH config import and export (#447).

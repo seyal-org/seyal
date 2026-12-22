@@ -29,7 +29,7 @@ pub(crate) const SPECS: &[ActionSpec] = &[
         name: "tab.broadcast",
         description: "Send typed input to every pane of a tab (the shown one by default): on:true/false, or omit on to toggle. Uses the same membership as pane.multifocus",
         scope: "control",
-        params: "{tab?, on?}",
+        params: "{tab?, on?, confirm?:bool}",
     },
     ActionSpec {
         name: "session.scroll",
@@ -78,6 +78,9 @@ struct Zoom {
 struct Broadcast {
     tab: Option<String>,
     on: Option<bool>,
+    /// Asked and answered: a broadcast that reaches a protected pane (CONN-004).
+    #[serde(default)]
+    confirm: bool,
 }
 
 #[derive(Deserialize)]
@@ -213,6 +216,25 @@ impl Runtime {
             }
             "tab.broadcast" => {
                 let a: Broadcast = params(p)?;
+                // CONN-004: typing is never intercepted, so ask before it can reach a protected
+                // pane: when broadcast is turned on in a tab that holds one.
+                if !a.confirm {
+                    let preview = self
+                        .model
+                        .locked()
+                        .tab_broadcast_preview(a.tab.as_deref(), a.on)
+                        .map_err(|e| match e {
+                            LayoutError::Invalid(m) => err("invalid_state", m),
+                            e => e.into_error(),
+                        })?;
+                    let protected = preview.map(|panes| self.protected_panes(&panes));
+                    if let Some(protected) = protected.filter(|p| !p.is_empty()) {
+                        return Ok(Self::protected_broadcast_question(
+                            protected,
+                            "repeat with confirm:true to send typing to these protected panes too",
+                        ));
+                    }
+                }
                 let (tab, on) = self
                     .model
                     .locked()

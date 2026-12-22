@@ -104,6 +104,7 @@ pub(super) const IDEMPOTENCY: &[(Idempotency, &[&str])] = &[
             "handoff.verify",
             "help",
             "history.get",
+            "connections.environments",
             "host.check",
             "host.discover",
             "host.list",

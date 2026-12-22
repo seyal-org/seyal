@@ -546,6 +546,10 @@ fn endpoint_to_wire(meta: Option<&SessMeta>, session: &mut Value) {
     if let Some(host) = meta.and_then(|m| m.host.as_deref()) {
         session["host"] = json!(host);
     }
+    // CONN-004: the label travels with the session, so protection survives the handoff.
+    if let Some(environment) = meta.and_then(|m| m.environment.as_deref()) {
+        session["environment"] = json!(environment);
+    }
 }
 
 /// The successor's side of [`endpoint_to_wire`]. Only an explicit `local` is this machine; a
@@ -559,6 +563,10 @@ fn endpoint_from_wire(session: &Value, mut meta: SessMeta) -> SessMeta {
         (Some("remote"), Some(host)) => meta.host = Some(host.to_owned()),
         _ => meta.endpoint_unknown = true,
     }
+    meta.environment = session["environment"]
+        .as_str()
+        .filter(|e| crate::remote::environments::valid_name(e))
+        .map(str::to_owned);
     meta
 }
 
