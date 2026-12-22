@@ -338,6 +338,7 @@ pub const UNTARGETED: &[&str] = &[
     "skill.get",
     "skill.install",
     "skill.topics",
+    "restore.summary",
     "state.info",
     "state.rollback",
     "tab.activate",

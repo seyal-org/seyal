@@ -667,6 +667,9 @@ impl App {
     pub(super) fn close_confirm(&mut self, accept: bool) {
         let asked = self.confirm.take();
         self.set_overlay(Overlay::None);
+        let resume_card = asked
+            .as_ref()
+            .is_some_and(|a| a.action == "resume.run" && self.restore_offer.is_some());
         if accept && let Some(asked) = asked {
             if let Some(kind) = asked.remember.filter(|_| asked.dont_ask) {
                 self.call(
@@ -675,6 +678,9 @@ impl App {
                 );
             }
             self.launch_action(asked.action.clone(), asked.accepted_params());
+        }
+        if resume_card {
+            self.resume_card_answered(accept);
         }
         self.force_dirty = true;
     }

@@ -62,8 +62,12 @@ an opt-in "Start at login" toggle belongs to ACT-025). When Seyal next starts:
 - saved scrollback is shown only if history saving was turned on (STATE-003, off by default);
 - run records, timelines and pinned git evidence are intact (AGT-055..057); open orchestration
   tasks continue on resumed agents or end `orphaned`.
-The startup card summarises this once: "Restored 4 tabs. 2 agents can be resumed. 1 program can be
-restarted." with per-item buttons.
+The startup card summarises this once: "Restored 4 tabs. 2 programs can be resumed.". **Built (#147):**
+one confirm card per resumable program (Resume runs `resume.run` for exactly that record; Cancel
+runs nothing and ends the questions; asked once per open window, and the card says Resume replaces the shell now in the pane), `core.restore_card` turns it off, and each restored pane
+carries a window strip (not written into the pane's stream) until the first input or Dismiss.
+Not built: a single card with per-item buttons, and `agents.resume_on_restore` (no code reads it;
+only the explicit `session.resume`/`resume.run` paths exist).
 
 ## Tests
 Core: `app.quit_impact` counts with stand-in agents, programs and jobs. Term: card shown only when

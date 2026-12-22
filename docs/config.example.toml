@@ -327,6 +327,8 @@ version = 1
 [core]
 # Recreate the saved layout with new shells when the daemon starts (one of on, off)
 # restore = "on"
+# After a restart that brought programs' panes back, ask once whether to start each program that can be resumed (nothing starts unless you choose it) (true or false)
+# restore_card = true
 
 [clipboard]
 # Allow clipboard writes that come from a remote origin (true or false)
