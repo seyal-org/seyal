@@ -149,7 +149,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `keys.repeat_ms` | `600` | How long a repeatable binding stays armed after it ran. 0 never repeats. |
 | `palette.keep_advanced` | `false` | Keep advanced commands in the command palette when you open it again. (Not in release 2026.12.16) |
 | `palette.favorites` | `""` | Commands listed first under **Favorites** when the palette opens with nothing typed. Press **Ctrl+D** on a palette row to add or remove it, or list action IDs here separated by commas (at most 20). An ID that no longer exists is skipped. (Not in release 2026.12.16) |
-| `palette.favorite_key` | `"ctrl+d"` | The key that adds the selected palette row to Favorites or removes it. Write one chord with `ctrl`, `alt` or `cmd`, modifiers in the order `ctrl`, `alt`, `shift`, `cmd`, for example `"ctrl+shift+f"`. (Not in release 2026.12.16) |
+| `palette.favorite_key` | `"ctrl+d"` | The key that adds the selected palette row to Favorites or removes it. Write one chord with `ctrl`, `alt` or `cmd`, modifiers in the order `ctrl`, `alt`, `shift`, `cmd`, for example `"ctrl+shift+f"`. A palette shortcut on the same key is reported under **Keyboard Shortcuts…** and on **Settings › Shortcuts**. (Not in release 2026.12.16) |
 
 ### Advanced
 
