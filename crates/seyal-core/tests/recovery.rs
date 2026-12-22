@@ -1316,3 +1316,138 @@ fn a_corrupt_job_log_is_set_aside_and_listed_in_health() {
     );
     assert!(!d.join("jobs").join("j1.jsonl").exists());
 }
+
+// ---- persistence uncertainty (#16): a save whose rename landed but whose directory sync failed
+
+/// The grant ids stored in a token file (empty when it is missing or unreadable).
+fn stored_token_ids(f: &Path) -> Vec<String> {
+    let Ok(bytes) = fs::read(f) else {
+        return vec![];
+    };
+    let doc: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    let data = doc.get("data").unwrap_or(&doc);
+    data.get("items")
+        .and_then(Value::as_array)
+        .map(|rows| {
+            rows.iter()
+                .filter_map(|r| r["id"].as_str().map(String::from))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[test]
+fn a_token_issue_that_fails_only_at_the_directory_sync_does_not_come_back_or_reuse_its_id() {
+    use seyal_core::security::token::Tokens;
+    let d = dir("tok-issue-dirsync");
+    let ext = d.join("ext");
+    fs::create_dir_all(&ext).unwrap();
+    let f = ext.join("tokens.json");
+    let mut t = Tokens::load(Some(f.clone()));
+    t.inject = Some(Arc::new(Plan::at(
+        Step::DirSync,
+        Fault::Fail(ErrorKind::Other),
+    )));
+    let (code, msg) = t
+        .issue("refused", "agent", "s", vec!["read".into()], None, 600)
+        .expect_err("an issue whose save failed is refused");
+    assert_eq!(code, "persist_failed");
+    let refused_ids = stored_token_ids(&f);
+    t.inject = None;
+    let (id2, secret2) = t
+        .issue("second", "agent", "s", vec!["read".into()], None, 600)
+        .unwrap();
+    let reused = refused_ids.contains(&id2);
+    drop(t); // crash: no shutdown
+    let back = Tokens::load(Some(f.clone()));
+    let live: Vec<String> = back.items.iter().map(|g| g.id.clone()).collect();
+    eprintln!(
+        "F11 | issue save fails at DirSync, restart | refused grant absent, id not reused | observed on_disk_after_failure={refused_ids:?} second={id2} reused={reused} live_after_restart={live:?}"
+    );
+    assert!(!reused, "id {id2} was reused for a different grant");
+    // The store started empty, so the refused grant was t1, whatever the disk shows now.
+    assert_ne!(id2, "t1", "the refused grant's id was reused");
+    assert_eq!(
+        live,
+        vec![id2.clone()],
+        "only the second grant may be live after restart"
+    );
+    assert!(back.verify(&secret2).is_ok());
+    assert!(
+        !msg.contains("nothing was changed"),
+        "the reply claims the disk is unchanged although the rename landed: {msg}"
+    );
+}
+
+#[test]
+fn a_single_use_presentation_whose_save_fails_at_the_directory_sync_stays_used_after_restart() {
+    use seyal_core::security::token::{Extras, Tokens};
+    let d = dir("tok-present-dirsync");
+    let ext = d.join("ext");
+    fs::create_dir_all(&ext).unwrap();
+    let f = ext.join("tokens.json");
+    let mut t = Tokens::load(Some(f.clone()));
+    let (_, secret) = t
+        .issue_with(
+            "once",
+            "agent",
+            "s",
+            vec!["read".into()],
+            (None, None, None),
+            600,
+            Extras {
+                single_use: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    t.inject = Some(Arc::new(Plan::at(
+        Step::DirSync,
+        Fault::Fail(ErrorKind::Other),
+    )));
+    assert!(
+        t.present(&secret, None).is_err(),
+        "an unrecorded use is refused"
+    );
+    assert!(
+        t.present(&secret, None).is_err(),
+        "and stays burnt in memory"
+    );
+    drop(t);
+    let mut back = Tokens::load(Some(f));
+    let replay = back.present(&secret, None).is_ok();
+    eprintln!(
+        "F11 | single-use present save fails at DirSync, restart | grant stays used | observed replay_after_restart={replay}"
+    );
+    assert!(!replay, "a refused single-use presentation can be replayed");
+}
+
+#[test]
+fn only_a_directory_sync_fault_is_reported_as_written_but_not_durable() {
+    for step in [
+        Step::Create,
+        Step::Write,
+        Step::Sync,
+        Step::Rename,
+        Step::DirSync,
+    ] {
+        for fault in [Fault::Fail(ErrorKind::StorageFull), Fault::Crash] {
+            let d = dir(&format!("wnd-{step:?}-{fault:?}"));
+            let f = d.join("state.json");
+            private::write_durable(&f, b"old").unwrap();
+            let e = private::write_injected(&f, b"new", true, &Plan::at(step, fault))
+                .expect_err("the injected fault fails the write");
+            let marked = private::written_not_durable(&e);
+            let on_disk = fs::read(&f).unwrap();
+            eprintln!(
+                "F11 | {fault:?} at {step:?} | marked only at DirSync, file new only then | observed marked={marked} file={}",
+                String::from_utf8_lossy(&on_disk)
+            );
+            assert_eq!(marked, step == Step::DirSync, "{step:?} {fault:?}");
+            assert_eq!(on_disk, if marked { b"new" } else { b"old" });
+            if let Fault::Fail(kind) = fault {
+                assert_eq!(e.kind(), kind, "the error keeps its kind");
+            }
+        }
+    }
+}
