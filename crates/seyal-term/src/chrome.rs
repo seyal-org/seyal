@@ -516,6 +516,8 @@ pub(super) struct HeaderText<'a> {
     /// What the tile stands for when that is not `process` (see `PaneRow::tile`).
     pub tile: Option<&'a str>,
     pub status: Option<Status>,
+    /// The chip's words when they are not `status`'s own (a plain pane's "Failed (exit 2)").
+    pub status_words: Option<&'a str>,
     /// Where the pane runs, when that is not this machine.
     pub location: Option<&'a super::connections::Chip>,
     /// Core guessed from the program's name that the pane works on another machine.
@@ -539,18 +541,33 @@ pub(super) fn controls_visible(app: &App, view: &PaneView, card: Rect) -> bool {
 /// fit.
 /// The width of the chip [`status_pill`] draws for `status`.
 pub(super) fn status_pill_width(status: Status) -> f32 {
-    (status.label().chars().count() as f32 * 10.5 * 0.56 + 26.0).min(132.0)
+    status_pill_width_for(&status.label())
+}
+
+/// The width of a chip that says `word`.
+pub(super) fn status_pill_width_for(word: &str) -> f32 {
+    (word.chars().count() as f32 * 10.5 * 0.56 + 26.0).min(132.0)
 }
 
 pub(super) fn status_pill(
     scene: &mut UiScene,
-    [x, y, w, h]: Rect,
+    rect: Rect,
     status: Status,
     colors: ChromeColors,
 ) -> f32 {
-    let word = status.label();
+    status_pill_words(scene, rect, status, &status.label(), colors)
+}
+
+/// [`status_pill`] in `status`'s colour with other words, such as "Failed (exit 2)".
+pub(super) fn status_pill_words(
+    scene: &mut UiScene,
+    [x, y, w, h]: Rect,
+    status: Status,
+    word: &str,
+    colors: ChromeColors,
+) -> f32 {
     let size = 10.5;
-    let width = status_pill_width(status);
+    let width = status_pill_width_for(word);
     if width > w {
         return 0.0;
     }
@@ -570,7 +587,7 @@ pub(super) fn status_pill(
     label(
         scene,
         [rect[0] + 17.0, rect[1], width - 20.0, 18.0],
-        &word,
+        word,
         size,
         text,
         true,
@@ -609,6 +626,7 @@ pub(super) fn header(
         process,
         tile,
         status,
+        status_words,
         location,
         likely_remote,
     } = text;
@@ -744,6 +762,7 @@ pub(super) fn header(
     let status = status
         .filter(|_| appearance.show_status)
         .filter(|status| *status != Status::Idle || process.is_some());
+    let words = status.map(|status| status_words.map_or_else(|| status.label(), str::to_owned));
     let cwd = cwd.filter(|_| appearance.show_cwd);
     // Every density is one header row: what it adds after the title is metadata on that row
     // (the folder, the program, or both), elided first by `allocate_header`. It never adds rows
@@ -763,7 +782,7 @@ pub(super) fn header(
             path: detail
                 .as_deref()
                 .map_or(0.0, |text| super::kit::text_width(text, HEADER_PATH_SIZE)),
-            chip: status.map(status_pill_width),
+            chip: words.as_deref().map(status_pill_width_for),
         },
     );
     scene.text(UiText {
@@ -808,10 +827,12 @@ pub(super) fn header(
     if let Some(status) = status {
         match alloc.chip {
             ChipForm::Full => {
-                status_pill(
+                let words = words.unwrap_or_default();
+                status_pill_words(
                     scene,
-                    [cursor, y, status_pill_width(status), first_line],
+                    [cursor, y, status_pill_width_for(&words), first_line],
                     status,
+                    &words,
                     colors,
                 );
             }

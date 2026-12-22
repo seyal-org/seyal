@@ -323,6 +323,36 @@ impl PaneRow {
         }
     }
 
+    /// What the header's status chip says. An agent's status in its own word; for a pane with no
+    /// agent, only a stated failed or exited outcome ("Failed (exit 2)", "Exited"), which the pane
+    /// already marks (the failed command's bar, the exit notice). A plain pane that runs or idles
+    /// says nothing, and an outcome the person cleared or snoozed is dropped.
+    pub(super) fn header_status(&self) -> Option<(Status, String)> {
+        if let Some(status) = self.agent_status() {
+            return Some((status, status.label()));
+        }
+        if self.agent.is_some()
+            || self.attention.hidden.is_some()
+            || !matches!(
+                self.status_source.as_deref(),
+                Some("shell_integration" | "session_exit")
+            )
+        {
+            return None;
+        }
+        match self.attention.class.as_str() {
+            "failed" => Some((
+                Status::Failed,
+                match self.attention.code {
+                    Some(code) => format!("Failed (exit {code})"),
+                    None => Status::Failed.label(),
+                },
+            )),
+            "exited" => Some((Status::Exited, Status::Exited.label())),
+            _ => None,
+        }
+    }
+
     /// What is inferred or unverified about this pane, in words (identity, then attention).
     pub(super) fn inference_note(&self) -> Option<String> {
         let notes: Vec<String> = [self.identity.note(), self.attention.note()]
@@ -360,6 +390,15 @@ impl PaneRow {
                 _ => return self.status_words(status),
             };
             format!("{} ({source})", self.status_words(status))
+        });
+        // A pane with no agent: its header words, with how Core knows.
+        let status = status.or_else(|| {
+            let (_, words) = self.header_status().filter(|_| show_status)?;
+            let source = match self.status_source.as_deref() {
+                Some("shell_integration") => "shell integration",
+                _ => "session exit",
+            };
+            Some(format!("{words} ({source})"))
         });
         match (process, status) {
             (Some(process), Some(status)) => Some(format!("Process {process} · {status}")),

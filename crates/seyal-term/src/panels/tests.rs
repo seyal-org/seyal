@@ -854,3 +854,57 @@ fn an_agent_whose_process_exited_zero_is_exited_not_succeeded() {
     assert_eq!(rows[0].agent_status(), Some(Status::Exited));
     assert_eq!(rows[1].agent_status(), Some(Status::Failed));
 }
+
+#[test]
+fn a_plain_pane_says_failed_or_exited_in_words_only_for_a_stated_outcome() {
+    use super::pane_rows;
+    let shell = |class: &str, source: &str, extra: serde_json::Value| {
+        let mut a = json!({"class": class, "inferred": false, "code": 2,
+            "key": "pane:s1:failed:mark:1", "hidden": null});
+        if let Some(o) = extra.as_object() {
+            for (k, v) in o {
+                a[k] = v.clone();
+            }
+        }
+        json!({"pane": "p", "process_status": class, "process_status_source": source,
+            "attention": a})
+    };
+    let rows = pane_rows(&json!({"rows": [
+        shell("failed", "shell_integration", json!({})),
+        shell("failed", "session_exit", json!({"code": null})),
+        shell("exited", "session_exit", json!({"code": 0})),
+        shell("running", "shell_integration", json!({})),
+        shell("idle", "shell_integration", json!({})),
+        shell("failed", "shell_integration", json!({"hidden": {"until_ms": null}})),
+        shell("failed", "screen_observation", json!({})),
+    ]}));
+    let said: Vec<Option<String>> = rows
+        .iter()
+        .map(|r| r.header_status().map(|(_, words)| words))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            Some("Failed (exit 2)".to_owned()),
+            Some("Failed".to_owned()),
+            Some("Exited".to_owned()),
+            None,
+            None,
+            None,
+            None,
+        ],
+        "running and idle plain panes, cleared outcomes and guesses get no words"
+    );
+    assert_eq!(rows[0].header_status().unwrap().0, Status::Failed);
+    // The spoken label and tooltip say the same words, with how Core knows.
+    assert_eq!(
+        rows[0].process_description(false, true).as_deref(),
+        Some("Failed (exit 2) (shell integration)")
+    );
+    assert_eq!(
+        rows[2].process_description(false, true).as_deref(),
+        Some("Exited (session exit)")
+    );
+    assert_eq!(rows[0].process_description(false, false), None);
+    assert_eq!(rows[3].process_description(false, true), None);
+}

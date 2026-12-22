@@ -153,3 +153,42 @@ fn working_header_stays_calm(signals: appearance::PaneSignals) {
         colors.border
     );
 }
+
+#[test]
+fn a_plain_pane_header_chip_carries_its_words_and_adds_no_mark() {
+    let mut app = super::ui_tests::app_with_tabs(1);
+    app.appearance.signals = appearance::PaneSignals::Full;
+    let colors = app.appearance.colors(true, false);
+    let view = PaneView {
+        pane: "p0".into(),
+        session: "s0".into(),
+        rect: [0.0, 0.0, 1.0, 1.0],
+        floating: false,
+    };
+    app.focused = "p0".into();
+    let header = app.geometry().pane(view.rect).header;
+    let draw = |words: Option<&str>| {
+        let mut scene = gpu::UiScene::default();
+        chrome::header(
+            &mut scene,
+            &app,
+            &view,
+            header,
+            chrome::HeaderText {
+                title: "shell",
+                status: Some(appearance::Status::Failed),
+                status_words: words,
+                ..Default::default()
+            },
+            colors,
+        );
+        scene
+    };
+    let worded = draw(Some("Failed (exit 2)"));
+    let texts: Vec<String> = worded.texts().iter().map(|t| t.text.clone()).collect();
+    assert!(texts.iter().any(|t| t == "Failed (exit 2)"), "{texts:?}");
+    // The same shapes as the plain word: the words change the chip, not what marks the pane.
+    let plain = draw(None);
+    assert!(plain.texts().iter().any(|t| t.text == "Failed"));
+    assert_eq!(worded.shapes().len(), plain.shapes().len());
+}
