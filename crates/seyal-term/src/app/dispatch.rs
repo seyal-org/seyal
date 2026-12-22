@@ -641,6 +641,42 @@ mod tests {
     }
 
     #[test]
+    fn jump_to_attention_during_a_focus_change_wins_over_its_late_result() {
+        // A focus change is on the worker: it already ran and read the layout, but its result
+        // has not reached the window yet. A jump that runs now (from the palette or a menu,
+        // which the held keys do not cover) must not be undone by that late, older result, and
+        // keys typed after the jump must reach the jumped-to pane.
+        let (rt, mut app, pane, session, _) = waiting_elsewhere();
+        let before = app.focused.clone();
+        let other = app.active_session().unwrap().to_owned();
+        let target = FocusTarget::Pane(before.clone());
+        let result = focus(|method, params| rt.call(method, params), &target);
+        let layout = rt.call("layout.get", json!({})).ok();
+        assert!(app.input_transition.holds_input());
+        app.run_command(crate::app::keys::Command::JumpToAttention);
+        app.input_transition
+            .push(DeferredInput::Text("after jump\n".into()));
+        // The worker's result arrives, as `UserEvent::FocusReady` delivers it.
+        let keep = app.apply_focus(target, result, layout);
+        app.complete_input_transition(keep);
+        assert_eq!(app.focused, pane, "the jump came later, so it wins");
+        assert_eq!(
+            rt.call("panel.state", json!({"processes": false})).unwrap()["focused"]["pane"],
+            pane,
+            "Core's focused pane is the target"
+        );
+        let arrived = rt
+            .call(
+                "session.wait",
+                json!({"session":session,"contains":"after jump","timeout_ms":20000}),
+            )
+            .unwrap();
+        assert_eq!(arrived["matched"], true, "keys reach the jumped-to pane");
+        let text = rt.call("session.read", json!({"session":other})).unwrap();
+        assert!(!text["text"].as_str().unwrap().contains("after jump"));
+    }
+
+    #[test]
     fn the_inbox_show_button_closes_it_and_keeps_typed_keys_on_that_pane() {
         let (rt, mut app, pane, session, workspace) = waiting_elsewhere();
         app.animations = false;
