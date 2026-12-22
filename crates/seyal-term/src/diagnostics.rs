@@ -638,6 +638,30 @@ mod tests {
     }
 
     #[test]
+    fn client_notes_are_cut_oldest_first_before_anything_else_to_fit_the_budget() {
+        let big = "x".repeat(MAX_MESSAGE);
+        let mut windows = json!([{"name": "gpu"}]);
+        let mut crashes = json!([{"n": 1, "message": "boom"}]);
+        let mut notes = json!(
+            (0..CLIENT_BYTES / 150)
+                .map(|n| json!({"n": n, "kind": "k", "detail": big}))
+                .collect::<Vec<_>>()
+        );
+        let (windows_cut, crashes_cut, notes_cut, _) =
+            fit_client(&mut windows, &mut crashes, &mut notes);
+        assert!(notes_cut > 0);
+        assert_eq!((windows_cut, crashes_cut), (0, 0), "notes go first");
+        let kept = notes.as_array().unwrap();
+        assert_eq!(
+            kept.last().unwrap()["n"],
+            CLIENT_BYTES / 150 - 1,
+            "newest kept"
+        );
+        let total: usize = kept.iter().map(|v| v.to_string().len() + 1).sum();
+        assert!(total <= CLIENT_BYTES);
+    }
+
+    #[test]
     fn reported_adapters_keep_only_known_bounded_fields() {
         let g = sanitize_gpu(&json!({
             "name": "n".repeat(300), "backend": "Metal", "hardware": true, "extra": "dropped",

@@ -345,7 +345,7 @@ impl App {
                 self.result = Some((message, Instant::now()));
                 self.refilter();
             }
-            Err(error) => self.toast(error.message),
+            Err(error) => self.failed("Couldn\u{2019}t change Favorites", error.message),
         }
         self.force_dirty = true;
     }
