@@ -18,6 +18,69 @@ const MAX_FAULTS: usize = 32;
 const QUIET: Duration = Duration::from_secs(2);
 pub(crate) const RESTORED_NOTE: &str = "restored; original process ended";
 
+/// What a pane's process is, relative to the one the person last saw (#147). Derived only from
+/// what Core recorded: no PID continuity and no program is ever claimed to be running again.
+/// - `live`: a process this daemon started and still owns.
+/// - `restored_layout`: the layout came back after a restart; the shell is new, the old process ended.
+/// - `restarted_shell`: a new process started where the original ended: a fresh shell from
+///   `pane.restore` (also the window's own start-up path), or a program started by `session.resume`.
+/// - `agent_unavailable`: restored pane that had a program able to be resumed; it is NOT running,
+///   and a resume record only offers to start it again on request.
+pub(crate) fn continuity_of(origin: Option<&str>, has_resume_record: bool) -> &'static str {
+    match origin {
+        Some("restored") if has_resume_record => "agent_unavailable",
+        Some("restored") => "restored_layout",
+        Some("resumed" | "restarted") => "restarted_shell",
+        _ => "live",
+    }
+}
+
+impl Runtime {
+    /// Sessions that have an unexpired resume record, for [`continuity_of`].
+    pub(crate) fn sessions_with_resume_record(&self) -> std::collections::HashSet<String> {
+        let now = crate::work::util::now_ms();
+        self.more
+            .d
+            .locked()
+            .restore
+            .records
+            .iter()
+            .filter(|r| r.expires_ms > now)
+            .filter_map(|r| r.session.clone())
+            .collect()
+    }
+
+    /// `restore.summary`: counts for the one-time "what came back" card. Read only.
+    pub(crate) fn restore_summary(&self) -> Value {
+        let with_record = self.sessions_with_resume_record();
+        let setting = self
+            .settings
+            .locked()
+            .get("core.restore")
+            .and_then(|v| v.as_str().map(String::from))
+            .unwrap_or_default();
+        let model = self.model.locked();
+        let meta = self.st.meta.locked();
+        let tabs: usize = model.workspaces.iter().map(|w| w.tabs.len()).sum();
+        let mut counts = std::collections::BTreeMap::<&str, u64>::new();
+        for p in &model.panes {
+            let origin = meta.get(&p.session).and_then(|m| m.origin);
+            let c = continuity_of(origin, with_record.contains(&p.session));
+            *counts.entry(c).or_default() += 1;
+        }
+        let n = |k: &str| counts.get(k).copied().unwrap_or(0);
+        json!({
+            "tabs": tabs, "panes": model.panes.len(),
+            "live": n("live"), "fresh_shells": n("restored_layout"),
+            "restarted_shells": n("restarted_shell"),
+            "resumable_agents": n("agent_unavailable"),
+            "restore_setting": setting,
+            "nothing_rerun": true,
+            "note": "restored panes hold new shells; nothing from the old processes was run again",
+        })
+    }
+}
+
 /// Runs `f` at a boundary. A panic is recorded (see `core.health`) and swallowed so one bad
 /// connection, hook or thread cannot take the daemon or other sessions down.
 pub fn contain<T>(rt: &Runtime, place: &str, f: impl FnOnce() -> T) -> Option<T> {
@@ -405,6 +468,7 @@ impl Runtime {
                     "sessions": self.sessions.locked().len()}),
                 )
             }
+            "restore.summary" => Ok(self.restore_summary()),
             "state.info" => {
                 let s = self.st.persist.locked().clone();
                 let settings_store = self.settings.locked().store.clone();

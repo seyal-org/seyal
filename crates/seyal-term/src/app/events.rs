@@ -465,6 +465,14 @@ impl ApplicationHandler<UserEvent> for App {
                     self.force_dirty = true;
                 }
             }
+            UserEvent::Continuity(data) => {
+                if let Some(data) = data {
+                    if self.restore_notices.update(&data["sessions"]) {
+                        self.force_dirty = true;
+                    }
+                    self.offer_resume(&data);
+                }
+            }
             UserEvent::TileContext(cwd, glyph) => {
                 self.tile_context.store(cwd, glyph);
                 self.retile_panels();
@@ -529,14 +537,17 @@ impl ApplicationHandler<UserEvent> for App {
                 if event.state == ElementState::Pressed
                     && !hints::is_modifier_key(&event.logical_key) =>
             {
+                self.dismiss_restart_banner();
                 self.dismiss_hints();
             }
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
                 ..
+            } => {
+                self.dismiss_restart_banner();
+                self.dismiss_hints();
             }
-            | WindowEvent::MouseWheel { .. }
-            | WindowEvent::Focused(false) => self.dismiss_hints(),
+            WindowEvent::MouseWheel { .. } | WindowEvent::Focused(false) => self.dismiss_hints(),
             _ => {}
         }
         match e {
@@ -692,6 +703,7 @@ impl ApplicationHandler<UserEvent> for App {
             let rt = self.rt.clone();
             std::thread::spawn(move || {
                 let health = rt.call_background("core.health", json!({})).ok();
+                let _ = proxy.send_event(UserEvent::Continuity(restore_poll(&rt)));
                 let _ = proxy.send_event(UserEvent::Health(health));
             });
         }
@@ -1005,4 +1017,30 @@ mod announcement_tests {
             "An agent changed state."
         );
     }
+}
+
+/// One read for the restored strips and the resume offer: the sessions' continuity, and, only
+/// when a program is waiting to be resumed, the counts and the resume records.
+fn restore_poll(rt: &Backend) -> Option<Value> {
+    let sessions = rt.call_background("session.list", json!({})).ok()?;
+    let waiting = sessions
+        .as_array()
+        .is_some_and(|l| l.iter().any(|s| s["continuity"] == "agent_unavailable"));
+    let card_enabled = waiting
+        && rt
+            .call_background("settings.get", json!({"key": "core.restore_card"}))
+            .map_or(true, |v| v["value"] != false);
+    let (summary, records) = if waiting {
+        (
+            rt.call_background("restore.summary", json!({}))
+                .unwrap_or_default(),
+            rt.call_background("resume.list", json!({}))
+                .unwrap_or_default(),
+        )
+    } else {
+        (Value::Null, Value::Null)
+    };
+    Some(
+        json!({"sessions": sessions, "summary": summary, "records": records, "card_enabled": card_enabled}),
+    )
 }

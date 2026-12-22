@@ -70,6 +70,12 @@ pub const DEFS: &[Def] = &[
         description: "File or folder names (comma-separated) that mark the root of a project: a tab nobody renamed is named after the nearest folder above its shell that holds one. Empty uses the default",
     },
     Def {
+        key: "ui.remote_programs",
+        kind: Kind::Text,
+        default: || json!("ssh,mosh,et,telnet,kubectl"),
+        description: "Program names (comma-separated or JSON array) that, in front of a pane's shell, mark the pane as working on another machine or cluster. The match is by name only, so panes report it with medium confidence (a listed command may still run locally); add launchers of your own",
+    },
+    Def {
         key: "ui.tabs",
         kind: Kind::Choice(&["sidebar", "titlebar"]),
         default: || json!("sidebar"),
@@ -805,6 +811,12 @@ pub const DEFS: &[Def] = &[
         kind: Kind::Choice(&["on", "off"]),
         default: || json!("on"),
         description: "Recreate the saved layout with new shells when the daemon starts",
+    },
+    Def {
+        key: "core.restore_card",
+        kind: Kind::Bool,
+        default: || json!(true),
+        description: "After a restart that brought programs' panes back, ask once whether to start each program that can be resumed (nothing starts unless you choose it)",
     },
     Def {
         key: "clipboard.remote_write",

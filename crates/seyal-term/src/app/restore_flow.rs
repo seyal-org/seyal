@@ -1,0 +1,131 @@
+//! The window's side of a restart (#147): the restored strips' clicks and the one-time offer to
+//! resume programs, one card per program. See `restore_notice.rs` and `restore_offer.rs`.
+
+use super::*;
+
+impl App {
+    /// A click on a restored pane's strip: Dismiss clears it, the rest of the strip is used up so
+    /// the click does not reach the terminal beneath. True when the click was the strip's.
+    pub(super) fn restore_notice_click(&mut self) -> bool {
+        let point = self.logical_pointer();
+        let hit = self.views.iter().find_map(|view| {
+            self.restore_notices.kind(&view.session)?;
+            let strip = restore_notice::strip_rect(self.geometry().view(view).content)?;
+            restore_notice::hits(strip, point).then(|| {
+                let dismiss = restore_notice::hits(restore_notice::dismiss_rect(strip), point);
+                (view.session.clone(), dismiss)
+            })
+        });
+        let Some((session, dismiss)) = hit else {
+            return false;
+        };
+        if dismiss {
+            self.restore_notices.clear(&session);
+            self.force_dirty = true;
+        }
+        true
+    }
+}
+
+impl App {
+    /// A pane's spoken description with what the restored strip says, so it is not colour or
+    /// sight only.
+    pub(super) fn with_restore_words(
+        &self,
+        session: &str,
+        description: Option<String>,
+    ) -> Option<String> {
+        let words = self.restore_notices.kind(session).map(|k| k.text());
+        match (description, words) {
+            (Some(d), Some(w)) => Some(format!("{d}. {w}")),
+            (None, Some(w)) => Some(w.to_owned()),
+            (d, None) => d,
+        }
+    }
+
+    /// The strips of restored panes, over each pane's bottom edge.
+    pub(super) fn draw_restore_strips(
+        &self,
+        scene: &mut gpu::UiScene,
+        geometry: &scene::Geometry,
+        colors: chrome::ChromeColors,
+    ) {
+        for view in &self.views {
+            if let Some(kind) = self.restore_notices.kind(&view.session)
+                && let Some(strip) = restore_notice::strip_rect(geometry.view(view).content)
+            {
+                restore_notice::draw(scene, strip, kind, colors);
+            }
+        }
+    }
+
+    /// The banner line after the service ran again under an open window. It says what ended and,
+    /// only when panes really came back, that the layout did.
+    pub(super) fn restart_banner(&self) -> Option<&'static str> {
+        self.service_restarted
+            .then_some(if self.restore_notices.any_shown() {
+                "Service restarted · shells ended · layout restored"
+            } else {
+                "Service restarted · shells ended"
+            })
+    }
+
+    pub(super) fn dismiss_restart_banner(&mut self) {
+        if std::mem::take(&mut self.service_restarted) {
+            self.force_dirty = true;
+        }
+    }
+
+    /// After a poll: when panes came back with a program that can be resumed, ask once, on its
+    /// own card, and only while nothing else is asking. `data` is what the poll read.
+    pub(super) fn offer_resume(&mut self, data: &Value) {
+        if self.restore_offered
+            || self.restore_offer.is_some()
+            || self.overlay != Overlay::None
+            || self.confirm.is_some()
+            || data["card_enabled"] != true
+        {
+            return;
+        }
+        let notices = &self.restore_notices;
+        let Some(offer) = restore_offer::build(
+            &data["summary"],
+            &data["sessions"],
+            &data["records"],
+            &|s| notices.kind(s) == Some(restore_notice::Kind::AgentUnavailable),
+        ) else {
+            return;
+        };
+        self.restore_offered = true;
+        self.restore_offer = Some((offer, 0));
+        self.show_resume_card();
+    }
+
+    fn show_resume_card(&mut self) {
+        let card = self
+            .restore_offer
+            .as_ref()
+            .and_then(|(offer, at)| restore_offer::card(offer, *at));
+        match card {
+            Some(card) => {
+                self.confirm = Some(card);
+                self.set_overlay(Overlay::Confirm);
+            }
+            None => self.restore_offer = None,
+        }
+        self.force_dirty = true;
+    }
+
+    /// A resume card was answered. Resume moves to the next program; Cancel ends the questions.
+    pub(super) fn resume_card_answered(&mut self, accepted: bool) {
+        let Some((_, at)) = self.restore_offer.as_mut() else {
+            return;
+        };
+        if !accepted {
+            self.restore_offer = None;
+            return;
+        }
+        *at += 1;
+        self.show_resume_card();
+    }
+}

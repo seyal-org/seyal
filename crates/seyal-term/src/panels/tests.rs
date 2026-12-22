@@ -756,6 +756,8 @@ fn busy(agents: usize, bg: usize) -> PanelsState {
             wait: None,
             host: None,
             saved_host: None,
+            identity: Default::default(),
+            attention: Default::default(),
         })
         .collect();
     state
@@ -763,3 +765,92 @@ fn busy(agents: usize, bg: usize) -> PanelsState {
 
 #[path = "tests/sidebar_tests.rs"]
 mod sidebar_tests;
+
+#[test]
+fn a_pane_row_carries_core_identity_and_keeps_unknown_unknown() {
+    use super::{Connection, pane_rows};
+    let rows = pane_rows(&json!({"rows": [
+        {"pane": "p1", "identity": {"connection": "remote", "connection_basis": "program_name",
+            "cwd_source": "process", "stale": false}},
+        {"pane": "p2", "identity": {"connection": "local", "connection_basis": "shell_prompt",
+            "cwd_source": "shell_report", "stale": true}},
+        {"pane": "p3", "identity": {"connection": "unknown", "connection_basis": null}},
+        {"pane": "p4"},
+        {"pane": "p5", "identity": {"connection": "elsewhere"}},
+        {"pane": "p6", "identity": {"connection": "remote", "connection_basis": "session_host",
+            "cwd_source": "shell_report"}},
+    ]}));
+    assert_eq!(rows[0].identity.connection, Connection::Remote);
+    assert!(rows[0].identity.likely_remote());
+    assert!(
+        rows[0]
+            .identity
+            .note()
+            .unwrap()
+            .contains("Likely working on another machine")
+    );
+    assert_eq!(rows[1].identity.connection, Connection::Local);
+    let note = rows[1].identity.note().unwrap();
+    assert!(
+        note.contains("exited") && note.contains("not verified"),
+        "{note}"
+    );
+    for unknown in [&rows[2], &rows[3], &rows[4]] {
+        assert_eq!(unknown.identity.connection, Connection::Unknown);
+        assert!(unknown.identity.note().is_none());
+    }
+    // A pane opened over ssh is remote for certain: no "likely", no folder caveat.
+    assert!(!rows[5].identity.likely_remote());
+    assert!(rows[5].identity.note().is_none());
+}
+
+#[test]
+fn attention_gives_an_ended_or_lapsed_agent_a_word_and_never_shows_a_guess_as_a_state() {
+    use super::pane_rows;
+    let agent = json!({"agent": "a", "state": "unknown", "source": "observed"});
+    let rows = pane_rows(&json!({"rows": [
+        {"pane": "p1", "agent": agent, "attention": {"class": "exited", "inferred": false}},
+        {"pane": "p2", "agent": agent, "attention": {"class": "stale", "inferred": true}},
+        {"pane": "p3", "agent": agent, "attention": {"class": "needs_input", "inferred": true}},
+        {"pane": "p4", "attention": {"class": "exited", "inferred": false}},
+        {"pane": "p5", "agent": agent},
+    ]}));
+    assert_eq!(rows[0].agent_status(), Some(Status::Exited));
+    assert_eq!(rows[1].agent_status(), Some(Status::Stale));
+    // A guess at a question gets no status chip (it could pull attention wrongly) but is said
+    // in words in the tooltip and the spoken label.
+    assert_eq!(rows[2].agent_status(), None);
+    assert!(rows[2].inference_note().unwrap().contains("guessed"));
+    // A plain shell has no agent status; an older Core without `attention` changes nothing.
+    assert_eq!(rows[3].agent_status(), None);
+    assert_eq!(rows[4].agent_status(), None);
+    assert!(rows[4].inference_note().is_none());
+    // Each word differs from the others, so the state never rests on colour.
+    let words: std::collections::HashSet<_> = [
+        Status::Exited,
+        Status::Stale,
+        Status::Failed,
+        Status::Completed,
+        Status::Working,
+    ]
+    .iter()
+    .map(|s| s.label())
+    .collect();
+    assert_eq!(words.len(), 5);
+}
+
+#[test]
+fn an_agent_whose_process_exited_zero_is_exited_not_succeeded() {
+    use super::pane_rows;
+    let agent = json!({"agent": "a", "state": "done", "source": "observed"});
+    let rows = pane_rows(&json!({"rows": [
+        {"pane": "p1", "agent": agent, "process_status": "succeeded",
+            "process_status_source": "session_exit",
+            "attention": {"class": "exited", "inferred": false}},
+        {"pane": "p2", "agent": agent, "process_status": "failed",
+            "process_status_source": "session_exit",
+            "attention": {"class": "failed", "inferred": false}},
+    ]}));
+    assert_eq!(rows[0].agent_status(), Some(Status::Exited));
+    assert_eq!(rows[1].agent_status(), Some(Status::Failed));
+}

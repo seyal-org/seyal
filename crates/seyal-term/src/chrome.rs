@@ -518,6 +518,8 @@ pub(super) struct HeaderText<'a> {
     pub status: Option<Status>,
     /// Where the pane runs, when that is not this machine.
     pub location: Option<&'a super::connections::Chip>,
+    /// Core guessed from the program's name that the pane works on another machine.
+    pub likely_remote: bool,
 }
 
 /// Whether a pane's header controls are drawn: on the focused pane and on the one under the
@@ -608,6 +610,7 @@ pub(super) fn header(
         tile,
         status,
         location,
+        likely_remote,
     } = text;
     let [x, y, w, h] = bounds;
     if w < PANE_CONTROL_SIZE || h < 14.0 {
@@ -745,14 +748,7 @@ pub(super) fn header(
     // Every density is one header row: what it adds after the title is metadata on that row
     // (the folder, the program, or both), elided first by `allocate_header`. It never adds rows
     // or moves the terminal down.
-    let detail: Option<String> = match appearance.header {
-        HeaderDensity::Minimal => cwd.map(str::to_owned),
-        HeaderDensity::Compact => process.map(str::to_owned),
-        HeaderDensity::Detailed => match (cwd, process) {
-            (Some(cwd), Some(process)) => Some(format!("{cwd} \u{b7} {process}")),
-            (one, other) => one.or(other).map(str::to_owned),
-        },
-    };
+    let detail = header_detail(appearance.header, cwd, process, likely_remote);
     // Every width is measured in the face it is drawn in.
     let title_weight = if focused {
         super::kit::Weight::Semibold
@@ -823,6 +819,31 @@ pub(super) fn header(
             ChipForm::None => {}
         }
     }
+}
+
+/// The muted text after the title: the folder, the program, or both by density, and "likely
+/// remote" in words when the pane's place is only a guess from the program's name.
+pub(super) fn header_detail(
+    density: HeaderDensity,
+    cwd: Option<&str>,
+    process: Option<&str>,
+    likely_remote: bool,
+) -> Option<String> {
+    let base: Option<String> = match density {
+        HeaderDensity::Minimal => cwd.map(str::to_owned),
+        HeaderDensity::Compact => process.map(str::to_owned),
+        HeaderDensity::Detailed => match (cwd, process) {
+            (Some(cwd), Some(process)) => Some(format!("{cwd} \u{b7} {process}")),
+            (one, other) => one.or(other).map(str::to_owned),
+        },
+    };
+    if !likely_remote {
+        return base;
+    }
+    Some(match base {
+        Some(base) => format!("{base} \u{b7} likely remote"),
+        None => "likely remote".to_owned(),
+    })
 }
 
 /// Points between the title and what follows it on the first line.
@@ -1021,6 +1042,22 @@ pub(super) fn broadcast_badge(scene: &mut UiScene, header: Rect, colors: ChromeC
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_guessed_remote_pane_says_likely_remote_in_words_at_every_density() {
+        use HeaderDensity::*;
+        for density in [Minimal, Compact, Detailed] {
+            let text = header_detail(density, Some("~/app"), Some("ssh"), true).unwrap();
+            assert!(text.ends_with("likely remote"), "{density:?}: {text}");
+            let plain = header_detail(density, Some("~/app"), Some("ssh"), false).unwrap();
+            assert!(!plain.contains("remote"), "{density:?}: {plain}");
+        }
+        assert_eq!(
+            header_detail(Compact, None, None, true).as_deref(),
+            Some("likely remote")
+        );
+        assert_eq!(header_detail(Compact, None, None, false), None);
+    }
 
     #[test]
     fn every_pane_edge_is_a_hairline_ring_and_a_state_edge_keeps_the_border_width() {

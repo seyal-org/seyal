@@ -90,6 +90,9 @@ mod links;
 mod macos_menu;
 // Platform-neutral on purpose: another platform's menu bar can render the same model. Only the
 // macOS renderer (`macos_menu.rs`) uses it today.
+#[cfg(test)]
+#[path = "app/cancel_audit_tests.rs"]
+mod cancel_audit_tests;
 #[path = "connections.rs"]
 mod connections;
 #[cfg(target_os = "macos")]
@@ -181,6 +184,15 @@ mod request_ui;
 mod request_ui_tests;
 #[path = "requests.rs"]
 mod requests;
+#[path = "app/restore_flow.rs"]
+mod restore_flow;
+#[path = "restore_notice.rs"]
+mod restore_notice;
+#[cfg(test)]
+#[path = "app/restore_notice_tests.rs"]
+mod restore_notice_tests;
+#[path = "restore_offer.rs"]
+mod restore_offer;
 #[path = "scene.rs"]
 mod scene;
 #[path = "service.rs"]
@@ -395,6 +407,8 @@ enum UserEvent {
     /// A folder's project marker was looked up off the UI thread (`None`: no marker).
     TileContext(String, Option<String>),
     Health(Option<Value>),
+    /// `session.list`, read with the health poll, for the restored strips.
+    Continuity(Option<Value>),
     /// The service was stopped on purpose; there is nothing left to show.
     ServiceStopped,
     RuntimeEvents(Value),
@@ -597,6 +611,14 @@ struct App {
     /// What `core.health` says is wrong (frozen stores, failing saves), shown on the banner line.
     health: health_banner::Watch,
     health_pending: bool,
+    /// Strips for panes whose original process ended (#147), from `session.list` continuity.
+    restore_notices: restore_notice::Notices,
+    /// The programs offered for resuming and the card now shown; asked once per window.
+    restore_offer: Option<(restore_offer::Offer, usize)>,
+    restore_offered: bool,
+    /// The service ran again while this window was open: its shells ended (#147). Until a key or
+    /// click.
+    service_restarted: bool,
     /// The layout could not be read, or the service is slow to start: shown on the banner line until a read works.
     layout_notice: Option<String>,
     /// The start-up layout bootstrap running on a thread (service-backed windows), until

@@ -810,7 +810,7 @@ pub(crate) fn indicator_with_wait(rt: &Runtime, state: &str, wait: Option<&str>)
 
 /// Whether a command name is a shell: any entry of the system's list of login shells, or the
 /// user's own login shell (discovered, not a list of ours).
-fn is_shell(name: &str) -> bool {
+pub(crate) fn is_shell(name: &str) -> bool {
     let base = |p: &str| p.rsplit('/').next().unwrap_or(p).to_owned();
     if base(&crate::pty::login_shell()) == name {
         return true;

@@ -228,6 +228,37 @@ pub(super) fn local_row(title: &str, description: &str, group: &str, run: Value)
     })
 }
 
+/// The note under a row whose own shortcut stops working somewhere: Core's `keys.conflicts`
+/// lists each chord a narrower context rebinds over the global one, and `id` is the action that
+/// loses it there. None when nothing shadows it.
+pub(super) fn shadow_note(conflicts: &[Value], id: &str) -> Option<String> {
+    let c = conflicts.iter().find(|c| c["shadows_global"] == id)?;
+    let context = c["context"].as_str().unwrap_or("another context");
+    Some(format!("Its shortcut does something else in {context}."))
+}
+
+/// The entry that opens the settings window.
+pub(super) fn settings_row() -> Value {
+    local_row(
+        "Settings\u{2026}",
+        "Open the settings window.",
+        "Settings",
+        Value::Null,
+    )
+}
+
+/// The help entry that opens the shortcut list; its keywords are the plain words for it.
+pub(super) fn shortcuts_row() -> Value {
+    let mut row = local_row(
+        "Keyboard Shortcuts\u{2026}",
+        "See every shortcut, and which ones clash. Type here to find any command.",
+        "Help",
+        Value::Null,
+    );
+    row["keywords"] = json!("keys keybindings hotkeys shortcuts help palette conflicts");
+    row
+}
+
 fn same(a: &Value, b: &Value) -> bool {
     key_of(a) == key_of(b)
 }
@@ -559,5 +590,19 @@ mod tests {
         assert_eq!(step_selection(&rows, 2, -1), 0);
         assert_eq!(step_selection(&rows, 2, 1), 2, "stays at the end");
         assert_eq!(first_selectable(&rows), 0);
+    }
+
+    #[test]
+    fn a_shadowed_shortcut_gets_a_plain_note_and_others_get_none() {
+        let conflicts = [
+            json!({"chord":"ctrl+w","context":"focus","action":"pane.zoom_toggle",
+            "shadows_global":"pane.close"}),
+        ];
+        assert_eq!(
+            shadow_note(&conflicts, "pane.close").as_deref(),
+            Some("Its shortcut does something else in focus.")
+        );
+        assert!(shadow_note(&conflicts, "pane.reopen").is_none());
+        assert!(shadow_note(&[], "pane.close").is_none());
     }
 }

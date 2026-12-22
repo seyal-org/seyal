@@ -360,3 +360,68 @@ fn a_word_search_does_not_return_actions_whose_only_hit_is_in_loose_text() {
         "{titles:?}"
     );
 }
+
+/// The everyday tasks, asked in plain words rather than action names, with the palette's default
+/// filter (primary commands only): each must put an action that does it among the first few
+/// results (#145). Starting an agent is advanced by policy, so it has its own test below.
+#[test]
+fn plain_words_find_the_everyday_tasks() {
+    let r = Runtime::new();
+    let cases: &[(&str, &[&str])] = &[
+        ("split", &["pane.split"]),
+        ("divide pane", &["pane.split"]),
+        ("rename", &["tab.rename", "pane.title", "workspace.rename"]),
+        ("find", &["session.find", "session.search"]),
+        ("search", &["session.search", "session.find"]),
+        ("ssh", &["host.connect", "host.add"]),
+        ("connection", &["host.connect", "host.add"]),
+        ("remote", &["host.connect", "host.add"]),
+        ("settings", &["settings.set", "settings.reset"]),
+        ("preferences", &["settings.set", "settings.reset"]),
+        ("recover", &["pane.reopen", "checkpoint.restore"]),
+        ("undo close", &["pane.reopen"]),
+    ];
+    let mut misses = Vec::new();
+    for (query, wanted) in cases {
+        let s = ok(
+            &r,
+            "actions.search",
+            json!({"query": query, "limit": 8, "visibility": ["primary"]}),
+        );
+        let ids: Vec<&str> = s["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|x| x["id"].as_str())
+            .take(5)
+            .collect();
+        if !wanted.iter().any(|w| ids.contains(w)) {
+            misses.push(format!(
+                "{query:?} should reach one of {wanted:?}; got {ids:?}"
+            ));
+        }
+    }
+    assert!(misses.is_empty(), "{}", misses.join("\n"));
+}
+
+/// Start Agent is an advanced command (agent orchestration stays out of the default list), so
+/// its plain words find it once advanced commands are included, which Tab does in the palette.
+#[test]
+fn plain_words_find_start_agent_among_advanced_commands() {
+    let r = Runtime::new();
+    for query in ["launch agent", "ai", "coding agent"] {
+        let s = ok(
+            &r,
+            "actions.search",
+            json!({"query": query, "limit": 8, "visibility": ["primary", "advanced"]}),
+        );
+        let ids: Vec<&str> = s["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|x| x["id"].as_str())
+            .take(5)
+            .collect();
+        assert!(ids.contains(&"agent.start"), "{query:?} got {ids:?}");
+    }
+}

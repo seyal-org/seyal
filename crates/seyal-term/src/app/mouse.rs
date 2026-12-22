@@ -714,7 +714,7 @@ pub(super) fn drop_edge(x: f32, y: f32) -> &'static str {
 
 impl App {
     pub(super) fn left_press(&mut self) {
-        if self.toast_click() || self.strip_click() {
+        if self.toast_click() || self.strip_click() || self.restore_notice_click() {
             return;
         }
         if self.renaming_sidebar_item() {

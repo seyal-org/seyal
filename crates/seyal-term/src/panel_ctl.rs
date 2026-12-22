@@ -1038,12 +1038,8 @@ impl App {
                 json!({"action":"agent.focus","params":{"agent":agent["agent"]}}),
             ));
         }
-        out.push(palette_rows::local_row(
-            "Settings…",
-            "Open the settings window.",
-            "Settings",
-            Value::Null,
-        ));
+        out.push(palette_rows::settings_row());
+        out.push(palette_rows::shortcuts_row());
         out.push(palette_rows::local_row(
             "Check for Updates",
             "Look for a newer Seyal release.",
