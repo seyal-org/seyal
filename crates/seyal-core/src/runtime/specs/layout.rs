@@ -277,7 +277,7 @@ pub(super) const SPECS: &[ActionSpec] = &[
         name: "layout.scheme.set",
         description: "Choose the tab BSP insertion scheme",
         scope: "control",
-        params: "{tab, scheme}",
+        params: "{tab, scheme:alternating|spiral|longest_side|aspect_sensitive}",
     },
     ActionSpec {
         name: "pane.rotate_split",

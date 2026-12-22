@@ -518,6 +518,7 @@ impl ApplicationHandler<UserEvent> for App {
                 if name.starts_with("host.") {
                     self.hosts_answered(&name, &value);
                 }
+                self.settings_action_done(&name, &value);
                 // A failed task is shown in its reopened form, not as a second notice.
                 if !self.task_answered(&name, &value) {
                     self.note_action_result(&name, &value);
@@ -926,6 +927,8 @@ impl App {
     }
 
     pub(super) fn publish_window_state(&mut self) {
+        // Every sync passes here: Settings returns after a card or form it stepped aside for.
+        self.settings_return_check();
         #[cfg(feature = "embedded")]
         self.report_window_state();
     }

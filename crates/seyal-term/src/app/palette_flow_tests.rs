@@ -1000,7 +1000,7 @@ fn reset_settings_confirmation_states_the_consequence() {
 }
 
 #[test]
-fn keyboard_shortcuts_is_a_help_entry_found_by_plain_words_that_opens_the_key_list() {
+fn keyboard_shortcuts_is_a_help_entry_found_by_plain_words_that_opens_the_shortcuts_page() {
     let mut app = opened();
     for query in ["shortcuts", "hotkeys", "keybindings"] {
         app.query = query.into();
@@ -1017,7 +1017,9 @@ fn keyboard_shortcuts_is_a_help_entry_found_by_plain_words_that_opens_the_key_li
         .position(|r| r["title"] == "Keyboard Shortcuts…")
         .unwrap();
     app.run_palette_entry(at);
-    assert!(app.overlay == Overlay::Keymap, "the shortcut list opens");
+    assert!(app.overlay == Overlay::Settings, "Settings opens");
+    let sheet = app.settings_sheet.as_ref().expect("the sheet");
+    assert_eq!(sheet.page_id().as_deref(), Some("shortcuts"));
 }
 
 #[test]

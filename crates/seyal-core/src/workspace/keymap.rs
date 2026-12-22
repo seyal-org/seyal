@@ -251,11 +251,11 @@ impl Runtime {
         let entries: &[Entry] = match name.as_str() {
             "prefix" => PRESET_PREFIX,
             "modal" => PRESET_MODAL,
-            "none" => &[],
+            "standard" | "none" => &[],
             _ => {
                 return Err(err(
                     "not_found",
-                    "presets are prefix, modal and none (remove all preset bindings)",
+                    "presets are prefix, modal and standard (remove all preset bindings)",
                 ));
             }
         };

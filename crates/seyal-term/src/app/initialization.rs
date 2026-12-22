@@ -214,6 +214,7 @@ impl App {
             filtered: vec![],
             key_bindings: vec![],
             settings_sheet: None,
+            settings_return: None,
             #[cfg(target_os = "macos")]
             status_item: true,
             #[cfg(target_os = "macos")]

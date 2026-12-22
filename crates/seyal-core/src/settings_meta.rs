@@ -333,7 +333,7 @@ const META: &[Meta] = &[
     m("confirm.tab", "general", "Closing", "Ask before closing a tab", "Ask before closing an idle tab."),
     m("confirm.workspace", "general", "Closing", "Ask before closing a workspace", "Ask before closing an idle workspace."),
     m("mux.last_tab_behavior", "general", "Closing", "When the last tab closes", "Keep an empty workspace, or end its session.").o(&[("keep_empty", "Keep it empty"), ("close_session", "Close the session")]),
-    m("mux.close_on_exit", "general", "Closing", "When a pane's program exits", "Typing exit at a shell prompt closes the pane. Close after any exit, after a clean exit only, or never.").o(&[("always", "After any exit"), ("clean", "After a clean exit"), ("never", "Keep it open")]),
+    m("mux.close_on_exit", "general", "Closing", "When a pane's program exits", "Typing exit at a shell prompt closes the pane. The choice covers every program.").o(&[("always", "After any exit"), ("clean", "After a clean exit"), ("never", "Keep it open")]),
     m("mux.undo_close_secs", "general", "Closing", "Undo close for", "How long a closed pane's session is kept so you can reopen it.").u("s"),
     m("quit.behavior", "general", "Closing", "When you close or quit Seyal", "What closing the window does while programs run. Stop everything still asks if an agent is busy.").o(&[("ask", "Ask"), ("keep", "Keep running"), ("stop", "Stop everything")]),
     // general: Menu bar
@@ -366,7 +366,7 @@ const META: &[Meta] = &[
     m("ui.show_process", "interface", "Pane header", "Show running program", "Show the name of the program running in a pane."),
     m("ui.show_process_icon", "interface", "Pane header", "Show program icon", "Show a coloured tile with a glyph for the program on sidebar rows and pane headers."),
     m("ui.process_icons_context", "interface", "Pane header", "Icon follows the folder", "Give an idle shell the tile of its project, such as Rust or Node.").hidden(),
-    m("ui.show_pane_status", "interface", "Pane header", "Show agent status", "Show verified agent status in pane headers."),
+    m("ui.show_pane_status", "interface", "Pane header", "Show status in pane headers", "Show each pane's verified agent status in its header."),
     m("ui.pane_signals", "interface", "Pane header", "Pane signals", "How a pane shows an agent needs you: header only, marked, or marked with a ring.").o(SIGNALS),
     // interface: Panes
     m("ui.pane_radius", "interface", "Panes", "Pane corner radius", "Roundness of pane corners.").u("pt"),
@@ -420,7 +420,7 @@ const META: &[Meta] = &[
     // workspaces: New panes
     m("mux.cwd_inherit", "workspaces", "New panes", "New pane folder", "Where a new split or tab starts: your shell's default, or the folder of the pane it came from.").o(&[("none", "Shell default"), ("source", "Same as the source pane")]),
     // workspaces: Splits
-    m("layout.autobalance", "workspaces", "Splits", "Keep splits even", "Share space equally after a split, close or move."),
+    m("layout.autobalance", "workspaces", "Splits", "Keep panes balanced", "All tabs: share space equally after a split, close or move. A tab can differ (tab menu)."),
     m("mux.minimum_pane_cells", "workspaces", "Splits", "Smallest pane size", "A pane cannot be resized below this many columns and rows. Typical: 8.").u("cells").hidden(),
     m("mux.drop_preview_delay_ms", "workspaces", "Splits", "Drop preview delay", "How long a dragged pane rests over a spot before Seyal shows where it would land. Typical: 150 ms.").u("ms").hidden(),
     // workspaces: Zoom
