@@ -150,8 +150,8 @@ impl Runtime {
         })?;
         self.push_record(
             json!({"agent": grant.holder, "session": grant.holder_session,
-            "digest": grant.id, "rule": null, "choice": grant.choice.name(),
-            "decider": {"type": "person", "by": grant.by},
+            "digest": null, "rule": null, "choice": grant.choice.name(),
+            "decider": {"type": "person", "by": grant.by, "grant": grant.id},
             "request": null, "outcome": "grant_created", "prompt": []}),
         );
         self.emit("agent.granted", grant_view(&grant));

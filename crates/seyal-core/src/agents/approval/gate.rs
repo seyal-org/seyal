@@ -13,8 +13,8 @@ use crate::{
 
 /// `input`-scope actions that do not put a program-readable answer into a session, so the gate
 /// lets them through: selection and copy mode only move Core's own view, a wheel scrolls, the
-/// recorder only watches, `agent.interrupt` only stops (the safe direction), mail, results and
-/// `pane.report` carry data to or from Core and type nothing, and the rest do not name a session. Every other `input` action is gated; a test lists the registry against this.
+/// recorder only watches, `agent.interrupt` only stops (the safe direction), mail, results,
+/// `pane.report` and `pane.subagent` (an agent hook's own claims) carry data to or from Core and type nothing, and the rest do not name a session. Every other `input` action is gated; a test lists the registry against this.
 pub(crate) const INPUT_NOT_GATED: &[&str] = &[
     "session.select",
     "session.select_drag",
@@ -38,6 +38,10 @@ pub(crate) const INPUT_NOT_GATED: &[&str] = &[
     "agent.delegation_result",
     "agent.result",
     "pane.report",
+    "pane.subagent",
+    "session.scroll",
+    "session.prompt_jump",
+    "session.theme",
 ];
 impl Runtime {
     /// Input that could answer a child's prompt (keys, text, paste) is refused to a caller without

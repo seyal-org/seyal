@@ -1,0 +1,26 @@
+use std::sync::Arc;
+
+use crate::runtime::Runtime;
+
+/// Test seam: runs once, in the unlocked gap where a tick decided something about a route and has
+/// not yet stored it, so a test can land another answer exactly there.
+#[cfg(test)]
+pub(super) type GapHook = Box<dyn Fn(&Arc<Runtime>) + Send>;
+#[cfg(test)]
+pub(super) static GAP: std::sync::Mutex<Vec<(String, &'static str, GapHook)>> =
+    std::sync::Mutex::new(Vec::new());
+
+#[cfg(test)]
+pub(super) fn gap_hook(rt: &Arc<Runtime>, session: &str, at: &str) {
+    let hook = {
+        let mut g = GAP.lock().unwrap_or_else(|e| e.into_inner());
+        g.iter()
+            .position(|(s, a, _)| s == session && *a == at)
+            .map(|i| g.remove(i).2)
+    };
+    if let Some(h) = hook {
+        h(rt);
+    }
+}
+#[cfg(not(test))]
+pub(super) fn gap_hook(_: &Arc<Runtime>, _: &str, _: &str) {}

@@ -25,6 +25,9 @@ mod api;
 mod gate;
 mod policy;
 mod requests;
+mod seam;
+use requests::stale_request;
+use seam::gap_hook;
 mod store;
 #[cfg(test)]
 mod tests;
@@ -364,14 +367,26 @@ impl Runtime {
                 // The keys went out and the same prompt is still there: a person must look.
                 let id =
                     self.open_request(name, session, kind, &digest, &rule, &lines, ancestors)?;
-                self.x_inner(|i| {
-                    if let Some(r) = i.approvals.routes.get_mut(session) {
-                        r.escalations += 1;
-                        r.phase = Phase::Open;
-                        r.decision = None;
-                        r.request = Some(id);
+                gap_hook(self, session, "escalate");
+                // Only the route this request was made for takes it: an answer may have claimed
+                // another prompt while it was being opened.
+                let taken = self.x_inner(|i| {
+                    match i.approvals.routes.get_mut(session).filter(|r| {
+                        r.digest == digest && r.phase == Phase::Claimed && r.churned.is_none()
+                    }) {
+                        Some(r) => {
+                            r.escalations += 1;
+                            r.phase = Phase::Open;
+                            r.decision = None;
+                            r.request = Some(id.clone());
+                            true
+                        }
+                        None => false,
                     }
                 });
+                if !taken {
+                    self.withdraw_request(&id, "prompt_changed");
+                }
                 Ok(())
             }
             Step::New => {
@@ -402,6 +417,8 @@ impl Runtime {
                 {
                     let why = if trip {
                         "prompt_keeps_changing"
+                    } else if old.churned.is_some() {
+                        "prompt_settled"
                     } else {
                         "prompt_changed"
                     };
@@ -434,7 +451,7 @@ impl Runtime {
                     self.push_record(json!({"agent": name, "session": session,
                         "digest": old.digest, "rule": old.rule, "choice": null,
                         "decider": {"type": "none"}, "request": old.request,
-                        "outcome": "prompt_changed", "prompt": tail_lines(&old.lines)}));
+                        "outcome": if old.churned.is_some() { "prompt_settled" } else { "prompt_changed" }, "prompt": tail_lines(&old.lines)}));
                 }
                 let rules = self.rules_setting().unwrap_or_default();
                 let grants = self.x_inner(|i| i.approvals.grants.clone());
@@ -470,6 +487,7 @@ impl Runtime {
                     phase,
                     decision.clone(),
                 );
+                gap_hook(self, session, "new");
                 if let Err(request) = self.insert_new_route(session, route) {
                     // An answer claimed this prompt while the rules were being read: it types, we
                     // do not (a second yes would be typed over the first).
@@ -578,32 +596,6 @@ impl Runtime {
         }
     }
 
-    /// The request a person answers for this blocked agent, so an orchestrator that cannot call
-    /// `agent.approvals` can still tell its user which one to answer.
-    pub(crate) fn add_blocked_request(&self, view: &mut Value) {
-        if view["lifecycle_state"] != "blocked" {
-            return;
-        }
-        let Some(session) = view["session"].as_str() else {
-            return;
-        };
-        let id = self.x_inner(|i| {
-            i.approvals
-                .routes
-                .get(session)
-                .filter(|r| r.phase == Phase::Open)
-                .and_then(|r| r.request.clone())
-        });
-        if let Some(id) = id {
-            view["blocked_request"] = json!(id);
-        }
-    }
-
-    /// Digest of the full shown prompt, for `agent.blocked` and `agent.answer {digest}`.
-    pub(crate) fn prompt_digest_of(&self, rule: &ScreenRule, text: &str) -> String {
-        self.shown_prompt(text, rule).1
-    }
-
     fn set_phase(&self, session: &str, phase: Phase) {
         self.x_inner(|i| {
             if let Some(r) = i.approvals.routes.get_mut(session) {
@@ -696,12 +688,17 @@ impl Runtime {
         lines: &[String],
         ancestors: &[(String, Option<String>)],
     ) -> Result<(), crate::proto::ErrorBody> {
+        // Only the route of this very prompt, and only one nobody else has claimed.
         let has = self.x_inner(|i| {
-            i.approvals.routes.get_mut(session).is_none_or(|r| {
-                r.decision = None;
-                r.phase = Phase::Open;
-                r.request.is_some()
-            })
+            i.approvals
+                .routes
+                .get_mut(session)
+                .filter(|r| r.digest == digest && r.phase != Phase::Claimed && r.churned.is_none())
+                .is_none_or(|r| {
+                    r.decision = None;
+                    r.phase = Phase::Open;
+                    r.request.is_some()
+                })
         });
         if has {
             return Ok(());
@@ -713,11 +710,24 @@ impl Runtime {
             .map(|a| a.kind.clone())
             .unwrap_or_default();
         let id = self.open_request(name, session, &kind, digest, rule, lines, ancestors)?;
-        self.x_inner(|i| {
-            if let Some(r) = i.approvals.routes.get_mut(session) {
-                r.request = Some(id);
+        gap_hook(self, session, "ask");
+        let taken = self.x_inner(|i| {
+            match i.approvals.routes.get_mut(session).filter(|r| {
+                r.digest == digest
+                    && r.phase == Phase::Open
+                    && r.request.is_none()
+                    && r.churned.is_none()
+            }) {
+                Some(r) => {
+                    r.request = Some(id.clone());
+                    true
+                }
+                None => false,
             }
         });
+        if !taken {
+            self.withdraw_request(&id, "prompt_changed");
+        }
         Ok(())
     }
 
@@ -912,10 +922,16 @@ impl Runtime {
                         Phase::Claimed => {
                             return Err(err("already_decided", "this prompt was already answered"));
                         }
+                        Phase::Closed if r.churned.is_some() => {
+                            return Err(err(
+                                "conflict",
+                                "this prompt keeps changing, so an answer cannot be bound to it: answer it in the agent's own pane",
+                            ));
+                        }
                         Phase::Closed => {
                             return Err(err(
                                 "conflict",
-                                "this prompt's routing is over (its request was cancelled, or Seyal could not type the answer): answer it in the agent's own pane",
+                                "routing of this prompt is over (its request was cancelled or ended, it had no keys to type, or it went stale): answer it in the agent's own pane",
                             ));
                         }
                     }
@@ -928,9 +944,7 @@ impl Runtime {
                         session.to_string(),
                         Route::new(&digest, &rule.id, lines.clone(), None, Phase::Claimed, None),
                     );
-                    let stale = old
-                        .filter(|o| o.phase == Phase::Open)
-                        .and_then(|o| o.request);
+                    let stale = stale_request(old);
                     Ok(((lines.clone(), None), stale))
                 }
                 _ => Ok(((lines.clone(), None), None)),

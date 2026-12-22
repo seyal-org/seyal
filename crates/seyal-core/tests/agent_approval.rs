@@ -1078,3 +1078,93 @@ fn log_records_that_are_not_decisions_merge_and_never_evict_a_sent_one() {
     );
     assert!(all.as_array().unwrap().len() <= 16);
 }
+
+#[test]
+fn a_blocked_childs_own_subagent_hook_still_gets_through_the_gate() {
+    let rt = Runtime::new();
+    roomy(&rt);
+    let sock = tmp_sock(rt.clone());
+    let (_pane, mut c) = orchestrator(&rt, &sock);
+    start_child(
+        &mut c,
+        "hooked",
+        "gemini",
+        "printf 'Bash: ls\\nDo you want to proceed? (y/n)\\n'; while read a; do echo GOT:$a; done; sleep 60",
+    );
+    until("asks", || pending_for(&rt, "hooked").pop());
+    let child = ok(&rt, "agent.get", json!({"agent": "hooked"}));
+    // The agent-hook profile of that pane: `input` only, exactly pane.report and pane.subagent.
+    let args = json!({"label": "hook", "kind": "agent", "subject": "bot", "ttl_secs": 600,
+        "profile": "agent_hook", "panes": [child["pane"]]});
+    let preview = ok(&rt, "token.issue", args.clone());
+    let mut confirm = args;
+    confirm["confirm"] = json!(true);
+    confirm["digest"] = preview["digest"].clone();
+    let issued = ok(&rt, "token.issue", confirm);
+    let mut hook = Client::connect(&sock).unwrap();
+    hook.call("core.auth", json!({"token": issued["token"]}))
+        .unwrap();
+    let sub = json!({"pane": child["pane"], "event": "start", "id": "sub1"});
+    hook.call("pane.subagent", sub)
+        .unwrap_or_else(|e| panic!("the hook's own claim is refused: {e}"));
+    // The same caller still cannot type into that pane (it is not even allowed the action).
+    assert!(
+        hook.call(
+            "session.send_text",
+            json!({"session": child["session"], "text": "y\n"})
+        )
+        .is_err()
+    );
+    assert_eq!(typed(&rt, "hooked"), 0);
+}
+
+#[test]
+fn a_prompt_that_stopped_changing_is_routed_again_with_its_own_text() {
+    let rt = Runtime::new();
+    roomy(&rt);
+    let sock = tmp_sock(rt.clone());
+    let (_pane, mut c) = orchestrator(&rt, &sock);
+    // Redraws for a few seconds, then holds one last prompt still.
+    start_child(
+        &mut c,
+        "settles",
+        "gemini",
+        "for n in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do printf '\\033[2J\\033[HBash: ls %s\\nDo you want to proceed? (y/n)\\n' $n; sleep 0.3; done; printf '\\033[2J\\033[HBash: final-command\\nDo you want to proceed? (y/n)\\n'; while read a; do echo GOT:$a; done; sleep 60",
+    );
+    let churn = until("the churn request", || {
+        pending_for(&rt, "settles")
+            .into_iter()
+            .find(|r| r["review"]["churning"] == true)
+    });
+    assert!(
+        churn["detail"]
+            .as_str()
+            .unwrap()
+            .contains("may be out of date"),
+        "{churn}"
+    );
+    // Once it holds still for CHURN_QUIET, the informational request is replaced by a real one
+    // that shows the prompt as it is now.
+    let real = until("a normal request with the final text", || {
+        pending_for(&rt, "settles").into_iter().find(|r| {
+            r["review"]["churning"] != true
+                && r["review"]["prompt"].to_string().contains("final-command")
+        })
+    });
+    assert_eq!(
+        pending_for(&rt, "settles").len(),
+        1,
+        "one request at a time"
+    );
+    let d = decisions(&rt, "settles");
+    assert!(
+        d.iter().any(|r| r["outcome"] == "prompt_settled"),
+        "logged as settled, not changed: {d:?}"
+    );
+    ok(
+        &rt,
+        "request.answer",
+        json!({"id": real["id"], "approve": true}),
+    );
+    wait_text(&rt, "settles", "GOT:y");
+}

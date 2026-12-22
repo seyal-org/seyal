@@ -2,7 +2,9 @@
 
 use serde_json::json;
 
-use super::{gate::INPUT_NOT_GATED, *};
+use std::time::{Duration, Instant};
+
+use super::{gate::INPUT_NOT_GATED, seam::GAP, *};
 
 fn route(digest: &str, phase: Phase, request: Option<&str>) -> Route {
     Route::new(
@@ -173,4 +175,141 @@ fn every_input_scope_action_is_gated_or_listed_as_not_typing_an_answer() {
         input.len(),
         "every input action is one or the other"
     );
+}
+
+#[test]
+fn the_request_of_a_churning_route_is_withdrawn_when_an_answer_replaces_it() {
+    let mut churned = route("d", Phase::Closed, Some("r1"));
+    churned.churned = Some(Instant::now());
+    assert_eq!(stale_request(Some(churned)).as_deref(), Some("r1"));
+    assert_eq!(
+        stale_request(Some(route("d", Phase::Open, Some("r2")))).as_deref(),
+        Some("r2")
+    );
+    assert_eq!(
+        stale_request(Some(route("d", Phase::Claimed, Some("r3")))),
+        None
+    );
+    assert_eq!(
+        stale_request(Some(route("d", Phase::Closed, Some("r4")))),
+        None
+    );
+    assert_eq!(stale_request(None), None);
+}
+
+const ASK: &str = "printf 'Bash: ls\\nDo you want to proceed? (y/n)\\n'; sleep 120";
+
+/// A started agent that reads as blocked, and its session, rule and shown-prompt digest.
+fn blocked_agent(rt: &Arc<Runtime>, name: &str) -> (String, ScreenRule, String, Vec<String>) {
+    rt.call(
+        "agent.start",
+        json!({"name": name, "kind": "kind-a", "argv": ["/bin/sh", "-c", ASK], "placement": "tab"}),
+    )
+    .unwrap();
+    let end = Instant::now() + Duration::from_secs(30);
+    loop {
+        if let Ok((view, sid, det)) = rt.blocked_info(name)
+            && det.state == "blocked"
+            && let Some(rule) = det.rule
+        {
+            let (lines, digest) = rt.shown_prompt(view["text"].as_str().unwrap_or(""), &rule);
+            return (sid, rule, digest, lines);
+        }
+        assert!(Instant::now() < end, "never blocked");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+fn pending_requests(rt: &Arc<Runtime>) -> usize {
+    let l = rt
+        .call("request.list", json!({"status": "pending"}))
+        .unwrap();
+    l["items"]
+        .as_array()
+        .or_else(|| l.as_array())
+        .map_or(0, Vec::len)
+}
+
+fn claimed_elsewhere(session: &str, at: &'static str) {
+    let s = session.to_string();
+    GAP.lock().unwrap().push((
+        session.to_string(),
+        at,
+        Box::new(move |rt| {
+            // What `agent.answer` does when it lands in the gap: claim another prompt's route.
+            rt.x_inner(|i| {
+                i.approvals
+                    .routes
+                    .insert(s.clone(), route("other", Phase::Claimed, None));
+            });
+        }),
+    ));
+}
+
+#[test]
+fn route_one_does_not_overwrite_a_route_an_answer_claimed_while_its_request_was_made() {
+    let rt = Runtime::new();
+    let (sid, _rule, _digest, _lines) = blocked_agent(&rt, "gap-new");
+    claimed_elsewhere(&sid, "new");
+    rt.route_one("gap-new", &sid, "kind-a", &[("pane-x".into(), None)])
+        .unwrap();
+    let (digest, phase) = rt.x_inner(|i| {
+        let r = &i.approvals.routes[&sid];
+        (r.digest.clone(), r.phase)
+    });
+    assert_eq!((digest.as_str(), phase), ("other", Phase::Claimed));
+    assert_eq!(
+        pending_requests(&rt),
+        0,
+        "the request it opened is withdrawn"
+    );
+}
+
+#[test]
+fn an_escalation_does_not_reopen_a_route_that_moved_on_while_its_request_was_made() {
+    let rt = Runtime::new();
+    let (sid, _rule, digest, lines) = blocked_agent(&rt, "gap-esc");
+    let mut stuck = Route::new(&digest, "r", lines, None, Phase::Claimed, None);
+    stuck.sent_at = Instant::now().checked_sub(Duration::from_secs(10));
+    rt.x_inner(|i| i.approvals.routes.insert(sid.clone(), stuck));
+    claimed_elsewhere(&sid, "escalate");
+    rt.route_one("gap-esc", &sid, "kind-a", &[("pane-x".into(), None)])
+        .unwrap();
+    let (digest, phase, request) = rt.x_inner(|i| {
+        let r = &i.approvals.routes[&sid];
+        (r.digest.clone(), r.phase, r.request.clone())
+    });
+    assert_eq!(
+        (digest.as_str(), phase, request),
+        ("other", Phase::Claimed, None)
+    );
+    assert_eq!(pending_requests(&rt), 0);
+}
+
+#[test]
+fn handing_a_prompt_to_a_person_does_not_attach_a_request_to_another_prompts_route() {
+    let rt = Runtime::new();
+    let (sid, rule, digest, lines) = blocked_agent(&rt, "gap-ask");
+    rt.x_inner(|i| {
+        i.approvals.routes.insert(
+            sid.clone(),
+            Route::new(&digest, &rule.id, lines.clone(), None, Phase::Open, None),
+        )
+    });
+    claimed_elsewhere(&sid, "ask");
+    rt.ask_person(
+        "gap-ask",
+        &sid,
+        &digest,
+        &rule,
+        &lines,
+        &[("pane-x".into(), None)],
+    )
+    .unwrap();
+    let (d, request) = rt.x_inner(|i| {
+        let r = &i.approvals.routes[&sid];
+        (r.digest.clone(), r.request.clone())
+    });
+    assert_eq!((d.as_str(), request), ("other", None));
+    assert_eq!(pending_requests(&rt), 0);
 }

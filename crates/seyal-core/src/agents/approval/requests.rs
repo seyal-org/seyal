@@ -2,9 +2,9 @@
 
 use std::sync::Arc;
 
-use serde_json::json;
+use serde_json::{Value, json};
 
-use super::ScreenRule;
+use super::{Phase, Route, ScreenRule};
 use crate::{runtime::Runtime, sync::LockExt};
 
 impl Runtime {
@@ -25,12 +25,13 @@ impl Runtime {
             "agent": name, "agent_kind": kind, "session": session, "digest": digest,
             "rule": rule.id, "rule_digest": rule.digest(),
             "can_approve": false, "can_deny": false, "prompt": lines,
-            "effect": "Nothing is typed. This prompt keeps changing, so an answer cannot be bound to what you saw: answer it in the agent's own pane.",
+            "effect": "Nothing is typed. This prompt keeps changing, so an answer cannot be bound to what you saw (the prompt shown is from when it started changing): answer it in the agent's own pane.",
         });
         let made = self.request_create_reviewed(
             json!({"kind": "approve",
                 "title": format!("{name} is asking for permission (the prompt keeps changing: answer in its pane)"),
-                "detail": lines.join("\n"), "agent": name, "pane": pane}),
+                "detail": format!("The prompt keeps changing, so what is shown here may be out of date; the agent's own pane shows what it asks now. When it started changing it read:\n{}", lines.join("\n")),
+                "agent": name, "pane": pane}),
             review,
         )?;
         Ok(made["id"].as_str().unwrap_or_default().to_string())
@@ -65,4 +66,37 @@ impl Runtime {
         )?;
         Ok(made["id"].as_str().unwrap_or_default().to_string())
     }
+
+    /// The request a person answers for this blocked agent, so an orchestrator that cannot call
+    /// `agent.approvals` can still tell its user which one to answer.
+    pub(crate) fn add_blocked_request(&self, view: &mut Value) {
+        if view["lifecycle_state"] != "blocked" {
+            return;
+        }
+        let Some(session) = view["session"].as_str() else {
+            return;
+        };
+        let id = self.x_inner(|i| {
+            i.approvals
+                .routes
+                .get(session)
+                .filter(|r| r.phase == Phase::Open)
+                .and_then(|r| r.request.clone())
+        });
+        if let Some(id) = id {
+            view["blocked_request"] = json!(id);
+        }
+    }
+
+    /// Digest of the full shown prompt, for `agent.blocked` and `agent.answer {digest}`.
+    pub(crate) fn prompt_digest_of(&self, rule: &ScreenRule, text: &str) -> String {
+        self.shown_prompt(text, rule).1
+    }
+}
+
+/// The request a replaced route leaves behind that must be withdrawn: an open one, and the
+/// informational one of a churning prompt (its route is closed, its request is not).
+pub(super) fn stale_request(old: Option<Route>) -> Option<String> {
+    old.filter(|o| o.phase == Phase::Open || o.churned.is_some())
+        .and_then(|o| o.request)
 }
