@@ -726,7 +726,7 @@ fn busy(agents: usize, bg: usize) -> PanelsState {
         .collect();
     let background: Vec<Value> = (0..bg)
         .map(|i| {
-            json!({"kind": "process", "label": format!("job{i}"), "secs": 5, "pane": "p0",
+            json!({"kind": "process", "label": format!("job{i}"), "secs": 5, "pane": "p0", "agent": "a0",
             "tab": "t1", "workspace": "w1"})
         })
         .collect();

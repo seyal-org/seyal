@@ -71,9 +71,13 @@ window side; both have tests).
   hidden or has given way to the right panel in a narrow window. Either way the pane grid starts right under the title bar. (**Not in release 2026.12.16**)
 - **Agents & processes.** The visible sidebar lists every agent in every workspace and tab,
   including agents started by another agent and agents Seyal only observes, in any state. A row is
-  named by the agent's own name, else the title of its pane. Programs an agent or person left
-  running (language servers, tool shells, jobs) are listed separately and name their agent; a pane
-  that hosts an agent is never a process row. Select a row with a pane location to go there. With tabs in the full sidebar, click the section header to fold or
+  named by the agent's own name, else the title of its pane. An agent that another agent started
+  is indented under it (by the real parent link, never by name) and stays a row of its own.
+  Processes are only what agents started (language servers, servers, watchers, jobs), listed
+  after the agents, grouped by agent and naming it; your own shells and panes are not listed. An
+  agent's background shell wrappers fold into one counted row (`3 shells`). A pane that hosts an
+  agent is never a process row. Each built-in agent kind has its own icon (see Process icons in
+  `config.md`). Select a row with a pane location to go there. With tabs in the full sidebar, click the section header to fold or
   open it and drag the divider above the open section to resize it. Seyal remembers the height
   (`ui.agents_height`) and folded state. With `ui.tabs = titlebar`, the section fills the sidebar.
   On the rail, agents and processes are small tiles and **+N** counts items that do not fit.

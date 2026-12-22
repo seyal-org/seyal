@@ -499,6 +499,12 @@ pub(super) struct AgentNode {
     pub title: String,
     /// Whether the agent has a name of its own, not one Core generated from its kind.
     pub named: bool,
+    /// The agent's kind as Core reports it (`claude`, `codex`, a manifest-only kind...), which
+    /// picks its icon from the icon manifest.
+    pub kind: Option<String>,
+    /// How many agents of lineage lie above it (a `parent` that is itself listed), for the
+    /// indent. Rows stay in the flat list whatever the depth.
+    pub depth: usize,
     pub message: Option<String>,
     pub dot: Dot,
     pub parent: Option<String>,
@@ -519,6 +525,8 @@ pub(super) struct BgItem {
     pub owner: Option<String>,
     pub secs: u64,
     pub place: Option<Place>,
+    /// How many identical shells of one agent this row stands for (1 for any other row).
+    pub count: usize,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -572,6 +580,8 @@ pub(super) fn parse_activity(state: &Value) -> Activity {
             let title = agent_display_name(&name, x["kind"].as_str());
             Some(AgentNode {
                 named: title == plain(&name, 48),
+                kind: opt(&x["kind"], 48),
+                depth: 0,
                 title,
                 name,
                 message: opt(&x["message"], 160).filter(|text| !text.trim().is_empty()),
@@ -592,19 +602,25 @@ pub(super) fn parse_activity(state: &Value) -> Activity {
             })
         })
         .collect();
-    let background = a["background"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|x| BgItem {
-            label: plain(x["label"].as_str().unwrap_or(""), 160),
-            program: plain(x["program"].as_str().unwrap_or(""), 48),
-            foreground: x["foreground"].as_bool().unwrap_or(false),
-            owner: opt(&x["agent"], 48),
-            secs: x["secs"].as_u64().unwrap_or(0),
-            place: place(x),
-        })
-        .collect();
+    let agents = in_tree_order(agents);
+    let background = fold_background(
+        a["background"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|x| x["kind"] == "job" || x["agent"].is_string())
+            .map(|x| BgItem {
+                label: plain(x["label"].as_str().unwrap_or(""), 160),
+                program: plain(x["program"].as_str().unwrap_or(""), 48),
+                foreground: x["foreground"].as_bool().unwrap_or(false),
+                owner: opt(&x["agent"], 48),
+                secs: x["secs"].as_u64().unwrap_or(0),
+                place: place(x),
+                count: 1,
+            })
+            .collect(),
+        &agents,
+    );
     Activity {
         subagent_total: agents.iter().map(|g| g.subagents.len()).sum(),
         blocked: agents.iter().filter(|g| g.dot.needs_you()).count(),
@@ -613,6 +629,103 @@ pub(super) fn parse_activity(state: &Value) -> Activity {
         active_workspace: opt(&a["active"]["workspace"], 64).unwrap_or_default(),
         active_tab: opt(&a["active"]["tab"], 64).unwrap_or_default(),
     }
+}
+
+/// The deepest indent a lineage draws; deeper agents stay listed at this depth.
+pub(super) const MAX_DEPTH: usize = 3;
+
+/// The agents with each one's lineage children right under it, in Core's order within a level.
+/// Only a `parent` that names a listed agent nests; any other parent leaves the agent at the top.
+/// Every agent is kept, once, whatever the lineage (a cycle falls back to the top level).
+fn in_tree_order(agents: Vec<AgentNode>) -> Vec<AgentNode> {
+    let names: std::collections::HashMap<&str, usize> = agents
+        .iter()
+        .enumerate()
+        .map(|(i, a)| (a.name.as_str(), i))
+        .collect();
+    let parent_of = |i: usize| {
+        agents[i]
+            .parent
+            .as_deref()
+            .and_then(|p| names.get(p).copied())
+            .filter(|p| *p != i)
+    };
+    let mut kids: Vec<Vec<usize>> = vec![Vec::new(); agents.len()];
+    let mut roots = Vec::new();
+    for i in 0..agents.len() {
+        match parent_of(i) {
+            Some(p) => kids[p].push(i),
+            None => roots.push(i),
+        }
+    }
+    let mut order: Vec<(usize, usize)> = Vec::with_capacity(agents.len());
+    let mut seen = vec![false; agents.len()];
+    let mut stack: Vec<(usize, usize)> = roots.iter().rev().map(|i| (*i, 0)).collect();
+    while let Some((i, depth)) = stack.pop() {
+        if std::mem::replace(&mut seen[i], true) {
+            continue;
+        }
+        order.push((i, depth));
+        stack.extend(kids[i].iter().rev().map(|k| (*k, depth + 1)));
+    }
+    // A cycle has no root: its members are listed at the top, in Core's order.
+    for (i, listed) in seen.iter_mut().enumerate() {
+        if !std::mem::replace(listed, true) {
+            order.push((i, 0));
+        }
+    }
+    let mut slots: Vec<Option<AgentNode>> = agents.into_iter().map(Some).collect();
+    order
+        .into_iter()
+        .filter_map(|(i, depth)| {
+            slots[i].take().map(|mut agent| {
+                agent.depth = depth.min(MAX_DEPTH);
+                agent
+            })
+        })
+        .collect()
+}
+
+/// What an agent's processes list: each agent's rows together, in the agents' order, with its
+/// background shells (the tool-call wrappers it leaves behind) folded into one counted row so
+/// they do not drown servers, language servers and watchers. What is a shell is the icon
+/// manifest's call, not a list here.
+fn fold_background(items: Vec<BgItem>, agents: &[AgentNode]) -> Vec<BgItem> {
+    let manifest = crate::app::process_manifest::installed();
+    let rank = |owner: &Option<String>| {
+        owner
+            .as_deref()
+            .and_then(|name| agents.iter().position(|a| a.name == name))
+            .unwrap_or(agents.len())
+    };
+    let mut out: Vec<BgItem> = Vec::new();
+    for item in items {
+        let shell = !item.foreground
+            && item.owner.is_some()
+            && manifest.is_shell(&crate::app::process_tile::program_name(&item.program));
+        if shell
+            && let Some(row) = out.iter_mut().find(|row| {
+                row.count > 0
+                    && row.owner == item.owner
+                    && row.program == item.program
+                    && !row.foreground
+                    && manifest.is_shell(&crate::app::process_tile::program_name(&row.program))
+            })
+        {
+            row.count += 1;
+            row.secs = row.secs.max(item.secs);
+            continue;
+        }
+        out.push(item);
+    }
+    for row in &mut out {
+        if row.count > 1 {
+            row.label = format!("{} shells", row.count);
+        }
+    }
+    // Real processes first; the folded shells are the tail of the agent's group.
+    out.sort_by_key(|row| (rank(&row.owner), row.count > 1));
+    out
 }
 
 pub(super) fn evidence_text(source: &str) -> &'static str {

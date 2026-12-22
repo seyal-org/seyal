@@ -70,6 +70,13 @@ pub(in crate::app) struct AgentsLayout {
     pub rail: bool,
 }
 
+/// How far a lineage child is indented under its parent, per level.
+const INDENT: f32 = 14.0;
+
+fn colors_rail(state: &PanelsState) -> bool {
+    state.rail_shown()
+}
+
 fn entry_height(entry: &Entry) -> f32 {
     match entry {
         Entry::Caption(_) => CAPTION,
@@ -326,7 +333,12 @@ impl PanelsState {
 
     /// The text of an agent row's second line: its tab, then its folder.
     fn agent_detail(&self, agent: &AgentNode) -> String {
-        self.place_detail(agent.place.as_ref())
+        let place = self.place_detail(agent.place.as_ref());
+        match agent.subagents.len() {
+            0 => place,
+            n if place.is_empty() => format!("{n} subagents"),
+            n => format!("{place} \u{b7} {n} subagents"),
+        }
     }
 
     /// The tab a thing runs in, then its folder.
@@ -422,9 +434,16 @@ impl PanelsState {
                 let agent = self.activity.agents.get(index)?;
                 let state = Self::agent_status(agent).map_or_else(String::new, |s| s.label());
                 let detail = self.agent_detail(agent);
+                let parent = agent
+                    .parent
+                    .as_deref()
+                    .and_then(|name| self.activity.agents.iter().find(|a| a.name == name))
+                    .map(|p| format!("started by {}", self.agent_label(p)))
+                    .unwrap_or_default();
                 Some(
                     [
                         format!("Agent {}", self.agent_label(agent)).as_str(),
+                        parent.as_str(),
                         state.as_str(),
                         detail.as_str(),
                     ]
@@ -750,7 +769,14 @@ fn draw_row(
         }
     };
     let tile_size = crate::app::icon_metrics::TILE_ROW;
-    let tile_x = x + 8.0;
+    // A child agent sits one step in under the agent that started it.
+    let indent = match item {
+        Item::Agent(index) if !colors_rail(state) => {
+            state.activity.agents.get(index).map_or(0, |a| a.depth) as f32 * INDENT
+        }
+        _ => 0.0,
+    };
+    let tile_x = x + 8.0 + indent;
     // A row's state is its chip; the tile carries no dot.
     super::draw::tile(
         scene,
@@ -810,6 +836,14 @@ fn draw_row(
 /// name. A program the icon list does not know is still an agent, so it gets the agent glyph, not
 /// the generic run tile.
 pub(super) fn agent_tile(state: &PanelsState, agent: &AgentNode) -> String {
+    // The kind Core reports picks the icon, from the icon manifest (a kind in no entry falls
+    // through to the program, then to the one common agent glyph).
+    if let Some(kind) = agent.kind.as_deref().map(str::to_lowercase)
+        && crate::app::process_manifest::icon_for(&kind).glyph
+            != crate::app::process_manifest::UNKNOWN_GLYPH
+    {
+        return kind;
+    }
     let token = agent
         .place
         .as_ref()

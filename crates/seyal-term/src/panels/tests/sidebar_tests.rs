@@ -972,8 +972,9 @@ fn the_sidebar_lens_is_asked_for_once_and_follows_the_rect_it_is_given() {
 fn a_program_in_front_of_a_pane_is_a_running_process_row() {
     let activity = parse_activity(&json!({"activity":{"agents":[],"background":[
         {"kind":"process","label":"sleep","program":"sleep","foreground":true,"secs":7,
-         "pane":"p1","workspace":"w1","tab":"t1"},
-        {"kind":"process","label":"node","program":"node","foreground":false,"secs":9}]}}));
+         "agent":"helper","pane":"p1","workspace":"w1","tab":"t1"},
+        {"kind":"process","label":"node","program":"node","foreground":false,"secs":9,
+         "agent":"helper"}]}}));
     assert_eq!(activity.background.len(), 2);
     assert!(activity.background[0].foreground);
     assert_eq!(activity.background[0].program, "sleep");
@@ -985,7 +986,7 @@ fn a_program_in_front_of_a_pane_is_a_running_process_row() {
         state
             .item_description(crate::app::panels::agents::Item::Process(0))
             .as_deref(),
-        Some("Process sleep, 7s ago")
+        Some("Process sleep, helper \u{b7} 7s ago")
     );
     let rows = right::act_background(&state.activity);
     assert_eq!(rows[0].tile.as_deref(), Some("sleep"));
@@ -1247,13 +1248,16 @@ fn activity_background_rows_say_where_they_run_and_show_no_selection_until_the_k
         .workspace_names
         .insert("w1".to_owned(), "seyal".to_owned());
     state.activity = parse_activity(&json!({"activity":{"agents":[],"background":[
-        {"label":"cargo test","secs":1,"pane":"p0","tab":"t1","workspace":"w1"},
-        {"label":"cargo build","secs":540,"pane":"p0","tab":"t1","workspace":"w1"},
-        {"label":"orphan","secs":1}]}}));
+        {"label":"cargo test","secs":1,"agent":"x","pane":"p0","tab":"t1","workspace":"w1"},
+        {"label":"cargo build","secs":540,"agent":"x","pane":"p0","tab":"t1","workspace":"w1"},
+        {"label":"orphan","secs":1,"agent":"x"}]}}));
     let rows = state.act_rows();
-    assert_eq!(rows[0].sub, "seyal", "where, and no age for a new job");
-    assert_eq!(rows[1].sub, "seyal \u{b7} 9m ago");
-    assert_eq!(rows[2].sub, "Just started");
+    assert_eq!(
+        rows[0].sub, "seyal \u{b7} x",
+        "where and whose, no age for a new job"
+    );
+    assert_eq!(rows[1].sub, "seyal \u{b7} x \u{b7} 9m ago");
+    assert_eq!(rows[2].sub, "x", "whose, when no place or age is known");
     assert!(rows.iter().all(|row| row.sub != "now"));
     // The first row is not filled in on open; the keyboard selects it.
     let drawn = |state: &PanelsState| {
@@ -1538,4 +1542,136 @@ fn sixty_agents_and_sixty_processes_stay_bounded_and_reachable_in_every_tab_plac
             "{placement}: the last row can be scrolled to"
         );
     }
+}
+
+#[test]
+fn a_child_agent_sits_under_its_parent_by_real_lineage_and_stays_a_row() {
+    let state = agents_across_tabs();
+    let order: Vec<(&str, usize)> = state
+        .activity
+        .agents
+        .iter()
+        .map(|a| (a.name.as_str(), a.depth))
+        .collect();
+    assert_eq!(
+        order,
+        [
+            ("claude-1111", 0),
+            ("claude-2222", 1),
+            ("codex-3333", 0),
+            ("review-bot", 1)
+        ],
+        "children follow their parent, indented one level"
+    );
+    // A parent that is not a listed agent, a self-parent and a cycle never hide or loop.
+    let odd = parse_activity(&json!({"activity":{"agents":[
+        {"agent":"a","parent":"missing","state":"idle"},
+        {"agent":"b","parent":"b","state":"idle"},
+        {"agent":"c","parent":"d","state":"idle"},
+        {"agent":"d","parent":"c","state":"idle"}]}}));
+    assert_eq!(odd.agents.len(), 4);
+    assert!(odd.agents.iter().all(|a| a.depth == 0));
+    // Names that merely look related are not lineage.
+    let guess = parse_activity(&json!({"activity":{"agents":[
+        {"agent":"claude-1","state":"idle"},{"agent":"claude-1-child","state":"idle"}]}}));
+    assert!(guess.agents.iter().all(|a| a.depth == 0));
+    // A deep chain stays listed, indented no further than the cap.
+    let chain: Vec<Value> = (0..8)
+        .map(|i| {
+            json!({"agent": format!("n{i}"), "parent": (i > 0).then(|| format!("n{}", i - 1)),
+            "state": "idle"})
+        })
+        .collect();
+    let deep = parse_activity(&json!({"activity":{"agents": chain}}));
+    assert_eq!(deep.agents.len(), 8);
+    assert_eq!(deep.agents.iter().map(|a| a.depth).max(), Some(MAX_DEPTH));
+}
+
+#[test]
+fn processes_are_only_what_agents_started_grouped_by_agent_with_shells_folded() {
+    let sh = |agent: &str, label: &str, program: &str, secs: u64| {
+        json!({"kind":"process","label":label,"program":program,"foreground":false,
+            "agent":agent,"secs":secs,"pane":"p1","tab":"t1","workspace":"w1"})
+    };
+    let state = {
+        let mut state = agents_across_tabs();
+        state.activity = parse_activity(&json!({"activity":{
+            "agents":[
+                {"agent":"claude-1111","kind":"claude","state":"working","pane":"p1","tab":"t1","workspace":"w1"},
+                {"agent":"codex-3333","kind":"codex","state":"idle","pane":"p3","tab":"t2","workspace":"w1"}],
+            "background":[
+                sh("codex-3333", "zsh", "zsh", 5),
+                sh("claude-1111", "zsh", "zsh", 30),
+                sh("claude-1111", "rust-analyzer", "rust-analyzer", 600),
+                sh("claude-1111", "zsh", "zsh", 12),
+                sh("claude-1111", "zsh", "zsh", 7),
+                // The person's own shell: no agent owns it, so it is not listed.
+                {"kind":"process","label":"zsh","program":"zsh","foreground":true,"secs":9,
+                    "pane":"p9","tab":"t9","workspace":"w1"},
+                {"kind":"job","label":"cargo build","secs":3}]}}));
+        state
+    };
+    let rows: Vec<(String, usize, Option<&str>)> = state
+        .activity
+        .background
+        .iter()
+        .map(|b| (b.label.clone(), b.count, b.owner.as_deref()))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("rust-analyzer".to_owned(), 1, Some("claude-1111")),
+            ("3 shells".to_owned(), 3, Some("claude-1111")),
+            ("zsh".to_owned(), 1, Some("codex-3333")),
+            ("cargo build".to_owned(), 1, None),
+        ],
+        "grouped by agent in agent order; three shells are one counted row"
+    );
+    assert_eq!(state.activity.background[1].secs, 30, "the oldest's age");
+    assert!(!state.activity.background.iter().any(|b| b.foreground));
+}
+
+#[test]
+fn each_agent_kind_has_its_own_icon_from_data_and_unknown_kinds_share_one() {
+    let state = agents_across_tabs();
+    let tile = |kind: &str| {
+        let agent = AgentNode {
+            kind: Some(kind.into()),
+            name: "zz".into(),
+            title: "Zz".into(),
+            place: None,
+            ..state.activity.agents[0].clone()
+        };
+        let mut state = agents_across_tabs();
+        state.rows.clear();
+        super::agents::agent_tile(&state, &agent)
+    };
+    let kinds = [
+        "claude", "codex", "copilot", "cursor", "opencode", "gemini", "amp", "droid", "pi", "bob",
+    ];
+    let icons: Vec<_> = kinds
+        .iter()
+        .map(|k| crate::app::process_manifest::icon_for(&tile(k)))
+        .collect();
+    let glyphs: std::collections::HashSet<_> = icons.iter().map(|i| i.glyph.clone()).collect();
+    assert_eq!(
+        glyphs.len(),
+        kinds.len(),
+        "a distinct glyph per kind, not only a hue"
+    );
+    // Kinds in no manifest line, whatever their name, share the one common agent glyph.
+    let (a, b) = (tile("someone-elses-agent"), tile("custom"));
+    assert_eq!(a, b);
+    assert_eq!(crate::app::process_manifest::icon_for(&a).glyph, "agent");
+    // A user line in `ui.process_icons` re-icons a kind, or gives a new kind its own mark.
+    crate::app::process_manifest::install("go #112233 claude; python #445566 mykind");
+    assert_eq!(
+        crate::app::process_manifest::icon_for(&tile("claude")).glyph,
+        "go"
+    );
+    assert_eq!(
+        crate::app::process_manifest::icon_for(&tile("mykind")).glyph,
+        "python"
+    );
+    crate::app::process_manifest::install("");
 }
