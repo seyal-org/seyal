@@ -125,7 +125,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `notify.sound_request` | `"ping"` | Sound name in Core’s alerts about blocked agents or pending approvals. The development desktop requests it for system notifications when set. (**Not in release 2026.12.16**) |
 | `notify.subagents` | `"suppress"` | Whether Core creates separate alerts for sub-agents. |
 | `ui.toasts` | `"important"` | Important shows errors, agents that need you or fail, and brief feedback. All adds finished-agent pop-ups. Off hides these pop-ups and prevents the background service from scheduling further agent notifications. Already scheduled notifications can still arrive. Requests remain in the inbox. (**Not in release 2026.12.16**) |
-| `term.bell` | `"visual"` | How a bell from a program is announced: its BEL, or an OSC 9 or OSC 777 notification. |
+| `term.bell` | `"visual"` | How a bell from a program is announced: its BEL, or (**Not in release 2026.12.16**) an OSC 9 or OSC 777 notification. |
 
 ### Privacy & recording
 

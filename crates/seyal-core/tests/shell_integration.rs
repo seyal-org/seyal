@@ -110,6 +110,8 @@ impl Fixture {
             std::env::set_var("SHELL", shell);
             std::env::set_var("HOME", &home);
             std::env::remove_var("ZDOTDIR");
+            // The runner may itself be inside a Seyal pane or another terminal that sets it.
+            std::env::remove_var("TERM_PROGRAM");
             std::env::set_var("SEYAL_CLI", env!("CARGO_BIN_EXE_seyalctl"));
         }
         let rt = Runtime::with_state(Some(root.join("state/terminal-runtime.json")));
@@ -350,8 +352,8 @@ fn panes_start_with_the_pane_environment_setting_and_their_own_variables_win() {
     );
     let sid = probe(Value::Null, "d");
     wait_text(&f.rt, &sid, "d img=unset tp=");
-    // (What the test runner's own terminal exports is not ours to assert; the default is not added.)
-    assert!(!text(&f.rt, &sid).contains("d img=unset tp=ghostty"));
+    // The fixture clears the inherited name, so an empty setting adds none.
+    assert!(text(&f.rt, &sid).contains("d img=unset tp=unset "));
     assert!(text(&f.rt, &sid).contains(" x=unset s=unset"));
 }
 
