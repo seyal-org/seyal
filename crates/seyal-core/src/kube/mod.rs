@@ -289,6 +289,8 @@ impl Runtime {
         let mut c = crate::childenv::command(&tool);
         c.args(["config", "view", "-o", "json"])
             .env("KUBECONFIG", kubeconfig)
+            // No user preferences file: the same answer whatever the caller's kuberc says.
+            .env("KUBERC", "off")
             .stdin(Stdio::null());
         if let Some(h) = home {
             c.env("HOME", h);
@@ -377,6 +379,16 @@ impl Runtime {
             .as_ref()
             .map(|d| d.join("kube"))
             .ok_or_else(|| err("unsupported", "kube.open_pane needs a state directory"))?;
+        // Held until the pane's record is set, like a saved-host pane's start: a live handoff
+        // checks for Kubernetes panes under the same guard, so it cannot pass between the spawn
+        // and the record and leave a live shell whose front file the successor does not know.
+        let _handoff = self.saved_host_handoff.try_lock().map_err(|_| {
+            err(
+                "busy",
+                "a Kubernetes context pane cannot start during a live handoff; retry when it finishes",
+            )
+        })?;
+        self.refuse_layout_if_handed_off()?;
         // One open at a time: the sweep must not take a file whose session is still starting.
         let _serial = front::serial();
         let live = self
@@ -409,7 +421,8 @@ impl Runtime {
         let session = made["session"].as_str().unwrap_or_default().to_owned();
         let record = PaneKube {
             context: ctx.name.clone(),
-            namespace: a.namespace.clone(),
+            // The namespace the pane uses: the chosen one, else the context's own default.
+            namespace: a.namespace.clone().or_else(|| ctx.namespace.clone()),
             file: file.clone(),
         };
         // Record first, then check the session is still there, with no lock held across both
@@ -433,17 +446,11 @@ impl Runtime {
         )
     }
 
-    /// Splits the pane the caller works in (else the focused one), or opens a tab, with the
-    /// pane's KUBECONFIG. The placement follows `pane.new`.
+    /// Splits the focused pane of the active tab, or opens a tab (also when there is no pane),
+    /// with the pane's KUBECONFIG.
     fn kube_spawn(self: &Arc<Self>, dir: &str, tab: bool, kubeconfig: &str) -> CallResult {
         let env = json!({"KUBECONFIG": kubeconfig});
-        let source = crate::pane_spawn::origin();
-        let (workspace, focus) = if let Some(source) = source {
-            let (workspace, _, _, _) = self
-                .tab_of_pane_id(&source.pane)
-                .ok_or_else(|| err("not_found", "the source pane is no longer attached"))?;
-            (Some(workspace), Some(source.pane))
-        } else {
+        let (workspace, focus) = {
             let m = self.model.locked();
             let ws = m.workspaces.get(m.active_workspace);
             let focus = ws
@@ -518,6 +525,36 @@ mod tests {
         );
         assert_eq!(list_setting("kubectl, k9s,,"), ["kubectl", "k9s"]);
         assert_eq!(list_setting(r#"["oc"]"#), ["oc"]);
+    }
+
+    /// A live handoff holds the guard while it checks for Kubernetes panes: an open that would
+    /// start a pane meanwhile is refused before anything is written or spawned.
+    #[test]
+    fn open_pane_waits_for_no_handoff() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = crate::test_support::unique_dir("kube-handoff");
+        std::fs::create_dir_all(d.join("state")).unwrap();
+        let kubectl = d.join("kubectl");
+        std::fs::write(
+            &kubectl,
+            "#!/bin/sh\necho '{\"contexts\":[{\"name\":\"dev\",\"context\":{}}],\"current-context\":\"dev\"}'\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&kubectl, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let rt = Runtime::with_state(Some(d.join("state").join("layout.json")));
+        rt.call(
+            "settings.set",
+            json!({"key": "kube.kubectl_path", "value": kubectl.to_str().unwrap()}),
+        )
+        .unwrap();
+        let held = rt.saved_host_handoff.lock().unwrap();
+        let e = rt
+            .call("kube.open_pane", json!({"context": "dev"}))
+            .unwrap_err();
+        assert_eq!(e.code, "busy", "{}", e.message);
+        assert!(!d.join("state").join("kube").exists(), "nothing written");
+        drop(held);
+        let _ = crate::test_support::remove_own(&d);
     }
 
     #[test]

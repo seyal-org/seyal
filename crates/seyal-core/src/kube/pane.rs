@@ -90,7 +90,10 @@ pub(super) fn pane_context(rt: &Arc<Runtime>, p: Value) -> CallResult {
     };
     // Still the same program (its pid was not reused while it was read).
     if crate::platform::process::foreground_executable(pid, pid).as_deref() != Some(name.as_str()) {
-        return Ok(unknown("the program changed while it was read"));
+        return Ok(match &launched {
+            Some(k) => from_launch(k, None),
+            None => unknown("the program changed while it was read"),
+        });
     }
     let get = |n: &str| {
         env.iter()

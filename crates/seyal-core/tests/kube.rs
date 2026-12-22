@@ -352,11 +352,8 @@ fn two_panes_on_two_contexts_leave_the_global_kubeconfig_alone() {
         let pc = ok(&r, "kube.pane_context", json!({"pane": opened["pane"]}));
         assert_eq!(pc["source"], "open_pane", "{pc}");
         assert_eq!(pc["context"], context);
-        // The launch record has the namespace that was chosen; the context's own default is
-        // what kubectl uses when none was.
-        if context == "prod" {
-            assert_eq!(pc["namespace"], ns);
-        }
+        // The namespace the pane uses: the chosen one, else the context's own default.
+        assert_eq!(pc["namespace"], ns);
     }
     // A live handoff's successor would not know the front files: it is refused meanwhile.
     let e = r.call("handoff.live", json!({})).unwrap_err();

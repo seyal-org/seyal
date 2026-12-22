@@ -216,7 +216,8 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
         )
     })?;
     // The successor would not know a `kube.open_pane` pane's front kubeconfig, and could remove it
-    // under the live shell (which would then fall back to the global current context).
+    // under the live shell (which would then fall back to the global current context). The guard
+    // above is held by `kube.open_pane` until its record is set, so none is half-started here.
     let has_kube_pane = {
         let sessions = rt.sessions.locked();
         let meta = rt.st.meta.locked();
