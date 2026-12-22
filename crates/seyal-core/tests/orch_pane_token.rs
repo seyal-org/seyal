@@ -1,0 +1,198 @@
+//! An orchestrator running in a plain pane drives the agents it started, with its pane token only.
+mod common;
+
+use std::{
+    path::PathBuf,
+    sync::Arc,
+    thread,
+    time::{Duration, Instant},
+};
+
+use serde_json::{Value, json};
+use seyal_core::{client::Client, runtime::Runtime, server};
+
+const STANDIN: &str = "printf 'ID=%s\\nTOK=%s\\n' \"$SEYAL_AGENT_NAME\" \"$SEYAL_PANE_TOKEN\"; echo standin-ready; printf '> '; while IFS= read -r l; do echo \"got: $l\"; printf '> '; done";
+
+fn ok(r: &Arc<Runtime>, m: &str, p: Value) -> Value {
+    r.call(m, p)
+        .unwrap_or_else(|e| panic!("{m}: {} {}", e.code, e.message))
+}
+fn until<T>(what: &str, mut f: impl FnMut() -> Option<T>) -> T {
+    let end = Instant::now() + Duration::from_secs(40);
+    while Instant::now() < end {
+        if let Some(v) = f() {
+            return v;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    panic!("timed out waiting for {what}");
+}
+fn tmp_sock(rt: Arc<Runtime>) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "sao{}-{:x}",
+        std::process::id(),
+        common::unique_id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    let sock = dir.join("core.sock");
+    let (rt2, s2) = (rt, sock.clone());
+    thread::spawn(move || server::serve_with(rt2, &s2, &[]).unwrap());
+    common::wait_ready(&sock);
+    sock
+}
+fn standin() -> Value {
+    json!(["/bin/sh", "-c", STANDIN])
+}
+fn call(c: &mut Client, m: &str, p: Value) -> Value {
+    c.call(m, p.clone())
+        .unwrap_or_else(|e| panic!("{m} {p}: {e}"))
+}
+
+/// A plain shell pane (no agent in it) and a client holding only its pane token.
+fn orchestrator(rt: &Arc<Runtime>, sock: &std::path::Path) -> (Value, Client) {
+    let pane = ok(
+        rt,
+        "pane.new",
+        json!({"argv":["/bin/sh","-c","printf 'TOK=%s\\n' \"$SEYAL_PANE_TOKEN\"; sleep 600"]}),
+    );
+    let token = until("token printed", || {
+        let t = ok(rt, "session.read", json!({"session": pane["session"]}));
+        t["text"]
+            .as_str()?
+            .split("TOK=")
+            .nth(1)
+            .and_then(|x| x.split_whitespace().next())
+            .filter(|x| x.starts_with("syt_"))
+            .map(String::from)
+    });
+    let mut c = Client::connect(sock).unwrap();
+    c.call("core.auth", json!({"token": token})).unwrap();
+    (pane, c)
+}
+
+#[test]
+fn an_orchestrator_in_a_plain_pane_drives_the_agent_it_started() {
+    let rt = Runtime::new();
+    let sock = tmp_sock(rt.clone());
+    let (pane, mut c) = orchestrator(&rt, &sock);
+    // Unrelated to the orchestrator: a sibling pane and an agent the app started.
+    let stranger = ok(
+        &rt,
+        "agent.start",
+        json!({"name":"stranger","kind":"standin","argv":standin(),"placement":"tab"}),
+    );
+    let kid = call(
+        &mut c,
+        "agent.start",
+        json!({"name":"kid","kind":"standin","argv":standin(),"placement":"split","focus":false}),
+    );
+    let grand_pane = call(
+        &mut c,
+        "pane.split",
+        json!({"pane":kid["pane"],"dir":"down"}),
+    );
+    assert!(grand_pane["pane"].is_string());
+    // Placement anchors on its own panes only.
+    let grandkid = call(
+        &mut c,
+        "agent.start",
+        json!({"name":"grandkid","kind":"standin","argv":standin(),"placement":"split","anchor":kid["pane"],"dir":"right","focus":false}),
+    );
+    assert!(grandkid["pane"].is_string());
+    for (m, p) in [
+        ("pane.split", json!({"pane":stranger["pane"],"dir":"down"})),
+        (
+            "agent.start",
+            json!({"name":"x","kind":"standin","argv":standin(),"placement":"split","anchor":stranger["pane"]}),
+        ),
+    ] {
+        let e = c.call(m, p).unwrap_err().to_string();
+        assert!(e.starts_with("denied"), "{m}: {e}");
+    }
+    let own_session = pane["session"].as_str().unwrap();
+
+    // Listings are cut to the pane and what it started.
+    let agents = call(&mut c, "agent.list", json!({}));
+    let names: Vec<&str> = agents
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|a| a["agent"].as_str())
+        .collect();
+    assert!(names.contains(&"kid"), "{names:?}");
+    assert!(!names.contains(&"stranger"), "{names:?}");
+    let sessions = call(&mut c, "session.list", json!({}));
+    let ids: Vec<&str> = sessions
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|s| s["session"].as_str())
+        .collect();
+    assert!(ids.contains(&kid["session"].as_str().unwrap()), "{ids:?}");
+    assert!(
+        !ids.contains(&stranger["session"].as_str().unwrap()),
+        "{ids:?}"
+    );
+    assert!(!ids.is_empty() && ids.iter().all(|s| *s != "s999"));
+    let _ = own_session;
+    let layout = call(&mut c, "layout.get", json!({}));
+    let panes: Vec<&str> = layout["panes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|p| p["pane"].as_str())
+        .collect();
+    assert!(panes.contains(&kid["pane"].as_str().unwrap()), "{layout}");
+    assert!(
+        !panes.contains(&stranger["pane"].as_str().unwrap()),
+        "{layout}"
+    );
+    assert!(layout.get("model").is_none(), "no full model: {layout}");
+
+    // Everything on its own agent works: wait, read, prompt, then close it.
+    call(
+        &mut c,
+        "agent.wait",
+        json!({"agents":["kid"],"timeout_ms":300}),
+    );
+    call(&mut c, "agent.read", json!({"agent":"kid"}));
+    call(&mut c, "thread.get", json!({"agent":"kid"}));
+    call(&mut c, "agent.prompt", json!({"agent":"kid","text":"hi"}));
+    // Not its own: refused, with the identity that was checked in the message.
+    for (m, p) in [
+        ("agent.get", json!({"agent":"stranger"})),
+        (
+            "agent.wait",
+            json!({"agents":["stranger"],"timeout_ms":100}),
+        ),
+        ("agent.close", json!({"agent":"stranger","confirm":true})),
+        (
+            "pane.terminate",
+            json!({"pane":stranger["pane"],"confirm":true}),
+        ),
+        ("session.read", json!({"session":stranger["session"]})),
+        ("agent.list", json!({"host_id":"h"})),
+    ] {
+        let e = c.call(m, p).unwrap_err().to_string();
+        assert!(e.starts_with("denied"), "{m}: {e}");
+    }
+    call(&mut c, "agent.close", json!({"agent":"kid","confirm":true}));
+    until("kid gone", || {
+        let a = call(&mut c, "agent.list", json!({}));
+        a.as_array()
+            .unwrap()
+            .iter()
+            .all(|x| x["agent"] != "kid")
+            .then_some(())
+    });
+    // The orchestrator's own pane survives, and the stranger is untouched.
+    assert!(ok(&rt, "agent.get", json!({"agent":"stranger"}))["pane"].is_string());
+    assert!(
+        c.call(
+            "pane.terminate",
+            json!({"pane":pane["pane"],"confirm":true})
+        )
+        .is_err()
+    );
+}

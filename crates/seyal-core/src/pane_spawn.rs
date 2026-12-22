@@ -38,6 +38,31 @@ impl Origin {
         }
     }
 
+    /// The pane a new pane is placed beside: the source pane, or a pane the source started.
+    pub(crate) fn check_anchor(
+        &self,
+        model: &crate::layout::Model,
+        tree: &crate::lockrank::Ranked<Tree>,
+        target: &str,
+    ) -> Result<(), crate::layout::LayoutError> {
+        if target == self.pane {
+            return self.check_pane(model, target);
+        }
+        if self.check_pane(model, &self.pane).is_ok()
+            && model
+                .panes
+                .iter()
+                .find(|p| p.id == target)
+                .is_some_and(|p| tree.locked().owns_pane(&self.session, p))
+        {
+            Ok(())
+        } else {
+            Err(crate::layout::LayoutError::NotFound(
+                "the anchor pane is not the source pane or one it started".into(),
+            ))
+        }
+    }
+
     pub(crate) fn check_workspace(
         &self,
         model: &crate::layout::Model,
@@ -120,7 +145,7 @@ impl Tree {
         self.ancestors(session).skip(1).any(|id| id == owner)
     }
 
-    fn owns_pane(&self, owner: &str, pane: &crate::layout::Pane) -> bool {
+    pub(crate) fn owns_pane(&self, owner: &str, pane: &crate::layout::Pane) -> bool {
         self.owns(owner, &pane.session)
             && self.children[&pane.session].pane.as_deref() == Some(pane.id.as_str())
     }
@@ -245,8 +270,8 @@ impl Runtime {
             "pane.split" if !p["env"].is_null() => {
                 denied("a pane token cannot set the split environment")
             }
-            "pane.split" if p["pane"].as_str() == Some(pane) => Some(Ok(())),
-            "pane.split" => denied("a pane token may split only its own pane"),
+            "pane.split" if self.anchor_in_tree(pane, session, p["pane"].as_str()) => Some(Ok(())),
+            "pane.split" => denied("a pane token may split only its own pane or a pane it started"),
             "tab.create" => {
                 let workspace = self.tab_of_pane_id(pane).map(|t| t.0);
                 if workspace.is_some() && p["workspace"].as_str() == workspace.as_deref() {
@@ -269,7 +294,8 @@ impl Runtime {
                     None // The ordinary gate still handles the caller's own session.
                 }
             }
-            "pane.close" => {
+            "agent.list" | "session.list" | "layout.get" => self.listing_gate(c, method, p),
+            "pane.close" | "pane.terminate" => {
                 if p["close_empty_workspace"] == true {
                     return denied("a pane token may not close a workspace");
                 }

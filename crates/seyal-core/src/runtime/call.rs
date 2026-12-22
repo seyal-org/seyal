@@ -221,10 +221,12 @@ impl Runtime {
             return Err(seyal_protocol::limits::input_refusal(method, n));
         }
         // An error names what was asked for; it never repeats a configured secret (F09).
-        self.call_admitted(method, p).map_err(|mut e| {
-            e.message = self.redact_text(&e.message);
-            e
-        })
+        self.call_admitted(method, p)
+            .map(|v| self.scope_listing(method, v))
+            .map_err(|mut e| {
+                e.message = self.redact_text(&e.message);
+                e
+            })
     }
 
     fn call_admitted(self: &Arc<Self>, method: &str, p: Value) -> CallResult {

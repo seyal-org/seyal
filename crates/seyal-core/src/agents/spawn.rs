@@ -116,11 +116,17 @@ impl Runtime {
                 } else {
                     params
                 };
+                if let Some(anchor) = start["anchor"].as_str()
+                    && !self.anchor_in_tree(pane, session, Some(anchor))
+                {
+                    return denied(format!(
+                        "{method}: anchor must be your own pane ({pane}) or a pane you started"
+                    ));
+                }
                 for k in [
                     "workspace",
                     "host",
                     "host_id",
-                    "anchor",
                     "worktree",
                     "from",
                     "resume",
@@ -168,7 +174,9 @@ impl Runtime {
                 if ok {
                     Some(Ok(()))
                 } else {
-                    denied("agent.wait: only your own agent and its descendants".into())
+                    denied(format!(
+                        "agent.wait: only agents this pane started (acting as {me} on session {session}); name an agent from agent.list"
+                    ))
                 }
             }
             "approval.request" => {
@@ -211,7 +219,7 @@ impl Runtime {
                     Some(Ok(()))
                 } else {
                     denied(format!(
-                        "{method}: {target} is not one of your own agent's descendants"
+                        "{method}: {target} is not one of your own agent's descendants (acting as {me} on session {session})"
                     ))
                 }
             }

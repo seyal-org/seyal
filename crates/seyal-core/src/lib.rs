@@ -69,6 +69,7 @@ runtime_modules! {
     mod pane_env;
     mod pane_peer;
     mod pane_new;
+    mod orch_view;
     mod pane_spawn;
     pub mod paging;
     pub mod policy;
