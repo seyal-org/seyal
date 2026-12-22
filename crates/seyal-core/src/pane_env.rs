@@ -206,7 +206,12 @@ impl Runtime {
         let has_session_context = !matches!(pane, PaneRef::Uncredentialed);
         let pane_id = match pane {
             PaneRef::None => None,
-            PaneRef::New => Some(self.model.locked().reserve_pane(session)),
+            // Before the program starts: a pane id is never handed out without a durable mark.
+            PaneRef::New => Some(self.model.locked().reserve_pane(session).map_err(|e| match e {
+                crate::layout::LayoutError::NotFound(m) => err("not_found", m),
+                crate::layout::LayoutError::Invalid(m) => err("invalid_params", m),
+                crate::layout::LayoutError::Unavailable(m) => err("unavailable", m),
+            })?),
             PaneRef::Existing(p) => Some(p.to_string()),
             PaneRef::Uncredentialed | PaneRef::Resume => None,
         };

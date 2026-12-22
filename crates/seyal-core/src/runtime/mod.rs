@@ -34,6 +34,9 @@ mod hints;
 #[cfg(test)]
 mod idle_tests;
 mod layout_call;
+mod layout_ids;
+#[cfg(test)]
+mod layout_id_tests;
 pub(crate) mod lifecycle;
 pub mod scripting;
 mod scripting_specs;
@@ -74,7 +77,8 @@ pub(crate) struct SessionIds {
     reserved: u64,
     block: u64,
 }
-/// File (in the state directory) holding the highest pane, tab or workspace number ever saved.
+/// File (in the state directory) holding the highest pane, tab or workspace number that may have
+/// been issued: the end of the reserved block (`layout_ids`), written before any id in it is used.
 /// It survives a lost or damaged layout file, so such ids are not issued twice either.
 const LAYOUT_ID_MARK: &str = "layout-id-hwm";
 
@@ -152,8 +156,13 @@ pub struct Runtime {
     /// Keeps the state directory ours (see `statelock`); released when the runtime is dropped.
     /// None: not claimed (`with_state`, or no state directory).
     state_lock: Mutex<Option<crate::statelock::Claim>>,
-    /// The layout id mark already on disk (written before the layout that uses it).
+    /// The layout id mark already on disk (written before any id under it is issued).
     layout_mark: std::sync::atomic::AtomicU64,
+    /// Serialises writes of that mark; see `layout_ids`.
+    mark_w: Mutex<layout_ids::MarkWriter>,
+    /// Set when the persisted layout id mark is unreadable: no pane, tab or workspace id is
+    /// issued (fail closed).
+    layout_ids_blocked: Option<String>,
     pub(crate) model: crate::lockrank::Ranked<Model>,
     undo_closed: Mutex<VecDeque<ClosedPane>>,
     pub(crate) state_file: Option<std::path::PathBuf>,
@@ -430,6 +439,7 @@ impl Runtime {
             },
             Some(Err(e)) => (0, Some(format!("{SESSION_HWM} is unreadable: {e}"))),
         };
+        let layout_ids_blocked = mark_blocked.clone();
         let ids_blocked = ids_blocked.or(mark_blocked);
         let next_session_id = model
             .panes
@@ -514,6 +524,8 @@ impl Runtime {
             ids_blocked,
             state_lock: Mutex::new(claim),
             layout_mark: std::sync::atomic::AtomicU64::new(layout_mark),
+            mark_w: layout_ids::mark_writer(),
+            layout_ids_blocked,
             log: Mutex::new(Log::default()),
             log_cv: std::sync::Condvar::new(),
             save_ticket: std::sync::atomic::AtomicU64::new(0),
@@ -534,6 +546,7 @@ impl Runtime {
             observed_agents: Mutex::new(HashMap::new()),
             timeline: Mutex::default(),
         });
+        rt.limit_layout_ids();
         {
             let st = rt.st.persist.locked();
             if st.migrated_from.is_some() || st.recovered_from.is_some() {
@@ -737,6 +750,7 @@ impl Runtime {
                 .locked()
                 .frozen
                 .get_or_insert_with(|| HANDED_OFF.into());
+            self.set_layout_mark_handed_off(true);
         }
         *self.state_lock.locked() = None;
     }
@@ -780,6 +794,8 @@ impl Runtime {
                     if p.frozen.as_deref() == Some(HANDED_OFF) {
                         p.frozen = None;
                     }
+                    // The mark is ours again, whatever else keeps the layout file frozen.
+                    self.set_layout_mark_handed_off(false);
                 }
                 self.save_layout();
                 self.flush_stores();
@@ -1001,21 +1017,13 @@ impl Runtime {
         }
         // The id mark is durable before the layout that uses those ids is written, and whether or not
         // the layout may be written: a frozen layout still issues ids that a restart must not reuse.
-        let mark = snap.id_mark();
-        let mut mark_err = None;
-        if let Some(d) = self
-            .st
-            .dir
-            .as_ref()
-            .filter(|_| mark > self.layout_mark.load(Ordering::SeqCst))
-        {
-            let r =
-                crate::private::write_durable(&d.join(LAYOUT_ID_MARK), mark.to_string().as_bytes());
-            if r.is_ok() {
-                self.layout_mark.store(mark, Ordering::SeqCst);
-            }
-            mark_err = r.err().map(|e| format!("{:?}", e.kind()));
-        }
+        // Ids are reserved ahead (`layout_ids`), so this writes only for a layout from before the
+        // mark existed (its ids came from the layout file).
+        let mark_err = match self.write_layout_mark(snap.id_mark()) {
+            Ok(()) => None,
+            Err(layout_ids::MarkError::HandedOff) => Some("handed off".to_string()),
+            Err(layout_ids::MarkError::Io(e)) => Some(format!("{:?}", e.kind())),
+        };
         if self.model.is_poisoned() {
             // A panic left the layout half-changed: it is never written (until a restart).
             self.st

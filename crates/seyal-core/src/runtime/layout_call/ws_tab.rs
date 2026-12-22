@@ -81,6 +81,16 @@ impl Runtime {
                     // One caller at a time: two clients switching to an empty slot get one shell.
                     static FIRST_SHELL: Mutex<()> = Mutex::new(());
                     let _one = FIRST_SHELL.locked();
+                    // Every id this may issue (workspace, tab, pane) first: a refusal changes nothing.
+                    {
+                        let mut model = self.model.locked();
+                        let need = match model.workspaces.iter().find(|w| w.quick_slot == Some(a.slot)) {
+                            None => 3,
+                            Some(w) if w.tabs.is_empty() => 2,
+                            Some(_) => 0,
+                        };
+                        model.reserve_ids(need).map_err(le)?;
+                    }
                     let (id, made) = self
                         .model
                         .locked()
@@ -180,7 +190,7 @@ impl Runtime {
                     }
                     Some(requested) => requested.to_owned(),
                 };
-                let id = model.create_workspace(&name);
+                let id = model.create_workspace(&name).map_err(le)?;
                 if !a.focus && !first {
                     model.active_workspace = was;
                 }
@@ -265,6 +275,8 @@ impl Runtime {
                     .or(ws_cwd);
                 // Before the program starts: a refused name must not have run anything.
                 crate::layout::check_name(a.name.as_deref().unwrap_or("tab")).map_err(le)?;
+                // Nor may one whose tab and pane ids cannot be issued.
+                self.model.locked().reserve_ids(2).map_err(le)?;
                 let sid = self.new_session_for(
                     &a.argv,
                     a.cols,

@@ -313,6 +313,7 @@ impl Runtime {
                         .map_err(|e| match e {
                             LayoutError::NotFound(m) => err("not_found", m),
                             LayoutError::Invalid(m) => err("invalid_params", m),
+                            LayoutError::Unavailable(m) => err("unavailable", m),
                         })?;
                     model.session_names.get(&a.session) != before.as_ref()
                 };

@@ -220,6 +220,7 @@ impl Runtime {
                     .map_err(|e| match e {
                         LayoutError::NotFound(m) => err("not_found", m),
                         LayoutError::Invalid(m) => err("invalid_state", m),
+                        LayoutError::Unavailable(m) => err("unavailable", m),
                     })?;
                 self.save_layout();
                 self.emit("tab.changed", json!({"action": m}));

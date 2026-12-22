@@ -117,40 +117,94 @@ fn an_unwritable_state_directory_stops_creation_only_when_the_block_is_used_up()
     assert_eq!(mark(&d), 6);
 }
 
-/// ARCH-F19-11: a layout is not written with ids its mark does not cover (same rule as sessions).
+/// ARCH-F19-11 (#525): an id is not issued, nor its layout written, while its mark cannot be
+/// written: the action is refused with `unavailable` and changes nothing.
 #[test]
-fn a_layout_is_not_written_when_its_id_mark_could_not_be_written() {
+fn a_layout_id_is_not_issued_when_its_id_mark_could_not_be_written() {
     let d = dir("f19-layout-mark");
     let layout = d.join("layout.json");
     let rt = Runtime::with_state(Some(layout.clone()));
     // A directory where the mark file must go: the write fails, whatever the user.
     std::fs::create_dir(d.join("layout-id-hwm")).unwrap();
-    rt.call("workspace.create", json!({"name": "one"})).unwrap();
+    let before = rt.call("layout.get", json!({})).unwrap()["model"].clone();
+    let refused = rt
+        .call("workspace.create", json!({"name": "one"}))
+        .unwrap_err();
+    assert_eq!(refused.code, "unavailable", "{}", refused.message);
     assert!(
-        !layout.exists(),
-        "the layout was written without a durable id mark"
+        refused.message.contains("cannot record the layout id"),
+        "{}",
+        refused.message
     );
-    let h = health(&rt);
-    assert!(
-        h["write_failures"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|f| f["store"] == "layout"),
-        "{h}"
+    assert_eq!(
+        rt.call("layout.get", json!({})).unwrap()["model"],
+        before,
+        "a refused action changed the layout"
     );
-    // Repaired: the next save writes the mark and then the layout, with both workspaces.
+    assert!(!layout.exists(), "the layout was written without a durable id mark");
+    // Repaired: the mark is written first, then the id issued and the layout saved.
     std::fs::remove_dir(d.join("layout-id-hwm")).unwrap();
     rt.call("workspace.create", json!({"name": "two"})).unwrap();
     let saved = std::fs::read_to_string(&layout).unwrap();
     assert!(
-        saved.contains("\"one\"") && saved.contains("\"two\""),
+        !saved.contains("\"one\"") && saved.contains("\"two\""),
         "{saved}"
     );
     assert!(
         d.join("layout-id-hwm").is_file(),
-        "the mark is written before the layout"
+        "the mark is written before the id is used"
     );
+}
+
+/// #525: a workspace, tab or pane id handed out while its mark could not be written is never
+/// issued again after a crash, so a token limited to the old pane cannot reach a new one.
+#[test]
+fn a_layout_id_issued_while_its_mark_failed_is_never_reissued_after_restart() {
+    let d = dir("f19-layout-reissue");
+    let layout = d.join("layout.json");
+    let rt = Runtime::with_state(Some(layout.clone()));
+    // A directory where the mark file must go: every write of it fails.
+    std::fs::create_dir(d.join("layout-id-hwm")).unwrap();
+    let mut seen = Vec::new();
+    if let Ok(w) = rt.call("workspace.create", json!({"name": "one"})) {
+        let ws = w["workspace"].as_str().unwrap().to_string();
+        seen.push(ws.clone());
+        if let Ok(t) = rt.call(
+            "tab.create",
+            json!({"workspace": ws, "argv": ["/bin/sh", "-c", "sleep 30"]}),
+        ) {
+            let pane = t["pane"].as_str().unwrap().to_string();
+            seen.push(t["tab"].as_str().unwrap().into());
+            seen.push(pane.clone());
+            rt.call(
+                "token.issue",
+                json!({"label": "old pane", "kind": "device", "subject": "phone",
+                       "scopes": ["read", "control"], "panes": [pane], "ttl_secs": 600}),
+            )
+            .unwrap();
+        }
+    }
+    // A crash: no shutdown, no layout and no mark on disk. Repaired, the service starts again.
+    drop(rt);
+    std::fs::remove_dir(d.join("layout-id-hwm")).unwrap();
+    let again = Runtime::with_state(Some(layout));
+    let w = again
+        .call("workspace.create", json!({"name": "two"}))
+        .unwrap();
+    let ws = w["workspace"].as_str().unwrap().to_string();
+    let t = again
+        .call(
+            "tab.create",
+            json!({"workspace": ws, "argv": ["/bin/sh", "-c", "sleep 30"]}),
+        )
+        .unwrap();
+    for id in [&w["workspace"], &t["tab"], &t["pane"]] {
+        let id = id.as_str().unwrap();
+        assert!(
+            !seen.iter().any(|s| s == id),
+            "{id} was issued before the crash and again after it (before: {seen:?})"
+        );
+    }
 }
 
 fn frozen_stores(rt: &Arc<Runtime>) -> Vec<(String, String)> {
@@ -530,18 +584,24 @@ fn poisoned_more_hosts_and_keys_announce_their_dropped_changes() {
     assert!(got.iter().all(|(_, why)| why == "poisoned_lock"), "{got:?}");
 }
 
-/// A layout frozen by a poisoned model that also cannot write its id mark still announces the
-/// change it dropped.
+/// A layout frozen by a poisoned model whose id mark can no longer be written still announces
+/// the change it dropped (a change that needs no new id: one that does is refused, #525).
 #[test]
 fn a_dropped_layout_change_is_announced_even_when_the_id_mark_fails() {
     let d = dir("f19-poison-layout-event");
     let rt = Runtime::with_state(Some(d.join("layout.json")));
+    let ws = rt.call("workspace.create", json!({"name": "w"})).unwrap()["workspace"].clone();
     poison_with(|| {
         let _g = rt.model.locked();
         panic!("x");
     });
+    std::fs::remove_file(d.join("layout-id-hwm")).unwrap();
     std::fs::create_dir(d.join("layout-id-hwm")).unwrap();
-    rt.call("workspace.create", json!({"name": "w"})).unwrap();
+    rt.call(
+        "workspace.collapse",
+        json!({"workspace": ws, "collapsed": true}),
+    )
+    .unwrap();
     rt.retry_failed_saves();
     assert_eq!(
         told(&rt),
