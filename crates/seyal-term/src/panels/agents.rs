@@ -176,12 +176,12 @@ impl PanelsState {
         // A process key names its owner and program and counts repeats, so it does not change
         // when a folded row's label goes from `zsh` to `2 shells`.
         let processes = self.activity.owned.iter().enumerate().map(|(i, bg)| {
-            // Core's own id keeps the key through reordering; a row with none falls back to
-            // its place among its agent's rows.
-            let key = match &bg.id {
-                Some(id) => format!("process:{id}"),
-                None => format!(
-                    "process:{}:{}:{i}",
+            // Core's own id keeps the key through reordering. A folded row stands for several
+            // shells that come and go, so it is keyed by its agent and program instead.
+            let key = match (&bg.id, bg.count) {
+                (Some(id), 1) => format!("process:{id}"),
+                _ => format!(
+                    "process:{}:{}",
                     bg.owner.as_deref().unwrap_or(""),
                     bg.program
                 ),

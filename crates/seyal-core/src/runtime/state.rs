@@ -343,16 +343,28 @@ pub(crate) fn current_ctx() -> Option<Value> {
     CTX.with(|c| c.borrow().clone())
 }
 
-/// Who is acting, for audit records: the connection's client and origin, never its token. A
-/// connection from inside a pane also names that pane's session and pane (from where the peer
-/// process runs, so a token it presents cannot change it): that is how a job it starts is
-/// attributed to the agent of that pane.
+/// Who is acting, for audit records: the connection's client and origin, never its token. It also
+/// names the session and pane the request acts for, so a job it starts is attributed to the agent
+/// of that pane: first the caller's own narrowing to exactly one pane of one session (a pane token,
+/// which works from outside the pane's process tree too), else where the peer process runs (the
+/// connection's origin, which a token cannot change). A person's own call has neither.
 pub(crate) fn actor_ctx() -> Option<Value> {
     current_ctx().map(|c| {
         let mut who = json!({"client": c["client"], "origin": c["origin"]});
-        for k in ["session", "pane"] {
-            if c[k].is_string() {
-                who[k] = c[k].clone();
+        let narrowed = crate::access::ambient().and_then(|caller| {
+            match (caller.sessions.as_deref(), caller.panes.as_deref()) {
+                (Some([session]), Some([pane])) => Some((session.clone(), pane.clone())),
+                _ => None,
+            }
+        });
+        if let Some((session, pane)) = narrowed {
+            who["session"] = json!(session);
+            who["pane"] = json!(pane);
+        } else {
+            for k in ["session", "pane"] {
+                if c[k].is_string() {
+                    who[k] = c[k].clone();
+                }
             }
         }
         who
@@ -649,5 +661,36 @@ mod core_info_tests {
         let info = rt.call("core.info", json!({})).unwrap();
         assert_eq!(info["profiles"], profiles_view());
         assert!(info["profiles"].as_array().is_some_and(|p| !p.is_empty()));
+    }
+}
+
+#[cfg(test)]
+mod actor_tests {
+    use super::*;
+
+    #[test]
+    fn the_actor_names_the_one_pane_a_caller_is_narrowed_to_else_the_peers_origin() {
+        let ctx = json!({"client":"c1","origin":"socket","token":"secret"});
+        let mut caller = crate::access::Caller::full();
+        caller.sessions = Some(vec!["s1".into()]);
+        caller.panes = Some(vec!["p1".into()]);
+        let who = crate::access::with_caller(Some(caller), || with_ctx(ctx.clone(), actor_ctx));
+        let who = who.unwrap();
+        assert_eq!(
+            (who["session"].as_str(), who["pane"].as_str()),
+            (Some("s1"), Some("p1"))
+        );
+        assert!(who.get("token").is_none(), "never the token");
+        // Two panes name none; the peer's own origin (stamped by the server) is the fallback.
+        let mut wide = crate::access::Caller::full();
+        wide.sessions = Some(vec!["s1".into()]);
+        wide.panes = Some(vec!["p1".into(), "p2".into()]);
+        let mut peer = ctx.clone();
+        peer["session"] = json!("s9");
+        peer["pane"] = json!("p9");
+        let who = crate::access::with_caller(Some(wide), || with_ctx(peer, actor_ctx)).unwrap();
+        assert_eq!(who["pane"], "p9");
+        let who = with_ctx(ctx, actor_ctx).unwrap();
+        assert!(who["pane"].is_null() && who["session"].is_null());
     }
 }

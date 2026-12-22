@@ -76,7 +76,7 @@ window side; both have tests).
   Processes are only what agents started (language servers, servers, watchers, jobs), listed
   after the agents, grouped by agent and naming it; your own shells and panes are not listed. An
   agent's background shell wrappers fold into one counted row (`3 shells`). A pane that hosts an
-  agent is never a process row. A job counts as an agent's when it was started from that agent's pane (Core names the agent on the job); a job you start yourself has no agent and is not listed here, though the Activity panel still shows it. A process that leaves its agent's process tree (a daemon) is not
+  agent is never a process row. A job counts as an agent's when it was started from that agent's pane (Core names the agent on the job); a job you start yourself has no agent and is not listed here, though the Activity panel still shows it. A program inside a pane holds a read-and-input credential and cannot start jobs, so in practice an agent's jobs arrive through a grant that may; Core attributes those only when the caller is narrowed to one pane of one session (or the peer runs in that pane), and a job a task starts to verify its own work belongs to the runtime, not to an agent. An unattributed job is shown in the Activity panel only. A process that leaves its agent's process tree (a daemon) is not
   listed. Each built-in agent kind has its own glyph (see Process icons in
   `config.md`). Select a row with a pane location to go there. With tabs in the full sidebar, click the section header to fold or
   open it and drag the divider above the open section to resize it. Seyal remembers the height
