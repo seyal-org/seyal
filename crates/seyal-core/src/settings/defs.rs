@@ -433,7 +433,7 @@ pub const DEFS: &[Def] = &[
         key: "terminal.pane_env",
         kind: Kind::Text,
         default: || json!(crate::pane_env::DEFAULT_PANE_ENV),
-        description: "Environment variables (NAME=value, comma separated) every new pane starts with unless the pane sets its own. Seyal draws inline images, but some programs show them only for terminals they know by name; the default tells Claude Code to show them anyway. Empty adds nothing; applies to panes started afterwards",
+        description: "Environment variables (NAME=value, comma separated) every new pane starts with unless the pane sets its own. Seyal draws inline images and raises OSC 9 notifications, but some programs enable them only for terminals they know by name; the default tells Claude Code to show images anyway and tells Codex (which goes by TERM_PROGRAM) that this is a Ghostty-compatible terminal. Empty adds nothing; applies to panes started afterwards",
     },
     Def {
         key: "terminal.click_to_move_cursor",
@@ -744,7 +744,7 @@ pub const DEFS: &[Def] = &[
         key: "term.bell",
         kind: Kind::Choice(&["visual", "audio", "both", "none"]),
         default: || json!("visual"),
-        description: "How a bell is announced; none suppresses session.bell events",
+        description: "How a bell is announced (a program's BEL or its OSC 9 / OSC 777 notification); none suppresses session.bell events",
     },
     Def {
         key: "term.bell_min_interval_ms",

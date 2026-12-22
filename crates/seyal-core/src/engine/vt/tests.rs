@@ -553,6 +553,26 @@ fn kitty_images_are_placed_and_their_pixels_readable() {
 }
 
 #[test]
+fn a_program_notification_rings_the_bell_and_progress_does_not() {
+    let mut e = VtEngine::new(20, 3).unwrap();
+    assert!(!e.take_bell());
+    e.feed(b"\x1b]9;4;1;40\x07\x1b]777;precmd\x07");
+    assert!(!e.take_bell(), "progress and other reports are not alerts");
+    e.feed(b"\x1b]9;Codex: needs approval\x07");
+    assert!(e.take_bell());
+    assert!(!e.take_bell(), "taking it clears it");
+    e.feed(b"\x1b]777;notify;Title;Body\x1b\\");
+    assert!(e.take_bell());
+    e.feed(b"\x07");
+    assert!(e.take_bell(), "BEL still does");
+    assert_eq!(
+        text(&e.screen().unwrap(), 0),
+        "",
+        "no text of the notification is drawn"
+    );
+}
+
+#[test]
 fn unicode_placeholder_cells_draw_the_slice_of_their_image_and_show_no_text() {
     let mut e = VtEngine::new(20, 5).unwrap();
     e.set_cell_size(8, 16).unwrap();

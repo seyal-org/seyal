@@ -51,7 +51,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `term.paste_warning` | `"unsafe"` | Ask before pasting several lines or control characters when bracketed paste is off. `never` skips the prompt. |
 | `terminal.click_to_move_cursor` | `true` | A plain click on the shell's command line moves the text cursor there. |
 | `terminal.shell_integration` | `true` | Let zsh, bash and fish report prompts and command results. Needed for command status. |
-| `terminal.pane_env` | `"CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1"` | (**Not in release 2026.12.16**) Variables (`NAME=value`, comma separated) every new pane starts with, unless the pane sets its own. The default makes Claude Code show image previews, which it otherwise shows only for terminals it knows by name. Empty adds nothing. Applies to panes started afterwards. |
+| `terminal.pane_env` | `"CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1,TERM_PROGRAM=ghostty"` | (**Not in release 2026.12.16**) Variables (`NAME=value`, comma separated) every new pane starts with, unless the pane sets its own. The default makes Claude Code show image previews and tells Codex, which goes by `TERM_PROGRAM`, to use its image and notification support (`TERM_PROGRAM=ghostty`); both enable those only for terminals they know by name. Remove `TERM_PROGRAM=ghostty` to turn that off. Empty adds nothing. Applies to panes started afterwards. |
 | `terminal.image_paste` | `"auto"` | In release 2026.12.16, `auto` inserts the saved image’s file path when both image and text are on the clipboard. Development `auto` pastes nonempty text first and uses the image path when there is no text. (**Not in release 2026.12.16** applies to the text preference.) `path` prefers the image path. `ctrl_v` bypasses image-path pasting. |
 | `shell.program` | `""` | Program to start in new panes. Empty uses your login shell. |
 
@@ -125,7 +125,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `notify.sound_request` | `"ping"` | Sound name in Core’s alerts about blocked agents or pending approvals. The development desktop requests it for system notifications when set. (**Not in release 2026.12.16**) |
 | `notify.subagents` | `"suppress"` | Whether Core creates separate alerts for sub-agents. |
 | `ui.toasts` | `"important"` | Important shows errors, agents that need you or fail, and brief feedback. All adds finished-agent pop-ups. Off hides these pop-ups and prevents the background service from scheduling further agent notifications. Already scheduled notifications can still arrive. Requests remain in the inbox. (**Not in release 2026.12.16**) |
-| `term.bell` | `"visual"` | How a bell from a program is announced. |
+| `term.bell` | `"visual"` | How a bell from a program is announced: its BEL, or an OSC 9 or OSC 777 notification. |
 
 ### Privacy & recording
 

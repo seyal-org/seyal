@@ -259,8 +259,8 @@ fn invalid_utf8_becomes_replacement_characters_not_dropped_or_reordered_text() {
 
 #[test]
 fn unsupported_protocols_are_ignored_without_reply_effect_or_lost_text() {
-    // sixel, OSC 1337 inline image, XTGETTCAP, a notification OSC and a clipboard read: none of
-    // them may reach the program as input (a reply) or write the clipboard. A tmux passthrough is
+    // sixel, OSC 1337 inline image, XTGETTCAP, a notification OSC (it only rings the bell) and a clipboard
+    // read: none of them may reach the program as input (a reply) or write the clipboard. A tmux passthrough is
     // the exception: its doubled ESC aborts the DCS, so its OSC 52 is an ordinary one (written
     // below because writes are switched ON). The marker OSC 52 proves the stream was processed.
     let sixel = "\\033Pq\"1;1;4;4#0;2;100;0;0#0!4~\\033\\\\";

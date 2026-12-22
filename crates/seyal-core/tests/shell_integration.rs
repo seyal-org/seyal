@@ -322,7 +322,7 @@ fn panes_start_with_the_pane_environment_setting_and_their_own_variables_win() {
     let f = Fixture::new(shells()[0]);
     let probe = |extra: Value, tag: &str| {
         let mut p = json!({"pane": f.base, "dir": "down", "argv": ["/bin/sh", "-c",
-            format!("echo \"{tag} img=${{CLAUDE_CODE_FORCE_TERMINAL_IMAGES-unset}} x=${{X_ONE-unset}} s=${{SEYAL_FORGED-unset}}\"; sleep 30")]});
+            format!("echo \"{tag} img=${{CLAUDE_CODE_FORCE_TERMINAL_IMAGES-unset}} tp=${{TERM_PROGRAM-unset}} x=${{X_ONE-unset}} s=${{SEYAL_FORGED-unset}}\"; sleep 30")]});
         if !extra.is_null() {
             p["env"] = extra;
         }
@@ -330,18 +330,18 @@ fn panes_start_with_the_pane_environment_setting_and_their_own_variables_win() {
     };
     // The default turns image previews on for Claude Code.
     let sid = probe(Value::Null, "a");
-    wait_text(&f.rt, &sid, "a img=1 x=unset s=unset");
+    wait_text(&f.rt, &sid, "a img=1 tp=ghostty x=unset s=unset");
     // The setting is a list; Seyal's own names and malformed entries are ignored.
     ok(
         &f.rt,
         "settings.set",
-        json!({"key": "terminal.pane_env", "value": "X_ONE=two words, bad name=1, SEYAL_FORGED=1, 9X=1, noequals"}),
+        json!({"key": "terminal.pane_env", "value": "X_ONE=two words, TERM_PROGRAM=custom, bad name=1, SEYAL_FORGED=1, 9X=1, noequals"}),
     );
     let sid = probe(Value::Null, "b");
-    wait_text(&f.rt, &sid, "b img=unset x=two words s=unset");
+    wait_text(&f.rt, &sid, "b img=unset tp=custom x=two words s=unset");
     // A variable the pane sets itself is never replaced.
-    let sid = probe(json!({"X_ONE": "mine"}), "c");
-    wait_text(&f.rt, &sid, "c img=unset x=mine s=unset");
+    let sid = probe(json!({"X_ONE": "mine", "TERM_PROGRAM": "mine"}), "c");
+    wait_text(&f.rt, &sid, "c img=unset tp=mine x=mine s=unset");
     // Empty adds nothing.
     ok(
         &f.rt,
@@ -349,7 +349,10 @@ fn panes_start_with_the_pane_environment_setting_and_their_own_variables_win() {
         json!({"key": "terminal.pane_env", "value": ""}),
     );
     let sid = probe(Value::Null, "d");
-    wait_text(&f.rt, &sid, "d img=unset x=unset s=unset");
+    wait_text(&f.rt, &sid, "d img=unset tp=");
+    // (What the test runner's own terminal exports is not ours to assert; the default is not added.)
+    assert!(!text(&f.rt, &sid).contains("d img=unset tp=ghostty"));
+    assert!(text(&f.rt, &sid).contains(" x=unset s=unset"));
 }
 
 fn tmp_sock(rt: Arc<Runtime>) -> PathBuf {
