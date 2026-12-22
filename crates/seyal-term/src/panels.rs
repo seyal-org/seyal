@@ -744,8 +744,8 @@ fn tree_order(agents: &mut [AgentNode]) -> Vec<usize> {
     order.into_iter().map(|(i, _)| i).collect()
 }
 
-/// What the Processes group lists: what an agent started (a process of an agent's pane, or a job Core
-/// attributes to an agent's pane), each agent's rows together in the agents' sidebar
+/// What the Processes group lists: what an agent started (a process of an agent's pane; a job only if Core
+/// names its agent, which today it never does), each agent's rows together in the agents' sidebar
 /// order, with its background shells folded into one counted row so they do not drown servers,
 /// language servers and watchers. What a shell is is the icon manifest's call.
 fn owned_processes(all: &[BgItem], agents: &[AgentNode], tree: &[usize]) -> Vec<BgItem> {

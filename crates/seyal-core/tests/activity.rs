@@ -434,72 +434,11 @@ fn the_cap_keeps_an_agents_processes_ahead_of_a_tabs_own() {
     }
 }
 
-#[test]
-fn a_job_started_from_an_agents_pane_names_that_agent_and_a_persons_own_job_names_none() {
-    let rt = Runtime::new();
-    let started = rt
-        .call(
-            "agent.start",
-            json!({"kind":"worker","name":"own","placement":"tab","argv":["sleep","371"]}),
-        )
-        .unwrap();
-    let (session, pane) = (
-        started["session"].as_str().unwrap().to_owned(),
-        started["pane"].as_str().unwrap().to_owned(),
-    );
-    // What a connection from inside that pane carries (the server stamps it from where the peer
-    // process runs); only the pane is confined there, the job itself is a plain call.
-    let inside = json!({"client":"c9","origin":"socket","session":session,"pane":pane});
-    let agents_job = seyal_core::runtime::state::with_ctx(inside, || {
-        rt.call("job.start", json!({"argv":["sleep","372"]}))
-    })
-    .unwrap();
-    let persons_job = rt
-        .call("job.start", json!({"argv":["sleep","373"]}))
-        .unwrap();
-    let s = rt
-        .call("activity.state", json!({"processes":false}))
-        .unwrap();
-    let job = |id: &serde_json::Value| {
-        s["background"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|b| b["kind"] == "job" && b["id"] == *id)
-            .cloned()
-            .unwrap_or_else(|| panic!("job {id} not listed: {s}"))
-    };
-    let mine = job(&agents_job["job"]);
-    assert_eq!(mine["agent"], "own", "{mine}");
-    assert_eq!(mine["pane"], pane.as_str());
-    assert!(
-        mine["workspace"].is_string() && mine["tab"].is_string(),
-        "{mine}"
-    );
-    let theirs = job(&persons_job["job"]);
-    assert!(
-        theirs["agent"].is_null(),
-        "a person's job has no agent: {theirs}"
-    );
-    assert!(theirs["pane"].is_null(), "{theirs}");
-    // Core's cap keeps the agent's job ahead of the person's, jobs ahead of processes.
-    rt.call(
-        "settings.set",
-        json!({"key":"activity.max_items","value":1}),
-    )
-    .unwrap();
-    let s = rt
-        .call("activity.state", json!({"processes":false}))
-        .unwrap();
-    assert_eq!(s["background"].as_array().unwrap().len(), 1);
-    assert_eq!(s["background"][0]["agent"], "own", "{s}");
-}
-
 /// Over the real socket. A program inside an agent's pane holds a pane credential (read and
 /// input only, whatever it presents), so Core refuses its `job.start`: no job is attributed to the
 /// pane's agent, and none is listed. A client outside every pane may start one, and it names no
-/// agent. (An agent's job therefore only reaches the list through a grant that may start jobs;
-/// the context stamping itself is covered by the test above.)
+/// agent. (Core has no identity for a job's starter that a real path could set: a confined
+/// caller may not call `job.start`, and a grant that may carries no pane. So a job names no agent.)
 #[test]
 fn over_the_socket_a_pane_program_cannot_start_a_job_and_an_outside_client_names_no_agent() {
     let rt = Runtime::new();

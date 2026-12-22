@@ -16,7 +16,7 @@ without being the thing you look at: managed jobs and processes left running by 
   agent's hooks would report them through the proposed `agent.subagent {event: start|stop, id, kind?}` (**Not in release 2026.12.16**) (`seyalctl agent subagent
   start|stop` reads the hook's JSON on stdin; `hooks.install` adds the entries). A claim, shown as such,
   bounded per agent (64) and dropped when the agent's session ends.
-- **Background:** (a) managed jobs, `job.list` state `running`, labelled with `started_by` (client and origin, and, additively, the `session` and `pane` the request acted for when it was narrowed to one pane or came from a program running in one; the job row then names that pane's `agent`, `tab` and `workspace`; work receipts' `started_by` and `ended_by` carry the same two fields);
+- **Background:** (a) managed jobs, `job.list` state `running`, labelled with `started_by`;
   (b) the foreground program of each pane (`foreground:true`): the leader of the terminal's
   foreground group when it is not the shell, not an interactive shell, not ignored, and has run
   `activity.min_age_secs` (default 2, **Not in release 2026.12.16**) so instant commands never flicker; a pane whose own command is
