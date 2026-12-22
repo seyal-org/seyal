@@ -165,8 +165,7 @@ pub(super) fn bundle(rt: &Arc<Runtime>, p: &Value) -> CallResult {
             "give an absolute path and confirm:true to write the bundle",
         ));
     }
-    let (text, doc) =
-        build(rt, &budgets_for(to_file, Budgets::INLINE)).map_err(|m| err("too_large", m))?;
+    let (text, doc) = build(rt, &budgets_for(to_file, Budgets::INLINE))?;
     match p["path"].as_str() {
         Some(path) => {
             crate::private::write_durable(std::path::Path::new(path), text.as_bytes())
@@ -178,7 +177,10 @@ pub(super) fn bundle(rt: &Arc<Runtime>, p: &Value) -> CallResult {
 }
 
 /// The redacted bundle text and its parsed document, within `budgets`.
-pub(super) fn build(rt: &Arc<Runtime>, budgets: &Budgets) -> Result<(String, Value), String> {
+pub(super) fn build(
+    rt: &Arc<Runtime>,
+    budgets: &Budgets,
+) -> Result<(String, Value), crate::runtime::ErrorBody> {
     let literals = rt.redactions();
     let health = rt.call("core.health", json!({})).unwrap_or(Value::Null);
     let mut settings = rt.call("settings.list", json!({})).unwrap_or(Value::Null);
@@ -259,10 +261,13 @@ pub(super) fn build(rt: &Arc<Runtime>, budgets: &Budgets) -> Result<(String, Val
             return Ok((text, parsed));
         }
         if is_empty(&doc) {
-            return Err(format!(
-                "the bundle is {} bytes with every list section empty, over its {} byte limit: the fixed fields (health, version, platform) are too large",
-                text.len(),
-                budgets.total
+            return Err(err(
+                "too_large",
+                format!(
+                    "the bundle is {} bytes with every list section empty, over its {} byte limit: the fixed fields (health, version, platform) are too large",
+                    text.len(),
+                    budgets.total
+                ),
             ));
         }
         halve(&mut doc);
@@ -407,7 +412,7 @@ mod tests {
             ..Budgets::INLINE
         };
         let e = build(&rt, &none).unwrap_err();
-        assert!(e.contains("fixed fields"), "{e}");
+        assert!(e.message.contains("fixed fields"), "{}", e.message);
         let _ = rt.shutdown(std::time::Duration::from_secs(1));
     }
 }
