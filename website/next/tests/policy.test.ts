@@ -170,6 +170,22 @@ describe('emitSite', () => {
   });
 });
 
+describe('duplicate not-found exports', () => {
+  it('removes /404/ and /_not-found/ so only 404.html answers unknown paths', () => {
+    const root = mkdtempSync(join(tmpdir(), 'seyal-404-'));
+    const outDir = join(root, 'out');
+    for (const d of ['404', '_not-found']) {
+      mkdirSync(join(outDir, d), { recursive: true });
+      writeFileSync(join(outDir, d, 'index.html'), '<html><head></head></html>');
+    }
+    writeFileSync(join(outDir, '404.html'), '<html><head></head></html>');
+    emitSite({ ...fixture, redirects: [], outDir, deployDir: join(root, 'deploy'), hostTarget: 'generic' });
+    expect(existsSync(join(outDir, '404.html'))).toBe(true);
+    expect(existsSync(join(outDir, '404'))).toBe(false);
+    expect(existsSync(join(outDir, '_not-found'))).toBe(false);
+  });
+});
+
 describe('policy data', () => {
   it('has redirects that are well-formed site paths', () => {
     for (const r of REDIRECTS) {

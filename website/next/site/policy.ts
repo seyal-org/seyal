@@ -43,6 +43,13 @@ export type CspOptions = {
 };
 
 /**
+ * Styles: `style-src 'self'` also forbids `style="..."` attributes present in the HTML. Decision (slice 2):
+ * keep it, with no unsafe-inline or unsafe-hashes. Components render their final state from CSS classes and
+ * never rely on a server-rendered style attribute; runtime values are set by client code through the CSSOM
+ * (`element.style`, custom properties), which the CSP does not restrict. Motion components must follow this.
+ */
+
+/**
  * Directives that do not depend on the page, split from `script-src` which carries per-page hashes.
  * Header-capable hosts also send these (plus frame-ancestors) as a response header, so the browser
  * enforces the intersection of header and meta policy.

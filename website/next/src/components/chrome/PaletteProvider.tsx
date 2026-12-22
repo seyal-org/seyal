@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  Component,
   Suspense,
   createContext,
   lazy,
@@ -15,7 +16,25 @@ import {
 
 // The dialog and its sources load on first open (or on pointer/focus of the trigger), not with the page.
 const loadPalette = () => import('./Palette');
-const Palette = lazy(loadPalette);
+// React caches a rejected lazy import, so a retry after a failed load needs a fresh lazy component.
+let Palette = lazy(loadPalette);
+const resetPalette = () => {
+  Palette = lazy(loadPalette);
+};
+
+/** Turns a failed chunk load into a callback instead of a blank page. */
+class LoadBoundary extends Component<{ onError: () => void; children: ReactNode }, { failed: boolean }> {
+  override state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  override componentDidCatch() {
+    this.props.onError();
+  }
+  override render() {
+    return this.state.failed ? null : this.props.children;
+  }
+}
 
 type PaletteApi = { readonly open: () => void; readonly prefetch: () => void };
 const PaletteContext = createContext<PaletteApi | null>(null);
@@ -39,6 +58,7 @@ export function isTypingTarget(target: EventTarget | null): boolean {
  */
 export function PaletteProvider({ children }: { children: ReactNode }) {
   const [isOpen, setOpen] = useState(false);
+  const [failed, setFailed] = useState(false);
   const opener = useRef<HTMLElement | null>(null);
 
   const open = useCallback(() => {
@@ -46,11 +66,21 @@ export function PaletteProvider({ children }: { children: ReactNode }) {
     setOpen(true);
   }, []);
   const close = useCallback(() => setOpen(false), []);
+  const onLoadError = useCallback(() => {
+    resetPalette();
+    setOpen(false);
+    setFailed(true);
+  }, []);
   const prefetch = useCallback(() => void loadPalette(), []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'k') {
+      if (e.isComposing) return;
+      if (e.key === 'Escape' && isOpen) {
+        // Also covers the moment the chunk is still loading and the dialog cannot handle keys yet.
+        e.preventDefault();
+        close();
+      } else if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         if (isOpen) close();
         else open();
@@ -67,21 +97,39 @@ export function PaletteProvider({ children }: { children: ReactNode }) {
     if (!isOpen) return;
     const root = document.getElementById('site-root');
     root?.setAttribute('inert', '');
+    // Scroll lock through an attribute and a stylesheet rule: the CSP forbids style attributes in markup.
+    document.documentElement.dataset.paletteOpen = '';
     return () => {
       root?.removeAttribute('inert');
+      delete document.documentElement.dataset.paletteOpen;
       const target = opener.current;
       if (target?.isConnected) target.focus();
     };
   }, [isOpen]);
+
+  // Interactive from here on: handlers are attached. Tests and scripts wait for this marker.
+  useEffect(() => {
+    document.documentElement.dataset.ready = '';
+  }, []);
 
   const api = useMemo<PaletteApi>(() => ({ open, prefetch }), [open, prefetch]);
   return (
     <PaletteContext.Provider value={api}>
       <div id="site-root">{children}</div>
       {isOpen && (
-        <Suspense fallback={null}>
-          <Palette onClose={close} />
-        </Suspense>
+        <LoadBoundary onError={onLoadError}>
+          <Suspense fallback={null}>
+            <Palette onClose={close} />
+          </Suspense>
+        </LoadBoundary>
+      )}
+      {failed && (
+        <div className="notice" role="alert">
+          Search could not load. Check your connection and try again.
+          <button type="button" onClick={() => setFailed(false)}>
+            Dismiss
+          </button>
+        </div>
       )}
     </PaletteContext.Provider>
   );

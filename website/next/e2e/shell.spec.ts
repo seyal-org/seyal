@@ -1,6 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
-import { storePrefs, watchViolations } from './helpers';
+import { gotoReady, reloadReady, storePrefs, watchViolations } from './helpers';
 
 const WIDTHS = [390, 1440] as const;
 const ROUTES = ['/', '/missing-page/'] as const;
@@ -9,31 +9,31 @@ test.describe('csp', () => {
   for (const route of ROUTES) {
     test(`no violations or console errors on ${route}, through palette and toggles`, async ({ page }) => {
       const watch = await watchViolations(page, route === '/' ? undefined : route);
-      await page.goto(route);
+      await gotoReady(page, route);
       await page.keyboard.press('Control+k');
       await expect(page.getByRole('dialog', { name: 'Jump to anything' })).toBeVisible();
       await page.keyboard.press('Escape');
       await page.getByRole('button', { name: 'Light theme' }).click();
       await page.getByRole('button', { name: 'Motion' }).click();
-      expect(await watch.violations()).toEqual([]);
+      await expect.poll(() => watch.violations()).toEqual([]);
       expect(watch.errors).toEqual([]);
     });
   }
 
   test('blocks an injected inline script', async ({ page }) => {
     const watch = await watchViolations(page);
-    await page.goto('/');
+    await gotoReady(page, '/');
     await page.evaluate(() => {
       const s = document.createElement('script');
       s.textContent = 'window.__pwned = true';
       document.head.appendChild(s);
     });
     expect(await page.evaluate(() => (window as unknown as { __pwned?: boolean }).__pwned)).toBeUndefined();
-    expect((await watch.violations()).some((v) => v.startsWith('script-src'))).toBe(true);
+    await expect.poll(async () => (await watch.violations()).some((v) => v.startsWith('script-src'))).toBe(true);
   });
 
   test('every page loads scripts from its own origin only', async ({ page }) => {
-    await page.goto('/');
+    await gotoReady(page, '/');
     const srcs = await page.$$eval('script[src]', (els) => els.map((e) => (e as HTMLScriptElement).src));
     for (const s of srcs) expect(new URL(s).origin).toBe(new URL(page.url()).origin);
   });
@@ -41,11 +41,11 @@ test.describe('csp', () => {
 
 test.describe('theme and motion', () => {
   test('persist across reloads', async ({ page }) => {
-    await page.goto('/');
+    await gotoReady(page, '/');
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
     await page.getByRole('button', { name: 'Light theme' }).click();
     await page.getByRole('button', { name: 'Motion' }).click();
-    await page.reload();
+    await reloadReady(page);
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
     await expect(page.locator('html')).toHaveAttribute('data-motion', 'off');
     await expect(page.getByRole('button', { name: 'Light theme' })).toHaveAttribute('aria-pressed', 'true');
@@ -70,10 +70,10 @@ test.describe('theme and motion', () => {
   test('motion follows the OS setting until the visitor chooses', async ({ browser }) => {
     const ctx = await browser.newContext({ reducedMotion: 'reduce' });
     const page = await ctx.newPage();
-    await page.goto('/');
+    await gotoReady(page, '/');
     await expect(page.locator('html')).toHaveAttribute('data-motion', 'off');
     await page.getByRole('button', { name: 'Motion' }).click();
-    await page.reload();
+    await reloadReady(page);
     await expect(page.locator('html')).toHaveAttribute('data-motion', 'on');
     await ctx.close();
   });
@@ -81,7 +81,7 @@ test.describe('theme and motion', () => {
 
 test.describe('palette', () => {
   test('opens, filters, navigates with the keyboard, closes and returns focus', async ({ page }) => {
-    await page.goto('/security/');
+    await gotoReady(page, '/security/');
     const pill = page.getByRole('banner').getByRole('button', { name: 'Search', exact: true });
     await pill.focus();
     await page.keyboard.press('Enter');
@@ -99,8 +99,17 @@ test.describe('palette', () => {
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Seyal');
   });
 
+  test('a page that is not built yet ends on the 404 page, not a blank screen', async ({ page }) => {
+    await gotoReady(page, '/');
+    await page.keyboard.press('Control+k');
+    await page.getByRole('combobox').fill('features');
+    await page.keyboard.press('Enter');
+    await expect(page).toHaveURL(/\/features\/$/);
+    await expect(page.getByRole('heading', { level: 1, name: 'Page not found' })).toBeVisible();
+  });
+
   test('keeps Tab inside the dialog', async ({ page }) => {
-    await page.goto('/');
+    await gotoReady(page, '/');
     await page.keyboard.press('Control+k');
     await expect(page.getByRole('combobox')).toBeFocused();
     for (let i = 0; i < 5; i += 1) {
@@ -112,7 +121,7 @@ test.describe('palette', () => {
 
 test.describe('keyboard and structure', () => {
   test('skip link is the first stop and moves focus to main', async ({ page }) => {
-    await page.goto('/');
+    await gotoReady(page, '/');
     await page.keyboard.press('Tab');
     const skip = page.getByRole('link', { name: 'Skip to content' });
     await expect(skip).toBeFocused();
@@ -122,7 +131,7 @@ test.describe('keyboard and structure', () => {
   });
 
   test('every control is reachable by keyboard alone and shows a focus ring', async ({ page }) => {
-    await page.goto('/');
+    await gotoReady(page, '/');
     const seen: string[] = [];
     for (let i = 0; i < 14; i += 1) {
       await page.keyboard.press('Tab');
@@ -139,7 +148,7 @@ test.describe('keyboard and structure', () => {
   });
 
   test('has landmarks, lang, one h1 and a build pin', async ({ page }) => {
-    await page.goto('/');
+    await gotoReady(page, '/');
     await expect(page.locator('html')).toHaveAttribute('lang', 'en');
     for (const role of ['banner', 'main', 'contentinfo'] as const) await expect(page.getByRole(role)).toHaveCount(1);
     await expect(page.getByRole('navigation', { name: 'Primary' })).toBeVisible();
@@ -150,7 +159,7 @@ test.describe('keyboard and structure', () => {
 
   test('targets are at least 44px and nothing overflows at 390px', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto('/');
+    await gotoReady(page, '/');
     const names = ['Seyal home', 'Features', 'Docs', 'Download', 'Search', 'Light theme', 'Motion'];
     for (const name of names) {
       const box = await page.getByRole(name === 'Search' || name.includes('theme') || name === 'Motion' ? 'button' : 'link', { name, exact: true }).first().boundingBox();
@@ -163,7 +172,7 @@ test.describe('keyboard and structure', () => {
 
 test.describe('404', () => {
   test('serves the not-found page with status 404, noindex and a way out', async ({ page }) => {
-    const res = await page.goto('/no/such/page/');
+    const res = await gotoReady(page, '/no/such/page/');
     expect(res?.status()).toBe(404);
     await expect(page.getByRole('heading', { level: 1, name: 'Page not found' })).toBeVisible();
     const robots = await page.locator('meta[name=robots]').evaluateAll((els) => els.map((e) => e.getAttribute('content')));
@@ -180,7 +189,7 @@ test.describe('axe', () => {
         test(`${route} ${theme} ${width}px has no violations`, async ({ page }) => {
           await storePrefs(page, { theme });
           await page.setViewportSize({ width, height: 900 });
-          await page.goto(route);
+          await gotoReady(page, route);
           await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
           const result = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
           expect(result.violations).toEqual([]);
@@ -192,7 +201,7 @@ test.describe('axe', () => {
   for (const theme of ['dark', 'light']) {
     test(`palette open has no violations (${theme})`, async ({ page }) => {
       await storePrefs(page, { theme });
-      await page.goto('/');
+      await gotoReady(page, '/');
       await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
       await page.keyboard.press('Control+k');
       await expect(page.getByRole('combobox')).toBeFocused();

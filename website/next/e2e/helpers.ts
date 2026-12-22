@@ -35,3 +35,18 @@ export async function storePrefs(page: Page, prefs: { theme?: string; motion?: s
     if (p.motion) localStorage.setItem('seyal.motion', p.motion);
   }, prefs);
 }
+
+/**
+ * Navigate and wait until React has attached its handlers (the provider sets `data-ready` on <html>).
+ * Keys and clicks sent earlier are lost, which made these tests flaky.
+ */
+export async function gotoReady(page: Page, url: string) {
+  const response = await page.goto(url);
+  await page.locator('html[data-ready]').waitFor({ state: 'attached' });
+  return response;
+}
+
+export async function reloadReady(page: Page) {
+  await page.reload();
+  await page.locator('html[data-ready]').waitFor({ state: 'attached' });
+}

@@ -48,14 +48,24 @@ are `'self'` only), writes meta-refresh stubs for `REDIRECTS`, and writes the fi
 |---|---|
 | `generic`, `github-pages` (default) | meta CSP and redirect stubs only |
 | `cloudflare`, `netlify` | `out/_headers`, `out/_redirects` |
-| `vercel` | `deploy/vercel.json` |
+| `vercel` | `deploy/vercel.json`; copy it to the Vercel project root as `vercel.json` (the directory Vercel treats as the project, which is `website/` after cutover) |
 | `nginx` | `deploy/nginx.conf` (include in a `server` block; with `BASE_PATH` map `out/` to that path) |
 
 Meta CSP cannot carry `frame-ancestors`, `report-uri` or `sandbox`. Header-capable hosts therefore also send
 `frame-ancestors 'none'` and the page-independent directives as a header (the browser applies both policies).
 GitHub Pages cannot send headers, so clickjacking protection is unavailable there; the site has no state-changing
-actions. HTML cache rules are left to each host's default (revalidate); `_next/static/` is immutable.
+actions. `postbuild` removes the duplicate `/404/` and `/_not-found/` exports so only `404.html` answers unknown paths (with status 404 and `noindex`). HTML cache rules are left to each host's default (revalidate); `_next/static/` is immutable.
 Golden files for every format are in `tests/golden/`; change them only by running `npx vitest -u` and reviewing the diff.
+
+### Inline styles and motion components (note for slice 4)
+
+The policy has `style-src 'self'`, which also blocks `style="..."` attributes that arrive in the HTML markup.
+Scripts may still set styles through the CSSOM (`element.style`, which is what React and Motion do after hydration),
+and the CSP allows that. Decision: keep the strict policy, no `unsafe-hashes` or `unsafe-inline`. Components must
+render their final, readable state from CSS classes and never depend on a server-rendered `style` attribute; values
+that change at runtime are set through CSSOM or custom properties from client code. A component that needs an
+initial inline style in the HTML must be changed, not the policy. The e2e CSP test must cover each new animated
+island. This is recorded in `site/policy.ts` as well.
 
 ## End-to-end tests (Playwright)
 
@@ -68,7 +78,7 @@ npm run e2e
 They cover theme and motion toggles, a no-flash check with all framework scripts blocked, palette keyboard use,
 zero `securitypolicyviolation` events and an injected-script block, the skip link, the 404 page, target sizes at
 390 px, and `@axe-core/playwright` (WCAG 2.x A/AA and 2.2 AA tags) on home and 404 in both themes at 390 and 1440 px.
-This is axe plus keyboard checks only; no screen-reader qualification. They are not wired into CI yet.
+This is axe plus keyboard checks only; no screen-reader qualification. CI runs them in the non-required `site-e2e` job (`.github/workflows/ci.yml`) and `make site-next-check` runs them too. Tests wait for `<html data-ready>`, which the palette provider sets once React has attached its handlers.
 
 ## Checks
 
@@ -89,7 +99,7 @@ LGPL libvips binaries that `next` lists are covered there).
 
 ## JS size budget
 
-`size-baseline.json` holds the limits: 146,000 B gzip of shared framework JS (raised from 140,000 in slice 2: the layout now carries the title bar, palette trigger, preferences and `MotionConfig`; measured 142,435) (what every route loads)
+`size-baseline.json` holds the limits: 143,000 B gzip of shared framework JS (raised from 140,000 in slice 2; measured 142,662). The root layout now carries `next/link` (client navigation and prefetch, about 2.8 KB), the title bar, preferences and the palette trigger. `MotionConfig` is only about 0.2 KB. Raising it again needs a PR that says why (what every route loads)
 and 35,000 B gzip of route-specific JS (including inline scripts) for every route in `out/`. Measured
 values for turbopack and webpack are recorded beside them. Raising either limit needs a PR that
 edits the numbers and states why. Chunks loaded later (dynamic imports) do not appear in the HTML and

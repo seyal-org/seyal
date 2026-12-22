@@ -83,6 +83,44 @@ jobs:
           npm run build
           npm run size
 
+  site-e2e:
+    # Browser checks for website/next (not deployed, not a required check): CSP, keyboard, palette, axe.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+      SITE_URL: http://127.0.0.1:8768
+      CI: "true"
+    defaults:
+      run:
+        working-directory: website/next
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: website/next/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('website/next/package-lock.json') }}
+      - run: npx playwright install --with-deps chromium
+      - run: npm run build
+      - run: npm run e2e
+      - if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: site-e2e-report
+          path: |
+            website/next/playwright-report
+            website/next/test-results
+          retention-days: 7
+
   security:
     uses: ./.github/workflows/ci-security.yml
     permissions:

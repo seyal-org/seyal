@@ -2,7 +2,7 @@
 // `emitSite` that walks out/. Kept dependency-free (Node built-ins only) so scripts/postbuild.mjs can run
 // it directly and vitest can golden-test every format.
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import {
   HSTS,
@@ -175,6 +175,11 @@ export function emitSite(i: EmitSiteInput): EmitSiteResult {
     write(path, redirectStub({ to: target, canonical: `${i.siteUrl}${target}` }));
     return path;
   });
+  // Next also exports the not-found page as /404/ and /_not-found/, which hosts would serve with status 200.
+  // Hosts serve 404.html with status 404 for every unknown path, so the extra copies are removed.
+  if (existsSync(join(i.outDir, '404.html'))) {
+    for (const dir of ['404', '_not-found']) rmSync(join(i.outDir, dir), { recursive: true, force: true });
+  }
   const stubSet = new Set(stubs);
   let pages = 0;
   for (const file of walk(i.outDir).filter((f) => f.endsWith('.html') && !stubSet.has(f))) {

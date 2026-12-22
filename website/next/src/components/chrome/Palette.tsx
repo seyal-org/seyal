@@ -56,6 +56,8 @@ export default function Palette({ onClose, sources = DEFAULT_SOURCES }: Props) {
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    // Keys while an input method is composing belong to the composition (Enter confirms a candidate).
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     if (e.key === 'Escape') {
       e.preventDefault();
       onClose();

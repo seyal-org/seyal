@@ -63,6 +63,11 @@ html {
   color: var(--text-primary);
   -webkit-text-size-adjust: 100%;
   scroll-padding-top: 80px;
+  scrollbar-gutter: stable;
+}
+
+html[data-palette-open] {
+  overflow: hidden;
 }
 
 body {
@@ -154,4 +159,32 @@ html[data-motion='off'] *::after {
   :root {
     --line: rgb(128 128 128 / 70%);
   }
+}
+
+.notice {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  z-index: 90;
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  max-width: calc(100% - 28px);
+  padding: 10px 14px;
+  background: var(--surface-raised);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  font-size: 0.9rem;
+}
+
+.notice button {
+  font: inherit;
+  min-height: 44px;
+  padding: 0 14px;
+  color: var(--text-primary);
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  cursor: pointer;
 }

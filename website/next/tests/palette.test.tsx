@@ -145,4 +145,58 @@ describe('palette', () => {
     await user.click(screen.getByRole('option', { name: /Security/ }));
     expect(push).toHaveBeenCalledWith('/security/');
   });
+
+  it('ignores Ctrl+Shift+K and slash in textareas and contenteditable', async () => {
+    setup();
+    fireEvent.keyDown(document.body, { key: 'K', ctrlKey: true, shiftKey: true });
+    const area = document.createElement('textarea');
+    const editable = document.createElement('div');
+    editable.contentEditable = 'true';
+    // jsdom does not implement isContentEditable; model what browsers report.
+    Object.defineProperty(editable, 'isContentEditable', { value: true });
+    document.body.append(area, editable);
+    fireEvent.keyDown(area, { key: '/' });
+    fireEvent.keyDown(editable, { key: '/' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    area.remove();
+    editable.remove();
+  });
+
+  it('does not act on keys that belong to an input method composition', async () => {
+    const user = userEvent.setup();
+    setup();
+    fireEvent.keyDown(document.body, { key: '/' });
+    const combo = await screen.findByRole('combobox');
+    await user.type(combo, 'sec');
+    await waitFor(() => expect(screen.getAllByRole('option')).toHaveLength(1));
+    fireEvent.keyDown(combo, { key: 'Enter', keyCode: 229, isComposing: true });
+    expect(push).not.toHaveBeenCalled();
+    fireEvent.keyDown(combo, { key: 'Enter' });
+    expect(push).toHaveBeenCalledWith('/security/');
+  });
+
+  it('locks page scroll while open and restores it on close', async () => {
+    setup();
+    const html = document.documentElement;
+    expect(html).not.toHaveAttribute('data-palette-open');
+    fireEvent.keyDown(document.body, { key: '/' });
+    await dialog();
+    expect(html).toHaveAttribute('data-palette-open');
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    await waitFor(() => expect(html).not.toHaveAttribute('data-palette-open'));
+  });
+
+  it('marks the page ready once handlers are attached', () => {
+    delete document.documentElement.dataset.ready;
+    setup();
+    expect(document.documentElement).toHaveAttribute('data-ready');
+  });
+
+  it('Escape right after opening (chunk may still be loading) leaves the page usable', async () => {
+    setup();
+    fireEvent.keyDown(document.body, { key: '/' });
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(document.getElementById('site-root')).not.toHaveAttribute('inert');
+  });
 });

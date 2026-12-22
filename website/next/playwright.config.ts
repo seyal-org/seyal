@@ -10,8 +10,9 @@ export default defineConfig({
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,
-  reporter: [['list']],
+  reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : [['list']],
   use: {
+    trace: 'retain-on-failure',
     baseURL: `http://127.0.0.1:${port}`,
     ...(channel ? { channel } : {}),
   },
