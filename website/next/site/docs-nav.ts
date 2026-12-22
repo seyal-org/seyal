@@ -3,12 +3,12 @@
 // home is the empty slug ''. A test fails when a docs file is missing here or an entry has no file.
 // Kept apart from site/nav.ts so the title bar, footer and palette (every route) do not carry it.
 
-export type DocsGroup = { readonly label: string; readonly items: readonly string[] };
+export type DocsGroup = { readonly label: string; readonly items: readonly string[]; /** Shown instead of `label` when the same words head another list (the Start here shortcuts). */ readonly display?: string };
 
 export const DOCS_HOME = '';
 
 export const DOCS_SIDEBAR: readonly DocsGroup[] = [
-  { label: 'Start here', items: ['start/overview', 'start/install', 'start/quick-start', 'start/concepts', 'start/keyboard'] },
+  { label: 'Start here', display: 'Start', items: ['start/overview', 'start/install', 'start/quick-start', 'start/concepts', 'start/keyboard'] },
   {
     label: 'Use Seyal',
     items: [

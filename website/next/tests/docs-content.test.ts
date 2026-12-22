@@ -53,7 +53,7 @@ describe('docs sidebar (site/docs-nav.ts)', () => {
   it('has no entry without a file (an extra entry fails here)', () => {
     expect(inNav.filter((s) => !onDisk.includes(s))).toEqual([]);
   });
-  it('lists nothing twice and keeps the Starlight groups in order', () => {
+  it('lists nothing twice and keeps the Starlight groups in order (labels and items)', () => {
     expect(new Set(inNav).size).toBe(inNav.length);
     expect(DOCS_SIDEBAR.map((g) => g.label)).toEqual(['Start here', 'Use Seyal', 'Agents', 'Configure', 'Reference', 'Build for Seyal', 'Help']);
   });

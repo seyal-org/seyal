@@ -9,6 +9,8 @@ const config: NextConfig = {
   trailingSlash: true,
   images: { unoptimized: true },
   ...(env.basePath === '' ? {} : { basePath: env.basePath }),
+  // Read by the search palette to find /pagefind/ under the base path.
+  env: { NEXT_PUBLIC_BASE_PATH: env.basePath },
   productionBrowserSourceMaps: false,
   reactStrictMode: true,
   poweredByHeader: false,

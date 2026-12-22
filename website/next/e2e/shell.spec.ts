@@ -93,7 +93,8 @@ test.describe('palette', () => {
 
     await page.keyboard.press('/');
     await combo.fill('home');
-    await expect(page.getByRole('option')).toHaveCount(1);
+    // Docs search may add results below the page match; the page match itself is exactly one.
+    await expect(page.getByRole('option', { name: /^Home/ })).toHaveCount(1);
     await page.keyboard.press('Enter');
     await expect(page).toHaveURL(/127\.0\.0\.1:\d+\/$/);
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('The terminal that keeps your work running.');

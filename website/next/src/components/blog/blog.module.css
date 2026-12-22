@@ -1,0 +1,101 @@
+.wrap {
+  max-width: 46rem;
+  margin: 0 auto;
+  padding: 28px var(--pad) 64px;
+}
+
+.wrap > h1 {
+  font-size: clamp(1.9rem, 4vw, 2.6rem);
+}
+
+.lead {
+  margin: 10px 0 24px;
+  color: var(--text-secondary);
+}
+
+.card {
+  padding: 18px 20px;
+  background: var(--surface-card);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+}
+
+.featured {
+  padding: clamp(20px, 4vw, 32px);
+}
+
+.card h2 {
+  margin: 4px 0 8px;
+  font-size: 1.2rem;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+}
+
+.card.featured h2 {
+  font-size: clamp(1.4rem, 3vw, 1.9rem);
+}
+
+.card h2 a {
+  color: var(--text-primary);
+  text-decoration: none;
+}
+
+.card h2 a:hover {
+  text-decoration: underline;
+}
+
+.card p:last-child {
+  color: var(--text-secondary);
+}
+
+.meta {
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+}
+
+.list {
+  display: grid;
+  gap: 12px;
+  margin: 16px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.post h1 {
+  font-size: clamp(1.9rem, 4vw, 2.6rem);
+  line-height: 1.12;
+  letter-spacing: -0.03em;
+}
+
+.byline {
+  margin: 12px 0 4px;
+  font-size: 0.9rem;
+  color: var(--text-secondary);
+}
+
+.pin {
+  margin: 0 0 24px;
+  font-size: 0.9rem;
+  color: var(--text-secondary);
+}
+
+.sources {
+  margin-top: 40px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.sources h2 {
+  font-size: 1.05rem;
+  margin: 0 0 8px;
+}
+
+.sources ul {
+  margin: 0;
+  padding-inline-start: 1.2rem;
+}
+
+.sources li {
+  margin: 4px 0;
+  overflow-wrap: anywhere;
+}

@@ -38,10 +38,19 @@ export default function Palette({ onClose, sources = DEFAULT_SOURCES }: Props) {
 
   useEffect(() => {
     let stale = false;
-    void Promise.all(sources.map((s) => s.search(query))).then((groups) => {
-      if (stale) return;
-      setResults(groups.flat().slice(0, 40));
-      setActive(0);
+    // Each source shows its results as soon as it answers (pages at once; docs search after its index loads),
+    // in source order, so a slow source never holds back or reorders what is already listed.
+    const groups: PaletteResult[][] = sources.map(() => []);
+    sources.forEach((source, n) => {
+      void Promise.resolve(source.search(query)).then(
+        (found) => {
+          if (stale) return;
+          groups[n] = found;
+          setResults(groups.flat().slice(0, 40));
+          if (n === 0) setActive(0);
+        },
+        () => undefined,
+      );
     });
     return () => {
       stale = true;

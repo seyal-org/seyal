@@ -22,6 +22,7 @@ export default defineConfig({
     command: 'node scripts/preview.mjs',
     env: { PORT: String(port) },
     url: `http://127.0.0.1:${port}/`,
-    reuseExistingServer: !process.env.CI,
+    // E2E_NO_REUSE=1 always starts a fresh server (parallel agents use their own ports).
+    reuseExistingServer: !process.env.CI && !process.env.E2E_NO_REUSE,
   },
 });

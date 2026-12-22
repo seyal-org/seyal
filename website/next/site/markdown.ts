@@ -2,7 +2,7 @@
 //   remark-parse, remark-gfm, remark-directive (Starlight asides become <aside class="callout">),
 //   remark-rehype + rehype-raw (docs hold a few raw <div class> wrappers), rehype-slug (heading ids equal
 //   the ones Starlight produced; checked against a scratch Astro build), rehype-autolink-headings, Shiki.
-import type { Element, ElementContent, Nodes, Root as HastRoot } from 'hast';
+import type { Element, Nodes, Root as HastRoot } from 'hast';
 import type { Parent, PhrasingContent, Root as MdastRoot, RootContent } from 'mdast';
 import rehypeAutolinkHeadings from 'rehype-autolink-headings';
 import rehypeRaw from 'rehype-raw';
@@ -112,7 +112,8 @@ function rehypeSite(opts: RenderOptions, headings: Heading[]): Plugin<[], HastRo
       t.parent.children[t.index] = {
         type: 'element',
         tagName: 'div',
-        properties: { className: ['table-scroll'], role: 'region', tabIndex: 0, ariaLabel: 'Scrollable table' },
+        // Focusable so the keyboard can scroll a wide table. No region role: many tables on a page would repeat one label.
+        properties: { className: ['table-scroll'], tabIndex: 0 },
         children: [table],
       };
     }

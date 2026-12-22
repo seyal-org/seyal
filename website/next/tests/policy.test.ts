@@ -128,6 +128,31 @@ describe('golden files per host format', () => {
   });
 });
 
+describe('legacy docs redirects in every host format (golden)', () => {
+  const real: EmitInput = { siteUrl: 'https://example.org', basePath: '/seyal', redirects: REDIRECTS };
+  it('_redirects (cloudflare, netlify)', async () => {
+    await expect(redirectsFile(real)).toMatchFileSnapshot(golden('redirects-legacy.txt'));
+  });
+  it('vercel.json', async () => {
+    await expect(vercelJson(real)).toMatchFileSnapshot(golden('vercel-legacy.json'));
+  });
+  it('nginx include', async () => {
+    await expect(nginxConf(real)).toMatchFileSnapshot(golden('nginx-legacy.conf'));
+  });
+  it('has 39 redirects, each also written as a meta-refresh stub', () => {
+    expect(REDIRECTS).toHaveLength(39);
+    const root = mkdtempSync(join(tmpdir(), 'seyal-legacy-'));
+    const outDir = join(root, 'out');
+    mkdirSync(outDir, { recursive: true });
+    writeFileSync(join(outDir, 'index.html'), '<html><head><meta charSet="utf-8"/></head></html>');
+    emitSite({ ...real, outDir, deployDir: join(root, 'deploy'), hostTarget: 'generic' });
+    for (const r of REDIRECTS) {
+      const stub = readFileSync(join(outDir, r.from, 'index.html'), 'utf8');
+      expect(stub).toContain(`content="0;url=/seyal${r.to}"`);
+    }
+  });
+});
+
 describe('emitSite', () => {
   function build(hostTarget: Parameters<typeof emitSite>[0]['hostTarget']) {
     const root = mkdtempSync(join(tmpdir(), 'seyal-emit-'));

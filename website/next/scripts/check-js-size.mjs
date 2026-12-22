@@ -51,7 +51,9 @@ function scriptsOf(htmlFile) {
   return { external: [...new Set(external)], legacy, inline };
 }
 
-const pages = walk(out).filter((f) => f.endsWith('.html')).sort();
+// Redirect stubs (meta refresh, no scripts) are not routes a visitor reads; they would empty the shared set.
+const isStub = (f) => /http-equiv="refresh"/i.test(readFileSync(f, 'utf8'));
+const pages = walk(out).filter((f) => f.endsWith('.html') && !isStub(f)).sort();
 if (pages.length === 0) throw new Error('no HTML pages in out/');
 const info = pages.map((f) => ({ route: `/${relative(out, f).split(sep).join('/').replace(/index\.html$/, '')}`, ...scriptsOf(f) }));
 const sizeOf = (p) => gz(readFileSync(join(out, p)));

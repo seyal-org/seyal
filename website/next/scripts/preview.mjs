@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 const out = join(dirname(fileURLToPath(import.meta.url)), '..', 'out');
 const base = process.env.BASE_PATH ?? '';
 const port = Number(process.env.PORT ?? 8767);
-const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.txt': 'text/plain; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png' };
+const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.txt': 'text/plain; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.md': 'text/markdown; charset=utf-8', '.xml': 'application/atom+xml; charset=utf-8', '.wasm': 'application/wasm', '.webmanifest': 'application/manifest+json', '.pagefind': 'application/octet-stream' };
 
 if (!existsSync(join(out, 'index.html'))) { console.error('out/ is empty: run npm run build first'); process.exit(1); }
 

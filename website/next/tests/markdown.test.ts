@@ -71,7 +71,7 @@ describe('structure', () => {
   });
   it('wraps tables in a focusable scroll region and code in a focusable pre without style attributes', async () => {
     const out = await html('| a | b |\n|---|---|\n| 1 | 2 |\n\n```sh\necho "x" # c\n```\n\n```json\n{"a": 1}\n```\n');
-    expect(out).toContain('<div class="table-scroll" role="region" tabindex="0" aria-label="Scrollable table"><table>');
+    expect(out).toContain('<div class="table-scroll" tabindex="0"><table>');
     expect(out).toContain('<pre class="code" tabindex="0" data-lang="sh">');
     expect(out).toContain('class="tk-comment"');
     expect(out).not.toMatch(/\sstyle=/);

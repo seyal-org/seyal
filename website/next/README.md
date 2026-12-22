@@ -102,6 +102,17 @@ that change at runtime are set through CSSOM or custom properties from client co
 initial inline style in the HTML must be changed, not the policy. The e2e CSP test must cover each new animated
 island. This is recorded in `site/policy.ts` as well.
 
+## Docs and blog (slice 7)
+
+- **Source.** Docs are only `website/src/content/docs/**/*.md`; blog posts are `website/src/content/blog/YYYY-MM-DD-slug.md`. Nothing is copied. `site/docs-content.ts` and `site/blog-content.ts` load them with strict zod schemas (`site/docs-schema.ts`, `site/blog-schema.ts`): an unknown key, a too-short description, a missing `sources` file or a draft flag set wrongly fails the build. Drafts never reach pages, the sitemap or feeds.
+- **Sidebar.** `site/docs-nav.ts` equals the Starlight sidebar (groups and order). A test fails when a file is missing from it or an entry has no file.
+- **Pipeline.** `site/markdown.ts` (unified, remark-gfm, remark-directive, rehype-raw, rehype-slug, rehype-autolink-headings, Shiki). Starlight asides become `<aside class="callout" role="note">`; heading ids equal Starlight's (a test compares them with a scratch Astro build: `ASTRO_DIST=<dir> npx vitest run`, or `website/dist` after `make docs-check`). Code uses classes, never `style` attributes.
+- **Why pre-rendered.** `npm run render` (run by `prebuild` and `predev`) writes `.content/*.json`; pages only read them. Bundling the unified/Shiki toolchain into the Next graph added 0.45 KB gz to the browser runtime of every route.
+- **Routes.** `/docs/<path>/`, `/blog/`, `/blog/<slug>/`, `/blog/feed.xml`. Legacy Starlight URLs redirect from `site/legacy-redirects.ts` (derived from the sidebar) through `site/policy.ts` to every host emitter and the meta-refresh stubs.
+- **Postbuild.** Copies `website/public/images` to `out/images`, writes `/raw/<path>.md` twins (same bytes as the old route; the only difference is the base-path prefix), then builds the Pagefind index. Search loads `/pagefind/pagefind.js` on the first typed query only. The page CSP allows `'wasm-unsafe-eval'` for Pagefind's WebAssembly (no eval, no inline script).
+- **Link check.** `node scripts/check-site-links.mjs --dir website/next/out --base "" --pending ...` (`--pending` lists routes later slices still build).
+- `next dev` does not serve `/images/`, `/raw/` or `/pagefind/`; use `npm run build && npm run preview`.
+
 ## End-to-end tests (Playwright)
 
 ```sh
