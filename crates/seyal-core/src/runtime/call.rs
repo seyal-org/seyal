@@ -310,10 +310,7 @@ impl Runtime {
                     let before = model.session_names.get(&a.session).cloned();
                     model
                         .rename_session(&a.session, &a.name)
-                        .map_err(|e| match e {
-                            LayoutError::NotFound(m) => err("not_found", m),
-                            LayoutError::Invalid(m) => err("invalid_params", m),
-                        })?;
+                        .map_err(LayoutError::into_error)?;
                     model.session_names.get(&a.session) != before.as_ref()
                 };
                 self.save_layout();
