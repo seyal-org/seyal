@@ -131,9 +131,9 @@ version = 1
 [palette]
 # Keep advanced commands visible in the command palette between openings (true or false)
 # keep_advanced = false
-# Command palette favorites: action ids (a variant as id#Title), comma separated, at most 20; listed first when nothing is typed, and an id that no longer exists is skipped (text)
+# Palette favorites: action ids, comma separated (at most 20) (text)
 # favorites = ""
-# Chord that adds the selected command palette row to favorites or takes it out, in normal form (modifiers in the order ctrl, alt, shift, cmd) (text)
+# Chord that toggles the selected palette row as a favorite (text)
 # favorite_key = "ctrl+d"
 
 [agents]
