@@ -317,6 +317,12 @@ impl Runtime {
                 .and_then(|c| Path::new(c).file_name())
                 .map(|n| n.to_string_lossy().into_owned());
             let pane_agent = agents_by_location.get(&(pane.as_str(), sid)).copied();
+            // Where an agent's process is now is part of where it works (its repository list).
+            if let (Some(a), Some(dir)) =
+                (pane_agent.and_then(|a| a["agent"].as_str()), &verified_dir)
+            {
+                self.note_agent_dir(a, sid, dir);
+            }
             let agent = pane_agent.map(|a| {
                 json!({"agent": a["agent"], "state": a["state"], "source": a["source"],
                     "message": a["reported_message"], "state_secs": a["state_secs"], "wait": a["wait"]})

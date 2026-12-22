@@ -651,7 +651,8 @@ impl Runtime {
                     "source": x["source"], "pane": x["pane"], "session": x["session"],
                     "workspace": x["workspace"], "tab": x["tab"]["id"], "parent": x["parent"],
                     "message": x["reported_message"], "unseen": unseen,
-                    "state_secs": x["state_secs"], "subagents": sub})
+                    "state_secs": x["state_secs"], "subagents": sub,
+                    "home": x["home"], "repos": x["repos"], "repos_more": x["repos_more"]})
             })
             .collect();
         // Needs the person first, then finished-unseen, then working, then the rest; ranked
