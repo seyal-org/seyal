@@ -58,30 +58,30 @@ impl Runtime {
     /// Kills every session's child and drops the sessions (their threads end and are joined by the
     /// drop, off this thread, so one stuck session cannot hold the shutdown past its bound).
     fn close_sessions(&self) -> usize {
-        let all: Vec<(String, Arc<Session>)> = {
+        // Closing sessions were cleaned up and counted when they closed: only their children are
+        // still to be killed here.
+        type Active = Vec<(String, Arc<Session>)>;
+        let (active, closing): (Active, Vec<Arc<Session>>) = {
             let mut m = self.sessions.locked();
-            let mut all = m.drain().collect::<Vec<_>>();
+            let active = m.drain().collect::<Vec<_>>();
             let mut closing = self.closing_sessions.locked();
-            all.extend(closing.drain().flat_map(|(id, sessions)| {
-                sessions
-                    .into_iter()
-                    .map(move |session| (id.clone(), session))
-            }));
-            all
+            let closing = closing.drain().flat_map(|(_, sessions)| sessions).collect();
+            self.orphaned_sessions.locked().clear();
+            (active, closing)
         };
-        for (_, s) in &all {
+        for s in active.iter().map(|(_, s)| s).chain(&closing) {
             s.terminate();
         }
-        let ids = all.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>();
+        let ids = active.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>();
         self.drop_sessions_env(&ids);
         for id in &ids {
             self.prune_session_meta(id);
         }
-        let n = all.len();
-        if n > 0 {
+        let n = active.len();
+        if n > 0 || !closing.is_empty() {
             let _ = std::thread::Builder::new()
                 .name("seyal-close".into())
-                .spawn(move || drop(all));
+                .spawn(move || drop((active, closing)));
         }
         n
     }

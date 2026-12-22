@@ -110,6 +110,14 @@ pub struct Runtime {
     /// Peer classification preserves their restriction; creation counts these against the session
     /// cap while their child is alive; the supervisor sweep drops them once it has exited.
     pub(crate) closing_sessions: Mutex<HashMap<String, Vec<Arc<Session>>>>,
+    /// Closed sessions whose shell has exited while other processes remain in its terminal
+    /// session (background jobs it left running): terminal-session id (the shell's pid) to session
+    /// id. Those processes stay classified as the closed pane until the last one exits; the OS
+    /// does not reuse a pid while it names a live session. Bounded by `MAX_SESSIONS`. Taken after
+    /// `closing_sessions`.
+    pub(crate) orphaned_sessions: Mutex<HashMap<i32, String>>,
+    /// When the sweep last read the process table for `orphaned_sessions`.
+    pub(crate) orphans_checked: Mutex<Option<Instant>>,
     pub(crate) requests: Mutex<crate::requests::Requests>,
     pub(crate) pane_tree: crate::lockrank::Ranked<crate::pane_spawn::Tree>,
     pub(crate) pane_spawn_serial: Mutex<()>,
@@ -437,6 +445,8 @@ impl Runtime {
                 HashMap::new(),
             ),
             closing_sessions: Mutex::new(HashMap::new()),
+            orphaned_sessions: Mutex::new(HashMap::new()),
+            orphans_checked: Mutex::new(None),
             requests: Mutex::new(Default::default()),
             pane_tree: crate::lockrank::Ranked::with_default(
                 crate::lockrank::rank::PANE_TREE,

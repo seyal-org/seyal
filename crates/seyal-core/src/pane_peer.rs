@@ -127,6 +127,21 @@ struct Root {
     origin: Origin,
     pid: i32,
     tty: Option<String>,
+    /// `pid` is the id of a terminal session whose leader has exited: only a process still in
+    /// that session matches. The pid itself may be another process's now once the session is
+    /// empty, so it never matches as a process or group.
+    session_only: bool,
+}
+
+impl Root {
+    fn holds(&self, pid: i32, sid: i32, pgid: i32) -> bool {
+        self.pid > 0
+            && if self.session_only {
+                sid == self.pid
+            } else {
+                pid == self.pid || sid == self.pid || pgid == self.pid
+            }
+    }
 }
 
 fn same_tty(a: &str, b: &str) -> bool {
@@ -321,19 +336,26 @@ fn place(rt: &Arc<Runtime>, peer: Option<u32>) -> Placed {
 
 /// The root whose program `pid` is, or whose session or process group it is in.
 fn by_group(roots: &[Root], pid: i32, sid: i32, pgid: i32) -> Option<&Root> {
-    roots
-        .iter()
-        .find(|r| r.pid > 0 && (pid == r.pid || sid == r.pid || pgid == r.pid))
+    roots.iter().find(|r| r.holds(pid, sid, pgid))
 }
 
 fn roots(rt: &Arc<Runtime>) -> Vec<Root> {
     let mut roots: Vec<Root> = vec![];
     // `end_session` holds the session-table lock while transferring an entry to the closing
     // table. Taking that same lock before the closing table makes the two snapshots gap-free.
-    let sessions: Vec<(String, Arc<crate::session::Session>, bool)> = {
+    // The sweep moves an exited closing session to the orphaned table under both of their
+    // locks, taken in this order.
+    type Tracked = (String, Arc<crate::session::Session>, bool);
+    let (sessions, orphaned): (Vec<Tracked>, Vec<(i32, String)>) = {
         let active = rt.sessions.locked();
         let closing = rt.closing_sessions.locked();
-        active
+        let orphaned = rt
+            .orphaned_sessions
+            .locked()
+            .iter()
+            .map(|(sid, id)| (*sid, id.clone()))
+            .collect::<Vec<_>>();
+        let sessions = active
             .iter()
             .map(|(id, session)| (id.clone(), Arc::clone(session), false))
             .chain(closing.iter().flat_map(|(id, sessions)| {
@@ -341,7 +363,8 @@ fn roots(rt: &Arc<Runtime>) -> Vec<Root> {
                     .iter()
                     .map(move |session| (id.clone(), Arc::clone(session), true))
             }))
-            .collect()
+            .collect();
+        (sessions, orphaned)
     };
     if !sessions.is_empty() {
         // A pane that is still being created has its id reserved already.
@@ -363,9 +386,18 @@ fn roots(rt: &Arc<Runtime>) -> Vec<Root> {
             let (child, tty) = s.process_identity();
             let origin = Origin::Pane { pane, session: sid };
             let exited = s.exit_info().is_some();
-            // A closing session is retained only while its child is confirmed alive. Unlike an
-            // active session, its terminal identity must not outlive the child it protects.
+            // A closing session's terminal may be reused once its child exits, so its tty no
+            // longer places anyone. Processes the child left in its terminal session still do,
+            // until the sweep hands them to the orphaned table.
             if closing && exited {
+                if let Some(leader) = child.and_then(|c| i32::try_from(c).ok()) {
+                    roots.push(Root {
+                        origin,
+                        pid: leader,
+                        tty: None,
+                        session_only: true,
+                    });
+                }
                 continue;
             }
             // A pid of an exited shell may be someone else's now: only a live one is a root.
@@ -375,6 +407,7 @@ fn roots(rt: &Arc<Runtime>) -> Vec<Root> {
                     origin,
                     pid: alive.map_or(-1, |c| c as i32),
                     tty,
+                    session_only: false,
                 });
             }
         }
@@ -393,6 +426,16 @@ fn roots(rt: &Arc<Runtime>) -> Vec<Root> {
         origin: Origin::Job,
         pid,
         tty: None,
+        session_only: false,
+    }));
+    roots.extend(orphaned.into_iter().map(|(sid, session)| Root {
+        origin: Origin::Pane {
+            pane: None,
+            session,
+        },
+        pid: sid,
+        tty: None,
+        session_only: true,
     }));
     roots
 }
@@ -431,7 +474,7 @@ fn walk(
             Probe::Gone | Probe::Failed => return (Walk::Unplaced, seen),
         };
         for r in roots {
-            let by_tree = r.pid > 0 && (row.pid == r.pid || row.pgid == r.pid);
+            let by_tree = r.pid > 0 && !r.session_only && (row.pid == r.pid || row.pgid == r.pid);
             let by_tty = r.tty.as_deref().is_some_and(|t| same_tty(&row.tty, t));
             if by_tree || by_tty {
                 return (Walk::Inside(r.origin.clone()), seen);
@@ -482,7 +525,25 @@ mod tests {
             },
             pid,
             tty: tty.map(str::to_owned),
+            session_only: false,
         }
+    }
+
+    #[test]
+    fn an_exited_leader_places_only_processes_still_in_its_session() {
+        let root = Root {
+            session_only: true,
+            ..pane(100, None)
+        };
+        // A background job the shell left behind keeps the shell's session id.
+        assert!(root.holds(400, 100, 400));
+        // Once that session is empty the pid may be anyone's: neither the pid nor a group of
+        // that number matches.
+        assert!(!root.holds(100, 900, 900));
+        assert!(!root.holds(500, 900, 100));
+        let t = rows("100 1 100 ??\n500 100 100 ??\n");
+        assert!(place(&t, std::slice::from_ref(&root), 500).is_none());
+        assert!(place(&t, &[pane(100, None)], 500).is_some());
     }
 
     #[test]
@@ -753,17 +814,111 @@ mod tests {
             );
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
+        // The terminal may be reused now: only processes still in the exited child's session
+        // could be placed (there are none here), never one on its tty or with its pid.
+        assert!(
+            roots(&rt)
+                .iter()
+                .filter(|root| matches!(&root.origin, Origin::Pane { session, .. } if session == &session_id))
+                .all(|root| root.session_only && root.tty.is_none()),
+            "exited closing identity remained classifiable by terminal or pid"
+        );
+        rt.sweep_closing_sessions();
+        assert!(!rt.closing_sessions.locked().contains_key(&session_id));
         assert!(
             roots(&rt)
                 .iter()
                 .all(|root| !matches!(&root.origin, Origin::Pane { session, .. } if session == &session_id)),
-            "exited closing identity remained classifiable"
+            "an empty session of a closed pane remained classifiable"
         );
-        rt.sweep_closing_sessions();
-        assert!(!rt.closing_sessions.locked().contains_key(&session_id));
         *rt.session_end_checkpoint
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
         let _ = rt.shutdown(std::time::Duration::from_secs(1));
+    }
+
+    #[test]
+    fn a_job_left_by_a_closed_pane_stays_restricted_until_it_exits() {
+        use std::time::{Duration, Instant};
+        let dir = crate::test_support::unique_dir("closed-pane-orphan");
+        let pidfile = dir.join("job.pid");
+        // The job ignores the hangup the terminal sends when its shell dies, as `nohup` does.
+        let script = format!(
+            "trap '' HUP; sleep 300 </dev/null >/dev/null 2>&1 & echo $! > '{}'; wait",
+            pidfile.display()
+        );
+        let rt = Runtime::new();
+        let created = rt
+            .call(
+                "pane.new",
+                serde_json::json!({"argv":["/bin/sh","-c",script]}),
+            )
+            .unwrap();
+        let session_id = created["session"].as_str().unwrap().to_owned();
+        let session = rt.session(&session_id).unwrap();
+        let until = Instant::now() + Duration::from_secs(30);
+        let job = loop {
+            if let Some(pid) = std::fs::read_to_string(&pidfile)
+                .ok()
+                .and_then(|text| text.trim().parse::<i32>().ok())
+            {
+                break pid;
+            }
+            assert!(Instant::now() < until, "the job never started");
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        let in_closed_pane = |rt: &Arc<Runtime>| {
+            matches!(
+                classify(rt, u32::try_from(job).ok()),
+                Some(Origin::Pane { ref session, .. }) if session == &session_id
+            )
+        };
+        assert!(in_closed_pane(&rt));
+
+        rt.end_session(&session_id);
+        while session.exit_info().is_none() {
+            assert!(Instant::now() < until, "the pane shell did not exit");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            crate::platform::sys::exists(job),
+            "the job did not outlive its shell"
+        );
+        assert!(
+            in_closed_pane(&rt),
+            "job lost its restriction before the sweep"
+        );
+        rt.sweep_closing_sessions();
+        assert!(!rt.closing_sessions.locked().contains_key(&session_id));
+        assert!(
+            rt.orphaned_sessions
+                .locked()
+                .values()
+                .any(|id| id == &session_id)
+        );
+        assert_eq!(rt.occupied_session_count(), rt.sessions.locked().len());
+        assert!(
+            in_closed_pane(&rt),
+            "job lost its restriction after the sweep"
+        );
+
+        crate::platform::sys::signal(job, rustix::process::Signal::KILL).unwrap();
+        while crate::platform::sys::exists(job) {
+            assert!(Instant::now() < until, "the job was not reaped");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        // Rechecks are rate limited: the record goes within about a second of the last exit.
+        while rt
+            .orphaned_sessions
+            .locked()
+            .values()
+            .any(|id| id == &session_id)
+        {
+            assert!(Instant::now() < until, "the empty session stayed tracked");
+            rt.sweep_closing_sessions();
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let _ = rt.shutdown(Duration::from_secs(1));
+        let _ = crate::test_support::remove_own(&dir);
     }
 }

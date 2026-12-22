@@ -108,6 +108,64 @@ pub(crate) fn foreground_executable(_pid: u32, _group: u32) -> Option<String> {
     None
 }
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn session_of(pid: i32) -> Option<i32> {
+    let pid = rustix::process::Pid::from_raw(pid)?;
+    Some(
+        rustix::process::getsid(Some(pid))
+            .ok()?
+            .as_raw_nonzero()
+            .get(),
+    )
+}
+
+/// The terminal-session ids of every process this one can see, or `None` when the process
+/// table cannot be read here. The pids come from one bounded `ps` run (no foreign call); each
+/// pid's session is then asked of the system.
+#[cfg(target_os = "macos")]
+pub(crate) fn session_ids() -> Option<std::collections::HashSet<i32>> {
+    const CAP: usize = 4 << 20;
+    let ps = if std::path::Path::new("/bin/ps").exists() {
+        "/bin/ps"
+    } else {
+        "ps"
+    };
+    let ran = crate::childenv::run_bounded(
+        &[ps, "-A", "-o", "pid="],
+        None,
+        std::time::Duration::from_secs(5),
+        CAP,
+    )?;
+    if ran.timed_out || ran.code != Some(0) || ran.out.len() >= CAP {
+        return None;
+    }
+    Some(
+        ran.out
+            .split_whitespace()
+            .filter_map(|pid| pid.parse::<i32>().ok())
+            .filter_map(session_of)
+            .collect(),
+    )
+}
+
+/// The terminal-session ids of every process this one can see, or `None` when the process
+/// table cannot be read here.
+#[cfg(target_os = "linux")]
+pub(crate) fn session_ids() -> Option<std::collections::HashSet<i32>> {
+    Some(
+        std::fs::read_dir("/proc")
+            .ok()?
+            .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse::<i32>().ok())
+            .filter_map(session_of)
+            .collect(),
+    )
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+pub(crate) fn session_ids() -> Option<std::collections::HashSet<i32>> {
+    None
+}
+
 /// Absolute path of the command-line client: `SEYAL_CLI` when the daemon was started with one
 /// (the app that embeds the runtime sets it), else a `seyalctl` next to this program.
 pub(crate) fn cli_path() -> Option<String> {

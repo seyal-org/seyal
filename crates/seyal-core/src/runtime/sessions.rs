@@ -733,21 +733,67 @@ impl Runtime {
 
     /// Releases closed-session identities only after the child is confirmed exited. The session
     /// is dropped outside the map lock because its destructor joins the PTY engine thread.
+    ///
+    /// A child that exits leaving other processes in its terminal session (background jobs) hands
+    /// its identity to `orphaned_sessions`, which keeps those processes classified as the closed
+    /// pane until the last one exits. Both tables change under their locks together, so peer
+    /// classification never sees the identity in neither.
     pub(crate) fn sweep_closing_sessions(&self) {
+        // Exit checks take each session's child lock, which `terminate` holds while it signals
+        // the child: check a copy, never with the closing table held.
+        let closing: Vec<(String, Arc<Session>)> = self
+            .closing_sessions
+            .locked()
+            .iter()
+            .flat_map(|(id, sessions)| sessions.iter().map(move |s| (id.clone(), Arc::clone(s))))
+            .collect();
+        let exited: Vec<(String, Arc<Session>, Option<i32>)> = closing
+            .into_iter()
+            .filter(|(_, session)| session.exit_info().is_some())
+            .map(|(id, session)| {
+                let leader = session
+                    .process_identity()
+                    .0
+                    .and_then(|pid| i32::try_from(pid).ok());
+                (id, session, leader)
+            })
+            .collect();
+        // Reading the process table starts a process on some systems: read it when a child has
+        // just exited, and otherwise recheck tracked sessions at most once a second.
+        let recheck = !self.orphaned_sessions.locked().is_empty()
+            && self
+                .orphans_checked
+                .locked()
+                .is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(1));
+        if exited.is_empty() && !recheck {
+            return;
+        }
+        // An unreadable process table keeps what is tracked (fail closed); the table is bounded.
+        let live = crate::platform::process::session_ids();
+        *self.orphans_checked.locked() = Some(std::time::Instant::now());
+        let in_use = |sid: i32| live.as_ref().is_none_or(|live| live.contains(&sid));
         let retired = {
             let mut closing = self.closing_sessions.locked();
-            let mut retired = Vec::new();
-            closing.retain(|_, sessions| {
-                sessions.retain(|session| {
-                    if session.exit_info().is_some() {
-                        retired.push(Arc::clone(session));
-                        false
-                    } else {
-                        true
-                    }
-                });
-                !sessions.is_empty()
-            });
+            let mut orphaned = self.orphaned_sessions.locked();
+            orphaned.retain(|sid, _| in_use(*sid));
+            let mut retired = Vec::with_capacity(exited.len());
+            for (id, session, leader) in exited {
+                let Some(sessions) = closing.get_mut(&id) else {
+                    continue;
+                };
+                let Some(at) = sessions.iter().position(|s| Arc::ptr_eq(s, &session)) else {
+                    continue;
+                };
+                retired.push(sessions.swap_remove(at));
+                if sessions.is_empty() {
+                    closing.remove(&id);
+                }
+                if let Some(sid) = leader.filter(|sid| in_use(*sid))
+                    && orphaned.len() < MAX_SESSIONS
+                {
+                    orphaned.insert(sid, id);
+                }
+            }
             retired
         };
         if !retired.is_empty() {
@@ -1152,12 +1198,18 @@ mod tests {
     fn replacing_a_live_session_is_capped_and_keeps_the_old_process_closing_until_it_exits() {
         let rt = Runtime::new();
         let created = rt
-            .call("pane.new", json!({"argv":["/bin/sh","-c","exec sleep 300"]}))
+            .call(
+                "pane.new",
+                json!({"argv":["/bin/sh","-c","exec sleep 300"]}),
+            )
             .unwrap();
         let session = created["session"].as_str().unwrap().to_string();
         rt.st.meta.locked().get_mut(&session).unwrap().origin = Some("restored");
         let filler = rt
-            .call("session.create", json!({"argv":["/bin/sh","-c","exec sleep 300"]}))
+            .call(
+                "session.create",
+                json!({"argv":["/bin/sh","-c","exec sleep 300"]}),
+            )
             .unwrap()["session"]
             .as_str()
             .unwrap()
@@ -1175,7 +1227,10 @@ mod tests {
         let refused = rt.call("session.resume", resume.clone()).unwrap_err();
         assert_eq!(refused.code, "busy");
         assert!(Arc::ptr_eq(&rt.session(&session).unwrap(), &old));
-        assert!(old.exit_info().is_none(), "a refused replacement ended the live child");
+        assert!(
+            old.exit_info().is_none(),
+            "a refused replacement ended the live child"
+        );
         assert!(!rt.closing_sessions.locked().contains_key(&session));
 
         rt.closing_sessions.locked().remove("cap-padding");
