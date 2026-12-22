@@ -1418,6 +1418,7 @@ fn agents_across_tabs() -> PanelsState {
         tab: tab.into(),
         workspace: "w1".into(),
         title: title.into(),
+        titled: !title.is_empty(),
         folder: "f".into(),
         cwd: None,
         repo: None,
@@ -1735,4 +1736,35 @@ fn the_sidebar_leaves_core_s_process_list_whole_for_the_activity_view_and_inbox(
         1,
         "the sidebar lists what an agent started"
     );
+}
+
+#[test]
+fn an_untitled_pane_names_nothing_and_equal_titles_are_told_apart_by_tab_then_folder() {
+    let mut state = agents_across_tabs();
+    // A pane with no title (Core's placeholder): the agent keeps its kind's name.
+    let mut rows = state.rows.clone();
+    rows[0].titled = false;
+    rows[0].title = "Terminal".into();
+    state.replace_pane_rows(rows);
+    assert_eq!(state.agent_label(&state.activity.agents[0]), "Claude");
+    // Two sessions whose program sets one constant title.
+    let mut rows = state.rows.clone();
+    for row in &mut rows[..2] {
+        row.title = "Claude Code".into();
+        row.titled = true;
+    }
+    rows[0].folder = "api".into();
+    rows[1].folder = "api".into();
+    state.replace_pane_rows(rows);
+    state.navigator = vec![NavigatorRow::Tab(navigator::TabRow {
+        id: "t1".into(),
+        title: "orch".into(),
+        ..plain_tab(2, None)
+    })];
+    let mut rows = state.rows.clone();
+    rows[1].folder = "web".into();
+    state.replace_pane_rows(rows);
+    let (a, b) = (&state.activity.agents[0], &state.activity.agents[1]);
+    assert_eq!(state.agent_label(a), "Claude Code \u{b7} orch \u{b7} api");
+    assert_eq!(state.agent_label(b), "Claude Code \u{b7} orch \u{b7} web");
 }

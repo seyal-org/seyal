@@ -323,7 +323,7 @@ impl Runtime {
             });
             let mut row = json!({"pane": pane, "session": t["session"], "workspace": workspace,
                 "tab": tab_id, "tab_name": tab_name,
-                "title": t["title"], "cwd": cwd, "folder": folder,
+                "title": t["title"], "title_source": t["source"], "cwd": cwd, "folder": folder,
                 "repo": repo.as_ref().map(|(r, _)| r.display().to_string()),
                 "project": project.as_ref().map(|p| p.display().to_string()),
                 "branch": repo.as_ref().map(|(_, b)| b), "focused": focus.as_deref() == Some(pane.as_str()),

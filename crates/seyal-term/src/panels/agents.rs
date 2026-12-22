@@ -88,9 +88,10 @@ impl PanelsState {
         self.activity.tree.clone()
     }
 
-    /// What an agent row is called: the agent's own name, else the title of the pane it runs in
-    /// (what the person named that session), else the name derived from its kind.
-    pub(in crate::app) fn agent_label(&self, agent: &AgentNode) -> String {
+    /// What an agent row is called before telling same-named rows apart: the agent's own name,
+    /// else the title somebody or something set on the pane it runs in, else the name derived
+    /// from its kind. A pane with no title (Core's `title_source` is `none`) names nothing.
+    fn agent_base_label(&self, agent: &AgentNode) -> String {
         if agent.named {
             return agent.title.clone();
         }
@@ -98,9 +99,56 @@ impl PanelsState {
             .place
             .as_ref()
             .and_then(|place| self.pane_metadata(&place.pane))
+            .filter(|row| row.titled)
             .map(|row| row.title.trim())
             .filter(|title| !title.is_empty())
             .map_or_else(|| agent.title.clone(), str::to_owned)
+    }
+
+    /// The row's label. Two agents that would read the same (two Claude sessions whose program
+    /// sets one constant title) get their tab, then their folder, added so they differ.
+    pub(in crate::app) fn agent_label(&self, agent: &AgentNode) -> String {
+        let base = self.agent_base_label(agent);
+        let same = |other: &&AgentNode| {
+            !std::ptr::eq(*other, agent) && self.agent_base_label(other) == base
+        };
+        if !self.activity.agents.iter().any(|other| same(&other)) {
+            return base;
+        }
+        let tab = |a: &AgentNode| {
+            a.place.as_ref().and_then(|place| {
+                self.navigator.iter().find_map(|row| match row {
+                    NavigatorRow::Tab(tab) if tab.id == place.tab && !tab.title.is_empty() => {
+                        Some(tab.title.clone())
+                    }
+                    _ => None,
+                })
+            })
+        };
+        let folder = |a: &AgentNode| {
+            a.place
+                .as_ref()
+                .and_then(|place| self.pane_metadata(&place.pane))
+                .map(|row| row.folder.clone())
+                .filter(|folder| !folder.is_empty())
+        };
+        let with_tab = |a: &AgentNode| {
+            [Some(self.agent_base_label(a)), tab(a)]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(" \u{b7} ")
+        };
+        let label = with_tab(agent);
+        let still_same = self.activity.agents.iter().any(|other| {
+            !std::ptr::eq(other, agent)
+                && self.agent_base_label(other) == base
+                && with_tab(other) == label
+        });
+        match folder(agent).filter(|_| still_same) {
+            Some(folder) => format!("{label} \u{b7} {folder}"),
+            None => label,
+        }
     }
 
     fn entries(&self) -> Vec<Entry> {

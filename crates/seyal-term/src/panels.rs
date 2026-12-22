@@ -278,6 +278,9 @@ pub(super) struct PaneRow {
     pub tab: String,
     pub workspace: String,
     pub title: String,
+    /// Whether the title is one somebody or something set (Core's `title_source` is not `none`),
+    /// not the placeholder shown for a pane with no title.
+    pub titled: bool,
     pub folder: String,
     pub cwd: Option<String>,
     pub repo: Option<String>,
@@ -391,9 +394,9 @@ pub(super) fn pane_rows(state: &Value) -> Vec<PaneRow> {
         .flatten()
         .filter_map(|row| {
             let pane = opt(&row["pane"], 64)?;
-            let title = opt(&row["title"], 120)
-                .filter(|title| title != &pane)
-                .unwrap_or_else(|| "Terminal".into());
+            let real = opt(&row["title"], 120).filter(|title| title != &pane);
+            let titled = real.is_some() && row["title_source"].as_str() != Some("none");
+            let title = real.unwrap_or_else(|| "Terminal".into());
             let folder = opt(&row["folder"], 120).unwrap_or_else(|| title.clone());
             let wait = Wait::parse(&row["agent"]["wait"]);
             let agent = row["agent"].is_object().then(|| AgentChip {
@@ -429,6 +432,7 @@ pub(super) fn pane_rows(state: &Value) -> Vec<PaneRow> {
                 focused: row["focused"] == true,
                 pane,
                 title,
+                titled,
                 folder,
                 agent,
                 process: opt(&row["process"], 128),
