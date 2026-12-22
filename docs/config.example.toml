@@ -256,6 +256,20 @@ version = 1
 # Extra command-line flags for the agent browser (space separated), e.g. a proxy or window size (text)
 # extra_args = ""
 
+[packs]
+# on or off: the Review (work items, receipts, artifacts, verification, review comments, shipping, worktrees, checkpoints, git helpers) pack; off refuses its actions and keeps its data. Only a person may change it: the file change is held for approval (one of on, off)
+# review = "on"
+# on or off: the Remote (saved hosts, remote execution and files, port forwards, compose, services) pack; off refuses its actions and keeps its data. Only a person may change it: the file change is held for approval (one of on, off)
+# remote = "on"
+# on or off: the Plugins (plugins, marketplace, skills, bridges, compatibility verbs, blocks, views and plugin actions) pack; off refuses its actions and keeps its data. Only a person may change it: the file change is held for approval (one of on, off)
+# plugins = "on"
+# on or off: the Teamwork (delegation, handover, results, mail, fan-out, dispatch, tasks, threads, context) pack; off refuses its actions and keeps its data. Only a person may change it: the file change is held for approval (one of on, off)
+# teamwork = "on"
+# on or off: the Automation (jobs, schedules, scripts, tapes, captures, background work, flows, isolation, tools, job secrets) pack; off refuses its actions and keeps its data. Only a person may change it: the file change is held for approval (one of on, off)
+# automation = "on"
+# on or off: the Browser (the agent browser) pack; off refuses its actions and keeps its data. Only a person may change it: the file change is held for approval (one of on, off)
+# browser = "on"
+
 [mcp]
 # Tools the MCP server offers agents: a short curated set, or every action (one of curated, full)
 # profile = "curated"

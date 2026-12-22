@@ -342,6 +342,13 @@ const META: &[Meta] = &[
     // general: Updates
     m("update.auto_check", "general", "Updates", "Check for updates", "Once a day, ask the release address if a newer Seyal exists. Nothing else is sent.").x("Once a day Seyal contacts the release address to ask whether a newer version exists. It sends nothing else. Turn it off to stop."),
     m("update.last_check_status", "general", "Updates", "Last update check", "Date of the latest automatic update check. A record, not a preference.").c(Control::ReadOnly),
+    // general: Packs
+    m("packs.review", "general", "Packs", "Review", "Turn the Review feature group on or off. Off keeps its data and refuses its actions.").o(&[("on", "On"), ("off", "Off")]).c(Control::Select),
+    m("packs.remote", "general", "Packs", "Remote", "Turn the Remote feature group on or off. Off keeps its data and refuses its actions.").o(&[("on", "On"), ("off", "Off")]).c(Control::Select),
+    m("packs.plugins", "general", "Packs", "Plugins", "Turn the Plugins feature group on or off. Off keeps its data and refuses its actions.").o(&[("on", "On"), ("off", "Off")]).c(Control::Select),
+    m("packs.teamwork", "general", "Packs", "Teamwork", "Turn the Teamwork feature group on or off. Off keeps its data and refuses its actions.").o(&[("on", "On"), ("off", "Off")]).c(Control::Select),
+    m("packs.automation", "general", "Packs", "Automation", "Turn the Automation feature group on or off. Off keeps its data and refuses its actions.").o(&[("on", "On"), ("off", "Off")]).c(Control::Select),
+    m("packs.browser", "general", "Packs", "Browser", "Turn the Browser feature group on or off. Off keeps its data and refuses its actions.").o(&[("on", "On"), ("off", "Off")]).c(Control::Select),
     // interface: Sidebar
     m("ui.tabs", "interface", "Tabs", "Tab placement", "Sidebar list, rail, or tabs in the title bar.").o(TAB_PLACEMENT).c(Control::Segmented).place(PLACEMENT),
     m("ui.sidebar", "interface", "Tabs", "Sidebar", "Hidden, a rail, or full rows.").o(SIDEBAR_STATE).hidden(),

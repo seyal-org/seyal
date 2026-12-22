@@ -412,6 +412,7 @@ impl Runtime {
                 );
             }
         }
+        self.pack_setting_changed(key);
         if key == "mcp.grant" {
             self.opt_in_changed();
         }

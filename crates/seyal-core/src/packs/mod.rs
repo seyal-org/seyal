@@ -24,6 +24,7 @@
 //! Only a person turns a pack on or off: the `packs.<id>` keys are consent settings, written only
 //! through `settings.set`.
 
+pub(crate) mod gate;
 pub mod owners;
 
 pub use owners::{Owner, owner_of};
