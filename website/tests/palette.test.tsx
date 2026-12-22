@@ -37,7 +37,8 @@ describe('palette', () => {
     setup();
     fireEvent.keyDown(document.body, init);
     await dialog();
-    expect(screen.getByRole('combobox')).toHaveFocus();
+    // Focus moves in an effect after the lazy dialog mounts: wait for it instead of reading it at once (flaky under load).
+    await waitFor(() => expect(screen.getByRole('combobox')).toHaveFocus());
   });
 
   it('does not steal the slash key while typing in a field', async () => {
