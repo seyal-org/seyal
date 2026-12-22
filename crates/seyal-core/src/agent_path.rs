@@ -29,8 +29,6 @@ const CACHE_TTL: Duration = Duration::from_secs(300);
 const MAX_DIRS: usize = 64;
 const LISTED: usize = 24;
 
-static SHELL_PATH: Mutex<Option<(Instant, Vec<PathBuf>)>> = Mutex::new(None);
-
 fn is_executable(p: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
     std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
@@ -85,21 +83,44 @@ fn ask_login_shell() -> Vec<PathBuf> {
     vec![]
 }
 
-/// The login shell's `PATH`, cached. An empty list means the shell gave none; only an answer is
-/// cached, so a failed lookup is tried again at the next start. The lock is held across the
-/// lookup, so concurrent callers share one shell instead of each starting their own.
+/// What the last lookup found: when, what, and whether one is running now.
+struct ShellCache {
+    at: Option<Instant>,
+    dirs: Vec<PathBuf>,
+    refreshing: bool,
+}
+static SHELL_CACHE: Mutex<ShellCache> = Mutex::new(ShellCache {
+    at: None,
+    dirs: Vec::new(),
+    refreshing: false,
+});
+/// A failed lookup is not asked again for this long, so a shell that cannot answer does not
+/// cost every start up to two timeouts.
+const NEGATIVE_TTL: Duration = Duration::from_secs(30);
+
+/// The login shell's `PATH`, cached. An empty list means the shell gave none; that answer is
+/// remembered briefly too. The cache lock is never held while the shell runs: one caller asks,
+/// the others meanwhile use the last answer (possibly none) instead of waiting behind it.
 fn login_shell_dirs() -> Vec<PathBuf> {
-    let Ok(mut g) = SHELL_PATH.lock() else {
-        return ask_login_shell();
-    };
-    if let Some((at, dirs)) = g.as_ref()
-        && at.elapsed() < CACHE_TTL
     {
-        return dirs.clone();
+        let Ok(mut g) = SHELL_CACHE.lock() else {
+            return vec![];
+        };
+        let ttl = if g.dirs.is_empty() { NEGATIVE_TTL } else { CACHE_TTL };
+        if g.at.is_some_and(|at| at.elapsed() < ttl) || g.refreshing {
+            return g.dirs.clone();
+        }
+        g.refreshing = true;
     }
     let dirs = ask_login_shell();
-    if !dirs.is_empty() {
-        *g = Some((Instant::now(), dirs.clone()));
+    if let Ok(mut g) = SHELL_CACHE.lock() {
+        g.at = Some(Instant::now());
+        g.refreshing = false;
+        // A failed lookup keeps the older good answer while it lasts.
+        if !dirs.is_empty() {
+            g.dirs = dirs;
+        }
+        return g.dirs.clone();
     }
     dirs
 }
