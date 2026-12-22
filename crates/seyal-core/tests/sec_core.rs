@@ -1392,6 +1392,13 @@ fn diagnostics_include_connection_history_and_detection_reasons_without_secrets(
     // The bundle carries the connection history, why the agent was classified, and where
     // settings came from; secrets are gone.
     let b = admin.call("diagnostics.bundle", json!({})).unwrap();
+    // The bundle is one 64 KiB frame (about 49 KB here, in Dec 2026): keep 15% of it free, so
+    // growth fails here first and not as a refused reply on someone's machine.
+    let size = b.to_string().len();
+    assert!(
+        size < 65_536 * 85 / 100,
+        "diagnostics.bundle is {size} bytes"
+    );
     assert!(b["connections"]["live"].as_array().unwrap().len() >= 2);
     let det = &b["detections"][0];
     assert_eq!(det["agent"], "diag");

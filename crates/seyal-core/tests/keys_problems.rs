@@ -26,11 +26,22 @@ fn keys_conflicts_lists_bad_entries_of_the_bindings_file_and_the_config_keys_tab
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     std::fs::write(
         &file,
-        "version = 1\n[keys]\nsplit_right = \"ctrl+alt+r\"\nbogus_command = \"ctrl+alt+x\"\n",
+        "version = 1\n[keys]\nsplit_right = \"ctrl+alt+r\"\nbogus_command = \"ctrl+alt+x\"\nrepeat_ms = \"soon\"\n",
     )
     .unwrap();
     let rt = Runtime::with_state(Some(state.join("layout.json")));
     rt.call("config.reload", json!({})).unwrap();
+    // A bad key *setting* in the same table is a config issue under the setting's own key, and
+    // not a shortcut that was not applied.
+    let issues = rt.call("config.issues", json!({})).unwrap();
+    assert!(
+        issues["issues"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["field"] == "keys.repeat_ms"),
+        "{issues}"
+    );
     let c = rt.call("keys.conflicts", json!({})).unwrap();
     let problems = c["problems"].as_array().expect("problems listed");
     let saved: Vec<_> = problems
@@ -70,4 +81,26 @@ fn keys_conflicts_lists_bad_entries_of_the_bindings_file_and_the_config_keys_tab
             .iter()
             .all(|p| p["source"] != "config")
     );
+
+    // The palette's favorite key over a palette-context binding is reported, and only then.
+    rt.call(
+        "keys.bind",
+        json!({"chord": "ctrl+d", "action": "pane.zoom_toggle", "context": "palette"}),
+    )
+    .unwrap();
+    let clash = |rt: &std::sync::Arc<Runtime>| {
+        rt.call("keys.conflicts", json!({})).unwrap()["problems"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|p| p["source"] == "setting" && p["field"] == "palette.favorite_key")
+            .count()
+    };
+    assert_eq!(clash(&rt), 1);
+    rt.call(
+        "settings.set",
+        json!({"key": "palette.favorite_key", "value": "ctrl+shift+f"}),
+    )
+    .unwrap();
+    assert_eq!(clash(&rt), 0);
 }

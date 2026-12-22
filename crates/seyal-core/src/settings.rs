@@ -133,7 +133,12 @@ pub(crate) fn validate(d: &Def, v: &Value) -> Result<(), String> {
     if d.key == "palette.favorite_key"
         && let Some(text) = v.as_str()
     {
+        let modified = |c: &str| ["ctrl+", "alt+", "cmd+"].iter().any(|m| c.contains(m));
         match crate::workspace::keys::normalize_in("global", text) {
+            // A plain key (Enter, Esc, an arrow) would take over the palette's own keys.
+            Ok(chord) if !chord.contains(' ') && !modified(&chord) => {
+                return Err("palette.favorite_key: the chord needs ctrl, alt or cmd".into());
+            }
             Ok(chord) if chord == text && !chord.contains(' ') => {}
             Ok(chord) if !chord.contains(' ') => {
                 return Err(format!("palette.favorite_key: write it as {chord}"));

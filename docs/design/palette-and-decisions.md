@@ -1,19 +1,21 @@
 # Palette entries and decision surfaces
 
 The commands the palette lists by default and every question that asks a person to decide before
-something happens, so a reviewer can check names, defaults and keys in one place (#145). Two
+something happens, so a reviewer can check names, defaults and keys in one place (#145). Three
 tests keep it honest: Core's `action_presentation` test fails when a primary command is missing
-here or a row is not a primary command, and Term's `decision_keys_tests` fails when a decision
-card has no row.
+here or a row is not a primary command (titles and ids); Term's `palette_rows` test fails when a
+"Default shortcut" cell differs from the window's built-in key table; and Term's
+`decision_keys_tests` fails when this table and the cards that test file walks or lists differ.
+A card added in code is not found automatically: add it to that test file and here.
 
 ## Palette entries
 
 The palette's default list: every `primary` command of `crates/seyal-core/src/action_catalogue.toml`
 and each variant it defines. Aliases are the catalogue's `keywords`; a user adds more under
-`[actions."<id>"]`. Shortcuts are the window's defaults (macOS / other platforms); a user's own
-binding wins. Advanced commands (Tab) and the rows only the window runs (tabs, appearance presets,
+`[actions."<id>"]`. Shortcuts are the window's built-in keys (macOS / other platforms); a user's
+own binding wins. Advanced commands (Tab) and the rows only the window runs (tabs, appearance presets,
 **Settings…**, **Keyboard Shortcuts…**) are not listed. With nothing typed the palette lists
-**Favorites** (`palette.favorites`, toggled with `palette.favorite_key`, default Ctrl+D), then
+**Favorites** (`palette.favorites`, toggled with `palette.favorite_key`, default Ctrl+D, shown on the palette's bottom line), then
 **Recent**, then these commands.
 
 | Title | Group | Aliases | Default shortcut | Id (developers) |

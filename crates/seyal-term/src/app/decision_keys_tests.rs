@@ -309,23 +309,42 @@ fn stop_all_accepts_with_enter_and_cancels_with_esc_or_a_click_on_cancel() {
     assert_eq!(stops.load(Ordering::SeqCst), 1);
 }
 
+#[test]
+fn stop_all_stops_everything_on_a_click_on_stop() {
+    let (mut app, stops) = app_with(1, 0, None);
+    app.animations = false;
+    app.open_confirm("app.quit_all", json!({}));
+    let stop = app.quit_layout().expect("layout").stop;
+    click(&mut app, stop);
+    assert_eq!(stops.load(Ordering::SeqCst), 1);
+}
+
 // --- The inventory --------------------------------------------------------------------------
 
 const INVENTORY: &str = include_str!("../../../../docs/design/palette-and-decisions.md");
 
-/// Every card here and every card covered elsewhere has a row in the written inventory.
+/// The written inventory and this file list the same decision cards: every card here or covered
+/// elsewhere has a row, and every row is a card here or covered elsewhere.
 #[test]
-fn every_decision_card_has_a_row_in_the_inventory() {
+fn the_inventory_lists_exactly_the_decision_cards_this_file_knows() {
     let section = INVENTORY
         .split("## Decision surfaces")
         .nth(1)
         .expect("the inventory has a Decision surfaces section");
-    let names = CASES
+    let rows: Vec<&str> = section
+        .lines()
+        .filter_map(|l| l.strip_prefix("| ")?.split(" | ").next())
+        .filter(|name| !matches!(*name, "Surface" | "---"))
+        .collect();
+    let known: Vec<&str> = CASES
         .iter()
         .copied()
-        .chain(COVERED_ELSEWHERE.iter().map(|(name, _)| *name));
-    let missing: Vec<&str> = names
-        .filter(|name| !section.contains(&format!("| {name} |")))
+        .chain(COVERED_ELSEWHERE.iter().map(|(name, _)| *name))
         .collect();
-    assert!(missing.is_empty(), "no inventory row for {missing:?}");
+    let missing: Vec<&&str> = known.iter().filter(|n| !rows.contains(n)).collect();
+    let unknown: Vec<&&str> = rows.iter().filter(|r| !known.contains(r)).collect();
+    assert!(
+        missing.is_empty() && unknown.is_empty(),
+        "no inventory row for {missing:?}; rows with no test here: {unknown:?}"
+    );
 }

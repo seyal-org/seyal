@@ -123,6 +123,11 @@ pub(super) fn key_problem_text(problem: &Value) -> String {
                 None => format!("config.toml, {field}: {message}"),
             }
         }
+        Some("setting") => format!(
+            "{} {}: {message}",
+            problem["field"].as_str().unwrap_or("setting"),
+            problem["chord"].as_str().unwrap_or("")
+        ),
         _ => match problem["chord"].as_str().filter(|c| !c.is_empty()) {
             Some(chord) => format!("Saved shortcut {chord}: {message}"),
             None => format!("Saved shortcuts: {message}"),

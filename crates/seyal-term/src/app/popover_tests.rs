@@ -54,6 +54,27 @@ fn nothing_is_drawn_without_an_overlay_or_a_window() {
     assert!(drawn(&app, 900.0, 0.0).is_empty());
 }
 
+/// The footer names the favorite key from the live `palette.favorite_key` while the selected row
+/// can be a favorite, and says unfavorite on a row that already is one (#145).
+#[test]
+fn the_palette_footer_shows_the_favorite_key_from_the_setting() {
+    let mut app = bare_app();
+    app.overlay = Overlay::Palette;
+    app.filtered = actions(&["pane.split", "tab.create"]);
+    app.palette_favorite_key = "ctrl+shift+f".into();
+    let cap = crate::app::kit::format_chord("ctrl+shift+f", crate::app::kit::MAC);
+    app.selected = 0;
+    let texts = drawn(&app, 900.0, 600.0);
+    assert!(has(&texts, &cap) && has(&texts, "favorite"), "{texts:?}");
+    app.palette_favorites = vec!["pane.split".into()];
+    let texts = drawn(&app, 900.0, 600.0);
+    assert!(has(&texts, "unfavorite"), "{texts:?}");
+    // A row only the window runs cannot be a favorite: no hint.
+    app.filtered = vec![crate::app::palette_rows::settings_row()];
+    let texts = drawn(&app, 900.0, 600.0);
+    assert!(!texts.iter().any(|t| t.contains("favorite")), "{texts:?}");
+}
+
 #[test]
 fn the_palette_lists_titles_descriptions_chips_and_the_footer() {
     let mut app = bare_app();
