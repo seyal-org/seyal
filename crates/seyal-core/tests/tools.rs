@@ -214,6 +214,7 @@ fn a_write_tool_needs_the_control_scope_on_every_call() {
         hosts: None,
         actions: None,
         token: None,
+        approved_for: None,
     };
     let (w, rd) = access::with_caller(Some(task_only), || {
         (

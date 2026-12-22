@@ -91,7 +91,7 @@ In release 2026.12.16, a shared CLI reset that includes `mcp.grant` turns the sh
 seyal --ctl settings.set '{"key":"mcp.grant","value":false}'
 ```
 
-Revoke individually issued tokens with `token.revoke` and the token ID. Change or remove the client's server configuration if it should no longer launch the adapter.
+Revoke individually issued tokens with `token.revoke` and the token ID. Work the token started after you approved a request for it stops too, and messages it left waiting are not sent. (**Not in release 2026.12.16**: there, work started through an approval keeps running.) Change or remove the client's server configuration if it should no longer launch the adapter.
 
 Replace `seyal --ctl` with `seyalctl` for a Core runtime. See the [permission policy](https://github.com/seyal-org/seyal/blob/v2026.12.16/docs/mcp-permissions.md) for the complete shared profile and token behavior.
 

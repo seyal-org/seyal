@@ -278,6 +278,7 @@ fn pane_caller(pane: &str, scopes: &[&str]) -> Caller {
         hosts: None,
         actions: None,
         token: None,
+        approved_for: None,
     }
 }
 

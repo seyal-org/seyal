@@ -627,7 +627,8 @@ impl Runtime {
 
 /// Calls an action on behalf of the ambient caller, limited to scopes read, input and task.
 /// The call runs only if the *caller's* scopes and targets allow it (the intersection with that
-/// ceiling), so a composed call can never reach more than its entry point could.
+/// ceiling), so a composed call can never reach more than its entry point could. A step that comes
+/// up after the caller's grant ended (it waited its turn, or for an earlier step) does not run.
 pub(crate) fn call_low(
     rt: &std::sync::Arc<crate::runtime::Runtime>,
     action: &str,
@@ -645,5 +646,11 @@ pub(crate) fn call_low(
         ));
     }
     rt.gate(&crate::access::current(), action, &params)?;
+    if Runtime::grant_token().is_some_and(|g| !rt.grant_alive(&g)) {
+        return Err(err(
+            "auth_failed",
+            format!("{action} did not run: the grant this call was made under has ended"),
+        ));
+    }
     rt.call(action, params)
 }

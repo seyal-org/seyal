@@ -268,6 +268,11 @@ pub struct Caller {
     /// as alive as its token: `sched::run_as` stops when it is revoked or expired.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub token: Option<String>,
+    /// The grant that asked for the approved call this caller runs. The call is a person's
+    /// decision, so it is not held to that grant's limits (`token` stays empty), but what it
+    /// starts or leaves waiting is the grant's and ends with it: see [`Caller::grant`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approved_for: Option<String>,
 }
 
 impl Caller {
@@ -289,7 +294,14 @@ impl Caller {
             hosts: None,
             actions: None,
             token: None,
+            approved_for: None,
         }
+    }
+
+    /// The grant this caller's work lives and ends with: its own token, or the one an approved
+    /// call was made for. `None` for a person and for the embedding application.
+    pub fn grant(&self) -> Option<&str> {
+        self.token.as_deref().or(self.approved_for.as_deref())
     }
 
     pub fn has(&self, scope: &str) -> bool {
@@ -401,8 +413,14 @@ pub fn as_embedding<T>(f: impl FnOnce() -> T) -> T {
 impl Caller {
     /// The identity under which one approved call runs: only the scope that action needs, and,
     /// when the action names targets, only the targets the person approved. No other scope or
-    /// target, so work the action starts cannot reach beyond it.
-    pub(crate) fn approved(action: &str, scope: &str, params: &Value) -> Caller {
+    /// target, so work the action starts cannot reach beyond it, and it lasts no longer than the
+    /// grant `requester` holds.
+    pub(crate) fn approved(
+        requester: &Caller,
+        action: &str,
+        scope: &str,
+        params: &Value,
+    ) -> Caller {
         let (mut sessions, mut panes, mut hosts) = (None, None, None);
         for (param, kind) in target_params(action) {
             let v = params[param]
@@ -424,6 +442,7 @@ impl Caller {
             hosts,
             actions: None,
             token: None,
+            approved_for: requester.grant().map(String::from),
         }
     }
 }
@@ -566,7 +585,10 @@ mod tests {
 
     #[test]
     fn an_approved_identity_holds_one_scope_and_only_the_approved_targets() {
+        let mut asker = Caller::full();
+        asker.token = Some("t7".into());
         let c = Caller::approved(
+            &asker,
             "session.close",
             "control",
             &json!({"session": "s1", "pane": "p9"}),
@@ -574,13 +596,19 @@ mod tests {
         assert_eq!(c.scopes, ["control"]);
         assert_eq!(c.sessions, Some(vec!["s1".to_string()]));
         // `pane` is not a declared target of session.close: it grants nothing.
-        assert_eq!((c.panes, c.hosts), (None, None));
+        assert_eq!((&c.panes, &c.hosts), (&None, &None));
         assert_eq!(c.trust, Trust::Managed);
+        // It lives as long as the asker's grant without being held to that token's own limits, and
+        // so does an approval asked for from inside an approved call.
+        assert_eq!((c.token.as_deref(), c.grant()), (None, Some("t7")));
+        let again = Caller::approved(&c, "work.create", "control", &json!({}));
+        assert_eq!(again.grant(), Some("t7"));
         // A targeted action whose target is missing from the params reaches nothing.
-        let none = Caller::approved("session.close", "control", &json!({}));
+        let none = Caller::approved(&Caller::full(), "session.close", "control", &json!({}));
         assert_eq!(none.sessions, Some(vec![]));
         // An untargeted action keeps no target limit (the gate denies it to restricted callers).
-        let free = Caller::approved("work.create", "control", &json!({}));
+        let free = Caller::approved(&Caller::full(), "work.create", "control", &json!({}));
+        assert_eq!(free.grant(), None);
         assert!(!free.restricted());
     }
 }

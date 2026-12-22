@@ -383,9 +383,11 @@ impl Runtime {
                             .and_then(|()| self.call(&a.action, args))
                     }
                 } else {
-                    // Only this action's scope and the approved targets, never the embedder's authority.
+                    // Only this action's scope and the approved targets, never the embedder's
+                    // authority; what it starts ends with the grant that asked.
                     let scope = spec_scope.unwrap_or("read");
-                    let approved = crate::access::Caller::approved(&a.action, scope, &args);
+                    let approved =
+                        crate::access::Caller::approved(&caller, &a.action, scope, &args);
                     crate::access::with_caller(Some(approved), || self.call(&a.action, args))
                 };
                 match r {

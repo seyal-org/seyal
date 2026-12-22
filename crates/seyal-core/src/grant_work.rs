@@ -125,7 +125,7 @@ impl Runtime {
     }
 
     pub(crate) fn grant_token() -> Option<String> {
-        access::ambient().and_then(|c| c.token)
+        access::ambient().and_then(|c| c.grant().map(String::from))
     }
 
     /// Whether the grant `id` still stands: a live token of this policy revision, or the very

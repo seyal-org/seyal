@@ -244,6 +244,51 @@ fn a_plugin_hook_holds_no_socket_or_token_and_its_actions_are_gated_as_the_calle
     assert_eq!(ok(&r, "schedule.list", json!({})), json!([]));
 }
 
+/// A hook runs for the plugin, not for whoever caused its event. The event names the connection and
+/// token id behind it, as every event does; the credential itself is never handed over, and the
+/// plugin's own action is still refused to a grant that does not list it.
+#[test]
+fn a_hook_set_off_by_a_grant_is_not_handed_its_credential() {
+    let r = rt_dir("hookgrant");
+    let dir = plugin_dir("hg", "cat >/dev/null; echo '{}'");
+    std::fs::write(
+        dir.join("hook.sh"),
+        "{ cat; env; } > \"$SEYAL_PLUGIN_STATE/seen.tmp\" && mv \"$SEYAL_PLUGIN_STATE/seen.tmp\" \"$SEYAL_PLUGIN_STATE/seen.txt\"\n",
+    )
+    .unwrap();
+    let linked = ok(&r, "plugin.link", json!({"dir": dir}));
+    approve_and_activate(&r, "hg", &linked["request"]);
+    let seen = Path::new(linked["state_dir"].as_str().unwrap()).join("seen.txt");
+    let t = ok(
+        &r,
+        "token.issue",
+        json!({"label": "w", "kind": "agent", "subject": "w", "scopes": ["read", "control"], "ttl_secs": 600}),
+    );
+    let sock = serve(r.clone());
+    let mut c = Client::connect(&sock).unwrap();
+    c.call("core.auth", json!({"token": t["token"]})).unwrap();
+    let made = c
+        .call("session.create", json!({"argv": ["/bin/sleep", "30"]}))
+        .unwrap();
+    let got = until("the hook to run", || {
+        std::fs::read_to_string(&seen)
+            .ok()
+            .filter(|t| !t.is_empty())
+    });
+    assert!(
+        got.contains(made["session"].as_str().unwrap()),
+        "the hook saw another event: {got}"
+    );
+    assert!(
+        !got.contains(t["token"].as_str().unwrap()),
+        "the hook was handed the grant's credential"
+    );
+    let mut listed = Caller::full();
+    listed.actions = Some(vec!["session.create".into()]);
+    let e = access::with_caller(Some(listed), || r.call("plugin.hg.echo", json!({}))).unwrap_err();
+    assert_eq!(e.code, "denied");
+}
+
 #[test]
 fn credential_variables_are_stripped_from_every_child_the_runtime_starts() {
     let mut c = std::process::Command::new("/usr/bin/env");

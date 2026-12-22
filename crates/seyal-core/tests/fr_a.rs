@@ -860,6 +860,7 @@ fn every_targeted_action_requires_its_targets_and_every_other_mutating_action_is
         hosts: Some(hosts.iter().map(|s| s.to_string()).collect()),
         actions: None,
         token: None,
+        approved_for: None,
     };
     let caller = full(&["s1"], &["p1"], &["h1"]);
     let good = |kind: &str| match kind {

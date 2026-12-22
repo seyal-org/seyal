@@ -107,6 +107,26 @@ const PATHS: &[(&str, bool, Route)] = &[
             None => Ok(()),
         }
     }),
+    // Two compositions deep: the innermost step still runs as the caller who asked.
+    ("queued flow.run step", true, |rt, c, _, a, p| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (rt2, a) = (rt.clone(), a.to_string());
+        access::with_caller(Some(c.clone()), || {
+            seyal_core::pool::submit(move || {
+                let steps = json!({"steps": [{"id": "s", "action": a, "params": p}]});
+                tx.send(rt2.call("flow.run", steps)).unwrap();
+            })
+            .unwrap()
+        });
+        let v = rx
+            .recv_timeout(Duration::from_secs(30))
+            .unwrap()
+            .map_err(|e| e.code)?;
+        match v.pointer("/steps/0/error/code").and_then(Value::as_str) {
+            Some(code) => Err(code.into()),
+            None => Ok(()),
+        }
+    }),
     ("stored work firing", true, |rt, c, _, a, p| {
         code(sched::run_as(rt, &Some(c.clone()), a, p))
     }),
@@ -470,4 +490,122 @@ fn a_first_prompt_is_typed_only_while_the_grant_that_started_the_agent_stands() 
     thread::sleep(Duration::from_millis(1000));
     assert_eq!(typed("revoked"), "");
     assert_eq!(typed("expired"), "");
+}
+
+/// Asks for `action` as `c`, has a person allow it, and runs it as `c`: the approved call's result.
+fn run_approved(rt: &Arc<Runtime>, c: &Caller, action: &str, params: Value) -> Value {
+    let ask = json!({"action": action, "params": params});
+    let a = as_caller(rt, c, "approval.request", ask).unwrap();
+    ok(
+        rt,
+        "request.answer",
+        json!({"id": a["request"], "approve": true}),
+    );
+    let run =
+        json!({"approval": a["approval"], "nonce": a["nonce"], "action": action, "params": params});
+    as_caller(rt, c, "approval.run", run).unwrap()["result"].clone()
+}
+
+/// A person's yes lets a grant make one call; it does not let what that call leaves waiting or
+/// running outlive the grant.
+#[test]
+fn work_begun_through_an_approval_ends_with_the_grant_that_asked() {
+    let rt = Runtime::new();
+    let dir = common::unique_dir("approved");
+    let go = dir.join("go");
+    let (gone, id) = granted(&rt);
+    let (live, _) = granted(&rt);
+    // Logs what is typed and ignores the hangup, so a stopped agent can still be checked.
+    for (c, name) in [(&gone, "revoked"), (&live, "live")] {
+        let log = dir.join(name);
+        std::fs::write(&log, "").unwrap();
+        let script = format!(
+            r#"trap '' HUP; printf 'thinking (esc to interrupt)\n'; while [ ! -e '{}' ]; do sleep 0.05; done; printf '\033[2J\033[H> \n'; while read l; do echo "GOT:$l" >> '{}'; done"#,
+            go.display(),
+            log.display()
+        );
+        let p = json!({"name": name, "kind": "claude", "argv": ["sh", "-c", script], "prompt": format!("first-{name}")});
+        assert_eq!(run_approved(&rt, c, "agent.start", p)["prompt"], "queued");
+    }
+    // A message to somebody else's agent stays queued there after the asker's own work is stopped.
+    let go_q = dir.join("go-q");
+    busy_until(&rt, "q", &go_q);
+    let reply = |t: &str| json!({"agent": "q", "text": t});
+    run_approved(&rt, &gone, "agent.queue_reply", reply("from-revoked"));
+    run_approved(&rt, &live, "agent.queue_reply", reply("from-live"));
+    let job = json!({"argv": ["/bin/sleep", "120"]});
+    let job = run_approved(&rt, &gone, "job.start", job)["job"].clone();
+
+    let out = ok(&rt, "token.revoke", json!({"token_id": id}));
+    assert_eq!(out["stopped"]["jobs_cancelled"], json!([job]), "{out}");
+    assert_eq!(out["stopped"]["agents_closed"], json!(["revoked"]), "{out}");
+    std::fs::write(&go, "").unwrap();
+    std::fs::write(&go_q, "").unwrap();
+    let typed = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap();
+    let text = || ok(&rt, "agent.read", json!({"agent": "q"}))["text"].to_string();
+    until("the live grant's messages", || {
+        typed("live").contains("GOT:first-live") && text().contains("GOT:from-live")
+    });
+    // A delivery looks every quarter second, so the other prompt has been decided by now.
+    thread::sleep(Duration::from_millis(1000));
+    assert_eq!(typed("revoked"), "");
+    assert!(!text().contains("from-revoked"), "{}", text());
+}
+
+/// A person's approval still carries what a token may not do alone: the call is the person's
+/// decision, and only its lifetime is the grant's.
+#[test]
+fn an_approved_call_is_held_to_the_grants_life_and_not_to_its_limits() {
+    let rt = Runtime::new();
+    let (c, _) = granted(&rt);
+    let bind = json!({"chord": "ctrl+alt+shift+f9", "action": "pane.zoom"});
+    assert_eq!(
+        as_caller(&rt, &c, "keys.bind", bind.clone())
+            .unwrap_err()
+            .code,
+        "denied"
+    );
+    run_approved(&rt, &c, "keys.bind", bind);
+    let text = json!({"text": "approved"});
+    assert_eq!(
+        as_caller(&rt, &c, "clipboard.write", text)
+            .unwrap_err()
+            .code,
+        "denied"
+    );
+}
+
+/// The steps of a flow are calls of their own: one that comes up after the grant ended does not run.
+#[test]
+fn a_flow_runs_no_further_step_once_its_grant_ends() {
+    let rt = Runtime::new();
+    let dir = common::unique_dir("flow-revoke");
+    let run = |c: &Caller, name: &str, revoke: Option<&str>| {
+        let (go, shown) = (dir.join(name), echo(&rt));
+        let wait = format!("while [ ! -e '{}' ]; do sleep 0.05; done", go.display());
+        let job = ok(&rt, "job.start", json!({"argv": ["sh", "-c", wait]}))["job"].clone();
+        let steps = json!({"steps": [
+            {"id": "first", "action": "session.send_text", "params": {"session": shown, "text": "first.\n"}},
+            {"id": "hold", "action": "job.wait", "params": {"job": job, "timeout_ms": 20_000}, "needs": ["first"]},
+            {"id": "last", "action": "session.send_text", "params": {"session": shown, "text": "last.\n"}, "needs": ["hold"]},
+        ]});
+        let (rt2, c) = (rt.clone(), c.clone());
+        let flow = thread::spawn(move || as_caller(&rt2, &c, "flow.run", steps).unwrap());
+        until("the first step", || screen(&rt, &shown).contains("first."));
+        if let Some(id) = revoke {
+            ok(&rt, "token.revoke", json!({"token_id": id}));
+        }
+        std::fs::write(&go, "").unwrap();
+        let out = common::join_within(flow, Duration::from_secs(30));
+        (out, shown)
+    };
+    let (live, _) = granted(&rt);
+    let (out, shown) = run(&live, "live", None);
+    assert_eq!(out["ok"], true, "{out}");
+    until("the last step", || screen(&rt, &shown).contains("last."));
+    let (gone, id) = granted(&rt);
+    let (out, shown) = run(&gone, "gone", Some(&id));
+    assert_eq!(out["steps"][0]["status"], "ok", "{out}");
+    assert_ne!(out["steps"][2]["status"], "ok", "{out}");
+    assert!(!screen(&rt, &shown).contains("last."));
 }
