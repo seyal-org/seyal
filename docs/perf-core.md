@@ -29,4 +29,3 @@ Test: `the_palette_stays_responsive_with_many_panes_and_many_rows` in `crates/se
 | Rank and arrange 10 000 rows | 26.8 ms | < 500 ms |
 
 Core returns at most 100 rows per search, so 10 000 rows is a stress figure for the client's ranking, not a page the person sees. Search itself runs off the UI thread. Not measured: other hardware, frame time while the palette animates.
-

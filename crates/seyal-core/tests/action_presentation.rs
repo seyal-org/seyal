@@ -393,7 +393,9 @@ fn plain_words_find_the_everyday_tasks() {
             .take(5)
             .collect();
         if !wanted.iter().any(|w| ids.contains(w)) {
-            misses.push(format!("{query:?} should reach one of {wanted:?}; got {ids:?}"));
+            misses.push(format!(
+                "{query:?} should reach one of {wanted:?}; got {ids:?}"
+            ));
         }
     }
     assert!(misses.is_empty(), "{}", misses.join("\n"));

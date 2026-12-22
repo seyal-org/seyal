@@ -1038,20 +1038,8 @@ impl App {
                 json!({"action":"agent.focus","params":{"agent":agent["agent"]}}),
             ));
         }
-        out.push(palette_rows::local_row(
-            "Settings…",
-            "Open the settings window.",
-            "Settings",
-            Value::Null,
-        ));
-        let mut keys = palette_rows::local_row(
-            "Keyboard Shortcuts…",
-            "See every shortcut, and which ones clash. Type here to find any command.",
-            "Help",
-            Value::Null,
-        );
-        keys["keywords"] = json!("keys keybindings hotkeys shortcuts help palette conflicts");
-        out.push(keys);
+        out.push(palette_rows::settings_row());
+        out.push(palette_rows::shortcuts_row());
         out.push(palette_rows::local_row(
             "Check for Updates",
             "Look for a newer Seyal release.",
