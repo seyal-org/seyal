@@ -275,14 +275,17 @@ impl Runtime {
                                 ));
                             }
                         }
-                        other => {
-                            return Err(err(
-                                "invalid_params",
-                                format!(
-                                    "cannot delete {other:?}; use settings, layout, jobs, history, timeline, tokens, keybindings, work_records, receipts, tasks, artifacts or attachments"
-                                ),
-                            ));
-                        }
+                        other => match self.packs.privacy_delete(self, other) {
+                            Some(more) => problems.extend(more),
+                            None => {
+                                return Err(err(
+                                    "invalid_params",
+                                    format!(
+                                        "cannot delete {other:?}; use settings, layout, jobs, history, timeline, tokens, keybindings, work_records, receipts, tasks, artifacts or attachments"
+                                    ),
+                                ));
+                            }
+                        },
                     }
                     // Deleted data is gone from disk before the reply (these two stores saved
                     // under their locks above; the writer is called here, with none held).

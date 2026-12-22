@@ -181,7 +181,8 @@ pub struct Runtime {
     save_entered: std::sync::atomic::AtomicBool,
     pub(crate) session_wake: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     pub(crate) screens: crate::screen_sync::ScreenSync,
-    pub(crate) browsers: crate::browser::Browsers,
+    /// Packs moved onto hooks (`packs::hooks`).
+    pub(crate) packs: crate::packs::hooks::PackRegistry,
     last_auto_detect: Mutex<Instant>,
     /// Per session: the foreground process group, its executable as the kernel reports it, and the
     /// name `ps` gave it. Reading the name forks `ps`, so it is read again only when the first two change.
@@ -541,7 +542,7 @@ impl Runtime {
             save_entered: std::sync::atomic::AtomicBool::new(false),
             session_wake: Mutex::new(None),
             screens: Default::default(),
-            browsers: Default::default(),
+            packs: crate::packs::hooks::builtin(),
             last_auto_detect: Mutex::new(Instant::now()),
             detect_names: Mutex::new(HashMap::new()),
             observed_agents: Mutex::new(HashMap::new()),
@@ -598,6 +599,7 @@ impl Runtime {
                 runtime.sweep_jobs();
                 runtime.sweep_requests();
                 runtime.sweep_auto_detect();
+                runtime.packs.tick(&runtime, tick);
                 if tick.is_multiple_of(50) {
                     runtime.retry_failed_saves();
                 }
@@ -660,6 +662,7 @@ impl Runtime {
         crate::runtime::state::contain(self, "plugin dispatch", || {
             crate::plugins::dispatch(self, ev)
         });
+        self.packs.on_event(self, ev);
         crate::runtime::state::contain(self, "notify dispatch", || {
             crate::events::notify::on_event(self, ev)
         });
@@ -814,6 +817,7 @@ impl Runtime {
     /// refused would otherwise come back after a restart). Called on a timer and at shutdown.
     pub(crate) fn retry_failed_saves(&self) {
         self.tokens().retry_save();
+        self.packs.retry_saves(self);
         // A failed settings or work save left newer state in memory than on disk; write it again
         // (a frozen store never writes, so it is left alone).
         self.flush_stores();

@@ -132,6 +132,7 @@ pub(super) const EFFECTS: &[(Effect, &[&str])] = &[
             "plugin.info",
             "plugin.list",
             "plugin.logs",
+            "packs.list",
             "power.status",
             "port.discover",
             "power.report",

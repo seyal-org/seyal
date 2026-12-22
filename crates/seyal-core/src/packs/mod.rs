@@ -24,9 +24,13 @@
 //! Only a person turns a pack on or off: the `packs.<id>` keys are consent settings, written only
 //! through `settings.set`.
 
-pub(crate) mod gate;
+pub(crate) mod browser;
+mod gate;
+pub(crate) mod hooks;
+pub(crate) mod list;
 pub mod owners;
 
+pub use gate::refusal_detail;
 pub use owners::{Owner, owner_of};
 
 /// Whether a pack is switched on.
@@ -103,9 +107,33 @@ pub static PACKS: &[PackDef] = &[
     },
 ];
 
+/// The packs in `table` that are on and require `id`: they block turning `id` off.
+pub(crate) fn dependants<'a>(
+    table: &'a [PackDef],
+    id: &str,
+    is_on: impl Fn(&str) -> bool,
+) -> Vec<&'a str> {
+    table
+        .iter()
+        .filter(|p| p.requires.contains(&id) && is_on(p.id))
+        .map(|p| p.id)
+        .collect()
+}
+
 /// The pack called `id`.
 pub fn pack(id: &str) -> Option<&'static PackDef> {
     PACKS.iter().find(|p| p.id == id)
+}
+
+/// The ids of the packs that are off in a `packs.list` reply.
+pub fn off_ids(list: &serde_json::Value) -> Vec<String> {
+    list["packs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|p| p["state"] == "off")
+        .filter_map(|p| p["id"].as_str().map(str::to_owned))
+        .collect()
 }
 
 /// The settings key that switches pack `id`.
@@ -147,4 +175,32 @@ pub(crate) fn assert_valid() {
         "invalid pack tables:\n{}",
         PROBLEMS.join("\n")
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(id: &'static str, requires: &'static [&'static str]) -> PackDef {
+        PackDef {
+            id,
+            title: "t",
+            description: "d",
+            requires,
+            default_state: PackState::On,
+        }
+    }
+
+    #[test]
+    fn a_pack_with_an_enabled_dependant_cannot_be_turned_off_and_the_answer_names_it() {
+        let table = [row("a", &[]), row("b", &["a"]), row("c", &["a"])];
+        let on = |id: &str| id != "c";
+        assert_eq!(dependants(&table, "a", on), vec!["b"]);
+        assert!(dependants(&table, "b", on).is_empty());
+    }
+
+    #[test]
+    fn the_real_table_is_consistent() {
+        assert!(problems(crate::runtime::ACTIONS.iter().map(|s| s.name)).is_empty());
+    }
 }

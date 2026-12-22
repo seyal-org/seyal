@@ -388,6 +388,9 @@ struct Set {
     client: Option<String>,
     #[serde(default)]
     config: bool,
+    /// Needed to turn a pack off while it holds live objects (running jobs, open browsers).
+    #[serde(default)]
+    confirm: bool,
 }
 #[derive(Deserialize, Default)]
 struct Query {
@@ -631,6 +634,9 @@ impl Runtime {
                 // Consent switches are a person's: a caller without `approve` (every profile and
                 // token) cannot turn one on, whatever else it may do to settings.
                 require_consent(d.key)?;
+                if let Some(new) = a.value.as_str() {
+                    self.pack_switch_allowed(d.key, new, a.confirm)?;
+                }
                 let _config_gate = a.config.then(crate::userconfig_edit::gate);
                 let (changed, seq) = {
                     let mut s = self.settings.locked();
@@ -733,6 +739,15 @@ impl Runtime {
                 };
                 for k in &keys {
                     require_consent(k)?;
+                }
+                for k in &keys {
+                    if let Some(d) = DEFS.iter().find(|d| d.key == *k) {
+                        self.pack_switch_allowed(
+                            k,
+                            (d.default)().as_str().unwrap_or(""),
+                            a.confirm,
+                        )?;
+                    }
                 }
                 if keys.len() > 1 && !a.confirm {
                     return Err(err(

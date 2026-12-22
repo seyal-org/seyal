@@ -701,6 +701,12 @@ description = "Hold off idle sleep while Seyal runs; off at every start."
 group = "Settings"
 visibility = "primary"
 
+["packs.list"]
+title = "Show Feature Packs"
+description = "List the feature packs and whether each is on, idle or off."
+group = "Settings"
+visibility = "automation"
+
 ["power.status"]
 title = "Show Keep Mac Awake"
 description = "Show whether the Mac is being kept awake."

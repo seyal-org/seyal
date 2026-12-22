@@ -272,6 +272,9 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
             ),
         ));
     }
+    if let Some(why) = rt.packs.handoff_blockers(rt).first() {
+        return Err(err("busy", why.clone()));
+    }
     let mut parts = vec![];
     let mut sessions = vec![];
     let live: Vec<(String, Arc<crate::session::Session>)> = rt

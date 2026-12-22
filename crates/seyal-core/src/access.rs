@@ -496,6 +496,10 @@ impl Runtime {
                     .map(|a| a.spec.scope.to_string())
             })
             .or_else(|| self.plugin_action_scope(method))
+            .or_else(|| {
+                self.packs
+                    .action_scope(self, &crate::access::current(), method)
+            })
     }
 
     /// The policy of any action this runtime serves: built-in, application extension or plugin.

@@ -228,6 +228,9 @@ impl Runtime {
     }
 
     fn call_admitted(self: &Arc<Self>, method: &str, p: Value) -> CallResult {
+        // A pack that is off refuses before anything is read (also for an approved or scheduled
+        // call, which is executed through here).
+        self.pack_gate(method)?;
         crate::schema::validate_call(method, &p).map_err(|m| err("invalid_params", m))?;
         if crate::access::spawn_creates(method, &p)
             && let Some(caller) = crate::access::ambient()
@@ -280,6 +283,7 @@ impl Runtime {
                 ))
             }
             "actions.search" => self.actions_search(p),
+            "packs.list" => self.packs_list(),
             "core.info" => Ok(crate::remote::version::info()),
             "session.create" => {
                 let a: Create = params(p)?;
@@ -605,7 +609,7 @@ impl Runtime {
             m if crate::timeline::handles(m) => self.timeline_call(m, p),
             m if crate::panel_api::handles(m) => self.panel_call(m, p),
             m if crate::termnav::handles(m) => self.termnav_call(m, p),
-            m if crate::browser::handles(m) => self.browser_call(m, p),
+            m if self.packs.handler(m).is_some() => self.packs.call(self, m, p),
             m if crate::keyactions::handles(m) => self.key_call(m, p),
             m if crate::running::handles(m) => self.running_call(m, p),
             m if crate::screen_sync::handles(m) => self.screen_call(m, p),

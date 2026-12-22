@@ -716,6 +716,7 @@ impl Runtime {
     }
 
     pub(crate) fn end_session(&self, id: &str) {
+        self.packs.on_session_end(self, id);
         let (ended, retired_credentials) = {
             let mut sessions = self.sessions.locked();
             let ended = sessions.remove(id);

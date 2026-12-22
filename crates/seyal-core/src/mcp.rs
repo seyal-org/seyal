@@ -519,6 +519,19 @@ fn tool_permitted(grant: &Value, tool: &str) -> bool {
     })
 }
 
+/// Whether any action behind the tool `tool` belongs to a pack in `off`.
+fn tool_in_off_pack(tool: &str, off: &[String]) -> bool {
+    let curated = crate::mcp_tools::used_actions(tool);
+    let actions: Vec<&str> = if curated.is_empty() {
+        action_name(tool).into_iter().collect()
+    } else {
+        curated
+    };
+    actions.iter().any(|a| {
+        matches!(crate::packs::owner_of(a), Some(crate::packs::Owner::Pack(id)) if off.iter().any(|o| o == id))
+    })
+}
+
 /// Handles one JSON-RPC message; `call` runs an action. Returns None for notifications.
 pub fn handle(
     msg: &Value,
@@ -601,6 +614,16 @@ pub fn handle(
                 tools.retain(|t| tool_permitted(grant, t["name"].as_str().unwrap_or_default()));
             } else {
                 tools.retain(|t| t["name"] != "seyal_remote_open_session");
+            }
+            // A pack that is off offers no tools (a direct call still answers `disabled`). An
+            // older service without `packs.list` hides nothing.
+            if let Ok(list) = call("packs.list", json!({})) {
+                let off = crate::packs::off_ids(&list);
+                if !off.is_empty() {
+                    tools.retain(|t| {
+                        !tool_in_off_pack(t["name"].as_str().unwrap_or_default(), &off)
+                    });
+                }
             }
             reply(json!({"tools": tools}))
         }
