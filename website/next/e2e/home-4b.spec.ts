@@ -258,7 +258,15 @@ test.describe('motion toggle', () => {
   test('off and on twice: both scenes draw again and the page does not jump', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await gotoReady(page, '/');
-    const motion = page.getByRole('button', { name: 'Motion' });
+    const toggle = page.getByRole('button', { name: 'Motion' });
+    // A real pointer click. locator.click() first calls scrollIntoViewIfNeeded, which scrolls the page by about half a
+    // viewport because the button sits in the sticky title bar, and that would move the page the test is measuring.
+    const motion = {
+      click: async () => {
+        const b = (await toggle.boundingBox())!;
+        await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+      },
+    };
     const stageTop = (id: 'how' | 'actions') => pinEl(page, id).evaluate((e) => e.getBoundingClientRect().top);
     for (let round = 0; round < 2; round++) {
       for (const id of ['how', 'actions'] as const) {

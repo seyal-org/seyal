@@ -30,11 +30,15 @@ export function trackPosition(): () => void {
     record();
     window.addEventListener('scroll', record, { passive: true });
     window.addEventListener('resize', record);
+    // Scroll events arrive a frame late. A click that switches motion right after a scroll would otherwise restore
+    // to the anchor of the previous position, so take a fresh reading before the click's handlers run.
+    document.addEventListener('click', record, true);
   }
   return () => {
     if (--users === 0) {
       window.removeEventListener('scroll', record);
       window.removeEventListener('resize', record);
+      document.removeEventListener('click', record, true);
       rec = null;
     }
   };
