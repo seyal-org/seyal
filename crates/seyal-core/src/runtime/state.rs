@@ -260,6 +260,8 @@ pub struct SessMeta {
     /// A pane opened with `kube.open_pane`: the context and namespace it was started on and the
     /// pane's private kubeconfig front file, removed when the session ends.
     pub kube: Option<crate::kube::PaneKube>,
+    /// The environment label the session was opened with (CONN-004), by name.
+    pub environment: Option<String>,
 }
 
 impl SessMeta {

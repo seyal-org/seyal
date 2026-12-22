@@ -212,6 +212,9 @@ impl Runtime {
         if caller.trust != crate::access::Trust::Embedded || self.action_scope(method).is_some() {
             self.gate(&caller, method, &p)?;
         }
+        // CONN-004: input to a protected pane, or a command on a protected host, needs a grant
+        // that includes protected targets (people and approved calls are not grants).
+        self.protected_gate(&caller, method, &p)?;
         // Same limit as the socket boundary, after authorization and before any dispatch,
         // approval, event or mutation: input beyond one message goes through `bulk.transfer`.
         if let Some(n) = seyal_protocol::limits::input_too_large(method, &p) {

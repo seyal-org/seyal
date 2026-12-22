@@ -171,6 +171,11 @@ impl Runtime {
         Ok(())
     }
 
+    fn apply_environments(&self, tables: BTreeMap<String, crate::remote::environments::Spec>) {
+        // Pane badges and protection read the set live; `config.reloaded` tells clients.
+        *self.sx.environments.locked() = tables;
+    }
+
     fn apply_workspace_colors(&self, colors: BTreeMap<String, String>) {
         let mut current = self.sx.workspace_colors.locked();
         if *current != colors {
@@ -426,6 +431,7 @@ impl Runtime {
                 .set_config(&key_entries, &self.key_prefixes());
         }
         self.apply_workspace_colors(parsed.workspace_colors);
+        self.apply_environments(parsed.environments);
         if apply_keys {
             self.emit("keys.changed", json!({"action": "config.reload"}));
         }

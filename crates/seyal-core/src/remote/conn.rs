@@ -85,6 +85,14 @@ impl Runtime {
             "keepalive_secs": p.keepalive_secs, "managed_control": p.managed_control,
             "group": p.group, "tags": p.tags, "favorite": p.favorite, "last_opened_ms": p.last_opened_ms,
             "transport": "ssh", "state": Self::state_name(c)});
+        // CONN-004: the host's own label, and the one its panes get (its own, else its group's).
+        v["environment"] = json!(p.environment);
+        v["environment_label"] = super::environments::for_host(
+            &self.labels(),
+            p.environment.as_deref(),
+            p.group.as_deref(),
+        )
+        .map_or(Value::Null, |name| self.label_view(&name));
         if let Some(o) = self.host_freshness(&p.id).as_object() {
             for (k, x) in o {
                 v[k] = x.clone();

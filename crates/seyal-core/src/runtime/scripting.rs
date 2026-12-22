@@ -69,6 +69,8 @@ pub struct State {
     pub(crate) config_keys: crate::lockrank::Ranked<BTreeMap<String, (String, usize)>>,
     /// Name-based workspace swatches from the active TOML.
     pub(crate) workspace_colors: Mutex<BTreeMap<String, String>>,
+    /// The `[environments.<name>]` tables of the active TOML (CONN-004).
+    pub(crate) environments: Mutex<BTreeMap<String, crate::remote::environments::Spec>>,
     /// (path, mtime ns, length, inode) of the config file last processed by a reload.
     pub(crate) config_stamp: Mutex<Option<(String, u128, u64, u64)>>,
     /// A managed reload applied settings from this file but left its key layer for the person or
@@ -86,7 +88,7 @@ impl State {
         let mut out = vec![];
         crate::unpoison!(out, "buffers" => self.buffers, "copy_modes" => self.modes,
             "recorders" => self.recorders, "captures" => self.captures,
-            "config_keys" => self.config_keys, "workspace_colors" => self.workspace_colors, "config_issues" => self.config_issues, "shutdown" => self.shutdown);
+            "config_keys" => self.config_keys, "workspace_colors" => self.workspace_colors, "environments" => self.environments, "config_issues" => self.config_issues, "shutdown" => self.shutdown);
         out
     }
 
@@ -103,6 +105,7 @@ impl State {
                 "sx.config_keys",
             ),
             workspace_colors: Mutex::default(),
+            environments: Mutex::default(),
             config_stamp: Mutex::default(),
             config_keys_pending: Mutex::default(),
             config_issues: Mutex::default(),
@@ -228,16 +231,26 @@ impl Runtime {
         // A program with bracketed paste on receives the text as data it can tell from typing,
         // so multiline text cannot submit commands: no warning is needed.
         let bracketed = sess.bracketed_paste();
-        let reasons = if bracketed {
+        let mut reasons = if bracketed {
             Vec::new()
         } else {
             paste::assess(&text)
         };
-        if !reasons.is_empty() && self.setting_str("term.paste_warning") != "never" && !confirm {
+        let warn = !reasons.is_empty() && self.setting_str("term.paste_warning") != "never";
+        // CONN-004: several lines into a protected pane always ask, whatever the program or the
+        // paste warning says; one line without a line break goes in as before.
+        let protection = (text.contains('\n') || text.contains('\r'))
+            .then(|| self.session_protection(session))
+            .flatten();
+        if protection.is_some() {
+            reasons.push("protected");
+        }
+        if (warn || protection.is_some()) && !confirm {
             self.get(session)?; // unknown session is an error, not a warning
             return Ok(
                 json!({"sent": false, "needs_confirm": true, "reasons": reasons, "bytes": text.len(),
                 "lines": text.lines().count(), "preview": paste::preview(&text, 200),
+                "protected": protection,
                 "next": "repeat with confirm:true to paste, or drop it"}),
             );
         }

@@ -450,8 +450,17 @@ impl Runtime {
         // (`end_session` takes the sessions lock before this one). A session that ended
         // meanwhile either took the record and the file with it, or ended before the record was
         // made: then both are dropped here.
+        // CONN-004: the label of the context, on the session and its pane (kept for restore).
+        let environment = crate::remote::environments::for_context(&self.labels(), &ctx.name);
         if let Some(m) = self.st.meta.locked().get_mut(&session) {
             m.kube = Some(record);
+            m.environment.clone_from(&environment);
+        }
+        if environment.is_some() {
+            if let Some(r) = self.model.locked().panes.iter_mut().find(|r| r.id == pane) {
+                r.environment.clone_from(&environment);
+            }
+            self.save_layout();
         }
         if self.session(&session).is_none() {
             if let Some(m) = self.st.meta.locked().get_mut(&session) {
@@ -463,7 +472,8 @@ impl Runtime {
         self.call("pane.focus", json!({"pane": pane}))?;
         Ok(
             json!({"pane": pane, "session": session, "context": ctx.name,
-            "namespace": a.namespace.or(ctx.namespace), "kubeconfig_front": file}),
+            "namespace": a.namespace.or(ctx.namespace), "kubeconfig_front": file,
+            "environment": environment}),
         )
     }
 

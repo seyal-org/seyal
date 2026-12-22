@@ -329,6 +329,8 @@ const META: &[Meta] = &[
     m("core.restore", "general", "Startup", "Restore layout on start", "Recreate the saved layout, with fresh shells, when the service starts.").o(&[("on", "On"), ("off", "Off")]),
     m("core.restore_card", "general", "Startup", "Offer to resume programs", "After a restart, ask before starting any program that can be resumed."),
     m("shell.program", "general", "Startup", "Shell", "The program new panes start. Empty uses your login shell.").c(Control::Select).src("shells"),
+    // general: Connections (CONN-004): the one human switch; labels live in the config file.
+    m("connections.protection", "general", "Connections", "Protect production targets", "Ask before a multi-line paste or broadcast into a pane labelled protected, such as prod. Agents need a grant that includes protected targets.").x("Labels come from the [environments.<name>] tables of the config file; only prod is protected unless you change it. Typing is never interrupted. Off turns every protection off and keeps the labels."),
     // general: Closing
     m("confirm.pane", "general", "Closing", "Ask before closing a pane", "Ask before closing a pane that runs a program. An idle pane closes at once."),
     m("confirm.tab", "general", "Closing", "Ask before closing a tab", "Ask before closing an idle tab."),

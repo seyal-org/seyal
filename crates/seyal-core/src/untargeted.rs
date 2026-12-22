@@ -189,6 +189,7 @@ pub const UNTARGETED: &[&str] = &[
     "host.add",
     "host.discover",
     "host.list",
+    "connections.environments",
     "inbox.dismiss",
     "inbox.list",
     "inbox.restore",

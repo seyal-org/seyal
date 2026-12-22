@@ -6,6 +6,7 @@ mod calls;
 mod conn;
 pub mod copy;
 pub mod discover;
+pub mod environments;
 pub mod forward;
 mod forwards;
 pub(crate) mod host_calls;

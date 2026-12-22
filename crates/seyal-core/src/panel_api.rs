@@ -335,6 +335,10 @@ impl Runtime {
                 // Where this pane runs: the ssh destination it was opened with.
                 row["host"] = json!(host);
             }
+            if let Some(name) = self.session_environment(sid) {
+                // CONN-004: the label the pane carries, with whether it protects the pane now.
+                row["environment"] = self.label_view(&name);
+            }
             if endpoint == "unknown" {
                 // Not known to be this machine: a client must not show or inspect it as local.
                 row["endpoint"] = json!("unknown");

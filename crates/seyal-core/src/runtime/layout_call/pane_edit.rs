@@ -287,10 +287,23 @@ impl Runtime {
                 if hosts.contains_key("unknown") {
                     reasons.push("unknown_location");
                 }
+                // CONN-004: an agent without a protected grant is refused; anyone else is asked,
+                // with the protected panes named.
+                let ids: Vec<String> = sessions.iter().map(|(_, sid)| sid.clone()).collect();
+                self.refuse_protected_sessions(
+                    &crate::access::current(),
+                    "pane.broadcast_text",
+                    &ids,
+                )?;
+                let protected = self.protected_panes(&sessions);
+                if !protected.is_empty() {
+                    reasons.push("protected");
+                }
                 if !reasons.is_empty() && !a.confirm {
                     return answer(
                         json!({"sent": [], "needs_confirm": true, "reasons": reasons,
                         "unprotected_panes": plain,
+                        "protected_panes": protected,
                         "hosts": broadcast_confirmation_hosts(&hosts),
                         "next": "repeat with confirm:true to broadcast"}),
                     );

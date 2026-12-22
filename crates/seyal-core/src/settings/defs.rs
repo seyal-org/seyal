@@ -902,4 +902,11 @@ pub const DEFS: &[Def] = &[
         default: || json!("auto"),
         description: "How to paste images: auto -> file path when the clipboard has an image and no text, path -> file path whenever there is an image, ctrl_v -> never paste an image",
     },
+    // ---- environment labels and protected targets (CONN-004)
+    Def {
+        key: "connections.protection",
+        kind: Kind::Bool,
+        default: || json!(true),
+        description: "Protect panes opened on a protected label (shipped: only `prod`; labels are the `[environments.<name>]` tables of the config file): a multi-line paste or broadcast into one asks first, and an agent's input or commands there need a grant that includes protected targets (`token.issue {protected:true}`). Ordinary typing is never intercepted. Off turns every protection off; labels still show",
+    },
 ];

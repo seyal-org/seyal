@@ -108,6 +108,7 @@ impl Runtime {
                 self.rx.save_hosts(&h);
                 Ok(Value::Null)
             }
+            "connections.environments" => Ok(self.environments_view()),
             "host.list" => {
                 let filter = profile::ListFilter::parse(p)?;
                 let ps = self.rx.hosts.locked().profiles.clone();
@@ -359,8 +360,13 @@ impl Runtime {
                 };
                 let mut scopes = strs("scopes").unwrap_or_default();
                 let ttl = p["ttl_secs"].as_u64().unwrap_or(0);
+                if !p["protected"].is_null() && !p["protected"].is_boolean() {
+                    return Err(err("invalid_params", "protected is true or false"));
+                }
                 let mut extras = token::Extras {
                     single_use: p["single_use"].as_bool().unwrap_or(false),
+                    // CONN-004: reaching protected targets is an explicit, reviewed choice.
+                    protected: p["protected"] == true,
                     ..Default::default()
                 };
                 if let Some(name) = p["profile"].as_str() {
@@ -445,7 +451,8 @@ impl Runtime {
                             p["single_use"],
                             p["kind"],
                             p["label"],
-                            &clipboard
+                            &clipboard,
+                            p["protected"] == true
                         ]);
                         token::hash(&basis.to_string())
                     };
@@ -454,7 +461,7 @@ impl Runtime {
                             json!({"saved": false, "profile": prof.view(false), "scopes": scopes,
                             "actions": actions, "ttl_secs": ttl, "digest": digest,
                             "single_use": p["single_use"], "kind": p["kind"], "label": p["label"], "subject": p["subject"],
-                            "sessions": p["sessions"], "panes": p["panes"], "hosts": p["hosts"],
+                            "sessions": p["sessions"], "panes": p["panes"], "hosts": p["hosts"], "protected": p["protected"] == true,
                             "dynamic": "@dynamic admits actions plugins or extensions register later (by scope)",
                             "note": "nothing was issued; repeat with confirm:true and this digest to grant exactly this"}),
                         );
@@ -505,7 +512,8 @@ impl Runtime {
                             p["single_use"],
                             p["kind"],
                             p["label"],
-                            []
+                            [],
+                            p["protected"] == true
                         ])
                         .to_string(),
                     );
@@ -513,7 +521,7 @@ impl Runtime {
                         return Ok(json!({"saved": false, "profile": null, "scopes": scopes,
                             "actions": actions, "ttl_secs": ttl, "digest": digest,
                             "single_use": p["single_use"], "kind": p["kind"], "label": p["label"], "subject": p["subject"],
-                            "sessions": p["sessions"], "panes": p["panes"], "hosts": p["hosts"],
+                            "sessions": p["sessions"], "panes": p["panes"], "hosts": p["hosts"], "protected": p["protected"] == true,
                             "note": "nothing was issued; repeat with confirm:true and this digest to grant exactly this"}));
                     }
                     if p["digest"].as_str() != Some(digest.as_str()) {
@@ -664,6 +672,11 @@ impl Runtime {
                     port_route,
                     prof.proxy_jump.as_deref().unwrap_or("")
                 )),
+                environment: super::environments::for_host(
+                    &self.labels(),
+                    prof.environment.as_deref(),
+                    prof.group.as_deref(),
+                ),
                 ..Default::default()
             },
         )?;

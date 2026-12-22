@@ -93,6 +93,7 @@ pub(super) const EFFECTS: &[(Effect, &[&str])] = &[
             "handoff.verify",
             "help",
             "history.get",
+            "connections.environments",
             "host.check",
             "host.discover",
             "host.list",
