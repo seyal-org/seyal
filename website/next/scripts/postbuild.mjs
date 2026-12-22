@@ -14,6 +14,7 @@ import { emitSite } from '../site/emit.ts';
 import { REDIRECTS } from '../site/policy.ts';
 import { rawFile, rawTwin } from '../site/raw-twin.ts';
 import { publicDir } from '../site/repo.ts';
+import { connectOrigins, parseAnalyticsEnv } from '../site/analytics/config.ts';
 import { parseEnv } from '../src/lib/env.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -30,6 +31,7 @@ for (const page of pages) {
 }
 console.log(`postbuild: ${pages.length} Markdown twins, docs images copied`);
 
+const analytics = parseAnalyticsEnv(process.env, env.siteUrl, 'production');
 const result = emitSite({
   outDir,
   deployDir: join(root, 'deploy'),
@@ -37,8 +39,9 @@ const result = emitSite({
   basePath: env.basePath,
   hostTarget: env.hostTarget,
   redirects: REDIRECTS,
+  connectSrc: connectOrigins(analytics),
 });
-console.log(`postbuild: CSP on ${result.pages} pages, ${result.stubs} redirect stubs, host files: ${result.files.join(', ') || 'none (meta tags only)'}`);
+console.log(`postbuild: CSP on ${result.pages} pages, ${result.stubs} redirect stubs, analytics: ${analytics.provider}, host files: ${result.files.join(', ') || 'none (meta tags only)'}`);
 
 const pagefind = spawnSync(join(root, 'node_modules', '.bin', 'pagefind'), ['--site', outDir, '--quiet'], { stdio: 'inherit', env: { ...process.env } });
 if (pagefind.status !== 0) throw new Error('pagefind failed');

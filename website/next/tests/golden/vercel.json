@@ -6,7 +6,7 @@
       "headers": [
         {
           "key": "Content-Security-Policy",
-          "value": "frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'none'"
+          "value": "frame-ancestors 'none'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'"
         },
         {
           "key": "Referrer-Policy",

@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { DEMOS } from '../site/feature-demos.ts';
 import { FEATURES, SHOT_COMMIT, docsHref } from '../site/features.ts';
 import { PAGES } from '../site/nav.ts';
-import { PENDING_ROUTES } from '../site/pending-routes.ts';
+import { isKnownRoute } from './routes.ts';
 import images from '../site/images.json';
 import { CLAIMS, claim } from '../site/claims.ts';
 import { checkClaims, checkUse } from '../site/claims-check.ts';
@@ -109,13 +109,9 @@ describe('feature registry', () => {
     }
   });
 
-  it('links only to routes that exist or are listed as pending', () => {
-    const built = new Set(PAGES.map((p) => p.href));
+  it('links only to routes that exist', () => {
     for (const f of FEATURES) {
-      for (const p of [f.docsPath, ...(f.moreDocs ?? [])]) {
-        const href = docsHref(p);
-        expect(built.has(href) || PENDING_ROUTES.some((r) => href.startsWith(r.prefix)), `${f.id}: ${href}`).toBe(true);
-      }
+      for (const p of [f.docsPath, ...(f.moreDocs ?? [])]) expect(isKnownRoute(docsHref(p)), `${f.id}: ${docsHref(p)}`).toBe(true);
     }
   });
 

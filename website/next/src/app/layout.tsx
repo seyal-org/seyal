@@ -4,11 +4,14 @@ import { Footer } from '@/components/chrome/Footer';
 import { PaletteProvider } from '@/components/chrome/PaletteProvider';
 import { PrefsProvider } from '@/components/chrome/PrefsProvider';
 import { TitleBar } from '@/components/chrome/TitleBar';
+import { AnalyticsTrigger } from '@/components/chrome/AnalyticsTrigger';
+import { loadAnalytics } from '@/lib/analytics';
 import { loadEnv } from '@/lib/env';
 import { THEME_COLORS, PREFS_SCRIPT } from '@site/prefs-script.ts';
 import './globals.css';
 
 const env = loadEnv();
+const analytics = loadAnalytics();
 
 export const metadata: Metadata = {
   metadataBase: new URL(env.siteUrl),
@@ -52,6 +55,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
               {children}
             </main>
             <Footer />
+            {analytics.provider !== 'none' && <AnalyticsTrigger config={analytics} />}
           </PaletteProvider>
         </PrefsProvider>
       </body>

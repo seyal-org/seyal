@@ -266,6 +266,46 @@ the npm registry. Exceptions that claim `optional` or `dev` are enforced against
 Licence exceptions are dated entries in `scripts/npm-license-exceptions.toml` (the optional `sharp`
 LGPL libvips binaries that `next` lists are covered there).
 
+## Analytics and privacy (slice 9)
+
+Off by default, and absent from the default build: `next.config.ts` swaps `AnalyticsTrigger.tsx` for an empty server module
+(`AnalyticsTrigger.off.ts`) unless `ANALYTICS_PROVIDER` is set, so no analytics code is in any bundle or page (e2e scans `out/` to prove it).
+With a provider set the shared bundle carries the trigger (+231 B gzip over the default build), which at idle time (or the first press or key)
+loads the runtime (`site/analytics/boot.ts`, its own 3.5 KB chunk). The trigger captures the landing address and referrer when it mounts, so the
+first pageview is right even if the visitor moves on before the runtime arrives. An event that happens before the runtime has loaded is not counted.
+
+- **Build env** (zod, `site/analytics/config.ts`): `ANALYTICS_PROVIDER` = `none` (default) | `console` (prints events, sends
+  nothing; tests and local review) | `plausible`; `ANALYTICS_DOMAIN` (required for plausible); `ANALYTICS_ENDPOINT` (https, default
+  `https://plausible.io/api/event`, set it to use a proxy); `ANALYTICS_WEB_VITALS_SAMPLE` (0 to 1, default 0.25). `next dev` is always off.
+  A plausible build counts only on the host of `SITE_URL`: previews and localhost copies send nothing.
+- **One `track()`** (`track.ts`). Events and props are the registry in `events.ts` (plain data, so the runtime chunk stays small;
+  `events-zod.ts` derives zod schemas and a test checks both validators agree). Unknown props are dropped, a bad value drops the event.
+  Only origin and path are sent (no query, fragment or credentials); the referrer is reduced to its origin on the landing pageview.
+  `web_vitals` and `section_reached` are sent with `interactive: false` so they do not affect bounce rate.
+- **Wiring is by markup**, so pages never import analytics: `data-evt="<event>" data-evt-<prop>="<value>"` on the element
+  (clicks; `language_hover` on pointer or focus, once per page view), `[data-section="id"]` for `section_reached` (once per page view),
+  github.com links (automatic), and `document.dispatchEvent(new CustomEvent('seyal:evt', {detail:{name}}))` (the search dialog does this).
+- **Wired today**: `pageview`, `docs_search_open`, `outbound_github_click`, `web_vitals`, `language_hover` (the hero's names list).
+  **Planned** (registry `status: 'planned'`, not listed on the privacy page until wired): `download_click`, `copy_install_command`
+  (only where a release allows install commands), `section_reached`, `demo_replay`. The slice that adds each page adds its attributes and flips the
+  status in `events.ts` in the same PR.
+- **Renamed from plan section 5**: `install_copy` is `copy_install_command`, `docs_search` is `docs_search_open` (no result or length
+  props: nothing about the query), `section_view` is `section_reached`, `lang_hover` is `language_hover`, `outbound_click` is
+  `outbound_github_click`, `web_vital` is `web_vitals` (LCP, CLS, INP; no FCP or TTFB, no route prop). Not built: `copy_markdown`,
+  `copy_for_agent`, `pref_change`, `not_found`.
+- **Opt-out**: Global Privacy Control, Do Not Track, and the "Don't count my visits" switch on `/privacy/` (`seyal.analytics=off`, a
+  preference; the key exists only while the switch is on) are read before every send. No cookies, `credentials: 'omit'`. The page lists
+  all three storage keys.
+- **Plausible** (verified 2026-12-22): Events API https://plausible.io/docs/events-api (`POST /api/event`, body `{name, url, domain,
+  referrer, props, interactive}`, `text/plain` or JSON, 202 even for dropped events), props limits https://plausible.io/docs/custom-props/introduction,
+  proxying https://plausible.io/docs/proxy/introduction (a proxy must forward the visitor IP in `X-Forwarded-For`), hosting and retention
+  https://plausible.io/data-policy. Each event name must be created as a goal in the provider dashboard. Not verified: the live endpoint's CORS answer
+  to this exact request (the tests use a mock).
+- **CSP**: `connect-src` carries the endpoint origin only when configured (meta policy and the header policy of all host formats).
+- **/privacy/** is generated from the registry (wired events) and the build config (`site/analytics/privacy.ts`). `PRIVACY_LAST_UPDATED` is set by hand
+  when the page's facts change (git dates are unreliable in the shallow clones CI builds from).
+- **e2e** needs two extra builds: `npm run e2e:variants` (writes `out-console/`, `out-plausible/`), then the default build; `make site-next-check` does it.
+
 ## JS size budget
 
 `size-baseline.json` holds the limits: 143,000 B gzip of shared framework JS (raised from 140,000 in slice 2; measured 142,662). The root layout now carries `next/link` (client navigation and prefetch, about 2.8 KB), the title bar, preferences and the palette trigger. `MotionConfig` is only about 0.2 KB. Raising it again needs a PR that says why (what every route loads)

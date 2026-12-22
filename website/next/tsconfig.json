@@ -55,6 +55,8 @@
   ],
   "exclude": [
     "node_modules",
-    "out"
+    "out",
+    "out-console",
+    "out-plausible"
   ]
 }

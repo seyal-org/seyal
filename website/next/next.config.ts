@@ -1,8 +1,14 @@
 import type { NextConfig } from 'next';
 import { fileURLToPath } from 'node:url';
+import { loadAnalytics } from './src/lib/analytics';
 import { loadEnv } from './src/lib/env';
 
 const env = loadEnv();
+const analyticsOff = loadAnalytics().provider === 'none';
+// With no analytics provider the trigger module is replaced by an empty server module, so the default build
+// has no analytics code in any bundle (checked by e2e/analytics.spec.ts and npm run size).
+const TRIGGER = '@/components/chrome/AnalyticsTrigger';
+const TRIGGER_OFF = './src/components/chrome/AnalyticsTrigger.off.ts';
 
 const config: NextConfig = {
   output: 'export',
@@ -15,7 +21,14 @@ const config: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
   // Pin the workspace root: the repo also has website/package-lock.json (the Astro site).
-  turbopack: { root: fileURLToPath(new URL('.', import.meta.url)) },
+  turbopack: {
+    root: fileURLToPath(new URL('.', import.meta.url)),
+    ...(analyticsOff ? { resolveAlias: { [TRIGGER]: TRIGGER_OFF } } : {}),
+  },
+  webpack(config: { resolve: { alias: Record<string, string> } }) {
+    if (analyticsOff) config.resolve.alias[TRIGGER] = fileURLToPath(new URL(TRIGGER_OFF, import.meta.url));
+    return config;
+  },
 };
 
 export default config;

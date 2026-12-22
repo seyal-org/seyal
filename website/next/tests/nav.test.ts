@@ -18,6 +18,7 @@ describe('nav registry', () => {
       'Docs',
       'Release status',
       'Security',
+      'Privacy',
       'Changelog',
       'FAQ',
       'About',

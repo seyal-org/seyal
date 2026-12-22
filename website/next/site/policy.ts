@@ -37,7 +37,7 @@ export const PERMISSIONS_POLICY = [
 export const REFERRER_POLICY = 'strict-origin-when-cross-origin';
 
 export type CspOptions = {
-  /** Extra origins for connect-src (analytics, slice 9). */
+  /** Extra origins for connect-src: the analytics endpoint, only when a provider is configured. */
   readonly connectSrc?: readonly string[];
   /** Add upgrade-insecure-requests; only meaningful when the site is served over https. */
   readonly upgradeInsecure: boolean;
@@ -82,19 +82,33 @@ export function metaCsp(scriptHashes: readonly string[], opts: CspOptions): stri
  * Header-only CSP. It holds what a meta tag cannot carry (frame-ancestors) and the directives that are
  * identical on every page. It deliberately has no default-src or script-src: per-page script hashes
  * live in the meta policy, and a header policy without them would block the page's own inline scripts.
+ * connect-src repeats the meta policy's list so a header-capable host enforces it too (the browser applies both).
  */
-export const HEADER_CSP = ["frame-ancestors 'none'", "object-src 'none'", "base-uri 'self'", "form-action 'none'"].join('; ');
+export function headerCsp(opts: Pick<CspOptions, 'connectSrc'> = {}): string {
+  return [
+    "frame-ancestors 'none'",
+    `connect-src ${["'self'", ...(opts.connectSrc ?? [])].join(' ')}`,
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'none'",
+  ].join('; ');
+}
 
 export type Header = readonly [name: string, value: string];
 
-export const SECURITY_HEADERS: readonly Header[] = [
-  ['Content-Security-Policy', HEADER_CSP],
-  ['Referrer-Policy', REFERRER_POLICY],
-  ['Permissions-Policy', PERMISSIONS_POLICY],
-  ['X-Content-Type-Options', 'nosniff'],
-  ['Cross-Origin-Opener-Policy', 'same-origin'],
-  // HSTS is sent only where the host terminates TLS for the final domain; emitters add it for https sites.
-];
+export function securityHeaders(opts: Pick<CspOptions, 'connectSrc'> = {}): readonly Header[] {
+  return [
+    ['Content-Security-Policy', headerCsp(opts)],
+    ['Referrer-Policy', REFERRER_POLICY],
+    ['Permissions-Policy', PERMISSIONS_POLICY],
+    ['X-Content-Type-Options', 'nosniff'],
+    ['Cross-Origin-Opener-Policy', 'same-origin'],
+    // HSTS is sent only where the host terminates TLS for the final domain; emitters add it for https sites.
+  ];
+}
+
+/** The headers of a site with no analytics endpoint. */
+export const SECURITY_HEADERS: readonly Header[] = securityHeaders();
 
 export const HSTS: Header = ['Strict-Transport-Security', 'max-age=31536000'];
 

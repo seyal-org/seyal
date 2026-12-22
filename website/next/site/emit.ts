@@ -9,7 +9,7 @@ import {
   HTML_CACHE,
   IMMUTABLE_CACHE,
   IMMUTABLE_PREFIX,
-  SECURITY_HEADERS,
+  securityHeaders,
   metaCsp,
   type CspOptions,
   type Header,
@@ -91,10 +91,12 @@ export type EmitInput = {
   readonly basePath: string;
   readonly siteUrl: string;
   readonly redirects: readonly Redirect[];
+  /** Analytics endpoint origins for connect-src; empty or absent when no provider is configured. */
+  readonly connectSrc?: readonly string[];
 };
 
 const https = (siteUrl: string) => siteUrl.startsWith('https://');
-const headerList = (i: EmitInput): Header[] => [...SECURITY_HEADERS, ...(https(i.siteUrl) ? [HSTS] : [])];
+const headerList = (i: EmitInput): Header[] => [...securityHeaders({ connectSrc: i.connectSrc ?? [] }), ...(https(i.siteUrl) ? [HSTS] : [])];
 const withBase = (i: EmitInput, p: string) => `${i.basePath}${p}`;
 const sortedRedirects = (i: EmitInput) => [...i.redirects].sort((a, b) => a.from.localeCompare(b.from));
 
@@ -175,7 +177,7 @@ function write(path: string, text: string) {
 
 /** Rewrite every HTML page with its meta CSP, write redirect stubs, then the host files. */
 export function emitSite(i: EmitSiteInput): EmitSiteResult {
-  const opts: CspOptions = { upgradeInsecure: https(i.siteUrl) };
+  const opts: CspOptions = { upgradeInsecure: https(i.siteUrl), connectSrc: i.connectSrc ?? [] };
   const files: string[] = [];
   const stubs = i.redirects.map((r) => {
     const target = `${i.basePath}${r.to}`;

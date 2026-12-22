@@ -1,5 +1,3 @@
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
 import { render } from '@testing-library/react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
@@ -14,11 +12,8 @@ import { PrefsProvider } from '@/components/chrome/PrefsProvider';
 import { REPO_URL } from '@site/nav.ts';
 import { PENDING_ROUTES } from '@site/pending-routes.ts';
 import type { Release } from '@site/releases-schema.ts';
+import { isKnownRoute } from './routes.ts';
 
-const appDir = join(process.cwd(), 'src', 'app');
-const built = (route: string) =>
-  existsSync(join(appDir, ...route.split('/').filter(Boolean), 'page.tsx'));
-const isKnownRoute = (route: string) => built(route) || PENDING_ROUTES.some((p) => route.startsWith(p.prefix));
 // The exported site ends internal links with '/'; the test renderers do not add it.
 const slash = (h: string) => h.replace(/\/?(#.*)?$/, '/$1');
 
