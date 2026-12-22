@@ -134,6 +134,10 @@ pub(crate) fn run() {
             Ok(app) => app,
             Err(error) => {
                 eprintln!("cannot reach the Seyal service: {error}");
+                // A launch from Finder or the Dock has no terminal to read stderr.
+                if !std::io::IsTerminal::is_terminal(&std::io::stderr()) {
+                    macos_menu::startup_failure_alert("Seyal could not start", &error);
+                }
                 std::process::exit(2);
             }
         }

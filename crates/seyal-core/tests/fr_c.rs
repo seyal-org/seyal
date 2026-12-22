@@ -166,7 +166,7 @@ fn live_handoff_keeps_the_same_pid_and_screen_and_the_new_daemon_serves_input() 
 
 #[test]
 fn live_handoff_replaces_a_service_with_no_live_sessions() {
-    let dir = tmp("liveempty");
+    let dir = tmp("le");
     let sock = dir.join("core.sock");
     let mut old = start_daemon(&sock);
     let mut c = Client::connect(&sock).unwrap();

@@ -202,35 +202,25 @@ fn live(socket: &Path) -> bool {
     Client::connect(socket).is_ok_and(|mut c| c.call("core.info", json!({})).is_ok())
 }
 
-fn name_required_by_service(client: &mut Client) -> Result<bool, ServiceError> {
+/// Whether the service's `workspace.create` requires `name`: `Some(true)` is the legacy contract,
+/// `Some(false)` the current one, `None` an answer this build does not recognise.
+fn name_required_by_service(client: &mut Client) -> Option<bool> {
     let schema = client
         .call("api.schema", json!({"action": "workspace.create"}))
-        .map_err(|e| {
-            ServiceError(format!(
-                "cannot inspect the running service's workspace.create schema: {e}"
-            ))
-        })?;
+        .ok()?;
     workspace_name_required(&schema)
 }
 
-fn workspace_name_required(schema: &serde_json::Value) -> Result<bool, ServiceError> {
-    let method = schema["methods"]
-        .as_array()
-        .and_then(|methods| methods.first())
-        .ok_or("the running service returned no workspace.create schema")?;
+fn workspace_name_required(schema: &serde_json::Value) -> Option<bool> {
+    let method = schema["methods"].as_array()?.first()?;
     if method["name"] != "workspace.create" {
-        return Err("the running service returned a different action schema".into());
+        return None;
     }
-    let inputs = method["inputs"]
-        .as_array()
-        .ok_or("the running service returned no workspace.create inputs")?;
-    let name = inputs
+    method["inputs"]
+        .as_array()?
         .iter()
-        .find(|input| input["name"] == "name")
-        .ok_or("the running service's workspace.create schema has no name input")?;
-    name["required"]
+        .find(|input| input["name"] == "name")?["required"]
         .as_bool()
-        .ok_or_else(|| "the running service's workspace.create name requirement is unknown".into())
 }
 
 #[cfg(feature = "embedded")]
@@ -263,18 +253,21 @@ fn session_for_socket_at(base: &Path, public: &Path) -> Result<Option<String>, S
 }
 
 #[cfg(any(feature = "embedded", test))]
-fn upgrade_failure(error: &ClientError) -> String {
+fn upgrade_failure(error: &ClientError, exe: &Path) -> String {
     let next = match error {
         ClientError::Service(e) if e.code == "busy" => {
-            "Resolve the reported handoff blocker, then relaunch."
+            "Resolve the reported handoff blocker, then relaunch.".to_owned()
         }
         ClientError::Service(e)
             if e.code == "not_found" && e.message.contains("no live sessions") =>
         {
-            "The older service was left running because it cannot hand off with no live terminals. If no shells need preserving, stop it explicitly with `seyal-term --stop-all`, then relaunch."
+            format!(
+                "The older service was left running because it cannot hand off with no live terminals. If no shells need preserving, stop it explicitly with `\"{}\" --stop-all`, then relaunch.",
+                exe.display()
+            )
         }
         _ => {
-            "The old service was left running. Do not stop it unless you are willing to end its shells; resolve the reported problem and relaunch."
+            "The old service was left running. Do not stop it unless you are willing to end its shells; resolve the reported problem and relaunch.".to_owned()
         }
     };
     format!(
@@ -299,7 +292,9 @@ fn ensure_on_socket(name: Option<&str>, socket: PathBuf) -> Result<PathBuf, Serv
         && let Ok(mut client) = Client::connect(&socket)
         && client.call("core.info", json!({})).is_ok()
     {
-        if !name_required_by_service(&mut client)? {
+        // Only an explicit legacy answer starts an upgrade: an unrecognised or failed check keeps
+        // the pre-check behaviour of using the live service.
+        if name_required_by_service(&mut client) != Some(true) {
             crate::trace::mark("service_already_live");
             return Ok(socket);
         }
@@ -314,7 +309,7 @@ fn ensure_on_socket(name: Option<&str>, socket: PathBuf) -> Result<PathBuf, Serv
                     crate::trace::mark("service_handoff_outcome_unknown");
                 }
                 Err(error) => {
-                    return Err(ServiceError(upgrade_failure(&error)));
+                    return Err(ServiceError(upgrade_failure(&error, &exe)));
                 }
             }
 
@@ -324,12 +319,16 @@ fn ensure_on_socket(name: Option<&str>, socket: PathBuf) -> Result<PathBuf, Serv
                 match Client::connect(&socket) {
                     Ok(mut successor) => match successor.call("core.info", json!({})) {
                         Ok(_) => match name_required_by_service(&mut successor) {
-                            Ok(false) => {
+                            Some(false) => {
                                 crate::trace::mark("service_handoff_complete");
                                 return Ok(socket);
                             }
-                            Ok(true) => last_error = "the old service is still answering".into(),
-                            Err(error) => last_error = error.to_string(),
+                            Some(true) => last_error = "the old service is still answering".into(),
+                            None => {
+                                last_error =
+                                    "the service's workspace.create schema was not recognised"
+                                        .into();
+                            }
                         },
                         Err(error) => last_error = error.to_string(),
                     },
@@ -632,9 +631,14 @@ mod tests {
                 "inputs": [{"name": "name", "required": false}]
             }]
         });
-        assert!(workspace_name_required(&legacy).unwrap());
-        assert!(!workspace_name_required(&current).unwrap());
-        assert!(workspace_name_required(&json!({"methods": []})).is_err());
+        assert_eq!(workspace_name_required(&legacy), Some(true));
+        assert_eq!(workspace_name_required(&current), Some(false));
+        // Unrecognised answers are not treated as the legacy contract.
+        assert_eq!(workspace_name_required(&json!({"methods": []})), None);
+        let renamed = json!({
+            "methods": [{"name": "workspace.create", "inputs": [{"name": "title", "required": true}]}]
+        });
+        assert_eq!(workspace_name_required(&renamed), None);
     }
 
     #[test]
@@ -643,12 +647,16 @@ mod tests {
             "not_found",
             "no live sessions to hand off",
         ));
-        let empty = upgrade_failure(&empty);
+        let exe = Path::new("/opt/seyal app/seyal-term");
+        let empty = upgrade_failure(&empty, exe);
         assert!(empty.contains("no live terminals"), "{empty}");
-        assert!(empty.contains("seyal-term --stop-all"), "{empty}");
+        assert!(
+            empty.contains("\"/opt/seyal app/seyal-term\" --stop-all"),
+            "{empty}"
+        );
 
         let busy = ClientError::Service(seyal_protocol::ErrorBody::new("busy", "1 job(s) running"));
-        let busy = upgrade_failure(&busy);
+        let busy = upgrade_failure(&busy, exe);
         assert!(
             busy.contains("Resolve the reported handoff blocker"),
             "{busy}"
