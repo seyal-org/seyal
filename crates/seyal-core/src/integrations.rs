@@ -39,6 +39,14 @@ fn mcp_binary() -> Option<PathBuf> {
     p.exists().then_some(p)
 }
 
+/// The absolute program path named on a listing line that no longer exists, if any.
+fn missing_registered_program(line: &str) -> Option<String> {
+    line.split_whitespace()
+        .map(|w| w.trim_end_matches([':', ',', ';']))
+        .find(|w| w.starts_with('/') && !std::path::Path::new(w).exists())
+        .map(String::from)
+}
+
 /// What `seyalctl setup` prints after registering: when the adapter holds the shared profile,
 /// how to turn it on or off, and what it holds while it is off.
 pub const OPT_IN: &str = "seyal-mcp holds the shared mcp profile while `mcp.grant` is on: on by default for a fresh install, while an existing install keeps its earlier choice. Approval-gated actions still ask you. Turn it on or off with Integrate with installed agents in Settings > Agents, or `seyalctl settings.set '{\"key\":\"mcp.grant\",\"value\":true}'` (false turns it off). While the shared mcp profile is off seyal-mcp holds no permissions unless you issue it a token with `token.issue` (profile mcp) and give it as SEYAL_TOKEN; until then every tool call returns 'the mcp profile is off'.";
@@ -114,7 +122,16 @@ pub fn register_in(
         }
         Err(e) => return (Outcome::Failed(e.to_string()), vec![]),
     };
-    if listed.lines().any(|l| l.trim_start().starts_with(NAME)) {
+    if let Some(line) = listed.lines().find(|l| l.trim_start().starts_with(NAME)) {
+        // A registration that names a program which is gone (a removed checkout) never connects.
+        if let Some(gone) = missing_registered_program(line) {
+            return (
+                Outcome::Failed(format!(
+                    "{NAME} is registered with {program}, but its program {gone} no longer exists. Remove the entry (see `{program} mcp --help`) and run setup again from the installed app or a checkout that still exists"
+                )),
+                vec![],
+            );
+        }
         return (Outcome::AlreadyRegistered, vec![]);
     }
     let mut reg = crate::childenv::command(&cmd[0]);
@@ -637,5 +654,22 @@ mod narrowing_tests {
             assert!(n.failed, "{label}");
             assert!(n.applied.is_empty(), "{label}");
         }
+    }
+}
+
+#[cfg(test)]
+mod registered_program_tests {
+    use super::missing_registered_program;
+
+    #[test]
+    fn a_registration_naming_a_removed_program_is_found() {
+        let line = "seyal: /nonexistent-dir-for-seyal/worktrees/x/../../target/debug/seyal-mcp - ! Failed to connect";
+        assert!(
+            missing_registered_program(line)
+                .unwrap()
+                .contains("nonexistent-dir-for-seyal")
+        );
+        assert_eq!(missing_registered_program("seyal: /bin/sh - ok"), None);
+        assert_eq!(missing_registered_program("seyal: seyal-mcp - ok"), None);
     }
 }

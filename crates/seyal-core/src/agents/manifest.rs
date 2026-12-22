@@ -204,6 +204,14 @@ pub struct TranscriptProfile {
     pub text: TranscriptText,
 }
 
+/// Where a kind reads instructions: `skill_dir` (a folder holding `SKILL.md`) or `managed_block`
+/// (a marked block inside a file). `path` is relative to the user's home directory.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Instructions {
+    pub mode: String,
+    pub path: Vec<String>,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct KindManifest {
     /// Process basenames that identify this agent in the process tree.
@@ -260,6 +268,10 @@ pub struct KindManifest {
     /// How the older `integration.hook_install` installs this kind's hooks; `None` means it does not.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub legacy_hooks: Option<LegacyHooks>,
+    /// Where this kind reads instructions, for placing the orchestration guide; `None` means
+    /// Seyal does not place it (`agent.guide` and `seyalctl skill --short` still print it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instructions: Option<Instructions>,
     /// Where this kind's transcript may be read from and which lines are assistant text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transcript: Option<TranscriptProfile>,
@@ -514,6 +526,10 @@ impl Manifest {
                 remove: vec!["Notification".into()],
             }),
             transcript: Some(transcript_claude()),
+            instructions: Some(Instructions {
+                mode: "skill_dir".into(),
+                path: path(&[".claude", "skills", "seyal-orchestrator"]),
+            }),
             ..Default::default()
         };
         let codex = KindManifest {
@@ -548,6 +564,10 @@ impl Manifest {
                 remove: vec![],
             }),
             transcript: Some(transcript_codex()),
+            instructions: Some(Instructions {
+                mode: "managed_block".into(),
+                path: path(&[".codex", "AGENTS.md"]),
+            }),
             ..Default::default()
         };
         let mut kinds = HashMap::new();
@@ -755,6 +775,25 @@ impl Manifest {
                 .and_then(|t| validate_transcript(k, t))
             {
                 return Err(e);
+            }
+            if let Some(i) = &m.instructions {
+                let plain_part = |x: &String| {
+                    !x.is_empty()
+                        && x.len() <= 64
+                        && x != ".."
+                        && x != "."
+                        && !x.contains(['/', '\\'])
+                        && !x.chars().any(|c| c.is_control())
+                };
+                if !matches!(i.mode.as_str(), "skill_dir" | "managed_block")
+                    || i.path.is_empty()
+                    || i.path.len() > 6
+                    || !i.path.iter().all(plain_part)
+                {
+                    return Err(format!(
+                        "bad instructions for {k}: mode skill_dir|managed_block and a path of plain names under home"
+                    ));
+                }
             }
         }
         Ok(())
@@ -995,6 +1034,7 @@ fn exec_differs(a: &KindManifest, b: &KindManifest) -> bool {
         || a.hooks != b.hooks
         || a.legacy_hooks != b.legacy_hooks
         || a.transcript != b.transcript
+        || a.instructions != b.instructions
 }
 
 /// Kinds in `next` that would run, install or read differently from `current`; a kind `current`

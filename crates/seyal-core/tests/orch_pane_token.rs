@@ -261,3 +261,39 @@ fn a_pane_token_must_say_what_a_new_pane_runs() {
     // The person and the app keep the old behaviour: no parameters open a login shell.
     assert!(rt.call("pane.new", json!({})).is_ok());
 }
+
+#[test]
+fn the_orchestration_guide_is_placed_per_kind_profile_diff_first_and_idempotent() {
+    let rt = Runtime::new();
+    let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap());
+    // Every kind with a profile: nothing is written until confirmed.
+    for (kind, rel, marker) in [
+        (
+            "claude",
+            ".claude/skills/seyal-orchestrator/SKILL.md",
+            "seyal-skill:generated",
+        ),
+        ("codex", ".codex/AGENTS.md", "seyal-orchestration:begin"),
+    ] {
+        let shown = ok(&rt, "skill.install", json!({"kind": kind}));
+        assert_eq!(shown["written"], false, "{shown}");
+        assert!(shown["text"].as_str().unwrap().contains(marker));
+        assert!(!home.join(rel).exists(), "{kind}: written without confirm");
+        ok(&rt, "skill.install", json!({"kind": kind, "confirm": true}));
+        let first = std::fs::read_to_string(home.join(rel)).unwrap();
+        ok(&rt, "skill.install", json!({"kind": kind, "confirm": true}));
+        assert_eq!(
+            first,
+            std::fs::read_to_string(home.join(rel)).unwrap(),
+            "{kind}: idempotent"
+        );
+        assert!(first.contains("agent.start"));
+    }
+    // A kind with no profile says so; the guide itself is always available.
+    let e = rt
+        .call("skill.install", json!({"kind": "gemini"}))
+        .unwrap_err();
+    assert_eq!(e.code, "unsupported");
+    let g = ok(&rt, "skill.get", json!({"topic": "orchestrate"}));
+    assert!(g["text"].as_str().unwrap().len() < 8 * 1024);
+}

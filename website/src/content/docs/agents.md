@@ -72,3 +72,9 @@ An incoming `generic` entry merges rules by ID and its explicit rules take prece
 ## Reopen or resume
 
 If you leave the service running when you close the window, open the same named runtime to reattach to your agents. After a service restart, expect fresh shells in restored panes. If your provider supports resuming a saved conversation, use its resume command with the corresponding provider session ID. See [integrations](/agents/integrations/) for reporting and supported resume forms.
+
+## Let an agent orchestrate
+
+Every pane has `seyalctl` on its `PATH` and `$SEYAL_CLI` set to a path that stays valid when the app moves or updates. An agent in a pane can start and drive other agents with the pane token alone, for the panes and agents it started. `seyalctl skill --short` prints a short, version-matched guide for it (start, prompt, wait, read, close, errors and scope rules).
+
+To place that guide where an agent reads instructions, run `seyalctl skill.install '{"kind":"claude"}'`. It shows the exact text and path first; repeat with `"confirm":true` to write it. A kind's manifest entry says where (`instructions`: a skill folder, or a marked block in a file); a kind without one is not written to. Registration of the MCP server stops with a clear message when the registered program no longer exists.
