@@ -77,6 +77,9 @@ pub(crate) struct PolicyRule {
     pub kind: Option<String>,
     /// The id of the manifest screen rule that recognised the prompt.
     pub rule: Option<String>,
+    /// That rule's `digest` (`agent.blocked` shows it). Required to approve: a rule of the same id
+    /// that was redefined no longer matches.
+    pub digest: Option<String>,
     /// Only for children below the agent of this name.
     pub root: Option<String>,
     pub decision: String,
@@ -101,9 +104,9 @@ pub(crate) fn parse_rules(text: &str) -> Result<Vec<PolicyRule>, String> {
         let Some(choice) = Choice::parse(&r.decision) else {
             return Err(format!("{}: decision is approve or deny", r.id));
         };
-        if choice == Choice::Approve && r.rule.is_none() {
+        if choice == Choice::Approve && (r.rule.is_none() || r.digest.is_none()) {
             return Err(format!(
-                "{}: an approving rule must name the prompt rule it covers",
+                "{}: an approving rule must name the prompt rule and its digest (agent.blocked shows both)",
                 r.id
             ));
         }
@@ -111,6 +114,7 @@ pub(crate) fn parse_rules(text: &str) -> Result<Vec<PolicyRule>, String> {
             .into_iter()
             .chain(r.kind.iter())
             .chain(r.rule.iter())
+            .chain(r.digest.iter())
             .chain(r.root.iter())
         {
             if w.is_empty() || w.len() > MAX_WORD || w.chars().any(char::is_control) {
@@ -128,7 +132,8 @@ pub(crate) struct Grant {
     pub holder_session: String,
     pub holder: String,
     pub kinds: Vec<String>,
-    pub rules: Vec<String>,
+    /// (prompt rule id, that rule's digest) pairs.
+    pub rules: Vec<(String, String)>,
     pub choice: Choice,
     pub expires: Instant,
     pub expires_ms: u64,
@@ -142,6 +147,8 @@ pub(crate) struct Grant {
 pub(crate) struct Prompt<'a> {
     pub kind: &'a str,
     pub rule: &'a ScreenRule,
+    /// More than one blocked rule matches the screen.
+    pub ambiguous: bool,
     /// Spawn ancestors of the child: (session, agent name if it has one).
     pub ancestors: &'a [(String, Option<String>)],
 }
@@ -152,8 +159,10 @@ pub(crate) enum Decider {
     Grant(String),
 }
 
-fn may_decide(choice: Choice, rule: &ScreenRule) -> bool {
-    !choice.keys(rule).is_empty() && (choice == Choice::Deny || rule.confidence == "high")
+/// Unattended answers need the rule author's opt-in, a prompt anchored as the last line of the
+/// screen, exactly one blocked rule matching, and keys for the choice. Anything else is attention.
+fn may_decide(choice: Choice, p: &Prompt) -> bool {
+    p.rule.auto && !p.rule.last_line.is_empty() && !p.ambiguous && !choice.keys(p.rule).is_empty()
 }
 
 /// The first user rule, else the first live grant of an ancestor, that decides this prompt.
@@ -167,10 +176,11 @@ pub(crate) fn decide(
         let choice = Choice::parse(&r.decision)?;
         let hit = r.kind.as_deref().is_none_or(|k| k == p.kind)
             && r.rule.as_deref().is_none_or(|x| x == p.rule.id)
+            && r.digest.as_deref().is_none_or(|d| d == p.rule.digest())
             && r.root
                 .as_deref()
                 .is_none_or(|n| p.ancestors.iter().any(|a| a.1.as_deref() == Some(n)));
-        if hit && may_decide(choice, p.rule) {
+        if hit && may_decide(choice, p) {
             return Some((choice, Decider::Rule(r.id.clone())));
         }
     }
@@ -180,8 +190,8 @@ pub(crate) fn decide(
             && g.uses_left != Some(0)
             && p.ancestors.iter().any(|a| a.0 == g.holder_session)
             && (g.kinds.is_empty() || g.kinds.iter().any(|k| k == p.kind))
-            && g.rules.iter().any(|x| x == &p.rule.id);
-        (hit && may_decide(g.choice, p.rule)).then(|| (g.choice, Decider::Grant(g.id.clone())))
+            && g.rules.iter().any(|(id, d)| *id == p.rule.id && *d == p.rule.digest());
+        (hit && may_decide(g.choice, p)).then(|| (g.choice, Decider::Grant(g.id.clone())))
     })
 }
 
@@ -272,7 +282,20 @@ impl Runtime {
             }
             _ => return Err(err("invalid_params", "name the run: agent or session")),
         };
-        let rules = word_list(p, "rules")?;
+        let rules: Vec<(String, String)> = word_list(p, "rules")?
+            .into_iter()
+            .map(|w| {
+                w.rsplit_once(':')
+                    .filter(|(i, d)| !i.is_empty() && d.len() == 16)
+                    .map(|(i, d)| (i.to_string(), d.to_string()))
+                    .ok_or_else(|| {
+                        err(
+                            "invalid_params",
+                            "rules: name each prompt rule as id:digest (agent.blocked shows both)",
+                        )
+                    })
+            })
+            .collect::<Result<_, _>>()?;
         if rules.is_empty() {
             return Err(err(
                 "invalid_params",
@@ -471,9 +494,14 @@ impl Runtime {
                 }
                 let rules = self.rules_setting().unwrap_or_default();
                 let grants = self.x_inner(|i| i.approvals.grants.clone());
+                let ambiguous = self
+                    .x_inner(|i| i.manifest.active.clone())
+                    .blocked_matches(kind, view["text"].as_str().unwrap_or(""))
+                    != 1;
                 let prompt = Prompt {
                     kind,
                     rule: &rule,
+                    ambiguous,
                     ancestors,
                 };
                 let first = now_ms();
@@ -722,7 +750,7 @@ fn decider_json(d: &Decider) -> Value {
 
 fn grant_view(g: &Grant) -> Value {
     json!({"grant": g.id, "to": g.holder, "session": g.holder_session, "scope": "subtree",
-        "kinds": g.kinds, "rules": g.rules, "decision": g.choice.name(),
+        "kinds": g.kinds, "rules": g.rules.iter().map(|(i, d)| format!("{i}:{d}")).collect::<Vec<_>>(), "decision": g.choice.name(),
         "expires_ms": g.expires_ms, "uses_left": g.uses_left, "by": g.by,
         "created_ms": g.created_ms})
 }
@@ -731,25 +759,26 @@ fn grant_view(g: &Grant) -> Value {
 mod tests {
     use super::*;
 
-    fn screen_rule(id: &str, conf: &str, approve: &[&str], deny: &[&str]) -> ScreenRule {
+    fn screen_rule(id: &str, auto: bool, approve: &[&str], deny: &[&str]) -> ScreenRule {
         ScreenRule {
             id: id.into(),
             state: "blocked".into(),
             contains: vec![],
-            last_line: vec![],
+            last_line: vec!["allow? (y/n)".into()],
             tail: 25,
-            confidence: conf.into(),
+            confidence: "high".into(),
             approve_keys: approve.iter().map(|s| s.to_string()).collect(),
             deny_keys: deny.iter().map(|s| s.to_string()).collect(),
+            auto,
         }
     }
-    fn grant(id: &str, holder: &str, rules: &[&str], secs: u64) -> Grant {
+    fn grant(id: &str, holder: &str, rule: &ScreenRule, secs: u64) -> Grant {
         Grant {
             id: id.into(),
             holder_session: holder.into(),
             holder: String::new(),
             kinds: vec![],
-            rules: rules.iter().map(|s| s.to_string()).collect(),
+            rules: vec![(rule.id.clone(), rule.digest())],
             choice: Choice::Approve,
             expires: Instant::now() + Duration::from_secs(secs),
             expires_ms: 0,
@@ -762,12 +791,23 @@ mod tests {
     fn anc() -> Vec<(String, Option<String>)> {
         vec![("s-lead".into(), Some("lead".into())), ("s-root".into(), None)]
     }
+    fn prompt<'a>(kind: &'a str, rule: &'a ScreenRule, anc: &'a [(String, Option<String>)]) -> Prompt<'a> {
+        Prompt { kind, rule, ambiguous: false, ancestors: anc }
+    }
+    fn rules_for(rule: &ScreenRule, decision: &str, extra: &str) -> Vec<PolicyRule> {
+        parse_rules(&format!(
+            r#"[{{"id":"r","rule":"{}","digest":"{}","decision":"{decision}"{extra}}}]"#,
+            rule.id,
+            rule.digest()
+        ))
+        .unwrap()
+    }
 
     #[test]
-    fn rules_parse_and_an_approving_rule_must_name_its_prompt() {
+    fn rules_parse_and_an_approving_rule_must_name_its_prompt_and_digest() {
         assert!(parse_rules("").unwrap().is_empty());
-        let r = parse_rules(r#"[{"rule":"yn-prompt","decision":"approve","kind":"codex"}]"#).unwrap();
-        assert_eq!(r[0].id, "rule1");
+        assert!(parse_rules(r#"[{"rule":"x","digest":"d","decision":"approve","kind":"kind-a"}]"#).is_ok());
+        assert!(parse_rules(r#"[{"rule":"x","decision":"approve"}]"#).is_err());
         assert!(parse_rules(r#"[{"decision":"approve"}]"#).is_err());
         assert!(parse_rules(r#"[{"decision":"deny"}]"#).is_ok());
         assert!(parse_rules(r#"[{"decision":"yes","rule":"x"}]"#).is_err());
@@ -777,17 +817,17 @@ mod tests {
 
     #[test]
     fn a_rule_beats_a_grant_and_a_grant_needs_a_live_ancestor() {
-        let rule = screen_rule("yn-prompt", "high", &["y", "Enter"], &["n", "Enter"]);
-        let p = Prompt { kind: "pi", rule: &rule, ancestors: &anc() };
-        let rules = parse_rules(r#"[{"id":"no","rule":"yn-prompt","decision":"deny"}]"#).unwrap();
-        let grants = [grant("g1", "s-lead", &["yn-prompt"], 60)];
+        let rule = screen_rule("ask", true, &["y", "Enter"], &["n", "Enter"]);
+        let a = anc();
+        let p = prompt("kind-a", &rule, &a);
+        let rules = rules_for(&rule, "deny", "");
+        let grants = [grant("g1", "s-lead", &rule, 60)];
         let now = Instant::now();
         let (c, d) = decide(&p, &rules, &grants, now).unwrap();
-        assert_eq!((c, d), (Choice::Deny, Decider::Rule("no".into())));
+        assert_eq!((c, d), (Choice::Deny, Decider::Rule("r".into())));
         let (c, d) = decide(&p, &[], &grants, now).unwrap();
         assert_eq!((c, d), (Choice::Approve, Decider::Grant("g1".into())));
-        // not an ancestor, expired, revoked, used up, other rule: a person decides
-        let other = [grant("g2", "s-other", &["yn-prompt"], 60)];
+        let other = [grant("g2", "s-other", &rule, 60)];
         assert!(decide(&p, &[], &other, now).is_none());
         assert!(decide(&p, &[], &grants, now + Duration::from_secs(61)).is_none());
         let mut gone = grants.clone();
@@ -796,35 +836,49 @@ mod tests {
         gone[0].revoked = false;
         gone[0].uses_left = Some(0);
         assert!(decide(&p, &[], &gone, now).is_none());
-        assert!(decide(&p, &[], &[grant("g3", "s-lead", &["other"], 60)], now).is_none());
+        // a grant made for another rule or another digest of it does not cover this one
+        let mut moved = grants.clone();
+        moved[0].rules = vec![("ask".into(), "0000000000000000".into())];
+        assert!(decide(&p, &[], &moved, now).is_none());
     }
 
     #[test]
-    fn automation_approves_only_a_high_rated_rule_with_keys() {
+    fn automation_needs_opt_in_an_anchor_one_matching_rule_and_keys() {
         let now = Instant::now();
-        let rules = parse_rules(r#"[{"rule":"r","decision":"approve"}]"#).unwrap();
-        for (conf, approve, expect) in [("high", &["y"][..], true), ("medium", &["y"], false), ("high", &[], false)] {
-            let rule = screen_rule("r", conf, approve, &["n"]);
-            let p = Prompt { kind: "k", rule: &rule, ancestors: &anc() };
-            assert_eq!(decide(&p, &rules, &[], now).is_some(), expect, "{conf} {approve:?}");
-        }
-        // a deny needs only its own keys
-        let deny = parse_rules(r#"[{"decision":"deny"}]"#).unwrap();
-        let rule = screen_rule("any", "low", &[], &["n"]);
-        let p = Prompt { kind: "k", rule: &rule, ancestors: &anc() };
-        assert_eq!(decide(&p, &deny, &[], now).unwrap().0, Choice::Deny);
+        let a = anc();
+        let base = screen_rule("ask", true, &["y"], &["n"]);
+        let ok = |rule: &ScreenRule, ambiguous: bool| {
+            let p = Prompt { kind: "k", rule, ambiguous, ancestors: &a };
+            decide(&p, &rules_for(&base, "approve", ""), &[], now).is_some()
+        };
+        assert!(ok(&base, false));
+        assert!(!ok(&base, true), "ambiguous screens are attention");
+        let mut no_opt_in = base.clone();
+        no_opt_in.auto = false;
+        assert!(!ok(&no_opt_in, false));
+        let mut floating = base.clone();
+        floating.last_line.clear();
+        assert!(!ok(&floating, false), "an unanchored prompt is never automated");
+        let mut keyless = base.clone();
+        keyless.approve_keys.clear();
+        assert!(!ok(&keyless, false));
+        // a redefined rule of the same id has another digest: the user rule no longer matches
+        let mut redefined = base.clone();
+        redefined.approve_keys = vec!["x".into()];
+        assert!(!ok(&redefined, false));
     }
 
     #[test]
     fn root_and_kind_narrow_a_rule() {
-        let rule = screen_rule("r", "high", &["y"], &[]);
+        let rule = screen_rule("ask", true, &["y"], &[]);
         let now = Instant::now();
-        let p = Prompt { kind: "amp", rule: &rule, ancestors: &anc() };
-        let by_root = |root: &str, kind: &str| {
-            parse_rules(&format!(r#"[{{"rule":"r","decision":"approve","root":"{root}","kind":"{kind}"}}]"#)).unwrap()
+        let a = anc();
+        let p = prompt("kind-a", &rule, &a);
+        let by = |root: &str, kind: &str| {
+            rules_for(&rule, "approve", &format!(r#","root":"{root}","kind":"{kind}""#))
         };
-        assert!(decide(&p, &by_root("lead", "amp"), &[], now).is_some());
-        assert!(decide(&p, &by_root("nobody", "amp"), &[], now).is_none());
-        assert!(decide(&p, &by_root("lead", "bob"), &[], now).is_none());
+        assert!(decide(&p, &by("lead", "kind-a"), &[], now).is_some());
+        assert!(decide(&p, &by("nobody", "kind-a"), &[], now).is_none());
+        assert!(decide(&p, &by("lead", "kind-b"), &[], now).is_none());
     }
 }

@@ -49,6 +49,20 @@ pub struct Rule {
     pub approve_keys: Vec<String>,
     #[serde(default)]
     pub deny_keys: Vec<String>,
+    /// The rule's author opts in to unattended answers by a user rule or a grant (AGT-069). Needs
+    /// `last_line`, so the prompt must be the last thing on the screen. Never defaulted on, and
+    /// a rule loaded with it set needs the `approve` scope like any change of what an answer types.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub auto: bool,
+}
+impl Rule {
+    /// Digest of everything that decides what the rule matches and types; a user rule or grant is
+    /// bound to it, so a redefined rule of the same id stops being covered.
+    pub fn digest(&self) -> String {
+        let j = serde_json::json!([self.id, self.state, self.contains, self.last_line, self.tail,
+            self.approve_keys, self.deny_keys, self.auto]);
+        sha_hex(&[&j.to_string()])[..16].to_string()
+    }
 }
 fn tail_default() -> usize {
     25
@@ -300,6 +314,7 @@ fn r(id: &str, state: &str, contains: &[&str], approve: &[&str], deny: &[&str]) 
         confidence: if state == "blocked" { "high" } else { "medium" }.into(),
         approve_keys: approve.iter().map(|s| s.to_string()).collect(),
         deny_keys: deny.iter().map(|s| s.to_string()).collect(),
+        auto: false,
     }
 }
 
@@ -735,6 +750,12 @@ impl Manifest {
                 if rule.contains.is_empty() && rule.last_line.is_empty() {
                     return Err(format!("{k}/{}: give contains, last_line or both", rule.id));
                 }
+                if rule.auto && (rule.last_line.is_empty() || rule.state != "blocked") {
+                    return Err(format!(
+                        "{k}/{}: auto is for blocked rules anchored with last_line",
+                        rule.id
+                    ));
+                }
                 if rule.contains.iter().any(|c| c.is_empty()) {
                     return Err(format!("{k}/{}: contains must be non-empty", rule.id));
                 }
@@ -1095,6 +1116,7 @@ fn answers_differ(before: &Manifest, after: &Manifest, kind: &str) -> bool {
                 && r.tail == new.tail
                 && r.approve_keys == new.approve_keys
                 && r.deny_keys == new.deny_keys
+                && r.auto == new.auto
         })
     })
 }
@@ -1430,6 +1452,31 @@ impl Loaded {
             evidence: vec![],
             fingerprint: String::new(),
         }
+    }
+
+    /// How many blocked rules of `kind` match `text`. More than one means the screen is
+    /// ambiguous: it is attention for a person, never an automated answer.
+    pub fn blocked_matches(&self, kind: &str, text: &str) -> usize {
+        let low: Vec<String> = text
+            .lines()
+            .rev()
+            .take(MAX_TAIL)
+            .map(str::to_lowercase)
+            .collect();
+        self.manifest
+            .rules_for(kind)
+            .filter(|(_, r)| r.state == "blocked")
+            .filter(|(_, rule)| {
+                let n = rule.tail.min(low.len());
+                let joined = low[..n].join("\n");
+                let last = low[..n].iter().map(|l| l.trim()).find(|l| !l.is_empty());
+                rule.contains.iter().all(|c| joined.contains(&c.to_lowercase()))
+                    && (rule.last_line.is_empty()
+                        || last.is_some_and(|l| {
+                            rule.last_line.iter().any(|w| l == w.to_lowercase())
+                        }))
+            })
+            .count()
     }
 
     pub fn kind(&self, kind: &str) -> Option<&KindManifest> {

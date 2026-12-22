@@ -216,7 +216,8 @@ impl Runtime {
         Ok(
             json!({"agent": name, "blocked": blocked, "prompt_detected": detected,
             "fingerprint": if detected { json!(det.fingerprint) } else { Value::Null },
-            "rule": det.rule.as_ref().map(|r| json!({"id": r.id, "confidence": r.confidence})),
+            "rule": det.rule.as_ref().map(|r| json!({"id": r.id, "confidence": r.confidence,
+                "digest": r.digest(), "auto": r.auto})),
             "evidence": det.evidence,
             "can_approve": det.rule.as_ref().is_some_and(|r| !r.approve_keys.is_empty()),
             "can_deny": det.rule.as_ref().is_some_and(|r| !r.deny_keys.is_empty()),

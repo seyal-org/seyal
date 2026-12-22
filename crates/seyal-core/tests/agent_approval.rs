@@ -239,20 +239,43 @@ fn a_no_types_the_deny_keys_and_a_direct_answer_closes_the_request() {
     assert_eq!(d[0]["decider"]["by"], "bob");
 }
 
+/// A prompt whose author opted in to unattended answers: anchored on the last line, own words.
+const AUTO_ASK: &str =
+    "printf 'Bash: cat README\\nAllow? (yes/no)\\n'; read a; echo GOT:$a; sleep 120";
+
+/// Loads the opt-in rule for every kind and returns its digest, as `agent.blocked` shows it.
+fn load_auto_rule(rt: &Arc<Runtime>) -> String {
+    let m = json!({"version": 1, "kinds": {"generic": {"rules": [{
+        "id": "auto-ask", "state": "blocked", "contains": ["(yes/no)"],
+        "last_line": ["allow? (yes/no)"], "approve_keys": ["y", "Enter"],
+        "deny_keys": ["n", "Enter"], "auto": true}]}}});
+    ok(rt, "agent.manifest_load", json!({"json": m.to_string()}));
+    ok(
+        rt,
+        "agent.start",
+        json!({"name": "probe", "kind": "pi", "argv": ["/bin/sh", "-c", AUTO_ASK]}),
+    );
+    until("the probe blocks", || {
+        let b = ok(rt, "agent.blocked", json!({"agent": "probe"}));
+        (b["rule"]["id"] == "auto-ask").then(|| b["rule"]["digest"].as_str().unwrap().to_string())
+    })
+}
+
 #[test]
 fn a_user_rule_decides_without_a_person_and_is_recorded() {
     let rt = Runtime::new();
     roomy(&rt);
     zeta(&rt);
+    let digest = load_auto_rule(&rt);
     let sock = tmp_sock(rt.clone());
     let (_pane, mut c) = orchestrator(&rt, &sock);
     for kind in KINDS {
         set_rules(
             &rt,
-            json!([{"id": "ok-yn", "rule": "yn-prompt", "kind": kind, "decision": "approve"}]),
+            json!([{"id": "ok-ask", "rule": "auto-ask", "digest": digest, "kind": kind, "decision": "approve"}]),
         );
         let name = format!("rule-{kind}");
-        start_child(&mut c, &name, kind, ASK);
+        start_child(&mut c, &name, kind, AUTO_ASK);
         wait_text(&rt, &name, "GOT:y");
         assert!(
             pending_for(&rt, &name).is_empty(),
@@ -260,25 +283,76 @@ fn a_user_rule_decides_without_a_person_and_is_recorded() {
         );
         let d = decisions(&rt, &name);
         assert_eq!(d.len(), 1, "{kind}: {d:?}");
-        assert_eq!(d[0]["decider"], json!({"type": "rule", "rule": "ok-yn"}));
-        assert!(d[0]["prompt"].to_string().contains("proceed?"));
+        assert_eq!(d[0]["decider"], json!({"type": "rule", "rule": "ok-ask"}));
+        assert!(
+            d[0]["prompt"].to_string().contains("cat README"),
+            "the command shown is kept: {}",
+            d[0]
+        );
         // The same rule does not cover another kind: a person is asked.
         let other = KINDS[(KINDS.iter().position(|k| *k == kind).unwrap() + 1) % KINDS.len()];
         let name = format!("other-{kind}");
-        start_child(&mut c, &name, other, ASK);
+        start_child(&mut c, &name, other, AUTO_ASK);
         until("asked", || pending_for(&rt, &name).pop());
         assert!(!screen(&rt, &name).contains("GOT:"));
     }
 }
 
 #[test]
+fn nothing_is_automated_without_opt_in_anchor_digest_and_a_single_matching_rule() {
+    let rt = Runtime::new();
+    roomy(&rt);
+    let digest = load_auto_rule(&rt);
+    let sock = tmp_sock(rt.clone());
+    let (_pane, mut c) = orchestrator(&rt, &sock);
+    set_rules(
+        &rt,
+        json!([{"rule": "auto-ask", "digest": digest, "decision": "approve"}]),
+    );
+    // The built-in yes/no rule also matches this screen: ambiguous, so a person decides.
+    start_child(
+        &mut c,
+        "amb",
+        "pi",
+        "printf 'Allow? (y/n)\\nAllow? (yes/no)\\n'; read a; echo GOT:$a; sleep 120",
+    );
+    until("asked", || pending_for(&rt, "amb").pop());
+    thread::sleep(Duration::from_millis(800));
+    assert!(!screen(&rt, "amb").contains("GOT:"));
+    // A built-in rule has not opted in (`auto` is false): it cannot be automated by any rule.
+    let b = ok(&rt, "agent.blocked", json!({"agent": "probe"}));
+    assert_eq!(b["rule"]["auto"], true, "only the loaded rule opted in");
+    // A rule with another digest (the rule was redefined) matches nothing.
+    set_rules(
+        &rt,
+        json!([{"rule": "auto-ask", "digest": "0000000000000000", "decision": "approve"}]),
+    );
+    start_child(&mut c, "moved", "pi", AUTO_ASK);
+    until("asked", || pending_for(&rt, "moved").pop());
+    assert!(!screen(&rt, "moved").contains("GOT:"));
+    // A caller that holds only `control` cannot load an opt-in rule or redefine one.
+    let mut caller = seyal_core::access::Caller::full();
+    caller.scopes = ["read", "input", "task", "control"]
+        .map(String::from)
+        .to_vec();
+    let bad = json!({"version": 1, "kinds": {"generic": {"rules": [{
+        "id": "yn-prompt", "state": "blocked", "contains": ["x"],
+        "last_line": ["x"], "approve_keys": ["y"], "auto": true}]}}});
+    let r = seyal_core::access::with_caller(Some(caller), || {
+        rt.call("agent.manifest_load", json!({"json": bad.to_string()}))
+    });
+    assert_eq!(r.unwrap_err().code, "denied");
+}
+
+#[test]
 fn a_rule_that_denies_and_a_rule_that_is_invalid() {
     let rt = Runtime::new();
     roomy(&rt);
+    let _ = load_auto_rule(&rt);
     let sock = tmp_sock(rt.clone());
     let (_pane, mut c) = orchestrator(&rt, &sock);
     set_rules(&rt, json!([{"decision": "deny"}]));
-    start_child(&mut c, "d", "claude", ASK);
+    start_child(&mut c, "d", "claude", AUTO_ASK);
     wait_text(&rt, "d", "GOT:n");
     // A blanket approve is refused as a whole: nobody is approved, a person is asked.
     ok(
@@ -286,7 +360,7 @@ fn a_rule_that_denies_and_a_rule_that_is_invalid() {
         "settings.set",
         json!({"key": "agents.approval_rules", "value": r#"[{"decision":"approve"}]"#}),
     );
-    start_child(&mut c, "blanket", "claude", ASK);
+    start_child(&mut c, "blanket", "claude", AUTO_ASK);
     until("asked", || pending_for(&rt, "blanket").pop());
     assert!(!screen(&rt, "blanket").contains("GOT:"));
     let a = ok(&rt, "agent.approvals", json!({}));
@@ -297,18 +371,19 @@ fn a_rule_that_denies_and_a_rule_that_is_invalid() {
 fn a_grant_to_an_ancestor_is_scoped_expiring_and_revocable() {
     let rt = Runtime::new();
     roomy(&rt);
+    let digest = load_auto_rule(&rt);
     let sock = tmp_sock(rt.clone());
     let (pane, mut c) = orchestrator(&rt, &sock);
     let (_other_pane, mut other) = orchestrator(&rt, &sock);
+    let rule = format!("auto-ask:{digest}");
     let g = ok(
         &rt,
         "agent.grant",
-        json!({"session": pane["session"], "rules": ["yn-prompt"], "kinds": ["codex", "pi"],
+        json!({"session": pane["session"], "rules": [rule], "kinds": ["codex", "pi"],
             "expires_secs": 60, "max_uses": 1}),
     );
     assert_eq!(g["scope"], "subtree");
-    // A child of that orchestrator, of a granted kind, is decided by the grant.
-    start_child(&mut c, "g1", "codex", ASK);
+    start_child(&mut c, "g1", "codex", AUTO_ASK);
     wait_text(&rt, "g1", "GOT:y");
     let d = decisions(&rt, "g1");
     assert_eq!(
@@ -316,28 +391,29 @@ fn a_grant_to_an_ancestor_is_scoped_expiring_and_revocable() {
         json!({"type": "grant", "grant": g["grant"]})
     );
     // One use only: the next prompt is a person's.
-    start_child(&mut c, "g2", "codex", ASK);
+    start_child(&mut c, "g2", "codex", AUTO_ASK);
     until("asked", || pending_for(&rt, "g2").pop());
     // Another orchestrator's child, and another kind, are not covered.
     let g = ok(
         &rt,
         "agent.grant",
-        json!({"session": pane["session"], "rules": ["yn-prompt"], "kinds": ["pi"], "expires_secs": 60}),
+        json!({"session": pane["session"], "rules": [rule], "kinds": ["pi"], "expires_secs": 60}),
     );
-    start_child(&mut other, "g3", "pi", ASK);
+    start_child(&mut other, "g3", "pi", AUTO_ASK);
     until("asked", || pending_for(&rt, "g3").pop());
-    start_child(&mut c, "g4", "claude", ASK);
+    start_child(&mut c, "g4", "claude", AUTO_ASK);
     until("asked", || pending_for(&rt, "g4").pop());
     // Revoked: a person is asked again.
     ok(&rt, "agent.grant", json!({"revoke": g["grant"]}));
-    start_child(&mut c, "g5", "pi", ASK);
+    start_child(&mut c, "g5", "pi", AUTO_ASK);
     until("asked", || pending_for(&rt, "g5").pop());
-    // A grant must expire and name its prompts.
+    // A grant must expire, name its prompts with their digest.
     for p in [
-        json!({"session": pane["session"], "rules": ["yn-prompt"]}),
+        json!({"session": pane["session"], "rules": [rule]}),
         json!({"session": pane["session"], "expires_secs": 60}),
-        json!({"session": pane["session"], "rules": ["yn-prompt"], "expires_secs": 999999}),
-        json!({"rules": ["yn-prompt"], "expires_secs": 60}),
+        json!({"session": pane["session"], "rules": ["auto-ask"], "expires_secs": 60}),
+        json!({"session": pane["session"], "rules": [rule], "expires_secs": 999999}),
+        json!({"rules": [rule], "expires_secs": 60}),
     ] {
         assert_eq!(
             rt.call("agent.grant", p).unwrap_err().code,
