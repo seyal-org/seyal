@@ -239,6 +239,47 @@ fn live_handoff_failure_leaves_the_old_daemon_serving_and_jobs_block_it() {
     unsafe { libc::kill(pid as i32, libc::SIGKILL) };
 }
 
+/// A successor that adopts the sessions and then cannot bind (its temporary socket name is taken
+/// by a directory) must leave the old daemon answering on the public path with its shell intact.
+#[test]
+fn live_handoff_that_fails_after_adoption_leaves_the_old_daemon_reachable() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tmp("livebindfail");
+    let sock = dir.join("core.sock");
+    let mut old = start_daemon(&sock);
+    let mut c = Client::connect(&sock).unwrap();
+    let s = echo_tab(&mut c);
+    wait_text(&sock, &s, "UP-");
+    let pid = session_pid(&mut c, &s);
+    // exec keeps the pid, so "$3.$$" is the name the successor binds under first.
+    let wrapper = dir.join("successor.sh");
+    std::fs::write(
+        &wrapper,
+        format!(
+            "#!/bin/sh\nmkdir \"$3.$$\"\nexec {} \"$@\"\n",
+            env!("CARGO_BIN_EXE_seyald")
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let e = c.call("handoff.live", json!({"exe": wrapper})).unwrap_err();
+    assert!(e.to_string().contains("handoff_failed"), "{e}");
+    // The public path still names the old daemon, on a fresh connection.
+    let mut again = Client::connect(&sock).unwrap();
+    assert_eq!(session_pid(&mut again, &s), pid);
+    assert!(alive(pid));
+    again
+        .call(
+            "session.send_text",
+            json!({"session": s, "text": "after-failed-handoff\n"}),
+        )
+        .unwrap();
+    wait_text(&sock, &s, "GOT:after-failed-handoff");
+    let _ = again.call("core.stop", json!({}));
+    let _ = old.wait();
+    let _ = Command::new("kill").args(["-9", &pid.to_string()]).status();
+}
+
 #[test]
 fn live_handoff_refuses_a_protocol_or_schema_mismatch_so_cold_restart_is_the_fallback() {
     use seyal_core::persistence::live::check_compat;
