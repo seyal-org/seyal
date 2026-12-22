@@ -159,7 +159,8 @@ fn schema(method: &str) -> Option<&'static [(&'static str, Kind)]> {
         | "pane.focus_directional"
         | "pane.move"
         | "pane.close_others"
-        | "plugin.pane" => P,
+        | "plugin.pane"
+        | "kube.pane_context" => P,
         "pane.swap" => PP,
         "pane.attach" => SP,
         "remote.open_session" => HP,

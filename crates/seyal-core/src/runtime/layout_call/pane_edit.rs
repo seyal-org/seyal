@@ -362,18 +362,7 @@ impl Runtime {
                     }
                     None => self.inherited_cwd(&a.pane),
                 };
-                let env: Vec<(String, String)> =
-                    a.env.clone().unwrap_or_default().into_iter().collect();
-                if env.len() > 32
-                    || env.iter().any(|(k, v)| {
-                        !crate::layout_api::env_name_ok(k) || v.len() > 4096 || v.contains('\0')
-                    })
-                {
-                    return Err(err(
-                        "invalid_params",
-                        "env: at most 32 variables with safe names and values of at most 4096 bytes",
-                    ));
-                }
+                let env = checked_env(a.env.clone())?;
                 let sid =
                     self.new_session_for(&a.argv, None, None, cwd.as_deref(), &env, PaneRef::New)?;
                 let r = {

@@ -745,6 +745,16 @@ impl Runtime {
             self.tokens().save_current();
         }
         self.agent_session_ended(id);
+        // A `kube.open_pane` pane's front kubeconfig goes with its session.
+        let kube = self
+            .st
+            .meta
+            .locked()
+            .get_mut(id)
+            .and_then(|m| m.kube.take());
+        if let Some(k) = &kube {
+            crate::kube::session_ended(k);
+        }
         if ended.is_some() {
             self.model.locked().session_names.remove(id);
             self.emit("session.closed", json!({"session": id}));

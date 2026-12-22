@@ -257,6 +257,9 @@ pub struct SessMeta {
     /// Where the session runs is not known (a live handoff that could not say): treated as
     /// another machine, never as this one (#431).
     pub endpoint_unknown: bool,
+    /// A pane opened with `kube.open_pane`: the context and namespace it was started on and the
+    /// pane's private kubeconfig front file, removed when the session ends.
+    pub kube: Option<crate::kube::PaneKube>,
 }
 
 impl SessMeta {
