@@ -459,3 +459,104 @@ fn the_first_input_to_a_restored_pane_drops_its_resume_record_for_every_window()
     assert!(!ran.exists(), "the program was started without a request");
     rt.shutdown(Duration::from_secs(5));
 }
+
+// ---- damaged state on disk: restore what is whole, say what was set aside, run nothing ----------
+
+const CORRUPT_LAYOUT: &[u8] = include_bytes!("fixtures/lifecycle/layout-corrupt.json");
+
+fn state_info(rt: &Arc<Runtime>) -> Value {
+    rt.call("state.info", json!({})).unwrap()
+}
+
+#[test]
+fn a_corrupt_layout_fixture_restores_what_it_can_and_says_so() {
+    assert!(serde_json::from_slice::<Value>(CORRUPT_LAYOUT).is_err());
+    for with_prev in [true, false] {
+        let d = common::unique_dir(if with_prev {
+            "continuity-corrupt-prev"
+        } else {
+            "continuity-corrupt-bare"
+        });
+        let marker = d.join("ran-again");
+        let argv = [
+            "/bin/sh",
+            "-c",
+            &format!("touch {}; exec sleep 600", marker.display()),
+        ];
+        let sessions = {
+            let rt = rt_in(&d);
+            let s = two_tabs(&rt, &argv);
+            // A program in the first tab can be resumed, so a damaged resume store has
+            // something to lose.
+            let cwd = std::fs::canonicalize(&d).unwrap().display().to_string();
+            rt.call(
+                "resume.allow",
+                json!({"set": [{"exe": "/bin/sleep", "flags": []}]}),
+            )
+            .unwrap();
+            rt.call(
+                "resume.report",
+                json!({"session": s[0], "exe": "/bin/sleep", "cwd": cwd, "args": []}),
+            )
+            .unwrap();
+            rt.shutdown(Duration::from_secs(5));
+            s
+        };
+        wait_file(&marker);
+        std::fs::remove_file(&marker).unwrap();
+        let layout = d.join("layout.json");
+        let prev = d.join("layout.json.prev");
+        if with_prev {
+            // The last good snapshot, as the next save would have kept it.
+            std::fs::copy(&layout, &prev).unwrap();
+        } else {
+            let _ = std::fs::remove_file(&prev);
+        }
+        std::fs::write(&layout, CORRUPT_LAYOUT).unwrap();
+        // The resume store is cut off too: it is set aside, never read as an offer.
+        let more = d.join("more/more.json");
+        let bytes = std::fs::read(&more).unwrap();
+        std::fs::write(&more, &bytes[..bytes.len() / 2]).unwrap();
+
+        let rt = rt_in(&d);
+        let out = rt.cold_restore();
+        let info = state_info(&rt);
+        assert!(info["quarantined"].is_string(), "{info}");
+        assert!(info["stores"]["more"]["quarantined"].is_string(), "{info}");
+        assert_eq!(rt.call("resume.list", json!({})).unwrap(), json!([]));
+        let got = continuity(&rt);
+        assert!(
+            got.iter()
+                .all(|(_, c)| c != "live" && c != "agent_unavailable"),
+            "{got:?}"
+        );
+        if with_prev {
+            assert!(info["recovered_from"].is_string(), "{info}");
+            let mut want = sessions.clone();
+            want.sort();
+            assert_eq!(
+                got.iter().map(|(s, _)| s.clone()).collect::<Vec<_>>(),
+                want,
+                "{out}"
+            );
+            assert!(got.iter().all(|(_, c)| c == "restored_layout"), "{got:?}");
+            let sum = rt.call("restore.summary", json!({})).unwrap();
+            assert_eq!(
+                (sum["tabs"].clone(), sum["resumable_agents"].clone()),
+                (json!(2), json!(0)),
+                "{sum}"
+            );
+        } else {
+            assert!(info["recovered_from"].is_null(), "{info}");
+            assert!(got.is_empty(), "{got:?}");
+            // An empty layout that still works: a new tab opens.
+            let ws =
+                rt.call("workspace.create", json!({"name": "w"})).unwrap()["workspace"].clone();
+            rt.call("tab.create", json!({"workspace": ws})).unwrap();
+            assert_eq!(continuity(&rt).len(), 1);
+        }
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!marker.exists(), "the old command was run again");
+        rt.shutdown(Duration::from_secs(5));
+    }
+}
