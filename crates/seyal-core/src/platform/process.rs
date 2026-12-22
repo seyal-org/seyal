@@ -1,4 +1,5 @@
-//! Process identity and working directories supplied by the OS.
+//! Process identity and working directories supplied by the OS, and allocator tuning for a
+//! service process.
 
 #[cfg(target_os = "macos")]
 use std::mem::{offset_of, size_of};
@@ -123,4 +124,28 @@ pub(crate) fn cli_path() -> Option<String> {
         .map(|d| d.join("seyalctl"))
         .find(|p| p.is_file())
         .and_then(|p| p.to_str().map(String::from))
+}
+
+/// Malloc arenas a service process keeps on Linux with glibc (see [`limit_allocator_arenas`]).
+pub const SERVICE_MALLOC_ARENAS: i32 = 4;
+
+/// Caps glibc's malloc arenas for a service process, once. glibc gives each allocating thread
+/// its own arena, up to eight per core, and keeps memory freed in an arena for that arena. The
+/// service runs one thread per connection (up to 128), so the memory of replies already sent
+/// stays resident: 128 slow clients asking for `actions.list` grew the test process by about
+/// 630 MiB on a 15-core Linux host, against about 80 to 130 MiB with a few arenas (macOS, which
+/// has no such arenas, about 110 MiB; `docs/limits.md`). A `MALLOC_ARENA_MAX` set in the
+/// environment wins. Elsewhere (macOS, musl) this does nothing.
+pub fn limit_allocator_arenas() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            if std::env::var_os("MALLOC_ARENA_MAX").is_none() {
+                // SAFETY: `mallopt` only changes allocator tuning and is safe to call at any time
+                // from any thread; a refusal (0) leaves glibc's default, which is still correct.
+                unsafe { libc::mallopt(libc::M_ARENA_MAX, SERVICE_MALLOC_ARENAS) };
+            }
+        });
+    }
 }
