@@ -861,6 +861,30 @@ pub const DEFS: &[Def] = &[
         description: "A remote host not heard from for this long is reported stale",
     },
     Def {
+        key: "kube.kubectl_path",
+        kind: Kind::Text,
+        default: || json!("kubectl"),
+        description: "The kubectl program Seyal runs to list Kubernetes contexts (`kubectl config view`, which reads only local files and never calls a cluster): a name looked up on PATH or an absolute path",
+    },
+    Def {
+        key: "kube.kubeconfig",
+        kind: Kind::Text,
+        default: || json!(""),
+        description: "Kubeconfig files to read, separated by `:` like KUBECONFIG (`~/` is your home folder). Empty uses KUBECONFIG from Seyal's environment, else ~/.kube/config",
+    },
+    Def {
+        key: "kube.tools",
+        kind: Kind::Text,
+        default: || json!("kubectl,k9s,helm,oc"),
+        description: "Program names (comma-separated or JSON array) whose Kubernetes context Seyal reads from their environment when one of them is in front of a pane's shell; add the cluster tools you use",
+    },
+    Def {
+        key: "kube.context_env",
+        kind: Kind::Text,
+        default: || json!(""),
+        description: "Environment variable names (comma-separated) that name the Kubernetes context in your setup, checked before the kubeconfig's current context. Empty: none",
+    },
+    Def {
         key: "jobs.retention_secs",
         kind: Kind::Int(0, 604_800),
         default: || json!(3600),

@@ -949,3 +949,25 @@ description = "Write a bridge descriptor file you name."
 group = "Advanced tools"
 visibility = "advanced"
 consequence = "A bridge descriptor is written to the file you named. The previous file is kept as a backup."
+
+# Kubernetes contexts (CONN-008). The Connections section that shows them comes with the Term work.
+["kube.contexts"]
+title = "Kubernetes Contexts"
+description = "List the contexts in your kubeconfig, read locally."
+group = "Connections"
+visibility = "automation"
+keywords = ["kubectl", "kubeconfig", "cluster", "namespace"]
+
+["kube.open_pane"]
+title = "Open Pane on Kubernetes Context…"
+description = "Open a shell on a context without changing your kubeconfig."
+group = "Connections"
+visibility = "automation"
+keywords = ["kubectl", "kubeconfig", "cluster", "namespace"]
+
+["kube.pane_context"]
+title = "Pane's Kubernetes Context"
+description = "Show which context a pane is on, when that is known."
+group = "Connections"
+visibility = "automation"
+keywords = ["kubectl", "cluster", "namespace"]

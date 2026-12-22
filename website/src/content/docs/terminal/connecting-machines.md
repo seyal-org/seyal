@@ -138,3 +138,26 @@ If a remote write returns `outcome_uncertain`, inspect the remote state before r
 ## Kubernetes and other contexts
 
 Release 2026.12.16 has no Kubernetes actions, settings or context labels. Run `kubectl` and your usual tools in a pane. Seyal does not read or change your kube context and does not warn about the wrong cluster. Until there is first-class support, put the environment in the pane or tab name so it is visible, and check the context with `kubectl config current-context` before a change that matters. Use a test cluster, not a production one, while you learn the setup.
+
+### Kubernetes contexts
+
+The development branch can list your Kubernetes contexts, open a pane on one, and tell you which context a pane is on. These are actions for the CLI and agents. The Connections section and the pane badge are not built yet. (**Not in release 2026.12.16**)
+
+| Task | Example | Availability |
+|---|---|---|
+| List contexts | `seyal --ctl kube.contexts '{}'` | **Not in release 2026.12.16** |
+| Open a pane on a context | `seyal --ctl kube.open_pane '{"context":"staging"}'` | **Not in release 2026.12.16** |
+| Choose the namespace too, in a new tab | `seyal --ctl kube.open_pane '{"context":"staging","namespace":"payments","tab":true}'` | **Not in release 2026.12.16** |
+| Ask which context a pane is on | `seyal --ctl kube.pane_context '{"pane":"PANE_ID"}'` | **Not in release 2026.12.16** |
+
+What Seyal does and does not do:
+
+- **Reads only names, locally.** Seyal runs your own `kubectl config view`. That command merges your kubeconfig files, reads only local files, runs no login plugin and never contacts a cluster. Seyal keeps the context, cluster, user and namespace names. It never reads, shows or stores tokens, certificates or login settings. Set the kubectl program and the files in the [Kubernetes settings](/configure/config-reference/#kubernetes).
+- **Never changes your kubeconfig.** `kube.open_pane` splits the focused pane, or opens a tab with `"tab":true`. The new shell gets its own `KUBECONFIG`: a small private file that selects the context (and namespace), followed by your own files. Your global current context and your other panes stay as they are. Seyal deletes that file when the pane's session ends. While such a pane is open, a live service handoff returns `busy`; use a cold restart.
+- **Says unknown rather than guessing.** `kube.pane_context` answers `open_pane` for a pane that `kube.open_pane` started. It answers `process_environment` when one of your `kube.tools` programs (kubectl, k9s, helm, oc by default) is running in front of the pane's shell: Seyal reads that program's context from its environment. Otherwise it answers `unknown`. It looks only when asked, so nothing runs while you are not using it.
+
+Known limits:
+
+- A shell startup file that sets `KUBECONFIG` replaces the pane's own setting. While a Kubernetes tool runs, `kube.pane_context` reports what that tool actually uses.
+- Flags on a single command, such as `--context`, are not read.
+- Seyal cannot read the environment of another user's programs. On macOS it also cannot read the environment of Apple's own programs. In those cases a pane reports `unknown`, or the context it was opened on.

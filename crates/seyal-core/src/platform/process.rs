@@ -108,6 +108,129 @@ pub(crate) fn foreground_executable(_pid: u32, _group: u32) -> Option<String> {
     None
 }
 
+/// The most bytes of one process's argument and environment area read.
+const MAX_ENVIRON_BYTES: usize = 4 << 20;
+
+/// The values of `names` in the environment `pid` was started with (later changes inside the
+/// process are not seen), read from the system with no process started. macOS shows an empty
+/// environment for its own platform programs (those under /bin, /usr/bin), so for those no name is
+/// found. Only the named variables
+/// are kept; everything else is dropped as it is read. `None` when the process is gone or the
+/// system refuses the read (another user's process, or a protected one).
+pub(crate) fn environment(pid: u32, names: &[&str]) -> Option<Vec<(String, String)>> {
+    let raw = environ_bytes(pid)?;
+    let entries = environ_entries(&raw)?;
+    Some(pick_env(entries, names))
+}
+
+/// The named `NAME=value` entries, the first of each name (as `getenv` answers), in `names` order.
+fn pick_env<'a>(entries: impl Iterator<Item = &'a [u8]>, names: &[&str]) -> Vec<(String, String)> {
+    let mut found: Vec<Option<String>> = vec![None; names.len()];
+    for entry in entries {
+        let Some(eq) = entry.iter().position(|&b| b == b'=') else {
+            continue;
+        };
+        let Ok(name) = std::str::from_utf8(&entry[..eq]) else {
+            continue;
+        };
+        if let Some(i) = names.iter().position(|n| *n == name)
+            && found[i].is_none()
+            && let Ok(value) = std::str::from_utf8(&entry[eq + 1..])
+        {
+            found[i] = Some(value.to_owned());
+        }
+    }
+    names
+        .iter()
+        .zip(found)
+        .filter_map(|(n, v)| Some(((*n).to_owned(), v?)))
+        .collect()
+}
+
+#[cfg(target_os = "linux")]
+fn environ_bytes(pid: u32) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let mut out = Vec::new();
+    std::fs::File::open(format!("/proc/{pid}/environ"))
+        .ok()?
+        .take(MAX_ENVIRON_BYTES as u64)
+        .read_to_end(&mut out)
+        .ok()?;
+    Some(out)
+}
+
+/// `/proc/<pid>/environ`: NUL-separated entries.
+#[cfg(target_os = "linux")]
+fn environ_entries(raw: &[u8]) -> Option<impl Iterator<Item = &[u8]>> {
+    Some(raw.split(|&b| b == 0).filter(|e| !e.is_empty()))
+}
+
+#[cfg(target_os = "macos")]
+fn environ_bytes(pid: u32) -> Option<Vec<u8>> {
+    let pid = libc::c_int::try_from(pid).ok()?;
+    // The kernel wants a buffer of the system's argument area size (ARG_MAX) exactly.
+    let argmax = nix::unistd::sysconf(nix::unistd::SysconfVar::ARG_MAX)
+        .ok()
+        .flatten()
+        .and_then(|n| usize::try_from(n).ok())
+        .filter(|n| (1..=MAX_ENVIRON_BYTES).contains(n))?;
+    let mut buf = vec![0u8; argmax];
+    let mut size = buf.len();
+    let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid];
+    // SAFETY: mib holds the three names passed; buf is writable for size bytes and lives through
+    // the call; no new value is set (null, 0). The kernel writes at most size bytes and stores
+    // the count written in size (a buffer too small is an error, not an overrun).
+    let rc = unsafe {
+        libc::sysctl(
+            mib.as_mut_ptr(),
+            3,
+            buf.as_mut_ptr().cast(),
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if rc != 0 {
+        return None;
+    }
+    buf.truncate(size.min(argmax));
+    Some(buf)
+}
+
+/// `KERN_PROCARGS2`: the argument count (a native `int`), the executable path, NUL padding, the
+/// arguments, then the environment entries up to the first empty one.
+#[cfg(any(target_os = "macos", test))]
+fn procargs_env(raw: &[u8]) -> Option<impl Iterator<Item = &[u8]>> {
+    const INT: usize = 4;
+    let argc = usize::try_from(i32::from_ne_bytes(raw.get(..INT)?.try_into().ok()?)).ok()?;
+    let rest = &raw[INT..];
+    let path_end = rest.iter().position(|&b| b == 0)?;
+    let mut at = path_end;
+    while rest.get(at) == Some(&0) {
+        at += 1;
+    }
+    let mut fields = rest[at..].split(|&b| b == 0);
+    for _ in 0..argc {
+        fields.next()?;
+    }
+    Some(fields.take_while(|e| !e.is_empty()))
+}
+
+#[cfg(target_os = "macos")]
+fn environ_entries(raw: &[u8]) -> Option<impl Iterator<Item = &[u8]>> {
+    procargs_env(raw)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn environ_bytes(_pid: u32) -> Option<Vec<u8>> {
+    None
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn environ_entries(_raw: &[u8]) -> Option<std::iter::Empty<&[u8]>> {
+    None
+}
+
 /// The terminal-session id of `pid`, from the system (no process started). `None` for a
 /// process that is gone or cannot be asked.
 pub(crate) fn session_of(pid: i32) -> Option<i32> {
@@ -212,5 +335,90 @@ pub fn limit_allocator_arenas() {
             // refusal (0) leaves glibc's default, which is still correct.
             unsafe { libc::mallopt(libc::M_ARENA_MAX, SERVICE_MALLOC_ARENAS) };
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn procargs_layout_yields_only_the_environment() {
+        let mut raw = 2i32.to_ne_bytes().to_vec();
+        raw.extend_from_slice(
+            b"/bin/kubectl\0\0\0\0kubectl\0get\0A=1\0KUBECONFIG=/x:/y\0\0junk=2\0",
+        );
+        let env: Vec<&[u8]> = procargs_env(&raw).unwrap().collect();
+        assert_eq!(env, [&b"A=1"[..], b"KUBECONFIG=/x:/y"]);
+        assert!(
+            procargs_env(&raw[..2]).is_none(),
+            "a short record is refused"
+        );
+        let mut lying = 9i32.to_ne_bytes().to_vec();
+        lying.extend_from_slice(b"/p\0a\0");
+        assert!(
+            procargs_env(&lying).is_none(),
+            "more arguments than present"
+        );
+    }
+
+    #[test]
+    fn only_named_variables_are_kept_first_one_wins() {
+        let entries = [
+            &b"SECRET=x"[..],
+            b"KUBECONFIG=/a",
+            b"KUBECONFIG=/b",
+            b"noeq",
+            b"HOME=/h",
+        ];
+        assert_eq!(
+            pick_env(entries.into_iter(), &["HOME", "KUBECONFIG", "MISSING"]),
+            [
+                ("HOME".to_owned(), "/h".to_owned()),
+                ("KUBECONFIG".to_owned(), "/a".to_owned())
+            ]
+        );
+    }
+
+    /// Started by the test below as its probe process (run alone, it returns at once).
+    #[test]
+    #[ignore = "helper process for reads_a_child_processes_start_environment"]
+    fn env_probe_sleeper() {
+        if std::env::var_os("SEYAL_ENV_PROBE").is_some() {
+            std::thread::sleep(std::time::Duration::from_secs(5));
+        }
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn reads_a_child_processes_start_environment() {
+        // The test program itself, not a system one: macOS does not show the environment of its
+        // own platform programs (`/bin/sleep`), while it does for programs such as kubectl.
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--ignored",
+                "--exact",
+                "platform::process::tests::env_probe_sleeper",
+            ])
+            .env("SEYAL_ENV_PROBE", "probe-value")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut got = None;
+        for _ in 0..100 {
+            got = environment(child.id(), &["SEYAL_ENV_PROBE"]);
+            if got.as_ref().is_some_and(|v| !v.is_empty()) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        assert_eq!(
+            got.unwrap(),
+            [("SEYAL_ENV_PROBE".to_owned(), "probe-value".to_owned())]
+        );
+        assert!(environment(u32::MAX >> 1, &["HOME"]).is_none());
     }
 }

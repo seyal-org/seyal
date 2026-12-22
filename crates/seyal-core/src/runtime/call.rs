@@ -610,6 +610,7 @@ impl Runtime {
             m if crate::running::handles(m) => self.running_call(m, p),
             m if crate::screen_sync::handles(m) => self.screen_call(m, p),
             m if crate::bulk::handles(m) => self.bulk_call(p),
+            m if crate::kube::handles(m) => self.kube_call(m, p),
             m if m.starts_with("request.") || m == "attention.list" => self.request_call(m, p),
             m if crate::approvals::handles(m) => self.approval_call(m, p),
             m if crate::remote::hosts::handles(m) => self.remote_ext_call(m, p),
