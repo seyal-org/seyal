@@ -37,9 +37,3 @@ fn bundled_profiles_equal_the_recorded_builtin_manifest() {
     assert_eq!(got["version"], golden["version"]);
     assert!(got["kinds"][GENERIC]["rules"].as_array().unwrap().len() > 40);
 }
-
-/// While the Rust tables still existed they were the oracle: the same comparison, against them.
-#[test]
-fn bundled_profiles_equal_the_rust_tables() {
-    assert_eq!(flat(&profile::bundled()), flat(&Manifest::builtin()));
-}

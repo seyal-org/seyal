@@ -672,16 +672,17 @@ fn convert(doc: Doc) -> Result<Parsed, ProfileError> {
 // ------------------------------------------------------------------ the built-in registry
 
 /// The built-in profiles: data files compiled in, one per kind.
-const BUNDLED: &[(&str, &str)] = &[
-    ("generic", include_str!("profiles/generic.toml")),
-    ("claude", include_str!("profiles/claude.toml")),
-    ("codex", include_str!("profiles/codex.toml")),
-    ("gemini", include_str!("profiles/gemini.toml")),
-    ("opencode", include_str!("profiles/opencode.toml")),
-    ("amp", include_str!("profiles/amp.toml")),
-    ("pi", include_str!("profiles/pi.toml")),
-    ("droid", include_str!("profiles/droid.toml")),
-    ("copilot", include_str!("profiles/copilot.toml")),
+const BUNDLED: &[&str] = &[
+    // `generic` first: its rules are the shared ones.
+    include_str!("profiles/generic.toml"),
+    include_str!("profiles/claude.toml"),
+    include_str!("profiles/codex.toml"),
+    include_str!("profiles/gemini.toml"),
+    include_str!("profiles/opencode.toml"),
+    include_str!("profiles/amp.toml"),
+    include_str!("profiles/pi.toml"),
+    include_str!("profiles/droid.toml"),
+    include_str!("profiles/copilot.toml"),
 ];
 
 /// The manifest the bundled profiles make. They are compiled-in data checked by tests, so one
@@ -692,14 +693,25 @@ pub fn bundled() -> Manifest {
         kinds: HashMap::new(),
         wrappers: vec![],
     };
-    for (name, text) in BUNDLED {
-        let p = parse(text).unwrap_or_else(|e| panic!("bundled profile {name}: {e}"));
-        assert_eq!(p.id, *name, "bundled profile {name} names another id");
+    for text in BUNDLED {
+        let p = parse(text).unwrap_or_else(|e| panic!("bundled profile: {e}"));
         m.wrappers.extend(p.wrappers);
         m.kinds.insert(p.id, p.kind);
     }
     debug_assert!(m.kinds.contains_key(GENERIC));
     m
+}
+
+/// The generic rules that ship with Seyal: a loaded `generic` entry may hold these on top of its
+/// own budget of rules.
+pub(crate) fn stock_generic_rules() -> &'static [Rule] {
+    static STOCK: std::sync::LazyLock<Vec<Rule>> = std::sync::LazyLock::new(|| {
+        match parse(BUNDLED[0]) {
+            Ok(p) if p.id == GENERIC => p.kind.rules,
+            _ => panic!("the first bundled profile is the shared one"),
+        }
+    });
+    &STOCK
 }
 
 /// The `.toml` files directly in `dir` (not symlinks, at most [`MAX_FILE`] bytes), by name, each

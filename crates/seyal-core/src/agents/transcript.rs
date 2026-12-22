@@ -313,7 +313,7 @@ pub(crate) fn thread_transcript(rt: &Arc<Runtime>, p: &Value) -> CallResult {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use crate::agents::manifest::{self, Manifest};
+    use crate::agents::manifest::Manifest;
     use std::fs;
     use std::os::unix::fs::symlink;
 
@@ -344,10 +344,13 @@ mod tests {
 
     /// The shipped profiles, by shape: lines with `message.role` and lines with `payload.role`.
     fn profile(shape: &str) -> TranscriptProfile {
-        match shape {
-            "message" => manifest::transcript_claude(),
-            _ => manifest::transcript_codex(),
-        }
+        let first = if shape == "message" { "message" } else { "payload" };
+        Manifest::builtin()
+            .kinds
+            .into_values()
+            .filter_map(|k| k.transcript)
+            .find(|t| t.select.path.first().map(String::as_str) == Some(first))
+            .expect("a built-in kind reads this shape")
     }
 
     /// Built-in kinds that carry a transcript profile, in name order: the kind names are manifest
