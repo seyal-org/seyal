@@ -133,7 +133,8 @@ pub(crate) fn pids() -> Option<Vec<i32>> {
     let ran = crate::childenv::run_bounded(
         &[ps, "-A", "-o", "pid="],
         None,
-        std::time::Duration::from_secs(5),
+        // Run by the supervisor: a slow table read must not hold up its other work long.
+        std::time::Duration::from_secs(1),
         CAP,
     )?;
     if ran.timed_out || ran.code != Some(0) || ran.out.len() >= CAP {

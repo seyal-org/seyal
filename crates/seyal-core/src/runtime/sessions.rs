@@ -730,13 +730,15 @@ impl Runtime {
         self.prune_session_meta(id);
     }
 
-    /// Releases closed-session identities only after the child is confirmed exited. The session
-    /// is dropped outside the map lock because its destructor joins the PTY engine thread.
+    /// Releases closed-session identities only after the child is confirmed exited and what it
+    /// left behind has been read. The session is dropped outside the map lock because its
+    /// destructor joins the PTY engine thread.
     ///
     /// Any session's child (open, replaced or closed) that exits leaving other processes in its
     /// terminal session (background jobs) hands them to `orphans`, which keeps them classified as
-    /// that session's pane until the last one exits. Peer classification places an exited
-    /// child's terminal session until the sweep has read it, so the hand-off has no gap.
+    /// that session's pane until the last one exits. Until a session's leftovers are settled,
+    /// peer classification places its terminal session through the session itself, so the
+    /// hand-off has no gap.
     pub(crate) fn sweep_closing_sessions(&self) {
         let (active, closing) = {
             let active = self.sessions.locked();
@@ -753,49 +755,43 @@ impl Runtime {
                 .collect();
             (active, closing)
         };
-        let leader = |s: &Session| {
-            s.process_identity()
-                .0
-                .and_then(|pid| i32::try_from(pid).ok())
-        };
-        // Exit checks take each session's child lock, which `terminate` holds while it signals
-        // the child: they run with no table lock held.
+        // No table lock is held from here until the results are applied. An open session counts
+        // as exited once its exit is recorded (no system call per session each tick); until then
+        // its child holds the terminal session, whose id cannot be reused. Closing sessions, few
+        // and short-lived, are asked directly.
         let exited_closing: Vec<(String, Arc<Session>)> = closing
-            .iter()
+            .into_iter()
             .filter(|(_, s)| s.exit_info().is_some())
-            .cloned()
             .collect();
-        let leaders: Vec<i32> = active
-            .iter()
-            .chain(&closing)
-            .filter_map(|(_, s)| leader(s))
-            .collect();
-        let exited: Vec<(i32, String)> = active
-            .iter()
-            .filter(|(_, s)| s.exit_info().is_some())
-            .chain(&exited_closing)
-            .filter_map(|(id, s)| Some((leader(s)?, id.clone())))
+        let unsettled: Vec<(String, Arc<Session>, Option<i32>)> = active
+            .into_iter()
+            .filter(|(_, s)| !s.leftovers_settled() && s.exit_recorded())
+            .chain(
+                exited_closing
+                    .iter()
+                    .filter(|(_, s)| !s.leftovers_settled())
+                    .cloned(),
+            )
+            .map(|(id, s)| {
+                let leader = s.leader_pid();
+                (id, s, leader)
+            })
             .collect();
 
         // Tracked members are rechecked with one system call each; the process table is read
-        // only for a leader that has just exited or a session whose known members are all gone,
+        // only for a child that has just exited or a session whose known members are all gone,
         // at most once a second.
-        let (tracked, unread, due) = {
+        let (tracked, due) = {
             let orphans = self.orphans.locked();
             let tracked: Vec<(i32, Vec<i32>)> = orphans
                 .tracked
                 .iter()
                 .map(|(sid, o)| (*sid, o.members.clone()))
                 .collect();
-            let unread: Vec<(i32, String)> = exited
-                .iter()
-                .filter(|(sid, _)| !matches!(orphans.exits.get(sid), Some(None)))
-                .cloned()
-                .collect();
             let due = orphans
                 .read_at
                 .is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(1));
-            (tracked, unread, due)
+            (tracked, due)
         };
         let tracked: Vec<(i32, Vec<i32>)> = tracked
             .into_iter()
@@ -807,9 +803,9 @@ impl Runtime {
                 (sid, members)
             })
             .collect();
-        let wanted: std::collections::HashSet<i32> = unread
+        let wanted: std::collections::HashSet<i32> = unsettled
             .iter()
-            .map(|(sid, _)| *sid)
+            .filter_map(|(_, _, leader)| *leader)
             .chain(
                 tracked
                     .iter()
@@ -837,7 +833,6 @@ impl Runtime {
             if read.is_some() {
                 orphans.read_at = Some(std::time::Instant::now());
             }
-            let found = read.as_ref().and_then(Option::as_ref);
             for (sid, members) in tracked {
                 let members = if members.is_empty() {
                     match &read {
@@ -858,36 +853,45 @@ impl Runtime {
                     o.members = members;
                 }
             }
-            if let Some(read) = &read {
-                for (sid, session) in unread {
-                    match read {
-                        Some(_) => {
-                            let members = found
-                                .and_then(|found| found.get(&sid).cloned())
-                                .unwrap_or_default();
-                            if !members.is_empty() && orphans.tracked.len() < MAX_SESSIONS {
-                                orphans.tracked.insert(sid, Orphaned { session, members });
-                            }
-                            orphans.exits.insert(sid, None);
+            // Settled under the orphan lock, which peer classification holds while it reads
+            // these flags, together with the tracked entries they hand over to.
+            for (id, session, leader) in unsettled {
+                let Some(leader) = leader else {
+                    session.settle_leftovers();
+                    continue;
+                };
+                match &read {
+                    Some(Some(found)) => {
+                        let members = found.get(&leader).cloned().unwrap_or_default();
+                        if members.is_empty() {
+                            session.settle_leftovers();
+                        } else if orphans.tracked.len() < MAX_SESSIONS
+                            || orphans.tracked.contains_key(&leader)
+                        {
+                            orphans.tracked.insert(
+                                leader,
+                                Orphaned {
+                                    session: id,
+                                    members,
+                                },
+                            );
+                            session.settle_leftovers();
                         }
-                        None => {
-                            let failures = orphans.exits.entry(sid).or_insert(Some(0));
-                            *failures = match *failures {
-                                Some(n) if n + 1 < ORPHAN_READ_ATTEMPTS => Some(n + 1),
-                                // Give up: the session's processes are no longer placed.
-                                _ => None,
-                            };
-                        }
+                        // Full: stays unsettled, still placed through its session.
                     }
+                    Some(None) => session.leftovers_read_failed(ORPHAN_READ_ATTEMPTS),
+                    None => {}
                 }
             }
-            // Forget leaders that no longer belong to any session and track nothing.
-            let Orphans { exits, tracked, .. } = &mut *orphans;
-            exits.retain(|sid, _| leaders.contains(sid) || tracked.contains_key(sid));
             drop(orphans);
 
-            let mut retired = Vec::with_capacity(exited_closing.len());
+            // A closing session goes only once its leftovers are settled: until then it is what
+            // places them.
+            let mut retired = Vec::new();
             for (id, session) in exited_closing {
+                if !session.leftovers_settled() {
+                    continue;
+                }
                 let Some(sessions) = closing.get_mut(&id) else {
                     continue;
                 };

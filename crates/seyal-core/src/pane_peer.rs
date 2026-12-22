@@ -344,11 +344,13 @@ fn roots(rt: &Arc<Runtime>) -> Vec<Root> {
     // `end_session` holds the session-table lock while transferring an entry to the closing
     // table. Taking that same lock before the closing table makes the two snapshots gap-free.
     // The orphan table is read last, in the same order as the sweep that fills it.
-    type Tracked = (String, Arc<crate::session::Session>, bool);
-    let (sessions, orphans, read): (Vec<Tracked>, Vec<(i32, String)>, Vec<i32>) = {
+    // Each session with whether it is closing and whether its exited child's leftovers are
+    // settled; that flag is read under the orphan lock, which the sweep holds to settle it.
+    type Tracked = (String, Arc<crate::session::Session>, bool, bool);
+    let (sessions, orphans): (Vec<Tracked>, Vec<(i32, String)>) = {
         let active = rt.sessions.locked();
         let closing = rt.closing_sessions.locked();
-        let sessions = active
+        let sessions: Vec<(String, Arc<crate::session::Session>, bool)> = active
             .iter()
             .map(|(id, session)| (id.clone(), Arc::clone(session), false))
             .chain(closing.iter().flat_map(|(id, sessions)| {
@@ -358,20 +360,19 @@ fn roots(rt: &Arc<Runtime>) -> Vec<Root> {
             }))
             .collect();
         let o = rt.orphans.locked();
+        let sessions = sessions
+            .into_iter()
+            .map(|(id, session, closing)| {
+                let settled = session.leftovers_settled();
+                (id, session, closing, settled)
+            })
+            .collect();
         let orphans = o
             .tracked
             .iter()
             .map(|(sid, o)| (*sid, o.session.clone()))
             .collect();
-        // Exited leaders whose terminal session the sweep has read (or given up on): what
-        // remains there, if anything, is in `orphans`.
-        let read = o
-            .exits
-            .iter()
-            .filter(|(_, failures)| failures.is_none())
-            .map(|(sid, _)| *sid)
-            .collect();
-        (sessions, orphans, read)
+        (sessions, orphans)
     };
     if !sessions.is_empty() || !orphans.is_empty() {
         // A pane that is still being created has its id reserved already.
@@ -386,18 +387,21 @@ fn roots(rt: &Arc<Runtime>) -> Vec<Root> {
                     .map(str::to_owned)
             };
             (
-                sessions.iter().map(|(sid, _, _)| pane_of(sid)).collect(),
+                sessions.iter().map(|(sid, ..)| pane_of(sid)).collect(),
                 orphans.iter().map(|(_, sid)| pane_of(sid)).collect(),
             )
         };
-        for ((sid, s, closing), pane) in sessions.into_iter().zip(panes) {
+        for ((sid, s, closing, settled), pane) in sessions.into_iter().zip(panes) {
             let (child, tty) = s.process_identity();
             let origin = Origin::Pane { pane, session: sid };
             let exited = s.exit_info().is_some();
             let leader = child.and_then(|c| i32::try_from(c).ok());
             // Processes an exited child left in its terminal session are placed by session id
             // until the sweep has read that session and handed what remains to `orphans`.
-            if exited && let Some(leader) = leader.filter(|leader| !read.contains(leader)) {
+            if exited
+                && !settled
+                && let Some(leader) = leader
+            {
                 roots.push(Root {
                     origin: origin.clone(),
                     pid: leader,
@@ -868,6 +872,9 @@ mod tests {
             pidfile.display()
         );
         let rt = Runtime::new();
+        // Hold table reads off until checked: before its leftovers are read, the session itself
+        // must keep placing them (and a closing one must not be released).
+        rt.orphans.locked().read_at = Some(Instant::now() + Duration::from_secs(3600));
         let created = rt
             .call(
                 "pane.new",
@@ -919,6 +926,21 @@ mod tests {
             "an exited shell's pane stays open unless it is closed"
         );
         assert!(in_pane(&rt), "job lost its restriction before the sweep");
+        for _ in 0..3 {
+            rt.sweep_closing_sessions();
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(!tracked(&rt));
+        assert_eq!(
+            rt.closing_sessions.locked().contains_key(&session_id),
+            close,
+            "a closing session went before its leftovers were read"
+        );
+        assert!(
+            in_pane(&rt),
+            "job lost its restriction while its session was unread"
+        );
+        rt.orphans.locked().read_at = None;
         // Table reads are rate limited, and the supervisor sweeps too.
         while !tracked(&rt) {
             assert!(Instant::now() < until, "the job was never tracked");
@@ -939,6 +961,78 @@ mod tests {
             rt.sweep_closing_sessions();
             std::thread::sleep(Duration::from_millis(50));
         }
+        let _ = rt.shutdown(Duration::from_secs(1));
+        let _ = crate::test_support::remove_own(&dir);
+    }
+
+    /// What a session's earlier child left behind is settled per child: a replacement under the
+    /// same session id whose child leaves a job is read again.
+    #[test]
+    fn a_job_left_by_a_replacement_of_an_exited_session_stays_restricted() {
+        use std::time::{Duration, Instant};
+        let dir = crate::test_support::unique_dir("left-job-resume");
+        let pidfile = dir.join("job.pid");
+        let rt = Runtime::new();
+        let created = rt
+            .call(
+                "pane.new",
+                serde_json::json!({"argv":["/bin/sh","-c","exit 0"]}),
+            )
+            .unwrap();
+        let session_id = created["session"].as_str().unwrap().to_owned();
+        let first = rt.session(&session_id).unwrap();
+        let until = Instant::now() + Duration::from_secs(30);
+        while !first.leftovers_settled() {
+            assert!(Instant::now() < until, "the first child was never settled");
+            rt.sweep_closing_sessions();
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        rt.st.meta.locked().get_mut(&session_id).unwrap().origin = Some("restored");
+        let script = format!(
+            "trap '' HUP; sleep 300 </dev/null >/dev/null 2>&1 & echo $! > '{}'; exit 0",
+            pidfile.display()
+        );
+        rt.call(
+            "session.resume",
+            serde_json::json!({"session":session_id,"argv":["/bin/sh","-c",script]}),
+        )
+        .unwrap();
+        let second = rt.session(&session_id).unwrap();
+        assert!(!Arc::ptr_eq(&first, &second));
+        let job = loop {
+            if let Some(pid) = std::fs::read_to_string(&pidfile)
+                .ok()
+                .and_then(|text| text.trim().parse::<i32>().ok())
+            {
+                break pid;
+            }
+            assert!(Instant::now() < until, "the job never started");
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        while second.exit_info().is_none() {
+            assert!(Instant::now() < until, "the second child did not exit");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let tracked = |rt: &Arc<Runtime>| {
+            rt.orphans
+                .locked()
+                .tracked
+                .values()
+                .any(|o| o.session == session_id)
+        };
+        while !tracked(&rt) {
+            assert!(
+                Instant::now() < until,
+                "the second child's job was never tracked"
+            );
+            rt.sweep_closing_sessions();
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(matches!(
+            classify(&rt, u32::try_from(job).ok()),
+            Some(Origin::Pane { ref session, .. }) if session == &session_id
+        ));
+        crate::platform::sys::signal(job, rustix::process::Signal::KILL).unwrap();
         let _ = rt.shutdown(Duration::from_secs(1));
         let _ = crate::test_support::remove_own(&dir);
     }

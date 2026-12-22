@@ -185,17 +185,16 @@ pub struct Runtime {
 pub(crate) type SessionStartHook =
     Arc<dyn Fn(&Runtime, SessionStartCheckpoint, Option<i32>) + Send + Sync>;
 
-/// What the sweep knows about terminal sessions whose leader (a session's child) has exited.
-/// A terminal session's id is its leader's pid, and the OS does not reuse a pid while it still
-/// names a live session, so a process in that session is one the child left behind.
+/// Processes that sessions' exited children left in their terminal sessions. A terminal
+/// session's id is its leader's pid, and the OS does not reuse a pid while it still names a live
+/// session, so a process in that session is one the child left behind. Whether a session's
+/// leftovers have been read is kept on that `Session`, never by pid.
 #[derive(Default)]
 pub(crate) struct Orphans {
-    /// Terminal-session id to what is tracked there. Bounded by `MAX_SESSIONS`.
+    /// Terminal-session id to what is tracked there. Bounded by `MAX_SESSIONS`: when full, an
+    /// exited child's leftovers stay unread, and so still placed through its session (fail
+    /// closed), until there is room.
     pub(crate) tracked: HashMap<i32, Orphaned>,
-    /// Exited leaders whose terminal session has been read (`None`), or how many reads of the
-    /// process table failed so far. Until read, peer classification still places that session's
-    /// processes (fail closed); it gives up after `ORPHAN_READ_ATTEMPTS` failures.
-    pub(crate) exits: HashMap<i32, Option<u8>>,
     /// When the process table was last read: at most once a second.
     pub(crate) read_at: Option<Instant>,
 }
@@ -207,6 +206,8 @@ pub(crate) struct Orphaned {
     pub(crate) members: Vec<i32>,
 }
 
+/// Failed process-table reads after which an exited child's leftovers are settled unread (they
+/// are then no longer placed, as before this tracking existed).
 pub(crate) const ORPHAN_READ_ATTEMPTS: u8 = 10;
 
 #[cfg(test)]

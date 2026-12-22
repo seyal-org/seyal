@@ -237,7 +237,13 @@ pub struct Session {
     /// The child is the user's login shell (started with no argv), which sends prompt marks;
     /// any other child may print marks of its own, and that says nothing about a shell.
     login_shell: bool,
+    /// Whether the processes the exited child left in its terminal session have been read for
+    /// peer classification (`LEFTOVERS_SETTLED`), or how many reads of the process table failed.
+    /// Per session, so a later child reusing this one's pid is never taken for it.
+    leftovers: std::sync::atomic::AtomicU8,
 }
+
+const LEFTOVERS_SETTLED: u8 = u8::MAX;
 
 /// A copy of the screen and the generation it belongs to.
 pub struct Snapshot {
@@ -463,6 +469,7 @@ impl Session {
             threads: vec![reader_thread, engine_thread],
             writer_thread: Some(writer_thread),
             login_shell,
+            leftovers: std::sync::atomic::AtomicU8::new(0),
         })
     }
 
@@ -577,10 +584,45 @@ impl Session {
 
     /// The child's pid and the terminal device its programs hold as their controlling terminal.
     pub(crate) fn process_identity(&self) -> (Option<u32>, Option<String>) {
-        (
-            self.child.locked().process_id(),
-            self.pty.locked().tty_name(),
-        )
+        // One lock at a time (`pty` is ordered before `child`, so they are never nested here).
+        let child = self.child.locked().process_id();
+        let tty = self.pty.locked().tty_name();
+        (child, tty)
+    }
+
+    /// The child's pid (it leads the session's terminal session), with the child lock only.
+    pub(crate) fn leader_pid(&self) -> Option<i32> {
+        self.child
+            .locked()
+            .process_id()
+            .and_then(|pid| i32::try_from(pid).ok())
+    }
+
+    /// Whether the child's exit has been recorded (after its output ended), with no system call.
+    pub(crate) fn exit_recorded(&self) -> bool {
+        self.shared.0.locked().exit.is_some()
+    }
+
+    /// Whether the processes the exited child left behind have been read (or given up on).
+    pub(crate) fn leftovers_settled(&self) -> bool {
+        self.leftovers.load(std::sync::atomic::Ordering::Acquire) == LEFTOVERS_SETTLED
+    }
+
+    pub(crate) fn settle_leftovers(&self) {
+        self.leftovers
+            .store(LEFTOVERS_SETTLED, std::sync::atomic::Ordering::Release);
+    }
+
+    /// Counts a failed read; after `attempts` failures the leftovers are settled unread.
+    pub(crate) fn leftovers_read_failed(&self, attempts: u8) {
+        let failures = self.leftovers.load(std::sync::atomic::Ordering::Acquire);
+        let next = if failures.saturating_add(1) >= attempts {
+            LEFTOVERS_SETTLED
+        } else {
+            failures + 1
+        };
+        self.leftovers
+            .store(next, std::sync::atomic::Ordering::Release);
     }
 
     /// Whether the child is the login shell (false for a pane started with its own command).
