@@ -6,7 +6,9 @@ reports still need the facts a maintainer cannot see: the build, the platform, t
 the window actually rendered with, and recent crashes. Core already has `diagnostics.bundle`
 (versions, health with contained panics, settings sources, agent detection, connections), but it
 has no view of the client: the GPU belongs to Term, and a panic outside Core's containment (the
-renderer, the window's event loop) leaves no record.
+renderer, the window's event loop) leaves no record. The bundle is one 64 KiB protocol frame, so
+its settings carry values and sources only, without the registry's text (`allowed`, `example`,
+`description`), which `settings.list` returns; `sec_core` keeps it under 85% of the frame.
 
 ## Options
 1. **Opt-out telemetry** (anonymous events by default): the most data, but contradicts ADR-11

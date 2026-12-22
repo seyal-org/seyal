@@ -670,11 +670,12 @@ fn draw_legacy(app: &App, scene: &mut UiScene, width: f32, height: f32, colors: 
         ),
         _ => return,
     };
-    let conflict = app
-        .key_conflicts
-        .first()
-        .filter(|_| app.overlay == Overlay::Keymap);
-    let foot = if conflict.is_some() { 62.0 } else { 38.0 };
+    // Every conflict is marked on its rows; the footer counts them and names the first binding a
+    // file asked for that was not applied.
+    let note = (app.overlay == Overlay::Keymap)
+        .then(|| super::overlay_rows::keymap_footer(app.key_conflicts.len(), &app.key_problems))
+        .flatten();
+    let foot = if note.is_some() { 62.0 } else { 38.0 };
     let row = kit::ROW_PALETTE;
     let capacity = row_capacity(height - DROP_TOP, top + foot, row, 8);
     let start = app.selected.min(items.len());
@@ -748,7 +749,13 @@ fn draw_legacy(app: &App, scene: &mut UiScene, width: f32, height: f32, colors: 
             Overlay::Keymap => {
                 let named = field(item, "title", "");
                 let detail = field(item, "detail", "");
-                let custom = item["default"] != true;
+                let custom = (item["default"] != true).then_some("custom");
+                let conflict = super::overlay_rows::conflict_mark(item, &app.key_conflicts);
+                let notes: Vec<&str> = [Some(detail).filter(|d| !d.is_empty()), custom]
+                    .into_iter()
+                    .flatten()
+                    .chain(conflict.as_deref())
+                    .collect();
                 (
                     if named.is_empty() {
                         field(item, "action", "").to_owned()
@@ -756,12 +763,7 @@ fn draw_legacy(app: &App, scene: &mut UiScene, width: f32, height: f32, colors: 
                         named.to_owned()
                     },
                     String::new(),
-                    match (detail.is_empty(), custom) {
-                        (true, false) => None,
-                        (true, true) => Some("custom".to_owned()),
-                        (false, false) => Some(detail.to_owned()),
-                        (false, true) => Some(format!("{detail} \u{b7} custom")),
-                    },
+                    (!notes.is_empty()).then(|| notes.join(" \u{b7} ")),
                     kit::Leading::None,
                 )
             }
@@ -832,15 +834,11 @@ fn draw_legacy(app: &App, scene: &mut UiScene, width: f32, height: f32, colors: 
         ..UiShape::default()
     });
     footer_keys(scene, panel.band(bottom + 12.0, 24.0), keys, colors);
-    if let Some(conflict) = conflict {
+    if let Some(note) = note {
         text(
             scene,
             panel.band(bottom + 38.0, 24.0),
-            format!(
-                "Conflict: {} shadows {}",
-                field(conflict, "action", ""),
-                field(conflict, "shadows_global", "")
-            ),
+            note,
             colors.muted,
             12.0,
             false,

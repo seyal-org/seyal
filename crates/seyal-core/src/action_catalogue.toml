@@ -535,7 +535,7 @@ visibility = "advanced"
 title = "Start Agent…"
 description = "Run a coding agent in a new pane or tab."
 group = "Agents"
-visibility = "advanced"
+visibility = "primary"
 keywords = ["launch agent", "ai", "coding agent", "assistant", "run agent"]
 
 ["agent.close"]

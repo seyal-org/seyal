@@ -189,3 +189,57 @@ fn every_setting_row_has_a_description_allowed_values_and_an_example() {
         );
     }
 }
+
+/// Palette favorites (#145): a comma separated list of action ids an agent or the window sets
+/// with `settings.set`, bounded; the chord that toggles one is a single chord in normal form.
+#[test]
+fn palette_favorites_and_their_key_round_trip_and_refuse_bad_values() {
+    let r = Runtime::new();
+    let get = |key: &str| ok(&r, "settings.get", json!({"key": key}))["value"].clone();
+    assert_eq!(get("palette.favorites"), "");
+    assert_eq!(get("palette.favorite_key"), "ctrl+d");
+    ok(
+        &r,
+        "settings.set",
+        json!({"key": "palette.favorites", "value": "pane.split#Split Right,agent.start"}),
+    );
+    assert_eq!(
+        get("palette.favorites"),
+        "pane.split#Split Right,agent.start"
+    );
+    let refused = |key: &str, value: Value| {
+        let e = r
+            .call("settings.set", json!({"key": key, "value": value}))
+            .expect_err("refused");
+        assert_eq!(e.code, "invalid_params", "{key}: {}", e.message);
+    };
+    let many: Vec<String> = (0..=seyal_core::settings::PALETTE_FAVORITES_MAX)
+        .map(|i| format!("a{i}"))
+        .collect();
+    refused("palette.favorites", json!(many.join(",")));
+    refused("palette.favorites", json!("a\u{7}b"));
+    assert_eq!(
+        get("palette.favorites"),
+        "pane.split#Split Right,agent.start"
+    );
+    ok(
+        &r,
+        "settings.set",
+        json!({"key": "palette.favorite_key", "value": "ctrl+shift+f"}),
+    );
+    assert_eq!(get("palette.favorite_key"), "ctrl+shift+f");
+    refused("palette.favorite_key", json!("f"));
+    refused("palette.favorite_key", json!("Shift+Ctrl+F"));
+    refused("palette.favorite_key", json!("ctrl+b f"));
+    refused("palette.favorite_key", json!("ctrl+nope"));
+    for plain in ["enter", "escape", "down", "shift+tab", "f5"] {
+        refused("palette.favorite_key", json!(plain));
+    }
+    assert_eq!(get("palette.favorite_key"), "ctrl+shift+f");
+    let shown = ok(
+        &r,
+        "settings.get",
+        json!({"key": "palette.favorites", "presentation": true}),
+    );
+    assert_eq!(shown["presentation"]["file_only"], true);
+}
