@@ -239,12 +239,17 @@ fn dark_scenes_match_their_baselines_from_empty_to_forty_panes() {
 }
 
 #[test]
-fn light_scenes_match_their_baselines() {
+fn light_scenes_match_their_baselines_from_empty_to_forty_panes() {
     group(
         "golden-light",
         "640x400",
         "1",
-        &["light-1pane", "light-2panes-busy"],
+        &[
+            "light-1pane",
+            "light-2panes-busy",
+            "light-10panes",
+            "light-40panes",
+        ],
         |d| {
             let mut s = vec![
                 json!({"action":"settings.set","params":{"key":"term.theme","value":"light"}}),
@@ -256,6 +261,10 @@ fn light_scenes_match_their_baselines() {
             s.push(busy());
             s.push(json!({"wait_ms":300}));
             s.push(shot(d, "light-2panes-busy"));
+            grow_to(&mut s, 2, 10);
+            s.push(shot(d, "light-10panes"));
+            grow_to(&mut s, 10, 40);
+            s.push(shot(d, "light-40panes"));
             s
         },
     );
@@ -278,16 +287,52 @@ fn compact_large_and_high_density_windows_match_their_baselines() {
         s
     });
     group(
+        "golden-compact-2x",
+        "420x280",
+        "2",
+        &["compact-2panes-2x"],
+        |d| {
+            let mut s = vec![json!({"wait_ms":500})];
+            grow_to(&mut s, 1, 2);
+            s.push(shot(d, "compact-2panes-2x"));
+            s
+        },
+    );
+    // Large at 2× is capped at 800x500 points (1600x1000 pixels) to keep the baseline small.
+    group(
+        "golden-large-2x",
+        "800x500",
+        "2",
+        &["large-2panes-2x"],
+        |d| {
+            let mut s = vec![json!({"wait_ms":500})];
+            grow_to(&mut s, 1, 2);
+            s.push(busy());
+            s.push(json!({"wait_ms":300}));
+            s.push(shot(d, "large-2panes-2x"));
+            s
+        },
+    );
+    group(
         "golden-2x-dark",
         "640x400",
         "2",
-        &["dark-1pane-2x", "dark-2panes-busy-2x"],
+        &[
+            "dark-1pane-2x",
+            "dark-2panes-busy-2x",
+            "dark-10panes-2x",
+            "dark-40panes-2x",
+        ],
         |d| {
             let mut s = vec![json!({"wait_ms":500}), shot(d, "dark-1pane-2x")];
             grow_to(&mut s, 1, 2);
             s.push(busy());
             s.push(json!({"wait_ms":300}));
             s.push(shot(d, "dark-2panes-busy-2x"));
+            grow_to(&mut s, 2, 10);
+            s.push(shot(d, "dark-10panes-2x"));
+            grow_to(&mut s, 10, 40);
+            s.push(shot(d, "dark-40panes-2x"));
             s
         },
     );
