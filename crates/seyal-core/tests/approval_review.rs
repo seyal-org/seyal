@@ -371,3 +371,41 @@ fn a_request_whose_shown_text_would_differ_from_its_params_is_refused() {
         .unwrap_err();
     assert_eq!(e.code, "mutated", "{e:?}");
 }
+
+#[test]
+fn a_schedule_whose_shown_params_would_differ_from_its_params_is_refused() {
+    let r = rt();
+    ok(&r, "privacy.config", json!({"redact": ["hunter22"]}));
+    let pane = ok(
+        &r,
+        "pane.new",
+        json!({"argv": ["/bin/sh", "-c", "sleep 30"]}),
+    );
+    let add = |text: &str| {
+        r.call(
+            "schedule.add",
+            json!({"name": "n", "action": "session.send_text",
+                "params": {"session": pane["session"], "text": text}, "every_ms": 60000}),
+        )
+    };
+    // A configured redaction literal would be shown masked while the digest binds the real text.
+    let e = add("echo hunter22").unwrap_err();
+    assert_eq!(e.code, "invalid_params", "{e:?}");
+    assert!(
+        !e.message.contains("hunter22"),
+        "the refusal echoed the content"
+    );
+    assert!(
+        ok(&r, "schedule.list", json!({}))
+            .as_array()
+            .unwrap()
+            .is_empty(),
+        "a refused schedule is not stored"
+    );
+    // An ordinary schedule still works.
+    add("echo hello").unwrap();
+    assert_eq!(
+        ok(&r, "schedule.list", json!({})).as_array().unwrap().len(),
+        1
+    );
+}
