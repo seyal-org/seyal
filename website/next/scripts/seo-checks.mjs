@@ -32,6 +32,15 @@ export function fileOfUrl(url, { siteUrl, basePath }) {
   return path.endsWith('/') || path === '' ? `${path.slice(1)}index.html` : path.slice(1);
 }
 
+/** The origin and base path a build was made for, read from its home page canonical (so a check never depends on the caller's environment). */
+export function envOfBuild(dir) {
+  const html = readFileSync(join(dir, 'index.html'), 'utf8');
+  const canonical = linkHref(html, 'canonical');
+  if (!canonical) throw new Error(`${dir}/index.html has no canonical link`);
+  const u = new URL(canonical);
+  return { siteUrl: u.origin, basePath: u.pathname.replace(/\/$/, '') };
+}
+
 export function checkSeo(dir, env, { publicRelease = false, now = new Date() } = {}) {
   const problems = [];
   const bad = (m) => problems.push(m);
@@ -255,7 +264,7 @@ export function checkSeo(dir, env, { publicRelease = false, now = new Date() } =
       const mf = JSON.parse(readFileSync(join(dir, 'manifest.webmanifest'), 'utf8'));
       for (const k of ['name', 'short_name', 'start_url', 'icons', 'theme_color', 'background_color']) if (!mf[k]) bad(`manifest: ${k} missing`);
       for (const i of mf.icons ?? []) {
-        const f = fileOfUrl(new URL(i.src, `${env.siteUrl}/`).href, { siteUrl: env.siteUrl, basePath: '' });
+        const f = fileOfUrl(new URL(i.src, `${env.siteUrl}/`).href, env);
         if (!f || !exists(f)) bad(`manifest: icon ${i.src} does not resolve`);
       }
     } catch {

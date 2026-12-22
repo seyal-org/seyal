@@ -85,8 +85,13 @@ jobs:
           npm run truth-lint:self-test
           npm run truth-lint
           npm run check-seo
+          npm run security-txt:self-test
           # Rendered link, anchor, alt text, title, lang and h1 check of the export: every internal link must resolve.
           node ../../scripts/check-site-links.mjs --dir out --base ''
+          # The same checks on a build under a base path (the GitHub Pages project URL shape); it replaces out/, so it comes last.
+          BASE_PATH=/seyal npm run build
+          npm run check-seo
+          npm run truth-lint
 
   site-e2e:
     # Browser checks for website/next (not deployed, not a required check): CSP, keyboard, palette, axe.

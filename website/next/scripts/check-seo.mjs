@@ -1,13 +1,12 @@
-// Post-build SEO and agent-surface verification over out/ (see scripts/seo-checks.mjs). Needs the build's SITE_URL and BASE_PATH.
+// Post-build SEO and agent-surface verification over out/ (see scripts/seo-checks.mjs). The origin and base path come from the build itself.
 // Usage: node scripts/check-seo.mjs [--dir out]
 import { readFileSync } from 'node:fs';
-import { parseEnv } from '../src/lib/env.ts';
-import { checkSeo } from './seo-checks.mjs';
+import { checkSeo, envOfBuild } from './seo-checks.mjs';
 import { deriveDownloadState, parseReleases } from '../site/releases-schema.ts';
 
 const i = process.argv.indexOf('--dir');
 const dir = i > 0 ? process.argv[i + 1] : 'out';
-const env = parseEnv(process.env, true);
+const env = envOfBuild(dir);
 const releases = parseReleases(JSON.parse(readFileSync(new URL('../site/generated/releases.json', import.meta.url), 'utf8')));
 const publicRelease = deriveDownloadState(releases.releases) !== 'no-public-release';
 const problems = checkSeo(dir, env, { publicRelease });

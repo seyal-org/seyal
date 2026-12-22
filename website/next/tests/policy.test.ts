@@ -138,6 +138,7 @@ describe('golden files per host format', () => {
     await expect(headersFile(withAnalytics)).toMatchFileSnapshot(golden('headers-analytics.txt'));
     await expect(vercelJson(withAnalytics)).toMatchFileSnapshot(golden('vercel-analytics.json'));
     await expect(nginxConf(withAnalytics)).toMatchFileSnapshot(golden('nginx-analytics.conf'));
+    await expect(nginxConf(withRaw)).toMatchFileSnapshot(golden('nginx-raw.conf'));
   });
   it('unconfigured analytics: connect-src is self only, in every host format', () => {
     for (const out of [headersFile(fixture), vercelJson(fixture), nginxConf(fixture)]) {
@@ -161,6 +162,25 @@ describe('discovery headers', () => {
     await expect(headersFile(withRaw)).toMatchFileSnapshot(golden('headers-raw.txt'));
     await expect(vercelJson(withRaw)).toMatchFileSnapshot(golden('vercel-raw.json'));
     expect(headersFile(withRaw)).toContain('Link: <https://example.org/docs/start/overview/>; rel=canonical');
+  });
+});
+
+describe('content types of the discovery files and Markdown twins', () => {
+  it('every header-capable format sets text/markdown and text/plain with a charset', () => {
+    for (const out of [headersFile(withRaw), vercelJson(withRaw), nginxConf(withRaw)]) {
+      expect(out).toMatch(/text\/markdown/);
+    }
+    for (const out of [headersFile(withRaw), vercelJson(withRaw)]) {
+      expect(out).toContain('text/markdown; charset=utf-8');
+      expect(out).toContain('text/plain; charset=utf-8');
+      expect(out).toContain('application/xml; charset=utf-8');
+      for (const f of ['/llms.txt', '/llms-full.txt', '/robots.txt', '/.well-known/security.txt', '/sitemap.xml']) expect(out).toContain(f);
+    }
+    const nginx = nginxConf(withRaw);
+    expect(nginx).toContain('charset utf-8;');
+    expect(nginx).toContain('charset_types text/plain text/markdown application/xml;');
+    expect(nginx).toContain('location = /raw/start/overview.md {');
+    expect(nginx).toContain('rel=canonical');
   });
 });
 

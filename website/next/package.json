@@ -28,6 +28,8 @@
     "truth-lint": "node scripts/truth-lint.mjs --dir out",
     "truth-lint:self-test": "node scripts/truth-lint.mjs --self-test",
     "check-seo": "node scripts/check-seo.mjs",
+    "security-txt:fresh": "node scripts/check-security-txt-fresh.mjs",
+    "security-txt:self-test": "node scripts/check-security-txt-fresh.mjs --self-test",
     "og": "node scripts/make-og.mjs",
     "og:check": "node scripts/make-og.mjs --check",
     "size": "node scripts/check-js-size.mjs",

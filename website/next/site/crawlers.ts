@@ -28,5 +28,8 @@ export const CRAWLERS: readonly Crawler[] = [
   c('CCBot', 'training'),
 ];
 
-/** Build internals, and the 404 page (site-relative, without BASE_PATH). */
-export const DISALLOWED_PATHS: readonly string[] = ['/_next/', '/404'];
+/**
+ * The 404 page (site-relative, without BASE_PATH). `/_next/` is deliberately NOT disallowed: crawlers need the CSS and
+ * JavaScript to render pages (owner decision 2026-12-22, a deviation from PRODUCTION-PLAN section 4; see README).
+ */
+export const DISALLOWED_PATHS: readonly string[] = ['/404'];

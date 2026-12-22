@@ -27,7 +27,8 @@ describe('robots.txt', () => {
       expect(txt).toMatch(new RegExp(`User-agent: ${name}\\nAllow: /\\n`));
     }
     expect(txt).toContain('Sitemap: https://example.org/sitemap.xml');
-    expect(txt).toContain('Disallow: /_next/');
+    expect(txt).not.toContain('/_next/'); // crawlers must be able to fetch CSS and JavaScript
+    expect(txt).toContain('Disallow: /404');
   });
   it('one field closes one crawler', () => {
     const closed = robotsTxt(u, CRAWLERS.map((c) => (c.agent === 'GPTBot' ? { ...c, allow: false } : c)));
@@ -35,7 +36,7 @@ describe('robots.txt', () => {
     expect(closed).toMatch(/User-agent: ClaudeBot\nAllow: \//);
   });
   it('prefixes the base path', () => {
-    expect(robotsTxt(ub)).toContain('Disallow: /seyal/_next/');
+    expect(robotsTxt(ub)).toContain('Disallow: /seyal/404');
     expect(robotsTxt(ub)).toContain('Sitemap: https://example.org/seyal/sitemap.xml');
   });
 });

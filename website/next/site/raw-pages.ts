@@ -68,10 +68,6 @@ const home = (c: RawPageContext): string =>
     '',
     statusLine(c.releases),
     '',
-    '## What it is for',
-    '',
-    PRINCIPLES.map((p) => `- **${p.title}.** ${p.body}`),
-    '',
     '## Pages',
     '',
     [

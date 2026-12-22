@@ -116,6 +116,24 @@ export const discoveryHeaders = (basePath: string): readonly Header[] => [['Link
 /** `Link: <canonical>; rel=canonical` for a Markdown twin, so the twin is not indexed as a duplicate of its page. */
 export const canonicalLink = (canonicalUrl: string): Header => ['Link', `<${canonicalUrl}>; rel=canonical`];
 
+export const TEXT_TYPE = 'text/plain; charset=utf-8';
+export const MARKDOWN_TYPE = 'text/markdown; charset=utf-8';
+export const XML_TYPE = 'application/xml; charset=utf-8';
+/** Markdown twins all live below this prefix (site paths without BASE_PATH). */
+export const RAW_PREFIX = '/raw/';
+
+/**
+ * Exact paths whose type a host may not guess: the discovery files. Static hosts rarely know `.md` and often omit the
+ * charset of `.txt`; agents and crawlers read these files as UTF-8 text.
+ */
+export const TYPED_FILES: readonly (readonly [path: string, type: string])[] = [
+  ['/robots.txt', TEXT_TYPE],
+  ['/llms.txt', TEXT_TYPE],
+  ['/llms-full.txt', TEXT_TYPE],
+  ['/.well-known/security.txt', TEXT_TYPE],
+  ['/sitemap.xml', XML_TYPE],
+];
+
 /** The headers of a site with no analytics endpoint. */
 export const SECURITY_HEADERS: readonly Header[] = securityHeaders();
 

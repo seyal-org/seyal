@@ -169,15 +169,15 @@ test.describe('console adapter', () => {
     const lines: string[] = [];
     page.on('console', (m) => m.text().startsWith('[analytics]') && lines.push(m.text()));
     await gotoReady(page, '/');
-    await page.keyboard.press('Shift');
-    await expect.poll(() => lines.length).toBeGreaterThan(0);
-    // On a loaded machine the first LCP entry can arrive after the first event: wait for it before the page is hidden.
+    // Chromium stops recording largest-contentful-paint after the first input, so the entry must exist before any key is pressed.
     await page.evaluate(
       () =>
         new Promise<void>((done) => {
           new PerformanceObserver((l) => l.getEntries().length > 0 && done()).observe({ type: 'largest-contentful-paint', buffered: true });
         }),
     );
+    await page.keyboard.press('Shift');
+    await expect.poll(() => lines.length).toBeGreaterThan(0);
     await page.evaluate(() => {
       Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
       document.dispatchEvent(new Event('visibilitychange'));

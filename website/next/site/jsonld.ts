@@ -66,6 +66,9 @@ export function faqPage(u: SiteUrls, items: readonly { readonly question: string
   };
 }
 
+/** ISO 8601 date-time in UTC (`Z`), whatever offset the source carried (git commit dates have the committer's). */
+export const toUtc = (iso: string): string => new Date(iso).toISOString().replace(/\.\d{3}Z$/, 'Z');
+
 export type ArticleInput = { readonly title: string; readonly description: string; readonly route: string; readonly modified?: string | undefined };
 
 export function techArticle(u: SiteUrls, a: ArticleInput): JsonNode {
@@ -75,7 +78,7 @@ export function techArticle(u: SiteUrls, a: ArticleInput): JsonNode {
     description: a.description,
     mainEntityOfPage: absoluteUrl(u, a.route),
     inLanguage: 'en',
-    ...(a.modified !== undefined ? { dateModified: a.modified } : {}),
+    ...(a.modified !== undefined ? { dateModified: toUtc(a.modified) } : {}),
     author: ref(u, 'organization'),
     publisher: ref(u, 'organization'),
   };

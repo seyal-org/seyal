@@ -7,6 +7,9 @@ import { dirname, join } from 'node:path';
 import {
   HSTS,
   HTML_CACHE,
+  MARKDOWN_TYPE,
+  RAW_PREFIX,
+  TYPED_FILES,
   canonicalLink,
   discoveryHeaders,
   IMMUTABLE_CACHE,
@@ -121,6 +124,10 @@ export function headersFile(i: EmitInput): string {
     `  Cache-Control: ${IMMUTABLE_CACHE}`,
     '',
     // Each rule below adds to the catch-all above (Link is a list header, so the llms.txt link stays).
+    ...TYPED_FILES.flatMap(([p, type]) => [withBase(i, p), `  Content-Type: ${type}`, '']),
+    `${withBase(i, RAW_PREFIX)}*`,
+    `  Content-Type: ${MARKDOWN_TYPE}`,
+    '',
     ...rawList(i).flatMap((r) => [withBase(i, r.path), `  ${canonicalLink(r.canonical)[0]}: ${canonicalLink(r.canonical)[1]}`, '']),
   ];
   return lines.join('\n');
@@ -138,6 +145,8 @@ export function vercelJson(i: EmitInput): string {
     headers: [
       { source: `${withBase(i, '')}/(.*)`, headers: headerList(i).map(([key, value]) => ({ key, value })) },
       { source: `${withBase(i, IMMUTABLE_PREFIX)}(.*)`, headers: [{ key: 'Cache-Control', value: IMMUTABLE_CACHE }] },
+      ...TYPED_FILES.map(([p, type]) => ({ source: withBase(i, p), headers: [{ key: 'Content-Type', value: type }] })),
+      { source: `${withBase(i, RAW_PREFIX)}(.*)`, headers: [{ key: 'Content-Type', value: MARKDOWN_TYPE }] },
       ...rawList(i).map((r) => ({ source: withBase(i, r.path), headers: [{ key: 'Link', value: canonicalLink(r.canonical)[1] }] })),
     ],
     redirects: sortedRedirects(i).map((r) => ({
@@ -158,9 +167,25 @@ export function nginxConf(i: EmitInput): string {
     '# Include inside a server block whose root is the exported out/ directory.',
     '# add_header is not inherited into a location that sets its own, so each location repeats the set.',
     `error_page 404 ${base}/404.html;`,
+    '# The stock mime.types has no Markdown type and omits the charset of Markdown and XML.',
+    'charset utf-8;',
+    'charset_types text/plain text/markdown application/xml;',
     '',
     `location ^~ ${base}${IMMUTABLE_PREFIX} {`,
     add([...headerList(i), ['Cache-Control', IMMUTABLE_CACHE]]),
+    '}',
+    '',
+    ...rawList(i).flatMap((r) => [
+      `location = ${base}${r.path} {`,
+      '    default_type text/markdown;',
+      add([...headerList(i), ['Cache-Control', HTML_CACHE], canonicalLink(r.canonical)]),
+      '}',
+      '',
+    ]),
+    `location ^~ ${base}${RAW_PREFIX} {`,
+    '    default_type text/markdown;',
+    add([...headerList(i), ['Cache-Control', HTML_CACHE]]),
+    '    try_files $uri =404;',
     '}',
     '',
     ...sortedRedirects(i).flatMap((r) => [`location = ${base}${r.from} {`, `    return ${r.status} ${base}${r.to};`, '}', '']),

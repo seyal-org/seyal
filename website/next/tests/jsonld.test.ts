@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { blogPosts } from '@site/blog-content.ts';
 import { FAQ, answerFor } from '@site/faq.ts';
-import { blogPosting, breadcrumbList, faqPage, graphOf, plainText, serializeJsonLd, softwareApplication, techArticle } from '@site/jsonld.ts';
+import { toUtc, blogPosting, breadcrumbList, faqPage, graphOf, plainText, serializeJsonLd, softwareApplication, techArticle } from '@site/jsonld.ts';
 import { validateJsonLd } from '@site/jsonld-validate.ts';
 import type { Release } from '@site/releases-schema.ts';
 
@@ -39,6 +39,10 @@ describe('JSON-LD builders', () => {
       techArticle(u, { title: 'T', description: 'D', route: '/docs/x/', modified: '2026-12-22T10:00:00+00:00' }),
     ]);
     expect(validateJsonLd(g, { publicRelease: false })).toEqual([]);
+  });
+  it('dateModified is UTC', () => {
+    expect(toUtc('2026-12-22T23:30:00+05:30')).toBe('2026-12-22T18:00:00Z');
+    expect((techArticle(u, { title: 'T', description: 'D', route: '/docs/x/', modified: '2026-12-22T23:30:00+05:30' }) as { dateModified: string }).dateModified).toBe('2026-12-22T18:00:00Z');
   });
   it('has no SearchAction', () => {
     expect(serializeJsonLd(graphOf(u, []))).not.toMatch(/SearchAction|potentialAction/);
