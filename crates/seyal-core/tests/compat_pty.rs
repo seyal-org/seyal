@@ -241,6 +241,55 @@ fn queries_get_the_documented_replies_and_unsupported_ones_get_none() {
 }
 
 #[test]
+fn size_reports_through_the_pty_answer_from_the_grid_and_the_cell_size_set_by_resize() {
+    // The program waits for one key before asking, so the queries go out after the resizes below.
+    let ask_after_resizes = |resizes: &[Value]| {
+        let rt = Runtime::new();
+        let file = tmp("size-report");
+        let script = format!(
+            "stty raw -echo; echo ready; head -c1 >/dev/null; printf '\\033[14t\\033[16t\\033[18t'; exec cat > {}",
+            file.display()
+        );
+        let sid = sh(&rt, &script, 80, 24);
+        let w = ok(
+            &rt,
+            "session.wait",
+            json!({"session": sid, "contains": "ready", "timeout_ms": 60000}),
+        );
+        assert_eq!(w["matched"], true, "{w}");
+        for r in resizes {
+            let mut r = r.clone();
+            r["session"] = json!(sid);
+            ok(&rt, "session.resize", r);
+        }
+        ok(
+            &rt,
+            "session.send_text",
+            json!({"session": sid, "text": "x"}),
+        );
+        let read = || std::fs::read(&file).unwrap_or_default();
+        // The three replies end in 't'; wait for the third one.
+        until("three size reports", || {
+            read().iter().filter(|b| **b == b't').count() >= 3
+        });
+        show(&read())
+    };
+    // The cell size comes with the resize: 80x24 cells of 9x18 pixels.
+    assert_eq!(
+        ask_after_resizes(&[json!({"cols": 80, "rows": 24, "cell_w": 9, "cell_h": 18})]),
+        show(b"\x1b[4;432;720t\x1b[6;18;9t\x1b[8;24;80t")
+    );
+    // A later resize without a cell size keeps the last one, and the reply follows the new grid.
+    assert_eq!(
+        ask_after_resizes(&[
+            json!({"cols": 80, "rows": 24, "cell_w": 9, "cell_h": 18}),
+            json!({"cols": 100, "rows": 40}),
+        ]),
+        show(b"\x1b[4;720;900t\x1b[6;18;9t\x1b[8;40;100t")
+    );
+}
+
+#[test]
 fn mode_reports_follow_set_and_reset() {
     let p = Probe::new(
         "\\033[?2004h\\033[?2004$p\\033[?2004l\\033[?2004$p\\033[?1000h\\033[?1000$p\\033[?1049h\\033[?1049$p",
