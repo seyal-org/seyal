@@ -315,7 +315,17 @@ impl Runtime {
             p["name"] = p["agent_name"].clone();
         }
         if p["name"].as_str().is_none_or(str::is_empty) {
-            let kind = p["kind"].as_str().unwrap_or("agent");
+            // Named after the worktree it asks for, when it names one, else after its kind.
+            let wanted = match &p["worktree"] {
+                Value::String(n) => Some(n.as_str()),
+                Value::Object(o) => o.get("name").and_then(|v| v.as_str()),
+                _ => None,
+            };
+            let kind = wanted
+                .map(|w| w.trim_start_matches(|c: char| !c.is_ascii_alphabetic()))
+                .filter(|w| !w.is_empty())
+                .or_else(|| p["kind"].as_str())
+                .unwrap_or("agent");
             let stem: String = kind
                 .chars()
                 .map(|c| {
@@ -348,8 +358,19 @@ impl Runtime {
         if p["focus"].is_null() && by_agent {
             p["focus"] = json!(false);
         }
-        // A worktree for the agent to work in: its path becomes the working directory.
+        // A worktree for the agent to work in: its path becomes the working directory. A name
+        // `agent.start` would refuse is refused first, so nothing is made for a start that fails.
         if !p["worktree"].is_null() {
+            let name = p["name"].as_str().unwrap_or("");
+            if !valid_name(name) {
+                return Err(err(
+                    "invalid_params",
+                    "name must match [a-z][a-z0-9_-]{0,31}",
+                ));
+            }
+            if self.agents.locked().contains_key(name) {
+                return Err(err("conflict", format!("agent {name} already exists")));
+            }
             let (repo, wname, branch) = match &p["worktree"] {
                 Value::String(n) => (None, Some(n.clone()), None),
                 Value::Object(o) => (
@@ -375,8 +396,8 @@ impl Runtime {
             }
             let w = self.call("worktree.create", create)?;
             p["cwd"] = w["path"].clone();
-            p["worktree_created"] =
-                json!({"name": w["name"], "path": w["path"], "branch": w["branch"]});
+            p["worktree_created"] = json!({"name": w["name"], "path": w["path"],
+                "branch": w["branch"], "repo": repo});
         }
         if p["cwd"].is_null()
             && let Some(a) = &anchor_pane

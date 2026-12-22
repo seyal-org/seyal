@@ -119,9 +119,9 @@ pub(super) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "agent.start_preset",
-        description: "Start an agent from a validated preset; weakening approvals needs confirm_weaken. Placement, anchor, cwd, worktree and prompt are passed to agent.start",
+        description: "Start an agent from a validated preset; weakening approvals needs confirm_weaken. Placement, anchor, cwd, worktree and prompt are passed to agent.start; without a name it is named as agent.start names one",
         scope: "control",
-        params: "{name, kind, model?, effort?, permission?, host?, confirm_weaken?, workspace?, parent?, role?, lifetime?, placement?:tab|split|auto, anchor?:pane, tab?, dir?:right|down, cwd?, worktree?:string|object, prompt?, focus?, from?:agent}",
+        params: "{name?, kind, model?, effort?, permission?, host?, confirm_weaken?, workspace?, parent?, role?, lifetime?, placement?:tab|split|auto, anchor?:pane, tab?, dir?:right|down, cwd?, worktree?:string|object, prompt?, focus?, from?:agent}",
     },
     ActionSpec {
         name: "agent.delegate",

@@ -676,7 +676,8 @@ struct App {
     /// The New Agent Task text kept when the form closed without starting, for next time.
     agent_task_draft: String,
     /// The New Agent Task form that was just started, kept until Core answers so a failure
-    /// reopens it with everything as it was.
+    /// reopens it with everything as it was. Window actions run one at a time in order, so the
+    /// next `agent.start` answer after it is its own.
     agent_task_started: Option<form::Form>,
     /// Parameter names per action, asked of the service once (`param_cache.rs`).
     portable_keys: std::sync::Mutex<Option<std::collections::HashSet<String>>>,

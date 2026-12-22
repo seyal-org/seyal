@@ -788,6 +788,14 @@ impl App {
         let Some(message) = reply["error"]["message"].as_str() else {
             return false;
         };
+        // Something else is open now (starting can take seconds): it stays, the failure is a
+        // notice, and the task text waits for the next New Agent Task.
+        if self.overlay != Overlay::None {
+            if let Some(task) = form.fields.iter().find(|f| f.key == "prompt") {
+                self.agent_task_draft = task.text.clone();
+            }
+            return false;
+        }
         let about_worktree = ["worktree", "branch", "git"]
             .iter()
             .any(|w| message.to_lowercase().contains(w));

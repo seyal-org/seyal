@@ -76,11 +76,18 @@ fn position(form: &Form, key: &str) -> Option<usize> {
 /// `BRANCH_MAX` characters, never ending in a dash. Empty when the task has no usable word.
 pub(super) fn branch_from(task: &str) -> String {
     let mut out = String::new();
+    // ASCII only: every git host, shell and worktree name takes it as it is. Other letters
+    // are left out of a word rather than splitting it.
     for word in task
         .split(|c: char| !c.is_alphanumeric())
+        .map(|w| {
+            w.chars()
+                .filter(char::is_ascii_alphanumeric)
+                .collect::<String>()
+                .to_ascii_lowercase()
+        })
         .filter(|w| !w.is_empty())
     {
-        let word = word.to_lowercase();
         let extra = usize::from(!out.is_empty()) + word.chars().count();
         if out.chars().count() + extra > BRANCH_MAX {
             if out.is_empty() {
@@ -94,6 +101,28 @@ pub(super) fn branch_from(task: &str) -> String {
         out.push_str(&word);
     }
     out
+}
+
+/// The worktree's folder name for `branch`: what Core takes (`[A-Za-z0-9_-]`, at most 64), so
+/// `feature/login` becomes `feature-login`.
+pub(super) fn worktree_name(branch: &str) -> String {
+    let name: String = branch
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .take(64)
+        .collect();
+    let name = name.trim_matches('-');
+    if name.is_empty() {
+        "task".into()
+    } else {
+        name.into()
+    }
 }
 
 /// Why `name` cannot be a branch, by git's own rules for a ref name; `None` when it can.
@@ -368,11 +397,11 @@ pub(super) fn submit(form: &Form) -> Option<(String, Value)> {
         let branch = branch.text.trim();
         params.insert(
             "worktree".into(),
-            json!({"repo": repo, "name": branch, "branch": branch}),
+            json!({"repo": repo, "name": worktree_name(branch), "branch": branch}),
         );
-        // The agent is named after its task, so the sidebar tells two tasks apart.
-        params.insert("name".into(), json!(branch));
     }
+    // No agent name: Core names it after the worktree (so the sidebar tells two tasks apart),
+    // or after its kind, and makes it unique.
     match form.preset.get("anchor") {
         Some(anchor) if form.split => {
             params.insert("placement".into(), json!("split"));
@@ -394,7 +423,6 @@ pub(super) fn submit(form: &Form) -> Option<(String, Value)> {
             .into_iter()
             .flatten()
             .any(|p| p["name"] == mode && p["weakens_approvals"] == true);
-        params.entry("name").or_insert(json!(kind));
         params.insert("permission".into(), json!(mode));
         // Consent is never implied: only the switch the person turned on sends it.
         if weakens && field(form, "allow_weaken").is_some_and(|f| f.on) {
@@ -504,8 +532,11 @@ mod tests {
     fn branch_names_are_short_and_checked_by_git_rules() {
         assert_eq!(
             branch_from("  Ünïcode café  migration "),
-            "ünïcode-café-migration"
+            "ncode-caf-migration"
         );
+        assert_eq!(worktree_name("feature/login"), "feature-login");
+        assert_eq!(worktree_name("ünïcode"), "n-code");
+        assert_eq!(worktree_name("///"), "task");
         let long = branch_from("one two three four five six seven eight nine ten eleven");
         assert!(
             long.chars().count() <= BRANCH_MAX && !long.ends_with('-'),
@@ -573,7 +604,7 @@ mod tests {
             params["worktree"],
             json!({"repo": "/work/api", "name": "add-retries", "branch": "add-retries"})
         );
-        assert_eq!(params["name"], "add-retries");
+        assert!(params.get("name").is_none(), "Core names the agent");
         assert_eq!(params["placement"], "tab");
         assert_eq!(params["prompt"], "add retries");
         assert!(params.get("permission").is_none());

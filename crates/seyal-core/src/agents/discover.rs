@@ -391,15 +391,15 @@ impl Runtime {
     }
 
     fn x_start_preset(self: &Arc<Self>, p: &Value) -> CallResult {
-        let name = req_str(p, "name")?;
         let kind = req_str(p, "kind")?;
         if p["host"].as_str().is_some_and(|h| h != "local") {
             return Err(err("unsupported", "only host local is supported"));
         }
         let (argv, applied) = self.preset_argv(kind, p)?;
-        let mut sp = json!({"name": name, "kind": kind, "argv": argv});
+        let mut sp = json!({"kind": kind, "argv": argv});
         // Where and how it starts is `agent.start`'s own business; the preset only adds options.
         for k in [
+            "name",
             "workspace",
             "parent",
             "role",

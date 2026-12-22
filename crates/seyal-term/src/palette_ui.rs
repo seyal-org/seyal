@@ -364,7 +364,13 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
         crate::app::chrome::Icon::Search,
         tokens::text_tertiary(chrome.dark),
     );
-    let esc_w = kit::keycap_width("esc");
+    // While choosing, Esc goes back, not away: the footer says so, and the header's close cap
+    // would say the opposite.
+    let esc_w = if app.pick.is_some() {
+        0.0
+    } else {
+        kit::keycap_width("esc")
+    };
     // Choosing in place: the command's title as a token ("Open Saved Layout ›") before the filter.
     let token_w = app.pick.as_ref().map_or(0.0, |chosen| {
         let token = format!("{} \u{203a}", chosen.title());
@@ -401,14 +407,16 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
     } else {
         scene.text(input);
     }
-    kit::keycap(
-        scene,
-        hx + hw - 18.0 - esc_w,
-        hy + hh * 0.5,
-        "esc",
-        kit::CapSurface::Plain,
-        chrome,
-    );
+    if app.pick.is_none() {
+        kit::keycap(
+            scene,
+            hx + hw - 18.0 - esc_w,
+            hy + hh * 0.5,
+            "esc",
+            kit::CapSurface::Plain,
+            chrome,
+        );
+    }
     scene.shape(crate::app::gpu::UiShape {
         rect: [hx, hy + hh - 1.0, hw, 1.0],
         fill: tokens::line(chrome.dark),
@@ -526,7 +534,12 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
     // While choosing, Esc goes back rather than closing, which nobody can guess; the caption
     // makes way for it.
     if app.pick.is_some() {
-        hint(scene, x, mid, "esc", "back", chrome);
+        let back = if app.query.is_empty() && app.preedit.is_empty() {
+            "esc \u{232b}"
+        } else {
+            "esc"
+        };
+        hint(scene, x, mid, back, "back", chrome);
         return;
     }
     // The caption sits at the right, under the list, and never reaches the key hints.

@@ -47,11 +47,11 @@ impl App {
         }
     }
 
-    /// The action never started. A worktree form that was waiting for it is freed, with what was
-    /// typed, and shows the reason; otherwise the reason is a notice.
+    /// The action never started. A task form or a worktree form that was waiting for it comes
+    /// back, with what was typed, and shows the reason; otherwise the reason is a notice.
     pub(super) fn launch_failed(&mut self, name: &str, code: &str, message: String) {
         let reply = json!({"error": {"code": code, "message": message}});
-        if !self.worktree_form_complete(name, &reply) {
+        if !self.task_answered(name, &reply) && !self.worktree_form_complete(name, &reply) {
             self.toast(message);
         }
     }
