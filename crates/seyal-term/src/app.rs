@@ -662,6 +662,9 @@ struct App {
     form_prep: Option<PendingForm>,
     /// The New Agent Task text kept when the form closed without starting, for next time.
     agent_task_draft: String,
+    /// The New Agent Task form that was just started, kept until Core answers so a failure
+    /// reopens it with everything as it was.
+    agent_task_started: Option<form::Form>,
     /// Parameter names per action, asked of the service once (`param_cache.rs`).
     portable_keys: std::sync::Mutex<Option<std::collections::HashSet<String>>>,
     param_cache: std::sync::Mutex<std::collections::HashMap<String, Vec<String>>>,

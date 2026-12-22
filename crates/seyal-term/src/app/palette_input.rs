@@ -370,7 +370,7 @@ impl App {
     }
 
     /// What the form needs to know about what exists now.
-    fn form_context(&self) -> Context {
+    pub(super) fn form_context(&self) -> Context {
         let model = &self.last_layout["model"];
         let panes_model = model["panes"].as_array().cloned().unwrap_or_default();
         let find = |id: &str| panes_model.iter().find(|p| p["id"] == id).cloned();
@@ -668,7 +668,7 @@ impl App {
     }
 
     /// Runs a validated form: the confirmation card for a destructive action, else the action.
-    fn run_form(&mut self, form: form::Form) {
+    pub(super) fn run_form(&mut self, form: form::Form) {
         let (name, params) = if let Some(started) = agent_form::submit(&form) {
             started
         } else {
@@ -703,13 +703,15 @@ impl App {
         self.form = None;
         if matches!(form.kind, form::Kind::StartAgent { .. }) {
             self.agent_task_draft.clear();
+            self.agent_task_started = Some(form.clone());
         }
         if form.confirm {
             self.open_confirm(&name, params);
             return;
         }
-        self.launch_action(name, params);
+        // Closed first: a task that fails at once (no event loop) reopens its form.
         self.set_overlay(Overlay::None);
+        self.launch_action(name, params);
         self.force_dirty = true;
     }
 
@@ -717,6 +719,41 @@ impl App {
         if let Some(form) = self.form.clone().filter(|f| !f.busy) {
             self.run_form(form);
         }
+    }
+
+    /// Core answered a started task. On failure the form comes back as it was, with the reason
+    /// on the field it concerns, so nothing typed is lost and Start Task can be pressed again.
+    /// Returns whether it showed the failure.
+    pub(super) fn task_answered(&mut self, name: &str, reply: &Value) -> bool {
+        if !matches!(name, "agent.start" | "agent.start_preset") {
+            return false;
+        }
+        let Some(mut form) = self.agent_task_started.take() else {
+            return false;
+        };
+        let Some(message) = reply["error"]["message"].as_str() else {
+            return false;
+        };
+        let about_worktree = ["worktree", "branch", "git"]
+            .iter()
+            .any(|w| message.to_lowercase().contains(w));
+        let key = if about_worktree && form.fields.iter().any(|f| f.key == "branch") {
+            "branch"
+        } else {
+            "kind"
+        };
+        if let Some(at) = form.fields.iter().position(|f| f.key == key) {
+            form.fields[at].error = Some(format!(
+                "Couldn't start: {}",
+                form::clean_line(message, 200)
+            ));
+            form.focus = at;
+        }
+        form.can_back = false;
+        self.form = Some(form);
+        self.set_overlay(Overlay::Palette);
+        self.force_dirty = true;
+        true
     }
 
     /// Keeps the text of a task that was not started, so reopening New Agent Task restores it.

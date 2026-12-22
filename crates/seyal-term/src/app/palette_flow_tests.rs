@@ -187,6 +187,33 @@ fn start_agent_opens_a_form_built_from_what_core_detects() {
     assert_eq!(offered, expected, "the agents Core reports, no more");
 }
 
+/// A task Core refuses comes back as it was, with the reason on the field it concerns, and is
+/// not also shown as a separate notice (#548).
+#[test]
+fn a_task_that_fails_to_start_reopens_with_what_was_typed() {
+    let mut app = opened();
+    let presets = vec![
+        json!({"kind": "seyal-test-no-such-agent", "installed": true,
+        "permissions": [], "default_permission": null}),
+    ];
+    let ctx = app.form_context();
+    let mut form = agent_form::start_agent(presets, &ctx, None, "rename the module");
+    assert!(form.validate());
+    app.set_overlay(Overlay::Palette);
+    app.run_form(form);
+    let back = app.form.as_ref().expect("the form is back");
+    assert_eq!(back.fields[0].text, "rename the module");
+    let kind = back.fields.iter().find(|f| f.key == "kind").unwrap();
+    assert!(
+        kind.error
+            .as_deref()
+            .is_some_and(|e| e.starts_with("Couldn't start: ")),
+        "{:?}",
+        kind.error
+    );
+    assert!(app.overlay == Overlay::Palette);
+}
+
 #[test]
 fn open_ssh_pane_here_asks_for_a_host_and_opens_the_session_beside_the_focused_pane() {
     let mut app = opened();
