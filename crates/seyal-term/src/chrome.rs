@@ -544,9 +544,16 @@ pub(super) fn status_pill_width(status: Status) -> f32 {
     status_pill_width_for(&status.label())
 }
 
-/// The width of a chip that says `word`.
+/// The chip's text size, and the room before its words (edge, dot, gap) and after them.
+const PILL_TEXT: f32 = 10.5;
+const PILL_LEAD: f32 = 17.0;
+const PILL_TRAIL: f32 = 7.0;
+
+/// The width of a chip that says `word`: its words as shaped in the face they are drawn in, with
+/// the same room after them as before the dot.
 pub(super) fn status_pill_width_for(word: &str) -> f32 {
-    (word.chars().count() as f32 * 10.5 * 0.56 + 26.0).min(132.0)
+    let drawn = super::kit::text_width_w(word, PILL_TEXT, super::kit::Weight::Semibold);
+    (PILL_LEAD + drawn + PILL_TRAIL).min(132.0)
 }
 
 pub(super) fn status_pill(
@@ -566,7 +573,7 @@ pub(super) fn status_pill_words(
     word: &str,
     colors: ChromeColors,
 ) -> f32 {
-    let size = 10.5;
+    let size = PILL_TEXT;
     let width = status_pill_width_for(word);
     if width > w {
         return 0.0;
@@ -586,7 +593,12 @@ pub(super) fn status_pill_words(
     let text = colors.status_ink(status);
     label(
         scene,
-        [rect[0] + 17.0, rect[1], width - 20.0, 18.0],
+        [
+            rect[0] + PILL_LEAD,
+            rect[1],
+            width - PILL_LEAD - PILL_TRAIL,
+            18.0,
+        ],
         word,
         size,
         text,

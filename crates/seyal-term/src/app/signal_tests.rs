@@ -193,6 +193,48 @@ fn a_plain_pane_header_chip_carries_its_words_and_adds_no_mark() {
     assert_eq!(worded.shapes().len(), plain.shapes().len());
 }
 
+#[test]
+fn a_status_chip_fits_its_words_with_the_same_room_either_side() {
+    let colors = super::ui_tests::app_with_tabs(1)
+        .appearance
+        .colors(true, false);
+    let room = |word: &str| {
+        let mut scene = gpu::UiScene::default();
+        let width = chrome::status_pill_words(
+            &mut scene,
+            [0.0, 0.0, 400.0, 28.0],
+            appearance::Status::Failed,
+            word,
+            colors,
+        );
+        assert!(width > 0.0, "{word}");
+        let chip = scene.shapes()[0].rect;
+        let dot = scene.shapes()[1].rect;
+        let text = scene.texts()[0].rect;
+        let drawn = super::kit::text_width_w(word, 10.5, super::kit::Weight::Semibold);
+        let after = chip[0] + chip[2] - (text[0] + drawn);
+        assert!(text[2] >= drawn, "{word}: the text box holds the words");
+        (dot[0] - chip[0], after)
+    };
+    let short = room("Done");
+    for word in [
+        "Failed (exit 2)",
+        "Exited",
+        "Needs input",
+        "Failed (exit 127)",
+    ] {
+        let (before, after) = room(word);
+        assert!(
+            (after - short.1).abs() < 0.01,
+            "{word}: {after} after the words, {} for Done",
+            short.1
+        );
+        assert!((before - short.0).abs() < 0.01, "{word}");
+    }
+    // Room after the words matches the room before the dot.
+    assert!((short.1 - short.0).abs() <= 2.0, "{short:?}");
+}
+
 fn lined_app(lines: u8) -> (App, PaneView) {
     let mut app = super::ui_tests::app_with_tabs(1);
     app.appearance.header_lines = lines;
