@@ -465,6 +465,13 @@ impl ApplicationHandler<UserEvent> for App {
                     self.force_dirty = true;
                 }
             }
+            UserEvent::Continuity(sessions) => {
+                if let Some(sessions) = sessions
+                    && self.restore_notices.update(&sessions)
+                {
+                    self.force_dirty = true;
+                }
+            }
             UserEvent::TileContext(cwd, glyph) => {
                 self.tile_context.store(cwd, glyph);
                 self.retile_panels();
@@ -692,6 +699,8 @@ impl ApplicationHandler<UserEvent> for App {
             let rt = self.rt.clone();
             std::thread::spawn(move || {
                 let health = rt.call_background("core.health", json!({})).ok();
+                let sessions = rt.call_background("session.list", json!({})).ok();
+                let _ = proxy.send_event(UserEvent::Continuity(sessions));
                 let _ = proxy.send_event(UserEvent::Health(health));
             });
         }

@@ -334,3 +334,27 @@ fn collect_pane_ids(node: &Value, out: &mut Vec<String>) {
         }
     }
 }
+
+impl App {
+    /// A click on a restored pane's strip: Dismiss clears it, the rest of the strip is used up so
+    /// the click does not reach the terminal beneath. True when the click was the strip's.
+    pub(super) fn restore_notice_click(&mut self) -> bool {
+        let point = self.logical_pointer();
+        let hit = self.views.iter().find_map(|view| {
+            self.restore_notices.kind(&view.session)?;
+            let strip = restore_notice::strip_rect(self.geometry().view(view).content)?;
+            restore_notice::hits(strip, point).then(|| {
+                let dismiss = restore_notice::hits(restore_notice::dismiss_rect(strip), point);
+                (view.session.clone(), dismiss)
+            })
+        });
+        let Some((session, dismiss)) = hit else {
+            return false;
+        };
+        if dismiss {
+            self.restore_notices.clear(&session);
+            self.force_dirty = true;
+        }
+        true
+    }
+}

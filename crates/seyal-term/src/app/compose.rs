@@ -546,7 +546,16 @@ impl App {
                         }
                         None => process,
                     }
-                },
+                }
+                .map(|d| match self.restore_notices.kind(&view.session) {
+                    Some(kind) => format!("{d}. {}", kind.text()),
+                    None => d,
+                })
+                .or_else(|| {
+                    self.restore_notices
+                        .kind(&view.session)
+                        .map(|kind| kind.text().to_owned())
+                }),
             });
             let cwd = cwd.map(display_cwd).filter(|path| path != title);
             let location = self.pane_location(metadata);
@@ -936,6 +945,13 @@ impl App {
         });
         if let Some(message) = banner {
             chrome::banner(&mut chrome, geometry.workspace, colors, message);
+        }
+        for view in &self.views {
+            if let Some(kind) = self.restore_notices.kind(&view.session)
+                && let Some(strip) = restore_notice::strip_rect(geometry.view(view).content)
+            {
+                restore_notice::draw(&mut chrome, strip, kind, colors);
+            }
         }
         popover::draw_pane_close(self, &mut chrome, &geometry);
         panels::draw_popups(

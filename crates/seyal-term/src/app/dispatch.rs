@@ -172,6 +172,10 @@ impl App {
     }
 
     pub(super) fn terminal_input(&self, method: &'static str, params: Value) {
+        // The first thing typed into a restored pane ends its "restored" strip for good.
+        if let Some(session) = params["session"].as_str() {
+            self.restore_notices.clear(session);
+        }
         let Some(proxy) = self.proxy.clone() else {
             let _ = self.rt.call(method, params);
             return;
