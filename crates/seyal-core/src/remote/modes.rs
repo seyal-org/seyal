@@ -16,9 +16,9 @@ use serde_json::{Value, json};
 use crate::access;
 use crate::childenv::run_bounded;
 use crate::platform::clip;
+use crate::platform::now_ms;
 use crate::runtime::str_arg;
 use crate::runtime::{ActionSpec, CallResult, Runtime, err};
-use crate::work::now_ms;
 use crate::{platform::Os, proto::ErrorBody};
 
 pub const SPECS: &[ActionSpec] = &[
@@ -435,7 +435,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 .collect();
             let local = dir.join(format!(
                 "{}-{}",
-                &crate::work::now_ms().to_string()[6..],
+                &crate::platform::now_ms().to_string()[6..],
                 if name.is_empty() { "file".into() } else { name }
             ));
             std::fs::create_dir_all(&dir).map_err(|e| err("io", e.to_string()))?;

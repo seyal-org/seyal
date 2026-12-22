@@ -1342,10 +1342,10 @@ mod tests {
             .unwrap();
         // A grant that exists only in memory (never stored) and a revocation memory knows about.
         rt.tokens().revoke(&revoked.0);
-        let file = rt.rx.tokens.locked().file.clone().unwrap();
+        let file = rt.st.tokens.locked().file.clone().unwrap();
         let disk_before = std::fs::read(&file).unwrap();
         {
-            let mut g = rt.rx.tokens.locked();
+            let mut g = rt.st.tokens.locked();
             let extra = Grant {
                 id: "t999".into(),
                 hash: hash("memory-only"),
@@ -1353,7 +1353,7 @@ mod tests {
             };
             g.items.push(extra);
         }
-        poison_ranked(&rt.rx.tokens);
+        poison_ranked(&rt.st.tokens);
         let t = rt.tokens();
         eprintln!(
             "F11 | poisoned token lock | expected only disk-confirmed grants, revocation kept | observed ids={:?}",
@@ -1376,7 +1376,7 @@ mod tests {
         assert!(t.items.iter().find(|g| g.id == revoked.0).unwrap().revoked);
         assert!(t.verify(&kept.1).is_ok());
         drop(t);
-        assert!(!rt.rx.tokens.is_poisoned());
+        assert!(!rt.st.tokens.is_poisoned());
         assert_eq!(
             std::fs::read(&file).unwrap(),
             disk_before,
@@ -1392,9 +1392,9 @@ mod tests {
             .tokens()
             .issue("a", "device", "x", vec!["read".into()], None, 600)
             .unwrap();
-        let file = rt.rx.tokens.locked().file.clone().unwrap();
+        let file = rt.st.tokens.locked().file.clone().unwrap();
         std::fs::write(&file, b"{ torn").unwrap();
-        poison_ranked(&rt.rx.tokens);
+        poison_ranked(&rt.st.tokens);
         let t = rt.tokens();
         assert!(
             t.items.is_empty() && t.verify(&secret).is_err(),
@@ -1426,7 +1426,7 @@ mod tests {
             .tokens()
             .issue("a", "device", "x", vec!["read".into()], None, 600)
             .unwrap();
-        poison_ranked(&rt.rx.tokens);
+        poison_ranked(&rt.st.tokens);
         poison(&rt.approvals);
         let repaired = rt.repair_poisoned_locks();
         assert!(
@@ -1458,10 +1458,10 @@ mod tests {
                     return;
                 }
                 *pid.lock().unwrap() = child_pid;
-                let file = rt.rx.tokens.locked().file.clone().unwrap();
+                let file = rt.st.tokens.locked().file.clone().unwrap();
                 let mut disk = Tokens::load(Some(file));
                 assert_eq!(disk.remove_subject("owner"), 1);
-                poison_ranked(&rt.rx.tokens);
+                poison_ranked(&rt.st.tokens);
             }
         }));
         let cursor = rt.last_seq();

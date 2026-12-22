@@ -17,9 +17,9 @@ use sha2::{Digest, Sha256};
 use crate::childenv::run_bounded;
 use crate::platform::Os;
 use crate::platform::clip;
+use crate::platform::now_ms;
 use crate::runtime::str_arg;
 use crate::runtime::{ActionSpec, CallResult, Runtime, err};
-use crate::work::now_ms;
 
 pub const SPECS: &[ActionSpec] = &[
     ActionSpec {

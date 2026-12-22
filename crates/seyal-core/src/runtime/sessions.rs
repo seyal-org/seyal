@@ -1293,7 +1293,7 @@ mod tests {
             serde_json::to_vec(&json!({"store_schema":1,"data":rows})).unwrap(),
         )
         .unwrap();
-        *rt.rx.tokens.locked() = crate::security::token::Tokens::load(Some(file.clone()));
+        *rt.st.tokens.locked() = crate::security::token::Tokens::load(Some(file.clone()));
 
         let restored = rt.cold_restore();
         assert!(

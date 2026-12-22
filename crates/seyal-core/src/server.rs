@@ -517,7 +517,7 @@ fn handle(rt: Arc<Runtime>, mut conn: UnixStream, g: Arc<Gauges>) -> std::io::Re
     );
     rt.st.conns.open(crate::persistence::conn::Conn {
         id: id.clone(),
-        since_ms: crate::work::now_ms(),
+        since_ms: crate::platform::now_ms(),
         peer_uid: peer_uid_of(&conn),
         scopes: crate::access::ALL_SCOPES
             .iter()
@@ -532,7 +532,7 @@ fn handle(rt: Arc<Runtime>, mut conn: UnixStream, g: Arc<Gauges>) -> std::io::Re
         Ok(()) => "client closed".to_string(),
         Err(e) => format!("io: {:?}", e.kind()),
     };
-    rt.st.conns.close(&id, &why, crate::work::now_ms());
+    rt.st.conns.close(&id, &why, crate::platform::now_ms());
     r
 }
 
@@ -811,7 +811,7 @@ fn handle_inner(
         let subject = acc.token.as_deref().and_then(|t| rt.token_subject(t));
         rt.st.conns.update(&acc.client, |c| {
             c.calls += 1;
-            c.last_call_ms = crate::work::now_ms();
+            c.last_call_ms = crate::platform::now_ms();
             if !ok {
                 c.errors += 1;
                 if matches!(code.as_deref(), Some("denied" | "auth_failed")) {

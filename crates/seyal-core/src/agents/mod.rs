@@ -135,7 +135,7 @@ impl Drop for EnvGuard {
     }
 }
 
-pub(crate) use crate::work::now_ms;
+pub(crate) use crate::platform::now_ms;
 
 /// Strips control characters (keeping `\n` and `\t` only when `multiline`) and bounds length.
 pub(crate) fn sanitize(s: &str, max: usize, multiline: bool) -> String {

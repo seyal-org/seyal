@@ -326,7 +326,7 @@ pub fn create(repo: &Path, c: &Create<'_>) -> R<Made> {
     )?;
     let prov = json!({"name": c.name, "path": path, "branch": branch, "existing_branch": exists,
         "base": c.base, "baseline": baseline, "group": c.group.map(|g| clean_text(g, 48)),
-        "by": c.by.map(|b| clean_text(b, 48)), "created_ms": crate::work::now_ms()});
+        "by": c.by.map(|b| clean_text(b, 48)), "created_ms": crate::platform::now_ms()});
     let pf = prov_file(&common, c.name);
     if let Some(d) = pf.parent() {
         std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
@@ -452,7 +452,7 @@ pub fn begin(path: &Path, label: &str) -> R<Value> {
     .collect();
     let msg = json!({"head": head, "dirty": dirty}).to_string();
     let commit = git(path, &["commit-tree", &tree, "-p", &head, "-m", &msg], None)?;
-    let stamp = crate::work::now_ms();
+    let stamp = crate::platform::now_ms();
     let id = format!("{label}-{stamp}");
     git(
         path,

@@ -51,7 +51,7 @@ impl Runtime {
         if restored.is_empty() {
             return Default::default();
         }
-        let now = crate::work::util::now_ms();
+        let now = crate::platform::now_ms();
         let d = self.more.d.locked();
         let live: std::collections::HashSet<&str> = d
             .restore
@@ -144,7 +144,7 @@ impl Runtime {
         told.extend(settings.map(|w| ("settings", w)));
         let work = self.work.locked().store.take_drop_report();
         told.extend(work.map(|w| ("work", w)));
-        let tokens = self.rx.tokens.locked().store.take_drop_report();
+        let tokens = self.st.tokens.locked().store.take_drop_report();
         told.extend(tokens.map(|w| ("tokens", w)));
         let more = self.more.store.locked().take_drop_report();
         told.extend(more.map(|w| ("more", w)));
@@ -373,7 +373,7 @@ impl Runtime {
                     .collect();
                 let poisoned: Vec<&str> = [
                     ("sessions", self.sessions.is_poisoned()),
-                    ("tokens", self.rx.tokens.is_poisoned()),
+                    ("tokens", self.st.tokens.is_poisoned()),
                     ("model", self.model.is_poisoned()),
                     ("jobs", self.jobs.is_poisoned()),
                     ("settings", self.settings.is_poisoned()),
@@ -526,7 +526,7 @@ impl Runtime {
                             .inspect_err(|_| g.store.frozen = prev)
                     }
                     "tokens" => {
-                        let mut g = self.rx.tokens.locked();
+                        let mut g = self.st.tokens.locked();
                         let prev = g.store.frozen.replace(FROZEN.into());
                         crate::store_schema::rollback(&dir.join("ext").join("tokens.json"))
                             .inspect_err(|_| g.store.frozen = prev)
@@ -855,7 +855,7 @@ mod tests {
             .unwrap();
         rt.work.locked().store.frozen = Some("rolled back".into());
         rt.more.store.locked().frozen = Some("rolled back".into());
-        rt.rx.tokens.locked().store.frozen = Some("rolled back".into());
+        rt.st.tokens.locked().store.frozen = Some("rolled back".into());
         rt.call("task.create", json!({"title": "a"})).unwrap();
         rt.more.save();
         rt.rx.save_hosts(&rt.rx.hosts.locked());

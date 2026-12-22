@@ -24,7 +24,7 @@ use super::{
     profile::Profile,
     ssh::{Fail, R},
 };
-use crate::security::token::{self, Tokens};
+use crate::security::token;
 
 pub(crate) enum Conn {
     Down,
@@ -49,7 +49,6 @@ pub struct State {
     pub(crate) ctl: PathBuf,
     pub(crate) hosts: Mutex<Hosts>,
     pub(crate) fwd: Mutex<Forwards>,
-    pub(crate) tokens: crate::lockrank::Ranked<Tokens>,
     /// State-changing remote requests by idempotency key (see `host_calls::run_op`).
     pub(crate) ops: Mutex<std::collections::HashMap<(String, String, String), Op>>,
     /// Why saved hosts are not written (the file could not be read); `None` normally.
@@ -135,11 +134,6 @@ impl State {
             }),
             fwd: Mutex::new(Forwards::default()),
             ops: Mutex::new(Default::default()),
-            tokens: crate::lockrank::Ranked::new(
-                crate::lockrank::rank::TOKENS,
-                "tokens",
-                Tokens::load(dir.as_ref().map(|d| d.join("tokens.json"))),
-            ),
             hosts_frozen,
             hosts_drop: Default::default(),
             hosts_write_error: Mutex::new(None),

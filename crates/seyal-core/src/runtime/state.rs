@@ -278,6 +278,8 @@ pub struct State {
     /// The theme a client is previewing (not saved).
     pub preview: Mutex<Option<Value>>,
     pub conns: conn::ConnLog,
+    /// The scoped access tokens (`ext/tokens.json`): a core permission store, ranked `TOKENS`.
+    pub tokens: crate::lockrank::Ranked<crate::security::token::Tokens>,
     pub boot: String,
     pub dir: Option<PathBuf>,
 }
@@ -321,6 +323,13 @@ impl State {
             clipboard: Mutex::new(None),
             preview: Mutex::new(None),
             conns: conn::ConnLog::default(),
+            tokens: crate::lockrank::Ranked::new(
+                crate::lockrank::rank::TOKENS,
+                "tokens",
+                crate::security::token::Tokens::load(
+                    dir.as_ref().map(|d| d.join("ext").join("tokens.json")),
+                ),
+            ),
             boot: crate::security::token::random_hex(6).unwrap_or_else(|_| "boot".into()),
             dir,
         }
