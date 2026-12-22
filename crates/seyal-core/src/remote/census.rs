@@ -227,7 +227,7 @@ pub const REMOTE_COMMANDS: &[RemoteCommand] = &[
         "sshkey.list",
         NoCommand,
         "ssh -G [-F <file>] [-p <port>] [-i <identity>] [-o IdentitiesOnly=yes] [-J <jump>] -- <dest>",
-        "once per saved host: prints what your local ssh config gives the host; connects to nothing",
+        "once per saved host: prints what your local ssh config gives the host; connects to nothing (any `Match exec` command in your config still runs, as for every ssh run)",
     ),
     row(
         "remote.session",

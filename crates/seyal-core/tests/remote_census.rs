@@ -93,6 +93,18 @@ const TERM_CALLS: &[(&str, &str, usize, &str)] = &[
         "Keys view opened by the person (a refresh opens it again): local tools only, no remote command",
     ),
     (
+        "app/events.rs",
+        "sshkey.list",
+        1,
+        "handling the answer to the Keys view's read (calls nothing)",
+    ),
+    (
+        "app/confirm_flow.rs",
+        "sshkey.list",
+        1,
+        "handling the answer to the Keys view's read without an event loop (calls nothing)",
+    ),
+    (
         "connections.rs",
         "host.status",
         2,

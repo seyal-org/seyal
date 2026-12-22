@@ -522,6 +522,9 @@ impl ApplicationHandler<UserEvent> for App {
                 if name.starts_with("forward.") {
                     self.forwards_answered();
                 }
+                if name == "sshkey.list" {
+                    self.keys_listed(&value);
+                }
                 self.note_action_result(&name, &value);
                 if name.starts_with("pane.")
                     || name.starts_with("tab.")

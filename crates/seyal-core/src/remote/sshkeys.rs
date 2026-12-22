@@ -3,12 +3,13 @@
 //!
 //! Seyal keeps no key store. It never opens a private key file: the passphrase check is
 //! `ssh-keygen -y` with an empty passphrase, whose output is dropped. A passphrase is typed by the
-//! person straight into the tool running in the pane, so it never passes through Seyal. Listing
-//! runs only local programs: `ssh-keygen -l`, `ssh-add -l` and `ssh -G` (which evaluates the local
-//! ssh config and connects nowhere). No network, no remote command, nothing in the background.
+//! person into the tool running in the pane: Seyal never reads, keeps or logs it. Listing runs only
+//! local programs: `ssh-keygen -l`, `ssh-add -l` and `ssh -G`, which evaluates the local ssh config
+//! and connects nowhere (a `Match exec` line in that config still runs, as for any ssh run). No
+//! remote command, nothing in the background.
 
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -32,7 +33,8 @@ const MAX_HOST_IDENTITIES: usize = 8;
 const MAX_TEXT: usize = 512;
 /// One tool run.
 const RUN_TIMEOUT: Duration = Duration::from_secs(5);
-/// The whole listing; hosts not reached by then are reported `checked: false`.
+/// The whole listing: no new tool run starts after this, and what was not reached is reported
+/// unchecked (`incomplete: true`), so one listing ends within this plus one run.
 const LIST_BUDGET: Duration = Duration::from_secs(20);
 
 /// Key types `sshkey.generate` offers, with the default first.
@@ -151,7 +153,7 @@ impl Passphrase {
     pub fn from_run(status: Option<i32>, stderr: &str) -> Self {
         if status == Some(0) {
             Passphrase::None
-        } else if stderr.contains("incorrect passphrase") || stderr.contains("passphrase") {
+        } else if stderr.contains("incorrect passphrase") {
             Passphrase::Set
         } else {
             Passphrase::Unknown
@@ -173,7 +175,7 @@ fn run(
     args: &[&str],
     env: &[(&str, Option<&str>)],
 ) -> Option<crate::remote::Output> {
-    let mut c = Command::new(program);
+    let mut c = crate::childenv::command(program);
     c.args(args);
     // No prompt can appear: nothing reads a terminal, and no askpass helper is started.
     c.env_remove("SSH_ASKPASS")
@@ -184,6 +186,8 @@ fn run(
             None => c.env_remove(k),
         };
     }
+    // No Seyal socket or credential variable reaches the tool (or the config's `Match exec`).
+    crate::childenv::clean(&mut c);
     crate::remote::run(c, None, RUN_TIMEOUT).ok()
 }
 
@@ -196,7 +200,7 @@ struct Agent {
     hosts: Vec<String>,
 }
 
-fn ask_agent(ssh_add: &str, socket: Option<String>, source: &'static str) -> Agent {
+fn ask_agent(ssh_add: &str, socket: Option<String>, source: &'static str, ask: bool) -> Agent {
     let mut a = Agent {
         socket,
         source,
@@ -207,6 +211,10 @@ fn ask_agent(ssh_add: &str, socket: Option<String>, source: &'static str) -> Age
     let Some(sock) = a.socket.clone() else {
         return a;
     };
+    if !ask {
+        a.state = "not_checked";
+        return a;
+    }
     let o = run(ssh_add, &["-l"], &[("SSH_AUTH_SOCK", Some(&sock))]);
     a.state = match o {
         Some(o) if o.status == Some(0) => {
@@ -255,13 +263,21 @@ impl Runtime {
         }
     }
 
-    fn key_dir(&self) -> PathBuf {
+    fn key_dir(&self) -> Result<PathBuf, crate::proto::ErrorBody> {
         let d = self.setting_str("remote.ssh_key_dir");
-        expand(if d.trim().is_empty() {
+        let dir = expand(if d.trim().is_empty() {
             "~/.ssh"
         } else {
             d.trim()
-        })
+        });
+        if dir.is_absolute() {
+            Ok(dir)
+        } else {
+            Err(err(
+                "invalid_params",
+                "remote.ssh_key_dir must be an absolute path or start with ~/",
+            ))
+        }
     }
 
     fn tool(&self, key: &str, default: &str) -> String {
@@ -279,15 +295,21 @@ impl Runtime {
         struct List {}
         let _: List = crate::runtime::params(if p.is_null() { json!({}) } else { p })?;
         let started = Instant::now();
+        let skipped = Cell::new(false);
+        let in_budget = || {
+            let left = started.elapsed() < LIST_BUDGET;
+            skipped.set(skipped.get() || !left);
+            left
+        };
         let keygen = self.tool("remote.ssh_keygen_path", "ssh-keygen");
         let ssh_add = self.tool("remote.ssh_add_path", "ssh-add");
-        let dir = self.key_dir();
+        let dir = self.key_dir()?;
         let profiles: Vec<Profile> = self.rx.hosts.locked().profiles.clone();
 
         // Hosts: what the local ssh config makes of each profile (no connection is made).
         let mut hosts: Vec<(Profile, Option<HostAuth>)> = Vec::with_capacity(profiles.len());
         for prof in profiles {
-            let auth = (started.elapsed() < LIST_BUDGET && prof.validate().is_ok())
+            let auth = (in_budget() && prof.validate().is_ok())
                 .then(|| {
                     let argv = crate::remote::ssh::config_argv(&prof);
                     // census: sshkey.list
@@ -305,7 +327,7 @@ impl Runtime {
         let env_sock = std::env::var("SSH_AUTH_SOCK")
             .ok()
             .filter(|s| !s.is_empty());
-        let mut agents = vec![ask_agent(&ssh_add, env_sock, "environment")];
+        let mut agents = vec![ask_agent(&ssh_add, env_sock, "environment", in_budget())];
         for (prof, auth) in &hosts {
             let Some(sock) = auth.as_ref().and_then(HostAuth::agent_socket) else {
                 continue;
@@ -315,7 +337,7 @@ impl Runtime {
                 Some(s) => match agents.iter().position(|a| a.socket.as_deref() == Some(&s)) {
                     Some(i) => Some(i),
                     None if agents.len() < MAX_AGENTS => {
-                        agents.push(ask_agent(&ssh_add, Some(s), "ssh_config"));
+                        agents.push(ask_agent(&ssh_add, Some(s), "ssh_config", in_budget()));
                         Some(agents.len() - 1)
                     }
                     None => None,
@@ -330,9 +352,12 @@ impl Runtime {
         let (pairs, omitted) = key_pairs(&dir);
         let mut keys = Vec::with_capacity(pairs.len());
         for (private, public) in pairs {
+            let ask = in_budget();
             let private_s = private.to_string_lossy().to_string();
             let public_s = public.to_string_lossy().to_string();
-            let line = run(&keygen, &["-l", "-f", &public_s], &[])
+            let line = ask
+                .then(|| run(&keygen, &["-l", "-f", &public_s], &[]))
+                .flatten()
                 .filter(|o| o.status == Some(0))
                 .and_then(|o| {
                     String::from_utf8_lossy(&o.stdout)
@@ -341,7 +366,9 @@ impl Runtime {
                         .and_then(KeyLine::parse)
                 });
             // The derived public key on stdout is dropped; stderr is read only for its verdict.
-            let passphrase = run(&keygen, &["-y", "-P", "", "-f", &private_s], &[])
+            let passphrase = ask
+                .then(|| run(&keygen, &["-y", "-P", "", "-f", &private_s], &[]))
+                .flatten()
                 .map_or(Passphrase::Unknown, |o| {
                     Passphrase::from_run(o.status, &o.stderr)
                 });
@@ -406,6 +433,7 @@ impl Runtime {
             "dir": clip(&dir.to_string_lossy()),
             "keys": keys,
             "omitted": omitted,
+            "incomplete": skipped.get(),
             "agents": agents_v,
             "hosts": hosts_v,
         }))
@@ -499,7 +527,7 @@ impl Runtime {
 
     /// The first `id_<type>`, `id_<type>_2`, ... in the key folder with neither file present.
     fn free_key_file(&self, kind: &str) -> Result<PathBuf, crate::proto::ErrorBody> {
-        let dir = self.key_dir();
+        let dir = self.key_dir()?;
         (1..=99)
             .map(|n| {
                 dir.join(if n == 1 {

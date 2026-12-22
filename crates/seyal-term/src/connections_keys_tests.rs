@@ -35,8 +35,8 @@ fn reply() -> Value {
 }
 
 fn temp_dir(name: &str) -> String {
-    let dir = std::env::temp_dir().join(format!("seyal-keys-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = crate::test_support::root().join(format!("seyal-keys-{name}-{}", std::process::id()));
+    let _ = crate::test_support::remove_own(&dir);
     std::fs::create_dir_all(&dir).expect("temp dir");
     dir.to_string_lossy().into_owned()
 }
@@ -215,7 +215,7 @@ fn create_opens_a_pane_and_closes_the_popover() {
     assert!(app.conn.keys.error.is_none(), "{:?}", app.conn.keys.error);
     assert_eq!(app.overlay, Overlay::None);
     assert_ne!(app.last_layout.to_string(), before, "a pane was added");
-    let _ = std::fs::remove_dir_all(dir);
+    let _ = crate::test_support::remove_own(std::path::Path::new(&dir));
 }
 
 #[test]
@@ -227,8 +227,9 @@ fn the_keys_view_has_accessible_rows() {
     let panel = app.accessible_connections();
     assert_eq!(panel.label, "SSH Keys");
     let names: Vec<_> = panel.rows.iter().map(|r| r.1.as_str()).collect();
-    assert!(names.contains(&"Add to Agent: work_rsa"));
-    assert!(!names.contains(&"Add to Agent: id_ed25519"));
+    let add = |name: &str| format!("{}: {name}", super::ADD_HINT);
+    assert!(names.contains(&add("work_rsa").as_str()));
+    assert!(!names.contains(&add("id_ed25519").as_str()));
     assert!(names.contains(&"Create SSH Key") && names.contains(&"Back to Hosts"));
     let back = panel
         .rows

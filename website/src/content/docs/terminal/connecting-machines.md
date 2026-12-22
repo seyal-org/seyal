@@ -208,7 +208,7 @@ Open the Connections popover and choose **SSH Keys…** to see:
 - whether the key has a passphrase and whether an agent holds it;
 - which saved hosts would offer it.
 
-**Create SSH Key…** opens a pane running `ssh-keygen` for a new Ed25519 key, and you type the passphrase there. **Add to Agent** opens a pane running `ssh-add` for a key, and on a Mac it also saves the passphrase in your Keychain. A passphrase goes straight from you to the tool and never passes through Seyal. (**Not in release 2026.12.16**)
+**Create SSH Key…** opens a pane running `ssh-keygen` for a new Ed25519 key, and you type the passphrase there. **Add to Agent** (on a Mac, **Add to Agent and Keychain**) opens a pane running `ssh-add` for a key. On a Mac it also saves the passphrase in your Keychain. You type a passphrase into the tool itself: Seyal never reads, keeps or logs it. (**Not in release 2026.12.16**)
 
 The same actions work from the CLI or an agent:
 
@@ -224,14 +224,14 @@ seyal --ctl sshkey.add_to_agent '{"file":"~/.ssh/id_ed25519","pane":"PANE_ID","p
 
 (**Not in release 2026.12.16**)
 
-Listing keys runs only programs on this computer, and nothing in the background:
+Listing keys runs only programs on this computer, and nothing in the background. It starts no new program after 20 seconds and marks the listing `incomplete`:
 
 - `ssh-keygen -l` reads each `.pub` file.
 - `ssh-keygen -y` with an empty passphrase tells whether a private key has one. Seyal discards its output and never opens the private key file itself.
 - `ssh-add -l` asks your agent which keys it holds.
-- `ssh -G` prints what your SSH config gives each saved host, without connecting.
+- `ssh -G` prints what your SSH config gives each saved host, without connecting. Like any `ssh` run, it still runs a `Match exec` command in your config.
 
-The agent is the one in `SSH_AUTH_SOCK`, plus any `IdentityAgent` socket your SSH config names for a saved host (an external agent). Seyal lists keys from `~/.ssh` unless you set `remote.ssh_key_dir`. Set `remote.ssh_keygen_path` and `remote.ssh_add_path` to use other programs. (**Not in release 2026.12.16**)
+The agent is the one in `SSH_AUTH_SOCK`, plus any `IdentityAgent` socket your SSH config names for a saved host (an external agent). Seyal lists keys from `~/.ssh` unless you set `remote.ssh_key_dir` to another absolute path or one starting with `~/`. Set `remote.ssh_keygen_path` and `remote.ssh_add_path` to use other programs. (**Not in release 2026.12.16**)
 
 ## Preview a service on that machine
 
