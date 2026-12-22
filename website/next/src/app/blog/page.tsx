@@ -28,7 +28,7 @@ export default function BlogIndex() {
             Latest · <time dateTime={featured.date}>{formatDate(featured.date)}</time> · {featured.tags.join(', ')}
           </p>
           <h2>
-            <Link href={`/blog/${featured.slug}/`}>{featured.title}</Link>
+            <Link prefetch={false} href={`/blog/${featured.slug}/`}>{featured.title}</Link>
           </h2>
           <p>{featured.description}</p>
         </article>
@@ -43,7 +43,7 @@ export default function BlogIndex() {
                 <time dateTime={p.date}>{formatDate(p.date)}</time> · {p.tags.join(', ')}
               </p>
               <h2>
-                <Link href={`/blog/${p.slug}/`}>{p.title}</Link>
+                <Link prefetch={false} href={`/blog/${p.slug}/`}>{p.title}</Link>
               </h2>
               <p>{p.description}</p>
             </li>

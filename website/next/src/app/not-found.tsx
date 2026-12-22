@@ -19,10 +19,10 @@ export default function NotFound() {
         {PRIMARY_NAV.map((l, i) => (
           <span key={l.href}>
             {i > 0 && ', '}
-            <Link href={l.href}>{l.label}</Link>
+            <Link prefetch={false} href={l.href}>{l.label}</Link>
           </span>
         ))}
-        , or the <Link href="/">home page</Link>.
+        , or the <Link prefetch={false} href="/">home page</Link>.
       </p>
       <div>
         <PaletteButton variant="link" />

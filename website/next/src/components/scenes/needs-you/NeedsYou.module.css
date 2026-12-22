@@ -54,6 +54,13 @@
 }
 
 :global(:root[data-theme='light']) .board {
+  /* Light page: light flaps with dark status words (each at least 4.5:1 on both flap tones), and a pale seam. */
+  --flap-a: #eceef3;
+  --flap-b: #dcdfe7;
+  --flap-seam: #c6c9d4;
+  --flap-working: #1a47b8;
+  --flap-needs: #8a4400;
+  --flap-done: #17692e;
   --needs-line: #b85f00;
   box-shadow: 0 18px 44px rgb(20 24 40 / 14%);
 }
@@ -251,7 +258,7 @@
   top: 50%;
   height: 2px;
   margin-top: -1px;
-  background: #0a0a0d;
+  background: var(--flap-seam, #0a0a0d);
   z-index: 3;
 }
 

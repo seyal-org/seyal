@@ -256,3 +256,10 @@
     align-self: center;
   }
 }
+
+/* Narrow screens: the heading and words come first, then the diagram they describe (the source order is panel, copy). */
+@media (max-width: 899px) {
+  .copy {
+    order: -1;
+  }
+}

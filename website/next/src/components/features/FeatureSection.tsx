@@ -22,7 +22,7 @@ export function FeatureSection({ feature: f }: { feature: Feature }) {
         <div className={`${styles.card} ${styles.copy} ${hasPreview ? '' : styles.wide}`}>
           <div className={styles.featHead}>
             {f.claim ? <ClaimChip id={f.claim} surface="features" /> : null}
-            <Link className={styles.textlink} href={docsHref(f.docsPath)}>
+            <Link prefetch={false} className={styles.textlink} href={docsHref(f.docsPath)}>
               Source: {docTitle(f.docsPath)}
             </Link>
           </div>
@@ -61,7 +61,7 @@ export function FeatureSection({ feature: f }: { feature: Feature }) {
               {sources.map((s, i) => (
                 <span key={s}>
                   {i > 0 ? ', ' : ''}
-                  <Link href={docsHref(s)}>{docTitle(s)}</Link>
+                  <Link prefetch={false} href={docsHref(s)}>{docTitle(s)}</Link>
                 </span>
               ))}
             </p>

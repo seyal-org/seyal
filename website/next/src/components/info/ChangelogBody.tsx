@@ -64,7 +64,7 @@ export function ChangelogBody({ releases }: { releases: readonly Release[] }) {
                       {r.state === 'withdrawn' && (
                         <>
                           {' '}
-                          See <Link href="/docs/help/release-status/">Release status</Link>.
+                          See <Link prefetch={false} href="/docs/help/release-status/">Release status</Link>.
                         </>
                       )}
                     </p>

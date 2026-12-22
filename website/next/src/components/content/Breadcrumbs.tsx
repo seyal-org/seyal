@@ -13,7 +13,7 @@ export function Breadcrumbs({ crumbs }: { readonly crumbs: readonly Crumb[] }) {
           return (
             <li key={`${c.label}-${i}`}>
               {c.href && !last ? (
-                <Link href={c.href}>
+                <Link prefetch={false} href={c.href}>
                   {c.label}
                 </Link>
               ) : (

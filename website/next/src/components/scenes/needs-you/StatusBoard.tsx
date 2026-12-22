@@ -130,7 +130,7 @@ export function StatusBoard({ rows, hint }: { rows: readonly BoardRow[]; hint: R
   }, [motion, play, show]);
 
   return (
-    <div ref={root} className={styles.board}>
+    <div ref={root} className={styles.board} data-board="">
       <div className={styles.boardHead}>
         <span className={styles.sample}>Sample, not live</span>
         <span className={styles.hint}>{hint}</span>

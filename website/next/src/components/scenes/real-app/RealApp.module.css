@@ -1,14 +1,20 @@
 .grid {
   margin-top: 34px;
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: clamp(20px, 4vw, 56px);
+  grid-template-columns: minmax(0, 1fr);
+  gap: clamp(20px, 3vw, 40px);
   align-items: start;
   max-width: 1240px;
 }
 
 .slot {
   min-width: 0;
+}
+
+/* One large capture, the second is the secondary: smaller, to the right. */
+.slot:not([data-primary]) {
+  width: min(100%, 640px);
+  justify-self: end;
 }
 
 .fig {

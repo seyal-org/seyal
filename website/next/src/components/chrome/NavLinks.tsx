@@ -10,7 +10,7 @@ export function NavLinks() {
   return (
     <nav aria-label="Primary" className={styles.links}>
       {PRIMARY_NAV.map((l) => (
-        <Link key={l.href} href={l.href} aria-current={isCurrent(pathname, l.href) ? 'page' : undefined}>
+        <Link prefetch={false} key={l.href} href={l.href} aria-current={isCurrent(pathname, l.href) ? 'page' : undefined}>
           {l.label}
         </Link>
       ))}

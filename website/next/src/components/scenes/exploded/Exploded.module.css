@@ -138,12 +138,16 @@
 }
 
 .cService {
-  margin-left: clamp(12px, 5%, 40px);
+  --indent: clamp(12px, 5%, 40px);
+  max-width: calc(100% - var(--indent));
+  margin-left: var(--indent);
   border-color: var(--p-blue);
 }
 
 .cProgs {
-  margin-left: clamp(24px, 10%, 80px);
+  --indent: clamp(24px, 10%, 80px);
+  max-width: calc(100% - var(--indent));
+  margin-left: var(--indent);
   border-color: var(--p-green);
 }
 

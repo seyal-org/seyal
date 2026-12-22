@@ -8,12 +8,14 @@ const SHOTS = [
   {
     id: 'tabs-agent',
     depth: 18,
+    sizes: '(min-width: 1300px) 1240px, 100vw',
     alt: 'The Seyal window. The sidebar lists two tabs and a process, builder, marked Needs input. The terminal pane has an amber outline and prints Darwin arm64.',
     note: 'A pane marked Needs input is drawn with an amber outline.',
   },
   {
     id: 'light-theme',
     depth: 44,
+    sizes: '(min-width: 900px) 640px, 100vw',
     alt: 'The Seyal window in the light theme. The sidebar lists one tab, Home. The terminal pane shows a selected line, Light theme on this Mac, and a shell prompt.',
     note: 'The same window in the light theme.',
   },
@@ -29,10 +31,10 @@ export function RealApp() {
       </header>
       <Parallax className={styles.grid}>
         {SHOTS.map((s) => (
-          <div key={s.id} className={styles.slot}>
+          <div key={s.id} className={styles.slot} data-primary={s.id === SHOTS[0].id ? '' : undefined}>
             <figure className={styles.fig} data-depth={s.depth}>
               <div className={styles.frame}>
-                <AppPicture id={s.id} alt={s.alt} sizes="(min-width: 900px) 46vw, 100vw" className={styles.img} />
+                <AppPicture id={s.id} alt={s.alt} sizes={s.sizes} className={styles.img} />
               </div>
               <figcaption>
                 {s.note} {captionFor(appImage(s.id))}

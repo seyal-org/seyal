@@ -20,7 +20,7 @@ export function Follow() {
         <a className={styles.btn} href={`${REPO_URL}/releases`} rel="noopener noreferrer">
           Watch releases on GitHub
         </a>
-        <Link className={styles.secondary} href="/docs/">
+        <Link prefetch={false} className={styles.secondary} href="/docs/">
           Read the docs
         </Link>
       </p>

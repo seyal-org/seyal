@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { gotoReady } from './helpers';
+import { gotoReady, storePrefs } from './helpers';
 
 // Beyond axe (shell.spec.ts): one keyboard walk per page type, user-preference emulation, 320 px / 200 % text reflow,
 // and the WCAG 2.2 target-size minimum (2.5.8, 24 px). Not a screen-reader test: that stays a manual launch item (README).
@@ -20,58 +20,84 @@ async function keepBoardStill(page: Page) {
     const Native = window.IntersectionObserver;
     window.IntersectionObserver = class extends Native {
       override observe(el: Element) {
-        if (typeof el.className === 'string' && el.className.includes('board')) return;
+        if (el instanceof Element && el.hasAttribute('data-board')) return;
         super.observe(el);
       }
     };
   });
 }
 
+/** Fonts loaded and every lazy island attached before anything is measured, so late layout shifts cannot move a stop. */
+async function settled(page: Page) {
+  await page.evaluate(() => document.fonts.ready);
+  await page.waitForLoadState('networkidle');
+}
+
+async function walkPage(page: Page, route: string) {
+  await keepBoardStill(page);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await gotoReady(page, route);
+  await settled(page);
+  const stops: string[] = [];
+  const problems: string[] = [];
+  let wrapped = false;
+  for (let i = 0; i < 250; i += 1) {
+    await page.keyboard.press('Tab');
+    const s = await page.evaluate(() => {
+      const el = document.activeElement as HTMLElement | null;
+      if (!el || el === document.body || el === document.documentElement) return { gone: true as const };
+      const r = el.getBoundingClientRect();
+      const cs = getComputedStyle(el);
+      // Hit test at the centre of the control: a sticky bar over the focused element would win it (WCAG 2.4.11).
+      const x = Math.min(Math.max(r.left + r.width / 2, 0), innerWidth - 1);
+      const y = Math.min(Math.max(r.top + r.height / 2, 0), innerHeight - 1);
+      const top = document.elementFromPoint(x, y);
+      return {
+        gone: false as const,
+        name: (el.getAttribute('aria-label') ?? el.textContent ?? el.tagName).trim().slice(0, 40) || el.tagName,
+        w: r.width,
+        h: r.height,
+        inView: r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth,
+        obscured: !!top && top !== el && !el.contains(top) && !top.contains(el),
+        ring: cs.outlineStyle !== 'none' && parseFloat(cs.outlineWidth) >= 2 ? 'outline' : cs.boxShadow !== 'none' ? 'shadow' : 'none',
+        id: el.id,
+      };
+    });
+    if (s.gone) { wrapped = true; break; } // focus left the document: it reached the browser chrome, not a trap
+    if (i === 0) expect(s.name, 'first stop').toBe('Skip to content');
+    else if (s.name === 'Skip to content') { wrapped = true; break; }
+    stops.push(s.name);
+    if (s.w <= 0 || s.h <= 0) problems.push(`${s.name}: zero size`);
+    if (!s.inView) problems.push(`${s.name}: not scrolled into view`);
+    if (s.obscured) problems.push(`${s.name}: covered by another element`);
+    if (s.ring === 'none') problems.push(`${s.name}: no visible focus indicator`);
+  }
+  expect(wrapped, `focus left or wrapped within 250 stops (a trap?): ${stops.slice(-5).join(' | ')}`).toBe(true);
+  expect(stops.length, 'a page with no tab stops').toBeGreaterThan(5);
+  expect(problems).toEqual([]);
+  // And back again: Shift+Tab from the first stop must not be stuck.
+  await page.keyboard.press('Shift+Tab');
+}
+
+// The walk is measured with motion off and reduced-motion emulation: nothing animates under the keyboard. A separate
+// test below walks with motion on, so a stop that only breaks while something moves still fails.
 test.describe('keyboard walk', () => {
+  test.use({ reducedMotion: 'reduce' });
+  test.setTimeout(120_000);
   for (const [kind, route] of PAGES) {
     test(`${kind}: skip link first, no trap, every stop visible, unobscured and ringed`, async ({ page }) => {
-      await keepBoardStill(page);
-      await page.setViewportSize({ width: 1280, height: 800 });
-      await gotoReady(page, route);
-      const stops: string[] = [];
-      const problems: string[] = [];
-      let wrapped = false;
-      for (let i = 0; i < 250; i += 1) {
-        await page.keyboard.press('Tab');
-        const s = await page.evaluate(() => {
-          const el = document.activeElement as HTMLElement | null;
-          if (!el || el === document.body || el === document.documentElement) return { gone: true as const };
-          const r = el.getBoundingClientRect();
-          const cs = getComputedStyle(el);
-          // Hit test at the centre of the control: a sticky bar over the focused element would win it (WCAG 2.4.11).
-          const x = Math.min(Math.max(r.left + r.width / 2, 0), innerWidth - 1);
-          const y = Math.min(Math.max(r.top + r.height / 2, 0), innerHeight - 1);
-          const top = document.elementFromPoint(x, y);
-          return {
-            gone: false as const,
-            name: (el.getAttribute('aria-label') ?? el.textContent ?? el.tagName).trim().slice(0, 40) || el.tagName,
-            w: r.width,
-            h: r.height,
-            inView: r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth,
-            obscured: !!top && top !== el && !el.contains(top) && !top.contains(el),
-            ring: cs.outlineStyle !== 'none' && parseFloat(cs.outlineWidth) >= 2 ? 'outline' : cs.boxShadow !== 'none' ? 'shadow' : 'none',
-            id: el.id,
-          };
-        });
-        if (s.gone) { wrapped = true; break; } // focus left the document: it reached the browser chrome, not a trap
-        if (i === 0) expect(s.name, 'first stop').toBe('Skip to content');
-        else if (s.name === 'Skip to content') { wrapped = true; break; }
-        stops.push(s.name);
-        if (s.w <= 0 || s.h <= 0) problems.push(`${s.name}: zero size`);
-        if (!s.inView) problems.push(`${s.name}: not scrolled into view`);
-        if (s.obscured) problems.push(`${s.name}: covered by another element`);
-        if (s.ring === 'none') problems.push(`${s.name}: no visible focus indicator`);
-      }
-      expect(wrapped, `focus left or wrapped within 250 stops (a trap?): ${stops.slice(-5).join(' | ')}`).toBe(true);
-      expect(stops.length, 'a page with no tab stops').toBeGreaterThan(5);
-      expect(problems).toEqual([]);
-      // And back again: Shift+Tab from the first stop must not be stuck.
-      await page.keyboard.press('Shift+Tab');
+      await storePrefs(page, { motion: 'off' });
+      await walkPage(page, route);
+    });
+  }
+});
+
+test.describe('keyboard walk with motion on', () => {
+  test.setTimeout(120_000);
+  for (const [kind, route] of [PAGES[0], PAGES[1]] as const) {
+    test(`${kind}: same walk with motion on`, async ({ page }) => {
+      await storePrefs(page, { motion: 'on' });
+      await walkPage(page, route);
     });
   }
 });

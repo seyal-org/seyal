@@ -35,22 +35,19 @@ export function Exploded() {
               <li>
                 <h3>The window is a view.</h3>
                 <p>
-                  It shows your tabs and panes: a title bar, the list of what is running, the terminal and a side
-                  panel. It is where you look, not where your programs run.
+                  Tabs, panes and the list of what is running. It is where you look, not where programs run.
                 </p>
               </li>
               <li>
                 <h3>A background service holds the work.</h3>
                 <p>
-                  Your shells, and the programs running in them, belong to the service. It also saves your layout as it
-                  changes.
+                  Your shells and their programs belong to the service, which also saves your layout.
                 </p>
               </li>
               <li>
                 <h3>Close the window. The work stays.</h3>
                 <p>
-                  The service keeps running with no window, and reopening Seyal puts you back in the same panes. Closing
-                  may ask first; see below.
+                  Reopen Seyal and you are back in the same panes. Closing may ask first; see below.
                 </p>
               </li>
             </ol>
@@ -88,20 +85,17 @@ export function Exploded() {
         <h3>What keeps running, and what does not</h3>
         <ul>
           <li>
-            <strong>Close the window:</strong> the shells keep running in the background service. Reopen Seyal to
-            return to them. The default setting, <code>quit.behavior = &quot;ask&quot;</code>,
-            asks when something is running: choose <em>Keep running in background and close</em>, or set it to{' '}
-            <code>keep</code>.
+            <strong>Close the window:</strong> the shells keep running in the background service. With the default{' '}
+            <code>quit.behavior = &quot;ask&quot;</code>, Seyal asks first when something is running; choose{' '}
+            <em>Keep running in background and close</em>, or set it to <code>keep</code>.
           </li>
           <li>
-            <strong>Close a pane:</strong> Seyal keeps its shell for a short time, 10 seconds by default
-            (<code>mux.undo_close_secs</code>), so that Cmd+Shift+T can reopen it if its tab is unchanged. After that,
-            or with the setting at 0, the shell ends.
+            <strong>Close a pane:</strong> its shell is kept for 10 seconds by default (
+            <code>mux.undo_close_secs</code>) so Cmd+Shift+T can reopen it. After that, the shell ends.
           </li>
           <li>
             <strong>Stop the service</strong> (<em>Quit Seyal and End All Shells</em> in the palette&rsquo;s advanced
-            commands): the service ends its shells and keeps the saved layout. Cmd+Q does the same without asking
-            when nothing is running.
+            commands): the service ends its shells and keeps the saved layout.
           </li>
           <li>
             <strong>Restart the service or the Mac:</strong> Seyal can restore the layout and working directories, with

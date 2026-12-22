@@ -39,7 +39,7 @@ export function DownloadBody({ state, releases }: { state: DownloadState; releas
               <a className={styles.btn} href={ISSUE_26_URL}>
                 Follow issue #26
               </a>
-              <Link className={styles.btn} href="/docs/help/release-status/">
+              <Link prefetch={false} className={styles.btn} href="/docs/help/release-status/">
                 Read release status
               </Link>
             </div>
@@ -126,7 +126,7 @@ export function DownloadBody({ state, releases }: { state: DownloadState; releas
         </h2>
         <p>
           <Inline text="`seyald`, `seyalctl` and `seyal-mcp` run from a source build." /> See the{' '}
-          <Link href="/docs/reference/headless/">headless runtime</Link> guide.
+          <Link prefetch={false} href="/docs/reference/headless/">headless runtime</Link> guide.
         </p>
       </section>
     </Page>

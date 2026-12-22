@@ -141,7 +141,7 @@ test.describe('keyboard and structure', () => {
       const Native = window.IntersectionObserver;
       window.IntersectionObserver = class extends Native {
         override observe(el: Element) {
-          if (typeof el.className === 'string' && el.className.includes('board')) return;
+          if (el instanceof Element && el.hasAttribute('data-board')) return;
           super.observe(el);
         }
       };

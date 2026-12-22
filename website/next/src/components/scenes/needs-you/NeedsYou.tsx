@@ -19,15 +19,13 @@ export function NeedsYou() {
       <div className={styles.copy}>
         <h2 id="needs-title">Know which one needs you.</h2>
         <p>
-          A build, a deploy, a log, a test, an agent: the programs you run are listed in one place. Very short-lived programs
-          and any you hide by name with <code>activity.ignore</code> are left out; a foreground
-          program appears after it has run for 2 seconds. When Seyal can tell
-          what an agent is doing, its row says so in words, and <kbd>⌘J</kbd> jumps to the next agent that is blocked.
+          Builds, deploys, logs, tests and agents are listed in one place. When Seyal can tell what an agent is doing, its
+          row says so in words, and <kbd>⌘J</kbd> jumps to the next agent that is blocked.
         </p>
         <p className={styles.aside}>
-          Seyal either sees a status on the terminal (observed) or is told it by the agent or a hook (claimed), and each
-          row says which. Other programs are listed as running, without a status. A status is a cue for where to look:
-          open the pane and check before you trust it.
+          A status is observed on the terminal or reported by the agent or a hook, and the row says which. Other programs
+          show as running. A foreground program is listed after 2 seconds, and <code>activity.ignore</code> hides
+          programs by name. A status is a cue: open the pane before you trust it.
         </p>
       </div>
       <StatusBoard

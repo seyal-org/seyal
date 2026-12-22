@@ -65,7 +65,7 @@ export default function AboutPage() {
           Every docs page and the main pages of this site have a plain Markdown twin under <code>/raw/</code> (the page path followed by <code>.md</code>). Start with the{' '}
           <a href={`${base}/llms.txt`}>llms.txt</a> index (the <a href="https://llmstxt.org/">llms.txt proposal</a>, a proposal and not a standard), or read{' '}
           <a href={`${base}/llms-full.txt`}>llms-full.txt</a>, every docs page in one file (a community convention that the proposal does not define). The{' '}
-          <Link href="/docs/agents/agent-guide/">agent guide</Link> says what to ask before installing anything. This site is static, so it does not answer an{' '}
+          <Link prefetch={false} href="/docs/agents/agent-guide/">agent guide</Link> says what to ask before installing anything. This site is static, so it does not answer an{' '}
           <code>Accept: text/markdown</code> header: use the <code>/raw/</code> URLs.
         </p>
       </section>

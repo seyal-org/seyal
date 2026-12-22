@@ -7,7 +7,7 @@ import styles from './TitleBar.module.css';
 export function TitleBar() {
   return (
     <header className={styles.bar}>
-      <Link className={styles.brand} href="/" translate="no" aria-label="Seyal home">
+      <Link prefetch={false} className={styles.brand} href="/" translate="no" aria-label="Seyal home">
         seyal
       </Link>
       <NavLinks />

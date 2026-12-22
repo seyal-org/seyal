@@ -50,7 +50,7 @@ export function Hero() {
             <a className={styles.btn} href="#compare">
               See the difference
             </a>
-            <Link className={styles.docs} href="/docs/">
+            <Link prefetch={false} className={styles.docs} href="/docs/">
               Read the docs
             </Link>
           </p>

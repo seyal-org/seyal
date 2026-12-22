@@ -74,13 +74,13 @@ export default async function DocsPage({ params }: { params: Promise<Params> }) 
         </footer>
         <nav aria-label="Previous and next pages" className={styles.pager} data-pagefind-ignore="">
           {prev !== undefined && (
-            <Link href={docsPath(prev)} rel="prev">
+            <Link prefetch={false} href={docsPath(prev)} rel="prev">
               <small>Previous</small>
               {docsPage(prev).title}
             </Link>
           )}
           {next !== undefined && (
-            <Link href={docsPath(next)} rel="next" className={styles.next}>
+            <Link prefetch={false} href={docsPath(next)} rel="next" className={styles.next}>
               <small>Next</small>
               {docsPage(next).title}
             </Link>

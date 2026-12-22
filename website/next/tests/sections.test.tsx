@@ -163,7 +163,7 @@ describe('needs-you section copy and chips', () => {
     const text = document.getElementById('needs-you')!.textContent ?? '';
     expect(text).toMatch(/observed/);
     expect(text).toMatch(/claimed/);
-    expect(text).toMatch(/Other programs are listed as running, without a status/);
+    expect(text).toMatch(/Other programs show as running/);
     expect(text).toMatch(/activity\.ignore/);
     expect(text).toMatch(/2 seconds/);
     expect(text).not.toMatch(/everything you run/i);
