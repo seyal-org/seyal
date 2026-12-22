@@ -279,7 +279,7 @@ fn compact_large_and_high_density_windows_match_their_baselines() {
     });
     group(
         "golden-2x-dark",
-        "400x260",
+        "640x400",
         "2",
         &["dark-1pane-2x", "dark-2panes-busy-2x"],
         |d| {
@@ -293,7 +293,7 @@ fn compact_large_and_high_density_windows_match_their_baselines() {
     );
     group(
         "golden-2x-light",
-        "400x260",
+        "640x400",
         "2",
         &["light-1pane-2x"],
         |d| {
