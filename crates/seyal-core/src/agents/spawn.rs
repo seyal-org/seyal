@@ -129,7 +129,9 @@ impl Runtime {
                         && self.x_inner(|i| i.tasks.get(t).map(|x| x.parent_session != session))
                             != Some(false)
                     {
-                        return denied(format!("{method}: task {t} is not one you gave"));
+                        return denied(format!(
+                            "{method}: task {t} is not one you gave (or it ended and was forgotten)"
+                        ));
                     }
                     for t in params["after"]
                         .as_array()
@@ -146,7 +148,9 @@ impl Runtime {
                         if self.x_inner(|i| i.tasks.get(t).map(|x| x.parent_session != session))
                             != Some(false)
                         {
-                            return denied(format!("{method}: task {t} is not one you gave"));
+                            return denied(format!(
+                                "{method}: task {t} is not one you gave (or it ended and was forgotten)"
+                            ));
                         }
                     }
                     if let Some(f) = params["from"].as_str()

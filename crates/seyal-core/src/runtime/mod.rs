@@ -292,6 +292,9 @@ pub fn screen_text(s: &Screen) -> String {
     out
 }
 
+/// `core.health.state_lock` after another process took the directory during a failed handoff.
+const STATE_LOST: &str = "lost: another process took the state directory during a handoff";
+
 impl Runtime {
     /// Highest session id issued in this process. Used to define the privacy-delete boundary.
     pub(crate) fn last_assigned_session_id(&self) -> u64 {
@@ -746,12 +749,20 @@ impl Runtime {
         *self.state_lock.locked() = None;
     }
 
-    /// For `core.health`: whether this runtime holds its state directory.
-    /// True while this runtime holds the one-writer claim on its state directory.
+    /// True while this runtime may write the files of its state directory that hold one owner's
+    /// records (`runs/tasks.jsonl`): it holds the claim, or it started unprotected because no lock
+    /// could be made at all. Never after a handoff (no claim) or after the directory was lost to
+    /// another process during one: those files are the successor's. A runtime built with
+    /// `with_state` or `with_default_state` claims nothing and so writes no tasks.
     pub(crate) fn owns_state_dir(&self) -> bool {
-        self.state_lock.locked().is_some()
+        match &*self.state_lock.locked() {
+            Some(crate::statelock::Claim::Held(_)) => true,
+            Some(crate::statelock::Claim::Unavailable(why)) => why != STATE_LOST,
+            None => false,
+        }
     }
 
+    /// For `core.health`: whether this runtime holds its state directory.
     pub(crate) fn state_lock_status(&self) -> String {
         match &*self.state_lock.locked() {
             Some(crate::statelock::Claim::Held(_)) => "held".into(),
@@ -793,12 +804,13 @@ impl Runtime {
                 }
                 self.save_layout();
                 self.flush_stores();
+                // Tasks that changed between the release and now were not written.
+                self.persist_all_tasks();
             }
             Err(e) => {
                 eprintln!("seyal: {}", e.message);
-                *self.state_lock.locked() = Some(crate::statelock::Claim::Unavailable(
-                    "lost: another process took the state directory during a handoff".into(),
-                ));
+                *self.state_lock.locked() =
+                    Some(crate::statelock::Claim::Unavailable(STATE_LOST.into()));
             }
         }
     }

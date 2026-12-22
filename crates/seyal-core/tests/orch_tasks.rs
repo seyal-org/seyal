@@ -1280,3 +1280,42 @@ fn a_follow_up_that_waits_in_a_cycle_is_refused() {
         .unwrap_err();
     assert_eq!(e.code, "would_deadlock", "{}", e.message);
 }
+
+#[test]
+fn a_yes_the_pane_gate_spent_comes_back_when_the_call_fails_before_anything_ran() {
+    let rt = Runtime::new();
+    let sock = tmp_sock(rt.clone());
+    ok(
+        &rt,
+        "settings.set",
+        json!({"key":"agents.spawn_max_children","value":1}),
+    );
+    let mut c = orchestrator(&rt, &sock);
+    call(
+        &mut c,
+        "agent.task",
+        json!({"new": new_child("g1"), "task": "a"}),
+    );
+    // Over the pane limit: asked. The name is taken, so the call fails before a program starts.
+    let dup = json!({"new": new_child("g1"), "task": "b"});
+    let e = c.call("agent.task", dup.clone()).unwrap_err().to_string();
+    assert!(e.starts_with("approval_required"), "{e}");
+    assert!(
+        e.contains("max_parallel_turns"),
+        "the request names every limit it lifts: {e}"
+    );
+    ok(
+        &rt,
+        "request.answer",
+        json!({"id": request_in(&e), "approve": true}),
+    );
+    let seen = requests(&rt);
+    for _ in 0..2 {
+        let e = c.call("agent.task", dup.clone()).unwrap_err().to_string();
+        assert!(
+            !e.starts_with("approval_required"),
+            "the yes came back: {e}"
+        );
+    }
+    assert_eq!(requests(&rt), seen, "nobody was asked again");
+}

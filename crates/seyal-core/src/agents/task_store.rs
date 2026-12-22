@@ -72,6 +72,20 @@ impl Runtime {
         }
     }
 
+    /// Writes every task's current record (after the directory is ours again).
+    pub(crate) fn persist_all_tasks(&self) {
+        let ids: Vec<String> = self.x_inner(|i| {
+            i.tasks
+                .iter()
+                .filter(|(_, t)| t.ext.is_some())
+                .map(|(k, _)| k.clone())
+                .collect()
+        });
+        for id in ids {
+            self.persist_task(&id);
+        }
+    }
+
     fn read_task_records(file: &std::path::Path) -> Vec<Value> {
         let Ok(text) = std::fs::read_to_string(file) else {
             return vec![];
@@ -209,6 +223,67 @@ mod tests {
         assert!(!ids.contains(&"t1"), "the oldest finished went");
         assert!(std::fs::metadata(&file).unwrap().len() <= MAX_TASK_FILE / 2 + 16 * 1024);
         assert_eq!(kept.iter().filter(|r| r["id"] == "t3").count(), 1);
+        let _ = crate::test_support::remove_own(&dir);
+    }
+
+    fn put_task(rt: &Arc<Runtime>, id: &str, status: &str) {
+        rt.x_inner(|i| {
+            i.tasks.insert(
+                id.into(),
+                Task {
+                    parent: "boss".into(),
+                    child: "w".into(),
+                    parent_session: String::new(),
+                    child_session: String::new(),
+                    depth: 1,
+                    status: status.into(),
+                    result: None,
+                    created_ms: 1,
+                    summary: id.into(),
+                    delivery: "queued".into(),
+                    kind: "task",
+                    ext: Some(Box::default()),
+                },
+            );
+        });
+    }
+
+    #[test]
+    fn a_runtime_that_lost_the_directory_in_a_handoff_never_writes_tasks_and_a_retake_catches_up() {
+        let dir = crate::test_support::unique_dir("tasks-lost");
+        let state = dir.join("state.json");
+        let rt = Runtime::try_with_state(Some(state)).unwrap();
+        let file = dir.join("runs").join("tasks.jsonl");
+        put_task(&rt, "t1", "running");
+        rt.persist_task("t1");
+        assert_eq!(std::fs::read_to_string(&file).unwrap().lines().count(), 1);
+        // A handoff starts, a successor takes the directory and writes its own record.
+        rt.release_state_lock();
+        let claim = crate::statelock::acquire(&dir).unwrap();
+        std::fs::write(&file, "{\"id\":\"t9\",\"status\":\"running\"}\n").unwrap();
+        let theirs = std::fs::read_to_string(&file).unwrap();
+        rt.retake_state_lock();
+        assert!(!rt.owns_state_dir(), "the lost directory is not ours");
+        put_task(&rt, "t2", "running");
+        rt.persist_task("t1");
+        rt.persist_task("t2");
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            theirs,
+            "the successor's file is untouched"
+        );
+        // Free again: the retake writes what changed meanwhile.
+        drop(claim);
+        rt.retake_state_lock();
+        assert!(rt.owns_state_dir());
+        let ids: Vec<String> = Runtime::read_task_records(&file)
+            .iter()
+            .filter_map(|r| r["id"].as_str().map(String::from))
+            .collect();
+        assert!(
+            ids.contains(&"t1".into()) && ids.contains(&"t2".into()),
+            "{ids:?}"
+        );
         let _ = crate::test_support::remove_own(&dir);
     }
 }

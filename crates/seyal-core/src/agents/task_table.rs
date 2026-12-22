@@ -71,6 +71,13 @@ pub(crate) fn evict_finished(i: &mut super::Inner) {
                 .cloned()
                 .collect::<Vec<_>>()
         })
+        // And what a caller is awaiting right now: its short await calls loop on these ids.
+        .chain(
+            i.orch
+                .awaiting
+                .iter()
+                .flat_map(|(_, _, ids)| ids.iter().cloned()),
+        )
         .collect();
     let mut ended: Vec<(u64, String)> = i
         .tasks

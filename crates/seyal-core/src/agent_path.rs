@@ -124,6 +124,7 @@ impl ShellPathCache {
         let Ok(mut g) = self.state.lock() else {
             return vec![];
         };
+        let deadline = Instant::now() + WAIT_FOR_FIRST;
         loop {
             let ttl = if g.dirs.is_empty() {
                 NEGATIVE_TTL
@@ -141,13 +142,15 @@ impl ShellPathCache {
                 return g.dirs.clone();
             }
             // The first lookup is running: wait for it.
-            let Ok((guard, timeout)) = self.done.wait_timeout(g, WAIT_FOR_FIRST) else {
+            // One deadline across wakeups: a spurious one does not restart the wait.
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return g.dirs.clone();
+            }
+            let Ok((guard, _)) = self.done.wait_timeout(g, left) else {
                 return vec![];
             };
             g = guard;
-            if timeout.timed_out() && g.refreshing {
-                return g.dirs.clone();
-            }
         }
         g.refreshing = true;
         drop(g);

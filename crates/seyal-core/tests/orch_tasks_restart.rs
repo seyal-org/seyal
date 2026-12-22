@@ -169,9 +169,17 @@ fn a_runtime_that_does_not_own_the_state_directory_neither_restores_nor_writes_t
     };
     assert_eq!(row["to"], "w9", "{mine}");
     std::thread::sleep(Duration::from_millis(600));
-    assert_eq!(
-        std::fs::read_to_string(&file).unwrap(),
-        before,
-        "the file is untouched"
+    // The owner's own driver may append to its records meanwhile; the other runtime's task and
+    // agents must appear in none of them, and the owner's earlier lines stay as they were.
+    let after = std::fs::read_to_string(&file).unwrap();
+    assert!(
+        after.starts_with(&before),
+        "earlier records are not rewritten"
     );
+    for line in after.lines() {
+        assert!(
+            !["w9", "boss2", "nine"].iter().any(|n| line.contains(n)),
+            "the non-owner wrote: {line}"
+        );
+    }
 }

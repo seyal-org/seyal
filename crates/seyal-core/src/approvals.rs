@@ -242,21 +242,9 @@ impl Runtime {
         )
     }
 
-    /// Reuse an existing request for an exact retry from the same pane token.
-    /// Consumes a human's yes once and returns None if creation can proceed.
-    pub(crate) fn pane_spawn_approval(
-        self: &Arc<Self>,
-        method: &str,
-        params: &Value,
-    ) -> Result<Option<String>, crate::proto::ErrorBody> {
-        Ok(match self.pane_spawn_approval_id(method, params)? {
-            SpawnApproval::Spent(_) => None,
-            SpawnApproval::Pending(request) => Some(request),
-        })
-    }
-
-    /// Like `pane_spawn_approval`, and says which request's yes was spent, so a caller whose call
-    /// then fails before it did anything can give back exactly that one.
+    /// Reuses an existing request for an exact retry from the same pane token and consumes a
+    /// person's yes once; says which request's yes was spent, so a call that then fails before it
+    /// started anything can give back exactly that one.
     pub(crate) fn pane_spawn_approval_id(
         self: &Arc<Self>,
         method: &str,

@@ -212,7 +212,8 @@ impl Runtime {
         let covered = crate::pane_spawn::call_was_approved();
         let limits = (enforce && !covered).then_some((max_depth, max_children, max_parallel));
         match place(self, limits) {
-            Ok(id) => Ok((id, None)),
+            // A yes the pane-spawn gate spent for this call is given back by the same rule.
+            Ok(id) => Ok((id, crate::pane_spawn::gate_yes())),
             Err(why) if why.starts_with("busy:") => Err(err("busy", why)),
             Err(why) => match self.pane_spawn_approval_id("agent.task", p)? {
                 crate::approvals::SpawnApproval::Spent(yes) => match place(self, None) {
@@ -696,6 +697,10 @@ impl Runtime {
             let due = self.x_inner(|i| {
                 let t = i.tasks.get_mut(id)?;
                 if is_terminal(&t.status) {
+                    return None;
+                }
+                // A cancel already asked for is not overwritten by a deadline, nor stopped twice.
+                if t.status == "cancel_requested" {
                     return None;
                 }
                 Some(match t.status.as_str() {
@@ -1418,8 +1423,9 @@ impl Runtime {
             Delivered,
         }
         // Decided and recorded in one step, so a delivery that is claiming the task meanwhile
-        // either sees it cancelled (and does not send) or is waited for: while its text is being
-        // written the agent is not stopped, so the text cannot land after the stop.
+        // either sees it cancelled (and does not send) or is waited for, for up to 5 s: while its text
+        // is being written the agent is not stopped, so in the normal case the text does not land
+        // after the stop. If the write outlasts the bound the stop goes ahead anyway.
         let decide = || {
             self.x_inner(|i| {
             let t = i.tasks.get_mut(id)?;
