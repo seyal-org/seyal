@@ -223,3 +223,73 @@ fn information_text_uses_secondary_and_tertiary_is_left_to_hints() {
         check("row subtitle", ink.subtitle, tokens::popover_fill(dark));
     }
 }
+
+/// Porcelain and Graphite match `docs/design/design-system.md` §2. The table is copied here, not
+/// read from the file, so Term does not depend on the docs tree; a change to either side must
+/// change both, which review checks.
+#[test]
+fn porcelain_and_graphite_match_the_design_system_table() {
+    // token: (Porcelain, Graphite), as written in §2.
+    const TABLE: [(&str, u32, u32); 7] = [
+        ("surface.window", 0xf1f1f4, 0x17181b),
+        ("surface.card", 0xffffff, 0x1d1e22),
+        ("text.primary", 0x1c1c1f, 0xececf0),
+        ("text.secondary", 0x6a6a72, 0xa8a9b1),
+        ("text.tertiary", 0xa6a6ae, 0x5f6068),
+        ("accent", 0x2f6bff, 0x4b82ff),
+        ("danger.fill", 0xc8392f, 0xc8392f),
+    ];
+    const STATUS: [[u32; 5]; 2] = [
+        [0x3662e3, 0xe08a1e, 0x2fa14a, 0xd9453b, 0x97a2b6],
+        [0x82a6ff, 0xffb246, 0x5fd07a, 0xff857a, 0xa8b1c4],
+    ];
+    const STATUS_INK_PORCELAIN: [u32; 5] = [0x2a4fc4, 0x85500a, 0x1d6b2f, 0xa82019, 0x566073];
+    // §2's raised fill: Porcelain white, Graphite a gradient from #34353b to #2b2c31.
+    assert_eq!(tokens::raised(false).0, color(0xffffff));
+    assert_eq!(
+        (tokens::raised(true).0, tokens::raised(true).1),
+        (color(0x34353b), Some(color(0x2b2c31)))
+    );
+    let order = [
+        Status::Working,
+        Status::AwaitingInput,
+        Status::Running,
+        Status::Failed,
+        Status::Idle,
+    ];
+    for (index, dark) in [false, true].into_iter().enumerate() {
+        let c = Appearance::default().colors(dark, false);
+        let actual = [
+            c.canvas,
+            c.surface,
+            c.text,
+            tokens::text_secondary(dark),
+            tokens::text_tertiary(dark),
+            c.accent,
+            c.danger_fill,
+        ];
+        for ((name, light, darker), got) in TABLE.iter().zip(actual) {
+            let want = color(if dark { *darker } else { *light });
+            assert_eq!(got, want, "{name} (dark={dark})");
+        }
+        // The pane card's edge is the palette border, not a §2 token (§2's `line` is an alpha
+        // hairline for menus and dividers); pinned here so a change to it is deliberate.
+        let border = color(if dark { 0x2c2d32 } else { 0xe3e3e8 });
+        assert_eq!(c.border, border, "card edge (dark={dark})");
+        // The sidebar shares the window surface.
+        assert_eq!(c.sidebar, c.canvas, "sidebar (dark={dark})");
+        for (i, status) in order.into_iter().enumerate() {
+            assert_eq!(
+                c.status_color(status),
+                color(STATUS[index][i]),
+                "{status:?}"
+            );
+            let ink = if dark {
+                STATUS[1][i]
+            } else {
+                STATUS_INK_PORCELAIN[i]
+            };
+            assert_eq!(c.status_ink(status), color(ink), "ink {status:?}");
+        }
+    }
+}
