@@ -58,6 +58,12 @@ pub const SPECS: &[ActionSpec] = &[
         "{}",
     ),
     spec(
+        "restore.summary",
+        "Counts of what came back after a restart: tabs, live, fresh and restarted shells, resumable agents. Per-pane continuity is on session.list. Read only; nothing is re-run",
+        "read",
+        "{}",
+    ),
+    spec(
         "state.rollback",
         "Put a supported pre-migration state file back for an older build; token-store rollback is fenced because it can erase ownership data. Freezes saving until restart. store: layout (default), settings, work or more",
         "admin",
@@ -451,6 +457,7 @@ impl Runtime {
             })),
             "session.resize" => Some(self.resize_with_authority(p.clone())),
             "session.list" => Some({
+                let with_record = self.sessions_with_resume_record();
                 let sessions = self.sessions.locked();
                 let model = self.model.locked();
                 let meta = self.st.meta.locked();
@@ -460,7 +467,8 @@ impl Runtime {
                     .map(|(id, session)| {
                         let md = meta.get(id).cloned().unwrap_or_default();
                         json!({"session":id,"name":model.session_names.get(id),"generation":session.generation(),
-                            "origin":md.origin.unwrap_or("created"),"note":md.note,"host":md.host,
+                            "origin":md.origin.unwrap_or("created"),
+                            "continuity":crate::persistence::lifecycle::continuity_of(md.origin, with_record.contains(id)),"note":md.note,"host":md.host,
                             "saved_host_id":md.saved_host_id,"saved_host_label":md.saved_host_label,
                             "saved_host_route":md.saved_host_route,"resize_owner":md.resize_owner,"guarded_resize_owner":true})
                     }).collect::<Vec<_>>();
@@ -541,7 +549,8 @@ impl Runtime {
 
     fn state_call(self: &Arc<Self>, m: &str, p: Value) -> CallResult {
         match m {
-            "core.stop" | "core.health" | "state.info" | "state.rollback" | "session.resume" => {
+            "core.stop" | "core.health" | "state.info" | "restore.summary" | "state.rollback"
+            | "session.resume" => {
                 self.lifecycle_call(m, p)
             }
             "connection.list" => Ok(self.st.conns.view()),

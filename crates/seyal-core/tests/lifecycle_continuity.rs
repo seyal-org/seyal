@@ -1,0 +1,199 @@
+//! #147: what a pane's process is after a restart. Live, restored layout, restarted shell and an
+//! agent that is unavailable are told apart from recorded facts only. Nothing is re-run and no
+//! pane is ever called running because the saved layout says it once was.
+mod common;
+
+use std::{path::Path, sync::Arc, time::Duration};
+
+use serde_json::{Value, json};
+use seyal_core::runtime::Runtime;
+
+fn rt_in(d: &Path) -> Arc<Runtime> {
+    Runtime::with_state(Some(d.join("layout.json")))
+}
+
+fn continuity(rt: &Arc<Runtime>) -> Vec<(String, String)> {
+    let mut v: Vec<(String, String)> = rt
+        .call("session.list", json!({}))
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| {
+            (
+                s["session"].as_str().unwrap().into(),
+                s["continuity"].as_str().unwrap().into(),
+            )
+        })
+        .collect();
+    v.sort();
+    v
+}
+
+fn two_tabs(rt: &Arc<Runtime>, argv: &[&str]) -> Vec<String> {
+    let ws = rt.call("workspace.create", json!({"name": "w"})).unwrap()["workspace"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    for _ in 0..2 {
+        rt.call("tab.create", json!({"workspace": ws, "argv": argv}))
+            .unwrap();
+    }
+    rt.call("session.list", json!({}))
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["session"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn a_session_started_now_is_live_and_a_restored_one_is_never_called_running() {
+    let d = common::unique_dir("continuity-basic");
+    let marker = d.join("ran-again");
+    let sessions = {
+        let rt = rt_in(&d);
+        let argv = [
+            "/bin/sh",
+            "-c",
+            &format!("touch {}; exec sleep 600", marker.display()),
+        ];
+        let s = two_tabs(&rt, &argv);
+        assert!(continuity(&rt).iter().all(|(_, c)| c == "live"));
+        rt.shutdown(Duration::from_secs(5));
+        s
+    };
+    // The command ran once, in the first life. It must not run in the second.
+    wait_file(&marker);
+    std::fs::remove_file(&marker).unwrap();
+
+    let rt = rt_in(&d);
+    let out = rt.cold_restore();
+    assert_eq!(
+        out["restored"].as_array().unwrap().len(),
+        sessions.len(),
+        "{out}"
+    );
+    let got = continuity(&rt);
+    assert_eq!(got.len(), sessions.len());
+    assert!(got.iter().all(|(_, c)| c == "restored_layout"), "{got:?}");
+
+    let sum = rt.call("restore.summary", json!({})).unwrap();
+    assert_eq!(sum["tabs"], 2, "{sum}");
+    assert_eq!(sum["fresh_shells"], 2, "{sum}");
+    assert_eq!(sum["resumable_agents"], 0, "{sum}");
+    assert_eq!(sum["live"], 0, "{sum}");
+    assert_eq!(sum["nothing_rerun"], true);
+    // No saved command came back: the new shell is a login shell, not the old argv.
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!marker.exists(), "the old command was run again");
+    rt.shutdown(Duration::from_secs(5));
+}
+
+#[test]
+fn restored_pane_with_a_resume_record_is_unavailable_until_asked_and_then_restarted() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = common::unique_dir("continuity-agent");
+    let prog = d.join("prog");
+    let ran = d.join("ran.txt");
+    std::fs::write(
+        &prog,
+        format!(
+            "#!/bin/sh\necho started >> {}\nexec sleep 600\n",
+            ran.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&prog, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let prog_s = prog.display().to_string();
+    let cwd = std::fs::canonicalize(&d).unwrap().display().to_string();
+    let with_record = {
+        let rt = rt_in(&d);
+        let s = two_tabs(&rt, &["/bin/sh"]);
+        rt.call(
+            "resume.allow",
+            json!({"set": [{"exe": prog_s, "flags": []}]}),
+        )
+        .unwrap();
+        rt.call(
+            "resume.report",
+            json!({"session": s[0], "exe": prog_s, "cwd": cwd, "args": []}),
+        )
+        .unwrap();
+        rt.shutdown(Duration::from_secs(5));
+        s[0].clone()
+    };
+    let rt = rt_in(&d);
+    rt.cold_restore();
+    let got = continuity(&rt);
+    let of = |id: &str| got.iter().find(|(s, _)| s == id).unwrap().1.clone();
+    assert_eq!(of(&with_record), "agent_unavailable", "{got:?}");
+    assert_eq!(
+        got.iter().filter(|(_, c)| c == "restored_layout").count(),
+        1,
+        "{got:?}"
+    );
+    let sum: Value = rt.call("restore.summary", json!({})).unwrap();
+    assert_eq!(sum["resumable_agents"], 1, "{sum}");
+    assert_eq!(sum["fresh_shells"], 1, "{sum}");
+    assert_eq!(sum["live"], 0, "{sum}");
+    // Nothing started the program by itself.
+    assert!(!ran.exists(), "the program was started without a request");
+
+    // Only an explicit, confirmed request starts it; the pane is then a restarted shell.
+    let rec = rt.call("resume.list", json!({})).unwrap()[0]["record"].clone();
+    assert!(
+        rt.call("resume.run", json!({"record": rec, "session": with_record}))
+            .is_err()
+    );
+    rt.call(
+        "resume.run",
+        json!({"record": rec, "session": with_record, "confirm": true}),
+    )
+    .unwrap();
+    wait_file(&ran);
+    let got = continuity(&rt);
+    assert_eq!(of_in(&got, &with_record), "restarted_shell", "{got:?}");
+    rt.shutdown(Duration::from_secs(5));
+}
+
+/// Polls (30 s deadline, no fixed sleep) until the file exists.
+fn wait_file(p: &Path) {
+    let end = std::time::Instant::now() + Duration::from_secs(30);
+    while !p.exists() {
+        assert!(
+            std::time::Instant::now() < end,
+            "{} never appeared",
+            p.display()
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn of_in(got: &[(String, String)], id: &str) -> String {
+    got.iter().find(|(s, _)| s == id).unwrap().1.clone()
+}
+
+#[test]
+fn restore_off_leaves_nothing_restored_and_the_summary_says_so() {
+    let d = common::unique_dir("continuity-off");
+    {
+        let rt = rt_in(&d);
+        two_tabs(&rt, &["/bin/sh"]);
+        rt.shutdown(Duration::from_secs(5));
+    }
+    let rt = rt_in(&d);
+    rt.call(
+        "settings.set",
+        json!({"key": "core.restore", "value": "off"}),
+    )
+    .unwrap();
+    let out = rt.cold_restore();
+    assert_eq!(out["restored"], json!([]), "{out}");
+    assert!(continuity(&rt).is_empty());
+    let sum = rt.call("restore.summary", json!({})).unwrap();
+    assert_eq!(sum["restore_setting"], "off", "{sum}");
+    assert_eq!(sum["fresh_shells"], 0);
+    rt.shutdown(Duration::from_secs(5));
+}

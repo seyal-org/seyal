@@ -186,6 +186,7 @@ pub(super) const IDEMPOTENCY: &[(Idempotency, &[&str])] = &[
             "sidebar.rows",
             "skill.get",
             "skill.topics",
+            "restore.summary",
             "state.info",
             "tab.get",
             "tab.list",
