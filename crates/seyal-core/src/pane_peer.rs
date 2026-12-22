@@ -693,7 +693,7 @@ mod tests {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::new({
             let entered = Arc::clone(&entered);
-            move |_| {
+            move |_, _| {
                 entered.wait();
                 let _ = resume_rx
                     .lock()

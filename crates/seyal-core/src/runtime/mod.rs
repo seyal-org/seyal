@@ -108,7 +108,7 @@ pub struct Runtime {
     pub(crate) sessions: crate::lockrank::Ranked<HashMap<String, Arc<Session>>>,
     /// Sessions removed from the public table whose child has not yet been confirmed exited.
     /// Peer classification preserves their restriction; creation counts these against the session
-    /// cap until cleanup confirms exit.
+    /// cap while their child is alive; the supervisor sweep drops them once it has exited.
     pub(crate) closing_sessions: Mutex<HashMap<String, Vec<Arc<Session>>>>,
     pub(crate) requests: Mutex<crate::requests::Requests>,
     pub(crate) pane_tree: crate::lockrank::Ranked<crate::pane_spawn::Tree>,
@@ -182,7 +182,7 @@ pub(crate) type SessionStartHook =
     Arc<dyn Fn(&Runtime, SessionStartCheckpoint, Option<i32>) + Send + Sync>;
 
 #[cfg(test)]
-pub(crate) type SessionEndHook = Arc<dyn Fn(&str) + Send + Sync>;
+pub(crate) type SessionEndHook = Arc<dyn Fn(&Runtime, &str) + Send + Sync>;
 
 #[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -648,6 +648,19 @@ impl Runtime {
             .clone();
         if let Some(hook) = hook {
             hook(self, point, pid);
+        }
+    }
+
+    /// Runs after an ended or replaced process is published as closing, before it is signalled.
+    #[cfg(test)]
+    pub(crate) fn checkpoint_session_end(&self, id: &str) {
+        let hook = self
+            .session_end_checkpoint
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        if let Some(hook) = hook {
+            hook(self, id);
         }
     }
 

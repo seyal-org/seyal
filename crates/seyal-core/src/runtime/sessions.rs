@@ -57,12 +57,21 @@ impl Runtime {
         &self,
         active: &std::collections::HashMap<String, Arc<Session>>,
     ) -> usize {
-        let closing = self.closing_sessions.locked();
+        // A closing session whose child has exited holds no process: it only waits for the
+        // supervisor sweep to drop it, so it must not refuse a new session in the meantime.
+        // Copy the entries first so the child check runs without the closing table held.
+        let closing: Vec<Arc<Session>> = self
+            .closing_sessions
+            .locked()
+            .values()
+            .flatten()
+            .cloned()
+            .collect();
         active.len()
             + closing
-                .values()
-                .map(|sessions| sessions.len())
-                .sum::<usize>()
+                .iter()
+                .filter(|session| session.exit_info().is_none())
+                .count()
     }
 
     /// Why `action` cannot do anything right now because of what exists (not who asks): a
@@ -593,6 +602,8 @@ impl Runtime {
         drop(tokens);
         drop(m);
         if let Some(old) = replaced {
+            #[cfg(test)]
+            self.checkpoint_session_end(id);
             old.terminate();
             drop(old);
         }
@@ -702,14 +713,8 @@ impl Runtime {
             (ended, retired)
         };
         #[cfg(test)]
-        if ended.is_some()
-            && let Some(checkpoint) = self
-                .session_end_checkpoint
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .clone()
-        {
-            checkpoint(id);
+        if ended.is_some() {
+            self.checkpoint_session_end(id);
         }
         if let Some(session) = &ended {
             session.terminate();
@@ -1141,5 +1146,81 @@ mod tests {
         );
         let _ = rt.shutdown(Duration::from_secs(1));
         let _ = crate::test_support::remove_own(&dir);
+    }
+
+    #[test]
+    fn replacing_a_live_session_is_capped_and_keeps_the_old_process_closing_until_it_exits() {
+        let rt = Runtime::new();
+        let created = rt
+            .call("pane.new", json!({"argv":["/bin/sh","-c","exec sleep 300"]}))
+            .unwrap();
+        let session = created["session"].as_str().unwrap().to_string();
+        rt.st.meta.locked().get_mut(&session).unwrap().origin = Some("restored");
+        let filler = rt
+            .call("session.create", json!({"argv":["/bin/sh","-c","exec sleep 300"]}))
+            .unwrap()["session"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let filler = rt.session(&filler).unwrap();
+        let old = rt.session(&session).unwrap();
+        let resume = json!({"session":session,"argv":["/bin/sh","-c","exec sleep 300"]});
+
+        // Reach the cap with live closing entries; spawning 256 real children would be slow.
+        let padding = MAX_SESSIONS - rt.occupied_session_count();
+        rt.closing_sessions
+            .locked()
+            .insert("cap-padding".into(), vec![Arc::clone(&filler); padding]);
+        assert_eq!(rt.occupied_session_count(), MAX_SESSIONS);
+        let refused = rt.call("session.resume", resume.clone()).unwrap_err();
+        assert_eq!(refused.code, "busy");
+        assert!(Arc::ptr_eq(&rt.session(&session).unwrap(), &old));
+        assert!(old.exit_info().is_none(), "a refused replacement ended the live child");
+        assert!(!rt.closing_sessions.locked().contains_key(&session));
+
+        rt.closing_sessions.locked().remove("cap-padding");
+        // The supervisor sweep may drop the entry as soon as the killed child exits, so observe
+        // the closing table just before the old process is signalled.
+        let published = Arc::new(std::sync::Mutex::new(None));
+        *rt.session_end_checkpoint
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::new({
+            let published = Arc::clone(&published);
+            let old = Arc::clone(&old);
+            move |rt: &Runtime, id: &str| {
+                let held = rt
+                    .closing_sessions
+                    .locked()
+                    .get(id)
+                    .is_some_and(|closing| closing.iter().any(|s| Arc::ptr_eq(s, &old)));
+                *published
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                    Some((held, old.exit_info().is_none()));
+            }
+        }));
+        rt.call("session.resume", resume).unwrap();
+        *rt.session_end_checkpoint
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        assert!(!Arc::ptr_eq(&rt.session(&session).unwrap(), &old));
+        assert_eq!(
+            *published
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+            Some((true, true)),
+            "the live replaced process must be closing before it is signalled"
+        );
+
+        let until = Instant::now() + Duration::from_secs(60);
+        while old.exit_info().is_none() {
+            assert!(Instant::now() < until, "replaced child did not exit");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        // Before the sweep drops it, an exited closing entry no longer takes a slot.
+        assert_eq!(rt.occupied_session_count(), rt.sessions.locked().len());
+        rt.sweep_closing_sessions();
+        assert!(!rt.closing_sessions.locked().contains_key(&session));
+        let _ = rt.shutdown(Duration::from_secs(1));
     }
 }
