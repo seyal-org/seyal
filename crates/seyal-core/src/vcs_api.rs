@@ -161,6 +161,9 @@ pub(crate) fn call(rt: &Arc<Runtime>, method: &str, p: Value) -> CallResult {
             let a: Repo = params(p)?;
             vcs::worktree::remove(&a.repo, need(&a.name, "name")?, a.force).map_err(ge)
         }
+        "changes.get" if p["path"].is_string() && p["agent"].is_string() => {
+            Err(err("invalid_params", "give path or agent, not both"))
+        }
         // One agent's repositories (`agent` without `path`): its home first, then the others it
         // entered, each read like a single `changes.get` but without the diff text.
         "changes.get" if p["path"].is_null() && p["agent"].is_string() => {

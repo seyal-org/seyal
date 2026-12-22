@@ -97,6 +97,14 @@ fn a_headless_reader_sees_the_home_and_the_repositories_entered_once_each() {
         assert_eq!(r["changes"]["files"][0]["path"], "a.txt", "{all}");
         assert!(r["changes"]["diff"].is_null(), "no diff text: {all}");
     }
+    let both = rt
+        .call(
+            "changes.get",
+            json!({"agent": "mover", "path": canon(&home)}),
+        )
+        .unwrap_err();
+    assert_eq!(both.code, "invalid_params");
+    assert_eq!(both.message, "give path or agent, not both");
     let _ = std::fs::remove_file(&link);
     let _ = common::remove_own(&home);
     let _ = common::remove_own(&away);
