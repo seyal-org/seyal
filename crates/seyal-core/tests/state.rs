@@ -354,11 +354,17 @@ fn state_schema_migrates_old_files_with_backup_and_rolls_back() {
         now["schema"], 3,
         "migrated file is rewritten in the new format"
     );
-    assert_eq!(now["model"], v3["model"], "no layout data lost");
-    assert_eq!(
-        rt.call("layout.get", json!({})).unwrap()["model"],
-        v3["model"]
-    );
+    // Only the id counter may differ: a restart resumes above the reserved id block (#525,
+    // `layout-id-hwm`), so ids the earlier run may have issued are skipped.
+    let same_but_next = |live: &Value| {
+        let (mut live, mut saved) = (live.clone(), v3["model"].clone());
+        assert!(live["next"].as_u64() >= saved["next"].as_u64(), "{live}");
+        live["next"] = json!(0);
+        saved["next"] = json!(0);
+        assert_eq!(live, saved, "no layout data lost");
+    };
+    same_but_next(&now["model"]);
+    same_but_next(&rt.call("layout.get", json!({})).unwrap()["model"]);
 
     // Roll back for an older build: the old bytes come back and saving is frozen.
     let r = rt.call("state.rollback", json!({})).unwrap();

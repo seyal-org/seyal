@@ -251,12 +251,12 @@ type R<T> = Result<T, LayoutError>;
 impl LayoutError {
     /// The reply for this error: the one mapping every caller uses.
     pub(crate) fn into_error(self) -> crate::proto::ErrorBody {
-        let (code, m) = match self {
-            LayoutError::NotFound(m) => ("not_found", m),
-            LayoutError::Invalid(m) => ("invalid_params", m),
-            LayoutError::Unavailable(m) => ("unavailable", m),
-        };
-        crate::runtime::err(code, m)
+        use crate::runtime::err;
+        match self {
+            LayoutError::NotFound(m) => err("not_found", m),
+            LayoutError::Invalid(m) => err("invalid_params", m),
+            LayoutError::Unavailable(m) => err("unavailable", m),
+        }
     }
 }
 
