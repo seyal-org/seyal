@@ -2,6 +2,7 @@
 
 use std::{
     cell::{Cell as Cell_, RefCell},
+    collections::HashMap,
     rc::Rc,
 };
 
@@ -347,25 +348,29 @@ impl VtEngine {
 
 impl VtEngine {
     /// The images in view, lowest layer first. `runs` are the Unicode placeholder cells on screen,
-    /// each drawn as the slice of its image they stand for, above the text.
+    /// each drawn as the slice of its image they stand for, below the text.
     fn placements(&mut self, runs: &[placeholder::Run]) -> Result<Vec<ImagePlacement>> {
         let graphics = self.terminal.kitty_graphics()?;
         if graphics.generation()? == 0 {
             return Ok(Vec::new());
         }
         let mut out = Vec::new();
-        // The grid (`c`, `r`) each virtual placement asked for: (image, placement) -> (cols, rows).
-        let mut grids: Vec<(u32, u32, u32, u32)> = Vec::new();
+        // The grid (`c`, `r`) each virtual placement asked for, by (image, placement), and the
+        // first one seen for each image (what a run with no placement id uses). Hash maps keep
+        // this linear however many placements a program makes.
+        let mut grids: HashMap<(u32, u32), (u32, u32)> = HashMap::new();
+        let mut first_grid: HashMap<u32, (u32, u32)> = HashMap::new();
         for layer in [Layer::BelowBg, Layer::BelowText, Layer::AboveText] {
             let mut placements = self.placements.update(&graphics)?;
             placements.set_layer(layer)?;
             while let Some(p) = placements.next() {
                 let id = p.image_id()?;
                 if p.is_virtual()? {
-                    let key = (id, p.placement_id()?);
-                    if !grids.iter().any(|g| (g.0, g.1) == key) {
-                        grids.push((key.0, key.1, p.columns()?, p.rows()?));
-                    }
+                    // The binding gives the id whatever its kind, so a placement made without
+                    // `p=` (an internal id) can also be named by a run's underline colour.
+                    let grid = (p.columns()?, p.rows()?);
+                    grids.entry((id, p.placement_id()?)).or_insert(grid);
+                    first_grid.entry(id).or_insert(grid);
                     continue;
                 }
                 let Some(image) = graphics.image(id) else {
@@ -405,9 +410,12 @@ impl VtEngine {
                 continue;
             };
             // A placement id picks that placement; without one, the image's first virtual one.
-            let Some(&(_, _, cols, rows)) = grids.iter().find(|g| {
-                g.0 == run.image_id && (run.placement_id == 0 || g.1 == run.placement_id)
-            }) else {
+            let grid = if run.placement_id == 0 {
+                first_grid.get(&run.image_id)
+            } else {
+                grids.get(&(run.image_id, run.placement_id))
+            };
+            let Some(&(cols, rows)) = grid else {
                 continue;
             };
             let (width, height) = (image.width()?, image.height()?);
@@ -438,7 +446,9 @@ impl VtEngine {
                 cols: run.width,
                 rows: 1,
                 source: d.source,
-                z: 0,
+                // Below the text, as the cells' own glyphs would be: a cursor or underline on a
+                // placeholder cell stays visible.
+                z: -1,
             });
         }
         Ok(out)

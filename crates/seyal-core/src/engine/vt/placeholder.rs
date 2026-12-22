@@ -190,15 +190,19 @@ pub(super) fn default_grid(
 /// Where `run` lands. `None` when the slice lies outside the picture (a program that prints more
 /// cells than the grid holds) or a size is zero.
 pub(super) fn draw(run: &Run, s: Sizes) -> Option<Drawn> {
-    if [
-        s.image_width,
-        s.image_height,
-        s.grid_cols,
-        s.grid_rows,
-        s.cell_width,
-        s.cell_height,
-    ]
-    .contains(&0)
+    // A grid wider or taller than `u16::MAX` cells is refused, as is any zero size.
+    let limit = u32::from(u16::MAX);
+    if s.grid_cols > limit
+        || s.grid_rows > limit
+        || [
+            s.image_width,
+            s.image_height,
+            s.grid_cols,
+            s.grid_rows,
+            s.cell_width,
+            s.cell_height,
+        ]
+        .contains(&0)
     {
         return None;
     }
@@ -270,10 +274,10 @@ pub(super) fn draw(run: &Run, s: Sizes) -> Option<Drawn> {
     } else {
         src_x -= x_off;
     }
-    if src_w <= 0.0 || src_h <= 0.0 || dest_w < 1.0 || dest_h < 1.0 {
+    let px = |v: f64| v.round().max(0.0) as u32;
+    if src_w <= 0.0 || src_h <= 0.0 || px(dest_w) == 0 || px(dest_h) == 0 {
         return None;
     }
-    let px = |v: f64| v.round().max(0.0) as u32;
     Some(Drawn {
         x_offset: px(dest_x * x_scale),
         y_offset: px(dest_y * y_scale),
@@ -400,6 +404,23 @@ mod tests {
     fn zero_sizes_and_runs_outside_the_grid_draw_nothing() {
         assert!(draw(&run(0, 0, 1), sizes(0, 2, 2, 2)).is_none());
         assert!(draw(&run(5, 0, 1), sizes(16, 32, 2, 2)).is_none());
+    }
+
+    #[test]
+    fn absurd_sizes_draw_nothing_and_never_panic() {
+        assert!(draw(&run(0, 0, 1), sizes(16, 32, u32::MAX, 2)).is_none());
+        assert!(draw(&run(0, 0, 1), sizes(16, 32, 2, 70_000)).is_none());
+        let mut huge = run(u32::MAX, u32::MAX, u32::MAX);
+        huge.width = u32::MAX;
+        assert!(draw(&huge, sizes(u32::MAX, u32::MAX, 65_535, 65_535)).is_none());
+        let _ = draw(&run(0, 0, 1), sizes(u32::MAX, 1, 1, 1));
+    }
+
+    #[test]
+    fn a_sliver_under_one_pixel_is_kept_when_it_rounds_to_a_pixel() {
+        // 1x1 px image in 3 cells of 8 px: 8 px wide in the middle cell, and edge cells are bars.
+        let d = draw(&run(1, 0, 1), sizes(3, 1, 3, 1)).unwrap();
+        assert!(d.width >= 1 && d.height >= 1);
     }
 
     #[test]

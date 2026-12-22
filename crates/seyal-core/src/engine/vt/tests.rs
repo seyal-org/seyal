@@ -580,9 +580,33 @@ fn unicode_placeholder_cells_draw_the_slice_of_their_image_and_show_no_text() {
     assert_eq!(bottom.source, [0, 1, 2, 1]);
     // The pixels are the image's own.
     assert_eq!(&e.image(7).unwrap().rgba[..4], &[255, 0, 0, 255]);
-    // Scrolled off the screen, the image goes with its text.
+    // Erasing the screen takes the image with its text.
     e.feed(b"\x1b[2J\x1b[H");
     assert!(e.screen().unwrap().images.is_empty());
+}
+
+#[test]
+fn unicode_placeholders_scroll_with_their_rows_and_hostile_ones_do_nothing_harmful() {
+    let mut e = VtEngine::new(20, 4).unwrap();
+    e.set_cell_size(8, 16).unwrap();
+    e.feed(b"\x1b_Ga=T,U=1,i=7,f=24,s=2,v=2,c=2,r=2,q=2;/wAAAP8AAAD/////\x1b\\");
+    let (p, r0, c1) = ('\u{10EEEE}', '\u{0305}', '\u{030D}');
+    // Row 0 of the image on the last screen line, then output that scrolls it up one line.
+    e.feed(b"\r\n\r\n\r\n");
+    e.feed(format!("\x1b[38;5;7m{p}{r0}{r0}{p}{r0}{c1}\x1b[m").as_bytes());
+    assert_eq!(e.screen().unwrap().images[0].row, 3);
+    e.feed(b"\r\nmore");
+    assert_eq!(
+        e.screen().unwrap().images[0].row,
+        2,
+        "the slice moves with its text"
+    );
+    // An image id with no image, a placement that was never made, and a huge grid draw nothing.
+    e.feed("\x1b[H\x1b[38;5;99m\u{10EEEE}\u{0305}\u{0305}\x1b[m".as_bytes());
+    e.feed(b"\x1b_Ga=p,U=1,i=7,p=3,c=4294967295,r=4294967295,q=2\x1b\\");
+    e.feed("\x1b[2H\x1b[38;5;7m\x1b[58;5;3m\u{10EEEE}\u{0305}\u{0305}\x1b[m".as_bytes());
+    let s = e.screen().unwrap();
+    assert!(s.images.iter().all(|i| i.id == 7));
 }
 
 #[test]
