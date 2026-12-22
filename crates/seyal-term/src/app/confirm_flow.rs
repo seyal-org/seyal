@@ -110,6 +110,68 @@ impl App {
     }
 
     /// The question for an action the registry says needs confirmation.
+    /// Core asked before typing reaches protected panes (CONN-004): `tab.broadcast` turning on,
+    /// or `pane.multifocus` adding a pane. The card names each protected pane and its label;
+    /// accepting repeats the call Core returned with `confirm: true`. Returns whether it asked.
+    pub(super) fn ask_protected_broadcast(&mut self, action: &str, reply: &Value) -> bool {
+        let Some(panes) = reply["protected_panes"]
+            .as_array()
+            .filter(|p| !p.is_empty())
+        else {
+            return false;
+        };
+        if reply["needs_confirm"] != true || !reply["params"].is_object() {
+            return false;
+        }
+        let rows: Vec<(String, String)> = panes
+            .iter()
+            .map(|row| {
+                let pane = row["pane"].as_str().unwrap_or_default();
+                let label = super::environment_tag::parse(&row["environment"])
+                    .map_or_else(|| "protected".to_owned(), |tag| tag.words());
+                (
+                    format!("{} \u{b7} {label}", self.pane_title(pane)),
+                    String::new(),
+                )
+            })
+            .collect();
+        let n = rows.len();
+        let lead = if n == 1 {
+            "Everything you type will also go to this protected pane.".to_owned()
+        } else {
+            format!("Everything you type will also go to these {n} protected panes.")
+        };
+        self.pending_action = None;
+        self.param_fields.clear();
+        self.param_values.clear();
+        self.confirm = Some(confirm::Confirm {
+            title: "Send typing to protected panes?".to_owned(),
+            subject: String::new(),
+            detail: lead.clone(),
+            agents: None,
+            action: action.to_owned(),
+            params: reply["params"].clone(),
+            label: "Broadcast".to_owned(),
+            focus: 0,
+            remember: None,
+            dont_ask: false,
+            confirm_value: Some(Value::Bool(true)),
+            rich: Some(confirm::Rich {
+                lead,
+                rows,
+                note: Some("Broadcast stays on until you turn it off.".to_owned()),
+                typed: None,
+            }),
+        });
+        self.announce(format!(
+            "Send typing to protected panes? {n} protected pane{}",
+            if n == 1 { "" } else { "s" }
+        ));
+        self.set_overlay(Overlay::Confirm);
+        self.force_dirty = true;
+        true
+    }
+
     pub(super) fn open_generic_confirm(&mut self, name: &str, params: Value) {
         self.pending_action = None;
         self.param_fields.clear();

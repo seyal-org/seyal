@@ -227,11 +227,12 @@ impl Runtime {
                             LayoutError::Invalid(m) => err("invalid_state", m),
                             e => e.into_error(),
                         })?;
-                    let protected = preview.map(|panes| self.protected_panes(&panes));
-                    if let Some(protected) = protected.filter(|p| !p.is_empty()) {
+                    let (tab, panes) = preview;
+                    let protected = self.protected_panes(&panes);
+                    if !protected.is_empty() {
                         return Ok(Self::protected_broadcast_question(
                             protected,
-                            "repeat with confirm:true to send typing to these protected panes too",
+                            json!({"tab": tab, "on": true}),
                         ));
                     }
                 }

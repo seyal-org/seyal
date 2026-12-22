@@ -137,7 +137,7 @@ impl Runtime {
                     if after.len() > 1 && !protected.is_empty() {
                         return Ok(Flow::Settled(Self::protected_broadcast_question(
                             protected,
-                            "repeat with confirm:true to send typing to these protected panes too",
+                            json!({"pane": a.pane, "selected": true}),
                         )));
                     }
                 }
