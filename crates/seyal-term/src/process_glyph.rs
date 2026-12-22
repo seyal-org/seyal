@@ -44,7 +44,7 @@ const HEX: [Stroke; 6] = [
 
 /// The glyph names the manifest can use.
 #[cfg(test)]
-pub(crate) const GLYPHS: [&str; 35] = [
+pub(crate) const GLYPHS: [&str; 33] = [
     "shell",
     "git",
     "build",
@@ -70,16 +70,14 @@ pub(crate) const GLYPHS: [&str; 35] = [
     "cloud",
     "container",
     "run",
-    "claude",
-    "codex",
-    "copilot",
-    "cursor",
-    "opencode",
-    "gemini",
-    "amp",
-    "droid",
-    "pi",
-    "bob",
+    "arch",
+    "chevrons",
+    "rings",
+    "brackets",
+    "pillars",
+    "zigzag",
+    "diamond",
+    "legs",
 ];
 
 fn strokes(name: &str) -> Vec<Stroke> {
@@ -131,10 +129,12 @@ fn strokes(name: &str) -> Vec<Stroke> {
             Line(2.5, 8.0, 6.7, 6.7),
             Line(6.7, 6.7, 8.0, 2.5),
         ],
-        // The marks of the built-in agent kinds: original geometric shapes, each a different
-        // silhouette so the tile never relies on its colour alone. Not any vendor's artwork.
+        // The marks the shipped icon list gives the built-in agent kinds: plain geometric shapes
+        // named for what they are, each a different silhouette so the tile never relies on its
+        // colour alone. Drawn for Seyal, not any vendor's artwork; which kind uses which is data
+        // in `process_icons.txt`.
         // An arch over a baseline.
-        "claude" => {
+        "arch" => {
             let mut v = arc(8.0, 9.0, 5.0, 180.0, 360.0, 8);
             v.extend([
                 Line(3.0, 9.0, 3.0, 13.0),
@@ -145,28 +145,20 @@ fn strokes(name: &str) -> Vec<Stroke> {
             v
         }
         // Two nested angle brackets, pointing on.
-        "codex" => vec![
+        "chevrons" => vec![
             Line(3.0, 4.0, 7.0, 8.0),
             Line(7.0, 8.0, 3.0, 12.0),
             Line(8.5, 4.0, 12.5, 8.0),
             Line(12.5, 8.0, 8.5, 12.0),
         ],
         // Two rings side by side, joined.
-        "copilot" => vec![
+        "rings" => vec![
             Ring(5.0, 8.0, 2.6),
             Ring(11.0, 8.0, 2.6),
             Line(7.6, 8.0, 8.4, 8.0),
         ],
-        // A pointer arrow with a tail.
-        "cursor" => vec![
-            Line(4.0, 3.0, 4.0, 12.5),
-            Line(4.0, 12.5, 7.0, 9.8),
-            Line(7.0, 9.8, 11.5, 9.8),
-            Line(11.5, 9.8, 4.0, 3.0),
-            Line(8.5, 11.5, 11.0, 14.0),
-        ],
         // Square brackets round a dot.
-        "opencode" => vec![
+        "brackets" => vec![
             Line(6.0, 3.0, 3.5, 3.0),
             Line(3.5, 3.0, 3.5, 13.0),
             Line(3.5, 13.0, 6.0, 13.0),
@@ -176,7 +168,7 @@ fn strokes(name: &str) -> Vec<Stroke> {
             Ring(8.0, 8.0, 0.9),
         ],
         // Twin pillars with serifs.
-        "gemini" => vec![
+        "pillars" => vec![
             Line(3.5, 3.0, 7.5, 3.0),
             Line(5.5, 3.0, 5.5, 13.0),
             Line(3.5, 13.0, 7.5, 13.0),
@@ -185,36 +177,26 @@ fn strokes(name: &str) -> Vec<Stroke> {
             Line(8.5, 13.0, 12.5, 13.0),
         ],
         // A zigzag wave.
-        "amp" => vec![
+        "zigzag" => vec![
             Line(2.5, 10.5, 5.0, 5.0),
             Line(5.0, 5.0, 8.0, 11.0),
             Line(8.0, 11.0, 10.5, 4.5),
             Line(10.5, 4.5, 13.5, 9.5),
         ],
-        // A rounded head with two eyes and two antennae.
-        "droid" => vec![
-            Rect(3.5, 6.0, 9.0, 7.0, 2.5),
-            Line(5.5, 3.0, 6.5, 5.0),
-            Line(10.5, 3.0, 9.5, 5.0),
-            Ring(6.0, 9.5, 0.6),
-            Ring(10.0, 9.5, 0.6),
+        // A diamond with a dot at its centre.
+        "diamond" => vec![
+            Line(8.0, 2.5, 13.5, 8.0),
+            Line(13.5, 8.0, 8.0, 13.5),
+            Line(8.0, 13.5, 2.5, 8.0),
+            Line(2.5, 8.0, 8.0, 2.5),
+            Ring(8.0, 8.0, 1.1),
         ],
         // A bar on two legs.
-        "pi" => vec![
+        "legs" => vec![
             Line(3.0, 4.5, 13.0, 4.5),
             Line(6.0, 4.5, 5.5, 13.0),
             Line(10.5, 4.5, 10.5, 12.0),
             Line(10.5, 12.0, 12.0, 13.0),
-        ],
-        // A float on a wave.
-        "bob" => vec![
-            Ring(8.0, 5.5, 2.5),
-            Line(8.0, 8.0, 8.0, 9.5),
-            Line(2.5, 12.5, 4.5, 10.5),
-            Line(4.5, 10.5, 6.5, 12.5),
-            Line(6.5, 12.5, 8.5, 10.5),
-            Line(8.5, 10.5, 10.5, 12.5),
-            Line(10.5, 12.5, 13.5, 10.0),
         ],
         "test" => vec![
             Line(6.0, 2.5, 10.0, 2.5),

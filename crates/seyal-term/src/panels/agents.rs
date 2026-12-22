@@ -878,17 +878,25 @@ fn draw_row(
     });
 }
 
+/// The tile token of an agent kind: the kind's own name when `manifest` has an entry for it, else
+/// the common agent glyph.
+pub(super) fn kind_tile(manifest: &crate::app::process_manifest::Manifest, kind: &str) -> String {
+    let kind = kind.to_lowercase();
+    if manifest.lookup(&kind).is_some() {
+        kind
+    } else {
+        format!("{}agent", crate::app::process_manifest::GLYPH_TOKEN)
+    }
+}
+
 /// The tile an agent row shows: its pane's tile, as the sidebar row and inbox resolve it, else its
 /// name. A program the icon list does not know is still an agent, so it gets the agent glyph, not
 /// the generic run tile.
 pub(super) fn agent_tile(state: &PanelsState, agent: &AgentNode) -> String {
-    // The kind Core reports picks the icon, from the icon manifest (a kind in no entry falls
-    // through to the program, then to the one common agent glyph).
-    if let Some(kind) = agent.kind.as_deref().map(str::to_lowercase)
-        && crate::app::process_manifest::icon_for(&kind).glyph
-            != crate::app::process_manifest::UNKNOWN_GLYPH
-    {
-        return kind;
+    // The kind Core reports picks the icon from the icon manifest. A kind the manifest does not
+    // name is still an agent: it gets the one common agent glyph, whatever its pane runs.
+    if let Some(kind) = agent.kind.as_deref().filter(|kind| !kind.is_empty()) {
+        return kind_tile(&crate::app::process_manifest::installed(), kind);
     }
     let token = agent
         .place

@@ -1645,47 +1645,57 @@ fn processes_are_only_what_agents_started_grouped_by_agent_with_shells_folded() 
 
 #[test]
 fn each_agent_kind_has_its_own_icon_from_data_and_unknown_kinds_share_one() {
-    let state = agents_across_tabs();
-    let tile = |kind: &str| {
-        let agent = AgentNode {
-            kind: Some(kind.into()),
-            name: "zz".into(),
-            title: "Zz".into(),
-            place: None,
-            ..state.activity.agents[0].clone()
-        };
-        let mut state = agents_across_tabs();
-        state.rows.clear();
-        super::agents::agent_tile(&state, &agent)
-    };
+    use crate::app::process_manifest::Manifest;
+    let shipped = Manifest::shipped();
     let kinds = [
-        "claude", "codex", "copilot", "cursor", "opencode", "gemini", "amp", "droid", "pi", "bob",
+        "claude", "codex", "copilot", "opencode", "gemini", "amp", "droid", "pi",
     ];
-    let icons: Vec<_> = kinds
-        .iter()
-        .map(|k| crate::app::process_manifest::icon_for(&tile(k)))
-        .collect();
-    let glyphs: std::collections::HashSet<_> = icons.iter().map(|i| i.glyph.clone()).collect();
+    let glyph = |m: &Manifest, kind: &str| {
+        m.lookup(&super::agents::kind_tile(m, kind).to_lowercase())
+            .map(|icon| icon.glyph)
+    };
+    let glyphs: std::collections::HashSet<_> =
+        kinds.iter().filter_map(|k| glyph(&shipped, k)).collect();
     assert_eq!(
         glyphs.len(),
         kinds.len(),
         "a distinct glyph per kind, not only a hue"
     );
-    // Kinds in no manifest line, whatever their name, share the one common agent glyph.
-    let (a, b) = (tile("someone-elses-agent"), tile("custom"));
-    assert_eq!(a, b);
-    assert_eq!(crate::app::process_manifest::icon_for(&a).glyph, "agent");
-    // A user line in `ui.process_icons` re-icons a kind, or gives a new kind its own mark.
-    crate::app::process_manifest::install("go #112233 claude; python #445566 mykind");
-    assert_eq!(
-        crate::app::process_manifest::icon_for(&tile("claude")).glyph,
-        "go"
+    assert!(
+        glyphs
+            .iter()
+            .all(|g| !["agent", "run"].contains(&g.as_str())),
+        "none of them is the common glyph"
     );
-    assert_eq!(
-        crate::app::process_manifest::icon_for(&tile("mykind")).glyph,
-        "python"
+    // Kinds in no line share the one common agent glyph: a name no entry has, and the names of
+    // editors that are not Core agent kinds.
+    for kind in ["someone-elses-agent", "custom", "cursor", "bob"] {
+        assert_eq!(
+            super::agents::kind_tile(&shipped, kind),
+            format!("{}agent", crate::app::process_manifest::GLYPH_TOKEN),
+            "{kind}"
+        );
+    }
+    // A user line re-icons a kind or gives a new kind a mark: a local manifest, no global state.
+    let user = Manifest::with_user("go #112233 claude; python #445566 mykind");
+    assert_eq!(glyph(&user, "claude").as_deref(), Some("go"));
+    assert_eq!(glyph(&user, "mykind").as_deref(), Some("python"));
+}
+
+#[test]
+fn an_agent_of_an_unknown_kind_keeps_the_common_glyph_whatever_its_pane_runs() {
+    let mut state = agents_across_tabs();
+    let mut rows = state.rows.clone();
+    rows[0].tile = Some("node".into());
+    rows[0].process = Some("node".into());
+    state.replace_pane_rows(rows);
+    let mut agent = state.activity.agents[0].clone();
+    agent.kind = Some("mystery-kind".into());
+    assert!(
+        agent.place.is_some(),
+        "the agent has a pane whose tile is node"
     );
-    crate::app::process_manifest::install("");
+    assert_eq!(super::agents::agent_tile(&state, &agent), ":agent");
 }
 
 #[test]

@@ -1,7 +1,7 @@
 # Default process-icon manifest (docs/config.md, "Process icons").
 #
 # One entry per line: a glyph, a colour, then the programs it stands for.
-#   glyph    shell git build agent claude codex copilot cursor opencode gemini amp droid pi bob test logs folder bench node remote vm python go ruby java k8s
+#   glyph    shell git build agent arch chevrons rings brackets pillars zigzag diamond legs test logs folder bench node remote vm python go ruby java k8s
 #            editor db monitor cloud container run
 #   colour   #RRGGBB, the hue of the tile
 #   program  the bare executable name, lower case (no directory, no login dash, no extension);
@@ -29,18 +29,19 @@ bench   #e0538f  hyperfine perf criterion wrk
 agent   #8b5cf6  agent
 # One mark per built-in agent kind, keyed by the kind's name (what Core reports as the agent's
 # kind, and the program it runs), so an agent row, its pane and its tab show the same icon. The
-# marks are drawn by Seyal, not any vendor's artwork. To use other artwork, or a mark for another
-# kind, add a line for it in `ui.process_icons`; a kind in no line gets the common `agent` glyph.
-claude  #c46a3c  claude
-codex   #4a64d4  codex
-copilot #2d8fc4  copilot gh-copilot
-cursor  #6b7a8f  cursor cursor-agent
-opencode #2f9e8a opencode
-gemini  #cf5a93  gemini
-amp     #d0a02a  amp
-droid   #58a24b  droid
-pi      #7d6fc4  pi
-bob     #b9553f  bob
+# glyphs are plain shapes drawn for Seyal (arch, chevrons, rings, brackets, pillars, zigzag,
+# diamond, legs), not any vendor's artwork; the line below decides which kind uses which. To give
+# a kind another built-in glyph or hue, or a new kind a mark, add a line in `ui.process_icons`.
+# A kind in no line gets the common `agent` glyph. A kind named like a program that has its own
+# entry (`make`, `go`) gets that entry's glyph.
+arch    #c46a3c  claude
+chevrons #4a64d4 codex
+rings   #2d8fc4  copilot gh-copilot
+brackets #2f9e8a opencode
+pillars #cf5a93  gemini
+zigzag  #d0a02a  amp
+diamond #58a24b  droid
+legs    #7d6fc4  pi
 node    #5b9a3c  node npm npx yarn pnpm bun bunx deno
 remote  #64748b  ssh mosh telnet sftp scp
 vm      #64748b  qemu vagrant multipass
