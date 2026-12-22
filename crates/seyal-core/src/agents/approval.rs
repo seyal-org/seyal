@@ -431,8 +431,13 @@ impl Runtime {
             )
         });
         let rules = match self.rules_setting() {
-            Ok(r) => json!(r.iter().map(|r| json!({"id": r.id, "kind": r.kind, "rule": r.rule,
-                "root": r.root, "digest": r.digest, "decision": r.decision})).collect::<Vec<_>>()),
+            Ok(r) => {
+                let known = self.x_inner(|i| i.manifest.active.clone());
+                json!(r.iter().map(|r| json!({"id": r.id, "kind": r.kind, "rule": r.rule,
+                    "root": r.root, "digest": r.digest, "decision": r.decision,
+                    "matches_a_known_rule": r.rule.as_deref().is_none_or(|id| known.knows_rule(id, r.digest.as_deref()))}))
+                    .collect::<Vec<_>>())
+            }
             Err(e) => json!({"error": e}),
         };
         json!({"rules": rules, "grants": grants, "pending": pending, "decisions": records,
@@ -738,6 +743,25 @@ impl Runtime {
                 }
                 Ok(())
             }
+        }
+    }
+
+    /// The request a person answers for this blocked agent, so an orchestrator that cannot call
+    /// `agent.approvals` can still tell its user which one to answer.
+    pub(crate) fn add_blocked_request(&self, view: &mut Value) {
+        if view["lifecycle_state"] != "blocked" {
+            return;
+        }
+        let Some(session) = view["session"].as_str() else { return };
+        let id = self.x_inner(|i| {
+            i.approvals
+                .routes
+                .get(session)
+                .filter(|r| r.phase == Phase::Open)
+                .and_then(|r| r.request.clone())
+        });
+        if let Some(id) = id {
+            view["blocked_request"] = json!(id);
         }
     }
 

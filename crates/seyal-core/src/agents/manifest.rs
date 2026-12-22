@@ -1454,6 +1454,17 @@ impl Loaded {
         }
     }
 
+    /// Whether any kind (or the shared rules) has a blocked rule with this id (and digest).
+    pub fn knows_rule(&self, id: &str, digest: Option<&str>) -> bool {
+        let mut kinds: Vec<&str> = self.manifest.kinds.keys().map(String::as_str).collect();
+        kinds.push("generic");
+        kinds.into_iter().any(|k| {
+            self.manifest
+                .rules_for(k)
+                .any(|(_, r)| r.id == id && digest.is_none_or(|d| r.digest() == d))
+        })
+    }
+
     /// How many blocked rules of `kind` match `text`. More than one means the screen is
     /// ambiguous: it is attention for a person, never an automated answer.
     pub fn blocked_matches(&self, kind: &str, text: &str) -> usize {

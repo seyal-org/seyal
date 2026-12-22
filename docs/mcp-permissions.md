@@ -18,6 +18,8 @@ The MCP adapter holds the `mcp` profile (`crates/seyal-core/src/profiles.rs`, li
 
 **Isolation.** The adapter is the same OS user as Seyal: scopes and actions limit a well-behaved agent, they are not a sandbox (`isolation: same_uid_not_isolated`).
 
+**Approvals of child agents.** A routed agent prompt is answered only with `approve` (`request.answer`, `agent.answer`), and `request.cancel` on it needs `approve` too, so an agent cannot dismiss it. The `control` scope of the shared profile can still load detection rules with `agent.manifest_load`, but a rule that answers (keys), is marked `auto`, or removes or changes an existing blocked rule needs `approve`. Raw keys (`agent.keys`, `session.send_keys`, `input`) into a descendant's pane remain the documented same-user limit.
+
 ### Environment Variables
 
 The adapter respects:

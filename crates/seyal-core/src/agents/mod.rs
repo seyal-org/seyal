@@ -435,6 +435,7 @@ impl Runtime {
     pub(crate) fn x_view(self: &Arc<Self>, name: &str) -> CallResult {
         let mut view = self.agent_json(name, true, None)?;
         self.add_reported_turn(name, &mut view);
+        self.add_blocked_request(&mut view);
         Ok(view)
     }
 
@@ -452,6 +453,7 @@ impl Runtime {
     ) -> Result<(Value, StateEvidence), ErrorBody> {
         let (mut v, evidence) = self.agent_json_with_evidence(name, true, expected)?;
         self.add_reported_turn(name, &mut v);
+        self.add_blocked_request(&mut v);
         Ok((v, evidence))
     }
 

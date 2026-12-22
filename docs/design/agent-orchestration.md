@@ -101,21 +101,30 @@ grant. For `pty` children the answer uses the profile's approve/deny keys (`agen
 decision is logged with its decider.
 
 **Implemented for pane-started children (PTY, observed prompts).** Child = an agent with a spawn
-ancestor (`pane_tree`). One request per blocked prompt (session + fingerprint), kind `approve`, with
-a Core-written `review` (rule, confidence, keys available, ancestors, the redacted shown lines). The
-supervisor tick decides in order: `agents.approval_rules` (JSON text, person-only to change;
-`{id?, rule, kind?, root?, decision}`; an approving rule must name the manifest rule; an invalid
-list is ignored whole), then a live grant (`agent.grant {agent|session, rules, kinds?, decision?,
-expires_secs ≤ 3600, max_uses?}`, scope `approve`, bound to the holder's session and matched
-against the child's spawn ancestors, revocable with `{revoke}`), else the request waits for
-`request.answer` or `agent.answer`. An automatic *approve* needs a manifest rule with approve keys and
-confidence `high`; a *deny* needs deny keys; a prompt with no keys gets no request (attention in
-`agent.blocked`). Keys are typed only after re-sampling the same session and fingerprint, once;
-a changed prompt cancels its request. Rule and grant decisions are recorded decisions (no open
-request); person decisions answer the request. Records (`agent.approvals`, event `agent.approval`)
-hold agent, session, fingerprint, rule, choice, decider (`rule`/`grant`/`person` with id or client),
-request, outcome and the last shown lines. Limit: an orchestrator with `input` can still type raw
-keys into a descendant's pane (same-user limit, see mcp-permissions.md); routing does not sandbox.
+ancestor (`pane_tree`; an agent made by `agent.task` is covered only if it is also a spawn
+descendant, which routing checks, task budgets use `agent.parent`). One request per blocked prompt
+(session + digest of the redacted shown lines), kind `approve`, with a Core-written `review`. The
+shown lines are fixed when the route is made; the request, the stale check (re-sampled before any
+key), the answer and the decision record all use exactly them, so a changed command under an
+unchanged question is a different prompt. Every path (rule, grant, `request.answer`, `agent.answer`)
+claims the route under the state lock before typing, so a prompt is answered once; a send that is
+deferred (a person typing) or failed retries; keys that leave the same prompt on screen, or a lapsed
+request, open a new person request; a prompt that vanishes unanswered is recorded `prompt_gone`.
+Decided by, in order: `agents.approval_rules` (a consent key: held in the config file until a person
+approves; `{id?, rule, digest, kind?, root?, decision}`), then a live grant (`agent.grant {agent|session,
+rules:["id:digest"], kinds?, decision?, expires_secs ≤ 3600, max_uses?}`, scope `approve`, bound to the
+holder's session, revocable), else a person. **Automation is narrow:** the manifest rule must carry
+`auto: true` (author opt-in; loading it needs `approve`), `last_line` (anchored on the last screen
+line), be the only blocked rule matching the screen, have keys for the choice, and still have the
+digest the user rule or grant named. Anything else (including every built-in rule) is attention for a
+person. Notes: `root` and `kind` compare names the starter chose (`root` is a narrowing, not an
+authority: a pane can name its own child `lead`); rule and grant decisions are recorded decisions with
+no open request; the decision log is a 256-entry in-memory ring (lost on restart; `agent.approvals`
+returns the newest 16, `agent.approval` events carry each one); `request.cancel` on an agent prompt
+needs `approve`; the recorded decider is the connection's identity, not what the caller claims. Limit:
+an orchestrator with `input` can still type raw keys into a descendant's pane (same-user limit, see
+mcp-permissions.md); routing does not sandbox. `agent.get` of a blocked child carries
+`blocked_request`, since a pane token cannot call `agent.approvals`.
 
 ## Orchestrator onboarding (AGT-073)
 Any kind can orchestrate when it can (a) call Seyal and (b) knows how. (a) MCP registration from the

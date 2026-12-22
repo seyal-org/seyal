@@ -143,6 +143,9 @@ fn a_childs_prompt_is_one_request_and_only_a_person_answers_it() {
         let all = pending_for(&rt, &name);
         assert_eq!(all.len(), 1, "{kind}: one request per prompt: {all:?}");
         assert_eq!(all[0]["id"], req["id"]);
+        // The orchestrator, which cannot call agent.approvals, is told which request to point at.
+        let got = c.call("agent.get", json!({"agent": name})).unwrap();
+        assert_eq!(got["blocked_request"], req["id"], "{kind}: {got}");
         assert_eq!(req["review"]["rule"], "yn-prompt");
         assert!(req["detail"].as_str().unwrap().contains("proceed?"));
         // The orchestrator can neither answer nor grant nor change the rules.
@@ -365,6 +368,13 @@ fn a_rule_that_denies_and_a_rule_that_is_invalid() {
     assert!(!screen(&rt, "blanket").contains("GOT:"));
     let a = ok(&rt, "agent.approvals", json!({}));
     assert!(a["rules"]["error"].is_string(), "{a}");
+    // A rule naming a prompt rule nobody has is listed as matching nothing.
+    set_rules(
+        &rt,
+        json!([{"rule": "no-such-rule", "digest": "0000000000000000", "decision": "approve"}]),
+    );
+    let a = ok(&rt, "agent.approvals", json!({}));
+    assert_eq!(a["rules"][0]["matches_a_known_rule"], false, "{a}");
 }
 
 #[test]
