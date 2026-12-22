@@ -209,8 +209,8 @@ pub struct Model {
 }
 
 /// Records a durable id mark covering at least `need` (the highest id number an action needs)
-/// and returns the mark written, or why it could not.
-pub type IdReserve = std::sync::Arc<dyn Fn(u64) -> Result<u64, String> + Send + Sync>;
+/// and returns the mark written, or why it could not (`LayoutError::Unavailable`).
+pub type IdReserve = std::sync::Arc<dyn Fn(u64) -> Result<u64, LayoutError> + Send + Sync>;
 
 /// The highest id number a durable mark covers, and the hook that raises it. With no hook (no
 /// state directory) ids are issued freely. Not layout state: models compare equal whatever it is.
@@ -247,6 +247,18 @@ pub enum LayoutError {
 }
 
 type R<T> = Result<T, LayoutError>;
+
+impl LayoutError {
+    /// The reply for this error: the one mapping every caller uses.
+    pub(crate) fn into_error(self) -> crate::proto::ErrorBody {
+        let (code, m) = match self {
+            LayoutError::NotFound(m) => ("not_found", m),
+            LayoutError::Invalid(m) => ("invalid_params", m),
+            LayoutError::Unavailable(m) => ("unavailable", m),
+        };
+        crate::runtime::err(code, m)
+    }
+}
 
 /// Longest tab or workspace name, in bytes (a listing of many tabs must stay under a reply).
 pub const MAX_NAME: usize = 128;

@@ -24,11 +24,7 @@ fn answer(v: Value) -> Result<Flow, ErrorBody> {
 }
 
 pub(super) fn le(e: LayoutError) -> ErrorBody {
-    match e {
-        LayoutError::NotFound(m) => err("not_found", m),
-        LayoutError::Invalid(m) => err("invalid_params", m),
-        LayoutError::Unavailable(m) => err("unavailable", m),
-    }
+    e.into_error()
 }
 
 pub(crate) fn handles(method: &str) -> bool {

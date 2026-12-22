@@ -26,7 +26,10 @@ impl Model {
         if need <= self.ids.ceiling {
             return Ok(());
         }
-        let to = reserve(need).map_err(|why| unavailable(&why))?;
+        let to = reserve(need).map_err(|e| match e {
+            LayoutError::Unavailable(why) => unavailable(&why),
+            other => other,
+        })?;
         if to < need {
             return Err(unavailable("the id mark was not raised"));
         }
@@ -34,10 +37,26 @@ impl Model {
         Ok(())
     }
 
-    /// Makes sure the next `n` ids can be issued, before an action that needs them starts a
-    /// program or changes anything: a refusal then leaves no trace.
-    pub fn reserve_ids(&mut self, n: u64) -> R<()> {
+    /// Makes sure the next `n` ids can be issued; with the model lock held across, the action's
+    /// ids that follow cannot be refused (taken before anything changes or starts).
+    pub fn ensure_ids(&mut self, n: u64) -> R<()> {
         self.ids_left(n)
+    }
+
+    /// Issues a tab id and a pane id together, for an action that takes its ids before it starts
+    /// the pane's program: refused as a pair (nothing issued) when the mark cannot cover both.
+    /// The pane id is then held for the session (`hold_pane`) and the tab made with
+    /// `create_tab_held`; an id left unused is skipped, never issued again.
+    pub fn issue_tab_ids(&mut self) -> R<(String, String)> {
+        self.ids_left(2)?;
+        // The pane first, as when it was reserved at its program's start.
+        let pane = self.id("p")?;
+        Ok((self.id("t")?, pane))
+    }
+
+    /// Holds an id from `issue_tab_ids` for the pane that will be created for `session`.
+    pub(crate) fn hold_pane(&mut self, session: &str, pane: &str) {
+        self.reserved.insert(session.into(), pane.into());
     }
 
     /// From now on ids are issued only under a durable mark, raised through `reserve`. The ids
@@ -310,12 +329,39 @@ impl Model {
         default_name: &str,
         session: &str,
     ) -> R<(String, String)> {
+        self.create_tab_inner(workspace, name, default_name, session, None)
+    }
+
+    /// Like `create_tab_with_default`, with a tab id (and a held pane id) from `issue_tab_ids`.
+    pub(crate) fn create_tab_held(
+        &mut self,
+        workspace: &str,
+        name: Option<&str>,
+        default_name: &str,
+        session: &str,
+        tab_id: String,
+    ) -> R<(String, String)> {
+        self.create_tab_inner(workspace, name, default_name, session, Some(tab_id))
+    }
+
+    fn create_tab_inner(
+        &mut self,
+        workspace: &str,
+        name: Option<&str>,
+        default_name: &str,
+        session: &str,
+        tab_id: Option<String>,
+    ) -> R<(String, String)> {
         let label = name.unwrap_or(default_name);
         check_name(label)?;
         self.ws_mut(workspace)?;
         // Both ids or neither: a refusal leaves the model as it was.
-        self.ids_left(1 + self.pane_ids_needed(session))?;
-        let tab_id = self.id("t")?;
+        let new_ids = u64::from(tab_id.is_none()) + self.pane_ids_needed(session);
+        self.ids_left(new_ids)?;
+        let tab_id = match tab_id {
+            Some(id) => id,
+            None => self.id("t")?,
+        };
         let pane_id = self.pane_id_for(session)?;
         self.panes.push(Pane {
             id: pane_id.clone(),

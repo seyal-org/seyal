@@ -141,7 +141,10 @@ fn a_layout_id_is_not_issued_when_its_id_mark_could_not_be_written() {
         before,
         "a refused action changed the layout"
     );
-    assert!(!layout.exists(), "the layout was written without a durable id mark");
+    assert!(
+        !layout.exists(),
+        "the layout was written without a durable id mark"
+    );
     // Repaired: the mark is written first, then the id issued and the layout saved.
     std::fs::remove_dir(d.join("layout-id-hwm")).unwrap();
     rt.call("workspace.create", json!({"name": "two"})).unwrap();
@@ -156,8 +159,10 @@ fn a_layout_id_is_not_issued_when_its_id_mark_could_not_be_written() {
     );
 }
 
-/// #525: a workspace, tab or pane id handed out while its mark could not be written is never
-/// issued again after a crash, so a token limited to the old pane cannot reach a new one.
+/// #525 baseline repro. On main (3a5111cf6) this run handed out w1, p2 and t3 while the mark could
+/// not be written, crashed, and after the restart issued w1 again (a token limited to p2 could
+/// then reach a different pane). Now no id is handed out without a durable mark: the creation is
+/// refused, and the restarted service issues ids normally.
 #[test]
 fn a_layout_id_issued_while_its_mark_failed_is_never_reissued_after_restart() {
     let d = dir("f19-layout-reissue");
@@ -165,46 +170,37 @@ fn a_layout_id_issued_while_its_mark_failed_is_never_reissued_after_restart() {
     let rt = Runtime::with_state(Some(layout.clone()));
     // A directory where the mark file must go: every write of it fails.
     std::fs::create_dir(d.join("layout-id-hwm")).unwrap();
-    let mut seen = Vec::new();
-    if let Ok(w) = rt.call("workspace.create", json!({"name": "one"})) {
-        let ws = w["workspace"].as_str().unwrap().to_string();
-        seen.push(ws.clone());
-        if let Ok(t) = rt.call(
-            "tab.create",
-            json!({"workspace": ws, "argv": ["/bin/sh", "-c", "sleep 30"]}),
-        ) {
-            let pane = t["pane"].as_str().unwrap().to_string();
-            seen.push(t["tab"].as_str().unwrap().into());
-            seen.push(pane.clone());
-            rt.call(
-                "token.issue",
-                json!({"label": "old pane", "kind": "device", "subject": "phone",
-                       "scopes": ["read", "control"], "panes": [pane], "ttl_secs": 600}),
-            )
-            .unwrap();
-        }
-    }
-    // A crash: no shutdown, no layout and no mark on disk. Repaired, the service starts again.
+    let refused = rt
+        .call("workspace.create", json!({"name": "one"}))
+        .unwrap_err();
+    assert_eq!(refused.code, "unavailable", "{}", refused.message);
+    assert_eq!(
+        rt.model.locked().id_mark(),
+        0,
+        "an id was issued without its mark"
+    );
+    // A crash: no shutdown. Repaired, the service starts again and ids start above any mark.
     drop(rt);
     std::fs::remove_dir(d.join("layout-id-hwm")).unwrap();
     let again = Runtime::with_state(Some(layout));
     let w = again
         .call("workspace.create", json!({"name": "two"}))
         .unwrap();
-    let ws = w["workspace"].as_str().unwrap().to_string();
     let t = again
         .call(
             "tab.create",
-            json!({"workspace": ws, "argv": ["/bin/sh", "-c", "sleep 30"]}),
+            json!({"workspace": w["workspace"], "argv": ["/bin/sh", "-c", "sleep 30"]}),
         )
         .unwrap();
-    for id in [&w["workspace"], &t["tab"], &t["pane"]] {
-        let id = id.as_str().unwrap();
-        assert!(
-            !seen.iter().any(|s| s == id),
-            "{id} was issued before the crash and again after it (before: {seen:?})"
-        );
-    }
+    assert_eq!(
+        (
+            w["workspace"].as_str(),
+            t["pane"].as_str(),
+            t["tab"].as_str()
+        ),
+        (Some("w1"), Some("p2"), Some("t3")),
+        "the first ids after the refusal (nothing was handed out before it)"
+    );
 }
 
 fn frozen_stores(rt: &Arc<Runtime>) -> Vec<(String, String)> {

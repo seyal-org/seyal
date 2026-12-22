@@ -81,35 +81,41 @@ impl Runtime {
                     // One caller at a time: two clients switching to an empty slot get one shell.
                     static FIRST_SHELL: Mutex<()> = Mutex::new(());
                     let _one = FIRST_SHELL.locked();
-                    // Every id this may issue (workspace, tab, pane) first: a refusal changes nothing.
-                    {
+                    // Every id this issues (workspace, tab, pane) is taken under one model lock
+                    // before the shell starts: a refusal changes nothing and starts nothing.
+                    let (id, made, held) = {
                         let mut model = self.model.locked();
-                        let need = match model.workspaces.iter().find(|w| w.quick_slot == Some(a.slot)) {
+                        let need = match model
+                            .workspaces
+                            .iter()
+                            .find(|w| w.quick_slot == Some(a.slot))
+                        {
                             None => 3,
                             Some(w) if w.tabs.is_empty() => 2,
                             Some(_) => 0,
                         };
-                        model.reserve_ids(need).map_err(le)?;
-                    }
-                    let (id, made) = self
-                        .model
-                        .locked()
-                        .slot_workspace_or_create(a.slot)
-                        .map_err(le)?;
-                    let empty = self
-                        .model
-                        .locked()
-                        .workspaces
-                        .iter()
-                        .find(|w| w.id == id)
-                        .is_some_and(|w| w.tabs.is_empty());
+                        model.ensure_ids(need).map_err(le)?;
+                        let (id, made) = model.slot_workspace_or_create(a.slot).map_err(le)?;
+                        let empty = model
+                            .workspaces
+                            .iter()
+                            .find(|w| w.id == id)
+                            .is_some_and(|w| w.tabs.is_empty());
+                        let held = if empty {
+                            Some(model.issue_tab_ids().map_err(le)?)
+                        } else {
+                            None
+                        };
+                        (id, made, held)
+                    };
                     let mut shell = Value::Null;
-                    if empty {
-                        let sid = self.new_session_for(&[], None, None, None, &[], PaneRef::New)?;
+                    if let Some((tab, pane)) = held {
+                        let sid =
+                            self.new_session_for(&[], None, None, None, &[], PaneRef::Held(&pane))?;
                         match self
                             .model
                             .locked()
-                            .create_tab_with_default(&id, None, "shell", &sid)
+                            .create_tab_held(&id, None, "shell", &sid, tab)
                         {
                             Ok((t, p)) => shell = json!({"tab": t, "pane": p, "session": sid}),
                             Err(e) => {
@@ -276,25 +282,27 @@ impl Runtime {
                 // Before the program starts: a refused name must not have run anything.
                 crate::layout::check_name(a.name.as_deref().unwrap_or("tab")).map_err(le)?;
                 // Nor may one whose tab and pane ids cannot be issued.
-                self.model.locked().reserve_ids(2).map_err(le)?;
+                // Both ids are taken together before the program starts (refused as a pair).
+                let (tab_id, pane_id) = self.model.locked().issue_tab_ids().map_err(le)?;
                 let sid = self.new_session_for(
                     &a.argv,
                     a.cols,
                     a.rows,
                     cwd.as_deref(),
                     &ws_env,
-                    PaneRef::New,
+                    PaneRef::Held(&pane_id),
                 )?;
                 let r = {
                     let mut model = self.model.locked();
                     crate::pane_spawn::origin()
                         .map_or(Ok(()), |o| o.check_workspace(&model, &a.workspace))
                         .and_then(|()| {
-                            model.create_tab_with_default(
+                            model.create_tab_held(
                                 &a.workspace,
                                 a.name.as_deref(),
                                 "tab",
                                 &sid,
+                                tab_id,
                             )
                         })
                 };

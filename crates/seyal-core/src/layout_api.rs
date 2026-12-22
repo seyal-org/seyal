@@ -156,11 +156,7 @@ pub(crate) fn handles(m: &str) -> bool {
 }
 
 fn le(e: LayoutError) -> ErrorBody {
-    match e {
-        LayoutError::NotFound(m) => err("not_found", m),
-        LayoutError::Invalid(m) => err("invalid_params", m),
-        LayoutError::Unavailable(m) => err("unavailable", m),
-    }
+    e.into_error()
 }
 
 /// A variable name a workspace may set: not one that changes how programs load or reach core.

@@ -6,6 +6,7 @@
 use std::sync::{Arc, Mutex};
 
 use super::{LAYOUT_ID_MARK, Runtime};
+use crate::layout::LayoutError;
 use crate::sync::LockExt;
 
 /// Layout ids reserved by one write of the mark (a synced write once per block; a full disk
@@ -32,6 +33,13 @@ impl Runtime {
     /// Writes the layout id mark durably, if `to` is above the one on disk.
     pub(super) fn write_layout_mark(&self, to: u64) -> Result<(), MarkError> {
         let Some(d) = &self.st.dir else { return Ok(()) };
+        // A mark that could not be read is the user's to repair and is never replaced: it would
+        // lift the block at the next start, and ids under the lost value could be issued again.
+        // Nothing needs covering meanwhile: no id is issued while it stands (`reserve_layout_ids`),
+        // and the ids a save holds came from the layout file itself.
+        if self.layout_ids_blocked.is_some() {
+            return Ok(());
+        }
         let w = self.mark_w.locked();
         if w.handed_off {
             return Err(MarkError::HandedOff);
@@ -44,8 +52,13 @@ impl Runtime {
             Some(i) => i.as_ref(),
             None => &healthy,
         };
-        crate::private::write_injected(&d.join(LAYOUT_ID_MARK), to.to_string().as_bytes(), true, inject)
-            .map_err(MarkError::Io)?;
+        crate::private::write_injected(
+            &d.join(LAYOUT_ID_MARK),
+            to.to_string().as_bytes(),
+            true,
+            inject,
+        )
+        .map_err(MarkError::Io)?;
         self.layout_mark
             .store(to, std::sync::atomic::Ordering::SeqCst);
         Ok(())
@@ -54,22 +67,26 @@ impl Runtime {
     /// The model's hook for more ids: records a mark a block above `need` (the highest id number
     /// the action needs). Refused while the mark on disk is unreadable, after a handoff, or when
     /// the write fails (a sync or directory sync failure counts: the ids stay unissued).
-    fn reserve_layout_ids(&self, need: u64) -> Result<u64, String> {
+    fn reserve_layout_ids(&self, need: u64) -> Result<u64, LayoutError> {
+        let refused = |why: String| LayoutError::Unavailable(why);
         if let Some(why) = &self.layout_ids_blocked {
-            return Err(format!(
+            return Err(refused(format!(
                 "{why}; repair or remove it in the state directory, then restart"
-            ));
+            )));
         }
-        let to = need
-            .checked_add(LAYOUT_ID_BLOCK - 1)
-            .ok_or("the id space is used up; start with a fresh state directory")?;
-        self.write_layout_mark(to).map_err(|e| match e {
-            MarkError::HandedOff => {
-                "this daemon has handed its state to a successor; retry against the new one".into()
-            }
-            MarkError::Io(e) => {
-                format!("cannot record the layout id: {e} (free disk space if it is full)")
-            }
+        let to = need.checked_add(LAYOUT_ID_BLOCK - 1).ok_or_else(|| {
+            refused("the id space is used up; start with a fresh state directory".into())
+        })?;
+        self.write_layout_mark(to).map_err(|e| {
+            refused(match e {
+                MarkError::HandedOff => {
+                    "this daemon has handed its state to a successor; retry against the new one"
+                        .into()
+                }
+                MarkError::Io(e) => {
+                    format!("cannot record the layout id: {e} (free disk space if it is full)")
+                }
+            })
         })?;
         Ok(to)
     }
@@ -82,7 +99,7 @@ impl Runtime {
         let weak = Arc::downgrade(self);
         self.model.locked().limit_ids(Arc::new(move |need| {
             weak.upgrade()
-                .ok_or_else(|| "the service is stopping".to_string())?
+                .ok_or_else(|| LayoutError::Unavailable("the service is stopping".into()))?
                 .reserve_layout_ids(need)
         }));
     }

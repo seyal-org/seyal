@@ -34,9 +34,9 @@ mod hints;
 #[cfg(test)]
 mod idle_tests;
 mod layout_call;
-mod layout_ids;
 #[cfg(test)]
 mod layout_id_tests;
+mod layout_ids;
 pub(crate) mod lifecycle;
 pub mod scripting;
 mod scripting_specs;
@@ -982,7 +982,9 @@ impl Runtime {
     }
 
     /// Saves the layout. The model is copied under its lock and the lock is released before any
-    /// file I/O, so a slow disk never blocks layout readers or writers. A ticket taken under the
+    /// file I/O, so a slow disk never blocks layout readers or writers here (the layout id mark is
+    /// the exception: it is synced under the model lock once per 64 new ids, see `layout_ids`). A
+    /// ticket taken under the
     /// model lock orders the writes: a snapshot older than the one already on disk is dropped.
     pub(crate) fn save_layout(&self) {
         if self.state_file.is_none() {

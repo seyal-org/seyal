@@ -38,7 +38,13 @@ fn create(rt: &Arc<Runtime>, name: &str) -> Result<String, crate::proto::ErrorBo
 
 #[test]
 fn a_fault_at_any_step_of_the_id_mark_write_never_lets_a_restart_reissue_an_id() {
-    let steps = [Step::Create, Step::Write, Step::Sync, Step::Rename, Step::DirSync];
+    let steps = [
+        Step::Create,
+        Step::Write,
+        Step::Sync,
+        Step::Rename,
+        Step::DirSync,
+    ];
     let faults = [Fault::Fail(std::io::ErrorKind::StorageFull), Fault::Crash];
     let mut cases: Vec<Option<(Step, Fault)>> = vec![None];
     cases.extend(
@@ -82,7 +88,9 @@ fn a_fault_at_any_step_of_the_id_mark_write_never_lets_a_restart_reissue_an_id()
         let next = create(&again, "after restart").unwrap();
         let point = case.map_or("no fault".to_string(), |(s, f)| format!("{s:?} {f:?}"));
         let expected = match case {
-            None => format!("ids past {LAYOUT_ID_BLOCK} issued under a new block, restart above all"),
+            None => {
+                format!("ids past {LAYOUT_ID_BLOCK} issued under a new block, restart above all")
+            }
             Some(_) => format!(
                 "id {} refused (unavailable), restart above {highest}",
                 LAYOUT_ID_BLOCK + 1
@@ -90,9 +98,10 @@ fn a_fault_at_any_step_of_the_id_mark_write_never_lets_a_restart_reissue_an_id()
         };
         eprintln!(
             "F11 | {point} | expected {expected} | observed issued_up_to={highest} refused={} mark_on_disk={mark_before_crash:?} restart_issued={next}",
-            refused
-                .as_ref()
-                .map_or("none".to_string(), |e| format!("{} ({})", e.code, e.message)),
+            refused.as_ref().map_or("none".to_string(), |e| format!(
+                "{} ({})",
+                e.code, e.message
+            )),
         );
         assert!(
             !issued.contains(&next) && number(&next) > highest,
@@ -106,7 +115,11 @@ fn a_fault_at_any_step_of_the_id_mark_write_never_lets_a_restart_reissue_an_id()
             Some(_) => {
                 let e = refused.unwrap_or_else(|| panic!("{point}: nothing was refused"));
                 assert_eq!(e.code, "unavailable", "{point}");
-                assert!(e.message.contains("cannot record the layout id"), "{point}: {}", e.message);
+                assert!(
+                    e.message.contains("cannot record the layout id"),
+                    "{point}: {}",
+                    e.message
+                );
                 // Every id up to the durable mark, and none past it.
                 assert_eq!(highest, LAYOUT_ID_BLOCK, "{point}");
             }
@@ -147,7 +160,10 @@ fn a_layout_action_refused_for_its_id_leaves_no_trace() {
             json!({"workspace": ws, "argv": ["/bin/sh", "-c", "sleep 30"]}),
         ),
         // Needs a workspace, a tab and a pane id.
-        ("workspace.activate_slot", json!({"slot": 9, "create": true})),
+        (
+            "workspace.activate_slot",
+            json!({"slot": 9, "create": true}),
+        ),
     ];
     for (method, params) in &attempts {
         let model = rt.call("layout.get", json!({})).unwrap()["model"].clone();
