@@ -1,4 +1,5 @@
 //! Findings of the real-agent orchestration list (#374), one test each.
+use serde_json::json;
 use seyal_core::agent::State;
 use seyal_core::agents::manifest::Store;
 
@@ -105,4 +106,44 @@ fn a_wrapped_prompt_keeps_its_fingerprint_while_output_scrolls() {
     assert_eq!(a.state, "blocked");
     assert_eq!(a.fingerprint, b.fingerprint);
     assert!(a.evidence.iter().all(|l| !l.contains("old one")));
+}
+
+/// A load with `control` scope cannot switch the draft guard off: a new placeholder, a dropped
+/// mark or a blank placeholder is not accepted without `approve`.
+#[test]
+fn the_draft_guard_cannot_be_weakened_without_approve() {
+    use seyal_core::access::{Caller, with_caller};
+    let rt = seyal_core::runtime::Runtime::new();
+    let mut token = Caller::full();
+    token.scopes.retain(|s| s != "approve" && s != "admin");
+    let load = |who: Caller, input: serde_json::Value| {
+        with_caller(Some(who), || {
+            rt.call(
+                "agent.manifest_load",
+                json!({"json": json!({"version": 1, "kinds": {"generic": {"input": input}}}).to_string()}),
+            )
+        })
+    };
+    assert_eq!(
+        load(token.clone(), json!({"placeholders": ["anything goes"]}))
+            .unwrap_err()
+            .code,
+        "denied"
+    );
+    assert!(load(token.clone(), json!({"placeholders": [" "]})).is_err());
+    // Adding a mark only strengthens it.
+    load(token, json!({"marks": [">", "❯", "›", "»"]})).unwrap();
+    load(Caller::full(), json!({"placeholders": ["anything goes"]})).unwrap();
+}
+
+/// Approval prompts the bare word 'approve' used to catch. These two are the legacy wording
+/// reported for one provider's older release; no screen of it was captured here.
+#[test]
+fn older_approval_wordings_the_bare_word_caught_still_block() {
+    for screen in [
+        "  1. Yes, always approve this exact command for this session\n  2. No\n",
+        "Allow command?\n  git push\n",
+    ] {
+        assert_eq!(observed(screen), State::Blocked, "{screen:?}");
+    }
 }

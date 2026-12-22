@@ -329,10 +329,13 @@ impl Runtime {
                     mark(&rt, "undelivered", "refused");
                     return;
                 }
-                let draft = rt.draft_present(&agent, &session).unwrap_or(false);
+                let draft = rt.draft_present(&agent, &session, true).unwrap_or(false);
                 if draft {
                     let since = *draft_since.get_or_insert_with(std::time::Instant::now);
-                    let limit = Duration::from_secs(rt.setting_int("agent.draft_wait_secs").max(1) as u64);
+                    // Shown before the deadline, so a short deadline still reports the wait.
+                    let limit = Duration::from_secs(
+                        (rt.setting_int("agent.draft_wait_secs").max(1) as u64).min((secs / 2).max(1)),
+                    );
                     if !waiting && since.elapsed() >= limit {
                         waiting = true;
                         mark(&rt, "queued", "waiting_for_person");
@@ -405,10 +408,13 @@ impl Runtime {
                     }
                 }
                 if std::time::Instant::now() >= end {
-                    mark(&rt, "undelivered", "timed_out");
+                    // The text was never typed. A person's draft is the reason when one was in
+                    // the way, so the orchestrator and the person are told the true cause.
+                    let why = if draft { "person_draft" } else { "timed_out" };
+                    mark(&rt, "undelivered", why);
                     rt.emit(
                         "agent.handover_undelivered",
-                        json!({"task": task, "agent": agent}),
+                        json!({"task": task, "agent": agent, "reason": why}),
                     );
                     return;
                 }
