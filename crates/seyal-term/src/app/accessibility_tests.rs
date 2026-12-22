@@ -860,3 +860,121 @@ fn approval_buttons_can_be_pressed_and_name_their_keyboard_shortcut() {
     assert_eq!(shortcuts, ["Y", "N", "Escape"]);
     assert!(buttons[3].is_disabled() && !buttons[3].supports_action(Action::Click));
 }
+
+#[test]
+fn every_overlay_names_its_controls_and_puts_the_reader_focus_inside_it() {
+    use super::request_layout::{Control, ControlKind, Target};
+    let layout = json!({"model": {"panes": [
+        {"id": "p1", "session": "s1", "title": "terminal"}],
+        "workspaces": [{"id": "w1", "name": "W", "tabs": [
+        {"id": "t1", "name": "main", "root": {"type": "pane", "pane": "p1"}}]}]}});
+    let confirm_card = confirm::describe(
+        "pane.close",
+        &json!({"pane": "p1"}),
+        &layout,
+        &|_: &str| None,
+        &|_: &Value| None,
+    );
+    let quit_dialog = quit::describe(quit::Verb::Quit, &json!({}), &layout, &json!({}));
+    let actions = [json!({"name": "pane.split", "description": "Split the pane"})];
+    let controls = [
+        Control {
+            target: Target::Allow,
+            kind: ControlKind::Button,
+            label: "Allow".into(),
+            value: None,
+            checked: false,
+            enabled: true,
+        },
+        Control {
+            target: Target::Deny,
+            kind: ControlKind::Button,
+            label: "Deny".into(),
+            value: None,
+            checked: false,
+            enabled: true,
+        },
+    ];
+    let make = |name: &str| match name {
+        "palette" => AccessibleOverlay::Palette {
+            query: "",
+            actions: &actions,
+            selected: 0,
+            advanced: false,
+        },
+        "approval" => AccessibleOverlay::Attention {
+            approval_text: "Allow the agent to run `make`?",
+            controls: &controls,
+            focus: Target::Deny,
+            question: false,
+            focused: true,
+        },
+        "confirm" => AccessibleOverlay::Confirm(&confirm_card),
+        "quit" => AccessibleOverlay::Quit(&quit_dialog),
+        _ => AccessibleOverlay::WorkspaceRename {
+            labels: ("Rename workspace", "Name"),
+            name: "main",
+            selected: 0,
+            action: "Rename",
+            enabled: true,
+        },
+    };
+    for name in ["palette", "approval", "confirm", "quit", "rename"] {
+        let nodes = overlay_nodes(make(name));
+        let ids: std::collections::HashSet<_> = nodes.iter().map(|(id, _)| *id).collect();
+        let interactive = nodes
+            .iter()
+            .filter(|(_, n)| {
+                matches!(
+                    n.role(),
+                    Role::Button
+                        | Role::TextInput
+                        | Role::ListBoxOption
+                        | Role::RadioButton
+                        | Role::CheckBox
+                )
+            })
+            .count();
+        assert!(interactive > 0, "{name}: nothing to operate");
+        for (id, node) in &nodes {
+            if matches!(
+                node.role(),
+                Role::Button | Role::TextInput | Role::ListBoxOption | Role::RadioButton
+            ) {
+                assert!(
+                    node.label()
+                        .or_else(|| node.value())
+                        .is_some_and(|t| !t.trim().is_empty()),
+                    "{name}: {:?} {id:?} has no text name",
+                    node.role()
+                );
+            }
+        }
+        // Modal overlays are announced as a dialog (or a list for the palette), and the tree
+        // names a focused node that exists.
+        assert!(
+            nodes.iter().any(|(_, n)| matches!(
+                n.role(),
+                Role::Dialog | Role::AlertDialog | Role::ListBox | Role::ComboBox
+            )),
+            "{name}: no dialog or list container"
+        );
+        let update = accessibility_tree(
+            &mut AccessibilityIds::default(),
+            &[],
+            "",
+            1.0,
+            make(name),
+            "",
+            AccessibleLists {
+                panels: &[],
+                tabs: &[],
+            },
+        );
+        assert!(
+            update.focus != NodeId::from(0u64) && ids.contains(&update.focus),
+            "{name}: focus {:?} is not a node of the overlay",
+            update.focus
+        );
+    }
+}
