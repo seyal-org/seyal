@@ -143,6 +143,20 @@ impl Runtime {
         sid: &str,
         chords: &[KeyPress],
     ) -> Result<bool, crate::proto::ErrorBody> {
+        let gen_before = self.queue_chords(sid, chords)?;
+        // Queued is not executed: report whether the program visibly reacted.
+        let after = self
+            .get(sid)?
+            .wait_change(gen_before, Duration::from_millis(400));
+        Ok(after > gen_before)
+    }
+
+    /// Queues the keys and returns at once, with the session's generation before them.
+    pub(super) fn queue_chords(
+        &self,
+        sid: &str,
+        chords: &[KeyPress],
+    ) -> Result<u64, crate::proto::ErrorBody> {
         let s = self.get(sid)?;
         let gen_before = s.generation();
         for k in chords {
@@ -162,9 +176,7 @@ impl Runtime {
                 _ => s.key_automated(k.clone()),
             }
         }
-        // Queued is not executed: report whether the program visibly reacted.
-        let after = s.wait_change(gen_before, Duration::from_millis(400));
-        Ok(after > gen_before)
+        Ok(gen_before)
     }
 
     fn x_keys(self: &Arc<Self>, p: &Value) -> CallResult {
@@ -272,7 +284,7 @@ impl Runtime {
             p["digest"].as_str(),
         )?;
         let changed = self.send_chords(&sid, &chords)?;
-        let by = p["by"].as_str().unwrap_or("client");
+        let by = &super::approval::who(p["by"].as_str());
         self.route_note_answer(
             name,
             &sid,

@@ -1398,6 +1398,17 @@ pub fn redact(s: &str) -> (String, usize) {
     (out, n)
 }
 
+/// Whether `rule` matches a screen tail: `joined` is the lower-cased last `rule.tail` lines and
+/// `last` the lower-cased, trimmed last non-empty one. The one matcher for detection and for
+/// counting how many rules match (an ambiguous screen is never answered automatically).
+fn rule_hits(rule: &Rule, joined: &str, last: Option<&str>) -> bool {
+    rule.contains
+        .iter()
+        .all(|c| joined.contains(&c.to_lowercase()))
+        && (rule.last_line.is_empty()
+            || last.is_some_and(|l| rule.last_line.iter().any(|w| l == w.to_lowercase())))
+}
+
 impl Loaded {
     /// Detects state for `kind` from `text` with `rules_for(kind)`: blocked outranks working
     /// outranks idle, and within a state the kind's rules come first. Returns the matching rule so
@@ -1423,14 +1434,7 @@ impl Loaded {
                 };
                 let last_at = low[..n].iter().position(|l| !l.trim().is_empty());
                 let last = last_at.map(|i| low[i].trim());
-                let hit = rule
-                    .contains
-                    .iter()
-                    .all(|c| joined[at].1.contains(&c.to_lowercase()))
-                    && (rule.last_line.is_empty()
-                        || last
-                            .is_some_and(|l| rule.last_line.iter().any(|w| l == w.to_lowercase())));
-                if !hit {
+                if !rule_hits(rule, &joined[at].1, last) {
                     continue;
                 }
                 let ev: Vec<String> = (0..n)
@@ -1489,12 +1493,7 @@ impl Loaded {
                 let n = rule.tail.min(low.len());
                 let joined = low[..n].join("\n");
                 let last = low[..n].iter().map(|l| l.trim()).find(|l| !l.is_empty());
-                rule.contains
-                    .iter()
-                    .all(|c| joined.contains(&c.to_lowercase()))
-                    && (rule.last_line.is_empty()
-                        || last
-                            .is_some_and(|l| rule.last_line.iter().any(|w| l == w.to_lowercase())))
+                rule_hits(rule, &joined, last)
             })
             .count()
     }

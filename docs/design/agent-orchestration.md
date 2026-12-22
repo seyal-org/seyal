@@ -119,7 +119,9 @@ line), be the only blocked rule matching the screen, have keys for the choice, a
 digest the user rule or grant named. Anything else (including every built-in rule) is attention for a
 person. Notes: `root` and `kind` compare names the starter chose (`root` is a narrowing, not an
 authority: a pane can name its own child `lead`); rule and grant decisions are recorded decisions with
-no open request; the decision log is a 256-entry in-memory ring (lost on restart; `agent.approvals`
+no open request; the decision log keeps the newest 256 records (identical non-decision outcomes merge into a
+`count` and go first when it is full; it is written whole to `runs/approvals.json`, mode 0600, only
+by the runtime that owns the state directory, and read back at start; `agent.approvals`
 returns the newest 16, `agent.approval` events carry each one); `request.cancel` on an agent prompt
 needs `approve`; the recorded decider is the connection's identity, not what the caller claims. Limit:
 an orchestrator with `input` can still type raw keys into a descendant's pane (same-user limit, see

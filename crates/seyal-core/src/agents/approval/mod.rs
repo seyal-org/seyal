@@ -19,18 +19,22 @@ use std::{
     time::{Duration, Instant},
 };
 
-use serde::Deserialize;
 use serde_json::{Value, json};
+
+mod api;
+mod policy;
+mod store;
+use store::{decider_json, tail_lines};
 
 use super::{manifest::Rule as ScreenRule, ops::parse_chord};
 use crate::{
     agent::State,
     runtime::{CallResult, Runtime, err},
 };
+use policy::{Choice, Grant, PolicyRule, Prompt, RuleError, decide, parse_rules};
 
-const MAX_RULES: usize = 64;
 const MAX_GRANTS: usize = 64;
-const MAX_RECORDS: usize = 256;
+pub(super) const MAX_RECORDS: usize = 256;
 const MAX_GRANT_SECS: u64 = 3600;
 const MAX_GRANT_USES: u32 = 100;
 const MAX_LIST: usize = 16;
@@ -47,190 +51,6 @@ const INPUT_METHODS: [&str; 7] = [
     "agent.keys",
 ];
 const SHOWN_LINES: usize = 6;
-const MAX_WORD: usize = 64;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Choice {
-    Approve,
-    Deny,
-}
-
-impl Choice {
-    fn name(self) -> &'static str {
-        match self {
-            Choice::Approve => "approve",
-            Choice::Deny => "deny",
-        }
-    }
-    fn parse(s: &str) -> Option<Self> {
-        match s {
-            "approve" => Some(Choice::Approve),
-            "deny" => Some(Choice::Deny),
-            _ => None,
-        }
-    }
-    fn keys(self, rule: &ScreenRule) -> &[String] {
-        match self {
-            Choice::Approve => &rule.approve_keys,
-            Choice::Deny => &rule.deny_keys,
-        }
-    }
-}
-
-/// One entry of the `agents.approval_rules` setting.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct PolicyRule {
-    #[serde(default)]
-    pub id: String,
-    /// The agent kind, exactly as started (`None`: any kind).
-    pub kind: Option<String>,
-    /// The id of the manifest screen rule that recognised the prompt.
-    pub rule: Option<String>,
-    /// That rule's `digest` (`agent.blocked` shows it). Required to approve: a rule of the same id
-    /// that was redefined no longer matches.
-    pub digest: Option<String>,
-    /// Only for children below the agent of this name.
-    pub root: Option<String>,
-    pub decision: String,
-}
-
-/// Why `agents.approval_rules` is unusable, in words for the person who wrote it.
-#[derive(Debug)]
-pub(crate) struct RuleError(std::string::String);
-
-impl RuleError {
-    fn new(why: impl Into<std::string::String>) -> Self {
-        RuleError(why.into())
-    }
-}
-
-impl std::fmt::Display for RuleError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-/// Parses the setting. An approving rule must name the prompt class (`rule`) and its digest; a
-/// blanket yes is refused. Anything invalid makes the whole list unusable (so a person decides),
-/// never partial.
-pub(crate) fn parse_rules(text: &str) -> Result<Vec<PolicyRule>, RuleError> {
-    let text = text.trim();
-    if text.is_empty() {
-        return Ok(vec![]);
-    }
-    let mut rules: Vec<PolicyRule> = serde_json::from_str(text)
-        .map_err(|e| RuleError::new(format!("agents.approval_rules: {e}")))?;
-    if rules.len() > MAX_RULES {
-        return Err(RuleError::new(format!(
-            "agents.approval_rules: at most {MAX_RULES} rules"
-        )));
-    }
-    for (i, r) in rules.iter_mut().enumerate() {
-        if r.id.is_empty() {
-            r.id = format!("rule{}", i + 1);
-        }
-        let Some(choice) = Choice::parse(&r.decision) else {
-            return Err(RuleError::new(format!(
-                "{}: decision is approve or deny",
-                r.id
-            )));
-        };
-        if choice == Choice::Approve && (r.rule.is_none() || r.digest.is_none()) {
-            return Err(RuleError::new(format!(
-                "{}: an approving rule must name the prompt rule and its digest (agent.blocked shows both)",
-                r.id
-            )));
-        }
-        for w in [&r.id]
-            .into_iter()
-            .chain(r.kind.iter())
-            .chain(r.rule.iter())
-            .chain(r.digest.iter())
-            .chain(r.root.iter())
-        {
-            if w.is_empty() || w.len() > MAX_WORD || w.chars().any(char::is_control) {
-                return Err(RuleError::new(format!(
-                    "{}: words are 1..={MAX_WORD} characters",
-                    r.id
-                )));
-            }
-        }
-    }
-    Ok(rules)
-}
-
-/// A person's permission to decide for descendants of one run, bound to its session.
-#[derive(Clone, Debug)]
-pub(crate) struct Grant {
-    pub id: String,
-    pub holder_session: String,
-    pub holder: String,
-    pub kinds: Vec<String>,
-    /// (prompt rule id, that rule's digest) pairs.
-    pub rules: Vec<(String, String)>,
-    pub choice: Choice,
-    pub expires: Instant,
-    pub expires_ms: u64,
-    pub uses_left: Option<u32>,
-    pub by: String,
-    pub created_ms: u64,
-    pub revoked: bool,
-}
-
-/// What the router knows of one blocked prompt.
-pub(crate) struct Prompt<'a> {
-    pub kind: &'a str,
-    pub rule: &'a ScreenRule,
-    /// More than one blocked rule matches the screen.
-    pub ambiguous: bool,
-    /// Spawn ancestors of the child: (session, agent name if it has one).
-    pub ancestors: &'a [(String, Option<String>)],
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Decider {
-    Rule(String),
-    Grant(String),
-}
-
-/// Unattended answers need the rule author's opt-in, a prompt anchored as the last line of the
-/// screen, exactly one blocked rule matching, and keys for the choice. Anything else is attention.
-fn may_decide(choice: Choice, p: &Prompt) -> bool {
-    p.rule.auto && !p.rule.last_line.is_empty() && !p.ambiguous && !choice.keys(p.rule).is_empty()
-}
-
-/// The first user rule, else the first live grant of an ancestor, that decides this prompt.
-pub(crate) fn decide(
-    p: &Prompt,
-    rules: &[PolicyRule],
-    grants: &[Grant],
-    now: Instant,
-) -> Option<(Choice, Decider)> {
-    for r in rules {
-        let choice = Choice::parse(&r.decision)?;
-        let hit = r.kind.as_deref().is_none_or(|k| k == p.kind)
-            && r.rule.as_deref().is_none_or(|x| x == p.rule.id)
-            && r.digest.as_deref().is_none_or(|d| d == p.rule.digest())
-            && r.root
-                .as_deref()
-                .is_none_or(|n| p.ancestors.iter().any(|a| a.1.as_deref() == Some(n)));
-        if hit && may_decide(choice, p) {
-            return Some((choice, Decider::Rule(r.id.clone())));
-        }
-    }
-    grants.iter().find_map(|g| {
-        let hit = !g.revoked
-            && g.expires > now
-            && g.uses_left != Some(0)
-            && p.ancestors.iter().any(|a| a.0 == g.holder_session)
-            && (g.kinds.is_empty() || g.kinds.iter().any(|k| k == p.kind))
-            && g.rules
-                .iter()
-                .any(|(id, d)| *id == p.rule.id && *d == p.rule.digest());
-        (hit && may_decide(g.choice, p)).then(|| (g.choice, Decider::Grant(g.id.clone())))
-    })
-}
 
 /// Where a routed prompt stands. It is claimed exactly once, under the state lock, before any key
 /// is typed, by whichever path answers first (rule, grant, request answer or `agent.answer`).
@@ -257,10 +77,39 @@ struct Route {
     decision: Option<(Choice, Value)>,
     attempts: u8,
     sent_at: Option<Instant>,
-    escalated: bool,
-    /// The agent stopped reading as blocked; the route survives a short flap.
+    /// How many times keys left the same prompt showing and a person was asked again.
+    escalations: u8,
+    /// The agent stopped reading as blocked; the route survives a short flap (any phase).
     missing_since: Option<Instant>,
     first_seen_ms: u64,
+    /// When the supervisor last looked at this route's screen (over routes need no hot polling).
+    checked: Instant,
+}
+
+impl Route {
+    fn new(
+        digest: &str,
+        rule: &str,
+        lines: Vec<String>,
+        request: Option<String>,
+        phase: Phase,
+        decision: Option<(Choice, Value)>,
+    ) -> Self {
+        Route {
+            digest: digest.to_string(),
+            rule: rule.to_string(),
+            lines,
+            request,
+            phase,
+            decision,
+            attempts: 0,
+            sent_at: (phase == Phase::Claimed).then(Instant::now),
+            escalations: 0,
+            missing_since: None,
+            first_seen_ms: now_ms(),
+            checked: Instant::now(),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -268,9 +117,20 @@ pub(crate) struct Routes {
     grants: Vec<Grant>,
     next_grant: u64,
     routes: HashMap<String, Route>,
+    /// Per session: prompt changes seen in the current window (a child redrawing its prompt).
+    churn: HashMap<String, (Instant, u32)>,
     records: VecDeque<Value>,
     next_record: u64,
 }
+
+/// A session whose open prompt changes more than this many times in `CHURN_WINDOW` keeps its first
+/// request (one attention item) instead of a new request per redraw.
+const MAX_CHANGES: u32 = 4;
+const CHURN_WINDOW: Duration = Duration::from_secs(60);
+/// A finished or claimed route's screen is looked at this often, not every tick.
+const RECHECK: Duration = Duration::from_secs(2);
+/// A person is asked again at most this many times when keys left the same prompt showing.
+const MAX_ESCALATIONS: u8 = 3;
 
 /// An agent that blinks out of `blocked` for less than this keeps its open request.
 const FLAP: Duration = Duration::from_secs(3);
@@ -286,7 +146,7 @@ fn now_ms() -> u64 {
 
 /// The connection that is calling, as Core knows it; what a caller says about itself is only
 /// used when there is no connection (the embedding application).
-fn who(claimed: Option<&str>) -> String {
+pub(super) fn who(claimed: Option<&str>) -> String {
     crate::runtime::state::current_ctx()
         .and_then(|c| c["client"].as_str().map(String::from))
         .or_else(|| claimed.map(String::from))
@@ -309,31 +169,6 @@ fn prompt_digest(rule: &ScreenRule, lines: &[String]) -> String {
         .collect()
 }
 
-fn word_list(p: &Value, key: &str) -> Result<Vec<String>, crate::proto::ErrorBody> {
-    let Some(v) = p.get(key).filter(|v| !v.is_null()) else {
-        return Ok(vec![]);
-    };
-    let a = v
-        .as_array()
-        .filter(|a| a.len() <= MAX_LIST)
-        .ok_or_else(|| {
-            err(
-                "invalid_params",
-                format!("{key} is a list of up to {MAX_LIST}"),
-            )
-        })?;
-    a.iter()
-        .map(|x| {
-            x.as_str()
-                .filter(|s| {
-                    !s.is_empty() && s.len() <= MAX_WORD && !s.chars().any(char::is_control)
-                })
-                .map(String::from)
-                .ok_or_else(|| err("invalid_params", format!("{key}: words of 1..={MAX_WORD}")))
-        })
-        .collect()
-}
-
 impl Runtime {
     pub(crate) fn route_call(self: &Arc<Self>, m: &str, p: &Value) -> Option<CallResult> {
         Some(match m {
@@ -345,162 +180,6 @@ impl Runtime {
 
     fn rules_setting(&self) -> Result<Vec<PolicyRule>, RuleError> {
         parse_rules(&self.setting_str("agents.approval_rules"))
-    }
-
-    fn x_grant(self: &Arc<Self>, p: &Value) -> CallResult {
-        if let Some(id) = p["revoke"].as_str() {
-            let hit = self.x_inner(|i| {
-                i.approvals
-                    .grants
-                    .iter_mut()
-                    .find(|g| g.id == id)
-                    .map(|g| g.revoked = true)
-                    .is_some()
-            });
-            if !hit {
-                return Err(err("not_found", format!("no grant {id}")));
-            }
-            self.emit("agent.grant_revoked", json!({"grant": id, "by": who(None)}));
-            return Ok(json!({"grant": id, "revoked": true}));
-        }
-        if p["scope"].as_str().is_some_and(|s| s != "subtree") {
-            return Err(err("invalid_params", "scope is subtree"));
-        }
-        let (holder, holder_session) = match (p["agent"].as_str(), p["session"].as_str()) {
-            (Some(a), None) => (a.to_string(), self.x_session(a)?),
-            (None, Some(s)) => {
-                self.get(s)?;
-                (self.agent_of_session(s).unwrap_or_default(), s.to_string())
-            }
-            _ => return Err(err("invalid_params", "name the run: agent or session")),
-        };
-        let rules: Vec<(String, String)> = word_list(p, "rules")?
-            .into_iter()
-            .map(|w| {
-                w.rsplit_once(':')
-                    .filter(|(i, d)| !i.is_empty() && d.len() == 16)
-                    .map(|(i, d)| (i.to_string(), d.to_string()))
-                    .ok_or_else(|| {
-                        err(
-                            "invalid_params",
-                            "rules: name each prompt rule as id:digest (agent.blocked shows both)",
-                        )
-                    })
-            })
-            .collect::<Result<_, _>>()?;
-        if rules.is_empty() {
-            return Err(err(
-                "invalid_params",
-                "rules: name the prompt rules this grant covers (agent.blocked shows a prompt's rule)",
-            ));
-        }
-        let kinds = word_list(p, "kinds")?;
-        let choice = match p["decision"].as_str() {
-            None => Choice::Approve,
-            Some(s) => Choice::parse(s)
-                .ok_or_else(|| err("invalid_params", "decision is approve or deny"))?,
-        };
-        let secs = p["expires_secs"]
-            .as_u64()
-            .filter(|s| (1..=MAX_GRANT_SECS).contains(s))
-            .ok_or_else(|| {
-                err(
-                    "invalid_params",
-                    format!("expires_secs is required, 1..={MAX_GRANT_SECS}"),
-                )
-            })?;
-        let uses = match p.get("max_uses").filter(|v| !v.is_null()) {
-            None => None,
-            Some(v) => Some(
-                v.as_u64()
-                    .filter(|n| (1..=MAX_GRANT_USES as u64).contains(n))
-                    .ok_or_else(|| {
-                        err(
-                            "invalid_params",
-                            format!("max_uses is 1..={MAX_GRANT_USES}"),
-                        )
-                    })? as u32,
-            ),
-        };
-        let now_ms = now_ms();
-        let grant = self.x_inner(|i| {
-            let now = Instant::now();
-            i.approvals
-                .grants
-                .retain(|g| !g.revoked && g.expires > now && g.uses_left != Some(0));
-            if i.approvals.grants.len() >= MAX_GRANTS {
-                return Err(err("limit", format!("at most {MAX_GRANTS} live grants")));
-            }
-            i.approvals.next_grant += 1;
-            let g = Grant {
-                id: format!("grant{}", i.approvals.next_grant),
-                holder_session,
-                holder,
-                kinds,
-                rules,
-                choice,
-                expires: now + Duration::from_secs(secs),
-                expires_ms: now_ms + secs * 1000,
-                uses_left: uses,
-                by: who(None),
-                created_ms: now_ms,
-                revoked: false,
-            };
-            i.approvals.grants.push(g.clone());
-            Ok(g)
-        })?;
-        self.emit("agent.granted", grant_view(&grant));
-        Ok(grant_view(&grant))
-    }
-
-    fn x_approvals(self: &Arc<Self>, p: &Value) -> Value {
-        let limit = p["limit"]
-            .as_u64()
-            .map_or(8, |n| n.clamp(1, MAX_SHOWN as u64)) as usize;
-        let now = Instant::now();
-        let (grants, records, pending) = self.x_inner(|i| {
-            let grants: Vec<Value> = i
-                .approvals
-                .grants
-                .iter()
-                .filter(|g| !g.revoked && g.expires > now)
-                .map(grant_view)
-                .collect();
-            let pending: Vec<Value> = i
-                .approvals
-                .routes
-                .iter()
-                .filter(|(_, r)| r.phase == Phase::Open)
-                .take(MAX_SHOWN)
-                .map(|(s, r)| {
-                    json!({"session": s, "digest": r.digest, "rule": r.rule, "request": r.request,
-                        "since_ms": r.first_seen_ms})
-                })
-                .collect();
-            (
-                grants,
-                i.approvals
-                    .records
-                    .iter()
-                    .rev()
-                    .take(limit)
-                    .cloned()
-                    .collect::<Vec<_>>(),
-                pending,
-            )
-        });
-        let rules = match self.rules_setting() {
-            Ok(r) => {
-                let known = self.x_inner(|i| i.manifest.active.clone());
-                json!(r.iter().map(|r| json!({"id": r.id, "kind": r.kind, "rule": r.rule,
-                    "root": r.root, "digest": r.digest, "decision": r.decision,
-                    "matches_a_known_rule": r.rule.as_deref().is_none_or(|id| known.knows_rule(id, r.digest.as_deref()))}))
-                    .collect::<Vec<_>>())
-            }
-            Err(e) => json!({"error": e.to_string()}),
-        };
-        json!({"rules": rules, "grants": grants, "pending": pending, "decisions": records,
-            "orchestrators_can_answer": false})
     }
 
     /// The supervisor tick: route every blocked child's prompt.
@@ -523,9 +202,6 @@ impl Runtime {
                 .iter_mut()
                 .filter(|(s, _)| !live.contains(s.as_str()))
                 .filter_map(|(s, r)| {
-                    if r.phase != Phase::Open {
-                        return Some(s.clone());
-                    }
                     let since = *r.missing_since.get_or_insert(now);
                     (now.duration_since(since) >= FLAP).then(|| s.clone())
                 })
@@ -548,12 +224,34 @@ impl Runtime {
             }
         }
         for (name, session, kind) in blocked {
+            if !self.route_due(&session) {
+                continue;
+            }
             let ancestors = self.spawn_ancestors(&session);
             if ancestors.is_empty() {
                 continue;
             }
             let _ = self.route_one(&name, &session, &kind, &ancestors);
         }
+    }
+
+    /// Whether this session's screen needs sampling now: always for a new or open route, and for
+    /// an over or claimed one only every `RECHECK` (or when its keys look ineffective).
+    fn route_due(&self, session: &str) -> bool {
+        self.x_inner(|i| match i.approvals.routes.get_mut(session) {
+            None => true,
+            Some(r) if r.phase == Phase::Open => true,
+            Some(r) => {
+                let stuck = r.phase == Phase::Claimed
+                    && r.escalations < MAX_ESCALATIONS
+                    && r.sent_at.is_some_and(|t| t.elapsed() >= INEFFECTIVE);
+                let due = stuck || r.checked.elapsed() >= RECHECK;
+                if due {
+                    r.checked = Instant::now();
+                }
+                due
+            }
+        })
     }
 
     /// Spawn ancestors of a session, nearest first, with the agent name of each if it has one.
@@ -614,7 +312,7 @@ impl Runtime {
                     Phase::Closed => Step::Idle,
                     Phase::Claimed => {
                         let stuck = r.sent_at.is_some_and(|t| t.elapsed() >= INEFFECTIVE);
-                        if stuck && !r.escalated {
+                        if stuck && r.escalations < MAX_ESCALATIONS {
                             Step::Escalate
                         } else {
                             Step::Idle
@@ -650,7 +348,7 @@ impl Runtime {
                     self.open_request(name, session, kind, &digest, &rule, &lines, ancestors)?;
                 self.x_inner(|i| {
                     if let Some(r) = i.approvals.routes.get_mut(session) {
-                        r.escalated = true;
+                        r.escalations += 1;
                         r.phase = Phase::Open;
                         r.decision = None;
                         r.request = Some(id);
@@ -659,8 +357,41 @@ impl Runtime {
                 Ok(())
             }
             Step::New => {
-                // A different prompt replaced the one that was open: its request is stale.
-                let old = self.x_inner(|i| i.approvals.routes.remove(session));
+                // A different prompt replaced the one that was open: its request is stale. A child
+                // that keeps redrawing its prompt gets one request, not one per redraw.
+                let swapped = self.x_inner(|i| {
+                    let a = &mut i.approvals;
+                    let open = a
+                        .routes
+                        .get(session)
+                        .is_some_and(|r| r.phase == Phase::Open);
+                    if open {
+                        let now = Instant::now();
+                        let c = a.churn.entry(session.to_string()).or_insert((now, 0));
+                        if now.duration_since(c.0) > CHURN_WINDOW {
+                            *c = (now, 0);
+                        }
+                        c.1 += 1;
+                        if c.1 > MAX_CHANGES {
+                            return Err(c.1 == MAX_CHANGES + 1);
+                        }
+                    }
+                    Ok(a.routes.remove(session))
+                });
+                let old = match swapped {
+                    Ok(old) => old,
+                    Err(first) => {
+                        // Churning: keep the first request. Nothing is typed (the digest no
+                        // longer matches, so an answer to it is recorded as stale); say so once.
+                        if first {
+                            self.push_record(json!({"agent": name, "session": session,
+                                "digest": digest, "rule": rule.id, "choice": null,
+                                "decider": {"type": "none"}, "request": null,
+                                "outcome": "prompt_churn", "prompt": tail_lines(&lines)}));
+                        }
+                        return Ok(());
+                    }
+                };
                 if let Some(old) = old.filter(|o| o.phase == Phase::Open) {
                     if let Some(id) = &old.request {
                         self.withdraw_request(id, "prompt_changed");
@@ -691,26 +422,22 @@ impl Runtime {
                     None
                 };
                 let decision = decided.as_ref().map(|(c, d)| (*c, decider_json(d)));
+                let phase = if decided.is_none() && !can_answer {
+                    Phase::Closed
+                } else {
+                    Phase::Open
+                };
                 self.x_inner(|i| {
                     i.approvals.routes.insert(
                         session.to_string(),
-                        Route {
-                            digest: digest.clone(),
-                            rule: rule.id.clone(),
-                            lines: lines.clone(),
+                        Route::new(
+                            &digest,
+                            &rule.id,
+                            lines.clone(),
                             request,
-                            phase: if decided.is_none() && !can_answer {
-                                Phase::Closed
-                            } else {
-                                Phase::Open
-                            },
-                            decision: decision.clone(),
-                            attempts: 0,
-                            sent_at: None,
-                            escalated: false,
-                            missing_since: None,
-                            first_seen_ms: now_ms(),
-                        },
+                            phase,
+                            decision.clone(),
+                        ),
                     )
                 });
                 if let Some((choice, decider)) = decision {
@@ -932,6 +659,8 @@ impl Runtime {
         session: &str,
         digest: &str,
         decider: &Value,
+        choice: Choice,
+        rule: &ScreenRule,
         ancestors: &[(String, Option<String>)],
     ) -> Result<(), &'static str> {
         let rules = self.rules_setting().unwrap_or_default();
@@ -966,7 +695,14 @@ impl Runtime {
                 }
                 Some("rule") => {
                     let id = decider["rule"].as_str().unwrap_or_default();
-                    if !rules.iter().any(|x| x.id == id) {
+                    // The rule must still say this: same choice, same prompt rule and digest.
+                    let rule_digest = rule.digest();
+                    if !rules.iter().any(|x| {
+                        x.id == id
+                            && Choice::parse(&x.decision) == Some(choice)
+                            && x.rule.as_deref().is_none_or(|r| r == rule.id)
+                            && x.digest.as_deref().is_none_or(|d| d == rule_digest)
+                    }) {
                         return Err("rule_gone");
                     }
                 }
@@ -977,6 +713,60 @@ impl Runtime {
             r.sent_at = Some(Instant::now());
             Ok(())
         })
+    }
+
+    /// Drops an automatic decision and opens the one request a person answers (if none is open).
+    fn ask_person(
+        self: &Arc<Self>,
+        name: &str,
+        session: &str,
+        digest: &str,
+        rule: &ScreenRule,
+        lines: &[String],
+        ancestors: &[(String, Option<String>)],
+    ) -> Result<(), crate::proto::ErrorBody> {
+        let has = self.x_inner(|i| {
+            i.approvals.routes.get_mut(session).is_none_or(|r| {
+                r.decision = None;
+                r.phase = Phase::Open;
+                r.request.is_some()
+            })
+        });
+        if has {
+            return Ok(());
+        }
+        let kind = self
+            .agents
+            .locked()
+            .get(name)
+            .map(|a| a.kind.clone())
+            .unwrap_or_default();
+        let id = self.open_request(name, session, &kind, digest, rule, lines, ancestors)?;
+        self.x_inner(|i| {
+            if let Some(r) = i.approvals.routes.get_mut(session) {
+                r.request = Some(id);
+            }
+        });
+        Ok(())
+    }
+
+    /// Gives back the use a failed send spent.
+    fn refund_grant(&self, decider: &Value) {
+        if decider["type"] != "grant" {
+            return;
+        }
+        let id = decider["grant"].as_str().unwrap_or_default();
+        self.x_inner(|i| {
+            if let Some(n) = i
+                .approvals
+                .grants
+                .iter_mut()
+                .find(|g| g.id == id)
+                .and_then(|g| g.uses_left.as_mut())
+            {
+                *n += 1;
+            }
+        });
     }
 
     /// Sends the choice's keys if, and only if, the prompt the decision was made for is still the
@@ -1023,6 +813,22 @@ impl Runtime {
             return Ok(());
         }
         if self.x_human_check(session, false).is_err() {
+            // A person is typing in that pane. Their own yes waits for them to stop; an automatic
+            // one is never appended to what they typed: the prompt goes to the person instead.
+            if decider["type"] != "person" {
+                self.record_lines(
+                    name,
+                    session,
+                    digest,
+                    rule,
+                    None,
+                    decider,
+                    request,
+                    "person_typing",
+                    &lines,
+                );
+                self.ask_person(name, session, digest, rule, &lines, ancestors)?;
+            }
             return Ok(());
         }
         let chords: Vec<_> = choice
@@ -1037,7 +843,7 @@ impl Runtime {
             self.set_phase(session, Phase::Closed);
             return Ok(());
         }
-        if let Err(why) = self.claim(session, digest, &decider, ancestors) {
+        if let Err(why) = self.claim(session, digest, &decider, choice, rule, ancestors) {
             // Lost the race, or the permission went away: nothing is typed.
             if why != "already_decided" && why != "no_route" {
                 self.record_lines(
@@ -1053,24 +859,15 @@ impl Runtime {
                 });
                 if request.is_none() {
                     // The automatic decision fell through: ask a person instead.
-                    let kind = self
-                        .agents
-                        .locked()
-                        .get(name)
-                        .map(|a| a.kind.clone())
-                        .unwrap_or_default();
-                    let id =
-                        self.open_request(name, session, &kind, digest, rule, &lines, ancestors)?;
-                    self.x_inner(|i| {
-                        if let Some(r) = i.approvals.routes.get_mut(session) {
-                            r.request = Some(id);
-                        }
-                    });
+                    self.ask_person(name, session, digest, rule, &lines, ancestors)?;
                 }
             }
             return Ok(());
         }
-        if let Err(e) = self.send_chords(session, &chords) {
+        // Queued, not awaited: this runs on the supervisor tick, which must not block on the
+        // program's reaction (the next tick sees it, or escalates when the prompt stays).
+        if let Err(e) = self.queue_chords(session, &chords) {
+            self.refund_grant(&decider);
             // Nothing is known to have been typed: reopen, and ask a person after a few failures.
             let give_up = self.x_inner(|i| {
                 i.approvals.routes.get_mut(session).is_some_and(|r| {
@@ -1132,19 +929,36 @@ impl Runtime {
                 "the prompt on screen is not the one you saw; call agent.blocked again",
             ));
         }
-        let ancestors = self.spawn_ancestors(session);
-        let out = self.x_inner(|i| match i.approvals.routes.get_mut(session) {
-            Some(r) if r.digest == digest => {
-                if r.phase != Phase::Open {
-                    return Err(err("already_decided", "this prompt was already answered"));
+        // A child (it has spawn ancestors) always has its answer claimed, even before the tick made
+        // its route: the tick then finds a claimed route for this very prompt and types nothing.
+        let routed = !self.pane_tree.locked().ancestors_of(session).is_empty();
+        let (out, stale) = self.x_inner(|i| {
+            let routes = &mut i.approvals.routes;
+            match routes.get_mut(session) {
+                Some(r) if r.digest == digest => {
+                    if r.phase != Phase::Open {
+                        return Err(err("already_decided", "this prompt was already answered"));
+                    }
+                    r.phase = Phase::Claimed;
+                    r.sent_at = Some(Instant::now());
+                    Ok(((r.lines.clone(), r.request.clone()), None))
                 }
-                r.phase = Phase::Claimed;
-                r.sent_at = Some(Instant::now());
-                Ok((r.lines.clone(), r.request.clone()))
+                _ if routed => {
+                    let old = routes.insert(
+                        session.to_string(),
+                        Route::new(&digest, &rule.id, lines.clone(), None, Phase::Claimed, None),
+                    );
+                    let stale = old
+                        .filter(|o| o.phase == Phase::Open)
+                        .and_then(|o| o.request);
+                    Ok(((lines.clone(), None), stale))
+                }
+                _ => Ok(((lines.clone(), None), None)),
             }
-            _ => Ok((lines.clone(), None)),
         })?;
-        let _ = ancestors;
+        if let Some(id) = stale {
+            self.withdraw_request(&id, "prompt_changed");
+        }
         Ok((digest, out.0, out.1))
     }
 
@@ -1170,211 +984,5 @@ impl Runtime {
             "decider": {"type": "person", "by": who(claimed_by)},
             "request": request, "outcome": "sent", "prompt": tail_lines(lines)}),
         );
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn record_lines(
-        &self,
-        name: &str,
-        session: &str,
-        digest: &str,
-        rule: &ScreenRule,
-        choice: Option<Choice>,
-        decider: Value,
-        request: Option<&str>,
-        outcome: &str,
-        lines: &[String],
-    ) {
-        self.push_record(json!({"agent": name, "session": session, "digest": digest,
-            "rule": rule.id, "choice": choice.map(Choice::name), "decider": decider,
-            "request": request, "outcome": outcome, "prompt": tail_lines(lines)}));
-    }
-
-    fn push_record(&self, mut rec: Value) {
-        let at = now_ms();
-        self.x_inner(|i| {
-            i.approvals.next_record += 1;
-            rec["id"] = json!(format!("decision{}", i.approvals.next_record));
-            rec["at_ms"] = json!(at);
-            if i.approvals.records.len() >= MAX_RECORDS {
-                i.approvals.records.pop_front();
-            }
-            i.approvals.records.push_back(rec.clone());
-        });
-        self.emit("agent.approval", rec);
-    }
-}
-
-/// The last few lines of a shown prompt: what a person needs to see which prompt it was.
-fn tail_lines(lines: &[String]) -> Value {
-    json!(lines[lines.len().saturating_sub(SHOWN_LINES)..])
-}
-
-fn decider_json(d: &Decider) -> Value {
-    match d {
-        Decider::Rule(id) => json!({"type": "rule", "rule": id}),
-        Decider::Grant(id) => json!({"type": "grant", "grant": id}),
-    }
-}
-
-fn grant_view(g: &Grant) -> Value {
-    json!({"grant": g.id, "to": g.holder, "session": g.holder_session, "scope": "subtree",
-        "kinds": g.kinds, "rules": g.rules.iter().map(|(i, d)| format!("{i}:{d}")).collect::<Vec<_>>(), "decision": g.choice.name(),
-        "expires_ms": g.expires_ms, "uses_left": g.uses_left, "by": g.by,
-        "created_ms": g.created_ms})
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn screen_rule(id: &str, auto: bool, approve: &[&str], deny: &[&str]) -> ScreenRule {
-        ScreenRule {
-            id: id.into(),
-            state: "blocked".into(),
-            contains: vec![],
-            last_line: vec!["allow? (y/n)".into()],
-            tail: 25,
-            confidence: "high".into(),
-            approve_keys: approve.iter().map(|s| s.to_string()).collect(),
-            deny_keys: deny.iter().map(|s| s.to_string()).collect(),
-            auto,
-        }
-    }
-    fn grant(id: &str, holder: &str, rule: &ScreenRule, secs: u64) -> Grant {
-        Grant {
-            id: id.into(),
-            holder_session: holder.into(),
-            holder: String::new(),
-            kinds: vec![],
-            rules: vec![(rule.id.clone(), rule.digest())],
-            choice: Choice::Approve,
-            expires: Instant::now() + Duration::from_secs(secs),
-            expires_ms: 0,
-            uses_left: None,
-            by: "p".into(),
-            created_ms: 0,
-            revoked: false,
-        }
-    }
-    fn anc() -> Vec<(String, Option<String>)> {
-        vec![
-            ("s-lead".into(), Some("lead".into())),
-            ("s-root".into(), None),
-        ]
-    }
-    fn prompt<'a>(
-        kind: &'a str,
-        rule: &'a ScreenRule,
-        anc: &'a [(String, Option<String>)],
-    ) -> Prompt<'a> {
-        Prompt {
-            kind,
-            rule,
-            ambiguous: false,
-            ancestors: anc,
-        }
-    }
-    fn rules_for(rule: &ScreenRule, decision: &str, extra: &str) -> Vec<PolicyRule> {
-        parse_rules(&format!(
-            r#"[{{"id":"r","rule":"{}","digest":"{}","decision":"{decision}"{extra}}}]"#,
-            rule.id,
-            rule.digest()
-        ))
-        .unwrap()
-    }
-
-    #[test]
-    fn rules_parse_and_an_approving_rule_must_name_its_prompt_and_digest() {
-        assert!(parse_rules("").unwrap().is_empty());
-        assert!(
-            parse_rules(r#"[{"rule":"x","digest":"d","decision":"approve","kind":"kind-a"}]"#)
-                .is_ok()
-        );
-        assert!(parse_rules(r#"[{"rule":"x","decision":"approve"}]"#).is_err());
-        assert!(parse_rules(r#"[{"decision":"approve"}]"#).is_err());
-        assert!(parse_rules(r#"[{"decision":"deny"}]"#).is_ok());
-        assert!(parse_rules(r#"[{"decision":"yes","rule":"x"}]"#).is_err());
-        assert!(parse_rules(r#"[{"decision":"deny","extra":1}]"#).is_err());
-        assert!(parse_rules("not json").is_err());
-    }
-
-    #[test]
-    fn a_rule_beats_a_grant_and_a_grant_needs_a_live_ancestor() {
-        let rule = screen_rule("ask", true, &["y", "Enter"], &["n", "Enter"]);
-        let a = anc();
-        let p = prompt("kind-a", &rule, &a);
-        let rules = rules_for(&rule, "deny", "");
-        let grants = [grant("g1", "s-lead", &rule, 60)];
-        let now = Instant::now();
-        let (c, d) = decide(&p, &rules, &grants, now).unwrap();
-        assert_eq!((c, d), (Choice::Deny, Decider::Rule("r".into())));
-        let (c, d) = decide(&p, &[], &grants, now).unwrap();
-        assert_eq!((c, d), (Choice::Approve, Decider::Grant("g1".into())));
-        let other = [grant("g2", "s-other", &rule, 60)];
-        assert!(decide(&p, &[], &other, now).is_none());
-        assert!(decide(&p, &[], &grants, now + Duration::from_secs(61)).is_none());
-        let mut gone = grants.clone();
-        gone[0].revoked = true;
-        assert!(decide(&p, &[], &gone, now).is_none());
-        gone[0].revoked = false;
-        gone[0].uses_left = Some(0);
-        assert!(decide(&p, &[], &gone, now).is_none());
-        // a grant made for another rule or another digest of it does not cover this one
-        let mut moved = grants.clone();
-        moved[0].rules = vec![("ask".into(), "0000000000000000".into())];
-        assert!(decide(&p, &[], &moved, now).is_none());
-    }
-
-    #[test]
-    fn automation_needs_opt_in_an_anchor_one_matching_rule_and_keys() {
-        let now = Instant::now();
-        let a = anc();
-        let base = screen_rule("ask", true, &["y"], &["n"]);
-        let ok = |rule: &ScreenRule, ambiguous: bool| {
-            let p = Prompt {
-                kind: "k",
-                rule,
-                ambiguous,
-                ancestors: &a,
-            };
-            decide(&p, &rules_for(&base, "approve", ""), &[], now).is_some()
-        };
-        assert!(ok(&base, false));
-        assert!(!ok(&base, true), "ambiguous screens are attention");
-        let mut no_opt_in = base.clone();
-        no_opt_in.auto = false;
-        assert!(!ok(&no_opt_in, false));
-        let mut floating = base.clone();
-        floating.last_line.clear();
-        assert!(
-            !ok(&floating, false),
-            "an unanchored prompt is never automated"
-        );
-        let mut keyless = base.clone();
-        keyless.approve_keys.clear();
-        assert!(!ok(&keyless, false));
-        // a redefined rule of the same id has another digest: the user rule no longer matches
-        let mut redefined = base.clone();
-        redefined.approve_keys = vec!["x".into()];
-        assert!(!ok(&redefined, false));
-    }
-
-    #[test]
-    fn root_and_kind_narrow_a_rule() {
-        let rule = screen_rule("ask", true, &["y"], &[]);
-        let now = Instant::now();
-        let a = anc();
-        let p = prompt("kind-a", &rule, &a);
-        let by = |root: &str, kind: &str| {
-            rules_for(
-                &rule,
-                "approve",
-                &format!(r#","root":"{root}","kind":"{kind}""#),
-            )
-        };
-        assert!(decide(&p, &by("lead", "kind-a"), &[], now).is_some());
-        assert!(decide(&p, &by("nobody", "kind-a"), &[], now).is_none());
-        assert!(decide(&p, &by("lead", "kind-b"), &[], now).is_none());
     }
 }

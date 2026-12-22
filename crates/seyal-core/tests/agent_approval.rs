@@ -616,7 +616,7 @@ fn concurrent_answers_type_once() {
 }
 
 #[test]
-fn a_person_typing_defers_the_answer_and_it_still_goes_out_once() {
+fn an_automatic_answer_never_goes_after_a_persons_partial_input() {
     let rt = Runtime::new();
     roomy(&rt);
     let digest = load_auto_rule(&rt);
@@ -638,11 +638,15 @@ fn a_person_typing_defers_the_answer_and_it_still_goes_out_once() {
         "session.type_text",
         json!({"session": session, "text": "q"}),
     );
-    thread::sleep(Duration::from_millis(900));
-    assert_eq!(typed(&rt, "typing"), 0, "waits while a person is typing");
-    wait_text(&rt, "typing", "GOT:qy");
+    // The automatic yes is never appended to what a person typed: the person is asked instead.
+    until("a person is asked", || pending_for(&rt, "typing").pop());
     thread::sleep(Duration::from_millis(1500));
-    assert_eq!(typed(&rt, "typing"), 1);
+    assert!(
+        !screen(&rt, "typing").contains("GOT:"),
+        "nothing was typed over the person"
+    );
+    let d = decisions(&rt, "typing");
+    assert!(d.iter().any(|r| r["outcome"] == "person_typing"), "{d:?}");
 }
 
 #[test]
@@ -845,4 +849,152 @@ fn an_orchestrator_cannot_type_the_yes_for_its_child() {
     until("prompt gone", || {
         (!screen(&rt, "typed").contains("(y/n)\n\n")).then_some(())
     });
+}
+
+/// An agent nobody started asks and is answered directly: leaves one `sent` record (no server,
+/// so the runtime can be dropped and its state directory taken again).
+fn one_sent_record(rt: &Arc<Runtime>, name: &str) {
+    ok(
+        rt,
+        "agent.start",
+        json!({"name": name, "kind": "gemini", "argv": ["/bin/sh", "-c", ASK], "placement": "tab"}),
+    );
+    let b = until("blocked", || {
+        let b = rt.call("agent.blocked", json!({"agent": name})).ok()?;
+        b["rule"].is_object().then_some(b)
+    });
+    ok(
+        rt,
+        "agent.answer",
+        json!({"agent": name, "fingerprint": b["fingerprint"], "digest": b["prompt_digest"],
+            "choice": "approve", "force": true}),
+    );
+    wait_text(rt, name, "GOT:y");
+}
+
+#[test]
+fn the_decision_log_survives_a_restart_only_the_owner_writes_it_and_it_is_private() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = common::root().join("approvals-state");
+    std::fs::create_dir_all(&dir).unwrap();
+    let state = dir.join("state.json");
+    let file = dir.join("runs").join("approvals.json");
+    let first = Runtime::try_with_state(Some(state.clone())).unwrap();
+    one_sent_record(&first, "kept");
+    let before = decisions(&first, "kept");
+    assert!(file.exists(), "the owner wrote the log");
+    assert_eq!(
+        std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    let _ = first.shutdown(Duration::from_secs(2));
+    drop(first);
+    let second = Runtime::try_with_state(Some(state.clone())).unwrap();
+    let after = decisions(&second, "kept");
+    assert_eq!(after, before, "the record is back, with what was shown");
+    assert!(after[0]["prompt"].is_array());
+    // New records continue the ids.
+    one_sent_record(&second, "more");
+    let ids: Vec<String> = ok(&second, "agent.approvals", json!({"limit": 16}))["decisions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["id"].as_str().unwrap().to_string())
+        .collect();
+    let mut uniq = ids.clone();
+    uniq.sort();
+    uniq.dedup();
+    assert_eq!(ids.len(), uniq.len(), "ids are never reused: {ids:?}");
+    // A runtime that does not own a state directory writes nothing.
+    let other = common::root().join("approvals-not-owner");
+    std::fs::create_dir_all(&other).unwrap();
+    let loose = Runtime::with_state(Some(other.join("state.json")));
+    one_sent_record(&loose, "unowned");
+    assert!(!other.join("runs").join("approvals.json").exists());
+}
+
+#[test]
+fn a_child_redrawing_its_prompt_gets_one_request_and_cannot_flood_the_log() {
+    let rt = Runtime::new();
+    roomy(&rt);
+    let sock = tmp_sock(rt.clone());
+    let (_pane, mut c) = orchestrator(&rt, &sock);
+    // A different command line every 300 ms: every pass is a new prompt.
+    start_child(
+        &mut c,
+        "churn",
+        "gemini",
+        "n=0; while :; do n=$((n+1)); printf '\\033[2J\\033[HBash: ls %s\\nDo you want to proceed? (y/n)\\n' $n; sleep 0.3; done",
+    );
+    until("a request", || pending_for(&rt, "churn").pop());
+    thread::sleep(Duration::from_secs(6));
+    assert_eq!(
+        pending_for(&rt, "churn").len(),
+        1,
+        "one attention item, not one per redraw"
+    );
+    let d = decisions(&rt, "churn");
+    assert_eq!(
+        d.iter().filter(|r| r["outcome"] == "prompt_churn").count(),
+        1,
+        "said once: {d:?}"
+    );
+    assert!(d.len() <= 8, "the log did not fill: {}", d.len());
+}
+
+#[test]
+fn an_agent_answer_before_the_first_tick_is_claimed_and_types_once() {
+    let rt = Runtime::new();
+    roomy(&rt);
+    let digest = load_auto_rule(&rt);
+    set_rules(
+        &rt,
+        json!([{"rule": "auto-ask", "digest": digest, "decision": "approve"}]),
+    );
+    let sock = tmp_sock(rt.clone());
+    let (_pane, mut c) = orchestrator(&rt, &sock);
+    start_child(
+        &mut c,
+        "early",
+        "pi",
+        "printf 'Bash: ls\\nAllow? (yes/no)\\n'; while read a; do echo GOT:$a; done; sleep 60",
+    );
+    // Answer as soon as the prompt reads as blocked, racing the supervisor's route.
+    let b = until("blocked", || {
+        let b = rt.call("agent.blocked", json!({"agent": "early"})).ok()?;
+        b["rule"].is_object().then_some(b)
+    });
+    let _ = rt.call(
+        "agent.answer",
+        json!({"agent": "early", "fingerprint": b["fingerprint"], "digest": b["prompt_digest"],
+            "choice": "approve", "force": true}),
+    );
+    thread::sleep(Duration::from_millis(2500));
+    assert_eq!(typed(&rt, "early"), 1, "one yes, not two");
+}
+
+#[test]
+fn log_records_that_are_not_decisions_merge_and_never_evict_a_sent_one() {
+    let rt = Runtime::new();
+    roomy(&rt);
+    one_sent_record(&rt, "kept2");
+    // Many grants revoked: identical non-decision records merge into one with a count.
+    let g = ok(
+        &rt,
+        "agent.grant",
+        json!({"agent": "kept2", "rules": ["yn-prompt:0000000000000000"], "expires_secs": 60}),
+    );
+    ok(&rt, "agent.grant", json!({"revoke": g["grant"]}));
+    for _ in 0..300 {
+        let _ = rt.call("agent.grant", json!({"revoke": g["grant"]}));
+    }
+    let all = ok(&rt, "agent.approvals", json!({"limit": 16}))["decisions"].clone();
+    assert!(
+        all.as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["outcome"] == "sent"),
+        "the sent record is still listed: {all}"
+    );
+    assert!(all.as_array().unwrap().len() <= 16);
 }

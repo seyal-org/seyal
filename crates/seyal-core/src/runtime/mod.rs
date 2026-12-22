@@ -556,6 +556,7 @@ impl Runtime {
             // the owner of the directory reads it back as its own (and later writes it).
             if claimed {
                 rt.restore_tasks();
+                rt.restore_approvals();
             }
         }
         rt.drop_stale_pane_tokens();
@@ -580,7 +581,9 @@ impl Runtime {
                 tick = tick.wrapping_add(1);
                 if tick.is_multiple_of(5) {
                     runtime.track_agent_states();
-                    runtime.route_child_blocks();
+                    crate::runtime::state::contain(&runtime, "approval routing", || {
+                        runtime.route_child_blocks()
+                    });
                     crate::events::alerts::release_due(&runtime);
                     crate::runtime::state::contain(&runtime, "pane timeline", || {
                         runtime.track_timeline()
@@ -812,6 +815,7 @@ impl Runtime {
                 self.flush_stores();
                 // Tasks that changed between the release and now were not written.
                 self.persist_all_tasks();
+                self.persist_all_approvals();
             }
             Err(e) => {
                 eprintln!("seyal: {}", e.message);
