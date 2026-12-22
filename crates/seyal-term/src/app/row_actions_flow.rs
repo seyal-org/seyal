@@ -54,6 +54,7 @@ impl App {
             return;
         };
         self.pick = None;
+        self.row_item_words = Some((item.action.clone(), item.title.clone()));
         let mut form = form_build::generic(&item.form_row(), &self.form_context());
         form.confirm = item.destructive;
         if form.fields.is_empty() && form.blocked.is_none() {

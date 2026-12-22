@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use super::form::{Choice, Control, Form, Kind};
 use super::palette;
-use super::row_actions::{Menu, Subject};
+use super::row_actions::{self, Menu, Subject};
 
 /// What the list under the palette held when the command was chosen, so going back restores it.
 #[derive(Clone, Debug, Default)]
@@ -86,7 +86,10 @@ impl Pick {
         let field = &self.form.fields[self.at];
         let chosen = self.choices().get(row["pick"].as_u64()? as usize)?;
         Some(Subject {
-            kind: field.kind.clone()?,
+            kind: field
+                .kind
+                .clone()
+                .filter(|k| row_actions::MENU_KINDS.contains(&k.as_str()))?,
             id: chosen.value.clone(),
             label: chosen.label.clone(),
         })

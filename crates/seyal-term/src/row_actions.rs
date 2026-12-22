@@ -1,7 +1,7 @@
 //! The actions menu of a highlighted row (⌘K), as a pure model. Core lists what a row of a kind
 //! can do (`actions.search {row: kind}`, from the registry and the catalogue); this turns that
 //! reply into the choices of a pick list and into the action to run for a chosen one. Nothing
-//! here names an action or a kind of row: every item, its words and its parameters are Core's.
+//! here names an action: every item, its words and its parameters are Core's.
 
 use serde_json::{Map, Value, json};
 
@@ -11,6 +11,10 @@ use super::palette_rows;
 /// The most characters of a row's name in the menu's token: a long name never pushes the filter
 /// out of the field.
 const MAX_LABEL: usize = 24;
+
+/// The kinds of row Core has a menu for (its `row` catalogue entries); a pick list of any other
+/// kind (a folder, a session) shows no menu hint. A test asks Core for each.
+pub(super) const MENU_KINDS: [&str; 5] = ["layout", "agent", "tab", "pane", "workspace"];
 
 /// What the menu is about: the highlighted row.
 #[derive(Clone, Debug, PartialEq)]
@@ -171,6 +175,17 @@ pub(super) fn actions_key(set: &str, mac: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn core_has_a_menu_for_each_kind_listed_here() {
+        let rt = seyal_core::runtime::Runtime::new();
+        for kind in MENU_KINDS {
+            let reply = rt
+                .call("actions.search", json!({"row": kind}))
+                .unwrap_or_else(|e| panic!("{kind}: {}", e.message));
+            assert!(!reply["results"].as_array().unwrap().is_empty(), "{kind}");
+        }
+    }
 
     fn subject() -> Subject {
         Subject {

@@ -712,6 +712,9 @@ struct App {
     /// `palette.actions_key`, with the platform's own when none is set: the chord that opens the
     /// actions menu of the highlighted row.
     palette_actions_key: String,
+    /// The action a row menu item is about to run and the menu's words for it: a card that asks
+    /// first calls it by the same name the person chose.
+    row_item_words: Option<(String, String)>,
     /// The row to select again when the next search arrives (after a favorite toggle).
     palette_reselect: Option<String>,
     /// A folder chooser is open: no second one starts.

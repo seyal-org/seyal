@@ -217,7 +217,7 @@ fn session_of(app: &mut App, pane: &str) -> String {
 }
 
 /// A pane running `cat` echoes what reaches it, so the screen says what the program received.
-fn app_with_cat() -> (App, String, String) {
+pub(super) fn app_with_cat() -> (App, String, String) {
     let mut app = App::with_runtime(None, Runtime::new());
     app.viewport_size = (1300, 820);
     let ws = app.call("workspace.create", json!({"name":"W"}))["workspace"]
@@ -240,7 +240,7 @@ fn app_with_cat() -> (App, String, String) {
     (app, pane, session)
 }
 
-fn screen_has(app: &mut App, session: &str, needle: &str) -> bool {
+pub(super) fn screen_has(app: &mut App, session: &str, needle: &str) -> bool {
     app.call("session.read", json!({"session":session}))
         .to_string()
         .contains(needle)

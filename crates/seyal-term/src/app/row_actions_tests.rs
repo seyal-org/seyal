@@ -105,6 +105,12 @@ fn delete_layout_removes_the_chosen_layout_after_a_card_and_without_typing_its_n
     named(&mut app, NamedKey::Enter);
     assert_eq!(app.overlay, Overlay::Confirm, "it asks before it deletes");
     let card = app.confirm.clone().expect("the card");
+    assert_eq!(
+        card.title, "Delete Layout?",
+        "the card uses the menu's words"
+    );
+    assert_eq!(card.label, "Delete Layout");
+    assert!(card.detail.contains("saved layouts"), "{}", card.detail);
     assert_eq!(card.action, "layout.template.delete");
     assert_eq!(
         card.params,
@@ -184,20 +190,38 @@ fn rebinding_the_key_moves_the_menu_to_the_new_chord() {
 }
 
 #[test]
-fn the_key_in_a_terminal_pane_is_not_taken_by_the_palette() {
-    let (mut app, _) = app_with_real_tabs(1);
+fn the_key_in_a_terminal_pane_reaches_the_program_unchanged() {
+    let (mut app, pane, session) = super::pane_close_tests::app_with_cat();
+    let end = Instant::now() + Duration::from_secs(10);
+    while app.call("session.running", json!({"pane":pane}))["items"]
+        .as_array()
+        .is_none_or(Vec::is_empty)
+    {
+        assert!(Instant::now() < end, "cat never showed as running");
+        std::thread::sleep(Duration::from_millis(25));
+    }
     assert_eq!(app.overlay, Overlay::None);
-    for chord in ["cmd+k", "ctrl+k"] {
-        app.palette_actions_key = chord.into();
-        app.modifiers = if chord == "cmd+k" {
-            ModifiersState::SUPER
-        } else {
-            ModifiersState::CONTROL
-        };
-        key(&mut app, WinitKey::Character("k".into()));
-        app.modifiers = ModifiersState::empty();
-        assert_eq!(app.overlay, Overlay::None, "{chord} opened something");
-        assert!(app.pick.is_none() && app.form.is_none() && app.confirm.is_none());
+    // The platform's own chord for Linux and Windows is Ctrl+K: a control byte the program gets.
+    app.palette_actions_key = "ctrl+k".into();
+    app.modifiers = ModifiersState::CONTROL;
+    app.handle_key(&KeyInput {
+        logical: WinitKey::Character("k".into()),
+        bare: WinitKey::Character("k".into()),
+        text: Some("\u{b}".into()),
+        repeat: false,
+    });
+    app.modifiers = ModifiersState::empty();
+    assert_eq!(
+        app.overlay,
+        Overlay::None,
+        "the palette is not open, so it took nothing"
+    );
+    assert!(app.pick.is_none() && app.form.is_none() && app.confirm.is_none());
+    let end = Instant::now() + Duration::from_secs(5);
+    // `cat` runs on a terminal that echoes a control byte as ^K: that is what it received.
+    while !super::pane_close_tests::screen_has(&mut app, &session, "^K") {
+        assert!(Instant::now() < end, "the key never reached the program");
+        std::thread::sleep(Duration::from_millis(25));
     }
 }
 
@@ -241,6 +265,12 @@ fn an_agent_menu_lists_show_changes_and_stop_and_show_changes_targets_that_agent
         .expect("bot has a pane")
         .to_owned();
     app.call("pane.focus", json!({"pane": app.focused.clone()}));
+    let before = app.call("panel.state", json!({}))["focused"]["pane"].clone();
+    assert_ne!(
+        before,
+        json!(bot_pane),
+        "bot's pane was not the one in view"
+    );
     app.selected = 1;
     named(&mut app, NamedKey::Enter);
     assert_eq!(

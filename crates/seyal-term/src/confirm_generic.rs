@@ -37,11 +37,14 @@ pub(crate) fn kind(entry: Option<&Value>) -> Kind {
     }
 }
 
-/// Whether the registry entry lists a `confirm` parameter.
+/// Whether the entry lists a `confirm` parameter.
 fn declares_confirm(entry: &Value) -> bool {
-    entry["inputs"]
-        .as_array()
-        .is_some_and(|inputs| inputs.iter().any(|a| a["name"] == "confirm"))
+    // The typed schema says `inputs`; the registry listing (the fallback) says `args`.
+    ["inputs", "args"].iter().any(|key| {
+        entry[*key]
+            .as_array()
+            .is_some_and(|list| list.iter().any(|a| a["name"] == "confirm"))
+    })
 }
 
 /// Text from outside, safe to show on a card (see `text_safe`).

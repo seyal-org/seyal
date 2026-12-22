@@ -203,6 +203,7 @@ impl App {
             palette_favorites: Vec::new(),
             palette_reselect: None,
             palette_favorite_key: palette_rows::DEFAULT_FAVORITE_KEY.to_owned(),
+            row_item_words: None,
             palette_actions_key: row_actions::actions_key("", cfg!(target_os = "macos")),
             chooser_open: false,
             panels: panels::PanelsState::new(),

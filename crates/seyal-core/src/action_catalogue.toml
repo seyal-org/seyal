@@ -351,7 +351,7 @@ title = "Close Workspace"
 description = "Close this workspace and end its shells."
 group = "Workspaces"
 visibility = "primary"
-row = [{ kind = "workspace", title = "Close Workspace", description = "Close the workspace and end its shells." }]
+row = [{ kind = "workspace", rank = 1, title = "Close Workspace", description = "Close the workspace and end its shells." }]
 
 ["workspace.rename"]
 title = "Rename Workspace…"

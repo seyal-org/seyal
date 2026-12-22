@@ -60,10 +60,15 @@ fn every_item_is_a_registered_action_whose_parameter_names_the_rows_kind() {
         }
     }
     // A catalogue entry that no kind surfaces would be a silently dropped menu item.
-    let written = include_str!("../src/action_catalogue.toml")
-        .matches("{ kind = \"")
-        .count();
+    // (Malformed entries and entries past the fourth of an action are dropped by the reader.)
+    let catalogue = include_str!("../src/action_catalogue.toml");
+    let written = catalogue.matches("{ kind = \"").count();
     assert_eq!(seen, written, "every catalogue row entry is listed");
+    assert_eq!(
+        catalogue.matches("{ kind = \"").count(),
+        catalogue.matches(", rank = ").count(),
+        "every catalogue row entry says its rank"
+    );
 }
 
 #[test]
@@ -209,4 +214,45 @@ fn the_row_actions_key_is_empty_for_the_platforms_own_or_one_chord_with_a_modifi
             e.message
         );
     }
+}
+
+#[test]
+fn the_row_actions_key_is_reported_when_it_shadows_a_palette_binding_or_the_favorite_key() {
+    let rt = Runtime::new();
+    let clash = |rt: &Arc<Runtime>| {
+        ok(rt, "keys.conflicts", json!({}))["problems"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|p| p["source"] == "setting" && p["field"] == "palette.actions_key")
+            .count()
+    };
+    ok(
+        &rt,
+        "settings.set",
+        json!({"key": "palette.actions_key", "value": "ctrl+shift+k"}),
+    );
+    assert_eq!(clash(&rt), 0);
+    ok(
+        &rt,
+        "keys.bind",
+        json!({"chord": "ctrl+shift+k", "action": "pane.zoom_toggle", "context": "palette"}),
+    );
+    assert_eq!(clash(&rt), 1, "a palette binding on the chord never runs");
+    ok(
+        &rt,
+        "settings.set",
+        json!({"key": "palette.favorite_key", "value": "ctrl+shift+k"}),
+    );
+    assert_eq!(
+        clash(&rt),
+        2,
+        "the favorite key on the same chord never runs either"
+    );
+    ok(
+        &rt,
+        "settings.set",
+        json!({"key": "palette.actions_key", "value": "alt+k"}),
+    );
+    assert_eq!(clash(&rt), 0);
 }
