@@ -49,33 +49,55 @@ impl Runtime {
 
     /// Cuts the answer of a listing to what the ambient pane token may see. Other callers get
     /// the answer unchanged.
-    pub(crate) fn scope_listing(&self, method: &str, answer: Value) -> Value {
+    pub(crate) fn scope_listing(
+        &self,
+        method: &str,
+        answer: Value,
+        page: Option<crate::paging::Page>,
+    ) -> Result<Value, ErrorBody> {
         let caller = crate::access::current();
         let Some((pane, own)) = crate::access::spawn_source(&caller) else {
-            return answer;
+            return Ok(answer);
         };
         if !LISTINGS.contains(&method) {
-            return answer;
+            return Ok(answer);
         }
         let keep =
             |row: &Value, key: &str| row[key].as_str().is_some_and(|s| self.in_own_tree(own, s));
         match method {
-            "layout.get" => self.own_layout(pane, own, &answer),
+            "layout.get" => Ok(self.own_layout(pane, own, &answer)),
             _ => {
-                let key = "session";
-                let mut answer = answer;
-                if let Some(rows) = answer.as_array_mut() {
-                    rows.retain(|r| keep(r, key));
-                } else if let Some(rows) = answer["items"].as_array_mut() {
-                    rows.retain(|r| keep(r, key));
-                    let n = rows.len();
-                    answer["total"] = json!(n);
-                    answer["more"] = json!(false);
-                    answer["next"] = Value::Null;
-                }
-                answer
+                let rows: Vec<Value> = answer
+                    .as_array()
+                    .or_else(|| answer["items"].as_array())
+                    .map(|r| r.iter().filter(|r| keep(r, "session")).cloned().collect())
+                    .unwrap_or_default();
+                crate::paging::listing(rows, page.unwrap_or_default())
             }
         }
+    }
+
+    /// For a pane token's `agent.list` or `session.list`: removes `offset` and `limit` from the
+    /// request, so the full listing is cut first, and returns them to page the cut one.
+    pub(crate) fn take_page_for_cut(
+        &self,
+        method: &str,
+        mut p: Value,
+    ) -> (Value, Option<crate::paging::Page>) {
+        if !matches!(method, "agent.list" | "session.list")
+            || crate::access::spawn_source(&crate::access::current()).is_none()
+        {
+            return (p, None);
+        }
+        let page = crate::paging::Page {
+            offset: p["offset"].as_u64().map(|v| v as usize),
+            limit: p["limit"].as_u64().map(|v| v as usize),
+        };
+        if let Some(o) = p.as_object_mut() {
+            o.remove("offset");
+            o.remove("limit");
+        }
+        (p, Some(page))
     }
 
     /// A layout view of the caller's own tab: the panes that are the caller's or its descendants,
@@ -116,15 +138,19 @@ impl Runtime {
 }
 
 /// Why a pane token's `pane.new` or `session.create` is refused for stating nothing: with no
-/// parameters either would open the user's login shell (and `pane.new` would take focus), which
-/// no tool in a pane should do by omission. `None` when the request says what it wants.
+/// program either would open the user's login shell (and `pane.new` would take focus), which no
+/// tool in a pane should do by omission. Intent is a non-empty `argv` list; for `pane.new` also a
+/// non-empty `text` (a command typed into the new shell). A title, `dir` or `tab` only places or
+/// names the pane. `None` when the request says what it wants. `pane.split` is not held to this:
+/// it names the pane it splits and the direction, so the request already says what it does.
 pub(crate) fn explicit_intent(method: &str, p: &Value) -> Option<&'static str> {
-    let named = |keys: &[&str]| keys.iter().any(|k| !p[*k].is_null());
+    let argv = p["argv"].as_array().is_some_and(|a| !a.is_empty());
+    let text = p["text"].as_str().is_some_and(|t| !t.trim().is_empty());
     match method {
-        "pane.new" if !named(&["argv", "text", "title", "dir", "tab"]) => Some(
-            "an empty request would open a login shell and take focus; name what to run with argv (a non-empty list), or choose dir or tab",
+        "pane.new" if !argv && !text => Some(
+            "an empty request would open a login shell and take focus; name what to run with argv (a non-empty list) or text (a command to type); title, dir and tab only place the pane",
         ),
-        "session.create" if !named(&["argv"]) => Some(
+        "session.create" if !argv => Some(
             "an empty request would start a login shell; name what to run with argv (a non-empty list)",
         ),
         _ => None,

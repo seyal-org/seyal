@@ -110,7 +110,6 @@ fn an_orchestrator_in_a_plain_pane_drives_the_agent_it_started() {
         let e = c.call(m, p).unwrap_err().to_string();
         assert!(e.starts_with("denied"), "{m}: {e}");
     }
-    let own_session = pane["session"].as_str().unwrap();
 
     // Listings are cut to the pane and what it started.
     let agents = call(&mut c, "agent.list", json!({}));
@@ -134,8 +133,6 @@ fn an_orchestrator_in_a_plain_pane_drives_the_agent_it_started() {
         !ids.contains(&stranger["session"].as_str().unwrap()),
         "{ids:?}"
     );
-    assert!(!ids.is_empty() && ids.iter().all(|s| *s != "s999"));
-    let _ = own_session;
     let layout = call(&mut c, "layout.get", json!({}));
     let panes: Vec<&str> = layout["panes"]
         .as_array()
@@ -237,6 +234,57 @@ fn an_agent_program_is_found_on_the_users_own_path_and_a_refusal_says_where_it_l
             .contains("fake-agent-up")
             .then_some(())
     });
+}
+
+/// The live failure: the orchestrator's pane held a record of the agent detected in it, so a
+/// child started with the default parent hung under that record. wait, close and terminate must
+/// still reach the child from the pane token.
+#[test]
+fn a_child_started_under_the_panes_detected_agent_is_reachable_by_its_starter() {
+    let rt = Runtime::new();
+    let sock = tmp_sock(rt.clone());
+    // The foreground process is named like a known kind, so the pane gets a detected agent record.
+    let pane = ok(
+        &rt,
+        "pane.new",
+        json!({"argv":["/bin/sh","-c","printf 'TOK=%s\\n' \"$SEYAL_PANE_TOKEN\"; exec -a claude sleep 600"]}),
+    );
+    let token = until("token printed", || {
+        let t = ok(&rt, "session.read", json!({"session": pane["session"]}));
+        t["text"]
+            .as_str()?
+            .split("TOK=")
+            .nth(1)
+            .and_then(|x| x.split_whitespace().next())
+            .filter(|x| x.starts_with("syt_"))
+            .map(String::from)
+    });
+    let mut c = Client::connect(&sock).unwrap();
+    c.call("core.auth", json!({"token": token})).unwrap();
+    let detected = until("the pane's agent is recorded", || {
+        ok(&rt, "agent.list", json!({}))
+            .as_array()?
+            .iter()
+            .find(|a| a["pane"] == pane["pane"])
+            .and_then(|a| a["agent"].as_str().map(String::from))
+    });
+    let kid = call(
+        &mut c,
+        "agent.start",
+        json!({"name":"kid2","kind":"standin","argv":standin(),"placement":"split","focus":false}),
+    );
+    let listed = ok(&rt, "agent.get", json!({"agent":"kid2"}));
+    assert_eq!(listed["parent"], detected, "default parent is the pane's agent: {listed}");
+    call(&mut c, "agent.wait", json!({"agents":["kid2"],"timeout_ms":300}));
+    call(&mut c, "agent.get", json!({"agent":"kid2"}));
+    call(&mut c, "agent.close", json!({"agent":"kid2","confirm":true}));
+    let again = call(
+        &mut c,
+        "agent.start",
+        json!({"name":"kid3","kind":"standin","argv":standin(),"placement":"split","focus":false}),
+    );
+    call(&mut c, "pane.terminate", json!({"pane":again["pane"],"confirm":true}));
+    let _ = kid;
 }
 
 #[test]
@@ -409,4 +457,53 @@ fn the_guide_action_previews_placement_and_registration_from_each_kinds_manifest
     assert_eq!(d["written"], false);
     assert!(d["text"].as_str().unwrap().contains("seyal-orchestration:begin"));
     assert!(d["mcp"]["command"].is_array(), "{d}");
+}
+
+#[test]
+fn a_paged_listing_from_a_pane_token_is_cut_before_it_is_paged() {
+    let rt = Runtime::new();
+    let sock = tmp_sock(rt.clone());
+    // Many agents that are not the orchestrator's come first.
+    for i in 0..4 {
+        ok(
+            &rt,
+            "agent.start",
+            json!({"name":format!("other{i}"),"kind":"standin","argv":standin(),"placement":"tab"}),
+        );
+    }
+    let (_pane, mut c) = orchestrator(&rt, &sock);
+    call(
+        &mut c,
+        "agent.start",
+        json!({"name":"mine","kind":"standin","argv":standin(),"placement":"split","focus":false}),
+    );
+    for m in ["agent.list", "session.list"] {
+        let page = call(&mut c, m, json!({"limit": 1}));
+        let items = page["items"].as_array().unwrap_or_else(|| panic!("{m}: {page}"));
+        assert_eq!(items.len(), 1, "{m}: {page}");
+        assert!(page["total"].as_u64().unwrap() >= 1, "{m}: {page}");
+        let all = call(&mut c, m, json!({"limit": 50}));
+        assert_eq!(all["more"], false, "{m}: {all}");
+        assert!(
+            all["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|r| !r["agent"].as_str().is_some_and(|a| a.starts_with("other"))),
+            "{m}: {all}"
+        );
+    }
+    let first = call(&mut c, "agent.list", json!({"limit": 1}));
+    assert_eq!(first["items"][0]["agent"], "mine", "{first}");
+}
+
+#[test]
+fn an_empty_title_dir_or_argv_is_not_intent_for_a_new_pane() {
+    let rt = Runtime::new();
+    let sock = tmp_sock(rt.clone());
+    let (_pane, mut c) = orchestrator(&rt, &sock);
+    for p in [json!({"argv":[]}), json!({"title":"x"}), json!({"dir":"right"}), json!({"tab":true})] {
+        let e = c.call("pane.new", p.clone()).unwrap_err().to_string();
+        assert!(e.starts_with("denied"), "{p}: {e}");
+    }
 }

@@ -161,6 +161,9 @@ impl Runtime {
                     {
                         Some(Ok(()))
                     }
+                    Some((p, _)) if method == "agent.result" && p == session => denied(
+                        "agent.result is how the receiver of a task reports; to read the result of a task you gave, use agent.handovers {task} (or agent.await)".into(),
+                    ),
                     _ => denied(format!("{method}: not your task")),
                 }
             }

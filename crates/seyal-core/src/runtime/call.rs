@@ -221,8 +221,11 @@ impl Runtime {
             return Err(seyal_protocol::limits::input_refusal(method, n));
         }
         // An error names what was asked for; it never repeats a configured secret (F09).
+        // A pane token's listing is cut to its own tree before it is paged, so a page never
+        // hides rows behind others that the cut would have removed.
+        let (p, page) = self.take_page_for_cut(method, p);
         self.call_admitted(method, p)
-            .map(|v| self.scope_listing(method, v))
+            .and_then(|v| self.scope_listing(method, v, page))
             .map_err(|mut e| {
                 e.message = self.redact_text(&e.message);
                 e

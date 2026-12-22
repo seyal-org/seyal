@@ -536,7 +536,7 @@ impl Runtime {
                     Some("argv".to_owned()),
                 ));
             }
-            for k in ["argv", "text", "title", "dir", "tab"] {
+            for k in ["argv", "text"] {
                 if let Some(v) = named(k) {
                     params.insert(k.to_owned(), v.clone());
                 }
