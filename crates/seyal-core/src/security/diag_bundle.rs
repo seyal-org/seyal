@@ -60,6 +60,15 @@ impl Budgets {
     }
 }
 
+/// A limit for the report: null when none applied.
+fn limit_json(n: usize) -> Value {
+    if n == usize::MAX {
+        Value::Null
+    } else {
+        json!(n)
+    }
+}
+
 /// What each bounded section kept: `kept` of `total` rows, `truncated` when any were left out.
 #[derive(Default)]
 struct Sections(serde_json::Map<String, Value>);
@@ -85,14 +94,14 @@ impl Sections {
         self.0.insert(
             name.into(),
             json!({"kept": kept.len(), "total": total, "truncated": kept.len() < total,
-                "budget_bytes": budget.min(u64::MAX as usize)}),
+                "budget_bytes": limit_json(budget)}),
         );
         kept
     }
 
     fn report(&self, limit: usize) -> Value {
         json!({"truncated": self.0.values().any(|v| v["truncated"] == true), "sections": self.0,
-            "limit_bytes": limit})
+            "limit_bytes": limit_json(limit)})
     }
 }
 
@@ -111,11 +120,11 @@ const CUTTABLE: &[(&[&str], &str)] = &[
 /// Drops the second half of every cuttable section, and says so in the report.
 fn halve(doc: &mut Value) {
     for (path, name) in CUTTABLE {
-        let mut node = &mut *doc;
+        let mut node = Some(&mut *doc);
         for k in *path {
-            node = &mut node[*k];
+            node = node.and_then(|n| n.get_mut(*k));
         }
-        let Some(rows) = node.as_array_mut() else {
+        let Some(rows) = node.and_then(Value::as_array_mut) else {
             continue;
         };
         let keep = rows.len() / 2;
@@ -132,12 +141,17 @@ fn halve(doc: &mut Value) {
 
 fn is_empty(doc: &Value) -> bool {
     CUTTABLE.iter().all(|(path, _)| {
-        let mut node = doc;
+        let mut node = Some(doc);
         for k in *path {
-            node = &node[*k];
+            node = node.and_then(|n| n.get(*k));
         }
-        node.as_array().is_none_or(|a| a.is_empty())
+        node.and_then(Value::as_array).is_none_or(|a| a.is_empty())
     })
+}
+
+/// The budgets of a request: the inline ones for a reply, none for a file.
+fn budgets_for(to_file: bool, inline: Budgets) -> Budgets {
+    if to_file { Budgets::FILE } else { inline }
 }
 
 pub(super) fn bundle(rt: &Arc<Runtime>, p: &Value) -> CallResult {
@@ -151,12 +165,8 @@ pub(super) fn bundle(rt: &Arc<Runtime>, p: &Value) -> CallResult {
             "give an absolute path and confirm:true to write the bundle",
         ));
     }
-    let budgets = if to_file {
-        Budgets::FILE
-    } else {
-        Budgets::INLINE
-    };
-    let (text, doc) = build(rt, &budgets);
+    let (text, doc) =
+        build(rt, &budgets_for(to_file, Budgets::INLINE)).map_err(|m| err("too_large", m))?;
     match p["path"].as_str() {
         Some(path) => {
             crate::private::write_durable(std::path::Path::new(path), text.as_bytes())
@@ -168,7 +178,7 @@ pub(super) fn bundle(rt: &Arc<Runtime>, p: &Value) -> CallResult {
 }
 
 /// The redacted bundle text and its parsed document, within `budgets`.
-pub(super) fn build(rt: &Arc<Runtime>, budgets: &Budgets) -> (String, Value) {
+pub(super) fn build(rt: &Arc<Runtime>, budgets: &Budgets) -> Result<(String, Value), String> {
     let literals = rt.redactions();
     let health = rt.call("core.health", json!({})).unwrap_or(Value::Null);
     let mut settings = rt.call("settings.list", json!({})).unwrap_or(Value::Null);
@@ -244,9 +254,16 @@ pub(super) fn build(rt: &Arc<Runtime>, budgets: &Budgets) -> (String, Value) {
         {
             text = text.replace(&h, "~");
         }
-        if text.len() <= budgets.total || is_empty(&doc) {
+        if text.len() <= budgets.total {
             let parsed: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
-            return (text, parsed);
+            return Ok((text, parsed));
+        }
+        if is_empty(&doc) {
+            return Err(format!(
+                "the bundle is {} bytes with every list section empty, over its {} byte limit: the fixed fields (health, version, platform) are too large",
+                text.len(),
+                budgets.total
+            ));
         }
         halve(&mut doc);
     }
@@ -311,7 +328,7 @@ mod tests {
             small: 300,
             ..Budgets::INLINE
         };
-        let (_, doc) = build(&rt, &small);
+        let (_, doc) = build(&rt, &small).unwrap();
         let agents = &doc["truncation"]["sections"]["agents"];
         assert_eq!(agents["total"], 6, "{agents}");
         assert!(agents["kept"].as_u64().unwrap() < 6, "{agents}");
@@ -330,12 +347,12 @@ mod tests {
         // Every setting key and most descriptions contain this; each hit becomes `[redacted]`.
         rt.call("privacy.config", json!({"redact": ["term"]}))
             .unwrap();
-        let roomy = build(&rt, &Budgets::INLINE).0.len();
+        let roomy = build(&rt, &Budgets::INLINE).unwrap().0.len();
         let tight = Budgets {
             total: roomy / 2,
             ..Budgets::INLINE
         };
-        let (text, doc) = build(&rt, &tight);
+        let (text, doc) = build(&rt, &tight).unwrap();
         assert!(
             text.len() <= tight.total,
             "{} > {}",
@@ -350,6 +367,47 @@ mod tests {
             .as_u64()
             .unwrap();
         assert_eq!(doc["settings"].as_array().unwrap().len() as u64, kept);
+        let _ = rt.shutdown(std::time::Duration::from_secs(1));
+    }
+
+    #[test]
+    fn a_file_keeps_every_row_even_when_the_inline_budgets_are_tiny() {
+        let tiny = Budgets {
+            settings: 100,
+            origins: 100,
+            detections: 100,
+            conns: 100,
+            small: 100,
+            total: usize::MAX,
+        };
+        let rt = Runtime::new();
+        let inline = build(&rt, &budgets_for(false, tiny)).unwrap().1;
+        assert_eq!(
+            inline["truncation"]["sections"]["settings"]["truncated"],
+            true
+        );
+        let file = build(&rt, &budgets_for(true, tiny)).unwrap().1;
+        let s = &file["truncation"]["sections"]["settings"];
+        assert_eq!(s["kept"], s["total"], "{s}");
+        assert_eq!(file["truncation"]["truncated"], false);
+        assert!(s["budget_bytes"].is_null() && file["truncation"]["limit_bytes"].is_null());
+        let _ = rt.shutdown(std::time::Duration::from_secs(1));
+    }
+
+    #[test]
+    fn halving_skips_a_missing_section_and_a_bundle_that_cannot_fit_is_an_error() {
+        let mut doc = json!({"resources": null, "settings": [1, 2, 3, 4],
+            "truncation": {"sections": {"settings": {}}}});
+        halve(&mut doc);
+        assert_eq!(doc["resources"], Value::Null, "no phantom sections");
+        assert_eq!(doc["settings"], json!([1, 2]));
+        let rt = Runtime::new();
+        let none = Budgets {
+            total: 10,
+            ..Budgets::INLINE
+        };
+        let e = build(&rt, &none).unwrap_err();
+        assert!(e.contains("fixed fields"), "{e}");
         let _ = rt.shutdown(std::time::Duration::from_secs(1));
     }
 }
