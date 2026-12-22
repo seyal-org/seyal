@@ -475,6 +475,8 @@ fn a_reply_over_its_class_limit_is_refused_by_header_and_the_connection_is_not_r
     for (method, limit) in [
         ("core.info", CONTROL_FRAME_BYTES),
         ("layout.get", METADATA_FRAME_BYTES),
+        ("diagnostics.bundle", METADATA_FRAME_BYTES),
+        ("app.diagnostics", METADATA_FRAME_BYTES),
         ("screen.sync", SCREEN_FRAME_BYTES),
     ] {
         let path = big_header_service(limit as u32 + 1);
