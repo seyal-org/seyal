@@ -32,6 +32,25 @@ pub(crate) const MAX_LIVE_KIND: usize = 64;
 
 type Entry = (&'static str, String, Option<String>);
 
+thread_local! {
+    /// Set while Seyal itself closes work because the grant that started it ended.
+    static GRANT_ENDED: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `f` with the grant whose end it is closing work for, so the record of remote activity
+/// (`remote::audit`) names that cause instead of anyone's request.
+fn as_grant_ended<T>(grant: &str, f: impl FnOnce() -> T) -> T {
+    let prev = GRANT_ENDED.with(|g| g.replace(Some(grant.to_string())));
+    let out = f();
+    GRANT_ENDED.with(|g| *g.borrow_mut() = prev);
+    out
+}
+
+/// The grant whose end the current call is closing work for, if any.
+pub(crate) fn grant_ended() -> Option<String> {
+    GRANT_ENDED.with(|g| g.borrow().clone())
+}
+
 impl Runtime {
     fn session_quota_limit(&self) -> usize {
         #[cfg(test)]
@@ -336,7 +355,7 @@ impl Runtime {
                 }
                 "forward" => {
                     self.work_alive(&e)
-                        && crate::remote::audit::as_grant_ended(&grant, || {
+                        && as_grant_ended(&grant, || {
                             self.call("forward.close", json!({"forward_id": e.1}))
                         })
                         .is_ok()

@@ -162,23 +162,9 @@ fn bytes_of(m: &str, p: &Value, r: &CallResult) -> Option<u64> {
     }
 }
 
-thread_local! {
-    /// Set while Seyal itself closes work because the grant that started it ended.
-    static GRANT_ENDED: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
-}
-
-/// Runs `f`, recording any remote action it calls as closed by Seyal because `grant` ended
-/// (revoked or expired), not as anyone's request.
-pub(crate) fn as_grant_ended<T>(grant: &str, f: impl FnOnce() -> T) -> T {
-    let prev = GRANT_ENDED.with(|g| g.replace(Some(grant.to_string())));
-    let out = f();
-    GRANT_ENDED.with(|g| *g.borrow_mut() = prev);
-    out
-}
-
 /// Who asked, as the record names them.
 fn caller_of() -> Value {
-    if let Some(g) = GRANT_ENDED.with(|g| g.borrow().clone()) {
+    if let Some(g) = crate::grant_work::grant_ended() {
         return json!({"kind": "system", "reason": "grant_ended", "grant": g});
     }
     match crate::access::ambient() {
