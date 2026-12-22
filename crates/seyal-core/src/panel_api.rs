@@ -20,6 +20,7 @@ use crate::{
     runtime::{ActionSpec, CallResult, Runtime, err, params},
 };
 
+mod identity;
 mod process;
 pub(crate) mod project;
 
@@ -272,6 +273,7 @@ impl Runtime {
         let members = std::cell::OnceCell::new();
         let mut repositories = HashMap::new();
         let markers = self.setting_str("ui.project_markers");
+        let remote_programs = identity::parse_programs(&self.setting_str("ui.remote_programs"));
         let mut rows = Vec::with_capacity(pane_ids.len());
         for (pane, tab_id, tab_name, workspace) in pane_ids {
             let Some(t) = by_pane.get(pane.as_str()) else {
@@ -292,6 +294,7 @@ impl Runtime {
                 .clone()
                 .or_else(|| t["cwd"].as_str().map(String::from));
             let verified_dir = verified.clone();
+            let cwd_verified = verified.is_some();
             let active_pane = active_workspace.as_deref() == Some(workspace.as_str());
             let repo = if let Some(path) = verified.filter(|_| active_pane) {
                 repositories
@@ -331,8 +334,14 @@ impl Runtime {
             if !t["saved_host"].is_null() {
                 row["saved_host"] = t["saved_host"].clone();
             }
+            let (mut inspected, mut at_prompt, mut exited) = (false, false, false);
             if let Some(session) = session {
                 let (child, foreground) = if remote { (None, None) } else { session.pids() };
+                inspected = inspect && !remote && foreground.is_some();
+                at_prompt = foreground
+                    .zip(child)
+                    .is_some_and(|(g, c)| i64::from(g) == i64::from(c));
+                exited = !remote && session.process_evidence().1.is_some();
                 if inspect
                     && let Some(name) = foreground
                         .and_then(|group| {
@@ -381,6 +390,20 @@ impl Runtime {
                     row["process_status_source"] = json!(source);
                 }
             }
+            row["identity"] = identity::identity(
+                &identity::Facts {
+                    name: t["title"].as_str().unwrap_or(""),
+                    name_source: t["source"].as_str().unwrap_or("none"),
+                    cwd: row["cwd"].as_str(),
+                    cwd_verified,
+                    remote_host: remote_host.map(String::as_str),
+                    inspected,
+                    at_prompt,
+                    program: row["process"].as_str(),
+                    exited,
+                },
+                &remote_programs,
+            );
             rows.push(row);
         }
         let focused = rows.iter().find(|r| r["focused"] == true).cloned();

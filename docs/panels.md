@@ -111,6 +111,7 @@ window side; both have tests).
   On the development branch an unnamed tab uses the focused pane’s project or, when no project is
   known, its folder. Custom names persist across restarts. Drag a title-bar tab capsule to reorder tabs.
   (**Not in release 2026.12.16** applies to project and folder naming and the new capsules.)
+- **Pane identity.** Each `panel.state` row carries an `identity` object so every client says the same thing: `name` and `name_source`, `cwd` and `cwd_source` (`process` when the process table vouches for it, `shell_report` when only the shell said so), `program` and `program_source` (`process_table`; absent at a prompt), `connection` (`local`, `remote` or `unknown`) with `connection_basis` and `confidence`, `host` for a `remote.session` pane, and `stale` once the pane's process exited. A pane is `remote` with `high` confidence when opened with `remote.session`, and with `medium` confidence when a program listed in `ui.remote_programs` is in front of its shell (by name only). With `processes:false`, or when no program could be named, `connection` is `unknown` with confidence `none`. Each pane gets its own directory and program, also within one tab. (**Not in release 2026.12.16**)
 - **Pane labels.** The first line shows the pane's name or path. The second line shows the
   foreground executable, such as `zsh` or `node`. With `ui.show_pane_cwd` on, hover over a pane row for its working directory when known.
   When an agent reports a state, the pane's status text and dot reflect it. Amber means the
