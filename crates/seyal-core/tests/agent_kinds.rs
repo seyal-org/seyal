@@ -224,6 +224,8 @@ fn setup_previews_the_active_profile_without_running_it_and_requires_consent() {
     let setup = |args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_seyalctl"))
             .env("SEYAL_SOCKET", &socket)
+            // The test binary sits in target/, which setup refuses by default.
+            .env("SEYAL_MCP_ALLOW_BUILD_PATH", "1")
             .env_remove("SEYAL_TOKEN")
             .env_remove("SEYAL_PANE_TOKEN")
             .args(["setup", "zeta"])

@@ -44,12 +44,37 @@ pub(crate) fn mcp_program() -> Option<PathBuf> {
     mcp_binary()
 }
 
-/// The absolute program path named on a listing line that no longer exists, if any.
-fn missing_registered_program(line: &str) -> Option<String> {
-    line.split_whitespace()
-        .map(|w| w.trim_end_matches([':', ',', ';']))
-        .find(|w| w.starts_with('/') && !std::path::Path::new(w).exists())
-        .map(String::from)
+/// The program path a registration listing line names when that path no longer exists. A line
+/// reads `name: <program and arguments> - <status>`; the program may contain spaces, so the
+/// longest prefix of the text that is a path is taken, never a split on whitespace. A line that
+/// names `current` (the path this setup would register) is never stale.
+fn missing_registered_program(line: &str, current: Option<&str>) -> Option<String> {
+    let rest = &line[line.find('/')?..];
+    let rest = rest.split(" - ").next().unwrap_or(rest).trim();
+    if current.is_some_and(|c| rest.starts_with(c)) {
+        return None;
+    }
+    let words: Vec<&str> = rest.split(' ').collect();
+    let exists = (1..=words.len())
+        .rev()
+        .any(|n| std::path::Path::new(&words[..n].join(" ")).exists());
+    (!exists).then(|| words[0].to_string())
+}
+
+/// Why registering `program` would leave a registration that breaks later: it sits in a build
+/// output directory or in a linked git worktree, both of which are deleted while the registration
+/// stays.
+pub(crate) fn fragile_location(program: &std::path::Path) -> Option<&'static str> {
+    for dir in program.ancestors().skip(1) {
+        if dir.file_name().is_some_and(|n| n == "target") {
+            return Some("a build output directory (target/)");
+        }
+        // A linked worktree has a `.git` file; the main checkout has a `.git` directory.
+        if dir.join(".git").is_file() {
+            return Some("a linked git worktree");
+        }
+    }
+    None
 }
 
 /// What `seyalctl setup` prints after registering: when the adapter holds the shared profile,
@@ -85,6 +110,7 @@ pub fn register_in(
     };
     let program = km.command[0].clone();
     // How the agent starts our MCP server: `seyal-term --mcp` from the app, `seyal-mcp` from the CLI.
+    let from_here = launch.is_none();
     let Some(launch) =
         launch.or_else(|| mcp_binary().map(|p| vec![p.to_string_lossy().to_string()]))
     else {
@@ -93,9 +119,24 @@ pub fn register_in(
             vec![],
         );
     };
+    // A program found next to this one that sits in a place that gets deleted is refused, unless
+    // SEYAL_MCP_ALLOW_BUILD_PATH is set for a development checkout.
+    if from_here
+        && std::env::var_os("SEYAL_MCP_ALLOW_BUILD_PATH").is_none()
+        && let Some(why) = fragile_location(std::path::Path::new(&launch[0]))
+    {
+        return (
+            Outcome::Failed(format!(
+                "{} is in {why}, which is removed later and would leave a registration that never connects. Run setup from the installed app, or set SEYAL_MCP_ALLOW_BUILD_PATH=1 for a development checkout",
+                launch[0]
+            )),
+            vec![],
+        );
+    }
     let mut cmd: Vec<String> = std::iter::once(program.clone())
         .chain(km.mcp_add.iter().map(|a| a.replace("{name}", NAME)))
         .collect();
+    let launched = launch.first().cloned();
     cmd.extend(launch);
     if dry_run {
         return (Outcome::Registered, cmd);
@@ -129,7 +170,7 @@ pub fn register_in(
     };
     if let Some(line) = listed.lines().find(|l| l.trim_start().starts_with(NAME)) {
         // A registration that names a program which is gone (a removed checkout) never connects.
-        if let Some(gone) = missing_registered_program(line) {
+        if let Some(gone) = missing_registered_program(line, launched.as_deref()) {
             return (
                 Outcome::Failed(format!(
                     "{NAME} is registered with {program}, but its program {gone} no longer exists. Remove the entry (see `{program} mcp --help`) and run setup again from the installed app or a checkout that still exists"
@@ -664,17 +705,31 @@ mod narrowing_tests {
 
 #[cfg(test)]
 mod registered_program_tests {
-    use super::missing_registered_program;
+    use super::{fragile_location, missing_registered_program};
 
     #[test]
     fn a_registration_naming_a_removed_program_is_found() {
         let line = "seyal: /nonexistent-dir-for-seyal/worktrees/x/../../target/debug/seyal-mcp - ! Failed to connect";
         assert!(
-            missing_registered_program(line)
+            missing_registered_program(line, None)
                 .unwrap()
                 .contains("nonexistent-dir-for-seyal")
         );
-        assert_eq!(missing_registered_program("seyal: /bin/sh - ok"), None);
-        assert_eq!(missing_registered_program("seyal: seyal-mcp - ok"), None);
+        assert_eq!(missing_registered_program("seyal: /bin/sh - ok", None), None);
+        assert_eq!(missing_registered_program("seyal: seyal-mcp - ok", None), None);
+        // A path with a space that exists is not reported; the one this setup registers never is.
+        let dir = std::env::temp_dir().join(format!("seyal mcp {}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let prog = dir.join("seyal-mcp");
+        std::fs::write(&prog, "").unwrap();
+        let spaced = format!("seyal: {} - ok", prog.display());
+        assert_eq!(missing_registered_program(&spaced, None), None);
+        assert_eq!(
+            missing_registered_program("seyal: /gone/seyal-mcp - x", Some("/gone/seyal-mcp")),
+            None
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(fragile_location(std::path::Path::new("/a/target/debug/seyal-mcp")).is_some());
+        assert!(fragile_location(std::path::Path::new("/usr/local/bin/seyal-mcp")).is_none());
     }
 }
