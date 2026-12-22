@@ -400,27 +400,24 @@ fn applying_the_stored_theme_ends_a_preview() {
 }
 
 /// Closing the last tab under `keep_empty` keeps the tab and its id, so a late retry of the same
-/// close still reaches it and would clear whatever was opened in it since. Whether to resend is the
-/// client's decision from the declared class, so this tests the reachability and that the class is
-/// `once`.
+/// close still reaches it. Something moved into the kept tab after the first call (`pane.move`
+/// from another workspace, so no new tab is created) is destroyed by the retry: that is why the
+/// class is `once`.
 #[test]
-fn a_retry_of_the_last_tab_close_reaches_the_kept_tab_so_it_is_once() {
+fn a_retry_of_the_last_tab_close_destroys_what_was_put_in_the_kept_tab() {
     let rt = Runtime::new();
     let argv = json!(["/bin/sleep", "60"]);
-    let ws = ok(&rt, "workspace.create", json!({"name": "solo"}))["workspace"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    let tab = ok(&rt, "tab.create", json!({"workspace": ws, "argv": argv}))["tab"]
-        .as_str()
-        .unwrap()
-        .to_string();
+    let s = |v: &Value| v.as_str().unwrap().to_string();
+    let ws = s(&ok(&rt, "workspace.create", json!({"name": "solo"}))["workspace"]);
+    let other = s(&ok(&rt, "workspace.create", json!({"name": "elsewhere"}))["workspace"]);
+    let tab = s(&ok(&rt, "tab.create", json!({"workspace": ws, "argv": argv}))["tab"]);
+    let newer = s(&ok(&rt, "tab.create", json!({"workspace": other, "argv": argv}))["pane"]);
     let closed = ok(&rt, "tab.close", json!({"tab": tab, "confirm": true}));
     assert_eq!(closed["kept_empty_tab"], true, "{closed}");
-    // The hazard: the tab id still answers, so a repeat reaches whatever is in the tab by then.
+    // Between the call and its retry, a newer pane lands in the kept tab.
+    ok(&rt, "pane.move", json!({"pane": newer, "tab": tab}));
     let again = ok(&rt, "tab.close", json!({"tab": tab, "confirm": true}));
-    assert_eq!(again["kept_empty_tab"], true, "{again}");
-    // The guard: the class tells the client not to resend it.
+    assert_eq!(again["closed_panes"], json!([newer]), "{again}");
     assert_eq!(
         policy::of_name("tab.close").unwrap().idempotency,
         Idempotency::Once
