@@ -34,6 +34,12 @@ pub const DEFS: &[Def] = &[
         description: "Behavior when the last tab closes",
     },
     Def {
+        key: "mux.close_on_exit",
+        kind: Kind::Choice(&["clean", "always", "never"]),
+        default: || json!("clean"),
+        description: "When the program in a pane exits (for example `exit` at a shell prompt): close the pane after a clean exit (`clean`), after any exit (`always`), or leave it showing its output (`never`). Panes of agents are never closed this way",
+    },
+    Def {
         key: "mux.undo_close_secs",
         kind: Kind::Int(0, 300),
         default: || json!(10),

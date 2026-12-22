@@ -293,6 +293,7 @@ See [consent hardening](design/consent-hardening.md), [security](security.md) an
 | `ui.pane_radius` | `14` | config file | Pane corner radius in logical points. (**Not in release 2026.12.16**) The release default is `0`. |
 | `ui.window_inset` | `5` | config file | Margin between the pane grid and the window's side edges in logical points, so rounded window corners do not clip a pane on macOS (0 turns it off; full screen has none). (**Not in release 2026.12.16**) |
 | `mux.last_tab_behavior` | `"keep_empty"` | app data | Behavior when the last tab closes |
+| `mux.close_on_exit` | `"clean"` | app data | Closes a pane when its program exits: after exit code 0 (`clean`), after any exit (`always`), or never (`never`). The pane's session ends with it, so there is no undo. Panes that run an agent are left open |
 | `mux.undo_close_secs` | `10` | app data | Seconds to retain closed pane sessions for undo when their tab still exists and its layout can be restored. `0` ends the session immediately |
 | `mux.zoom_focus` | `"unzoom"` | app data | Focusing another pane while one is zoomed: unzoom, move the zoom to it, or keep the zoom and only record the focus |
 | `mux.cwd_inherit` | `"source"` | app data | Where a new split or tab starts: the shell's default, or the directory the source pane reports |

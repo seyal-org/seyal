@@ -473,6 +473,7 @@ pub(crate) fn start_watchers(rt: &Arc<Runtime>) {
                     let _ = rt.clipboard_apply(&text, true, Some(id));
                 }
             }
+            rt.close_exited_panes(&sessions);
             for (id, s) in sessions {
                 if !s.take_bell() || mode == "none" {
                     continue;

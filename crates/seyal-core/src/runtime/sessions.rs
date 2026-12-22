@@ -609,6 +609,43 @@ impl Runtime {
         (cwd.is_absolute() && cwd.is_dir()).then_some(cwd)
     }
 
+    /// Closes the pane of each session whose program has exited, as `mux.close_on_exit` says
+    /// (typing `exit` at a shell prompt). It runs the typed `pane.terminate` action, so the layout,
+    /// events and the window's empty-tab handling are the same as for any other close. Agent
+    /// sessions are left alone: their lifecycle and result stay readable.
+    pub(crate) fn close_exited_panes(
+        self: &Arc<Self>,
+        sessions: &[(String, Arc<crate::session::Session>)],
+    ) {
+        let mode = self.setting_str("mux.close_on_exit");
+        if mode == "never" {
+            return;
+        }
+        for (id, s) in sessions {
+            if !s.has_exited() || self.agent_of_session(id).is_some() {
+                continue;
+            }
+            let clean = matches!(s.exit_info(), Some((0, None)));
+            if mode != "always" && !clean {
+                continue;
+            }
+            let Some(pane) = self
+                .model
+                .locked()
+                .panes
+                .iter()
+                .find(|p| &p.session == id)
+                .map(|p| p.id.clone())
+            else {
+                continue;
+            };
+            let _ = self.call(
+                "pane.terminate",
+                json!({"pane": pane, "confirm": true, "close_empty_workspace": true}),
+            );
+        }
+    }
+
     pub(crate) fn end_session(&self, id: &str) {
         let (ended, retired_credentials) = {
             let mut sessions = self.sessions.locked();

@@ -1103,3 +1103,87 @@ fn a_new_workspace_takes_the_next_free_quick_slot_and_explicit_slots_win() {
     assert_eq!(slot_of(&ids[5]), json!(9));
     assert_eq!(slot_of(&make("extra")), json!(null));
 }
+
+fn pane_ids(rt: &std::sync::Arc<Runtime>) -> Vec<String> {
+    rt.call("layout.get", json!({})).unwrap()["model"]["panes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["id"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !done() {
+        assert!(std::time::Instant::now() < end, "timed out: {what}");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+fn exit_fixture(rt: &std::sync::Arc<Runtime>, code: u32) -> (String, String) {
+    let ws = rt.call("workspace.create", json!({"name":"exit"})).unwrap()["workspace"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let keep = rt
+        .call(
+            "tab.create",
+            json!({"workspace":ws,"argv":["/bin/sh","-c","sleep 30"]}),
+        )
+        .unwrap()["pane"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let script = format!("sleep 0.3; exit {code}");
+    let gone = rt
+        .call(
+            "pane.split",
+            json!({"pane":keep,"dir":"right","argv":["/bin/sh","-c",script]}),
+        )
+        .unwrap()["pane"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    (keep, gone)
+}
+
+#[test]
+fn a_pane_closes_when_its_program_exits_cleanly() {
+    let rt = Runtime::new();
+    let (keep, gone) = exit_fixture(&rt, 0);
+    wait_until("the exited pane closes", || !pane_ids(&rt).contains(&gone));
+    assert!(pane_ids(&rt).contains(&keep), "the other pane stays");
+}
+
+#[test]
+fn a_failed_exit_keeps_its_pane_unless_close_on_exit_is_always() {
+    let rt = Runtime::new();
+    let (_keep, failed) = exit_fixture(&rt, 3);
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    assert!(
+        pane_ids(&rt).contains(&failed),
+        "clean mode keeps a failure"
+    );
+    rt.call(
+        "settings.set",
+        json!({"key":"mux.close_on_exit","value":"always"}),
+    )
+    .unwrap();
+    wait_until("the failed pane closes", || {
+        !pane_ids(&rt).contains(&failed)
+    });
+}
+
+#[test]
+fn close_on_exit_never_keeps_the_pane() {
+    let rt = Runtime::new();
+    rt.call(
+        "settings.set",
+        json!({"key":"mux.close_on_exit","value":"never"}),
+    )
+    .unwrap();
+    let (_keep, done) = exit_fixture(&rt, 0);
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    assert!(pane_ids(&rt).contains(&done));
+}
