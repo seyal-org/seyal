@@ -357,11 +357,19 @@ fn the_orchestration_guide_is_placed_per_kind_profile_diff_first_and_idempotent(
     ] {
         let shown = ok(&rt, "skill.install", json!({"kind": kind}));
         assert_eq!(shown["written"], false, "{shown}");
-        assert!(shown["text"].as_str().unwrap().contains(marker));
+        assert!(shown["diff"].as_str().unwrap().contains(marker));
         assert!(!home.join(rel).exists(), "{kind}: written without confirm");
-        ok(&rt, "skill.install", json!({"kind": kind, "confirm": true}));
+        // Confirm without the preview's digest is refused.
+        let e = rt
+            .call("skill.install", json!({"kind": kind, "confirm": true}))
+            .unwrap_err();
+        assert_eq!(e.code, "stale", "{kind}");
+        let confirm = json!({"kind": kind, "confirm": true, "digest": shown["digest"]});
+        ok(&rt, "skill.install", confirm.clone());
         let first = std::fs::read_to_string(home.join(rel)).unwrap();
-        ok(&rt, "skill.install", json!({"kind": kind, "confirm": true}));
+        let again = ok(&rt, "skill.install", json!({"kind": kind}));
+        assert_eq!(again["diff"], "", "{kind}: nothing left to change");
+        ok(&rt, "skill.install", json!({"kind": kind, "confirm": true, "digest": again["digest"]}));
         assert_eq!(
             first,
             std::fs::read_to_string(home.join(rel)).unwrap(),
@@ -369,6 +377,35 @@ fn the_orchestration_guide_is_placed_per_kind_profile_diff_first_and_idempotent(
         );
         assert!(first.contains("agent.start"));
     }
+    // A user's file keeps its mode and its other text; a changed file is refused at confirm; a
+    // link and an unreadable file are never replaced.
+    use std::os::unix::fs::PermissionsExt;
+    let agents = home.join(".codex/AGENTS.md");
+    std::fs::write(&agents, "# mine\nkeep me\n").unwrap();
+    std::fs::set_permissions(&agents, std::fs::Permissions::from_mode(0o640)).unwrap();
+    let shown = ok(&rt, "skill.install", json!({"kind": "codex"}));
+    assert!(shown["diff"].as_str().unwrap().contains("+ <!-- seyal-orchestration:begin"));
+    assert!(!shown["diff"].as_str().unwrap().contains("- keep me"), "the user's text is not removed");
+    std::fs::write(&agents, "# mine\nchanged meanwhile\n").unwrap();
+    let e = rt
+        .call("skill.install", json!({"kind": "codex", "confirm": true, "digest": shown["digest"]}))
+        .unwrap_err();
+    assert_eq!(e.code, "stale");
+    let shown = ok(&rt, "skill.install", json!({"kind": "codex"}));
+    ok(&rt, "skill.install", json!({"kind": "codex", "confirm": true, "digest": shown["digest"]}));
+    let text = std::fs::read_to_string(&agents).unwrap();
+    assert!(text.contains("changed meanwhile") && text.contains("seyal-orchestration:begin"));
+    assert_eq!(std::fs::metadata(&agents).unwrap().permissions().mode() & 0o777, 0o640);
+    std::fs::remove_file(&agents).unwrap();
+    let real = home.join("real-agents.md");
+    std::fs::write(&real, "real").unwrap();
+    std::os::unix::fs::symlink(&real, &agents).unwrap();
+    let e = rt.call("skill.install", json!({"kind": "codex"})).unwrap_err();
+    assert!(e.message.contains("symbolic link"), "{}", e.message);
+    std::fs::remove_file(&agents).unwrap();
+    std::fs::create_dir(&agents).unwrap();
+    assert!(rt.call("skill.install", json!({"kind": "codex"})).is_err());
+    std::fs::remove_dir(&agents).unwrap();
     // A kind with no profile says so; the guide itself is always available.
     let e = rt
         .call("skill.install", json!({"kind": "gemini"}))
@@ -455,7 +492,7 @@ fn the_guide_action_previews_placement_and_registration_from_each_kinds_manifest
     // Nothing is written without confirm; the preview carries the exact text and the command.
     let d = ok(&rt, "skill.install", json!({"kind": "codex", "mcp": true}));
     assert_eq!(d["written"], false);
-    assert!(d["text"].as_str().unwrap().contains("seyal-orchestration:begin"));
+    assert!(d["diff"].as_str().unwrap().contains("seyal-orchestration:begin"));
     assert!(d["mcp"]["command"].is_array(), "{d}");
 }
 

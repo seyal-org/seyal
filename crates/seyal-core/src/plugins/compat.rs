@@ -40,9 +40,9 @@ pub const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "skill.install",
-        description: "Write the guide as SKILL.md into a directory you name, or the short orchestration guide where a kind's manifest `instructions` says (kind). Without confirm:true it only shows the exact text and path. Refuses to overwrite a SKILL.md it did not generate",
+        description: "Write the guide as SKILL.md into a directory you name, or the short orchestration guide where a kind's manifest `instructions` says (kind). Without confirm:true it only shows the diff, path and a digest; confirm:true must repeat that digest and fails if the file changed. Refuses to overwrite a SKILL.md it did not generate",
         scope: "approve",
-        params: "{dir?, kind?, mcp?, confirm?}",
+        params: "{dir?, kind?, mcp?, digest?, confirm?}",
     },
     ActionSpec {
         name: "compat.verbs",

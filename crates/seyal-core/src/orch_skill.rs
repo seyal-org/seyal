@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use crate::{
     agents::manifest::Instructions,
-    private::write_durable,
+    private::{write_durable, write_durable_mode},
     runtime::{CallResult, Runtime, err},
 };
 
@@ -90,6 +90,87 @@ struct Plan {
     text: String,
     change: &'static str,
     profile: Instructions,
+    /// Digest of the file as it was read ("absent" when there is none): confirm must repeat it.
+    before: String,
+    /// The permission bits of the existing file, kept when it is rewritten.
+    mode: Option<u32>,
+    diff: String,
+}
+
+/// The most of an existing instructions file this reads; a larger one is refused untouched.
+const MAX_READ: u64 = 1 << 20;
+
+/// The existing file: `None` only when it is absent. Any other problem refuses, so an unreadable
+/// or linked file is never overwritten.
+fn read_existing(file: &std::path::Path) -> Result<Option<(String, u32)>, crate::proto::ErrorBody> {
+    use std::{io::Read, os::unix::fs::PermissionsExt};
+    let meta = match std::fs::symlink_metadata(file) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(err("io", format!("{}: {e}", file.display()))),
+    };
+    if meta.file_type().is_symlink() {
+        let to = std::fs::read_link(file).map(|t| t.display().to_string());
+        return Err(err(
+            "refused",
+            format!(
+                "{} is a symbolic link{}; Seyal does not replace a link with a file. Place the guide in the real file yourself",
+                file.display(),
+                to.map(|t| format!(" to {t}")).unwrap_or_default()
+            ),
+        ));
+    }
+    if !meta.is_file() {
+        return Err(err("refused", format!("{} is not a regular file", file.display())));
+    }
+    if meta.len() > MAX_READ {
+        return Err(err(
+            "refused",
+            format!("{} is larger than {MAX_READ} bytes; it was not touched", file.display()),
+        ));
+    }
+    let mut text = String::new();
+    std::fs::File::open(file)
+        .and_then(|f| f.take(MAX_READ).read_to_string(&mut text))
+        .map_err(|e| err("io", format!("{} cannot be read: {e}; it was not touched", file.display())))?;
+    Ok(Some((text, meta.permissions().mode() & 0o7777)))
+}
+
+fn digest(text: Option<&str>) -> String {
+    text.map_or_else(|| "absent".to_string(), |t| crate::work::util::sha256_hex(t.as_bytes()))
+}
+
+/// A short line diff: the lines that differ with two lines of context, bounded.
+fn line_diff(old: &str, new: &str) -> String {
+    if old == new {
+        return String::new();
+    }
+    let (a, b): (Vec<&str>, Vec<&str>) = (old.lines().collect(), new.lines().collect());
+    let pre = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
+    let post = a[pre..]
+        .iter()
+        .rev()
+        .zip(b[pre..].iter().rev())
+        .take_while(|(x, y)| x == y)
+        .count();
+    let mut out = String::new();
+    for l in &a[pre.saturating_sub(2)..pre] {
+        out.push_str(&format!("  {l}\n"));
+    }
+    for l in &a[pre..a.len() - post] {
+        out.push_str(&format!("- {l}\n"));
+    }
+    for l in &b[pre..b.len() - post] {
+        out.push_str(&format!("+ {l}\n"));
+    }
+    for l in &b[b.len() - post..(b.len() - post + 2.min(post))] {
+        out.push_str(&format!("  {l}\n"));
+    }
+    if out.len() > 16 * 1024 {
+        out.truncate(16 * 1024);
+        out.push_str("... (diff cut)\n");
+    }
+    out
 }
 
 impl Runtime {
@@ -107,10 +188,14 @@ impl Runtime {
             .filter(|h| h.is_absolute())
             .ok_or_else(|| err("invalid_params", "HOME is not set"))?;
         let file = target(&home, &profile);
-        let existing = std::fs::read_to_string(&file).ok();
-        let (text, change) =
-            placed(&profile, existing.as_deref()).map_err(|m| err("refused", m))?;
+        let existing = read_existing(&file)?;
+        let (text, change) = placed(&profile, existing.as_ref().map(|e| e.0.as_str()))
+            .map_err(|m| err("refused", m))?;
+        let diff = line_diff(existing.as_ref().map_or("", |e| e.0.as_str()), &text);
         Ok(Plan {
+            before: digest(existing.as_ref().map(|e| e.0.as_str())),
+            mode: existing.as_ref().map(|e| e.1),
+            diff,
             file,
             text,
             change,
@@ -175,17 +260,29 @@ impl Runtime {
         let mcp = p["mcp"] == true;
         if p["confirm"] != true {
             let mut out = json!({"written": false, "path": plan.file, "change": plan.change,
-                "mode": plan.profile.mode, "verified": plan.profile.verified, "text": plan.text,
-                "needs": "repeat with confirm:true to write exactly this"});
+                "mode": plan.profile.mode, "verified": plan.profile.verified, "diff": plan.diff,
+                "digest": plan.before,
+                "needs": "repeat with confirm:true and this digest to write exactly this diff"});
             if mcp {
                 out["mcp"] = self.mcp_preview(kind);
             }
             return Ok(out);
         }
+        // The file must still be what the preview showed.
+        if p["digest"].as_str() != Some(plan.before.as_str()) {
+            return Err(err(
+                "stale",
+                "confirm needs the digest from the preview, and the file must not have changed since; ask again without confirm",
+            ));
+        }
         if let Some(dir) = plan.file.parent() {
             std::fs::create_dir_all(dir).map_err(|e| err("io", e.to_string()))?;
         }
-        write_durable(&plan.file, plan.text.as_bytes()).map_err(|e| err("io", e.to_string()))?;
+        match plan.mode {
+            Some(mode) => write_durable_mode(&plan.file, plan.text.as_bytes(), mode),
+            None => write_durable(&plan.file, plan.text.as_bytes()),
+        }
+        .map_err(|e| err("io", e.to_string()))?;
         let mut out = json!({"written": true, "path": plan.file, "change": plan.change,
             "verified": plan.profile.verified, "version": env!("CARGO_PKG_VERSION")});
         if mcp {
