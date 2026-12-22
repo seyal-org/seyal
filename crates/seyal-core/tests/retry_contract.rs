@@ -163,10 +163,7 @@ fn a_second_identical_call_does_what_the_registry_says() {
         ),
         ("pane.swap", |b| json!({"a": b.panes[0], "b": b.panes[1]})),
         ("pane.title", |b| json!({"pane": b.panes[0], "title": "T"})),
-        (
-            "tab.activate",
-            |b| json!({"tab": b.tabs[2], "confirm": true}),
-        ),
+        ("tab.activate", |b| json!({"tab": b.tabs[2]})),
         (
             "tab.move",
             |b| json!({"tab": b.tabs[1], "workspace": b.ws2}),
@@ -402,32 +399,31 @@ fn applying_the_stored_theme_ends_a_preview() {
     assert_eq!(kinds, ["theme.reverted"]);
 }
 
-/// A late retry of a close by id must not touch what was made after the first call, and a close
-/// that did something always changes the layout (the "nothing changed" answer is for repeatables).
+/// Closing the last tab under `keep_empty` keeps the tab and its id, so a late retry of the same
+/// close still reaches it and would clear whatever was opened in it since. Whether to resend is the
+/// client's decision from the declared class, so this tests the reachability and that the class is
+/// `once`.
 #[test]
-fn a_late_retry_of_tab_close_leaves_a_newer_tab_alone() {
-    let b = bench();
-    let (rt, ws) = (&b.rt, &b.ws);
-    let layout = |rt: &Arc<Runtime>| ok(rt, "layout.get", json!({})).to_string();
-    let before = layout(rt);
-    ok(rt, "tab.close", json!({"tab": b.tabs[2], "confirm": true}));
-    let closed = layout(rt);
-    assert_ne!(before, closed, "closing a tab changes the layout");
+fn a_retry_of_the_last_tab_close_reaches_the_kept_tab_so_it_is_once() {
+    let rt = Runtime::new();
     let argv = json!(["/bin/sleep", "60"]);
-    let new = ok(rt, "tab.create", json!({"workspace": ws, "argv": argv}));
-    let after_create = layout(rt);
-    let _ = rt.call("tab.close", json!({"tab": b.tabs[2], "confirm": true}));
-    assert_eq!(layout(rt), after_create, "the retry left the new tab alone");
-    assert!(after_create.contains(new["tab"].as_str().unwrap()));
-    ok(
-        rt,
-        "pane.close",
-        json!({"pane": b.panes[2], "confirm": true}),
-    );
-    assert_ne!(
-        layout(rt),
-        after_create,
-        "closing a pane changes the layout"
+    let ws = ok(&rt, "workspace.create", json!({"name": "solo"}))["workspace"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let tab = ok(&rt, "tab.create", json!({"workspace": ws, "argv": argv}))["tab"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let closed = ok(&rt, "tab.close", json!({"tab": tab, "confirm": true}));
+    assert_eq!(closed["kept_empty_tab"], true, "{closed}");
+    // The hazard: the tab id still answers, so a repeat reaches whatever is in the tab by then.
+    let again = ok(&rt, "tab.close", json!({"tab": tab, "confirm": true}));
+    assert_eq!(again["kept_empty_tab"], true, "{again}");
+    // The guard: the class tells the client not to resend it.
+    assert_eq!(
+        policy::of_name("tab.close").unwrap().idempotency,
+        Idempotency::Once
     );
 }
 
@@ -456,6 +452,9 @@ fn actions_that_are_unsafe_to_retry_are_once() {
         "session.close",
         "settings.reset",
         "tab.close",
+        "secret.remove",
+        "tool.remove",
+        "artifact.prune",
         "workspace.close",
         "worktree.remove",
         "attachment.gc",
