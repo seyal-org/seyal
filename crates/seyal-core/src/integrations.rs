@@ -39,6 +39,11 @@ fn mcp_binary() -> Option<PathBuf> {
     p.exists().then_some(p)
 }
 
+/// The tool server program next to this one, if there is one.
+pub(crate) fn mcp_program() -> Option<PathBuf> {
+    mcp_binary()
+}
+
 /// The absolute program path named on a listing line that no longer exists, if any.
 fn missing_registered_program(line: &str) -> Option<String> {
     line.split_whitespace()

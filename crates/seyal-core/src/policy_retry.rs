@@ -34,6 +34,7 @@ pub(super) const IDEMPOTENCY: &[(Idempotency, &[&str])] = &[
             "agent.discover",
             "agent.explain",
             "agent.get",
+            "agent.guide",
             "agent.handovers",
             "agent.inbox",
             "agent.list",

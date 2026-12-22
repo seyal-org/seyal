@@ -355,3 +355,26 @@ fn the_same_orchestration_works_for_every_kind() {
         });
     }
 }
+
+#[test]
+fn the_guide_action_previews_placement_and_registration_from_each_kinds_manifest() {
+    let rt = Runtime::new();
+    let plain = ok(&rt, "agent.guide", json!({}));
+    assert!(plain["text"].as_str().unwrap().contains("agent.start"));
+    for (kind, mode) in [("claude", "skill_dir"), ("codex", "managed_block")] {
+        let g = ok(&rt, "agent.guide", json!({"kind": kind}));
+        assert_eq!(g["placement"]["mode"], mode, "{kind}: {g}");
+        assert_eq!(g["placement"]["verified"], false, "{kind}: unverified until a manifest says so");
+        assert_eq!(g["mcp"]["declared"], true, "{kind}: {g}");
+        assert_eq!(g["mcp"]["command"][0], kind, "{kind}: {g}");
+    }
+    // A kind with no placement or registration says so instead of guessing.
+    let g = ok(&rt, "agent.guide", json!({"kind": "gemini"}));
+    assert!(g["placement"]["unavailable"].is_string(), "{g}");
+    assert_eq!(g["mcp"]["declared"], false, "{g}");
+    // Nothing is written without confirm; the preview carries the exact text and the command.
+    let d = ok(&rt, "skill.install", json!({"kind": "codex", "mcp": true}));
+    assert_eq!(d["written"], false);
+    assert!(d["text"].as_str().unwrap().contains("seyal-orchestration:begin"));
+    assert!(d["mcp"]["command"].is_array(), "{d}");
+}

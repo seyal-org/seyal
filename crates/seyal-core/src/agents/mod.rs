@@ -35,6 +35,7 @@ pub mod manifest;
 mod meta;
 mod ops;
 mod orch;
+mod task;
 mod ship;
 pub(crate) mod spawn;
 pub(crate) mod transcript;
@@ -56,6 +57,7 @@ pub(crate) const NAMES: &[&str] = &[
     "agent.handover",
     "agent.handovers",
     "agent.result",
+    "agent.guide",
     // new
     "agent.label",
     "agent.rename",
@@ -843,6 +845,9 @@ impl Runtime {
             return r;
         }
         if let Some(r) = self.discover_call(m, &p) {
+            return r;
+        }
+        if let Some(r) = self.task_call(m, &p) {
             return r;
         }
         if let Some(r) = self.orch_call(m, &p) {

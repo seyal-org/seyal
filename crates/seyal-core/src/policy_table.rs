@@ -28,6 +28,7 @@ pub(super) const EFFECTS: &[(Effect, &[&str])] = &[
             "agent.discover",
             "agent.explain",
             "agent.get",
+            "agent.guide",
             "agent.handovers",
             "agent.inbox",
             "agent.list",

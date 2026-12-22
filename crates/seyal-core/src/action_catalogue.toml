@@ -880,6 +880,12 @@ description = "Send or fetch data too big for one message."
 group = "Advanced tools"
 visibility = "automation"
 
+["agent.guide"]
+title = "Orchestration Guide"
+description = "How an agent drives other agents and panes here."
+group = "Advanced tools"
+visibility = "automation"
+
 ["agent.handovers"]
 title = "List Handovers"
 description = "List tasks handed between agents."

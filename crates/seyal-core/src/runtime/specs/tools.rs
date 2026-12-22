@@ -64,6 +64,12 @@ pub(super) const SPECS: &[ActionSpec] = &[
         params: "{task?}",
     },
     ActionSpec {
+        name: "agent.guide",
+        description: "The short orchestration guide, the same text for every kind. With kind: where that kind's manifest says the guide belongs and the tool-server command it declares, shown only; the answer's apply field names the call that does it, after a confirm",
+        scope: "read",
+        params: "{kind?}",
+    },
+    ActionSpec {
         name: "agent.result",
         description: "The receiver of a handover or delegation reports its result to the sender (its own pane identity proves who it is)",
         scope: "input",

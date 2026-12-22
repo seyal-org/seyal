@@ -171,7 +171,9 @@ fn availability_agrees_with_the_gate_for_every_action() {
                     "approval.request",
                     "approval.run",
                     "pane.close",
+                    "pane.new",
                     "session.close",
+                    "session.create",
                     "thread.get",
                     "thread.transcript",
                 ]
@@ -249,7 +251,15 @@ fn a_pane_token_may_close_its_children_but_not_a_named_stranger() {
     // Which session is the open question, not the grant.
     assert_eq!(close(json!({}))["unavailable_code"], "needs_context");
     assert!(refused_by_grant(&close(json!({"session": "s2"}))));
-    assert_eq!(row(&rt, &c, "pane.new")["available"], true);
+    // A pane token must say what to run: an empty pane.new is refused, one with a program is not.
+    let named = |context: Value, name: &str| {
+        rows(&rt, &c, &context)
+            .into_iter()
+            .find(|r| r["name"] == name)
+            .unwrap()
+    };
+    assert_eq!(row(&rt, &c, "pane.new")["unavailable_code"], "needs_context");
+    assert_eq!(named(json!({"argv": ["/bin/sh"]}), "pane.new")["available"], true);
     assert_eq!(row(&rt, &c, "agent.start")["available"], true);
 }
 

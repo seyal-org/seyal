@@ -210,6 +210,10 @@ pub struct TranscriptProfile {
 pub struct Instructions {
     pub mode: String,
     pub path: Vec<String>,
+    /// Set by whoever checked this placement against the real agent. Built-in entries leave it
+    /// unset: they are the profile's declaration, not a verified layout.
+    #[serde(default)]
+    pub verified: bool,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -529,6 +533,7 @@ impl Manifest {
             instructions: Some(Instructions {
                 mode: "skill_dir".into(),
                 path: path(&[".claude", "skills", "seyal-orchestrator"]),
+                verified: false,
             }),
             ..Default::default()
         };
@@ -567,6 +572,7 @@ impl Manifest {
             instructions: Some(Instructions {
                 mode: "managed_block".into(),
                 path: path(&[".codex", "AGENTS.md"]),
+                verified: false,
             }),
             ..Default::default()
         };

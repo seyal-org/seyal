@@ -39,6 +39,7 @@ pub const UNTARGETED: &[&str] = &[
     "agent.close",
     "agent.delegate",
     "agent.close_impact",
+    "agent.guide",
     "agent.handover",
     "agent.handovers",
     "agent.result",
