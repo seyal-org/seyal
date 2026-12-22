@@ -85,7 +85,7 @@ export const FAQ: readonly FaqItem[] = [
     id: 'data-collection',
     question: 'Does Seyal collect data?',
     answer:
-      'No telemetry, no analytics, no background network calls. Network traffic happens only when an action you or an agent calls asks for it: your commands and the agents you start, ssh to remote hosts, git push, the agent browser, and plugins or hooks that run their own programs. The `update.check` and `market.*` actions read local files and verify signatures; they never download. State lives in `~/.local/state/seyal-next` and config in `~/.config/seyal/config.toml`.',
+      'No telemetry and no analytics. The only network call Seyal makes by itself is the update check: it runs when you ask for it (palette: check for updates, or `seyal --ctl update.latest`) or, if you turn on `update.auto_check` (off by default), once a day at startup. It is one HTTPS GET of the latest-release document at `update.release_source`, or at the project\'s GitHub address when that is empty, with the User-Agent `seyal-update-check` and no other identifier. All other network traffic happens only when an action you or an agent calls asks for it: your commands and the agents you start, ssh to remote hosts, git push, the agent browser, and plugins or hooks that run their own programs. The Core actions `update.check` and `market.*` read local files and verify signatures; they never download. State lives in `~/.local/state/seyal-next` and config in `~/.config/seyal/config.toml`.',
     sources: [doc('help/support.md'), 'docs/security.md'],
   },
   {

@@ -1,6 +1,6 @@
 ---
 title: Seyal documentation
-description: A native terminal for everyday command-line work, with a background service that keeps your sessions running. Agents are optional.
+description: A native terminal for Apple Silicon Macs for everyday command-line work. Sessions keep running when you close the window, and agents are optional.
 ---
 
 Seyal is a native terminal for macOS for everyday command-line work. It keeps your shells and the programs in them in one workspace, and agents are optional. Keep the background service running to return to the same shells after closing the window. See [session state](/terminal/session-state/).

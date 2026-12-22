@@ -195,6 +195,9 @@ describe('legacy docs redirects in every host format (golden)', () => {
     expect(forced.every((l) => / 30[12]!$/.test(l))).toBe(true);
     expect(redirectsFile(real)).not.toContain('!');
   });
+  it('Netlify _redirects golden (301!)', async () => {
+    await expect(redirectsFile(real, true)).toMatchFileSnapshot(golden('redirects-netlify-legacy.txt'));
+  });
   it('vercel.json', async () => {
     await expect(vercelJson(real)).toMatchFileSnapshot(golden('vercel-legacy.json'));
   });

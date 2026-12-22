@@ -50,7 +50,7 @@ export const MARKETING_SEO: Readonly<Record<string, Omit<PageSeo, 'route'>>> = {
   '/features/': {
     title: 'Features',
     description:
-      'What Seyal does, with a status chip on every feature (shipped, preview or experimental) and a link to the docs page it comes from.',
+      'What Seyal does, with a status chip on every feature (Development build or Experimental) and a link to the docs page it comes from.',
     raw: '/raw/features.md',
   },
   '/download/': {

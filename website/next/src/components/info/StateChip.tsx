@@ -6,5 +6,5 @@ import styles from './info.module.css';
 export type ChipTone = 'neutral' | 'bad' | 'preview' | 'ok';
 
 export function StateChip({ tone, children }: { tone: ChipTone; children: string }) {
-  return <span className={`${styles.chip} ${styles[`tone_${tone}`]}`}>{children}</span>;
+  return <span className={[styles.chip, styles[`tone_${tone}`]].filter(Boolean).join(' ')}>{children}</span>;
 }

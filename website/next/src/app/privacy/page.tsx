@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { JsonLd } from '@/components/JsonLd';
 import { metaFor } from '@/lib/seo';
 import { loadAnalytics } from '@/lib/analytics';
-import { PRIVACY_LAST_UPDATED, STORED_KEYS, privacyModel } from '@site/analytics/privacy.ts';
+import { PRIVACY_LAST_UPDATED, privacyModel } from '@site/analytics/privacy.ts';
 import { REPO_URL } from '@site/nav.ts';
 import { CountToggle } from './CountToggle';
 import styles from './page.module.css';
@@ -38,7 +38,7 @@ export default function PrivacyPage() {
           <strong>The Seyal app collects no telemetry or analytics.</strong> It sends no usage numbers, no crash
           reports and no identifiers anywhere. Bug reports use local diagnostics that stay on your machine until you
           share them. {model.state === 'off' ? 'This website counts nothing either (see below). ' : 'This is independent of the website analytics described below. '}See{' '}
-          <Link href="/docs/help/support/">Support and diagnostics</Link> and the{' '}
+          <Link prefetch={false} href="/docs/help/support/">Support and diagnostics</Link> and the{' '}
           <a href={APP_PRIVACY_URL}>security and data reference</a>.
         </p>
       </section>
@@ -122,7 +122,7 @@ export default function PrivacyPage() {
         </ul>
         <h3 className={styles.h3}>Kept in your browser</h3>
         <ul>
-          {STORED_KEYS.map((k) => (
+          {model.storedKeys.map((k) => (
             <li key={k.key}>
               <code>{k.key}</code>: {k.holds}
             </li>
@@ -134,7 +134,7 @@ export default function PrivacyPage() {
         <h2 id="choices">Your choices</h2>
         <p>
           If your browser sends the Global Privacy Control signal or Do Not Track, this site sends nothing; the check
-          runs before every event. The switch below does the same for this browser, and a content blocker also works.
+          runs before every event.{model.canOptOut ? ' The switch below does the same for this browser, and a content blocker also works.' : ' A content blocker also works.'}
           Nothing is stored on your device for tracking, so no banner is shown. This page describes what the site does;
           it is not a legal opinion.
         </p>
@@ -143,7 +143,7 @@ export default function PrivacyPage() {
             <CountToggle />
           </div>
         ) : (
-          <p>The switch appears here when counting is turned on.</p>
+          <p>This site is not counting, so there is nothing to switch off.</p>
         )}
       </section>
 

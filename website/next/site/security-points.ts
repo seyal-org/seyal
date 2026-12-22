@@ -74,7 +74,7 @@ export const SECURITY_POINTS: readonly SecurityPoint[] = [
   {
     id: 'privacy',
     title: 'Privacy.',
-    body: 'No telemetry, no analytics, no background network calls. Network traffic happens only when an action you or an agent calls asks for it. Config lives in `~/.config/seyal/config.toml` and state in `~/.local/state/seyal-next`. This describes the Seyal app, not this website.',
+    body: 'No telemetry and no analytics. The only network call Seyal makes by itself is the update check, and only when you ask for it or turn on `update.auto_check` (off by default; then at most once a day). It is one HTTPS GET of the latest-release document at `update.release_source`, or the project\'s GitHub address when empty, with a generic User-Agent and no other identifier. Other network traffic happens only when an action you or an agent calls asks for it. Config lives in `~/.config/seyal/config.toml` and state in `~/.local/state/seyal-next`. This describes the Seyal app, not this website.',
     sources: ['docs/security.md', doc('help/support.md')],
   },
   {

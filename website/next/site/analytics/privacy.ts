@@ -47,6 +47,8 @@ export type PrivacyModel = {
   readonly events: readonly PrivacyEvent[];
   /** The switch is offered whenever events could be sent or printed. */
   readonly canOptOut: boolean;
+  /** What this build keeps in the browser; the opt-out key is only ever written by the switch, which exists only when counting does. */
+  readonly storedKeys: readonly { readonly key: string; readonly holds: string }[];
 };
 
 const describe = (name: string, spec: PropSpec, doc: string): string =>
@@ -71,5 +73,6 @@ export function privacyModel(cfg: AnalyticsConfig): PrivacyModel {
     endpointHost: cfg.provider === 'plausible' ? new URL(cfg.endpoint).host : null,
     events,
     canOptOut: state !== 'off',
+    storedKeys: STORED_KEYS.map((k) => (k.key === OPT_OUT_KEY && state === 'off' ? { key: k.key, holds: 'not used: this site is not counting, so it has no switch' } : { key: k.key, holds: k.holds })),
   };
 }

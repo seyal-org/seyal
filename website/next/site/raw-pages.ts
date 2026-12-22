@@ -3,7 +3,7 @@
 // so a twin cannot say what its page does not. The docs twins (site/raw-twin.ts) are separate and unchanged.
 import { ABOUT_SOURCES, BUILT_WITH, NAME_ORIGIN, PRINCIPLES } from './about.ts';
 import type { AnalyticsConfig } from './analytics/config.ts';
-import { PRIVACY_LAST_UPDATED, STORED_KEYS, privacyModel } from './analytics/privacy.ts';
+import { PRIVACY_LAST_UPDATED, privacyModel } from './analytics/privacy.ts';
 import { claim, claimChipLabel } from './claims.ts';
 import { BUILD_COMMANDS, ISSUE_26_URL, RELEASES_URL, installOptions } from './download.ts';
 import { FAQ, answerFor } from './faq.ts';
@@ -197,7 +197,7 @@ const privacy = (c: RawPageContext): string => {
     '',
     'Stored in your browser by this site:',
     '',
-    STORED_KEYS.map((k) => `- \`${k.key}\`: ${k.holds}`),
+    m.storedKeys.map((k) => `- \`${k.key}\`: ${k.holds}`),
     '',
     m.events.length > 0 && m.state !== 'off' ? ['Events it can send:', '', m.events.map((e) => `- \`${e.name}\`: ${e.collects}`), ''] : undefined,
     `Last updated: ${PRIVACY_LAST_UPDATED}. Full page: ${absoluteUrl(c.urls, '/privacy/')}`,
