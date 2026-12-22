@@ -69,12 +69,14 @@ impl Engine for VtEngine {
         self.terminal
             .resize(self.grid.0, self.grid.1, self.cell_px.0, self.cell_px.1)?;
         self.size_report
-            .set((self.cell_px.0 > 0 && self.cell_px.1 > 0).then_some(SizeReportSize {
-                rows: self.grid.1,
-                columns: self.grid.0,
-                cell_width: self.cell_px.0,
-                cell_height: self.cell_px.1,
-            }));
+            .set(
+                (self.cell_px.0 > 0 && self.cell_px.1 > 0).then_some(SizeReportSize {
+                    rows: self.grid.1,
+                    columns: self.grid.0,
+                    cell_width: self.cell_px.0,
+                    cell_height: self.cell_px.1,
+                }),
+            );
         Ok(())
     }
 

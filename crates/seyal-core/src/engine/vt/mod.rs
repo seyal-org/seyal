@@ -23,9 +23,9 @@ use libghostty_vt::{
     selection::{FormatOptions, SelectLineOptions, SelectWordOptions, Selection},
     style::{Palette, PaletteIndex, PaletteMask, RgbColor, Underline},
     terminal::{
-        ConformanceLevel, SizeReportSize, CursorStyle, DeviceAttributeFeature, DeviceAttributes, DeviceType, Mode,
+        ConformanceLevel, CursorStyle, DeviceAttributeFeature, DeviceAttributes, DeviceType, Mode,
         Point, PointCoordinate, PointSpace, PrimaryDeviceAttributes, ScrollViewport,
-        SecondaryDeviceAttributes, TertiaryDeviceAttributes,
+        SecondaryDeviceAttributes, SizeReportSize, TertiaryDeviceAttributes,
     },
 };
 
