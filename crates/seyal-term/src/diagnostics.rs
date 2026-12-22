@@ -352,6 +352,83 @@ mod tests {
         let _ = crate::test_support::remove_own(path.parent().unwrap());
     }
 
+    /// #539: Core's worst case (every setting changed to a long escape-heavy value, 40 agents)
+    /// with four windows and a full crash file of full-length messages fits one control reply.
+    /// Crash and adapter text made of escaped characters is not budgeted here.
+    #[test]
+    fn a_full_report_fits_one_control_reply() {
+        use seyal_protocol::{Response, encode_frame, limits::CONTROL_FRAME_BYTES};
+        let path = temp("worst");
+        let rt = Runtime::with_state(Some(path.with_file_name("layout.json")));
+        let heavy = "\u{1}".repeat(seyal_protocol::limits::SETTING_TEXT_BYTES);
+        for r in rt
+            .call("settings.list", json!({}))
+            .unwrap()
+            .as_array()
+            .unwrap()
+        {
+            let (t, d) = (&r["type"], &r["default"]);
+            let v = if t == "bool" {
+                json!(!d.as_bool().unwrap())
+            } else if let Some([a, b]) = t["int"].as_array().map(Vec::as_slice) {
+                if d == b { a.clone() } else { b.clone() }
+            } else if let Some(c) = t["choice"].as_array() {
+                c.iter().find(|v| *v != d).cloned().unwrap_or(json!(null))
+            } else {
+                json!(heavy)
+            };
+            // Consent settings and formatted text refuse some values; they stay as they are.
+            let _ = rt.call("settings.set", json!({"key": r["key"], "value": v}));
+        }
+        for i in 0..40 {
+            let argv = ["sh", "-c", "sleep 30"];
+            rt.call(
+                "agent.start",
+                json!({"name": format!("a{i}"), "kind": "fake", "argv": argv}),
+            )
+            .unwrap();
+        }
+        for i in 0..MAX_RECORDS {
+            let msg = "m".repeat(MAX_MESSAGE);
+            let loc = format!("crates/seyal-term/src/window/frame_render.rs:{i}");
+            append(
+                &path,
+                &record("window", Some(&loc), Some("main"), &msg),
+                MAX_RECORDS,
+            )
+            .unwrap();
+        }
+        let windows = Arc::new(Windows::default());
+        for i in 0..4 {
+            let gpu = json!({"name": "n".repeat(128), "driver_info": "d".repeat(128)});
+            windows.report(
+                &format!("w{i}"),
+                PathBuf::from("/tmp/w.sock"),
+                false,
+                None,
+                Some(gpu),
+            );
+        }
+        install_at(&rt, windows, path.clone()).unwrap();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while rt.call("diagnostics.bundle", json!({})).unwrap()["detections_truncated"] != 8 {
+            assert!(
+                std::time::Instant::now() < end,
+                "the agents were never detected"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let exported = rt.call("app.diagnostics", json!({})).unwrap();
+        let bytes = exported.to_string().len();
+        let reply = Response::success(u64::MAX, exported);
+        assert!(
+            encode_frame(&reply, CONTROL_FRAME_BYTES).is_ok(),
+            "{bytes} bytes"
+        );
+        rt.shutdown(std::time::Duration::from_secs(5));
+        let _ = crate::test_support::remove_own(path.parent().unwrap());
+    }
+
     #[test]
     fn reported_adapters_keep_only_known_bounded_fields() {
         let g = sanitize_gpu(&json!({
