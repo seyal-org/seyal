@@ -238,3 +238,26 @@ fn an_agent_program_is_found_on_the_users_own_path_and_a_refusal_says_where_it_l
             .then_some(())
     });
 }
+
+#[test]
+fn a_pane_token_must_say_what_a_new_pane_runs() {
+    let rt = Runtime::new();
+    let sock = tmp_sock(rt.clone());
+    let (_pane, mut c) = orchestrator(&rt, &sock);
+    for (m, p) in [("pane.new", json!({})), ("session.create", json!({}))] {
+        let e = c.call(m, p).unwrap_err().to_string();
+        assert!(
+            e.starts_with("denied") && e.contains("login shell"),
+            "{m}: {e}"
+        );
+    }
+    let made = call(
+        &mut c,
+        "pane.new",
+        json!({"argv":["/bin/sh","-c","sleep 5"],"dir":"down"}),
+    );
+    assert_eq!(made["placed"]["split"], "down", "{made}");
+    assert_eq!(made["runs"][0], "/bin/sh", "{made}");
+    // The person and the app keep the old behaviour: no parameters open a login shell.
+    assert!(rt.call("pane.new", json!({})).is_ok());
+}

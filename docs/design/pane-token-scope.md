@@ -58,3 +58,4 @@ A pane token is an orchestrator for the panes and agents it started, found by sp
 - A denial names the identity that was checked (the pane's agent and session).
 
 Core tests: `tests/orch_pane_token.rs`.
+- `pane.new` and `session.create` from a pane token must say what to run (`argv`, or for `pane.new` also `dir`, `tab`, `text`, `title`). An empty request is refused instead of opening a login shell. The person, the app and the CLI keep the old default. `pane.new` now reports `placed`, `runs` and `focused`.

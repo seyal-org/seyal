@@ -266,7 +266,9 @@ impl Runtime {
         let (pane, session) = crate::access::spawn_source(c)?;
         let denied = |reason: &str| Some(Err(err("denied", format!("{method}: {reason}"))));
         match method {
-            "pane.new" | "session.create" => Some(Ok(())),
+            "pane.new" | "session.create" => {
+                crate::orch_view::explicit_intent(method, p).map_or(Some(Ok(())), |why| denied(why))
+            }
             "pane.split" if !p["env"].is_null() => {
                 denied("a pane token cannot set the split environment")
             }

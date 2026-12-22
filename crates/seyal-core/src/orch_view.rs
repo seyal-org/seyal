@@ -114,3 +114,19 @@ impl Runtime {
         })
     }
 }
+
+/// Why a pane token's `pane.new` or `session.create` is refused for stating nothing: with no
+/// parameters either would open the user's login shell (and `pane.new` would take focus), which
+/// no tool in a pane should do by omission. `None` when the request says what it wants.
+pub(crate) fn explicit_intent(method: &str, p: &Value) -> Option<&'static str> {
+    let named = |keys: &[&str]| keys.iter().any(|k| !p[*k].is_null());
+    match method {
+        "pane.new" if !named(&["argv", "text", "title", "dir", "tab"]) => Some(
+            "an empty request would open a login shell and take focus; name what to run with argv (a non-empty list), or choose dir or tab",
+        ),
+        "session.create" if !named(&["argv"]) => Some(
+            "an empty request would start a login shell; name what to run with argv (a non-empty list)",
+        ),
+        _ => None,
+    }
+}
