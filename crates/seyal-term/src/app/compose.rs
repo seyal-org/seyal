@@ -521,7 +521,7 @@ impl App {
                 zoomed: self.zoomed(&view.pane),
                 title: title.to_owned(),
                 tab: active_tab_title.clone(),
-                process_description: {
+                process_description: self.with_restore_words(&view.session, {
                     let process = metadata.and_then(|row| {
                         row.process_description(
                             self.appearance.show_process,
@@ -547,15 +547,6 @@ impl App {
                         }
                         None => process,
                     }
-                }
-                .map(|d| match self.restore_notices.kind(&view.session) {
-                    Some(kind) => format!("{d}. {}", kind.text()),
-                    None => d,
-                })
-                .or_else(|| {
-                    self.restore_notices
-                        .kind(&view.session)
-                        .map(|kind| kind.text().to_owned())
                 }),
             });
             let cwd = cwd.map(display_cwd).filter(|path| path != title);
@@ -948,13 +939,7 @@ impl App {
         if let Some(message) = banner {
             chrome::banner(&mut chrome, geometry.workspace, colors, message);
         }
-        for view in &self.views {
-            if let Some(kind) = self.restore_notices.kind(&view.session)
-                && let Some(strip) = restore_notice::strip_rect(geometry.view(view).content)
-            {
-                restore_notice::draw(&mut chrome, strip, kind, colors);
-            }
-        }
+        self.draw_restore_strips(&mut chrome, &geometry, colors);
         popover::draw_pane_close(self, &mut chrome, &geometry);
         panels::draw_popups(
             &mut chrome,

@@ -214,8 +214,12 @@ fn start_daemon(sock: &Path, state: &Path) -> Child {
 }
 
 fn pid_alive(pid: i32) -> bool {
-    // SAFETY: signal 0 only tests for existence.
-    unsafe { libc::kill(pid, 0) == 0 }
+    // `kill -0` only tests for existence; no unsafe code is needed for it.
+    Command::new("kill")
+        .args(["-0", &pid.to_string()])
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
 }
 
 #[test]

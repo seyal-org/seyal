@@ -28,6 +28,37 @@ impl App {
 }
 
 impl App {
+    /// A pane's spoken description with what the restored strip says, so it is not colour or
+    /// sight only.
+    pub(super) fn with_restore_words(
+        &self,
+        session: &str,
+        description: Option<String>,
+    ) -> Option<String> {
+        let words = self.restore_notices.kind(session).map(|k| k.text());
+        match (description, words) {
+            (Some(d), Some(w)) => Some(format!("{d}. {w}")),
+            (None, Some(w)) => Some(w.to_owned()),
+            (d, None) => d,
+        }
+    }
+
+    /// The strips of restored panes, over each pane's bottom edge.
+    pub(super) fn draw_restore_strips(
+        &self,
+        scene: &mut gpu::UiScene,
+        geometry: &scene::Geometry,
+        colors: chrome::ChromeColors,
+    ) {
+        for view in &self.views {
+            if let Some(kind) = self.restore_notices.kind(&view.session)
+                && let Some(strip) = restore_notice::strip_rect(geometry.view(view).content)
+            {
+                restore_notice::draw(scene, strip, kind, colors);
+            }
+        }
+    }
+
     /// The banner line after the service ran again under an open window. It says what ended and,
     /// only when panes really came back, that the layout did.
     pub(super) fn restart_banner(&self) -> Option<&'static str> {
