@@ -729,6 +729,10 @@ fn a_press_on_the_scrim_keeps_and_is_used_up() {
 #[test]
 fn a_click_on_another_panes_close_button_only_cancels_the_open_dialog() {
     let mut app = window();
+    // Tall enough that the centred dialog sits clear of the pane headers: in the 800x480 test
+    // window its top edge falls on the header's close buttons, where a click is inside the
+    // dialog and correctly used up, and how tall it is depends on the face text is measured in.
+    app.viewport_size = (800, 720);
     let (left, right) = two_panes(&mut app);
     app.strip = Some(
         match pane_close::plan(
@@ -751,7 +755,12 @@ fn a_click_on_another_panes_close_button_only_cancels_the_open_dialog() {
     let (rect, _) = chrome::header_buttons(header, false)
         .find(|(_, c)| *c == PaneControl::Close)
         .expect("button");
-    ck!(app, [rect[0] + 3.0, rect[1] + 3.0]);
+    let point = [rect[0] + 3.0, rect[1] + 3.0];
+    assert!(
+        !app.strip_layout().expect("dialog").contains(point),
+        "the close button is outside the dialog, on the scrim"
+    );
+    ck!(app, point);
     assert!(app.strip.is_none(), "the open dialog counted as Cancel");
     assert!(
         app.undo_toast.is_none(),
