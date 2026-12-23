@@ -183,7 +183,7 @@ fn a_graphics_command_cut_anywhere_gives_the_same_bytes() {
     let want = through(&[input]);
     assert_eq!(
         String::from_utf8_lossy(&want),
-        "x\x1b_Ga=T,r=24,c=5,i=2;QUJD\x1b\\y\x1b_Gq=1\x1b\\z\x1b_Hother\x1b\\"
+        "x\x1b_Ga=T,r=24,c=5,i=2;QUJD\x1b\\y\x1b_Gq=1\x1b\\z\x1b\\"
     );
     for read in [1, 2, 3, 7, 16] {
         let reads: Vec<&[u8]> = input.chunks(read).collect();
@@ -393,4 +393,26 @@ fn a_malformed_chunk_ends_the_load_it_may_belong_to() {
     // The engine held the first chunk: it is cancelled once, and the later chunks are refused.
     assert_eq!(count(&all, CANCEL), 1);
     assert_eq!(count(&all, b"m=1;"), 1);
+}
+
+#[test]
+fn only_a_graphics_command_goes_through_an_apc_sos_or_pm_string() {
+    // The engine starts its graphics reader for ESC X and ESC ^ as for ESC _, and skips
+    // non-ASCII bytes before the `G`: with a placement of X=4294967295 any of these overflowed it
+    // (found by `fuzz_terminal` under ReleaseSafe, case 0x12c58571f754c8ea).
+    for intro in ["_", "X", "^"] {
+        for junk in [
+            "", "\u{e9}", "\u{d5}", "\u{ff}", " ", "H", "25a1;", "\u{9f}",
+        ] {
+            let mut guard = Guard::default();
+            let input = format!("a\x1b{intro}{junk}Ga=p,i=9,X=4294967295;AAAA\x1b\\b");
+            let out = guard.filter(input.as_bytes(), GRID).to_vec();
+            let out = String::from_utf8_lossy(&out);
+            assert!(!out.contains("4294967295"), "{intro:?} {junk:?}: {out:?}");
+        }
+        let mut guard = Guard::default();
+        let input = format!("a\x1b{intro}Gi=1,X=4294967295;AAAA\x1b\\b");
+        let out = guard.filter(input.as_bytes(), GRID).to_vec();
+        assert_eq!(out, format!("a\x1b{intro}Gi=1,X=10;AAAA\x1b\\b").as_bytes());
+    }
 }

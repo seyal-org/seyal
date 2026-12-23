@@ -1017,3 +1017,18 @@ fn a_graphics_command_with_a_stray_byte_in_a_value_never_reaches_the_engine() {
         }
     }
 }
+
+#[test]
+fn a_graphics_command_hidden_behind_another_string_introducer_is_limited_like_any_other() {
+    // fuzz_terminal case 0x12c58571f754c8ea: the engine reads ESC X, ESC ^ and an APC with
+    // non-ASCII bytes before the `G` as graphics commands, and X=4294967295 overflowed it.
+    for intro in ["_\u{d5}", "X", "^", "_\u{e9}", "X\u{e9}"] {
+        let mut e = VtEngine::new(80, 24).unwrap();
+        e.set_cell_size(10, 20).unwrap();
+        e.feed(b"\x1b_Ga=t,f=24,s=1,v=1,i=9;/wAA\x1b\\");
+        e.feed(format!("\x1b{intro}Ga=p,i=9,w=238,h=55,X=4294967295,z=1,U=0\x1b\\").as_bytes());
+        e.feed(b"after\r\n");
+        let s = e.screen().unwrap();
+        assert!((0..24).any(|y| text(&s, y).contains("after")), "{intro:?}");
+    }
+}
