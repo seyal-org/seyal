@@ -1,0 +1,10 @@
+Host alpha beta gamma
+    User team
+    Port 2200
+
+Host alpha
+    HostName alpha.example
+Host beta
+    HostName beta.example
+Host gamma
+    HostName gamma.example

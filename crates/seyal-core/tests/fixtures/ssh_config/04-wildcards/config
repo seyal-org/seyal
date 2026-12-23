@@ -1,0 +1,16 @@
+Host bastion
+    HostName bastion.corp.example
+    User jump
+
+Host app1.internal app2.internal
+    User deploy
+
+Host *.internal
+    ProxyJump bastion
+
+Host ?.example
+    User short
+
+Host *
+    ServerAliveInterval 30
+    AddKeysToAgent yes

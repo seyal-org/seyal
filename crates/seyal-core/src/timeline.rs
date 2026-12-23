@@ -965,12 +965,13 @@ impl Runtime {
             .map(|p| (p.id.clone(), p.session.clone()))
             .collect();
         let approvals = self.panes_awaiting_approval();
-        let remote: HashSet<String> = self
+        // Sessions known to run here; one whose location is unknown is not (#431).
+        let local: HashSet<String> = self
             .st
             .meta
             .locked()
             .iter()
-            .filter(|(_, m)| m.host.is_some())
+            .filter(|(_, m)| !m.off_this_machine())
             .map(|(s, _)| s.clone())
             .collect();
         // Read once per check, and only when screens are kept.
@@ -990,7 +991,7 @@ impl Runtime {
                 continue;
             };
             visited.insert(sid.as_str());
-            let is_remote = remote.contains(sid);
+            let is_remote = !local.contains(sid);
             let pids = if is_remote {
                 (None, None)
             } else {

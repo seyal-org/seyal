@@ -87,3 +87,97 @@ Thread ownership: threads started through `Lifecycle::spawn` (supervisor, config
 ## 5. Platform
 
 Platform-specific code stays in `pty.rs`, `platform.rs`, `persistence/live.rs` (descriptor passing) and the `unsafe` adapters listed in Rust standards; a capability that a target lacks is reported by `platform::report()` and by `unsupported` results, not by a missing symbol.
+
+## 6. Remote commands (CONN-001)
+
+Seyal runs nothing on a remote machine unless a person, or an agent holding a grant for that host, asks for it with one of the actions below. Opening the Connections popover, refreshing it, a focus change, `host.list`, `host.status`, restoring a layout and live handoff run no remote command. Every remote command Seyal can run is in the first table below. The second table lists the actions that reach a host only by calling one of those actions. `crates/seyal-core/src/remote/census.rs` holds the table, and `tests/remote_census.rs` keeps this copy, the website copy and the code in step. Each code site that starts ssh or builds a remote command carries a `// census: <action>` marker, and the test fails on an unmarked site. It also counts the literal action names per file in Core and Term, so a new call into one of these actions from elsewhere fails until it is listed. The scan is a guard against adding a command by accident, not a proof. `tests/live_ssh_quiet.rs` runs the connection, status, forward and pane actions against a real sshd that logs every exec request, and checks that only the pane's login shell appears. It needs docker and runs locally only, not in CI.
+
+<!-- remote-commands:begin -->
+| Action | On the remote | Command | When |
+|---|---|---|---|
+| `host.connect` | no command | `ssh <base> -O check -- <dest>` | managed profile: is the connection already up |
+| `host.connect` | no command | `ssh <base> -o ControlMaster=yes -o ControlPersist=900 -N -f -- <dest>` | managed profile |
+| `host.connect` | no command | `ssh <user-base> -O check -- <dest>` | unmanaged profile: is your own ssh connection sharing (ControlMaster) already up for it |
+| `host.connect` | no command | `ssh <base> -o ControlMaster=yes -o ControlPersist=5 -N -f -- <dest>, then ssh <base> -O exit -- <dest>` | unmanaged profile otherwise: a sign-in test on a private, temporary control path |
+| `host.connect` | no command | `ssh -F /dev/null <base> -O forward -L\|-R\|-D <spec> -- <dest>` | managed profile: each saved forward rule marked auto_start that is not open yet; the ssh control connection only |
+| `host.status` | no command | `ssh <base> -O check -- <dest>` | managed profile marked connected |
+| `host.disconnect` | no command | `ssh -F /dev/null <base> -O cancel -L\|-R\|-D <spec> -- <dest>` | each open forward; also host.remove, a connection change by host.edit and revoking the grant that owns the connection |
+| `host.disconnect` | no command | `ssh <base> -O exit -- <dest>` | managed profile; also host.remove, a connection change by host.edit, revoking the owning grant and Seyal shutting down |
+| `forward.open` | no command | `ssh -F /dev/null <base> -O forward -L\|-R\|-D <spec> -- <dest>` | also for a saved rule (rule_id); the ssh control connection only |
+| `forward.socket` | no command | `ssh -F /dev/null <base> -O forward -L <local socket>:<remote socket> -- <dest>` |  |
+| `forward.close` | no command | `ssh -F /dev/null <base> -O cancel -L\|-R\|-D <spec> -- <dest>` | also when the grant that opened the forward ends, and at start for forwards a run that crashed left open (through that run's control socket), and after a forward request that timed out |
+| `host.check` | runs this command | `uname -sm 2>/dev/null; echo @; command -v seyalctl 2>/dev/null; echo @; command -v seyald 2>/dev/null` |  |
+| `host.check` | runs this command | `seyalctl core.info '{}'` | only when the probe found seyalctl and seyald |
+| `host.exec` | runs this command | `<command>` | exactly the command given |
+| `host.api` | runs this command | `seyalctl [--limits '<limits>'] '<method>' '<params>'` | without forward_id; --limits only for a limited caller |
+| `host.api` | runs this command | `core.restrict '<limits>', then <method> '<params>'` | with forward_id: protocol calls over the forwarded seyald socket, not ssh commands; core.restrict is always sent first |
+| `host.ports` | runs this command | `if command -v ss >/dev/null 2>&1; then echo @ss; ss -H -tlnp 2>/dev/null; elif command -v lsof >/dev/null 2>&1; then echo @lsof; lsof -nP -iTCP -sTCP:LISTEN 2>/dev/null; else echo @none; fi` |  |
+| `host.copy_to` | runs this command | `if [ -f '<path>' ]; then wc -c < '<path>'; else echo -; fi` | size of the target (unless overwrite) and of the partial `<part>` |
+| `host.copy_to` | runs this command | `head -c <n> '<path>' \| <sha256> and cat '<path>' \| <sha256>` | to resume, and to verify the finished partial |
+| `host.copy_to` | runs this command | `: > '<part>'` | starting from zero |
+| `host.copy_to` | runs this command | `cat >> '<part>'` | each chunk, sent on stdin |
+| `host.copy_to` | runs this command | `rm -f '<part>'` | the checksum did not match |
+| `host.copy_to` | runs this command | `mv -f '<part>' '<remote_path>'` | verified |
+| `host.copy_from` | runs this command | `if [ -f '<path>' ]; then wc -c < '<path>'; else echo -; fi` |  |
+| `host.copy_from` | runs this command | `head -c <n> '<path>' \| <sha256> and cat '<path>' \| <sha256>` | to resume, and to verify |
+| `host.copy_from` | runs this command | `tail -c +<offset> '<remote_path>' \| head -c <n>` | each chunk |
+| `remote.open_session` | interactive login shell | `ssh -tt [-F <file>] [-p <port>] [-i <identity>] [-o IdentitiesOnly=yes] [-J <jump>] -a\|-A [-o ServerAliveInterval=<n>] -- <dest>` |  |
+| `sshkey.list` | no command | `ssh -G [-F <file>] [-p <port>] [-i <identity>] [-o IdentitiesOnly=yes] [-J <jump>] -- <dest>` | once per saved host: prints what your local ssh config gives the host; connects to nothing (any `Match exec` command in your config still runs, as for every ssh run) |
+| `remote.session` | interactive login shell | `ssh -tt -a -x -o ForwardX11=no -o ClearAllForwardings=yes -o ServerAliveInterval=15 -- <host>` |  |
+| `remote.exec` | runs this command | `<command>` | exactly the command given, over `<direct>` |
+| `remote.read_file` | runs this command | `head -c 8388609 -- '<path>'` | over `<direct>` |
+| `remote.write_file` | runs this command | `t=$(mktemp '<path>'.XXXXXX) && cat > "$t" && mv -f "$t" '<path>'` | over `<direct>`; the text is sent on stdin |
+| `host.import_ssh_config` | no command | `ssh -G [-F <file>] -- <alias>` | one local evaluation of your ssh config per listed alias, plus one `ssh -G -F /dev/null -- seyal-import-defaults` for ssh's built-in defaults; no connection (ssh runs your own `Match exec` commands and name lookups) |
+| `host.export_ssh_config` | no command | `ssh -G [-F <file>] -- <alias>` | only for hosts imported from an ssh config, plus one `ssh -G -F /dev/null -- seyal-import-defaults`; a local evaluation, no connection |
+
+| Action | Reaches the host through | When |
+|---|---|---|
+| `remote.open_url` | `forward.open` | a URL on a saved host: opens a loopback forward |
+| `forward.rule_remove` | `forward.close` | the removed rule's forward, when it is open |
+| `remote.fetch_open` | `host.copy_from` | downloads the file, then opens it here |
+| `compose.call` | `host.api` | an item that lives on another host |
+| `files.list` | `host.api` | with host_id |
+| `files.preview` | `host.api` | with host_id |
+| `files.select` | `host.api` | with host_id |
+| `inbox.list` | `host.api` | with hosts |
+| `inbox.dismiss` | `host.api` | with host_id |
+| `inbox.snooze` | `host.api` | with host_id |
+| `inbox.restore` | `host.api` | with host_id |
+| `agent.list` | `host.api` | with host_id |
+| `agent.get` | `host.api` | with host_id |
+| (a grant ends) | `forward.close`, `host.disconnect` | a revoked or expired grant's forwards and connections are closed; no remote command |
+
+| Placeholder | Stands for |
+|---|---|
+| `<base>` | `[-F <file>] -o BatchMode=yes -o ConnectTimeout=<s> [-o ServerAliveInterval=<n> -o ServerAliveCountMax=3] [-p <port>] [-i <identity>] [-o IdentitiesOnly=yes] [-J <jump>] -a\|-A -x -o ForwardX11=no [-o ClearAllForwardings=yes] [-o ControlPath=<private socket>]` |
+| `<user-base>` | `<base>` without `-o ControlPath`: your ssh config's own ControlPath applies |
+| `<dest>` | `[user@]host` of the saved profile, or `<alias>` for a host imported from an ssh config |
+| `<alias>` | a `Host` name from your ssh config |
+| `<file>` | the ssh config an imported host came from, when it is not your default one (the forward rows use `-F /dev/null` instead) |
+| `<host>` | the destination given to the action |
+| `<part>` | the partial upload, `<remote_path>.seyal-part` |
+| `<direct>` | `ssh -a -x -o ForwardX11=no -o ClearAllForwardings=yes -o BatchMode=yes -o ConnectTimeout=<s> -o ServerAliveInterval=15 -- <host>` |
+| `<sha256>` | `{ sha256sum 2>/dev/null \|\| shasum -a 256 2>/dev/null; } \| cut -d' ' -f1` |
+<!-- remote-commands:end -->
+
+## Kubernetes contexts
+
+`kube/` (workspace domain, since it places panes) owns `kube.contexts`, `kube.open_pane` and `kube.pane_context` (CONN-008, #453).
+
+- **No YAML parser and no credentials.** It runs the user's `kubectl config view -o json` (setting `kube.kubectl_path`) with `KUBECONFIG` set explicitly. The run is bounded by a 10 s timeout and 8 MiB of output, and it reads only local files. The listing returns at most 300 contexts (names up to 253 bytes, the rest counted in `omitted`) so it fits a metadata frame: no cluster call and no exec plugin. Seyal deserializes only the context names and `current-context`; the `clusters` and `users` sections are never read.
+- **Front file.** `kube.open_pane` writes `<state>/kube/pane-<random>.json`. The directory is 0700 and the file 0600. The file holds `current-context`, plus, when a namespace is given, a context entry with the user's cluster and user names. The pane starts with `KUBECONFIG=<front>:<user files>` through `pane.split {env}` or `tab.create {env}`. The session's `SessMeta.kube` records the file, and `end_session` removes it. The next `kube.open_pane` sweeps front files that no live session owns, and is serialized so that the sweep never sees a file whose session is still starting. Live handoff is refused while such a pane is live, because the successor would not know the file. `kube.open_pane` holds the saved-host handoff guard from before the spawn until the record is set, so a handoff cannot slip in between.
+- **Per-pane context**, on demand only:
+  1. A foreground program named in `kube.tools`, read through `platform::process::environment`. That is `/proc/<pid>/environ` on Linux, and `sysctl(KERN_PROCARGS2)` on macOS, whose `unsafe` invariants are documented at the call. Both are bounded to 4 MiB (on macOS, the system argument area size, ARG_MAX), and only the named variables are kept.
+  2. Otherwise the launch record.
+  3. Otherwise `unknown`.
+
+## 7. SSH keys (CONN-010)
+
+Seyal keeps no key store (#410). `sshkey.list` reports each key pair in `remote.ssh_key_dir` (a `*.pub` with its private file beside it; at most 64, the rest counted in `omitted`), the agents and the saved hosts that would offer each key. It runs local tools only, each bounded to 5 s. No new run starts after 20 s; what was not reached is reported unchecked and the reply has `incomplete: true`. Runs get a cleaned environment (no Seyal socket or credential variable):
+
+- `ssh-keygen -l -f <pub>` for the type, bits, fingerprint and comment.
+- `ssh-keygen -y -P '' -f <private>` for the passphrase verdict (`set`, `none` or `unknown`). Its stdout is dropped and Seyal never opens the private file itself.
+- `ssh-add -l` against `SSH_AUTH_SOCK` and each distinct `IdentityAgent` socket named by a saved host's config (at most 8 agents).
+- `ssh -G` per saved host, with the profile's own options. It evaluates the local config and connects to nothing, though a `Match exec` line in that config runs as for any ssh run (the `sshkey.list` row above).
+
+`sshkey.generate` and `sshkey.add_to_agent` place a pane like `remote.open_session` (`pane`, `placement`, `dir`) and run `ssh-keygen` / `ssh-add` there, so the passphrase is typed into the tool. Generate refuses an existing file or `.pub` (`conflict`). `tests/sshkeys.rs` covers listing with no agent, a running agent and an external agent socket, generation, adding to an agent and a passphrase and private-key canary. `tests/live_ssh_sshkeys.rs` (docker, local only) authenticates with a generated key. (**Not in release 2026.12.16**)

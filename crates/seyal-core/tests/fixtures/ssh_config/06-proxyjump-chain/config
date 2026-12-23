@@ -1,0 +1,8 @@
+Host edge
+    HostName edge.dc1.example
+    ProxyJump ops@gw.example:2222,relay.dc1.example
+    User root
+
+Host gw
+    HostName gw.example
+    Port 2222

@@ -400,6 +400,7 @@ const BANNED: &[&str] = &[
     "host.api",
     "host.add",
     "host.edit",
+    "host.import_ssh_config",
     "host.remove",
     "files.roots",
     "core.stop",
@@ -508,7 +509,13 @@ fn a_token_naming_hosts_reaches_exactly_those_hosts_through_the_mcp_profile() {
             .code,
         "denied"
     );
-    for never in ["host.add", "host.edit", "host.remove", "host.api"] {
+    for never in [
+        "host.add",
+        "host.edit",
+        "host.remove",
+        "host.api",
+        "host.import_ssh_config",
+    ] {
         assert_eq!(
             rt.gate(&c, never, &json!({"host_id": "h1"}))
                 .unwrap_err()
@@ -522,6 +529,17 @@ fn a_token_naming_hosts_reaches_exactly_those_hosts_through_the_mcp_profile() {
     profiles::find("mcp").unwrap().narrow(&mut plain);
     assert_eq!(
         rt.gate(&plain, "host.status", &json!({"host_id": "h1"}))
+            .unwrap_err()
+            .code,
+        "denied"
+    );
+    // Reading saved hosts back as ssh config text is open to the profile; importing is not.
+    assert!(
+        rt.gate(&plain, "host.export_ssh_config", &json!({}))
+            .is_ok()
+    );
+    assert_eq!(
+        rt.gate(&plain, "host.import_ssh_config", &json!({}))
             .unwrap_err()
             .code,
         "denied"

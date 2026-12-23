@@ -642,6 +642,11 @@ pub(super) fn header(
         location,
         likely_remote,
     } = text;
+    // The pane's environment label (CONN-004), drawn just before the location.
+    let environment = app
+        .panels
+        .pane_metadata(&view.pane)
+        .and_then(|row| row.environment.as_ref());
     let [x, y, w, h] = bounds;
     if w < PANE_CONTROL_SIZE || h < 14.0 {
         return;
@@ -805,7 +810,8 @@ pub(super) fn header(
         right - title_x,
         HeaderWant {
             title: super::kit::text_width_w(title, HEADER_TITLE_SIZE, title_weight),
-            location: location.map_or(0.0, super::connections::location_width),
+            location: location.map_or(0.0, super::connections::location_width)
+                + environment.map_or(0.0, |tag| tag.width() + 8.0),
             path: detail
                 .as_deref()
                 .map_or(0.0, |text| super::kit::text_width(text, HEADER_PATH_SIZE)),
@@ -830,11 +836,20 @@ pub(super) fn header(
         ..UiText::default()
     });
     let mut cursor = title_x + alloc.title + HEADER_GAP;
-    if let Some(place) = location.filter(|_| alloc.location > 0.0) {
-        // The host's name and state, right after the title.
+    // The environment label first, then the host's name and state, right after the title.
+    let mut place_room = alloc.location;
+    if let Some(tag) = environment.filter(|_| place_room > 0.0) {
+        let used =
+            super::environment_tag::draw(scene, [cursor, y, place_room, first_line], tag, colors);
+        if used > 0.0 {
+            cursor += used + 8.0;
+            place_room = (place_room - used - 8.0).max(0.0);
+        }
+    }
+    if let Some(place) = location.filter(|_| place_room > 0.0) {
         let used = super::connections::draw_location(
             scene,
-            [cursor, y, alloc.location, first_line],
+            [cursor, y, place_room, first_line],
             place,
             colors,
         );

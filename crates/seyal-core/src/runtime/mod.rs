@@ -121,7 +121,8 @@ pub struct Runtime {
     pub(crate) requests: Mutex<crate::requests::Requests>,
     pub(crate) pane_tree: crate::lockrank::Ranked<crate::pane_spawn::Tree>,
     pub(crate) pane_spawn_serial: Mutex<()>,
-    /// Serializes saved-host PTY publication against the live-handoff snapshot and transfer.
+    /// Serializes saved-host and `kube.open_pane` PTY publication against the live-handoff snapshot
+    /// and transfer.
     pub(crate) saved_host_handoff: Mutex<()>,
     /// Serializes replacements of an existing session id while its next process is prepared.
     #[cfg(test)]
@@ -155,7 +156,7 @@ pub struct Runtime {
     ids_blocked: Option<String>,
     /// Keeps the state directory ours (see `statelock`); released when the runtime is dropped.
     /// None: not claimed (`with_state`, or no state directory).
-    state_lock: Mutex<Option<crate::statelock::Claim>>,
+    pub(crate) state_lock: Mutex<Option<crate::statelock::Claim>>,
     /// The layout id mark already on disk (written before any id under it is issued).
     layout_mark: std::sync::atomic::AtomicU64,
     /// Serialises writes of that mark; see `layout_ids`.
@@ -562,6 +563,7 @@ impl Runtime {
             }
         }
         rt.drop_stale_pane_tokens();
+        rt.reap_stale_forwards();
         // The approved record of the consent settings exists from the first start, with or
         // without a config file, so no later file can be adopted as a first run.
         {

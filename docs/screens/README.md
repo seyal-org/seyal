@@ -18,6 +18,11 @@ term=target/release/seyal-term
 "$term" --snapshot /tmp/settings.png --size 1180x760 --scale 3 --script docs/screens/settings.json
 # Mid-transition frames of a page change (animations on; times are approximate)
 "$term" --snapshot /tmp/settings-t.png --size 1190x790 --scale 3 --script docs/screens/settings-transition.json
+# Import from SSH Config in the Connections popover (40 to 42; runs the local ssh -G on docs/screens/ssh-import.config, no connection)
+"$term" --snapshot /tmp/import.png --size 1280x720 --scale 3 --script docs/screens/ssh-import.json
+# Environment labels, a protected pane's paste and broadcast checks (writes docs/screens/connections/).
+# SEYAL_SSH names a stand-in ssh that starts a local shell, so no host is contacted.
+SEYAL_SSH=/path/to/stand-in-ssh "$term" --snapshot /tmp/env.png --size 1280x720 --scale 2 --script docs/screens/environments.json
 ```
 
 Each script uses a fresh in-memory runtime. Pointer coordinates are logical pixels for the 1280×720 window and are scaled with the viewport. The interaction script checks pane counts and visible views through zoom and restore.
@@ -95,6 +100,28 @@ These are offscreen captures from the real renderer on Apple M5 Pro Metal. Full 
 | Light theme; narrow window (no panels) | [light](panels/light.png), [narrow](panels/narrow.png) |
 
 Offscreen captures of a synthetic Git repository at `~/demo`.
+
+## Connections popover (captures in `connections/`, made by `connections/capture.sh`)
+
+| State | Capture |
+|---|---|
+| No saved hosts | [empty](connections/empty.png) |
+| 22 hosts: Live, Favorites, Recent (three opened through an `ssh` stub, so no ssh runs), then groups | [many](connections/many.png) |
+| Search `db`: ranked matches, no captions | [search](connections/search.png) |
+| Group sections in name order | [groups](connections/groups.png) |
+| SSH Keys view: three throwaway keys made in the private home, one loaded into a private agent | [keys](connections/keys.png) |
+
+Forwards view (CONN-005), made by `connections/capture-forwards.sh` with an `ssh` stand-in that plays only the local control connection:
+
+| State | Capture |
+|---|---|
+| Host list: a connected host offers Forwards, its subtitle and the host chip count open forwards | [forwards-hosts](connections/forwards-hosts.png) |
+| Open (local with Browser, SOCKS), failed with the reason (port held by another Seyal forward), closed | [forwards](connections/forwards.png) |
+| Host not connected: rules offer Edit and Remove, not Open | [forwards-offline](connections/forwards-offline.png) |
+| No rules: empty state | [forwards-empty](connections/forwards-empty.png) |
+| Add Forward form (`forward.rule_add`) | [forwards-add](connections/forwards-add.png) |
+
+Offscreen captures of synthetic `.example` hosts. (**Not in release 2026.12.16**)
 
 ## Visual findings
 

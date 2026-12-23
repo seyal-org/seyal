@@ -1,0 +1,460 @@
+//! CONN-001 (#446) census: every place that builds an ssh run or a remote command is listed in
+//! `seyal_core::remote::census::REMOTE_COMMANDS`, and the docs carry that table word for word.
+//!
+//! Core: each hit of a builder token (`TOKENS`) outside test modules and `fn` signatures must
+//! carry a `// census: <action>[, <action>]` marker on its line or within `NEAR` lines above,
+//! naming listed actions (or `helper`, for a shared runner whose callers carry the action), and
+//! every listed action must be named by some marker. Term never builds ssh commands: it calls
+//! Core actions, so its literal calls of listed actions are counted per file below, each with
+//! what triggers it. A guard, not a proof: see the census module's own note.
+mod common;
+
+use std::path::{Path, PathBuf};
+
+use seyal_core::remote::census;
+
+/// Tokens that start an ssh run or build a remote command string in Core.
+const TOKENS: &[&str] = &[
+    "ssh::program()",
+    "ssh_program()",
+    "host_run(",
+    "transport(",
+    "t.run(",
+    "pane_argv(",
+    "session_argv(",
+    "remote::exec(",
+    "remote::read_file(",
+    "remote::write_file_run(",
+    "command(program())",
+];
+
+/// Tokens that build a remote `seyalctl` command; only searched under `src/remote` (elsewhere
+/// `seyalctl` names the local CLI in help and usage text).
+const REMOTE_TOKENS: &[&str] = &["\"seyalctl ", "format!(\"seyalctl"];
+
+/// How far above a token its marker may be.
+const NEAR: usize = 5;
+
+/// Term's calls of census actions: (file under crates/seyal-term/src, action, count, trigger).
+/// Every one is an explicit person's action except `host.status`, which runs no remote command.
+const TERM_CALLS: &[(&str, &str, usize, &str)] = &[
+    (
+        "connections.rs",
+        "host.connect",
+        3,
+        "Connect, Reconnect or Retry pressed on a row, and the answer's handling",
+    ),
+    (
+        "connections.rs",
+        "remote.open_session",
+        2,
+        "Open Pane pressed on a row, and Cmd/Ctrl+Enter on the selected saved host (new tab)",
+    ),
+    (
+        "connections.rs",
+        "host.import_ssh_config",
+        1,
+        "answer to Import from SSH Config handled (a dry run lists aliases; nothing is saved until Import is pressed)",
+    ),
+    (
+        "connections_import.rs",
+        "host.import_ssh_config",
+        1,
+        "Import from SSH Config pressed: local `ssh -G` only, no connection",
+    ),
+    (
+        "connections_forwards.rs",
+        "forward.open",
+        1,
+        "Open pressed on a saved forward rule in the Forwards view",
+    ),
+    (
+        "connections_forwards.rs",
+        "forward.close",
+        1,
+        "Close pressed on an open forward in the Forwards view",
+    ),
+    (
+        "palette_rows.rs",
+        "remote.open_session",
+        1,
+        "an Open SSH row picked in the palette",
+    ),
+    (
+        "app/snapshot_cli.rs",
+        "remote.open_session",
+        1,
+        "the scene runner's own step (a screenshot fixture, never at runtime)",
+    ),
+    (
+        "connections_keys.rs",
+        "sshkey.list",
+        1,
+        "Keys view opened by the person (a refresh opens it again): local tools only, no remote command",
+    ),
+    (
+        "app/events.rs",
+        "sshkey.list",
+        1,
+        "handling the answer to the Keys view's read (calls nothing)",
+    ),
+    (
+        "app/confirm_flow.rs",
+        "sshkey.list",
+        1,
+        "handling the answer to the Keys view's read without an event loop (calls nothing)",
+    ),
+    (
+        "app/commands.rs",
+        "sshkey.list",
+        1,
+        "the Keys view's read could not be queued: shows the reason (calls nothing)",
+    ),
+    (
+        "connections.rs",
+        "host.status",
+        2,
+        "popover open and a focus change to a saved-host pane: local `ssh -O check`, no remote command",
+    ),
+    (
+        "connections.rs",
+        "remote.session",
+        2,
+        "Open SSH Pane Here form submitted (and the snapshot fixture)",
+    ),
+    (
+        "app/events.rs",
+        "remote.session",
+        1,
+        "handling the answer to a submitted form",
+    ),
+    (
+        "app/confirm_flow.rs",
+        "remote.session",
+        1,
+        "handling the answer to a submitted form",
+    ),
+    (
+        "app/palette_input.rs",
+        "remote.open_session",
+        1,
+        "palette entry: opens the Connections popover, calls nothing",
+    ),
+];
+
+fn crate_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+}
+
+fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    for e in std::fs::read_dir(dir).unwrap() {
+        let p = e.unwrap().path();
+        if p.is_dir() {
+            rust_files(&p, out);
+        } else if p.extension().is_some_and(|x| x == "rs") {
+            out.push(p);
+        }
+    }
+}
+
+/// The lines of a source file that count: up to its first inline test module (`mod x {`). A
+/// declaration of a test module in its own file (`mod x_tests;`) does not end the scan.
+fn live_lines(text: &str) -> Vec<&str> {
+    let lines: Vec<&str> = text.lines().collect();
+    let end = lines
+        .windows(2)
+        .position(|w| w[0].trim() == "#[cfg(test)]" && w[1].contains("mod ") && w[1].contains('{'))
+        .unwrap_or(lines.len());
+    lines[..end].to_vec()
+}
+
+/// A function signature line (its own name may contain a token, as in `fn transport(`).
+fn is_signature(code: &str) -> bool {
+    let code = code
+        .trim_start_matches("pub(crate) ")
+        .trim_start_matches("pub(super) ")
+        .trim_start_matches("pub ");
+    code.starts_with("fn ")
+}
+
+/// Core files that name remote actions as literals, outside the files that dispatch them
+/// (`remote/calls.rs`, `runtime/call.rs`), the census itself and the record of remote activity
+/// (`remote/audit.rs`, which only describes calls): (file, count, why). A file that
+/// calls one of them for another action is listed in `census::DELEGATES`; the rest name them as
+/// registry data. A new literal fails until it is listed here.
+const CORE_LITERALS: &[(&str, usize, &str)] = &[
+    ("src/access.rs", 16, "target and scope tables"),
+    (
+        "src/agents/mod.rs",
+        2,
+        "delegates: agent.list/agent.get with host_id",
+    ),
+    (
+        "src/grant_work.rs",
+        2,
+        "delegates: a grant ending closes its forwards and connections",
+    ),
+    ("src/integrations.rs", 2, "grant profile data"),
+    ("src/policy.rs", 1, "dispatch rule for remote.open_session"),
+    (
+        "src/policy_retry.rs",
+        39,
+        "idempotency and cancellation tables",
+    ),
+    ("src/policy_table.rs", 21, "effect and sensitivity tables"),
+    ("src/presentation.rs", 1, "action description"),
+    ("src/profiles.rs", 3, "grant profile data"),
+    (
+        "src/remote/environments.rs",
+        5,
+        "protected-target gate lists (refuse or ask; nothing is sent)",
+    ),
+    (
+        "src/remote/modes.rs",
+        3,
+        "delegates: remote.open_url, remote.fetch_open, compose.call",
+    ),
+    ("src/remote/specs.rs", 16, "action specs"),
+    (
+        "src/remote/sshkeys.rs",
+        1,
+        "sshkey.list dispatch (its ssh -G runs carry the census marker)",
+    ),
+    ("src/runtime/sessions.rs", 1, "event payload"),
+    ("src/runtime/specs/tools.rs", 4, "action specs"),
+    ("src/untargeted.rs", 4, "untargeted action list"),
+    ("src/work/flow.rs", 1, "delegates: files.* with host_id"),
+    (
+        "src/work_review.rs",
+        3,
+        "delegates: inbox.list/dismiss/snooze/restore",
+    ),
+];
+
+fn is_test_file(p: &Path) -> bool {
+    let name = p.file_name().unwrap().to_string_lossy();
+    name.ends_with("_tests.rs")
+        || name == "tests.rs"
+        || p.components().any(|c| c.as_os_str() == "tests")
+}
+
+fn markers(line: &str) -> Option<Vec<String>> {
+    let (_, rest) = line.split_once("// census:")?;
+    let list = rest.split('(').next().unwrap_or("");
+    Some(
+        list.split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect(),
+    )
+}
+
+#[test]
+fn every_core_remote_command_site_is_listed() {
+    let listed = census::actions();
+    let mut files = Vec::new();
+    rust_files(&crate_dir().join("src"), &mut files);
+    files.sort();
+    let mut unmarked = Vec::new();
+    let mut unknown = Vec::new();
+    let mut used: Vec<String> = Vec::new();
+    for f in &files {
+        if is_test_file(f) {
+            continue;
+        }
+        let text = std::fs::read_to_string(f).unwrap();
+        let lines = live_lines(&text);
+        let rel = f.strip_prefix(crate_dir()).unwrap().display().to_string();
+        if rel == "src/remote/audit.rs" {
+            // The record of remote activity describes the command of a call that already ran: it
+            // may build the same strings, but it must start nothing.
+            for (n, l) in lines.iter().enumerate() {
+                for t in [
+                    "Command::new(",
+                    ".spawn(",
+                    ".output(",
+                    "host_run(",
+                    "transport(",
+                    "t.run(",
+                    "remote::exec(",
+                    "write_file_run(",
+                ] {
+                    if l.contains(t) {
+                        unmarked.push(format!("{rel}:{}: starts a process: {}", n + 1, l.trim()));
+                    }
+                }
+            }
+            continue;
+        }
+        if rel == "src/remote/census.rs" {
+            continue; // the table itself
+        }
+        let remote = rel.starts_with("src/remote");
+        for (i, line) in lines.iter().enumerate() {
+            if let Some(names) = markers(line) {
+                for n in names {
+                    if n != "helper" && !listed.contains(&n.as_str()) {
+                        unknown.push(format!("{rel}:{}: {n}", i + 1));
+                    }
+                    used.push(n);
+                }
+            }
+            let code = line.trim_start();
+            if code.contains("command(\"ssh\"") || code.contains("Command::new(\"ssh\"") {
+                unmarked.push(format!(
+                    "{rel}:{}: starts ssh by name; use ssh::program()",
+                    i + 1
+                ));
+            }
+            if code.starts_with("//") || is_signature(code) {
+                continue;
+            }
+            let hit = TOKENS.iter().any(|t| line.contains(t))
+                || remote && REMOTE_TOKENS.iter().any(|t| line.contains(t));
+            if !hit {
+                continue;
+            }
+            let from = i.saturating_sub(NEAR);
+            if !lines[from..=i].iter().any(|l| markers(l).is_some()) {
+                unmarked.push(format!("{rel}:{}: {}", i + 1, code));
+            }
+        }
+    }
+    assert!(
+        unmarked.is_empty(),
+        "remote command sites without a `// census: <action>` marker (list the command in remote/census.rs and the docs):\n{}",
+        unmarked.join("\n")
+    );
+    assert!(
+        unknown.is_empty(),
+        "census markers that name actions missing from REMOTE_COMMANDS:\n{}",
+        unknown.join("\n")
+    );
+    let stale: Vec<&&str> = listed
+        .iter()
+        .filter(|a| !used.iter().any(|u| u == *a))
+        .collect();
+    assert!(
+        stale.is_empty(),
+        "REMOTE_COMMANDS rows that no code site names: {stale:?}"
+    );
+}
+
+#[test]
+fn core_literals_of_remote_actions_are_counted() {
+    let mut files = Vec::new();
+    rust_files(&crate_dir().join("src"), &mut files);
+    files.sort();
+    let mut got: Vec<(String, usize)> = Vec::new();
+    for f in &files {
+        if is_test_file(f) {
+            continue;
+        }
+        let rel = f.strip_prefix(crate_dir()).unwrap().display().to_string();
+        if matches!(
+            rel.as_str(),
+            "src/remote/calls.rs"
+                | "src/runtime/call.rs"
+                | "src/remote/census.rs"
+                | "src/remote/audit.rs"
+        ) {
+            continue;
+        }
+        let text = std::fs::read_to_string(f).unwrap();
+        let lines = live_lines(&text);
+        let n: usize = census::actions()
+            .iter()
+            .map(|a| {
+                let lit = format!("\"{a}\"");
+                lines.iter().map(|l| l.matches(&lit).count()).sum::<usize>()
+            })
+            .sum();
+        if n > 0 {
+            got.push((rel, n));
+        }
+    }
+    let want: Vec<(String, usize)> = CORE_LITERALS
+        .iter()
+        .map(|(f, n, _)| (f.to_string(), *n))
+        .collect();
+    assert_eq!(
+        got, want,
+        "Core files naming remote actions changed: a call into one for another action is a delegate (add it to census::DELEGATES and the docs); then update CORE_LITERALS"
+    );
+}
+
+#[test]
+fn term_calls_of_remote_actions_are_counted() {
+    let src = crate_dir().join("../seyal-term/src");
+    let mut files = Vec::new();
+    rust_files(&src, &mut files);
+    files.sort();
+    let mut found: Vec<(String, String, usize)> = Vec::new();
+    let mut spawns = Vec::new();
+    for f in &files {
+        if is_test_file(f) {
+            continue;
+        }
+        let text = std::fs::read_to_string(f).unwrap();
+        let lines = live_lines(&text);
+        let rel = f.strip_prefix(&src).unwrap().display().to_string();
+        for a in census::actions() {
+            let lit = format!("\"{a}\"");
+            let n = lines.iter().filter(|l| l.contains(&lit)).count();
+            if n > 0 {
+                found.push((rel.clone(), a.to_string(), n));
+            }
+        }
+        for (i, l) in lines.iter().enumerate() {
+            if l.contains("command(\"ssh\"") || l.contains("Command::new(\"ssh\"") {
+                spawns.push(format!("{rel}:{}", i + 1));
+            }
+        }
+    }
+    assert!(
+        spawns.is_empty(),
+        "Term must not spawn ssh itself; call a Core action: {spawns:?}"
+    );
+    let want: Vec<(String, String, usize)> = TERM_CALLS
+        .iter()
+        .map(|(f, a, n, _)| (f.to_string(), a.to_string(), *n))
+        .collect();
+    let mut got = found.clone();
+    got.sort();
+    let mut want_sorted = want.clone();
+    want_sorted.sort();
+    assert_eq!(
+        got, want_sorted,
+        "Term calls of remote-touching actions changed: list each with its trigger in TERM_CALLS (an implicit trigger must not run a remote command)"
+    );
+}
+
+/// The rows between `<!-- remote-commands:begin -->` and `<!-- remote-commands:end -->`.
+fn doc_table(path: &Path) -> Vec<String> {
+    let text = std::fs::read_to_string(path).unwrap();
+    let (_, rest) = text
+        .split_once("<!-- remote-commands:begin -->")
+        .unwrap_or_else(|| panic!("{} has no remote-commands table", path.display()));
+    let (body, _) = rest.split_once("<!-- remote-commands:end -->").unwrap();
+    body.trim()
+        .lines()
+        .map(|l| l.trim_end().to_string())
+        .collect()
+}
+
+#[test]
+fn docs_tables_match_the_census() {
+    let want = census::markdown();
+    for doc in [
+        "../../docs/runtime.md",
+        "../../website/src/content/docs/configure/security.md",
+    ] {
+        let path = crate_dir().join(doc);
+        assert_eq!(
+            doc_table(&path),
+            want,
+            "{doc}: the remote-commands table differs from remote/census.rs; replace it with:\n{}",
+            want.join("\n")
+        );
+    }
+}

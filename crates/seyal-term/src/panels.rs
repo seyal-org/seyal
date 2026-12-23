@@ -302,6 +302,11 @@ pub(super) struct PaneRow {
     /// Saved profile identity retained as historical display metadata after a cold restore.
     /// This does not imply that the restored process is remote or connected.
     pub saved_host: Option<super::connections::SavedLocation>,
+    /// Core does not know where the pane runs (a live handoff that could not say, #431): never
+    /// shown, grouped or inspected as this machine.
+    pub endpoint_unknown: bool,
+    /// The pane's environment label as Core resolved it (CONN-004).
+    pub environment: Option<super::environment_tag::EnvTag>,
     pub identity: Identity,
     pub attention: Attention,
 }
@@ -480,6 +485,8 @@ pub(super) fn pane_rows(state: &Value) -> Vec<PaneRow> {
                 status_source: opt(&row["process_status_source"], 32),
                 wait,
                 host: opt(&row["host"], 255),
+                endpoint_unknown: row["endpoint"] == "unknown",
+                environment: super::environment_tag::parse(&row["environment"]),
                 saved_host: row["saved_host"].as_object().and_then(|_| {
                     Some(super::connections::SavedLocation {
                         id: opt(&row["saved_host"]["id"], 32)?,

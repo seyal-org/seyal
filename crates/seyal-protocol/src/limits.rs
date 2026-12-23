@@ -202,6 +202,9 @@ const METADATA_METHODS: &[&str] = &[
     "pane.timeline",
     "resource.sessions",
     "job.log",
+    "kube.contexts",
+    "connections.environments",
+    "worktree.repositories",
 ];
 
 /// A listing or search: every `*.list`, `*_list` (`agent.queue_list`) and `*.search` method returns a collection kept under a

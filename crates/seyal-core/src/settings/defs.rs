@@ -855,10 +855,70 @@ pub const DEFS: &[Def] = &[
         description: "Allow clipboard writes that come from a remote origin",
     },
     Def {
+        key: "remote.activity_max_bytes",
+        kind: Kind::Int(65_536, 67_108_864),
+        default: || json!(4_194_304),
+        description: "Largest size of the local record of remote activity; the oldest entries are dropped first",
+    },
+    Def {
+        key: "remote.activity_max_days",
+        kind: Kind::Int(1, 3650),
+        default: || json!(90),
+        description: "Days the local record of remote activity keeps an entry",
+    },
+    Def {
         key: "remote.stale_secs",
         kind: Kind::Int(5, 86_400),
         default: || json!(60),
         description: "A remote host not heard from for this long is reported stale",
+    },
+    Def {
+        key: "remote.ssh_config_path",
+        kind: Kind::Text,
+        default: || json!(""),
+        description: "OpenSSH client config that host.import_ssh_config reads when no path is given (empty: ~/.ssh/config). A file other than ~/.ssh/config is passed to ssh with -F when an imported host connects",
+    },
+    Def {
+        key: "kube.kubectl_path",
+        kind: Kind::Text,
+        default: || json!("kubectl"),
+        description: "The kubectl program Seyal runs to list Kubernetes contexts (`kubectl config view`, which reads only local files and never calls a cluster): a name looked up on PATH or an absolute path",
+    },
+    Def {
+        key: "kube.kubeconfig",
+        kind: Kind::Text,
+        default: || json!(""),
+        description: "Kubeconfig files to read, separated by `:` like KUBECONFIG (`~/` is your home folder). Empty uses KUBECONFIG from Seyal's environment, else ~/.kube/config",
+    },
+    Def {
+        key: "kube.tools",
+        kind: Kind::Text,
+        default: || json!("kubectl,k9s,helm,oc"),
+        description: "Program names (comma-separated or JSON array) whose Kubernetes context Seyal reads from their environment when one of them is in front of a pane's shell; add the cluster tools you use",
+    },
+    Def {
+        key: "kube.context_env",
+        kind: Kind::Text,
+        default: || json!(""),
+        description: "Environment variable names (comma-separated) that name the Kubernetes context in your setup, checked before the kubeconfig's current context. Empty: none",
+    },
+    Def {
+        key: "remote.ssh_key_dir",
+        kind: Kind::Text,
+        default: || json!("~/.ssh"),
+        description: "The folder Seyal lists SSH keys from (`~/` is your home folder): each `*.pub` with its private key beside it. Seyal never opens the private key",
+    },
+    Def {
+        key: "remote.ssh_keygen_path",
+        kind: Kind::Text,
+        default: || json!("ssh-keygen"),
+        description: "The ssh-keygen program Seyal runs to describe keys and, in a pane, to create one: a name looked up on PATH or an absolute path",
+    },
+    Def {
+        key: "remote.ssh_add_path",
+        kind: Kind::Text,
+        default: || json!("ssh-add"),
+        description: "The ssh-add program Seyal runs to list agent keys and, in a pane, to add one: a name looked up on PATH or an absolute path",
     },
     Def {
         key: "jobs.retention_secs",
@@ -877,5 +937,12 @@ pub const DEFS: &[Def] = &[
         kind: Kind::Choice(&["auto", "path", "ctrl_v"]),
         default: || json!("auto"),
         description: "How to paste images: auto -> file path when the clipboard has an image and no text, path -> file path whenever there is an image, ctrl_v -> never paste an image",
+    },
+    // ---- environment labels and protected targets (CONN-004)
+    Def {
+        key: "connections.protection",
+        kind: Kind::Bool,
+        default: || json!(true),
+        description: "Protect panes opened on a protected label (shipped: only `prod`; labels are the `[environments.<name>]` tables of the config file): a multi-line paste or broadcast into one asks first, and an agent's input or commands there need a grant that includes protected targets (`token.issue {protected:true}`). Ordinary typing is never intercepted. Off turns every protection off; labels still show",
     },
 ];
