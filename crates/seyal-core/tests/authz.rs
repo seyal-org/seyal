@@ -1191,3 +1191,31 @@ fn a_restricted_caller_pastes_only_its_own_buffers_and_yank_force_needs_admin() 
     assert_eq!(e.code, "denied", "{}", e.message);
     assert!(e.message.contains("admin"), "{}", e.message);
 }
+
+#[test]
+fn a_request_cancel_needs_the_requester_or_approve_and_text_is_one_plain_line() {
+    // HNB-07, AGT-06
+    let rt = Runtime::new();
+    let made = rt
+        .call(
+            "request.create",
+            json!({"kind": "approve", "title": "pay\nnow\u{202E}x\u{200B}y", "detail": "a\u{202E}b\nc"}),
+        )
+        .unwrap();
+    let id = made["id"].as_str().unwrap().to_string();
+    let list = rt.call("request.list", json!({})).unwrap();
+    let seen = list
+        .as_array()
+        .or_else(|| list["requests"].as_array())
+        .and_then(|a| a.iter().find(|r| r["id"] == id))
+        .unwrap()
+        .clone();
+    assert_eq!(seen["title"], "paynowxy");
+    assert_eq!(seen["detail"], "ab\nc");
+    let mut c = control_on(&[], &[]);
+    c.scopes.retain(|s| s != "approve");
+    let e =
+        access::with_caller(Some(c), || rt.call("request.cancel", json!({"id": id}))).unwrap_err();
+    assert_eq!(e.code, "denied", "{}", e.message);
+    rt.call("request.cancel", json!({"id": id})).unwrap();
+}
