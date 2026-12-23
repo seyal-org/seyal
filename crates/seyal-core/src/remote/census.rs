@@ -130,7 +130,7 @@ pub const REMOTE_COMMANDS: &[RemoteCommand] = &[
         "forward.close",
         NoCommand,
         "ssh -F /dev/null <base> -O cancel -L|-R|-D <spec> -- <dest>",
-        "also when the grant that opened the forward ends, and at start for forwards a run that crashed left open (through that run's control socket)",
+        "also when the grant that opened the forward ends, and at start for forwards a run that crashed left open (through that run's control socket), and after a forward request that timed out",
     ),
     row("host.check", Command, CHECK_PROBE, ""),
     row(

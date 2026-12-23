@@ -156,7 +156,7 @@ pub struct Runtime {
     ids_blocked: Option<String>,
     /// Keeps the state directory ours (see `statelock`); released when the runtime is dropped.
     /// None: not claimed (`with_state`, or no state directory).
-    state_lock: Mutex<Option<crate::statelock::Claim>>,
+    pub(crate) state_lock: Mutex<Option<crate::statelock::Claim>>,
     /// The layout id mark already on disk (written before any id under it is issued).
     layout_mark: std::sync::atomic::AtomicU64,
     /// Serialises writes of that mark; see `layout_ids`.

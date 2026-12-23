@@ -11,6 +11,9 @@ use crate::runtime::Runtime;
 use crate::runtime::err;
 use crate::runtime::need;
 use crate::sync::LockExt;
+
+/// Orders writes of [`OPEN_FILE`].
+static SAVE_ORDER: std::sync::Mutex<()> = std::sync::Mutex::new(());
 use serde_json::Value;
 use serde_json::json;
 use std::sync::Arc;
@@ -179,8 +182,23 @@ impl Runtime {
             10,
             &["-O", "forward", flag, &spec],
         ));
-        let out = crate::remote::run(cmd, None, Duration::from_secs(15))
-            .map_err(|e| err("remote_failed", e))?;
+        let out = match crate::remote::run(cmd, None, Duration::from_secs(15)) {
+            Ok(out) => out,
+            Err(e) => {
+                // A timeout may come after ssh set the listener up: cancel it so nothing stays
+                // half-open. Best effort, through the same local control socket.
+                // census: forward.close
+                let mut cancel = crate::childenv::command(ssh::program());
+                cancel.args(ssh::argv_forward(
+                    prof,
+                    Some(&ctl),
+                    10,
+                    &["-O", "cancel", flag, &spec],
+                ));
+                let _ = crate::remote::run(cancel, None, Duration::from_secs(5));
+                return Err(err("remote_failed", e));
+            }
+        };
         if out.status != Some(0) {
             return Err(err(
                 "forward_failed",
@@ -279,6 +297,8 @@ impl Runtime {
     /// the list is only used to clean up after a crash.
     pub(crate) fn save_open_forwards(&self) {
         let Some(d) = &self.rx.dir else { return };
+        // One writer at a time, so an older list never lands after a newer one.
+        let _order = SAVE_ORDER.lock().unwrap_or_else(|p| p.into_inner());
         let open: Vec<Value> = self
             .rx
             .fwd
@@ -322,8 +342,14 @@ impl Runtime {
             return;
         }
         let pid = rec["pid"].as_u64().unwrap_or(0) as i32;
-        // A live other process wrote it: not ours to clean.
-        if pid as u32 != std::process::id() && crate::childenv::pid_alive(pid) {
+        // While this runtime holds the state lock no other runtime can own the directory, so a
+        // live pid is a recycled one and the record is still ours to clean. Without the lock, a
+        // live writer may be another runtime: leave its record alone.
+        let held = matches!(
+            *self.state_lock.locked(),
+            Some(crate::statelock::Claim::Held(_))
+        );
+        if !held && pid as u32 != std::process::id() && crate::childenv::pid_alive(pid) {
             return;
         }
         let _ = std::fs::remove_file(&path);
