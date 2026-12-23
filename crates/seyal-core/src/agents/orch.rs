@@ -92,7 +92,11 @@ impl Runtime {
                 format!("an agent may have at most {MAX_FANOUT} children"),
             ));
         }
-        if self.x_inner(|i| i.tasks.len()) >= MAX_TASKS {
+        if self.x_inner(|i| {
+            super::task_table::evict_finished(i);
+            i.tasks.len()
+        }) >= MAX_TASKS
+        {
             return Err(err("busy", "too many delegation tasks"));
         }
         let mut sp = json!({"name": name, "kind": p["kind"], "parent": parent});
@@ -130,6 +134,7 @@ impl Runtime {
                     ),
                     delivery: "none".into(),
                     kind: "delegate",
+                    ext: None,
                 },
             );
             id
@@ -167,7 +172,7 @@ impl Runtime {
                     true,
                     grant.as_deref(),
                 ) {
-                    Err(e) if e.code == "human_active" => return Err(e),
+                    Err(e) if matches!(e.code.as_str(), "human_active" | "person_draft") => return Err(e),
                     Err(e) if e.code == "not_ready" || super::transient_state_error(&e) => {
                         session.wait_change(
                             generation,

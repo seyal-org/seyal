@@ -125,10 +125,15 @@ impl Runtime {
             return Err(seyal_protocol::limits::input_refusal(method, n));
         }
         // An error names what was asked for; it never repeats a configured secret (F09).
-        self.call_admitted(method, p).map_err(|mut e| {
-            e.message = self.redact_text(&e.message);
-            e
-        })
+        // A pane token's listing is cut to its own tree before it is paged, so a page never
+        // hides rows behind others that the cut would have removed.
+        let (p, page) = self.take_page_for_cut(method, p);
+        self.call_admitted(method, p)
+            .and_then(|v| self.scope_listing(method, v, page))
+            .map_err(|mut e| {
+                e.message = self.redact_text(&e.message);
+                e
+            })
     }
 
     fn call_admitted(self: &Arc<Self>, method: &str, p: Value) -> CallResult {
@@ -243,12 +248,20 @@ impl Runtime {
             }
             "session.send_text" => {
                 let a: Text = params(p)?;
+                self.guard_session_input(&a.session)?;
                 self.get(&a.session)?.write_raw(a.text.into_bytes());
                 Ok(Value::Null)
             }
             "session.type_text" => {
                 let a: Text = params(p)?;
-                self.get(&a.session)?.type_text(a.text);
+                self.guard_session_input(&a.session)?;
+                let s = self.get(&a.session)?;
+                // A token or grant is automation: its text is not a person typing.
+                if automated_caller() {
+                    s.write_raw(a.text.into_bytes());
+                } else {
+                    s.type_text(a.text);
+                }
                 crate::persistence::restore::on_first_input(self, &a.session);
                 Ok(Value::Null)
             }
@@ -271,7 +284,13 @@ impl Runtime {
             }
             "session.paste" => {
                 let a: Text = params(p)?;
-                self.get(&a.session)?.paste(a.text);
+                self.guard_session_input(&a.session)?;
+                let s = self.get(&a.session)?;
+                if automated_caller() {
+                    s.paste_automated(a.text);
+                } else {
+                    s.paste(a.text);
+                }
                 crate::persistence::restore::on_first_input(self, &a.session);
                 Ok(Value::Null)
             }
@@ -294,6 +313,14 @@ impl Runtime {
             }
             "session.send_key" => {
                 let a: KeyArgs = params(p)?;
+                if !(a.ctrl || a.alt || a.logo)
+                    && (a.key.eq_ignore_ascii_case("enter")
+                        || a.key.eq_ignore_ascii_case("return")
+                        || a.key.eq_ignore_ascii_case("space")
+                        || a.key.chars().count() == 1)
+                {
+                    self.guard_session_input(&a.session)?;
+                }
                 let key = parse_key(&a.key)
                     .ok_or_else(|| err("invalid_params", format!("unknown key {}", a.key)))?;
                 // A plain letter or digit types its character, as a keyboard would report it.
@@ -313,7 +340,7 @@ impl Runtime {
                     },
                     _ => None,
                 };
-                self.get(&a.session)?.key(KeyPress {
+                let press = KeyPress {
                     key,
                     mods: Mods {
                         shift: a.shift,
@@ -322,7 +349,14 @@ impl Runtime {
                         logo: a.logo,
                     },
                     text,
-                });
+                };
+                let automated = automated_caller();
+                let session = self.get(&a.session)?;
+                if automated {
+                    session.key_automated(press);
+                } else {
+                    session.key(press);
+                }
                 crate::persistence::restore::on_first_input(self, &a.session);
                 Ok(Value::Null)
             }
@@ -563,4 +597,11 @@ pub(crate) fn call_low(
         ));
     }
     rt.call(action, params)
+}
+
+/// Whether the ambient caller is automation (a token, a grant, a pane's token or anything
+/// without `approve`), whose input is not a person typing.
+fn automated_caller() -> bool {
+    let c = crate::access::current();
+    c.is_grant() || c.restricted() || !c.has("approve")
 }

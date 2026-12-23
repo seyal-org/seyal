@@ -60,7 +60,24 @@ deny_keys = ["Escape"]
 [[detect.rules]]
 id = "approve"
 state = "blocked"
-contains = ["approve"]
+# Not the bare word: output that talks about approving (a review, a changelog) is not a pending
+# approval (#374). The id stays: a profile may name it in `drop_rules`.
+contains = ["approve?"]
+approve_keys = ["Enter"]
+deny_keys = ["Escape"]
+
+# Prompts the bare word used to catch; not from a recorded screen of a current release.
+[[detect.rules]]
+id = "approve-exact-command"
+state = "blocked"
+contains = ["approve this exact command"]
+approve_keys = ["Enter"]
+deny_keys = ["Escape"]
+
+[[detect.rules]]
+id = "allow-command"
+state = "blocked"
+contains = ["allow command?"]
 approve_keys = ["Enter"]
 deny_keys = ["Escape"]
 
@@ -281,3 +298,10 @@ contains = ["[y/n"]
 id = "prompt-mark"
 state = "idle"
 last_line = [">", "❯", "›"]
+
+# The shared input profile: the prompt marks the rules above read, the box borders full-screen
+# agents draw, and the placeholder some of them show in an empty box.
+[input]
+marks = [">", "❯", "›"]
+borders = ["│", "┃", "|"]
+placeholders = ["try \""]

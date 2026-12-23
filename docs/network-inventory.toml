@@ -364,11 +364,6 @@ turn_off = "Not built into releases"
 pack = "core"
 
 [[not_a_request]]
-where = ["crates/seyal-core/src/agents/manifest.rs"]
-finds = ["program:docker", "program:kubectl", "program:podman"]
-reason = "Names of wrapper programs to look through when recognising an agent; never started"
-
-[[not_a_request]]
 where = ["crates/seyal-core/src/mcp_tools.rs"]
 finds = ["url:http://localhost"]
 reason = "An example address in a tool description"

@@ -220,7 +220,7 @@ impl Runtime {
                 let r = {
                     let mut model = self.model.locked();
                     crate::pane_spawn::origin()
-                        .map_or(Ok(()), |o| o.check_pane(&model, &a.pane))
+                        .map_or(Ok(()), |o| o.check_anchor(&model, &self.pane_tree, &a.pane))
                         .and_then(|()| {
                             model.auto_split_with(&a.pane, &sid, a.cols.zip(a.rows), a.scheme)
                         })
@@ -394,7 +394,7 @@ impl Runtime {
                 let r = {
                     let mut model = self.model.locked();
                     crate::pane_spawn::origin()
-                        .map_or(Ok(()), |o| o.check_pane(&model, &a.pane))
+                        .map_or(Ok(()), |o| o.check_anchor(&model, &self.pane_tree, &a.pane))
                         .and_then(|()| {
                             model.split_toward(&a.pane, &a.dir, a.ratio.unwrap_or(0.5), &sid)
                         })

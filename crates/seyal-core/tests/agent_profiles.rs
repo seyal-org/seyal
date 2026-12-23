@@ -220,7 +220,7 @@ fn unknown_keys_and_bad_values_are_typed_errors_naming_the_key_and_line() {
     // Stored for later slices, accepted today.
     profile::parse(&minimal(
         "aliases = [\"eta-cli\"]\n[drivers.acp]\ncommand = [\"eta\", \"acp\"]\nmeta = { mode = \"{mode}\" }\n\
-         [instructions]\nmechanism = \"skill-dir\"\npath = \"{home}/.eta/skills\"\n",
+         [instructions]\nmechanism = \"skill_dir\"\npath = [\".eta\", \"skills\", \"seyal\"]\n",
     ))
     .unwrap();
 }

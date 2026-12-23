@@ -73,6 +73,10 @@ agents_api.rs agents
 agents_api agents
 agents agents
 activity.rs agents
+agent_path.rs agents
+cli_link.rs workspace
+orch_skill.rs adapters
+orch_view.rs agents
 timeline.rs workspace
 timeline/tests.rs workspace
 hooks.rs agents
@@ -161,9 +165,11 @@ layers platform work execution security agents events terminal remote plugins pe
 debt activity.rs session
 debt agent.rs session
 debt agents/lifecycle.rs pane_spawn
+debt agents/task.rs pane_spawn
 debt agents/meta.rs engine
 debt agents/meta.rs terminal
 debt agents/ops.rs engine
+debt plugins/compat.rs orch_skill
 debt agents_api.rs engine
 debt agents_api.rs pane_env
 debt agents_api/state_evidence.rs engine

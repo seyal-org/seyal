@@ -301,6 +301,9 @@ pub fn screen_text(s: &Screen) -> String {
     out
 }
 
+/// What `core.health.state_lock` says after another process took the directory during a failed handoff.
+const STATE_LOST: &str = "lost: another process took the state directory during a handoff";
+
 impl Runtime {
     /// Highest session id issued in this process. Used to define the privacy-delete boundary.
     pub(crate) fn last_assigned_session_id(&self) -> u64 {
@@ -345,7 +348,7 @@ impl Runtime {
 
     /// Use the runtime's standard state directory for layout and settings persistence. Takes no
     /// lock on it (see [`Runtime::with_state`]); a program that can meet another owner of the
-    /// default state must use [`Runtime::try_with_default_state`].
+    /// default state must use [`Runtime::try_with_default_state`]. Keeps no task file either.
     pub fn with_default_state() -> Arc<Runtime> {
         Self::with_state(Some(Self::default_state_file()))
     }
@@ -359,7 +362,9 @@ impl Runtime {
     /// A runtime on `state_file`'s directory with NO claim on it: embedders and tests that open
     /// the same files twice (to model a restart) keep working. The daemon, the term service and
     /// `--local` use [`Runtime::try_with_state`], which is what keeps two processes off one
-    /// directory.
+    /// directory. Because it claims nothing it also keeps no task file: `agent.task` records are
+    /// neither read back nor written (`runs/tasks.jsonl` belongs to the runtime that holds the
+    /// claim).
     pub fn with_state(state_file: Option<std::path::PathBuf>) -> Arc<Runtime> {
         Self::build_with_state(state_file, None)
     }
@@ -566,6 +571,12 @@ impl Runtime {
             if claimed {
                 crate::agents::sweep_report_dir(d);
             }
+            // Before any task id is handed out, so a new task never reuses a finished one's. Only
+            // the owner of the directory reads it back as its own (and later writes it).
+            if claimed {
+                rt.restore_tasks();
+                rt.restore_approvals();
+            }
         }
         rt.drop_stale_pane_tokens();
         // The approved record of the consent settings exists from the first start, with or
@@ -588,6 +599,9 @@ impl Runtime {
                 tick = tick.wrapping_add(1);
                 if tick.is_multiple_of(5) {
                     runtime.track_agent_states();
+                    crate::runtime::state::contain(&runtime, "approval routing", || {
+                        runtime.route_child_blocks()
+                    });
                     crate::events::alerts::release_due(&runtime);
                     crate::runtime::state::contain(&runtime, "pane timeline", || {
                         runtime.track_timeline()
@@ -767,7 +781,22 @@ impl Runtime {
                 .get_or_insert_with(|| HANDED_OFF.into());
             self.set_layout_mark_handed_off(true);
         }
-        *self.state_lock.locked() = None;
+        // A task record that passed its ownership check is written before ownership ends.
+        Self::with_tasks_io(|| *self.state_lock.locked() = None);
+    }
+
+    /// True while this runtime may write the files of its state directory that hold one owner's
+    /// records (`runs/tasks.jsonl`): it holds the claim, or it started unprotected because no lock
+    /// could be made at all. Never after a handoff (no claim) or after the directory was lost to
+    /// another process during one: those files are the successor's. A runtime built with
+    /// `with_state` or `with_default_state` claims nothing and so writes no tasks.
+    pub(crate) fn owns_state_dir(&self) -> bool {
+        match &*self.state_lock.locked() {
+            Some(crate::statelock::Claim::Held(_)) => true,
+            Some(crate::statelock::Claim::Unavailable(_)) => true,
+            Some(crate::statelock::Claim::Lost) => false,
+            None => false,
+        }
     }
 
     /// For `core.health`: whether this runtime holds its state directory.
@@ -775,6 +804,7 @@ impl Runtime {
         match &*self.state_lock.locked() {
             Some(crate::statelock::Claim::Held(_)) => "held".into(),
             Some(crate::statelock::Claim::Unavailable(why)) => why.clone(),
+            Some(crate::statelock::Claim::Lost) => STATE_LOST.into(),
             None => "not claimed".into(),
         }
     }
@@ -814,12 +844,13 @@ impl Runtime {
                 }
                 self.save_layout();
                 self.flush_stores();
+                // Tasks that changed between the release and now were not written.
+                self.persist_all_tasks();
+                self.persist_all_approvals();
             }
             Err(e) => {
                 eprintln!("seyal: {}", e.message);
-                *self.state_lock.locked() = Some(crate::statelock::Claim::Unavailable(
-                    "lost: another process took the state directory during a handoff".into(),
-                ));
+                *self.state_lock.locked() = Some(crate::statelock::Claim::Lost);
             }
         }
     }
