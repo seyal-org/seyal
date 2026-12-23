@@ -182,6 +182,15 @@ mod tests {
         let port = l.local_addr().unwrap().port();
         assert!(local_port_taken("127.0.0.1", port));
         drop(l);
-        assert!(!local_port_taken("127.0.0.1", port));
+        // Other tests in this binary ask the system for free ports at the same time and may be
+        // handed this one for a moment; it reads as free again within a short wait.
+        let freed = (0..40).any(|_| {
+            let free = !local_port_taken("127.0.0.1", port);
+            if !free {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            free
+        });
+        assert!(freed, "port {port} still taken after the listener closed");
     }
 }
