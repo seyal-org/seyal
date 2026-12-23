@@ -109,7 +109,6 @@ impl App {
         self.force_dirty = true;
     }
 
-    /// The question for an action the registry says needs confirmation.
     /// Core asked before typing reaches protected panes (CONN-004): `tab.broadcast` turning on,
     /// or `pane.multifocus` adding a pane. The card names each protected pane and its label;
     /// accepting repeats the call Core returned with `confirm: true`. Returns whether it asked.
@@ -178,6 +177,7 @@ impl App {
         true
     }
 
+    /// The question for an action the registry says needs confirmation.
     pub(super) fn open_generic_confirm(&mut self, name: &str, params: Value) {
         self.pending_action = None;
         self.param_fields.clear();

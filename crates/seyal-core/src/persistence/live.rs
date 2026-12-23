@@ -622,6 +622,25 @@ mod endpoint_tests {
         endpoint_from_wire(&s, SessMeta::default())
     }
 
+    /// CONN-004: a pane's environment label survives the handoff; a bad one is dropped.
+    #[test]
+    fn the_environment_label_travels_with_the_session() {
+        let mut out = json!({});
+        let labelled = SessMeta {
+            environment: Some("prod".into()),
+            ..Default::default()
+        };
+        endpoint_to_wire(Some(&labelled), &mut out);
+        assert_eq!(out["environment"], "prod");
+        let back = endpoint_from_wire(&out, SessMeta::default());
+        assert_eq!(back.environment.as_deref(), Some("prod"));
+        let bad = json!({"endpoint": "local", "environment": "Prod!"});
+        assert_eq!(
+            endpoint_from_wire(&bad, SessMeta::default()).environment,
+            None
+        );
+    }
+
     #[test]
     fn the_handoff_message_says_where_each_session_runs() {
         let mut out = json!({});

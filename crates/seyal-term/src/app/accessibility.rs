@@ -1024,6 +1024,9 @@ impl AccessibilityIds {
                     {
                         name.push_str(&format!(", {process}"));
                     }
+                    if let Some(tag) = &tab.environment {
+                        name.push_str(&format!(", {}", tag.words()));
+                    }
                     if appearance.show_status
                         && let Some(status) = tab.status
                     {
