@@ -195,7 +195,7 @@ const CORE_LITERALS: &[(&str, usize, &str)] = &[
         "delegates: a grant ending closes its forwards and connections",
     ),
     ("src/integrations.rs", 2, "grant profile data"),
-    ("src/policy.rs", 1, "dispatch rule for remote.open_session"),
+    ("src/policy.rs", 2, "dispatch rule for remote.open_session"),
     (
         "src/policy_retry.rs",
         39,

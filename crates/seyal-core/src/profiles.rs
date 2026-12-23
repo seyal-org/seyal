@@ -111,6 +111,7 @@ const NEVER: &[&str] = &[
     "forward.rule_remove",
     "host.api",
     "remote.open_session",
+    "host.install_key",
 ];
 
 impl Profile {

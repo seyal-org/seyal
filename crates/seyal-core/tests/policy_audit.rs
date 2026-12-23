@@ -214,6 +214,10 @@ const OBSERVE_REVIEWED: Reviewed = &[
         ],
     ),
     (
+        "sshkey.list: local tools only (ssh-keygen -l, ssh-add -l, ssh -G, which connects to nothing); no remote command, nothing written",
+        &["sshkey.list"],
+    ),
+    (
         "host.check, host.ports, host.status: probe a saved host over its own ssh connection with a host_id the gate checks as a target; read-only on the remote (host.status also drops the forward records of a connection the OS reports dead: reconciliation with observed state, nothing a caller chose)",
         &["host.check", "host.ports", "host.status"],
     ),

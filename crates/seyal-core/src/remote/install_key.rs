@@ -199,13 +199,22 @@ impl Runtime {
             );
             return Ok(v);
         }
-        if let Some(want) = &a.fingerprint
-            && *want != line.fingerprint
-        {
-            return Err(err(
-                "conflict",
-                "the key's fingerprint is not the one that was shown; preview again",
-            ));
+        // The fingerprint the preview showed is what is installed: required, so a file changed
+        // since the preview is never installed unseen.
+        match &a.fingerprint {
+            None => {
+                return Err(err(
+                    "invalid_params",
+                    "confirm needs the fingerprint the preview showed",
+                ));
+            }
+            Some(want) if *want != line.fingerprint => {
+                return Err(err(
+                    "conflict",
+                    "the key's fingerprint is not the one that was shown; preview again",
+                ));
+            }
+            Some(_) => {}
         }
         let (Some(pane), Some(placement)) = (a.pane.as_deref(), a.placement.as_deref()) else {
             return Err(err(

@@ -116,14 +116,12 @@ fn the_preview_runs_nothing_and_confirm_opens_the_users_tool_in_a_pane() {
     assert!(!marker.exists());
 
     // Confirm needs a pane; a stale fingerprint is refused.
-    assert_eq!(
-        code(
-            &r,
-            "host.install_key",
-            json!({"host_id": h, "public_key_file": key.to_string_lossy(), "confirm": true}),
-        ),
-        "invalid_params"
-    );
+    for p in [
+        json!({"host_id": h, "public_key_file": key.to_string_lossy(), "confirm": true, "fingerprint": fp}),
+        json!({"host_id": h, "public_key_file": key.to_string_lossy(), "confirm": true, "pane": pane, "placement": "split"}),
+    ] {
+        assert_eq!(code(&r, "host.install_key", p), "invalid_params");
+    }
     assert_eq!(
         code(
             &r,
@@ -253,12 +251,20 @@ fn an_agent_needs_a_grant_for_the_host_and_a_pane() {
     let (tool, marker) = fake_copy_id(&d);
     set(&r, "remote.ssh_copy_id_path", &tool.to_string_lossy());
     let pane = anchor(&r);
+    let fp = ok(
+        &r,
+        "host.install_key",
+        json!({"host_id": mine, "public_key_file": key.to_string_lossy()}),
+    )["fingerprint"]
+        .as_str()
+        .unwrap()
+        .to_string();
     let ask = |host: &str, caller: Caller, confirm: bool| {
         access::with_caller(Some(caller), || {
             r.call(
                 "host.install_key",
                 json!({"host_id": host, "public_key_file": key.to_string_lossy(),
-                    "confirm": confirm, "pane": pane, "placement": "split"}),
+                    "confirm": confirm, "fingerprint": fp, "pane": pane, "placement": "split"}),
             )
         })
     };
