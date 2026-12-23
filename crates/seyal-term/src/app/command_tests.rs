@@ -124,16 +124,19 @@ fn split_and_pane_cycling_move_focus_between_panes() {
 }
 
 #[test]
-fn close_pane_closes_an_idle_pane_at_once_and_reopen_brings_the_closed_pane_back() {
+fn close_pane_closes_an_idle_pane_at_once_in_silence_and_reopen_brings_the_closed_pane_back() {
     let (mut app, _) = app_with_real_tabs(1);
     app.run_command(Command::SplitRight);
     assert_eq!(pane_count(&app), 2);
     app.run_command(Command::ClosePane);
-    // The split is an idle shell: it closes at once and the toast offers the way back.
+    // The split is an idle shell: it closes at once and says nothing; Reopen is in the menu.
     assert!(app.strip.is_none() && app.overlay == Overlay::None);
     app.refresh_layout();
     assert_eq!(pane_count(&app), 1);
-    assert!(app.undo_toast.as_ref().is_some_and(|t| t.toast.can_undo));
+    assert!(
+        app.undo_toast.is_none(),
+        "an idle shell closes without a notice"
+    );
     app.run_command(Command::ReopenClosed);
     assert_eq!(pane_count(&app), 2);
 }
@@ -255,16 +258,13 @@ fn broadcast_toggles_typing_to_every_pane_of_the_tab() {
     app.refresh_layout();
     assert_eq!(app.input_sessions().len(), 1);
     app.run_command(Command::ToggleBroadcast);
-    assert!(
-        toast_text(&app).starts_with("Broadcast on"),
-        "{}",
-        toast_text(&app)
-    );
+    // The broadcast badge on every pane says so: no notice is raised.
+    assert!(app.notices.latest().is_none());
     assert_eq!(app.input_sessions().len(), 2, "typing reaches both panes");
     let pane = app.focused.clone();
     assert!(app.broadcasting(&pane));
     app.run_command(Command::ToggleBroadcast);
-    assert_eq!(toast_text(&app), "Broadcast off");
+    assert!(app.notices.latest().is_none());
     assert_eq!(app.input_sessions().len(), 1);
     assert!(!app.broadcasting(&pane));
 }
@@ -357,7 +357,7 @@ fn closing_a_panes_tab_leaves_the_window_open_while_other_tabs_remain() {
 #[test]
 fn a_failed_action_is_toasted_and_a_successful_one_is_not() {
     let (mut app, _) = app_with_real_tabs(1);
-    app.toast("old");
+    app.failed("Couldn\u{2019}t paste", "old");
     app.note_action_result("tab.close", &json!({"closed":true}));
     app.note_action_result("tab.close", &json!({"error":"plain failure"}));
     assert_eq!(toast_text(&app), "Plain failure.");
@@ -422,7 +422,11 @@ fn a_failed_check_is_a_toast_and_leaves_an_earlier_offer_alone() {
     app.after_action(update::ACTION, &failed);
     assert_eq!(
         toast_text(&app),
-        "Update check failed: the release server did not answer in time"
+        "The release server did not answer in time."
+    );
+    assert_eq!(
+        app.notices.recent().next().and_then(|n| n.title.as_deref()),
+        Some("Couldn\u{2019}t check for updates")
     );
     assert_eq!(
         app.update_notice.as_deref(),

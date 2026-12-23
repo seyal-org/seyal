@@ -936,8 +936,7 @@ impl App {
             } else {
                 self.layout_notice
                     .as_deref()
-                    .or_else(|| self.restart_banner())
-                    .or_else(|| self.health.text())
+                    .or_else(|| self.lasting_condition())
                     .or(self.update_notice.as_deref())
             }
         });
@@ -1297,7 +1296,7 @@ impl App {
                     query: &self.query,
                     actions: &self.filtered,
                     selected: self.selected,
-                    advanced: self.palette_advanced,
+                    choosing: self.pick.as_ref().map(|p| p.announcement()),
                 },
                 Overlay::Attention => AccessibleOverlay::Attention {
                     approval_text: if approval_text.is_empty() {

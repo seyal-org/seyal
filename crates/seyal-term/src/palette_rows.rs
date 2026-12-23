@@ -19,6 +19,9 @@ pub(super) const RECENT_KEEP: usize = 8;
 pub(super) const FAVORITE_ROWS: usize = 20;
 /// `palette.favorite_key` until Core's value arrives with the first search.
 pub(super) const DEFAULT_FAVORITE_KEY: &str = "ctrl+d";
+/// `palette.actions_key` when none is set: Command+K on macOS, Ctrl+K elsewhere.
+pub(super) const DEFAULT_ACTIONS_KEY_MAC: &str = "cmd+k";
+pub(super) const DEFAULT_ACTIONS_KEY: &str = "ctrl+k";
 
 /// Key-cap labels for a chord Core reports (`ctrl+shift+t`, `ctrl+b c`).
 pub(super) fn chord_labels(chord: &str, mac: bool) -> Vec<String> {

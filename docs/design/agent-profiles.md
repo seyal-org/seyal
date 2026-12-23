@@ -44,6 +44,7 @@ effort_args = []; efforts = []
 default_permission = "default"
 [[launch.permissions]]
 name = "default"; args = []; weakens = false
+about = "Asks before editing files or running commands"   # optional; shown under the choice
 
 [drivers.acp]                  # optional; ADR-0008
 command = ["example", "acp"]

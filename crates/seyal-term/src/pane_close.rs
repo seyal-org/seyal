@@ -2,8 +2,8 @@
 //! strip says. The rule: a confirmation appears where the object is, only when something would
 //! actually be lost, and only once.
 //!
-//! - A pane with nothing running (a shell at its prompt) closes at once; the undo toast offers
-//!   the way back.
+//! - A pane with nothing running (a shell at its prompt) closes at once and says nothing: the
+//!   pane is gone, and Reopen Closed Pane stays in the Edit menu.
 //! - A pane running a program (or an agent) asks in ONE strip inside that pane, under its header:
 //!   what stops, what keeps running, how to reopen. Keep is the default.
 //! - The last pane of a workspace (another one remains) closes the workspace, which cannot be
@@ -69,9 +69,10 @@ impl Facts {
 /// What a close does about asking.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Plan {
-    /// Close now; `undo` says whether the toast can offer to bring it back.
+    /// Close now. A toast follows only when a program was running in the pane: it says what keeps
+    /// running and offers Undo. An idle shell closes silently.
     Now {
-        toast: Toast,
+        toast: Option<Toast>,
     },
     Ask(Box<Strip>),
 }
@@ -192,30 +193,27 @@ fn quoted(name: &str) -> String {
 
 /// The notice after a close, in words that are true of what Core does: it keeps the pane's shell
 /// (and a program running in it) for `mux.undo_close_secs` seconds, and the pane can be reopened
-/// in that time unless its tab closed with it.
-fn closed_toast(f: &Facts) -> Toast {
+/// in that time unless its tab closed with it. A pane with nothing running gets none: the result
+/// is already visible.
+fn closed_toast(f: &Facts) -> Option<Toast> {
+    let program = f.program.as_deref()?;
     let tab_closes = f.only_pane_in_tab && f.other_tabs > 0;
     let secs = f.undo_secs;
-    let can_undo = secs > 0 && !tab_closes;
-    let state = match &f.program {
-        Some(p) if tab_closes => format!("{p} was running here and stops within {secs} seconds."),
-        Some(p) => format!("{p} keeps running for {secs} seconds, then stops."),
-        None => "It was idle at a shell prompt, so nothing was stopped.".to_owned(),
-    };
+    if secs == 0 {
+        return None;
+    }
     let body = if tab_closes {
-        format!("The tab closed with it, so it can\u{2019}t be reopened. {state}")
-    } else if can_undo {
-        format!("{state} Reopen with {} for {secs} seconds.", f.reopen_key)
+        format!("The tab closed with it. {program} stops within {secs} s.")
     } else {
-        format!("{state} Undo is off, so it can\u{2019}t be reopened.")
+        format!("{program} keeps running for {secs} s, then ends.")
     };
-    Toast {
-        title: format!("Closed {}", quoted(&f.name)),
+    Some(Toast {
+        title: format!("{} closed", f.name),
         body,
-        can_undo,
+        can_undo: !tab_closes,
         pane: f.pane.clone(),
         secs,
-    }
+    })
 }
 
 /// Decides whether to close now or ask, and builds the words. `confirm_pane` is the setting that
@@ -349,13 +347,13 @@ pub(crate) fn plan(facts: &Facts, confirm_pane: bool) -> Plan {
         .as_ref()
         .map(|a| format!("Closing also denies the request {a} is waiting on."));
     let toast = if f.closes_workspace {
-        Toast {
+        Some(Toast {
             title: format!("Closed the workspace {}", quoted(&f.workspace_name)),
             body: "A closed workspace can\u{2019}t be reopened.".to_owned(),
             can_undo: false,
             pane: f.pane.clone(),
             secs: 6,
-        }
+        })
     } else {
         closed_toast(f)
     };
@@ -371,7 +369,7 @@ pub(crate) fn plan(facts: &Facts, confirm_pane: bool) -> Plan {
         focus: Focus::Keep,
         params,
         action: "pane.close".to_owned(),
-        toast: Some(toast),
+        toast,
         program: f.program.clone(),
         hint: (!f.closes_workspace
             && !(f.only_pane_in_tab && f.other_tabs > 0)
@@ -886,14 +884,28 @@ mod tests {
     }
 
     #[test]
-    fn an_idle_pane_closes_at_once_with_an_undo_toast() {
+    fn an_idle_pane_closes_at_once_and_says_nothing() {
         let Plan::Now { toast } = plan(&facts(), true) else {
             panic!("an idle pane must not ask");
         };
-        assert_eq!(toast.title, "Closed \u{201c}api\u{201d}");
+        assert_eq!(toast, None);
+    }
+
+    #[test]
+    fn closing_a_running_pane_without_asking_gives_one_undo_toast_that_names_what_keeps_running() {
+        let f = Facts {
+            program: Some("npm test".into()),
+            name: "build".into(),
+            ..facts()
+        };
+        let Plan::Now { toast } = plan(&f, false) else {
+            panic!("the setting is off, so it closes at once");
+        };
+        let toast = toast.expect("a running program is worth a notice");
+        assert_eq!(toast.title, "build closed");
+        assert_eq!(toast.body, "npm test keeps running for 10 s, then ends.");
         assert!(toast.can_undo);
         assert_eq!(toast.secs, 10);
-        assert!(toast.body.contains("idle at a shell prompt"));
     }
 
     #[test]
@@ -988,14 +1000,16 @@ mod tests {
     }
 
     #[test]
-    fn an_idle_last_pane_of_a_tab_closes_without_an_undo_because_the_tab_cannot_come_back() {
+    fn a_running_last_pane_of_a_tab_closes_without_an_undo_because_the_tab_cannot_come_back() {
         let f = Facts {
             only_pane_in_tab: true,
+            program: Some("node".into()),
             ..facts()
         };
-        let Plan::Now { toast } = plan(&f, true) else {
+        let Plan::Now { toast } = plan(&f, false) else {
             panic!()
         };
+        let toast = toast.expect("a running program is worth a notice");
         assert!(!toast.can_undo);
         assert!(toast.body.contains("The tab closed with it"));
     }

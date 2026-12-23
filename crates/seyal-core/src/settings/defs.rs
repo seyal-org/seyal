@@ -238,12 +238,6 @@ pub const DEFS: &[Def] = &[
         description: "Show the working directory in pane details",
     },
     Def {
-        key: "palette.keep_advanced",
-        kind: Kind::Bool,
-        default: || json!(false),
-        description: "Keep advanced commands visible in the command palette between openings",
-    },
-    Def {
         key: "palette.favorites",
         kind: Kind::Text,
         default: || json!(""),
@@ -254,6 +248,12 @@ pub const DEFS: &[Def] = &[
         kind: Kind::Text,
         default: || json!("ctrl+d"),
         description: "Chord that toggles the selected palette row as a favorite",
+    },
+    Def {
+        key: "palette.actions_key",
+        kind: Kind::Text,
+        default: || json!(""),
+        description: "Chord that opens the actions menu of the highlighted palette or list row (empty: Command+K on macOS, Ctrl+K elsewhere)",
     },
     Def {
         key: "ui.show_process",
@@ -784,9 +784,9 @@ pub const DEFS: &[Def] = &[
     },
     Def {
         key: "notify.channel",
-        kind: Kind::Choice(&["in_app", "system", "outer", "off"]),
+        kind: Kind::Choice(&["in_app", "system", "off"]),
         default: || json!("in_app"),
-        description: "Where alerts for finished or waiting agents show: in the app, as a system notice, in the outer terminal, or not at all",
+        description: "Where alerts for finished or waiting agents show: in the app, as a system notice, or not at all",
     },
     Def {
         key: "notify.delay_ms",

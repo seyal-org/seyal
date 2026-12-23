@@ -1,5 +1,4 @@
-//! The palette as the window runs it: rows from Core's `actions.search`, the Show advanced
-//! switch, keys and clicks, and the hand-off from a chosen row to its parameter form or to the
+//! The palette as the window runs it: rows from Core's `actions.search`, keys and clicks, and the hand-off from a chosen row to its parameter form or to the
 //! action itself. Drawing is `popover::palette_ui` and `popover::form_ui`.
 
 use super::dispatch::Dispatch;
@@ -12,9 +11,17 @@ use std::sync::atomic::Ordering;
 /// The longest search the palette sends to the service.
 const MAX_QUERY_CHARS: usize = 200;
 
+/// Whether a row's parameters include a saved layout to choose.
+fn names_a_layout(args: &Value) -> bool {
+    args.as_array()
+        .into_iter()
+        .flatten()
+        .any(|a| a["kind"] == "layout")
+}
+
 impl App {
     /// The thing each reference parameter means right now, for context-dependent availability.
-    fn palette_scope(&self) -> Value {
+    pub(super) fn palette_scope(&self) -> Value {
         let mut context = serde_json::Map::new();
         for (key, value) in [
             ("pane", self.focused.as_str()),
@@ -60,20 +67,23 @@ impl App {
         self.palette_seq += 1;
         let seq = self.palette_seq;
         self.palette_latest.store(seq, Ordering::Release);
-        let visibility = if self.palette_advanced {
-            json!(["primary", "advanced"])
-        } else {
+        // Only commands the catalogue has an entry for are listed. With nothing typed the list
+        // is the primary ones; a search also finds the rest, ranked after them.
+        let visibility = if self.query.trim().is_empty() {
             json!(["primary"])
+        } else {
+            json!(["primary", "advanced"])
         };
         let browsing = self.query.trim().is_empty() && offset == 0;
-        // An advanced favorite is not in a primary-only search: with nothing typed, the worker
-        // asks for the advanced rows too when a favorite is missing from the first page.
-        let favorites_request = (browsing && !self.palette_advanced).then(|| {
-            json!({"query": "", "visibility": ["advanced"], "context": self.palette_scope(),
-                "limit": SEARCH_LIMIT, "brief": true})
+        // A favorite that is not a primary command is not in the first page: with nothing typed,
+        // the worker asks for the other catalogue rows too when a favorite is missing.
+        let favorites_request = browsing.then(|| {
+            json!({"query": "", "visibility": ["advanced"], "catalogued": true,
+                "context": self.palette_scope(), "limit": SEARCH_LIMIT, "brief": true})
         });
         let request = json!({"query": self.query.trim(), "visibility": visibility,
-            "context": self.palette_scope(), "limit": SEARCH_LIMIT, "offset": offset, "brief": true});
+            "catalogued": true, "context": self.palette_scope(), "limit": SEARCH_LIMIT,
+            "offset": offset, "brief": true});
         if self.palette_dispatch.is_none() {
             self.palette_dispatch = Dispatch::start(self.rt.clone(), "palette-search");
         }
@@ -133,11 +143,11 @@ impl App {
                         "favorite_key": worker
                             .call("settings.get", json!({"key": "palette.favorite_key"}))
                             .unwrap_or(Value::Null),
+                        "actions_key": worker
+                            .call("settings.get", json!({"key": "palette.actions_key"}))
+                            .unwrap_or(Value::Null),
                         "agents": worker.call("agent.list", json!({})).unwrap_or(Value::Null),
                         "conflicts": worker.call("keys.conflicts", json!({})).unwrap_or(Value::Null),
-                        "keep": worker
-                            .call("settings.get", json!({"key": "palette.keep_advanced"}))
-                            .unwrap_or(Value::Null),
                     })
                     }
                 };
@@ -183,6 +193,10 @@ impl App {
     }
 
     fn apply_palette_reply(&mut self, offset: usize, reply: &Value) {
+        // A search still in flight when a pick opened must not replace the choices.
+        if self.pick.is_some() {
+            return;
+        }
         let query = self.query.trim().to_owned();
         let mac = cfg!(target_os = "macos");
         if let Some(agents) = reply["agents"].as_array() {
@@ -198,14 +212,14 @@ impl App {
         if let Some(problems) = reply["conflicts"]["problems"].as_array() {
             self.key_problems = problems.clone();
         }
-        if let Some(keep) = reply["keep"]["value"].as_bool() {
-            self.palette_keep_advanced = keep;
-        }
         if let Some(text) = reply["favorites"]["value"].as_str() {
             self.palette_favorites = palette_rows::parse_favorites(text);
         }
         if let Some(chord) = reply["favorite_key"]["value"].as_str() {
             self.palette_favorite_key = chord.to_owned();
+        }
+        if let Some(chord) = reply["actions_key"]["value"].as_str() {
+            self.palette_actions_key = row_actions::actions_key(chord, mac);
         }
         let claimed = |chord: &str| {
             !matches!(
@@ -259,7 +273,7 @@ impl App {
             &query,
             &self.palette_recent,
             &self.palette_favorites,
-            self.palette_advanced,
+            !query.is_empty(),
         );
         // Commands share one caption; Favorites, Recent and Advanced keep theirs, and a tab
         // keeps "Tabs".
@@ -345,32 +359,26 @@ impl App {
                 self.result = Some((message, Instant::now()));
                 self.refilter();
             }
-            Err(error) => self.toast(error.message),
+            Err(error) => self.failed("Couldn\u{2019}t change Favorites", error.message),
         }
         self.force_dirty = true;
     }
 
-    pub(super) fn toggle_palette_advanced(&mut self) {
-        self.palette_advanced = !self.palette_advanced;
-        self.refilter();
-    }
-
-    /// Called when the palette goes away. The switch goes back to off unless the person keeps it.
+    /// Called when the palette goes away.
     pub(super) fn palette_closed(&mut self) {
         self.form = None;
+        self.pick = None;
+        self.probing = false;
         self.pending_action = None;
         self.param_fields.clear();
         // Whatever a search still in flight finds is no longer wanted.
         self.palette_latest.store(u64::MAX, Ordering::Release);
         self.palette_pending = false;
         self.form_prep = None;
-        if !self.palette_keep_advanced {
-            self.palette_advanced = false;
-        }
     }
 
     /// What the form needs to know about what exists now.
-    fn form_context(&self) -> Context {
+    pub(super) fn form_context(&self) -> Context {
         let model = &self.last_layout["model"];
         let panes_model = model["panes"].as_array().cloned().unwrap_or_default();
         let find = |id: &str| panes_model.iter().find(|p| p["id"] == id).cloned();
@@ -383,10 +391,13 @@ impl App {
         };
         let mut ctx = Context::default();
         let focused = (!self.focused.is_empty()).then(|| self.focused.clone());
-        ctx.cwd = focused
-            .as_deref()
-            .and_then(find)
-            .and_then(|p| p["cwd"].as_str().map(str::to_owned));
+        // The folder the pane's shell is in now (as the sidebar shows it), else the layout's.
+        ctx.cwd = focused.as_deref().and_then(|id| {
+            self.panels
+                .pane_metadata(id)
+                .and_then(|m| m.cwd.clone())
+                .or_else(|| find(id).and_then(|p| p["cwd"].as_str().map(str::to_owned)))
+        });
         ctx.pane = focused;
         ctx.tab = (!self.tab.is_empty()).then(|| self.tab.clone());
         ctx.workspace = (!self.workspace.is_empty()).then(|| self.workspace.clone());
@@ -440,6 +451,9 @@ impl App {
     }
 
     pub(super) fn run_palette_entry(&mut self, index: usize) {
+        if self.pick.is_some() {
+            return self.pick_choose(index);
+        }
         let Some(row) = self.filtered.get(index).cloned() else {
             return;
         };
@@ -493,7 +507,10 @@ impl App {
                 self.set_overlay(Overlay::None);
                 return self.open_settings(None);
             }
-            "Keyboard Shortcuts…" => return self.open_keymap(),
+            "Keyboard Shortcuts…" => {
+                self.set_overlay(Overlay::None);
+                return self.open_settings_page("shortcuts");
+            }
             "workspace.create" => return self.new_workspace(),
             "workspace.rename" | "tab.rename" | "pane.title" => {
                 self.rename_focused(&name, &Value::Null);
@@ -523,18 +540,27 @@ impl App {
             }
             return;
         }
+        self.list_before = pick::Saved {
+            query: self.query.clone(),
+            rows: self.filtered.clone(),
+            selected: self.selected,
+        };
         let need_presets = name == "agent.start";
         let need_args = !need_presets && row["args"].is_null();
         let need_agents = self.palette_agents.is_empty();
         let need_repositories = worktree_flow::is_worktree_form(&name);
-        if !(need_presets || need_args || need_agents || need_repositories) {
+        let need_layouts = names_a_layout(&row["args"]);
+        if !(need_presets || need_args || need_agents || need_repositories || need_layouts) {
             return self.finish_palette_action(name, row.clone(), from_list, Value::Null);
         }
         self.prep_seq += 1;
         let id = self.prep_seq;
         let scope = self.palette_scope();
+        // A task's worktree needs a git repository: Core says whether the pane's folder is one.
+        let task_folder = need_presets.then(|| self.form_context().cwd).flatten();
         let (tx, proxy) = (self.prep_tx.clone(), self.proxy.clone());
         let ask = name.clone();
+        let known_layout = names_a_layout(&row["args"]);
         let job = move |worker: &mut super::dispatch::ServiceWorker| {
             let mut out = json!({});
             if need_args {
@@ -545,10 +571,26 @@ impl App {
                     )
                     .unwrap_or(Value::Null);
             }
+            // A saved layout is chosen from the ones that exist.
+            let found = need_args
+                && Self::row_in_search(&out["search"], &ask)
+                    .is_some_and(|r| names_a_layout(&r["args"]));
+            if known_layout || found {
+                out["layouts"] = worker
+                    .call("layout.template.list", json!({}))
+                    .unwrap_or(Value::Null);
+            }
             if need_presets {
                 out["presets"] = worker
                     .call("agent.presets", json!({}))
                     .unwrap_or(Value::Null);
+                if let Some(folder) = &task_folder
+                    && worker
+                        .call("worktree.list", json!({"repo": folder}))
+                        .is_ok()
+                {
+                    out["repo"] = json!(folder);
+                }
             }
             if need_agents {
                 out["agents"] = worker.call("agent.list", json!({})).unwrap_or(Value::Null);
@@ -596,11 +638,23 @@ impl App {
         if let Some(agents) = fetched["agents"].as_array() {
             self.palette_agents = agents.clone();
         }
+        let probing = std::mem::take(&mut self.probing);
         let mut ctx = self.form_context();
+        ctx.layouts = fetched["layouts"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(|n| Choice::new(n, panels::plain(n, 60)))
+            .collect();
         worktree_flow::add_repositories(&mut ctx, &fetched["repositories"]);
         if name == "agent.start" {
+            if probing {
+                return self.leave_probe();
+            }
             let presets = fetched["presets"].as_array().cloned().unwrap_or_default();
-            let mut form = agent_form::start_agent(presets, &ctx);
+            let repo = fetched["repo"].as_str().map(str::to_owned);
+            let mut form = agent_form::start_agent(presets, &ctx, repo, &self.agent_task_draft);
             form.can_back = from_list;
             self.form = Some(form);
             self.force_dirty = true;
@@ -645,6 +699,16 @@ impl App {
             }
             form.preset.insert("from".into(), json!(from));
         }
+        if pick::wants(&form) {
+            let saved = std::mem::take(&mut self.list_before);
+            if let Some(chosen) = pick::Pick::new(form, from_list, saved) {
+                return self.enter_pick(chosen);
+            }
+            return;
+        }
+        if probing {
+            return self.leave_probe();
+        }
         if form.fields.is_empty() && form.blocked.is_none() {
             self.run_form(form);
         } else {
@@ -655,7 +719,7 @@ impl App {
     }
 
     /// Runs a validated form: the confirmation card for a destructive action, else the action.
-    fn run_form(&mut self, form: form::Form) {
+    pub(super) fn run_form(&mut self, form: form::Form) {
         let (name, params) = if let Some(started) = agent_form::submit(&form) {
             started
         } else {
@@ -688,12 +752,17 @@ impl App {
             return;
         }
         self.form = None;
+        if matches!(form.kind, form::Kind::StartAgent { .. }) {
+            self.agent_task_draft.clear();
+            self.agent_task_started.push_back(form.clone());
+        }
         if form.confirm {
             self.open_confirm(&name, params);
             return;
         }
-        self.launch_action(name, params);
+        // Closed first: a task that fails at once (no event loop) reopens its form.
         self.set_overlay(Overlay::None);
+        self.launch_action(name, params);
         self.force_dirty = true;
     }
 
@@ -703,8 +772,62 @@ impl App {
         }
     }
 
+    /// Core answered a started task. On failure the form comes back as it was, with the reason
+    /// on the field it concerns, so nothing typed is lost and Start Task can be pressed again.
+    /// Returns whether it showed the failure.
+    pub(super) fn task_answered(&mut self, name: &str, reply: &Value) -> bool {
+        if !matches!(name, "agent.start" | "agent.start_preset") {
+            return false;
+        }
+        let Some(mut form) = self.agent_task_started.pop_front() else {
+            return false;
+        };
+        let Some(message) = reply["error"]["message"].as_str() else {
+            return false;
+        };
+        // Something else is open now (starting can take seconds): it stays, the failure is a
+        // notice, and the task text waits for the next New Agent Task.
+        if self.overlay != Overlay::None {
+            if let Some(task) = form.fields.iter().find(|f| f.key == "prompt") {
+                self.agent_task_draft = task.text.clone();
+            }
+            return false;
+        }
+        let about_worktree = ["worktree", "branch", "git"]
+            .iter()
+            .any(|w| message.to_lowercase().contains(w));
+        let key = if about_worktree && form.fields.iter().any(|f| f.key == "branch") {
+            "branch"
+        } else {
+            "kind"
+        };
+        if let Some(at) = form.fields.iter().position(|f| f.key == key) {
+            form.fields[at].error = Some(format!(
+                "Couldn't start: {}",
+                form::clean_line(message, 200)
+            ));
+            form.focus = at;
+        }
+        form.can_back = false;
+        self.form = Some(form);
+        self.set_overlay(Overlay::Palette);
+        self.force_dirty = true;
+        true
+    }
+
+    /// Keeps the text of a task that was not started, so reopening New Agent Task restores it.
+    fn keep_task_draft(&mut self) {
+        if let Some(form) = &self.form
+            && matches!(form.kind, form::Kind::StartAgent { .. })
+            && let Some(task) = form.fields.iter().find(|f| f.key == "prompt")
+        {
+            self.agent_task_draft = task.text.clone();
+        }
+    }
+
     /// Closes the form and returns to the list as it was (the rows are still there).
     fn form_back(&mut self) {
+        self.keep_task_draft();
         self.form = None;
         self.force_dirty = true;
     }
@@ -713,6 +836,7 @@ impl App {
         match outcome {
             Outcome::Nothing | Outcome::Changed => {}
             Outcome::Cancel => {
+                self.keep_task_draft();
                 self.form = None;
                 self.set_overlay(Overlay::None);
             }
@@ -758,12 +882,12 @@ impl App {
     }
 
     /// Whether Cmd (macOS) or Ctrl (elsewhere) is held: a shortcut, never text.
-    fn chord_held(&self) -> bool {
+    pub(super) fn chord_held(&self) -> bool {
         self.modifiers.super_key() || self.modifiers.control_key()
     }
 
     /// The first line of the clipboard, cleaned and bounded.
-    fn clipboard_line(&self) -> Option<String> {
+    pub(super) fn clipboard_line(&self) -> Option<String> {
         // Tests read a stand-in, never the person's clipboard.
         #[cfg(test)]
         let text = self.fake_clipboard.clone();
@@ -793,6 +917,7 @@ impl App {
         } else {
             match key {
                 WinitKey::Named(NamedKey::Escape) => FormKey::Escape,
+                WinitKey::Named(NamedKey::Enter) if self.modifiers.alt_key() => FormKey::AltEnter,
                 WinitKey::Named(NamedKey::Enter) => FormKey::Enter,
                 WinitKey::Named(NamedKey::Tab) if shift => FormKey::BackTab,
                 WinitKey::Named(NamedKey::Tab) => FormKey::Tab,
@@ -827,11 +952,18 @@ impl App {
 
     /// Keys while the palette list is showing. Returns after handling.
     pub(super) fn palette_list_key(&mut self, key: &WinitKey, leader: bool) {
+        if self.pick.is_some() {
+            return self.pick_key(key, leader);
+        }
         // While a chosen command's form loads there is no list: only Esc does anything.
         if self.form_prep.is_some() {
             if matches!(key, WinitKey::Named(NamedKey::Escape)) {
                 self.set_overlay(Overlay::None);
             }
+            return;
+        }
+        if self.is_actions_key(key) {
+            self.open_row_actions();
             return;
         }
         if keyboard::key_chord(key, self.modifiers).as_deref()
@@ -857,14 +989,7 @@ impl App {
                 self.set_overlay(Overlay::None);
             }
             WinitKey::Named(NamedKey::Enter) => {
-                if self.filtered.is_empty()
-                    && !self.query.trim().is_empty()
-                    && !self.palette_advanced
-                {
-                    self.toggle_palette_advanced();
-                } else {
-                    self.run_palette_entry(self.selected);
-                }
+                self.run_palette_entry(self.selected);
             }
             WinitKey::Named(NamedKey::ArrowDown) => {
                 self.selected = palette_rows::step_selection(&self.filtered, self.selected, 1)
@@ -872,7 +997,7 @@ impl App {
             WinitKey::Named(NamedKey::ArrowUp) => {
                 self.selected = palette_rows::step_selection(&self.filtered, self.selected, -1)
             }
-            WinitKey::Named(NamedKey::Tab) => self.toggle_palette_advanced(),
+            WinitKey::Named(NamedKey::Tab) => self.palette_tab(),
             WinitKey::Named(NamedKey::Backspace) => {
                 self.query.pop();
                 self.refilter();
@@ -952,7 +1077,6 @@ impl App {
                 self.selected = index;
                 self.run_palette_entry(index);
             }
-            Some(super::popover::PaletteHit::IncludeAdvanced) => self.toggle_palette_advanced(),
             None => return false,
         }
         self.force_dirty = true;

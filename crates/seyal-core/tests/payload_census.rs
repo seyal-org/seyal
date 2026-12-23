@@ -1003,9 +1003,23 @@ fn every_fits_control_action_stays_under_the_control_limit_on_a_large_state() {
     }
     ready("SB_4");
     // Agents, their queues, mail, threads, views.
+    // Each agent starts in a deeply named repository, so its home and repository list (what
+    // `agent.get`, `agent.list` and the activity count carry) are part of what is measured.
+    let deep = common::unique_dir("big-state-agent-home")
+        .join("a".repeat(120))
+        .join("b".repeat(120));
+    std::fs::create_dir_all(&deep).unwrap();
+    assert!(
+        std::process::Command::new("git")
+            .current_dir(&deep)
+            .args(["init", "-q"])
+            .status()
+            .unwrap()
+            .success()
+    );
     let mut agents = vec![];
     for i in 0..55 {
-        if call("agent.start", json!({"name": format!("agent{i}"), "argv": ["/bin/sh", "-c", "sleep 900"], "placement": "tab", "workspace": ws})).is_ok() {
+        if call("agent.start", json!({"name": format!("agent{i}"), "argv": ["/bin/sh", "-c", "sleep 900"], "placement": "tab", "workspace": ws, "cwd": deep})).is_ok() {
             agents.push(format!("agent{i}"));
         }
     }

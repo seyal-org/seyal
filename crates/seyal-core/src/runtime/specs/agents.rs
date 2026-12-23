@@ -71,9 +71,9 @@ pub(super) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "agent.focus",
-        description: "Focus the agent's pane and mark it seen",
+        description: "Focus the agent's pane and mark it seen; panel also shows that right-panel view (changes, files or activity) for it",
         scope: "control",
-        params: "{agent, client?}",
+        params: "{agent, client?, panel?:changes|files|activity}",
     },
     ActionSpec {
         name: "agent.manifest",
@@ -119,9 +119,9 @@ pub(super) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "agent.start_preset",
-        description: "Start an agent from a validated preset; weakening approvals needs confirm_weaken. Placement, anchor, cwd and prompt are passed to agent.start",
+        description: "Start an agent from a validated preset; weakening approvals needs confirm_weaken. Placement, anchor, cwd, worktree and prompt are passed to agent.start; without a name it is named as agent.start names one",
         scope: "control",
-        params: "{name, kind, model?, effort?, permission?, host?, confirm_weaken?, workspace?, parent?, role?, lifetime?, placement?:tab|split|auto, anchor?:pane, tab?, dir?:right|down, cwd?, prompt?, focus?, from?:agent}",
+        params: "{name?, kind, model?, effort?, permission?, host?, confirm_weaken?, workspace?, parent?, role?, lifetime?, placement?:tab|split|auto, anchor?:pane, tab?, dir?:right|down, cwd?, worktree?:string|object, prompt?, focus?, from?:agent}",
     },
     ActionSpec {
         name: "agent.delegate",

@@ -561,6 +561,16 @@ impl Runtime {
         };
         let favorite_key =
             (m == "keys.conflicts").then(|| self.setting_str("palette.favorite_key"));
+        let actions_key = (m == "keys.conflicts").then(|| {
+            let set = self.setting_str("palette.actions_key");
+            if !set.is_empty() {
+                set
+            } else if cfg!(target_os = "macos") {
+                "cmd+k".to_owned()
+            } else {
+                "ctrl+k".to_owned()
+            }
+        });
         let mut reg = self.st.keys.locked();
         let before = reg.own();
         let out = match m {
@@ -599,6 +609,23 @@ impl Runtime {
                                     "the palette's favorite key takes this chord, so {} never runs there",
                                     b.action)}));
                         }
+                    }
+                }
+                // The row-actions key is handled first, so it also beats a palette binding and,
+                // if the chords are equal, the favorite key.
+                if let Some(chord) = actions_key.as_deref() {
+                    for ((c, k), (b, _)) in &all {
+                        if c == "palette" && k == chord {
+                            problems.push(json!({"source": "setting", "field": "palette.actions_key",
+                                "context": c, "chord": k, "message": format!(
+                                    "the palette's row-actions key takes this chord, so {} never runs there",
+                                    b.action)}));
+                        }
+                    }
+                    if favorite_key.as_deref() == Some(chord) {
+                        problems.push(json!({"source": "setting", "field": "palette.actions_key",
+                            "context": "palette", "chord": chord, "message":
+                            "the row-actions key and the favorite key are the same chord, so the favorite key never runs"}));
                     }
                 }
                 problems.extend(reg.dropped.iter().map(|(c, k, why)| {

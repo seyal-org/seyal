@@ -38,6 +38,7 @@ pub const ERROR_CODES: &[&str] = &[
     "stale_ref",
     "transport_error",
     "excluded_overwrite",
+    "not_made_by_seyal",
     "checkpoint_root_mismatch",
     "checkpoint_root_unproven",
     "nothing_to_verify",

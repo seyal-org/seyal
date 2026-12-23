@@ -733,3 +733,41 @@ fn a_panel_asked_for_in_a_narrow_window_opens_and_the_other_gives_way() {
         "{plan:?}"
     );
 }
+
+#[test]
+fn show_changes_on_an_agent_row_lists_its_repositories_and_escape_goes_back() {
+    use crate::app::panels::{AgentNode, SidebarMenuAction::ShowAgentChanges};
+    let mut app = sidebar_app();
+    app.panels.activity.agents.push(AgentNode {
+        name: "fixer".into(),
+        title: "Fixer".into(),
+        message: None,
+        dot: crate::app::agent_ui::Dot::Working,
+        parent: None,
+        place: None,
+        subagents: vec![],
+        unseen: false,
+    });
+    let rect = app.geometry().left_panel.unwrap();
+    let layout = app.panels.sidebar_view(rect);
+    let (row, _) = layout.agents.rows[0];
+    app.pointer = (f64::from(row[0] + 20.0), f64::from(row[1] + 10.0));
+    app.open_workspace_row_menu();
+    assert_eq!(menu_actions(&app), [ShowAgentChanges]);
+    app.finish_workspace_menu(Some(0));
+    assert!(
+        app.panels.agent_changes.is_some(),
+        "the agent's view opened"
+    );
+    // No agent by that name in Core: the view says the reading failed instead of guessing.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !app.panels.agent_changes.as_ref().unwrap().loaded && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+        app.refresh_panels();
+    }
+    assert!(app.panels.agent_changes.as_ref().unwrap().error.is_some());
+    // Escape returns to the focused pane's own changes.
+    app.panels.focus = Some(PanelFocus::Right);
+    assert!(app.panel_key(&WinitKey::Named(NamedKey::Escape)));
+    assert!(app.panels.agent_changes.is_none());
+}

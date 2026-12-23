@@ -70,7 +70,7 @@ seyal --ctl host.list '{"text":"eu-"}'
 
 `remote.open_session` needs the stable `host_id` from `host.list`, a live pane anchor, and an explicit placement. `split` accepts `dir: right` or `down`; `new_tab` creates a tab in the anchor's workspace and does not take `dir`. (**Not in release 2026.12.16**)
 
-The advanced action palette keeps `remote.open_session` available and opens Connections so you can choose a saved profile before Core receives the required host and pane IDs. (**Not in release 2026.12.16**)
+The palette does not list `remote.open_session`; choose a saved profile in Connections, which supplies the required host and pane IDs. (**Not in release 2026.12.16**)
 
 | Placement | Example | Availability |
 |---|---|---|

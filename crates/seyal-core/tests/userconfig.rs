@@ -72,6 +72,29 @@ fn a_bad_entry_is_reported_and_skipped_while_the_rest_apply() {
 }
 
 #[test]
+fn an_alert_channel_nothing_delivers_is_refused_with_the_choices_that_work() {
+    let (r, _d) = setup("channel");
+    let error = r
+        .call(
+            "settings.set",
+            json!({"key": "notify.channel", "value": "outer"}),
+        )
+        .expect_err("outer is not offered");
+    assert_eq!(error.code, "invalid_params");
+    assert!(error.message.contains("in_app"), "{}", error.message);
+    assert_eq!(
+        ok(&r, "settings.get", json!({"key": "notify.channel"}))["value"],
+        "in_app",
+        "the default stays"
+    );
+    ok(
+        &r,
+        "settings.set",
+        json!({"key": "notify.channel", "value": "system"}),
+    );
+}
+
+#[test]
 fn keys_table_binds_disables_and_clears_with_the_file() {
     let (r, d) = setup("keys");
     let f = d.join("config.toml");

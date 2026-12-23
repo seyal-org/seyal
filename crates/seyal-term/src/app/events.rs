@@ -105,11 +105,11 @@ impl ApplicationHandler<UserEvent> for App {
             std::thread::spawn(move || {
                 if let Err(error) = seyal_core::server::serve(server_rt, &socket) {
                     let message = if error.to_string().contains("already listening") {
-                        "Runtime socket is already owned by another process; this window remains in local mode".to_owned()
+                        "Local mode: another process owns the runtime socket".to_owned()
                     } else {
-                        format!(
-                            "Runtime socket unavailable; this window remains in local mode ({error})"
-                        )
+                        // The reason goes to diagnostics; the status line stays one line.
+                        super::diagnostics::note("runtime_socket_unavailable", &error.to_string());
+                        "Local mode: the runtime socket is unavailable".to_owned()
                     };
                     let _ = server_proxy.send_event(UserEvent::ServerNotice(message));
                 }
@@ -338,7 +338,9 @@ impl ApplicationHandler<UserEvent> for App {
             }
             #[cfg(feature = "embedded")]
             UserEvent::ServerNotice(message) => {
-                self.toast(message);
+                // A condition that lasts, not a failure of something asked for.
+                self.service_notice = Some(message);
+                self.force_dirty = true;
                 self.sync();
             }
             #[cfg(feature = "embedded")]
@@ -393,7 +395,7 @@ impl ApplicationHandler<UserEvent> for App {
             }
             UserEvent::InputError(epoch, message) => {
                 self.input_seen_epoch = self.input_seen_epoch.max(epoch);
-                self.toast(message);
+                self.input_lost("input_interrupted", &message);
             }
             UserEvent::ThemeFailed(session) => {
                 self.themed_sessions.remove(&session);
@@ -528,7 +530,11 @@ impl ApplicationHandler<UserEvent> for App {
                 if name == "sshkey.list" {
                     self.keys_listed(&value);
                 }
-                self.note_action_result(&name, &value);
+                self.settings_action_done(&name, &value);
+                // A failed task is shown in its reopened form, not as a second notice.
+                if !self.task_answered(&name, &value) {
+                    self.note_action_result(&name, &value);
+                }
                 if name.starts_with("pane.")
                     || name.starts_with("tab.")
                     || name.starts_with("workspace.")
@@ -938,6 +944,8 @@ impl App {
     }
 
     pub(super) fn publish_window_state(&mut self) {
+        // Every sync passes here: Settings returns after a card or form it stepped aside for.
+        self.settings_return_check();
         #[cfg(feature = "embedded")]
         self.report_window_state();
     }

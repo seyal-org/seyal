@@ -133,12 +133,12 @@ version = 1
 # sidebar_row = "{name}  {state}"
 
 [palette]
-# Keep advanced commands visible in the command palette between openings (true or false)
-# keep_advanced = false
 # Palette favorites: action ids, comma separated (at most 20) (text)
 # favorites = ""
 # Chord that toggles the selected palette row as a favorite (text)
 # favorite_key = "ctrl+d"
+# Chord that opens the actions menu of the highlighted palette or list row (empty: Command+K on macOS, Ctrl+K elsewhere) (text)
+# actions_key = ""
 
 [agents]
 # Agents started with placement auto split the pane until the tab holds this many panes, then open a new tab (0: never open one for that reason) (whole number 0 to 64)
@@ -295,7 +295,7 @@ version = 1
 # max_age_mins = 60
 
 [notify]
-# Where alerts for finished or waiting agents show: in the app, as a system notice, in the outer terminal, or not at all (one of in_app, system, outer, off)
+# Where alerts for finished or waiting agents show: in the app, as a system notice, or not at all (one of in_app, system, off)
 # channel = "in_app"
 # How long a client waits before showing an alert (it drops it if seen meanwhile) (whole number 0 to 30000)
 # delay_ms = 0

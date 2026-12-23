@@ -1,0 +1,68 @@
+//! The actions menu of a highlighted row (⌘K, `palette.actions_key`): the key, asking Core what
+//! the row can do, showing it in the palette's own pick list, and running the chosen item as
+//! the typed action it is (`row_actions.rs` is the model). The key belongs to the palette and
+//! its lists only: it is looked at before the palette's own keys and never in a terminal pane.
+
+use super::*;
+use super::{form_build, pick, row_actions};
+
+impl App {
+    /// Whether `key` is the chord that opens the highlighted row's actions.
+    pub(super) fn is_actions_key(&self, key: &WinitKey) -> bool {
+        keyboard::key_chord(key, self.modifiers).as_deref()
+            == Some(self.palette_actions_key.as_str())
+    }
+
+    /// The highlighted row as something with a menu: a thing in a pick list (a saved layout, an
+    /// agent) or a tab in the palette's list. A command row has no menu here.
+    pub(super) fn highlighted_subject(&self) -> Option<row_actions::Subject> {
+        let row = self.filtered.get(self.selected)?;
+        match &self.pick {
+            Some(chosen) => chosen.subject(row),
+            None => row_actions::subject_of_list_row(row),
+        }
+    }
+
+    /// Opens the menu of the highlighted row: the list becomes its actions, under a token that
+    /// names the row. Esc returns to the list with the row still highlighted.
+    pub(super) fn open_row_actions(&mut self) {
+        let Some(subject) = self.highlighted_subject() else {
+            return;
+        };
+        let asked = json!({"row": subject.kind, "context": self.palette_scope(), "limit": 20});
+        let Ok(reply) = self.rt.call("actions.search", asked) else {
+            return;
+        };
+        let menu = row_actions::Menu::from_reply(subject, &reply);
+        if menu.items.is_empty() {
+            return;
+        }
+        let saved = pick::Saved {
+            query: self.query.clone(),
+            rows: self.filtered.clone(),
+            selected: self.selected,
+        };
+        if let Some(chosen) = pick::Pick::for_menu(menu, saved, self.pick.clone()) {
+            self.enter_pick(chosen);
+        }
+    }
+
+    /// Runs item `option` of the open menu: its action with the row and the item's values
+    /// filled in, asking only for what is still open. An item that destroys something asks first.
+    pub(super) fn run_row_item(&mut self, menu: &row_actions::Menu, option: usize) {
+        let Some(item) = menu.item(option) else {
+            return;
+        };
+        self.pick = None;
+        self.row_item_words = Some((item.action.clone(), item.title.clone()));
+        let mut form = form_build::generic(&item.form_row(), &self.form_context());
+        form.confirm = item.destructive;
+        if form.fields.is_empty() && form.blocked.is_none() {
+            self.run_form(form);
+        } else {
+            form.can_back = false;
+            self.form = Some(form);
+            self.force_dirty = true;
+        }
+    }
+}
