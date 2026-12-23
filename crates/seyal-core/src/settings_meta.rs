@@ -328,6 +328,8 @@ const META: &[Meta] = &[
     m("core.restore", "general", "Startup", "Restore layout on start", "Recreate the saved layout, with fresh shells, when the service starts.").o(&[("on", "On"), ("off", "Off")]),
     m("core.restore_card", "general", "Startup", "Offer to resume programs", "After a restart, ask before starting any program that can be resumed."),
     m("shell.program", "general", "Startup", "Shell", "The program new panes start. Empty uses your login shell.").c(Control::Select).src("shells"),
+    // general: Connections (CONN-004): the one human switch; labels live in the config file.
+    m("connections.protection", "general", "Connections", "Protect production targets", "Ask before a multi-line paste or broadcast into a protected pane, such as prod.").x("Labels come from the [environments.<name>] tables of the config file; only prod is protected unless you change it. Agents need a grant that includes protected targets. Typing is never interrupted. Off turns every protection off and keeps the labels."),
     // general: Closing
     m("confirm.pane", "general", "Closing", "Ask before closing a pane", "Ask before closing a pane that runs a program. An idle pane closes at once."),
     m("confirm.tab", "general", "Closing", "Ask before closing a tab", "Ask before closing an idle tab."),
@@ -481,12 +483,17 @@ const META: &[Meta] = &[
     m("timeline.pane_bytes", "advanced", "Timeline limits", "History memory per pane", "The most memory one pane's history may use. The oldest saved screens go first. Typical: 4 MB.").c(Control::Select).o(BYTES_PANE),
     m("timeline.total_bytes", "advanced", "Timeline limits", "History memory, all panes", "The most memory all saved history may use. The oldest goes first. Typical: 32 MB.").c(Control::Select).o(BYTES_TOTAL),
     // advanced: Remote and jobs
+    m("remote.activity_max_bytes", "advanced", "Remote and jobs", "Keep remote activity up to", "Largest size of the local record of what ran on other machines; the oldest entries go first. Typical: 4 MB.").u("bytes").hidden(),
+    m("remote.activity_max_days", "advanced", "Remote and jobs", "Keep remote activity for", "Days the local record of what ran on other machines keeps an entry. Typical: 90 days.").u("days").hidden(),
     m("remote.stale_secs", "advanced", "Remote and jobs", "Mark a remote host stale after", "A remote host not heard from for this long is shown as stale. Typical: 1 minute.").u("s").hidden(),
     m("remote.ssh_config_path", "advanced", "Configuration file only", "SSH config to import from", "The OpenSSH config file that Import from SSH config reads. Empty uses ~/.ssh/config.").f(),
     m("kube.kubectl_path", "advanced", "Kubernetes", "kubectl program", "The kubectl Seyal runs to list Kubernetes contexts. It reads local files only and never calls a cluster.").hidden(),
     m("kube.kubeconfig", "advanced", "Kubernetes", "Kubeconfig files", "Kubeconfig files to read, separated by colons. Empty uses KUBECONFIG, else ~/.kube/config.").hidden(),
     m("kube.tools", "advanced", "Kubernetes", "Kubernetes tools", "Programs whose context Seyal reads when one runs in a pane. Separate them with commas.").hidden(),
     m("kube.context_env", "advanced", "Kubernetes", "Context variables", "Environment variables that name the context in your setup, separated by commas.").hidden(),
+    m("remote.ssh_key_dir", "advanced", "Remote and jobs", "SSH key folder", "The folder Seyal lists SSH keys from. Seyal never opens a private key.").hidden(),
+    m("remote.ssh_keygen_path", "advanced", "Remote and jobs", "ssh-keygen program", "The ssh-keygen Seyal runs to describe keys and to create one in a pane.").hidden(),
+    m("remote.ssh_add_path", "advanced", "Remote and jobs", "ssh-add program", "The ssh-add Seyal runs to list agent keys and to add one in a pane.").hidden(),
     m("jobs.retention_secs", "advanced", "Remote and jobs", "Keep finished jobs for", "How long a finished job and its log are kept. A job can set its own time. Typical: 1 hour.").u("s").hidden(),
     // advanced: Configuration file only
     m("update.release_source", "advanced", "Configuration file only", "Update address", "The https address Seyal checks for newer releases. Empty uses the project's GitHub releases.").f(),

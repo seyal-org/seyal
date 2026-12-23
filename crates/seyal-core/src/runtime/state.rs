@@ -257,6 +257,30 @@ pub struct SessMeta {
     /// A pane opened with `kube.open_pane`: the context and namespace it was started on and the
     /// pane's private kubeconfig front file, removed when the session ends.
     pub kube: Option<crate::kube::PaneKube>,
+    /// Where the session runs is not known (a live handoff that could not say): treated as
+    /// another machine, never as this one (#431).
+    pub endpoint_unknown: bool,
+    /// The environment label the session was opened with (CONN-004), by name.
+    pub environment: Option<String>,
+}
+
+impl SessMeta {
+    /// The session may run on another machine: its host is known, or where it runs is not. Its
+    /// folder, processes and repository are then not looked up on this machine.
+    pub fn off_this_machine(&self) -> bool {
+        self.host.is_some() || self.endpoint_unknown
+    }
+
+    /// Where the session runs, in the words `panel.state` and the handoff message use.
+    pub fn endpoint(&self) -> &'static str {
+        if self.endpoint_unknown {
+            "unknown"
+        } else if self.host.is_some() {
+            "remote"
+        } else {
+            "local"
+        }
+    }
 }
 
 pub struct State {
@@ -484,7 +508,7 @@ impl Runtime {
                             "origin":md.origin.unwrap_or("created"),
                             "continuity":crate::persistence::lifecycle::continuity_of(md.origin, with_record.contains(id)),"note":md.note,"host":md.host,
                             "saved_host_id":md.saved_host_id,"saved_host_label":md.saved_host_label,
-                            "saved_host_route":md.saved_host_route,"resize_owner":md.resize_owner,"guarded_resize_owner":true})
+                            "saved_host_route":md.saved_host_route,"endpoint":if meta.contains_key(id) { md.endpoint() } else { "unknown" },"resize_owner":md.resize_owner,"guarded_resize_owner":true})
                     }).collect::<Vec<_>>();
                 rows.sort_by_key(|x| x["session"].as_str().map(|s| s[1..].parse::<u64>().unwrap_or(0)));
                 Ok(json!(rows))

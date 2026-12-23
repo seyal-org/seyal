@@ -101,6 +101,10 @@ pub(super) struct State {
     pub probed: Option<String>,
     /// "Import from SSH Config…" is showing in place of the host list.
     pub import: Option<import::ImportView>,
+    /// The Forwards view of one host, when it replaces the list (`connections_forwards.rs`).
+    pub forwards: Option<super::connections_forwards::View>,
+    /// The Keys view (`connections_keys.rs`), shown in place of the host list while `open`.
+    pub keys: super::connections_keys::State,
 }
 
 /// What a click or Enter on `action` of `item` asks Core for: the action and its parameters.
@@ -111,7 +115,7 @@ pub(super) fn host_call(item: &Item, action: Action) -> Option<(&'static str, Va
         Action::Connect | Action::Reconnect => Some(("host.connect", json!({"host_id": id}))),
         // Only an explicit Retry says the person asked again after a failure.
         Action::Retry => Some(("host.connect", json!({"host_id": id, "force": true}))),
-        Action::Focus | Action::OpenPane => None,
+        Action::Focus | Action::OpenPane | Action::Forwards => None,
     }
 }
 
@@ -136,6 +140,8 @@ pub(super) fn open_saved_host_tab_call(item: &Item, pane: &str) -> Option<(&'sta
 }
 
 // ---------------------------------------------------------------- the chip
+/// The chip of a pane whose location Core does not know: never this machine (#431).
+pub(super) const UNKNOWN_LOCATION: &str = "Location unknown";
 
 /// What the sidebar-footer chip and the rail tile show.
 #[derive(Clone, Debug, PartialEq)]
@@ -144,6 +150,8 @@ pub(super) struct Chip {
     pub link: Option<Link>,
     /// The pane has been restored locally; this is its last saved-host location, not a live route.
     pub historical: bool,
+    /// Forwards open on saved hosts (CONN-005): the chip shows the count while there are any.
+    pub forwards: usize,
 }
 
 impl Default for Chip {
@@ -152,6 +160,7 @@ impl Default for Chip {
             label: format!("{LOCAL_HOST} \u{b7} local"),
             link: Some(Link::Local),
             historical: false,
+            forwards: 0,
         }
     }
 }
@@ -159,7 +168,8 @@ impl Default for Chip {
 impl App {
     /// The focused pane's host, else this machine.
     pub(super) fn host_chip(&self) -> Chip {
-        match self.pane_location(self.panels.focused_row()) {
+        let forwards = self.conn.hosts.iter().map(|h| h.forwards_open).sum();
+        let chip = match self.pane_location(self.panels.focused_row()) {
             Some(mut chip) => {
                 if let Some(link) = chip.link {
                     chip.label = format!("{} \u{b7} {}", chip.label, link.word().to_lowercase());
@@ -169,7 +179,8 @@ impl App {
                 chip
             }
             None => Chip::default(),
-        }
+        };
+        Chip { forwards, ..chip }
     }
 
     /// When a pane on a saved, connected host takes the focus, asks Core whether that
@@ -223,12 +234,22 @@ impl App {
                 label,
                 link,
                 historical: false,
+                forwards: 0,
+            });
+        }
+        if row.endpoint_unknown {
+            return Some(Chip {
+                label: UNKNOWN_LOCATION.to_owned(),
+                link: None,
+                historical: false,
+                forwards: 0,
             });
         }
         row.saved_host.as_ref().map(|saved| Chip {
             label: saved.label.clone(),
             link: None,
             historical: true,
+            forwards: 0,
         })
     }
 
@@ -317,9 +338,10 @@ pub(super) fn draw_chip(
         return;
     }
     draw_dot(scene, [x + 16.0, y + h * 0.5], chip.link, colors);
+    let badge = super::connections_forwards::draw_chip_badge(scene, rect, chip.forwards, colors);
     chrome::label(
         scene,
-        [x + 30.0, y, (w - 30.0 - 26.0).max(0.0), h],
+        [x + 30.0, y, (w - 30.0 - 26.0 - badge).max(0.0), h],
         &chip.label,
         12.0,
         colors.sidebar_text,
@@ -411,7 +433,7 @@ pub(super) fn draw_location(
 
 // ---------------------------------------------------------------- the popover
 
-const WIDTH: f32 = 420.0;
+pub(super) const WIDTH: f32 = 420.0;
 const PAD: f32 = kit::SURFACE_PADDING;
 const ROW: f32 = kit::ROW_TWO_LINE;
 const ADD_ROW: f32 = kit::ROW_MENU;
@@ -428,6 +450,8 @@ pub(super) enum Target {
     SshPane,
     /// List the hosts of the ssh config and import the chosen ones.
     ImportSshConfig,
+    /// Switch to the Keys view.
+    Keys,
 }
 
 pub(super) enum Entry {
@@ -450,6 +474,7 @@ pub(super) struct Popover {
     pub add: UiRect,
     pub ssh: UiRect,
     pub import: UiRect,
+    pub keys: UiRect,
     pub items: Vec<Item>,
     pub first: usize,
     pub capacity: usize,
@@ -463,7 +488,7 @@ impl Popover {
         let x = anchor[0].min((width - WIDTH - 8.0).max(8.0)).max(8.0);
         let bottom = (anchor[1] - 6.0).min(height - 8.0);
         let top_limit = super::scene::TITLE_HEIGHT + 8.0;
-        let fixed = PAD * 2.0 + kit::FIELD_HEIGHT + 8.0 + kit::RULE_HEIGHT + 3.0 * ADD_ROW;
+        let fixed = PAD * 2.0 + kit::FIELD_HEIGHT + 8.0 + kit::RULE_HEIGHT + 4.0 * ADD_ROW;
         let room = (bottom - top_limit - fixed).max(kit::CAPTION_HEIGHT + ROW);
         let no_hosts = !items.iter().any(|item| item.id.is_some());
         let empty = no_hosts && app.conn.hosts.is_empty() || items.is_empty();
@@ -567,6 +592,8 @@ impl Popover {
         let ssh = [x + PAD, top, inner, ADD_ROW];
         top += ADD_ROW;
         let import = [x + PAD, top, inner, ADD_ROW];
+        top += ADD_ROW;
+        let keys = [x + PAD, top, inner, ADD_ROW];
         top += ADD_ROW + PAD;
         Self {
             panel: [x, y, WIDTH, top - y],
@@ -576,6 +603,7 @@ impl Popover {
             add,
             ssh,
             import,
+            keys,
             items,
             first,
             capacity,
@@ -593,6 +621,9 @@ impl Popover {
         if super::scene::contains(self.import, point) {
             return Some(self.items.len() + 2);
         }
+        if super::scene::contains(self.keys, point) {
+            return Some(self.items.len() + 3);
+        }
         self.entries.iter().find_map(|entry| match entry {
             Entry::Row { rect, index, .. } if super::scene::contains(*rect, point) => Some(*index),
             _ => None,
@@ -609,6 +640,9 @@ impl Popover {
         }
         if super::scene::contains(self.import, point) {
             return Some(Target::ImportSshConfig);
+        }
+        if super::scene::contains(self.keys, point) {
+            return Some(Target::Keys);
         }
         for entry in &self.entries {
             match entry {
@@ -660,8 +694,14 @@ fn fit(text: &str, size: f32, weight: kit::Weight, width: f32) -> String {
 }
 
 pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
+    if app.conn.keys.open {
+        return super::connections_keys::draw(app, scene, width, height);
+    }
     if let Some(view) = &app.conn.import {
         return import::draw(app, view, scene, width, height);
+    }
+    if let Some(view) = &app.conn.forwards {
+        return super::connections_forwards::draw(app, view, scene, width, height);
     }
     let colors = app.chrome_colors();
     let pop = Popover::new(app, width, height);
@@ -675,7 +715,7 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
         colors,
     );
     let pointer = app.logical_pointer();
-    let selected = app.selected.min(pop.items.len());
+    let selected = app.selected.min(pop.items.len() + 3);
     let on_add = super::scene::contains(pop.add, pointer);
     for entry in &pop.entries {
         match entry {
@@ -733,6 +773,7 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
     kit::menu_rule(scene, pop.panel[0], pop.rule, WIDTH, colors);
     let on_ssh = super::scene::contains(pop.ssh, pointer);
     let on_import = super::scene::contains(pop.import, pointer);
+    let on_keys = super::scene::contains(pop.keys, pointer);
     for (rect, title, icon, index, hot) in [
         (
             pop.add,
@@ -754,6 +795,13 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
             Icon::Remote,
             pop.items.len() + 2,
             on_import,
+        ),
+        (
+            pop.keys,
+            "SSH Keys\u{2026}",
+            Icon::ChevronRight,
+            pop.items.len() + 3,
+            on_keys,
         ),
     ] {
         kit::menu_row(
@@ -936,7 +984,9 @@ impl App {
         self.preedit.clear();
         self.conn.first = 0;
         self.conn.action = 0;
+        self.conn.keys = Default::default();
         self.conn.import = None;
+        self.conn.forwards = None;
         self.refresh_hosts();
         // The palette's favorite chord also marks a host here; read the live setting.
         if let Some(chord) =
@@ -971,8 +1021,8 @@ impl App {
     }
 
     pub(super) fn connection_row_count(&self) -> usize {
-        // The Add Host, Open SSH Pane and Import rows are selectable too.
-        items(self).len() + 3
+        // The Add Host, Open SSH Pane, Import and SSH Keys rows are selectable too.
+        items(self).len() + 4
     }
 
     /// Runs a row's action. Focus, Open Pane and Add Host close the popover; the connect actions
@@ -993,6 +1043,7 @@ impl App {
                 self.open_palette_for("remote.session");
             }
             Target::ImportSshConfig => self.start_ssh_import(None),
+            Target::Keys => self.open_keys(),
             Target::Run { id, action } => {
                 let Some(item) = items(self).into_iter().find(|item| item.id == id) else {
                     return;
@@ -1012,6 +1063,11 @@ impl App {
                         let pane = self.focused.clone();
                         if let Some((name, params)) = open_saved_host_call(&item, &pane) {
                             self.action(name, params);
+                        }
+                    }
+                    Action::Forwards => {
+                        if let Some(id) = &item.id {
+                            self.open_forwards(id);
                         }
                     }
                     Action::Connect | Action::Reconnect | Action::Retry => {
@@ -1061,7 +1117,10 @@ impl App {
     /// The row Enter runs.
     pub(super) fn selected_connection_target(&self) -> Option<Target> {
         let all = items(self);
-        let index = self.selected.min(all.len() + 2);
+        let index = self.selected.min(all.len() + 3);
+        if index == all.len() + 3 {
+            return Some(Target::Keys);
+        }
         if index == all.len() + 2 {
             return Some(Target::ImportSshConfig);
         }
@@ -1114,6 +1173,12 @@ impl App {
         use winit::event::MouseScrollDelta;
         if self.overlay != Overlay::Connections {
             return false;
+        }
+        if self.conn.keys.open {
+            return self.keys_wheel(delta);
+        }
+        if self.conn.forwards.is_some() {
+            return true;
         }
         let [_, _, width, height] = self.geometry().viewport;
         let pop = Popover::new(self, width, height);
@@ -1184,10 +1249,17 @@ impl App {
     /// Keys while the popover is open. Always consumes the key.
     pub(super) fn connections_key(&mut self, key: &winit::keyboard::Key, text: Option<&str>) {
         use winit::keyboard::{Key as WinitKey, NamedKey};
+        if self.conn.keys.open {
+            return self.keys_key(key);
+        }
         if self.conn.import.is_some() {
             self.ssh_import_key(key);
             self.sync();
             return;
+        }
+        if self.conn.forwards.is_some() {
+            self.forwards_key(key);
+            return self.sync();
         }
         let count = self.connection_row_count();
         // ⌘ on macOS, Ctrl elsewhere: the popover's own chords.
@@ -1256,8 +1328,16 @@ impl App {
 
     /// A press while the popover is open. True when it took the press.
     pub(super) fn connections_click(&mut self) -> bool {
+        if self.conn.keys.open {
+            return self.keys_click();
+        }
         if self.conn.import.is_some() {
             let took = self.ssh_import_click();
+            self.sync();
+            return took;
+        }
+        if self.conn.forwards.is_some() {
+            let took = self.forwards_click();
             self.sync();
             return took;
         }
@@ -1286,7 +1366,11 @@ pub(super) const A11Y_CONNECTIONS_IMPORT: u64 = A11Y_CONNECTIONS + 0x1002;
 /// The import view's rows and buttons (`connections_import.rs`).
 pub(super) const A11Y_CONNECTIONS_IMPORT_VIEW: u64 = A11Y_CONNECTIONS + 0x2000;
 pub(super) const A11Y_CONNECTIONS_SEARCH: u64 = A11Y_CONNECTIONS + 0x1003;
+pub(super) const A11Y_CONNECTIONS_KEYS: u64 = A11Y_CONNECTIONS + 0x1004;
 pub(super) const A11Y_HOST_CHIP: u64 = 0x7801_0001;
+/// Accessibility ids per row: the row, up to three actions, the favorite toggle.
+pub(super) const A11Y_STRIDE: u64 = 5;
+pub(super) const FAVORITE_SLOT: u64 = 4;
 
 #[path = "connections_a11y.rs"]
 mod a11y;

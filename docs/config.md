@@ -391,6 +391,27 @@ See [consent hardening](design/consent-hardening.md), [security](security.md) an
 | `core.restore` | `"on"` | app data | Recreate the saved layout with new shells when the daemon starts |
 | `core.restore_card` | `true` | app data | After a restart, ask once whether to start each program that can be resumed (nothing starts unless chosen) |
 
+### Connections
+
+Environment labels and protected targets (CONN-004). Labels themselves are the `[environments.<name>]` tables below. (**Not in release 2026.12.16**)
+
+| Key | Default | Saved by the Settings window to | What it does |
+| --- | --- | --- | --- |
+| `connections.protection` | `true` | app data | The one switch for protected targets (Settings > General > Connections). On: a paste of several lines, broadcast input and turning broadcast on reach a protected pane only after you confirm, and an agent's input or commands there need a grant issued with `protected:true` (`protected_target` otherwise). Ordinary typing is never intercepted. Off turns every protection off; labels still show (**Not in release 2026.12.16**) |
+
+**Environment labels** (`[environments.<name>]`, a file table like `[workspace_colors]`). Seyal ships `dev`, `staging` and `prod`; only `prod` is protected. A table with a shipped name changes it; any other lowercase name (letters, digits, `-`, `_`, up to 32 characters; at most 16 `[environments.*]` tables) adds one. Fields, all optional: `display` (shown text), `color` (`#RRGGBB`), `protected` (bool), `groups` (saved-host groups, matched without case) and `contexts` (Kubernetes context names, matched exactly). A table with a bad field is left out whole and reported by `config check`. A saved host's own `environment` (`host.add` / `host.edit`) wins over its group; an ssh pane opened on the same destination as a saved host takes that host's label; a pane opened with `kube.open_pane` takes the label listing its context. The pane keeps its label across attach, restart and live handoff. `connections.environments` lists the labels in force. (**Not in release 2026.12.16**)
+
+```toml
+[environments.prod]
+display = "Production"
+groups = ["Production"]
+contexts = ["prod-eu"]
+
+[environments.dr]
+color = "#225588"
+protected = true
+```
+
 ### Kubernetes
 
 Used by `kube.contexts`, `kube.open_pane` and `kube.pane_context` (see [runtime](runtime.md#kubernetes-contexts)). They are not shown in the Settings window. (**Not in release 2026.12.16**)
@@ -401,6 +422,15 @@ Used by `kube.contexts`, `kube.open_pane` and `kube.pane_context` (see [runtime]
 | `kube.kubeconfig` | `""` | app data | Kubeconfig files to read, separated by `:` like `KUBECONFIG` (`~/` is the home folder). Empty uses `KUBECONFIG` from Seyal's environment, else `~/.kube/config` (**Not in release 2026.12.16**) |
 | `kube.tools` | `"kubectl,k9s,helm,oc"` | app data | Program names (comma separated or a JSON array; matched by name) whose context `kube.pane_context` reads from their start environment when one runs in front of a pane's shell. Add the cluster tools you use (**Not in release 2026.12.16**) |
 | `kube.context_env` | `""` | app data | Environment variable names (comma separated) that name the context in your setup, checked before the kubeconfig's current context. Empty: none (**Not in release 2026.12.16**) |
+### SSH keys
+
+Used by `sshkey.list`, `sshkey.generate` and `sshkey.add_to_agent` (see [runtime](runtime.md#ssh-keys)). They are not shown in the Settings window. (**Not in release 2026.12.16**)
+
+| Key | Default | Saved by the Settings window to | What it does |
+| --- | --- | --- | --- |
+| `remote.ssh_key_dir` | `"~/.ssh"` | app data | The folder Seyal lists SSH keys from (`~/` is the home folder): each `*.pub` with its private key beside it. Seyal never opens the private key (**Not in release 2026.12.16**) |
+| `remote.ssh_keygen_path` | `"ssh-keygen"` | app data | The ssh-keygen Seyal runs to describe keys and, in a pane, to create one: a name looked up on PATH or an absolute path (**Not in release 2026.12.16**) |
+| `remote.ssh_add_path` | `"ssh-add"` | app data | The ssh-add Seyal runs to list agent keys and, in a pane, to add one: a name looked up on PATH or an absolute path (**Not in release 2026.12.16**) |
 
 ### Limits
 
@@ -417,6 +447,8 @@ Set these limits in the config file. Some also appear in Settings, such as the t
 | `browser.max_instances` | `4` | app data | Most agent browsers open at once |
 | `jobs.retention_secs` | `3600` | app data | How long a finished job and its log are kept (a job may override) |
 | `mux.minimum_pane_cells` | `8` | app data | Minimum width and height for pane resize operations |
+| `remote.activity_max_bytes` | `4194304` | app data | Largest size of `remote-activity.jsonl` (64 KiB to 64 MiB); oldest entries dropped first (**Not in release 2026.12.16**) |
+| `remote.activity_max_days` | `90` | app data | Days an entry of `remote-activity.jsonl` is kept (1 to 3650) (**Not in release 2026.12.16**) |
 | `remote.ssh_config_path` | `""` | app data | OpenSSH client config that `host.import_ssh_config` reads when no path is given (empty: `~/.ssh/config`). A file other than `~/.ssh/config` is passed to ssh with `-F` when an imported host connects (**Not in release 2026.12.16**) |
 | `remote.stale_secs` | `60` | app data | A remote host not heard from for this long is reported stale |
 | `term.bell_min_interval_ms` | `1000` | app data | Minimum gap between bell announcements per session |

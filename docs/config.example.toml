@@ -347,10 +347,20 @@ version = 1
 # remote_write = false
 
 [remote]
+# Largest size of the local record of remote activity; the oldest entries are dropped first (whole number 65536 to 67108864)
+# activity_max_bytes = 4194304
+# Days the local record of remote activity keeps an entry (whole number 1 to 3650)
+# activity_max_days = 90
 # A remote host not heard from for this long is reported stale (whole number 5 to 86400)
 # stale_secs = 60
 # OpenSSH client config that host.import_ssh_config reads when no path is given (empty: ~/.ssh/config). A file other than ~/.ssh/config is passed to ssh with -F when an imported host connects (text)
 # ssh_config_path = ""
+# The folder Seyal lists SSH keys from (`~/` is your home folder): each `*.pub` with its private key beside it. Seyal never opens the private key (text)
+# ssh_key_dir = "~/.ssh"
+# The ssh-keygen program Seyal runs to describe keys and, in a pane, to create one: a name looked up on PATH or an absolute path (text)
+# ssh_keygen_path = "ssh-keygen"
+# The ssh-add program Seyal runs to list agent keys and, in a pane, to add one: a name looked up on PATH or an absolute path (text)
+# ssh_add_path = "ssh-add"
 
 [kube]
 # The kubectl program Seyal runs to list Kubernetes contexts (`kubectl config view`, which reads only local files and never calls a cluster): a name looked up on PATH or an absolute path (text)
@@ -369,3 +379,16 @@ version = 1
 [shell]
 # Shell to start (empty: login shell) (text)
 # program = ""
+
+[connections]
+# Protect panes opened on a protected label (shipped: only `prod`; labels are the `[environments.<name>]` tables of the config file): a multi-line paste or broadcast into one asks first, and an agent's input or commands there need a grant that includes protected targets (`token.issue {protected:true}`). Ordinary typing is never intercepted. Off turns every protection off; labels still show (true or false)
+# protection = true
+#
+# Environment labels: one [environments.<name>] table each, over the shipped dev, staging
+# and prod (only prod protected). A saved host's own environment wins over its group.
+# [environments.prod]
+#   display = "Production"
+#   color = "#C8463D"
+#   protected = true
+#   groups = ["Production"]
+#   contexts = ["prod-eu"]

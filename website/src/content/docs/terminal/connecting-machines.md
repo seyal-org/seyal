@@ -11,13 +11,13 @@ Use your usual SSH command in a pane. Closing the Seyal window leaves the local 
 
 In release 2026.12.16, click **Connections** in the title bar when there is room for it. It opens the action palette filtered to `host.*`. If the button is hidden, open the palette with **Cmd+Shift+P** and type `host.`.
 
-On the development branch, click the host chip at the foot of the visible sidebar or press **Cmd+Shift+K** (**Ctrl+Shift+K** on Linux) to open the dedicated **Connections** popover. The chip names this Mac or the focused pane’s location. The popover lists this Mac and your saved hosts, with active connections first. (**Not in release 2026.12.16**)
+On the development branch, click the host chip at the foot of the visible sidebar or press **Cmd+Shift+K** (**Ctrl+Shift+K** on Linux) to open the dedicated **Connections** popover. The chip names this Mac or the focused pane’s location. The popover lists this Mac and your saved hosts, with active connections first. After a live service handoff, a pane whose location Seyal cannot confirm shows **Location unknown**. It is not listed under this Mac, Seyal doesn't read its folder, processes or repository on this Mac, and a broadcast that reaches it asks first. (**Not in release 2026.12.16**)
 
 The development popover offers these actions. (**Not in release 2026.12.16**)
 
 | State | Meaning | What the row offers |
 |---|---|---|
-| Connected | The managed connection is up | **Focus** (switch to a pane on that host, when one is open) and **Open Pane** (**Not in release 2026.12.16**) |
+| Connected | The managed connection is up | **Focus** (switch to a pane on that host, when one is open), **Open Pane** and **Forwards** (**Not in release 2026.12.16**) |
 | Connecting | You asked for a managed connection and it has not answered | **Open Pane** (**Not in release 2026.12.16**) |
 | Lost | The managed connection was up and its transport is gone | **Reconnect**, **Open Pane** (**Not in release 2026.12.16**) |
 | Host key rejected | The managed connection rejected a host key. Nothing was trusted | **Retry**, **Open Pane** (**Not in release 2026.12.16**) |
@@ -87,7 +87,7 @@ Save the SSH hostname and account you already use. Replace the example values wi
 seyal --ctl host.add '{"label":"Project server","host":"build.example.com","user":"alice"}'
 ```
 
-The reply carries a `host_id` such as `h1`. Add `"port"`, `"identity_file"` or `"forward_agent":true` when you need them. For a saved-host pane, `forward_agent` controls agent forwarding. False (the default) passes `-a`, even if SSH config says `ForwardAgent yes`. True passes `-A`. Other applicable SSH config settings still apply. (**Not in release 2026.12.16**) Saving a host connects to nothing and trusts nothing. `host.list` shows saved hosts and their last known state without touching the network.
+The reply carries a `host_id` such as `h1`. Add `"port"`, `"identity_file"` or `"forward_agent":true` when you need them. Add `"identities_only":true` to offer that host only the key files you name (SSH's `IdentitiesOnly`), not every key loaded in your agent. (**Not in release 2026.12.16**) For a saved-host pane, `forward_agent` controls agent forwarding. False (the default) passes `-a`, even if SSH config says `ForwardAgent yes`. True passes `-A`. Other applicable SSH config settings still apply. (**Not in release 2026.12.16**) Saving a host connects to nothing and trusts nothing. `host.list` shows saved hosts and their last known state without touching the network.
 
 ### Import hosts from your SSH config
 
@@ -153,6 +153,17 @@ Use `host.connect` to reconnect after a drop. When you finish, `seyal --ctl host
 
 Seyal runs a command on a remote machine only when you, or an agent you granted that host, ask for it. That means `host.check`, `host.exec`, `host.api`, `host.ports`, a copy or one of the `remote.*` command actions, or an action that you point at a saved host and that calls one of those, such as `files.list` with a `host_id`. Connecting, checking status, listing hosts, opening or closing a forward and opening the Connections popover run no remote command. A saved-host pane opens only your login shell. The remote shell history holds only what you type there. On a host saved with `"managed_control":false`, `host.connect` first checks whether your own connection sharing (see below) is already up for the host. If it isn't, it signs in and closes the connection again. That proves the key and host trust work, without running a command. The full list of commands is on [What Seyal protects](/configure/security/#what-seyal-runs-on-your-machines). (**Not in release 2026.12.16**)
 
+### See what ran
+
+Seyal keeps a record of each remote action call on this computer: when it ran, who asked (you, or the agent grant that asked), the host, the exact command, API method or copied paths, and how it ended. It never records command output or what you type in a pane. It masks text shaped like a credential (`password=…`, `token: …`, common API key formats). A secret passed another way, such as a bare command-line argument, is not recognised, so keep secrets out of remote commands. Opening a saved-host pane and opening or closing a forward (`forward.open`, `forward.socket`, `forward.close`) are recorded too. When Seyal closes a forward because the agent grant that opened it ended, the entry names the grant and the reason (`"kind":"system","reason":"grant_ended"`). Connecting, checking status and disconnecting are not recorded. A call that fails, for example for an unknown host, is still recorded with its error. A call that Seyal refused before it ran (missing permission) is not.
+
+```sh
+seyal --ctl activity.remote_list '{"host_id":"HOST_ID","limit":20}'
+seyal --ctl activity.remote_export '{"since":1796083200000}'
+```
+
+`activity.remote_list` shows the newest entries first. Filter by `host_id` (saved hosts; `remote.*` calls to an ssh destination carry `host` instead), by `caller` (`"person"`, `"agent"` or a grant id, which also matches calls you approved for that grant) and by `since` (milliseconds). If Seyal could not write an entry, the reply says so in `write_error`. `activity.remote_export` returns JSON Lines a page at a time: pass the reply's `next` as `after` until it is `null`. An agent grant limited to some hosts or panes cannot read the record. The record stays on this computer in `remote-activity.jsonl` in Seyal's app data, readable only by you. It is kept to `remote.activity_max_bytes` and `remote.activity_max_days`, and the oldest entries go first. If a crash cuts the last line, the readable entries still show and the reply counts the unreadable lines as `damaged`. (**Not in release 2026.12.16**)
+
 ### Share one sign-in across panes
 
 Seyal does not hold a connection for saved-host panes. Each pane runs your `ssh`, so your own SSH config decides whether panes share a connection. To sign in once (for example, one MFA prompt) and reuse it for later panes to the same host, turn on connection sharing for that host in `~/.ssh/config`:
@@ -165,6 +176,62 @@ Host build.example.com
 ```
 
 The first pane signs in and later panes reuse its connection until `ControlPersist` runs out. End it early with `ssh -O exit build.example.com`. Keep the `ControlPath` short: a Unix socket path must stay under about 100 characters. (**Not in release 2026.12.16**)
+## Environment labels and protected targets
+
+The development branch labels a pane with the environment it works on and protects the ones that matter. (**Not in release 2026.12.16**)
+
+- **Labels.** Seyal ships `dev`, `staging` and `prod`. Give a saved host its own label with `"environment":"prod"` in `host.add` or `host.edit`, or label whole groups and Kubernetes contexts in your configuration file. The pane header and the tab's row in the sidebar show the label in its colour with its name. An SSH pane on the same destination as a saved host takes that host's label.
+- **Protected targets.** Only `prod` is protected out of the box. A protected pane shows a lock with its label, and the word **Protected** in its header where there is room. There, a paste of several lines always asks first and names the label, even inside a program that takes pasted text as data. Turning broadcast on in a tab with a protected pane, or adding one to a broadcast, opens a check that names each protected pane. Typing is never intercepted, and a single line pastes as usual.
+- **Agents.** An agent's or token's input and commands on a protected pane or host, including prompts and keys sent to an agent that runs in one, are refused with `protected_target`, unless you issued its grant with `"protected":true` (for example `seyal --ctl token.issue '{"label":"release agent","kind":"agent","subject":"release","scopes":["read","input","control"],"ttl_secs":3600,"protected":true}'`). A pane's own agent can still work in its own pane. Such an agent or token cannot turn broadcast on over a protected pane either.
+- **One switch.** Turn all of this off under **Settings > General > Connections > Protect production targets** (`connections.protection`); the labels still show.
+
+```toml
+[environments.prod]
+display = "Production"
+groups = ["Production"]
+contexts = ["prod-eu"]
+
+[environments.dr]
+color = "#225588"
+protected = true
+```
+
+A table with a bad value is left out whole and listed by `seyal --ctl config check`. See the [Connections settings](/configure/config-reference/#connections).
+
+## SSH keys
+
+Seyal has no key store, and it never stores a private key or a passphrase. Your keys stay where they already are: key files in `~/.ssh`, your SSH agent (including a password manager's or a hardware key's agent), the macOS Keychain through `ssh-add --apple-use-keychain`, and your kubeconfig for Kubernetes. Seyal shows them and runs your own `ssh-keygen` and `ssh-add` for you. (**Not in release 2026.12.16**)
+
+Open the Connections popover and choose **SSH Keys…** to see:
+
+- each key pair in your key folder, with its type, fingerprint and comment;
+- whether the key has a passphrase and whether an agent holds it;
+- which saved hosts would offer it.
+
+**Create SSH Key…** opens a pane running `ssh-keygen` for a new Ed25519 key, and you type the passphrase there. **Add to Agent** (on a Mac, **Add to Agent and Keychain**) opens a pane running `ssh-add` for a key. On a Mac it also saves the passphrase in your Keychain. You type a passphrase into the tool itself: Seyal never reads, keeps or logs it. (**Not in release 2026.12.16**)
+
+The same actions work from the CLI or an agent:
+
+```sh
+seyal --ctl sshkey.list
+seyal --ctl sshkey.generate '{"comment":"laptop","pane":"PANE_ID","placement":"split"}'
+seyal --ctl sshkey.add_to_agent '{"file":"~/.ssh/id_ed25519","pane":"PANE_ID","placement":"split"}'
+```
+
+- `sshkey.generate` refuses a file that already exists, or whose `.pub` exists. Without `file` it picks the first free name: `id_ed25519`, then `id_ed25519_2`, and so on.
+- `type` can be `ed25519` (the default), `ecdsa` or `rsa`, with `bits` for the last two.
+- `keychain:true` on `sshkey.add_to_agent` works on macOS only.
+
+(**Not in release 2026.12.16**)
+
+Listing keys runs only programs on this computer, and nothing in the background. It starts no new program after 20 seconds and marks the listing `incomplete`:
+
+- `ssh-keygen -l` reads each `.pub` file.
+- `ssh-keygen -y` with an empty passphrase tells whether a private key has one. Seyal discards its output and never opens the private key file itself.
+- `ssh-add -l` asks your agent which keys it holds.
+- `ssh -G` prints what your SSH config gives each saved host, without connecting. Like any `ssh` run, it still runs a `Match exec` command in your config.
+
+The agent is the one in `SSH_AUTH_SOCK`, plus any `IdentityAgent` socket your SSH config names for a saved host (an external agent). Seyal lists keys from `~/.ssh` unless you set `remote.ssh_key_dir` to another absolute path or one starting with `~/`. Set `remote.ssh_keygen_path` and `remote.ssh_add_path` to use other programs. (**Not in release 2026.12.16**)
 
 ## Preview a service on that machine
 
@@ -177,6 +244,35 @@ seyal --ctl forward.list '{"host_id":"HOST_ID"}'
 ```
 
 Close the forward with `forward.close` and its returned `forward_id`. For file transfers, `host.copy_to` and `host.copy_from` verify the copy and require an explicit choice to overwrite. If the host has a compatible Seyal runtime, use `host.api` to call supported actions there.
+
+### Save forwards and a SOCKS proxy
+
+(**Not in release 2026.12.16**) A saved host can keep forward rules, so a port you use every day opens with one press, or opens by itself when the host connects. There are three kinds:
+
+| Kind | `kind` | What it does |
+|---|---|---|
+| Local | `local` | A port on this machine reaches `target_host:target_port` as the remote machine sees it |
+| SOCKS | `dynamic` | A SOCKS proxy on this machine; connections through it leave from the remote machine |
+| Remote | `reverse` | A port on the remote machine reaches `target_host:target_port` on this machine |
+
+In the Connections popover, a connected saved host, or one with rules, offers **Forwards**. Its view lists each rule and each open forward with its state: open, failed with the reason, or closed. Up and Down choose a row, Left and Right choose its action, Enter runs it and Esc goes back to the hosts. A closed rule offers **Open** while the host is connected, plus **Edit** and **Remove**. An open forward offers **Close**. A local forward also offers **Browser**, which opens `http://127.0.0.1:PORT/` in your browser only when you choose it. **Add Forward…** saves a new rule. While forwards are open on any saved host, the host chip shows how many in all.
+
+From a terminal:
+
+```sh
+seyal --ctl forward.rule_add '{"host_id":"HOST_ID","kind":"dynamic","listen_port":1080,"label":"proxy","auto_start":true}'
+seyal --ctl forward.rule_list '{"host_id":"HOST_ID"}'
+seyal --ctl forward.open '{"host_id":"HOST_ID","rule_id":"r1"}'
+seyal --ctl forward.open '{"host_id":"HOST_ID","direction":"dynamic","listen_port":1081}'
+```
+
+Point a browser or `curl --socks5-hostname 127.0.0.1:1080` at the proxy. `forward.rule_edit` changes a rule; an open forward keeps its old settings until it is opened again. `forward.rule_remove` deletes a rule and closes its forward. A host keeps at most 16 rules. They are stored in `hosts.json` with the host and hold no secrets.
+
+Rules marked `auto_start` open when `host.connect` brings up a managed connection, and the `host.connect` reply lists each one's result. A rule that cannot open stays closed and reports why, and the connection still succeeds. `host.disconnect` closes every forward on the host. Local and SOCKS forwards listen on this machine's loopback address, and a Remote forward on the remote machine's; listening on every interface (`expose`) needs the `approve` scope.
+
+Before asking ssh for a forward, Seyal checks the local port. If it is taken, the call fails with `port_in_use` and names the holder, either another Seyal forward or the process and its pid, and nothing opens. The same host, kind and port asked twice is `conflict`. `forward.list` lists what is open, and `"include_ended":true` adds the most recent forwards that closed or failed, with the reason.
+
+Forwards ride the host's managed ssh connection and run no command on the remote machine. If Seyal ends without closing them, for example after a crash, the next start cancels them through the old connection. `forward.list` with `include_ended` reports each one with the reason `stale_after_restart`. Revoking an agent's grant closes the forwards that agent opened, including ones it opened from a rule; forwards you opened stay open.
 
 **Not in release 2026.12.16.** A call made with a token keeps that token's limits on the other machine. It holds the same scopes there and can run only the action you named. If the token is limited to some sessions, panes or hosts here, it reaches none on the other machine. A token also cannot use the other machine's clipboard, erase its timeline or change its key bindings. Update Seyal on both machines: an older one answers such a call with `missing_feature` and runs nothing. Calls you make yourself from the window or a terminal outside Seyal work with either version.
 

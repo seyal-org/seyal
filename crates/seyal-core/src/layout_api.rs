@@ -644,11 +644,19 @@ impl Runtime {
                 .and_then(|s| s.cwd.clone())
                 .unwrap_or_default();
             let cwd_base = cwd.rsplit('/').next().unwrap_or("").to_string();
-            let host = meta
-                .get(&p.session)
+            // An unknown location is never "local" (#431).
+            let md = meta.get(&p.session);
+            let host = md
                 .and_then(|m| m.saved_host_label.clone().or_else(|| m.host.clone()))
                 .or_else(|| p.saved_host.as_ref().map(|saved| saved.label.clone()))
-                .unwrap_or_else(|| "local".into());
+                .unwrap_or_else(|| {
+                    if md.is_none_or(|m| m.endpoint_unknown) {
+                        "unknown"
+                    } else {
+                        "local"
+                    }
+                    .into()
+                });
             let (text, source) = match (&p.title_override, template.as_str()) {
                 (Some(t), _) => (t.clone(), "manual"),
                 (None, tpl) => {

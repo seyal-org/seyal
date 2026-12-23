@@ -529,11 +529,7 @@ impl App {
                             self.appearance.show_status,
                         )
                     });
-                    let process = match (process, metadata.and_then(|row| row.inference_note())) {
-                        (Some(process), Some(note)) => Some(format!("{process}. {note}")),
-                        (None, note) => note,
-                        (process, None) => process,
-                    };
+                    let process = super::environment_tag::describe(process, metadata);
                     match self.pane_location(metadata) {
                         Some(place) => {
                             let at = if place.historical {

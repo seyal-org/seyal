@@ -21,13 +21,13 @@ pub const SPECS: &[ActionSpec] = &[
         "host.add",
         "Save a validated host profile (explicit host id afterwards; never falls back to local)",
         "control",
-        "{label, host, user?, port?, identity_file?, proxy_jump?, forward_agent?=false, keepalive_secs?=15|null, managed_control?=true, group?, tags?:[string], favorite?=false}",
+        "{label, host, user?, port?, identity_file?, proxy_jump?, forward_agent?=false, keepalive_secs?=15|null, managed_control?=true, group?, tags?:[string], favorite?=false, environment?, identities_only?=false}",
     ),
     spec(
         "host.edit",
         "Edit a profile; a live connection is dropped if connection fields change",
         "control",
-        "{host_id, label?, host?, user?, port?, identity_file?, proxy_jump?, forward_agent?, keepalive_secs?, managed_control?, group?|null, tags?:[string], favorite?}",
+        "{host_id, label?, host?, user?, port?, identity_file?, proxy_jump?, forward_agent?, keepalive_secs?, managed_control?, group?|null, tags?:[string], favorite?, environment?|null, identities_only?}",
     ),
     spec(
         "host.remove",
@@ -40,6 +40,12 @@ pub const SPECS: &[ActionSpec] = &[
         "Saved hosts with their last known connection state, group, tags, favorite and last opened time (no network access); every filter given must match",
         "read",
         "{group?, tag?, favorite?:bool, text?}",
+    ),
+    spec(
+        "connections.environments",
+        "Environment labels (CONN-004) as they apply now: name, display, colour, whether the label is protected (`label_protected`) and whether that protection is on (`protected`, off when `connections.protection` is), with the host groups and Kubernetes contexts each label is assigned. Read from the config file's [environments.<name>] tables over the shipped dev, staging and prod; contacts nothing",
+        "read",
+        "{}",
     ),
     spec(
         "remote.open_session",
@@ -97,9 +103,33 @@ pub const SPECS: &[ActionSpec] = &[
     ),
     spec(
         "forward.open",
-        "Open a local (-L) or reverse (-R) forward over the host connection; loopback unless expose:true",
+        "Open a local (-L), reverse (-R) or dynamic SOCKS (-D) forward over the host connection, or a saved rule by rule_id (then give no other forward fields); without rule_id, direction and listen_port are required, and target_port unless dynamic. Loopback unless expose:true. The local port is checked first: a taken one is port_in_use, naming the holder when known",
         "control",
-        "{host_id, direction:'local'|'reverse', listen_port, target_port, target_host?='127.0.0.1', expose?=false}",
+        "{host_id, direction?:'local'|'reverse'|'dynamic', listen_port?, target_port?, target_host?='127.0.0.1', expose?=false, rule_id?}",
+    ),
+    spec(
+        "forward.rule_add",
+        "Save a forward rule on a host (local -L, reverse -R or dynamic SOCKS -D; loopback unless expose:true, which needs the approve scope). auto_start rules open when the host is connected with host.connect",
+        "control",
+        "{host_id, kind:'local'|'reverse'|'dynamic', listen_port, target_host?='127.0.0.1', target_port?, label?, auto_start?=false, expose?=false}",
+    ),
+    spec(
+        "forward.rule_edit",
+        "Change a saved forward rule; an open forward keeps its settings until reopened. label, target_host and target_port take null to clear",
+        "control",
+        "{host_id, rule_id, kind?, listen_port?, target_host?, target_port?, label?, auto_start?, expose?}",
+    ),
+    spec(
+        "forward.rule_remove",
+        "Delete a saved forward rule and close its open forward",
+        "control",
+        "{host_id, rule_id}",
+    ),
+    spec(
+        "forward.rule_list",
+        "A host's saved forward rules with their state: open (forward_id), failed (last_error) or closed (no network access)",
+        "read",
+        "{host_id}",
     ),
     spec(
         "forward.socket",
@@ -109,9 +139,9 @@ pub const SPECS: &[ActionSpec] = &[
     ),
     spec(
         "forward.list",
-        "Open forwards with owner and exposure",
+        "Open forwards with owner (opened_by), rule and exposure; include_ended adds the ones that lately closed or failed, with the reason and last error",
         "read",
-        "{host_id?}",
+        "{host_id?, include_ended?=false}",
     ),
     spec(
         "forward.close",
@@ -145,9 +175,9 @@ pub const SPECS: &[ActionSpec] = &[
     ),
     spec(
         "token.issue",
-        "Issue a scoped, expiring device/agent token (secret shown once, stored hashed). With profile (mcp|agent_hook|plugin) the grant is limited to the profile's resolved actions, and without confirm:true only previews them",
+        "Issue a scoped, expiring device/agent token (secret shown once, stored hashed). With profile (mcp|agent_hook|plugin) the grant is limited to the profile's resolved actions, and without confirm:true only previews them. protected:true lets it send input to and run commands on protected targets (CONN-004); without it those are refused with protected_target",
         "approve",
-        "{label, kind:'device'|'agent', subject, scopes?:[read|input|task|control], sessions?:[id], panes?:[id], hosts?:[id], ttl_secs, profile?:mcp|agent_hook|plugin, actions?:[remote.open_session], single_use?:bool, confirm?:bool, digest?, clipboard?:[read|write]}",
+        "{label, kind:'device'|'agent', subject, scopes?:[read|input|task|control], sessions?:[id], panes?:[id], hosts?:[id], ttl_secs, profile?:mcp|agent_hook|plugin, actions?:[remote.open_session], single_use?:bool, confirm?:bool, digest?, clipboard?:[read|write], protected?:bool}",
     ),
     spec("token.list", "Tokens (no secrets)", "approve", "{}"),
     // OpenSSH config import and export (#447).
@@ -163,7 +193,38 @@ pub const SPECS: &[ActionSpec] = &[
         "control",
         "{host_ids?:[id], path?}",
     ),
+    spec(
+        "activity.remote_list",
+        "The local record of remote activity, newest first: who asked (person or agent grant), host, the exact command, API method or transfer paths (credentials masked), outcome, bytes and idempotency key. Never output or pane input. Reports unreadable lines as damaged",
+        "read",
+        "{host_id?, caller?:'person'|'agent'|<grant id>, since?:ms, limit?=100}",
+    ),
+    spec(
+        "activity.remote_export",
+        "The local record of remote activity as JSON Lines, oldest first, one page per call: pass the reply's next as after for the next page (null when done)",
+        "read",
+        "{host_id?, caller?:'person'|'agent'|<grant id>, since?:ms, after?:seq}",
+    ),
     spec("token.revoke", "Revoke a token", "approve", "{token_id}"),
+    // ---- SSH keys (CONN-010): local tools only; Seyal never stores or reads a private key.
+    spec(
+        "sshkey.list",
+        "SSH key pairs in the key folder (type, bits, fingerprint, comment, passphrase set or not), the agents that hold them and the saved hosts that offer them (from the local ssh -G). Runs only local tools and no remote command; ssh -G connects to nothing, though a `Match exec` line in your ssh config still runs",
+        "read",
+        "{}",
+    ),
+    spec(
+        "sshkey.generate",
+        "Open a pane running the user's ssh-keygen, where the person types the passphrase. Refuses an existing file; without file, the first free id_<type>[_n] in the key folder",
+        "control",
+        "{file?, type?:'ed25519'|'ecdsa'|'rsa'=ed25519, bits?, comment?, pane, placement:'split'|'new_tab', dir?:'right'|'down'}",
+    ),
+    spec(
+        "sshkey.add_to_agent",
+        "Open a pane running the user's ssh-add for a key file, where the person types the passphrase; keychain:true also stores it in the macOS Keychain",
+        "control",
+        "{file, keychain?:bool, pane, placement:'split'|'new_tab', dir?:'right'|'down'}",
+    ),
 ];
 
 pub fn handles(m: &str) -> bool {

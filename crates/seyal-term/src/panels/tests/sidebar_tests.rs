@@ -273,6 +273,7 @@ fn a_tab_row_draws_its_process_tile_with_a_status_dot_and_a_word() {
         directory: Some("~/api".into()),
         process: process.map(str::to_owned),
         tile: None,
+        environment: None,
     };
     let text_of = |tab: &navigator::TabRow| {
         let mut scene = UiScene::default();
@@ -305,6 +306,18 @@ fn a_tab_row_draws_its_process_tile_with_a_status_dot_and_a_word() {
         !unknown.iter().any(|t| t == ">_"),
         "no text monogram on the neutral tile: {unknown:?}"
     );
+    // CONN-004: a labelled tab carries its environment badge, compact: no "Protected" word.
+    let mut labelled = tab(Some("ssh"), None);
+    labelled.environment = Some(crate::app::environment_tag::EnvTag {
+        name: "prod".into(),
+        display: "prod".into(),
+        color: None,
+        protected: true,
+    });
+    let words = text_of(&labelled);
+    assert!(words.contains(&"prod".to_owned()), "{words:?}");
+    assert!(words.contains(&"api".to_owned()), "{words:?}");
+    assert!(!words.iter().any(|t| t.contains("Protected")), "{words:?}");
 }
 
 #[test]
@@ -324,6 +337,7 @@ fn the_tab_subtitle_is_the_tilde_path_elided_from_the_start_then_the_program() {
         directory: Some("~/code/a/very/deep/path/seyal".into()),
         process: Some("/usr/bin/cargo".into()),
         tile: None,
+        environment: None,
     };
     assert_eq!(
         draw::tab_subtitle(&tab, &appearance).as_deref(),
@@ -381,6 +395,7 @@ fn plain_tab(panes: usize, status: Option<Status>) -> navigator::TabRow {
         directory: Some("~/api".into()),
         process: Some("cargo".into()),
         tile: None,
+        environment: None,
     }
 }
 
@@ -899,6 +914,7 @@ fn a_tab_row_shows_the_resolved_tile_and_never_a_command_line() {
         directory: Some("~/work".into()),
         process: Some("uv".into()),
         tile: tile.map(str::to_owned),
+        environment: None,
     };
     let draw_with = |tab: &navigator::TabRow| {
         let mut scene = UiScene::default();
