@@ -421,3 +421,43 @@ pub fn random_hex(bytes: usize) -> std::io::Result<String> {
     std::fs::File::open("/dev/urandom")?.read_exact(&mut b)?;
     Ok(b.iter().map(|x| format!("{x:02x}")).collect())
 }
+
+#[cfg(test)]
+mod secret_tests {
+    use serde_json::json;
+
+    #[test]
+    fn secrets_are_compared_in_constant_time_and_a_lookup_checks_every_grant() {
+        use crate::private::ct_eq;
+        assert!(ct_eq(b"", b""));
+        assert!(ct_eq(b"abc", b"abc"));
+        assert!(!ct_eq(b"abc", b"abd"));
+        assert!(!ct_eq(b"abc", b"ab"));
+        assert!(!ct_eq(b"abc", b"abcd"));
+    }
+
+    #[test]
+    fn without_system_randomness_no_token_is_issued_and_none_is_accepted_empty() {
+        crate::private::FAIL_RANDOM.with(|f| f.set(true));
+        let rt = crate::runtime::Runtime::new();
+        let e = rt
+            .call(
+                "token.issue",
+                json!({"label": "x", "kind": "agent", "subject": "x", "scopes": ["read"], "ttl_secs": 60}),
+            )
+            .unwrap_err();
+        assert_eq!(e.code, "internal", "{}", e.message);
+        assert!(crate::agents::random_token().is_err());
+        // A record that has no token matches nothing, not even an empty presentation.
+        assert!(!crate::agents::token_matches("", ""));
+        let started = rt.call(
+            "agent.start",
+            json!({"name": "norand", "argv": ["/bin/sh", "-c", "sleep 5"]}),
+        );
+        crate::private::FAIL_RANDOM.with(|f| f.set(false));
+        let e = started.unwrap_err();
+        assert_eq!(e.code, "internal", "{}", e.message);
+        assert!(e.message.contains("randomness"), "{}", e.message);
+        let _ = rt.shutdown(std::time::Duration::from_secs(1));
+    }
+}

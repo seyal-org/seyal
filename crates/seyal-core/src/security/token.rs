@@ -619,16 +619,12 @@ impl Tokens {
         self.check(secret, None).cloned()
     }
 
-    /// The grant holding this secret hash. Every grant is compared, each in constant time, so the
-    /// time taken does not say how much of a guess matched.
+    /// The grant holding this secret hash, every grant compared in constant time.
     fn find_hash(&self, h: &str) -> Option<&Grant> {
-        self.items.iter().fold(None, |found, g| {
-            if crate::private::ct_eq(g.hash.as_bytes(), h.as_bytes()) {
-                Some(g)
-            } else {
-                found
-            }
-        })
+        let eq = |g: &&Grant| crate::private::ct_eq(g.hash.as_bytes(), h.as_bytes());
+        self.items
+            .iter()
+            .fold(None, |f, g| if eq(&g) { Some(g) } else { f })
     }
 
     fn check(&self, secret: &str, subject: Option<&str>) -> Result<&Grant, (String, String)> {
@@ -664,14 +660,10 @@ impl Tokens {
         secret: &str,
         subject: Option<&str>,
     ) -> Result<Grant, (String, String)> {
-        let h = hash(secret);
         let g = self.check(secret, subject)?.clone();
+        // The matched grant's own stored hash: nothing a caller supplied is compared here.
         if g.single_use
-            && let Some(i) = self
-                .items
-                .iter()
-                .position(|x| crate::private::ct_eq(x.hash.as_bytes(), h.as_bytes()))
-            && let Some(m) = self.items.get_mut(i)
+            && let Some(m) = self.items.iter_mut().find(|x| x.hash == g.hash)
         {
             m.used = true;
             // A use that cannot be recorded could be replayed after a restart: refuse this
@@ -1502,41 +1494,6 @@ mod tests {
             assert!(std::time::Instant::now() < until, "child was not reaped");
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        let _ = rt.shutdown(std::time::Duration::from_secs(1));
-    }
-
-    #[test]
-    fn secrets_are_compared_in_constant_time_and_a_lookup_checks_every_grant() {
-        use crate::private::ct_eq;
-        assert!(ct_eq(b"", b""));
-        assert!(ct_eq(b"abc", b"abc"));
-        assert!(!ct_eq(b"abc", b"abd"));
-        assert!(!ct_eq(b"abc", b"ab"));
-        assert!(!ct_eq(b"abc", b"abcd"));
-    }
-
-    #[test]
-    fn without_system_randomness_no_token_is_issued_and_none_is_accepted_empty() {
-        crate::private::FAIL_RANDOM.with(|f| f.set(true));
-        let rt = crate::runtime::Runtime::new();
-        let e = rt
-            .call(
-                "token.issue",
-                json!({"label": "x", "kind": "agent", "subject": "x", "scopes": ["read"], "ttl_secs": 60}),
-            )
-            .unwrap_err();
-        assert_eq!(e.code, "internal", "{}", e.message);
-        assert!(crate::agents::random_token().is_err());
-        // A record that has no token matches nothing, not even an empty presentation.
-        assert!(!crate::agents::token_matches("", ""));
-        let started = rt.call(
-            "agent.start",
-            json!({"name": "norand", "argv": ["/bin/sh", "-c", "sleep 5"]}),
-        );
-        crate::private::FAIL_RANDOM.with(|f| f.set(false));
-        let e = started.unwrap_err();
-        assert_eq!(e.code, "internal", "{}", e.message);
-        assert!(e.message.contains("randomness"), "{}", e.message);
         let _ = rt.shutdown(std::time::Duration::from_secs(1));
     }
 }
