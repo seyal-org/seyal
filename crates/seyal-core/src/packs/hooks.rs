@@ -18,7 +18,7 @@
 //! to the pack. They must not assume the Unix socket transport and receive a caller by reference
 //! so identity can grow without changing a signature.
 
-use std::{sync::Arc, time::Duration};
+use std::{any::Any, path::PathBuf, sync::Arc, time::Duration};
 
 use serde_json::Value;
 
@@ -27,13 +27,27 @@ use crate::{
     access::Caller,
     proto::ErrorBody,
     proto::Event,
-    runtime::{CallResult, Runtime, err},
+    runtime::{CallResult, Runtime, err, state::PaneOrigin},
 };
+
+/// What a pack's stores say about themselves, for `core.health`: lock poisoned, frozen (with
+/// the reason) or the last save failed (with the error kind). Names are the store names core
+/// already reports (`hosts`).
+#[derive(Default)]
+pub(crate) struct StoreStatus {
+    pub poisoned: Vec<&'static str>,
+    pub frozen: Vec<(&'static str, String)>,
+    pub failing: Vec<(&'static str, String)>,
+}
+
+/// One broadcast group: its key, what to show for it, and a detail that tells two groups with one
+/// shown name apart.
+pub(crate) type BroadcastGroup = (String, (String, Option<String>));
 
 /// What a pack gives core. Every method defaults to doing nothing. `freeze`, `rollback`, `repair`
 /// and `get` have no core call site yet: each arrives with the first pack that needs it.
 #[allow(dead_code)]
-pub(crate) trait PackHooks: std::any::Any + Send + Sync {
+pub(crate) trait PackHooks: Any + Send + Sync {
     /// The pack id in [`super::PACKS`].
     fn id(&self) -> &'static str;
     /// Typed access to the pack's own state, for its tests and nothing else (core never downcasts).
@@ -71,8 +85,26 @@ pub(crate) trait PackHooks: std::any::Any + Send + Sync {
     fn flush(&self) {}
     /// Write again what an earlier failed save left in memory.
     fn retry_saves(&self) {}
-    /// Repair its stores.
-    fn repair(&self) -> Option<Value> {
+    /// Make its poisoned locks usable again; names the ones that were poisoned.
+    fn repair(&self) -> Vec<&'static str> {
+        Vec::new()
+    }
+    /// The state of its stores for `core.health` (loads them if they are not loaded yet).
+    fn store_status(&self) -> StoreStatus {
+        StoreStatus::default()
+    }
+    /// Stores that dropped a change because they are frozen, once each: (store, reason). Never
+    /// loads a store that is not loaded.
+    fn take_dropped_changes(&self) -> Vec<(&'static str, String)> {
+        Vec::new()
+    }
+    /// How a pane this pack launched is grouped when text is broadcast to several panes at once.
+    /// `host` is the machine the session runs on. `None`: no opinion (core groups by machine).
+    fn broadcast_target(
+        &self,
+        _origin: &PaneOrigin,
+        _host: Option<&str>,
+    ) -> Option<BroadcastGroup> {
         None
     }
     /// Stop writing its stores (state lock, handoff).
@@ -122,10 +154,11 @@ pub(crate) trait PackHooks: std::any::Any + Send + Sync {
 pub(crate) struct PackRegistry(Vec<Arc<dyn PackHooks>>);
 
 /// Every pack that has been moved onto hooks. Add one line per migrated pack.
-pub(crate) fn builtin(data_dir: Option<std::path::PathBuf>) -> PackRegistry {
+pub(crate) fn builtin(state_dir: Option<PathBuf>) -> PackRegistry {
     PackRegistry(vec![
         Arc::new(super::browser::BrowserPack::default()),
-        Arc::new(super::plugins::PluginsPack::new(data_dir)),
+        Arc::new(super::remote::RemotePack::new(state_dir.clone())),
+        Arc::new(super::plugins::PluginsPack::new(state_dir)),
         Arc::new(super::automation::AutomationPack::default()),
     ])
 }
@@ -135,12 +168,10 @@ impl PackRegistry {
         self.0.iter().find(|h| h.id() == id)
     }
 
-    /// The registered pack of concrete type `T`, for the one place core needs its typed state.
-    pub(crate) fn typed<T: 'static>(&self) -> Option<&T> {
-        self.0.iter().find_map(|h| {
-            let any: &dyn std::any::Any = h.as_ref();
-            any.downcast_ref::<T>()
-        })
+    /// The registered pack `id` as its own type (a pack's own code reaching its own state).
+    pub(crate) fn typed<T: PackHooks>(&self, id: &str) -> Option<&T> {
+        let hooks: &dyn Any = &**self.get(id)?;
+        hooks.downcast_ref::<T>()
     }
 
     /// The packs that are on, as hooks.
@@ -268,5 +299,46 @@ impl PackRegistry {
         // `disabled` for a pack that is off (a plugin action must not read as unknown).
         let _ = rt;
         self.0.iter().find_map(|h| h.action_scope(caller, action))
+    }
+}
+
+impl PackRegistry {
+    /// Poisoned locks of every pack that is on, made usable again.
+    pub(crate) fn repair(&self, rt: &Runtime) -> Vec<&'static str> {
+        self.on(rt).flat_map(|h| h.repair()).collect()
+    }
+
+    /// The store state of every pack that is on, in registration order.
+    pub(crate) fn store_status(&self, rt: &Runtime) -> StoreStatus {
+        let mut all = StoreStatus::default();
+        for h in self.on(rt) {
+            let s =
+                crate::runtime::state::contain(rt, h.id(), || h.store_status()).unwrap_or_default();
+            all.poisoned.extend(s.poisoned);
+            all.frozen.extend(s.frozen);
+            all.failing.extend(s.failing);
+        }
+        all
+    }
+
+    pub(crate) fn take_dropped_changes(&self, rt: &Runtime) -> Vec<(&'static str, String)> {
+        self.on(rt)
+            .flat_map(|h| {
+                crate::runtime::state::contain(rt, h.id(), || h.take_dropped_changes())
+                    .unwrap_or_default()
+            })
+            .collect()
+    }
+
+    /// How the pack that launched `origin` groups it for a broadcast (only while that pack is on).
+    pub(crate) fn broadcast_target(
+        &self,
+        rt: &Runtime,
+        origin: &PaneOrigin,
+        host: Option<&str>,
+    ) -> Option<BroadcastGroup> {
+        self.on(rt)
+            .find(|h| h.id() == origin.pack)
+            .and_then(|h| h.broadcast_target(origin, host))
     }
 }

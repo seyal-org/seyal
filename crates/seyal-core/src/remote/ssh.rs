@@ -282,6 +282,8 @@ pub(crate) mod tests {
             forward_agent: false,
             keepalive_secs: Some(20),
             managed_control: true,
+            uid: String::new(),
+            extra: Default::default(),
         }
     }
 

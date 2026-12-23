@@ -96,102 +96,6 @@ fn parse_key(name: &str) -> Option<Key> {
 }
 
 impl Runtime {
-    fn remote_call(self: &Arc<Self>, method: &str, p: Value) -> CallResult {
-        #[derive(Deserialize)]
-        struct Rm {
-            host: String,
-            command: Option<String>,
-            path: Option<String>,
-            text: Option<String>,
-            timeout_ms: Option<u64>,
-            cols: Option<u16>,
-            rows: Option<u16>,
-        }
-        let raw = p.clone();
-        let a: Rm = params(p)?;
-        let t = crate::pool::wait(a.timeout_ms, 30_000);
-        let need = |v: &Option<String>, n: &str| {
-            v.clone()
-                .ok_or_else(|| err("invalid_params", format!("missing {n}")))
-        };
-        let fail = |e: String| err("remote_failed", e);
-        match method {
-            "remote.exec" => {
-                let command = need(&a.command, "command")?;
-                self.check_remote_host(&a.host)?;
-                // Once per idempotency key (like host.exec): a link that drops or times out leaves
-                // the outcome uncertain and the command is not repeated.
-                let digest =
-                    crate::remote::op_digest(&format!("remote.exec\0{}", a.host), &command);
-                let (o, key) = self.run_keyed(&a.host, &raw, digest, || {
-                    crate::remote::settle_ssh(crate::remote::exec(&a.host, &command, t))
-                })?;
-                Ok(
-                    json!({"status": o.status, "stdout": String::from_utf8_lossy(&o.stdout), "stderr": o.stderr, "operation_key": key}),
-                )
-            }
-            "remote.read_file" => {
-                let b =
-                    crate::remote::read_file(&a.host, &need(&a.path, "path")?, t).map_err(fail)?;
-                if b.len() > crate::remote::READ_FILE_REPLY_MAX {
-                    return Err(err(
-                        "too_large",
-                        "the file is over 1 MiB; read part of it with remote.exec (head, tail, dd)",
-                    ));
-                }
-                Ok(
-                    json!({"text": String::from_utf8(b).map_err(|_| err("remote_failed", "file is not valid utf-8"))?}),
-                )
-            }
-            "remote.write_file" => {
-                let path = need(&a.path, "path")?;
-                let text = need(&a.text, "text")?;
-                self.check_remote_host(&a.host)?;
-                let digest = crate::remote::op_digest(
-                    &format!("remote.write_file\0{}\0{}", a.host, path),
-                    &crate::work::sha256_hex(text.as_bytes()),
-                );
-                self.run_keyed(&a.host, &raw, digest, || {
-                    let o = crate::remote::settle_ssh(crate::remote::write_file_run(
-                        &a.host,
-                        &path,
-                        text.as_bytes(),
-                        t,
-                    ))?;
-                    if o.status == Some(0) {
-                        return Ok(());
-                    }
-                    // The remote shell answered and the chain stopped: the target was not replaced.
-                    Err(crate::remote::KeyedErr::Forget(fail(
-                        if o.stderr.is_empty() {
-                            "write failed".into()
-                        } else {
-                            o.stderr
-                        },
-                    )))
-                })?;
-                Ok(Value::Null)
-            }
-            "remote.session" => {
-                let argv = crate::remote::session_argv(&a.host).map_err(fail)?;
-                let session = self.new_session_for_with_meta(
-                    &argv,
-                    a.cols,
-                    a.rows,
-                    None,
-                    &[],
-                    crate::pane_env::PaneRef::None,
-                    crate::runtime::state::SessMeta {
-                        host: Some(a.host.clone()),
-                        ..Default::default()
-                    },
-                )?;
-                Ok(json!({"session": session}))
-            }
-            other => Err(err("unknown_method", format!("no action {other}"))),
-        }
-    }
-
     /// The one execution boundary. Every request, from a connection, an embedded adapter, a
     /// worker, a schedule or a composed call, is authorized here against the caller it runs as (the
     /// embedding application when none) before parameters are read or anything runs, and so is every
@@ -616,10 +520,11 @@ impl Runtime {
             m if crate::bulk::handles(m) => self.bulk_call(p),
             m if m.starts_with("request.") || m == "attention.list" => self.request_call(m, p),
             m if crate::approvals::handles(m) => self.approval_call(m, p),
+            // Core actions that share the host table's file (`core.hello`, `core.auth`, `token.*`);
+            // the Remote pack's own `host.*` and `forward.*` are served by the pack above.
             m if crate::remote::hosts::handles(m) => self.remote_ext_call(m, p),
             m if crate::runtime::scripting::handles(m) => self.script_call(m, p),
             m if crate::runtime::families::handles(m) => self.more_call(m, p),
-            m if m.starts_with("remote.") => self.remote_call(m, p),
             m if m.starts_with("plugin.") => self.plugin_call(m, p),
             m if m.starts_with("settings.") || m == "font.resolve" => self.settings_call(m, p),
             m if crate::work_api::handles(m) => self.work_call(m, p),

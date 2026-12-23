@@ -121,9 +121,13 @@ impl PackHooks for PluginsPack {
 }
 
 impl Runtime {
+    #[expect(
+        clippy::expect_used,
+        reason = "`builtin` registers the pack when the runtime is built"
+    )]
     pub(crate) fn px_pack(&self) -> &PluginsPack {
         self.packs
-            .typed::<PluginsPack>()
+            .typed::<PluginsPack>("plugins")
             .expect("the plugins pack is registered by builtin()")
     }
 
