@@ -748,7 +748,7 @@ pub(super) const FAMILY_STATUS: &[&str] = &[
 ];
 
 /// Every name a `families` list may hold: the table's families and `protected` (CONN-004).
-pub const FAMILY_NAMES: &[&str] = &[
+pub(super) const FAMILY_NAMES: &[&str] = &[
     "exec",
     "open_pane",
     "forward",
