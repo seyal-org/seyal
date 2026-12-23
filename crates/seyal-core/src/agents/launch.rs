@@ -172,7 +172,7 @@ mod tests {
     fn every_built_in_launch_command_is_its_own_name() {
         let l = loaded();
         for k in [
-            "claude", "codex", "gemini", "opencode", "amp", "pi", "droid", "copilot",
+            "claude", "codex", "gemini", "opencode", "amp", "pi", "droid", "copilot", "bob",
         ] {
             assert_eq!(l.launch_command(k).unwrap(), s(&[k]).as_slice(), "{k}");
         }

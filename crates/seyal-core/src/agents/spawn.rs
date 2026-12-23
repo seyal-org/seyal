@@ -50,6 +50,7 @@ pub(crate) fn decided_by_spawn(method: &str) -> bool {
             | "agent.result"
             | "agent.delegation"
             | "agent.wait"
+            | "agent.await"
             | "approval.request"
             | "approval.status"
             | "approval.run"
@@ -156,6 +157,23 @@ impl Runtime {
                         Some(Ok(()))
                     }
                     _ => denied(format!("{method}: not your task")),
+                }
+            }
+            "agent.await" => {
+                // A pane awaits only the tasks it sent.
+                let ids = params["tasks"].as_array().cloned().unwrap_or_default();
+                let mine = !ids.is_empty()
+                    && ids.iter().all(|t| {
+                        t.as_str().is_some_and(|t| {
+                            self.x_inner(|i| {
+                                i.tasks.get(t).is_some_and(|k| k.parent_session == session)
+                            })
+                        })
+                    });
+                if mine {
+                    Some(Ok(()))
+                } else {
+                    denied("agent.await: only tasks you handed over".into())
                 }
             }
             "agent.wait" => {

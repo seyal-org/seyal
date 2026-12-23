@@ -730,7 +730,7 @@ fn input_from_a_restricted_caller_does_not_drop_the_resume_record() {
         (
             "grant",
             Caller {
-                remote_grant: true,
+                remote_grant: Some("remote:test".into()),
                 ..Caller::full()
             },
         ),

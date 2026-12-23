@@ -56,6 +56,7 @@ pub(crate) const NAMES: &[&str] = &[
     "agent.close_impact",
     "agent.handover",
     "agent.handovers",
+    "agent.await",
     "agent.result",
     // new
     "agent.label",

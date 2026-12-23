@@ -20,6 +20,10 @@ use super::{
 };
 use crate::runtime::{CallResult, Runtime, err};
 
+/// Per-result text in an `agent.await` reply: 16 tasks of this size fit one control frame. The
+/// full claimed text is `agent.handovers {task}`.
+const AWAIT_RESULT_BYTES: usize = 2048;
+
 /// How long a queued prompt waits for the target to become idle.
 const DEFAULT_DELIVERY_SECS: u64 = 600;
 
@@ -29,6 +33,7 @@ impl Runtime {
             "agent.handover" => self.x_handover(p),
             "agent.handovers" => self.x_handovers(p),
             "agent.result" => self.x_result(p),
+            "agent.await" => self.x_await(p),
             _ => return None,
         })
     }
@@ -368,6 +373,109 @@ impl Runtime {
                 .ok_or_else(|| err("not_found", format!("no handover {w}")));
         }
         Ok(json!(rows.into_iter().map(|r| r.1).collect::<Vec<_>>()))
+    }
+
+    /// The state of one task as an orchestrator needs it, correlated to the exact task: `done`
+    /// only when the receiver reported a result; an ended receiver without one is `orphaned`, never
+    /// done. `child_state` is the receiver's observed agent state, if it still exists.
+    fn task_status(
+        status: &str,
+        delivery: &str,
+        has_result: bool,
+        child_state: Option<&str>,
+    ) -> &'static str {
+        match (status, has_result, child_state) {
+            (_, true, _) | ("result_ready", ..) => "done",
+            ("undelivered", ..) => "undelivered",
+            ("closed", ..) => "orphaned",
+            (_, _, Some("done" | "failed")) | (_, _, None) => "orphaned",
+            (_, _, Some("blocked")) => "blocked",
+            ("queued", ..) => "queued",
+            _ if delivery == "queued" => "queued",
+            _ => "working",
+        }
+    }
+
+    /// `agent.await {tasks, mode?, timeout_ms?}`: blocks until `any` or `all` of the tasks reach
+    /// an outcome, or the timeout passes. Outcomes are `done`, `blocked`, `undelivered` and
+    /// `orphaned`; a blocked receiver returns at once, because only a person answers it. Results
+    /// are the receiver's own claim: labelled `claimed` and `untrusted`, bounded, never run. At
+    /// the timeout the unfinished tasks come back as `pending`, so the caller loops with short
+    /// calls.
+    fn x_await(self: &Arc<Self>, p: &Value) -> CallResult {
+        let ids: Vec<String> = p["tasks"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| x.as_str().map(String::from))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if ids.is_empty()
+            || ids.len() > 16
+            || ids.len() != p["tasks"].as_array().map_or(0, |a| a.len())
+        {
+            return Err(err("invalid_params", "tasks: 1 to 16 task ids"));
+        }
+        let all = match p["mode"].as_str().unwrap_or("all") {
+            "all" => true,
+            "any" => false,
+            _ => return Err(err("invalid_params", "mode is any or all")),
+        };
+        let timeout =
+            Duration::from_millis(p["timeout_ms"].as_u64().unwrap_or(60_000).min(600_000));
+        let known = self.x_inner(|i| ids.iter().all(|t| i.tasks.contains_key(t)));
+        if !known {
+            return Err(err("not_found", "no such task among tasks"));
+        }
+        let end = std::time::Instant::now() + timeout;
+        loop {
+            let mut done = vec![];
+            let mut pending = vec![];
+            for id in &ids {
+                let Some((child, status, delivery, result, from)) = self.x_inner(|i| {
+                    i.tasks.get(id).map(|t| {
+                        (
+                            t.child.clone(),
+                            t.status.clone(),
+                            t.delivery.clone(),
+                            t.result.clone(),
+                            t.parent.clone(),
+                        )
+                    })
+                }) else {
+                    return Err(err("not_found", format!("task {id} is gone")));
+                };
+                let child_state = self
+                    .x_state(&child)
+                    .ok()
+                    .and_then(|(v, _)| v["state"].as_str().map(String::from));
+                let outcome =
+                    Self::task_status(&status, &delivery, result.is_some(), child_state.as_deref());
+                let row = json!({"task": id, "from": from, "to": child, "status": outcome,
+                    "result": result.as_ref().map(|(r, at)| json!({"text": sanitize(r, AWAIT_RESULT_BYTES, true), "truncated": r.len() > AWAIT_RESULT_BYTES, "at_ms": at, "source": "claimed", "untrusted": true})),
+                    "now": {"state": child_state},
+                    "next": (outcome == "blocked").then(|| format!("a person answers it: agent.blocked {{agent:{child}}}, then agent.answer"))});
+                if matches!(outcome, "done" | "blocked" | "undelivered" | "orphaned") {
+                    done.push(row);
+                } else {
+                    pending.push(row);
+                }
+            }
+            let blocked = done.iter().any(|r| r["status"] == "blocked");
+            let finished = if all {
+                pending.is_empty()
+            } else {
+                !done.is_empty()
+            };
+            if finished || blocked || std::time::Instant::now() >= end {
+                return Ok(
+                    json!({"done": done, "pending": pending, "timed_out": !finished && !blocked,
+                    "note": "a result is the receiver's claim, not evidence; done means it reported, not that the work is correct"}),
+                );
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
 
     /// `agent.result`: the receiver of a task reports back. Same as `agent.delegation_result`,

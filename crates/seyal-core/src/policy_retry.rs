@@ -29,6 +29,7 @@ pub(super) const IDEMPOTENCY: &[(Idempotency, &[&str])] = &[
             "activity.remote_list",
             "activity.state",
             "adapter.get",
+            "agent.await",
             "agent.auto_detect",
             "agent.blocked",
             "agent.children",
@@ -603,6 +604,7 @@ pub(super) const IDEMPOTENCY: &[(Idempotency, &[&str])] = &[
 /// The call, its wait, or the delivery it arranges ends at the action's own time limit parameter.
 /// What it started may go on where the action says so (`session.run` stops waiting, not the command).
 pub(super) const DEADLINE: &[&str] = &[
+    "agent.await",
     "agent.cancel",
     "agent.handover",
     "agent.prompt",
