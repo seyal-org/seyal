@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use crate::{
     access,
     policy::{self, Effect, Idempotency, Sensitivity},
-    redact::scrub,
+    redact::scrub_json,
     runtime::{ACTIONS, Runtime},
 };
 
@@ -153,7 +153,7 @@ impl Runtime {
         params: &Value,
         approve_via: Option<Value>,
     ) -> Value {
-        let full = scrub(&params.to_string(), &self.redactions());
+        let full = scrub_json(params, &self.redactions());
         let truncated = full.chars().count() > MAX_PARAMS_CHARS;
         let exact = full.chars().take(MAX_PARAMS_CHARS).collect::<String>();
         let (asked_by, asker_label) = self.review_asker();

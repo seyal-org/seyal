@@ -3,19 +3,71 @@
 
 use std::sync::LazyLock;
 
-const KEYS: &[&str] = &[
+use serde_json::Value;
+
+/// Words that make a name a secret's name, in normalised form (lower case, `-` and space as `_`).
+/// The one rule both redactors use: the text one (`redact_line`) and the JSON one
+/// (`work::secret_key`), so `AWS_SECRET_ACCESS_KEY`, `x-api-key` and `--password x` are masked by both.
+const KEY_WORDS: &[&str] = &[
     "password",
     "passwd",
     "passphrase",
     "secret",
     "token",
     "api_key",
-    "api-key",
     "apikey",
     "authorization",
     "bearer",
-    "private key",
+    "private_key",
 ];
+
+/// Whether `name` (an environment variable, JSON key, flag or header) names a secret: it contains
+/// one of [`KEY_WORDS`].
+pub fn is_secret_key(name: &str) -> bool {
+    let n: String = name
+        .chars()
+        .map(|c| match c {
+            '-' | ' ' => '_',
+            c => c.to_ascii_lowercase(),
+        })
+        .collect();
+    KEY_WORDS.iter().any(|w| n.contains(w))
+}
+
+/// Where to cut `line` so a secret after a `name=` / `name:` or a bare `--flag value` is masked:
+/// the earliest such place, just after the separator or the flag.
+fn secret_cut(line: &str) -> Option<usize> {
+    let mut cut: Option<usize> = None;
+    let mut note = |at: usize| cut = Some(cut.map_or(at, |c: usize| c.min(at)));
+    for (i, c) in line.char_indices() {
+        if c != '=' && c != ':' {
+            continue;
+        }
+        let name = line[..i].trim_end_matches([' ', '"', '\'']);
+        let ident_start = name
+            .rfind(|ch: char| !(ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.')))
+            .map_or(0, |p| p + 1);
+        if is_secret_key(&name[ident_start..]) || name.to_ascii_lowercase().ends_with("private key")
+        {
+            note(i + 1);
+        }
+    }
+    // `--password hunter2`: the value is the next word.
+    let mut words = line.split_whitespace().peekable();
+    let mut at = 0;
+    while let Some(w) = words.next() {
+        let pos = at + line[at..].find(w).unwrap_or(0);
+        at = pos + w.len();
+        if w.starts_with('-')
+            && !w.contains('=')
+            && is_secret_key(w.trim_start_matches('-'))
+            && words.peek().is_some()
+        {
+            note(at);
+        }
+    }
+    cut
+}
 
 /// Replaces the user and password of every `scheme://user:password@host` in `text` with `***`
 /// (a remote URL a person pasted with a token in it must never be shown back). The rest of the
@@ -62,22 +114,7 @@ pub fn redact(text: &str) -> String {
 
 pub(crate) fn redact_line(line: &str) -> String {
     let line = &strip_url_userinfo(line);
-    let lower = line.to_ascii_lowercase();
-    let mut cut: Option<usize> = None;
-    for k in KEYS {
-        let mut from = 0;
-        while let Some(i) = lower[from..].find(k) {
-            let at = from + i + k.len();
-            let rest = &line[at..];
-            let trimmed = rest.trim_start_matches([' ', '"', '\'']);
-            if trimmed.starts_with('=') || trimmed.starts_with(':') {
-                let sep = at + (rest.len() - trimmed.len());
-                cut = Some(cut.map_or(sep + 1, |c: usize| c.min(sep + 1)));
-                break;
-            }
-            from = at;
-        }
-    }
+    let cut = secret_cut(line);
     let mut s = match cut {
         Some(c) => format!("{} ***", &line[..c]),
         None => line.to_string(),
@@ -339,9 +376,38 @@ pub fn scrub(text: &str, literals: &[String]) -> String {
     mask_literals(&s, literals, "[redacted]")
 }
 
+/// Copy of `v` with every string scrubbed on its own (see [`scrub`]) and the value under a secret
+/// key masked. Literals are matched against values, never against the serialized JSON text, where
+/// a literal holding a quote or matching `true` would miss a value or break the document.
+pub fn scrub_value(v: &Value, literals: &[String]) -> Value {
+    match v {
+        Value::String(s) => Value::String(scrub(s, literals)),
+        Value::Array(a) => Value::Array(a.iter().map(|x| scrub_value(x, literals)).collect()),
+        Value::Object(m) => Value::Object(
+            m.iter()
+                .map(|(k, x)| {
+                    let nv = if is_secret_key(k) && !x.is_null() && !x.is_boolean() {
+                        Value::String("[redacted]".into())
+                    } else {
+                        scrub_value(x, literals)
+                    };
+                    (scrub(k, literals), nv)
+                })
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+/// [`scrub_value`], serialized.
+pub fn scrub_json(v: &Value, literals: &[String]) -> String {
+    scrub_value(v, literals).to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn replace_ci_is_boundary_safe_on_odd_text() {
@@ -370,6 +436,40 @@ mod tests {
         assert_eq!(redact("plain line"), "plain line");
         assert_eq!(redact("use syt_ab12cd now"), "use syt_*** now");
         assert_eq!(redact("a\npassword = x\nb\n"), "a\npassword = ***\nb\n");
+    }
+
+    #[test]
+    fn one_key_rule_masks_env_names_and_bare_flags_in_text_and_json() {
+        // SEC-04: the text redactor missed both shapes the JSON one handled.
+        assert_eq!(
+            redact("AWS_SECRET_ACCESS_KEY=abc123 next"),
+            "AWS_SECRET_ACCESS_KEY= ***"
+        );
+        assert_eq!(redact("run --password hunter2 now"), "run --password ***");
+        assert_eq!(redact("x-api-key: k1"), "x-api-key: ***");
+        assert_eq!(redact("--password"), "--password");
+        for k in [
+            "AWS_SECRET_ACCESS_KEY",
+            "x-api-key",
+            "--password",
+            "PRIVATE-KEY",
+        ] {
+            assert!(is_secret_key(k), "{k}");
+        }
+        assert!(!is_secret_key("session") && !is_secret_key("name"));
+    }
+
+    #[test]
+    fn scrub_value_masks_each_string_not_the_json_text() {
+        // ADD-05: a literal holding a quote, or `true`, no longer breaks or escapes the masking.
+        let v = json!({"a": "say \"hi\" now", "n": true, "password": "p", "l": ["x true y"]});
+        let lits = vec!["\"hi\"".to_string(), "true".to_string()];
+        let out = scrub_value(&v, &lits);
+        assert_eq!(out["a"], "say [redacted] now");
+        assert_eq!(out["n"], true, "a boolean is not text");
+        assert_eq!(out["password"], "[redacted]");
+        assert_eq!(out["l"][0], "x [redacted] y");
+        assert!(serde_json::from_str::<Value>(&scrub_json(&v, &lits)).is_ok());
     }
 }
 

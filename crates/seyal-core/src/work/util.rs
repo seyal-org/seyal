@@ -14,20 +14,12 @@ pub(crate) fn text(what: &str, s: &str, max: usize) -> R<()> {
 
 // ---------------------------------------------------------------- redaction
 
-const SECRET_WORDS: [&str; 6] = [
-    "token",
-    "secret",
-    "password",
-    "authorization",
-    "api_key",
-    "apikey",
-];
 const MAX_REDACT_DEPTH: usize = 8;
 const MAX_STR: usize = 4096;
 
+/// One rule for both redactors: see [`crate::redact::is_secret_key`].
 pub(crate) fn secret_key(k: &str) -> bool {
-    let k = k.to_ascii_lowercase().replace('-', "_");
-    SECRET_WORDS.iter().any(|w| k.contains(w))
+    crate::redact::is_secret_key(k)
 }
 
 pub(crate) fn clip(s: &str) -> String {

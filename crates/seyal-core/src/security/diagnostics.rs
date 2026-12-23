@@ -21,7 +21,7 @@ use seyal_protocol::limits::{
 };
 
 use crate::platform::now_ms;
-use crate::redact::scrub;
+use crate::redact::scrub_json;
 use crate::runtime::{CallResult, Runtime, err};
 
 /// Room kept below the budget for the cut markers and the note added after measuring.
@@ -63,7 +63,7 @@ pub(super) fn bundle(rt: &Arc<Runtime>, p: &Value, resources: Option<Value>) -> 
         ));
     }
     let doc = collect(rt, resources, path.is_some());
-    let mut text = scrub(&doc.to_string(), &rt.redactions());
+    let mut text = scrub_json(&doc, &rt.redactions());
     if let Some(h) = std::env::var_os("HOME")
         .and_then(|h| h.into_string().ok())
         .filter(|h| h.len() > 1)

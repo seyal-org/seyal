@@ -24,7 +24,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{
-    redact::scrub,
+    redact::scrub_json,
     requests::Status,
     runtime::{ACTIONS, CallResult, Runtime, err, params},
     security::token,
@@ -190,7 +190,7 @@ impl Runtime {
             .unwrap_or_else(|| "client".into());
         let nonce =
             token::random_hex(16).map_err(|e| err("internal", format!("no randomness: {e}")))?;
-        let detail = scrub(&args.to_string(), &self.redactions());
+        let detail = scrub_json(&args, &self.redactions());
         // Keep the original approval display ceiling. Never cut: the approval binds the full
         // parameters, so a request over this limit is refused rather than shown in part.
         if detail.chars().count() > MAX_APPROVAL_DETAIL_CHARS {

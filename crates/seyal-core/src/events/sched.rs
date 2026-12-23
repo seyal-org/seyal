@@ -188,7 +188,9 @@ pub fn check_action(
     }
     // A person approves exactly what they can read: refuse what the review could not show whole.
     if spec.scope != "read"
-        && scrub(&params.to_string(), &rt.redactions()).chars().count()
+        && crate::redact::scrub_json(params, &rt.redactions())
+            .chars()
+            .count()
             > crate::approval_review::MAX_PARAMS_CHARS
     {
         return Err(err(
