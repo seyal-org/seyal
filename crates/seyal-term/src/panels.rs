@@ -307,6 +307,11 @@ pub(super) struct PaneRow {
     pub endpoint_unknown: bool,
     /// The pane's environment label as Core resolved it (CONN-004).
     pub environment: Option<super::environment_tag::EnvTag>,
+    /// The Kubernetes context `kube.open_pane` started the pane on; `Some(None)` once the
+    /// pane's kubeconfig was changed, so the context is not known.
+    pub kube: Option<Option<super::connections_kube::Place>>,
+    /// A Kubernetes tool is in front of the pane's shell (Core's `kube.tools`).
+    pub kube_tool: bool,
     pub identity: Identity,
     pub attention: Attention,
 }
@@ -493,6 +498,8 @@ pub(super) fn pane_rows(state: &Value) -> Vec<PaneRow> {
                         label: opt(&row["saved_host"]["label"], 64)?,
                     })
                 }),
+                kube: super::connections_kube::row_place(&row["kube"]),
+                kube_tool: row["kube_tool"] == true,
             })
         })
         .collect()
@@ -829,6 +836,8 @@ pub(super) enum SidebarMenuAction {
     RevealDirectory,
     RenameTab,
     RenamePane,
+    /// Copies a file from the pane's saved host (`host.copy_from`, CONN-013).
+    DownloadFromHost,
     /// Clears the pane's failed, exited or finished status (`inbox.dismiss`).
     ClearStatus,
     /// Hides it for `ui.attention_snooze_minutes` (`inbox.snooze`).
@@ -876,6 +885,7 @@ impl SidebarMenuAction {
             Self::RevealDirectory => "Show in File Manager",
             Self::RenameTab => "Rename Tab…",
             Self::RenamePane => "Rename Pane…",
+            Self::DownloadFromHost => "Download from Host…",
             Self::ClearStatus => "Clear Status",
             Self::SnoozeStatus => "Snooze Status",
             Self::RestoreStatus => "Show Status Again",
@@ -893,7 +903,7 @@ impl SidebarMenuAction {
             Self::RenameWorkspace | Self::RevealDirectory | Self::CopyWorkspaceId => 0,
             Self::Color(_) | Self::CustomColor => 1,
             Self::CloseWorkspace => 2,
-            Self::RenameTab | Self::RenamePane | Self::NewTab => 0,
+            Self::RenameTab | Self::RenamePane | Self::DownloadFromHost | Self::NewTab => 0,
             Self::ClearStatus | Self::SnoozeStatus | Self::RestoreStatus => 2,
             Self::MoveTabsToTitleBar
             | Self::MoveTabsToSidebar

@@ -23,7 +23,7 @@ use crate::{access, policy_retry, policy_table, runtime::ActionSpec};
 /// in scope, targets, effect, sensitivity, idempotency, cancellation or delegation). A test compares
 /// the registry with `tests/fixtures/policy-snapshot.json` and fails on a change that did not bump
 /// it, so clients can rely on `api.schema.policy_revision` to detect such changes.
-pub const POLICY_REVISION: u32 = 14;
+pub const POLICY_REVISION: u32 = 15;
 
 /// What an action does to the world, coarsest first. A caller's scope bounds the effect it may
 /// request; the effect also says what an approval or schedule would be authorizing.
@@ -155,6 +155,8 @@ fn delegation(name: &str, scope: &str, effect: Effect) -> (bool, bool) {
     // schedule has no such connection, so it can carry neither.
     let owned_by_connection = name == "bulk.transfer";
     let special_dispatch = name == "remote.open_session";
+    // Opens a pane for a person to type a password in: nobody would be there for a schedule.
+    let person_present = name == "host.install_key";
     let approvable =
         !privileged && !name.starts_with("approval.") && !owned_by_connection && !special_dispatch;
     let schedulable = (!privileged || brokered)
@@ -163,6 +165,7 @@ fn delegation(name: &str, scope: &str, effect: Effect) -> (bool, bool) {
         && !name.starts_with("flow.")
         && !owned_by_connection
         && !special_dispatch
+        && !person_present
         && name != "core.stop";
     (approvable, schedulable)
 }
@@ -194,7 +197,7 @@ impl Policy {
             .map(|(p, k)| format!("{p}:{k}"))
             .collect();
         format!(
-            "scope={} effect={} sens={} idem={} cancel={} class={} targets=[{}] approvable={} schedulable={}",
+            "scope={} effect={} sens={} idem={} cancel={} class={} targets=[{}] approvable={} schedulable={} family={}",
             self.scope,
             self.effect.name(),
             self.sensitivity.name(),
@@ -203,7 +206,12 @@ impl Policy {
             self.target_class,
             targets.join(","),
             self.approvable,
-            self.schedulable
+            self.schedulable,
+            family_of(name).unwrap_or(if is_family_status(name) {
+                "status"
+            } else {
+                "-"
+            })
         )
     }
 }
@@ -485,6 +493,22 @@ pub(crate) fn assert_registry_valid() {
         "invalid action registry:\n{}",
         REGISTRY_PROBLEMS.join("\n")
     );
+}
+
+/// The names a grant's `families` list may hold.
+pub const FAMILY_NAMES: &[&str] = policy_table::FAMILY_NAMES;
+
+/// The action family (`exec`, `open_pane`, ...) of an action on a host or context target, if any.
+pub fn family_of(method: &str) -> Option<&'static str> {
+    policy_table::FAMILIES
+        .iter()
+        .find(|(_, actions)| actions.contains(&method))
+        .map(|(family, _)| *family)
+}
+
+/// Whether the action only looks at a target or its connection (any family allows it).
+pub fn is_family_status(method: &str) -> bool {
+    policy_table::FAMILY_STATUS.contains(&method)
 }
 
 /// One line per built-in action: the data a client compares across versions.

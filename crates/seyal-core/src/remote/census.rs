@@ -224,6 +224,18 @@ pub const REMOTE_COMMANDS: &[RemoteCommand] = &[
         "",
     ),
     row(
+        "host.install_key",
+        Session,
+        "ssh-copy-id -i <key.pub> [-F <file>] [-p <port>] [-o IdentityFile=<identity>] [-o IdentitiesOnly=yes] [-o ProxyJump=<jump>] <dest>",
+        "only with confirm:true, after the preview showed this command; in a pane, so the password prompt reaches you; adds the key to ~/.ssh/authorized_keys unless it is already there",
+    ),
+    row(
+        "host.install_key",
+        Command,
+        "sh -c '<install script>' seyal '<public key line>'",
+        "only with confirm:true and when ssh-copy-id is not found; run through ssh -tt (as remote.open_session) in a pane; the script creates ~/.ssh (mode 700), appends the key line unless it is already there and sets ~/.ssh/authorized_keys to mode 600",
+    ),
+    row(
         "sshkey.list",
         NoCommand,
         "ssh -G [-F <file>] [-p <port>] [-i <identity>] [-o IdentitiesOnly=yes] [-J <jump>] -- <dest>",

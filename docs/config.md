@@ -399,6 +399,7 @@ Environment labels and protected targets (CONN-004). Labels themselves are the `
 
 | Key | Default | Saved by the Settings window to | What it does |
 | --- | --- | --- | --- |
+| `connections.revoke_close_panes` | `false` | app data | When a grant is revoked or ends, also close the saved-host, ssh and Kubernetes panes it opened. Off keeps them; the forwards the grant opened are always closed (**Not in release 2026.12.16**) |
 | `connections.protection` | `true` | app data | The one switch for protected targets (Settings > General > Connections). On: a paste of several lines, broadcast input and turning broadcast on reach a protected pane only after you confirm, and an agent's input or commands there need a grant issued with `protected:true` (`protected_target` otherwise). Ordinary typing is never intercepted. Off turns every protection off; labels still show (**Not in release 2026.12.16**) |
 
 **Environment labels** (`[environments.<name>]`, a file table like `[workspace_colors]`). Seyal ships `dev`, `staging` and `prod`; only `prod` is protected. A table with a shipped name changes it; any other lowercase name (letters, digits, `-`, `_`, up to 32 characters; at most 16 `[environments.*]` tables) adds one. Fields, all optional: `display` (shown text), `color` (`#RRGGBB`), `protected` (bool), `groups` (saved-host groups, matched without case) and `contexts` (Kubernetes context names, matched exactly). A table with a bad field is left out whole and reported by `config check`. A saved host's own `environment` (`host.add` / `host.edit`) wins over its group; an ssh pane opened on the same destination as a saved host takes that host's label; a pane opened with `kube.open_pane` takes the label listing its context. The pane keeps its label across attach, restart and live handoff. `connections.environments` lists the labels in force. (**Not in release 2026.12.16**)
@@ -420,18 +421,20 @@ Used by `kube.contexts`, `kube.open_pane` and `kube.pane_context` (see [runtime]
 
 | Key | Default | Saved by the Settings window to | What it does |
 | --- | --- | --- | --- |
-| `kube.kubectl_path` | `"kubectl"` | app data | The kubectl Seyal runs to list contexts (`kubectl config view`, which reads only local files, runs no auth plugin and never calls a cluster): a name looked up on PATH or an absolute path (**Not in release 2026.12.16**) |
+| `kube.kubectl_path` | `"kubectl"` | app data | The kubectl Seyal runs: `kubectl config view` to list contexts (it reads only local files, runs no auth plugin and never calls a cluster), and, only when a person or a granted agent asks, `get pods` and the pod panes of `kube.exec_pane`, `kube.logs_pane` and `kube.port_forward`: a name looked up on PATH or an absolute path (**Not in release 2026.12.16**) |
 | `kube.kubeconfig` | `""` | app data | Kubeconfig files to read, separated by `:` like `KUBECONFIG` (`~/` is the home folder). Empty uses `KUBECONFIG` from Seyal's environment, else `~/.kube/config` (**Not in release 2026.12.16**) |
 | `kube.tools` | `"kubectl,k9s,helm,oc"` | app data | Program names (comma separated or a JSON array; matched by name) whose context `kube.pane_context` reads from their start environment when one runs in front of a pane's shell. Add the cluster tools you use (**Not in release 2026.12.16**) |
 | `kube.context_env` | `""` | app data | Environment variable names (comma separated) that name the context in your setup, checked before the kubeconfig's current context. Empty: none (**Not in release 2026.12.16**) |
+| `kube.exec_shell` | `"sh"` | app data | The command `kube.exec_pane` runs in a pod when the caller names none, split on spaces (no shell expands it). The default `sh` exists in almost every image; use `bash` or `/bin/ash` where you prefer (**Not in release 2026.12.16**) |
 ### SSH keys
 
-Used by `sshkey.list`, `sshkey.generate` and `sshkey.add_to_agent` (see [runtime](runtime.md#ssh-keys)). They are not shown in the Settings window. (**Not in release 2026.12.16**)
+Used by `sshkey.list`, `sshkey.generate`, `sshkey.add_to_agent` and `host.install_key` (see [runtime](runtime.md#ssh-keys)). They are not shown in the Settings window. (**Not in release 2026.12.16**)
 
 | Key | Default | Saved by the Settings window to | What it does |
 | --- | --- | --- | --- |
 | `remote.ssh_key_dir` | `"~/.ssh"` | app data | The folder Seyal lists SSH keys from (`~/` is the home folder): each `*.pub` with its private key beside it. Seyal never opens the private key (**Not in release 2026.12.16**) |
 | `remote.ssh_keygen_path` | `"ssh-keygen"` | app data | The ssh-keygen Seyal runs to describe keys and, in a pane, to create one: a name looked up on PATH or an absolute path (**Not in release 2026.12.16**) |
+| `remote.ssh_copy_id_path` | `"ssh-copy-id"` | app data | The ssh-copy-id `host.install_key` runs in a pane to install a public key on a saved host: a name looked up on PATH or an absolute path. When it is not found, one documented POSIX sh command through ssh is used (**Not in release 2026.12.16**) |
 | `remote.ssh_add_path` | `"ssh-add"` | app data | The ssh-add Seyal runs to list agent keys and, in a pane, to add one: a name looked up on PATH or an absolute path (**Not in release 2026.12.16**) |
 
 ### Limits
@@ -450,6 +453,7 @@ Set these limits in the config file. Some also appear in Settings, such as the t
 | `jobs.retention_secs` | `3600` | app data | How long a finished job and its log are kept (a job may override) |
 | `mux.minimum_pane_cells` | `8` | app data | Minimum width and height for pane resize operations |
 | `remote.activity_max_bytes` | `4194304` | app data | Largest size of `remote-activity.jsonl` (64 KiB to 64 MiB); oldest entries dropped first (**Not in release 2026.12.16**) |
+| `remote.transfer_max_bytes` | `4294967296` | app data | Largest file one upload or download may move (1 MiB to 4 GiB); a larger file is refused before any byte is sent (**Not in release 2026.12.16**) |
 | `remote.activity_max_days` | `90` | app data | Days an entry of `remote-activity.jsonl` is kept (1 to 3650) (**Not in release 2026.12.16**) |
 | `remote.ssh_config_path` | `""` | app data | OpenSSH client config that `host.import_ssh_config` reads when no path is given (empty: `~/.ssh/config`). A file other than `~/.ssh/config` is passed to ssh with `-F` when an imported host connects (**Not in release 2026.12.16**) |
 | `remote.stale_secs` | `60` | app data | A remote host not heard from for this long is reported stale |

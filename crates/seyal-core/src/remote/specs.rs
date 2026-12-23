@@ -21,13 +21,13 @@ pub const SPECS: &[ActionSpec] = &[
         "host.add",
         "Save a validated host profile (explicit host id afterwards; never falls back to local)",
         "control",
-        "{label, host, user?, port?, identity_file?, proxy_jump?, forward_agent?=false, keepalive_secs?=15|null, managed_control?=true, group?, tags?:[string], favorite?=false, environment?, identities_only?=false}",
+        "{label, host, user?, port?, identity_file?, proxy_jump?, forward_agent?=false, keepalive_secs?=15|null, managed_control?=true, group?, tags?:[string], favorite?=false, environment?, identities_only?=false, upload_dir?}",
     ),
     spec(
         "host.edit",
         "Edit a profile; a live connection is dropped if connection fields change",
         "control",
-        "{host_id, label?, host?, user?, port?, identity_file?, proxy_jump?, forward_agent?, keepalive_secs?, managed_control?, group?|null, tags?:[string], favorite?, environment?|null, identities_only?}",
+        "{host_id, label?, host?, user?, port?, identity_file?, proxy_jump?, forward_agent?, keepalive_secs?, managed_control?, group?|null, tags?:[string], favorite?, environment?|null, identities_only?, upload_dir?|null}",
     ),
     spec(
         "host.remove",
@@ -151,15 +151,21 @@ pub const SPECS: &[ActionSpec] = &[
     ),
     spec(
         "host.copy_to",
-        "Resumable verified upload (sha256, atomic rename); never overwrites unless asked",
+        "Resumable verified upload (sha256, atomic rename); never overwrites unless asked. remote_path may start with ~/ (the remote home). A file over the remote.transfer_max_bytes setting is refused (too_large). Progress arrives as host.transfer events; transfer_id lets host.copy_cancel stop it, leaving the resumable .seyal-part file",
         "control",
-        "{host_id, local_path, remote_path, overwrite?, max_bytes?, timeout_ms?}",
+        "{host_id, local_path, remote_path, overwrite?, max_bytes?, timeout_ms?, transfer_id?, local_confirmed?}",
     ),
     spec(
         "host.copy_from",
-        "Resumable verified download (sha256, atomic rename); never overwrites unless asked",
+        "Resumable verified download (sha256, atomic rename); never overwrites unless asked. remote_path may start with ~/. Give local_path, or folder to keep the name the file has on the host. Same size limit, progress and cancel as host.copy_to. local_confirmed:true (the person's own app only; a token, approved call or limited caller is denied) treats the folder of local_path as authorized for this one call",
         "control",
-        "{host_id, remote_path, local_path, overwrite?, max_bytes?, timeout_ms?}",
+        "{host_id, remote_path, local_path?, folder?, overwrite?, max_bytes?, timeout_ms?, transfer_id?, local_confirmed?}",
+    ),
+    spec(
+        "host.copy_cancel",
+        "Stop a running host.copy_to or host.copy_from by its transfer_id after the chunk in flight; the partial file stays and a repeat of the copy resumes it. Runs nothing on a remote machine",
+        "control",
+        "{host_id, transfer_id}",
     ),
     spec(
         "core.hello",
@@ -175,9 +181,9 @@ pub const SPECS: &[ActionSpec] = &[
     ),
     spec(
         "token.issue",
-        "Issue a scoped, expiring device/agent token (secret shown once, stored hashed). With profile (mcp|agent_hook|plugin) the grant is limited to the profile's resolved actions, and without confirm:true only previews them. protected:true lets it send input to and run commands on protected targets (CONN-004); without it those are refused with protected_target",
+        "Issue a scoped, expiring device/agent token (secret shown once, stored hashed). With profile (mcp|agent_hook|plugin) the grant is limited to the profile's resolved actions, and without confirm:true only previews them. protected:true lets it send input to and run commands on protected targets (CONN-004); without it those are refused with protected_target. kube_contexts names Kubernetes contexts the grant may reach; families limits which action families it may run on hosts and contexts (none given: all). An action outside them is refused with missing_scope",
         "approve",
-        "{label, kind:'device'|'agent', subject, scopes?:[read|input|task|control], sessions?:[id], panes?:[id], hosts?:[id], ttl_secs, profile?:mcp|agent_hook|plugin, actions?:[remote.open_session], single_use?:bool, confirm?:bool, digest?, clipboard?:[read|write], protected?:bool}",
+        "{label, kind:'device'|'agent', subject, scopes?:[read|input|task|control], sessions?:[id], panes?:[id], hosts?:[id], ttl_secs, profile?:mcp|agent_hook|plugin, actions?:[remote.open_session], single_use?:bool, confirm?:bool, digest?, clipboard?:[read|write], protected?:bool, kube_contexts?:[name], families?:[exec|open_pane|forward|copy|kube.read|kube.exec|protected]}",
     ),
     spec("token.list", "Tokens (no secrets)", "approve", "{}"),
     // OpenSSH config import and export (#447).
@@ -204,6 +210,12 @@ pub const SPECS: &[ActionSpec] = &[
         "The local record of remote activity as JSON Lines, oldest first, one page per call: pass the reply's next as after for the next page (null when done)",
         "read",
         "{host_id?, caller?:'person'|'agent'|<grant id>, since?:ms, after?:seq}",
+    ),
+    spec(
+        "host.install_key",
+        "Install a public key on a saved host, command shown first. Without confirm it only returns the exact command, host and the key's fingerprint and runs nothing on the host. With confirm:true (and pane, placement) it opens a pane running the user's ssh-copy-id, or one POSIX sh command through ssh when ssh-copy-id is not found; the host's login prompt appears in that pane. The key is added only if its line is not there yet. Records the command and fingerprint in the remote activity",
+        "control",
+        "{host_id, public_key_file, confirm?:bool, fingerprint? (required with confirm), pane?, placement?:'split'|'new_tab', dir?:'right'|'down'}",
     ),
     spec("token.revoke", "Revoke a token", "approve", "{token_id}"),
     // ---- SSH keys (CONN-010): local tools only; Seyal never stores or reads a private key.

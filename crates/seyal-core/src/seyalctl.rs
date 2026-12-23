@@ -9,7 +9,7 @@ const USAGE: &str = "usage: seyalctl [--json] [--standalone] <action> [json-para
 
 fn code_for(msg: &str) -> i32 {
     match msg.split(':').next().unwrap_or("") {
-        "denied" => 4,
+        "denied" | "missing_scope" => 4,
         "not_found" | "unknown_method" => 5,
         "invalid_params" => 2,
         _ => 1,

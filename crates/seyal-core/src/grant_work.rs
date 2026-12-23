@@ -192,6 +192,15 @@ impl Runtime {
         }
     }
 
+    /// Whether the session is a pane on a saved host, ssh destination or Kubernetes context.
+    fn is_target_pane(&self, session: &str) -> bool {
+        self.st
+            .meta
+            .locked()
+            .get(session)
+            .is_some_and(|m| m.saved_host_id.is_some() || m.host.is_some() || m.kube.is_some())
+    }
+
     /// Whether a remembered session, forward or host connection still exists.
     fn thing_alive(&self, e: &Entry) -> bool {
         match e.0 {
@@ -333,6 +342,13 @@ impl Runtime {
         let (mut jobs, mut agents) = (vec![], vec![]);
         let (mut sessions, mut forwards, mut hosts) = (vec![], vec![], vec![]);
         let mut kept: Vec<String> = vec![];
+        let mut panes_kept: Vec<String> = vec![];
+        let close_target_panes = self
+            .settings
+            .locked()
+            .get("connections.revoke_close_panes")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
         // Jobs and agents first (closing an agent's session under it would race its own close),
         // then sessions, then forwards, and the connections that carried them last.
         let rank = |k: &str| match k {
@@ -350,8 +366,15 @@ impl Runtime {
             let stopped = access::as_embedding(|| match e.0 {
                 "job" => self.call("job.cancel", json!({"job": e.1})).is_ok(),
                 "session" => {
-                    self.work_alive(&e)
-                        && self.call("session.close", json!({"session": e.1})).is_ok()
+                    // CONN-012: a pane on a saved host, ssh destination or Kubernetes context stays
+                    // unless the person asked for them to close with the grant.
+                    if !close_target_panes && self.is_target_pane(&e.1) {
+                        panes_kept.push(e.1.clone());
+                        false
+                    } else {
+                        self.work_alive(&e)
+                            && self.call("session.close", json!({"session": e.1})).is_ok()
+                    }
                 }
                 "forward" => {
                     self.work_alive(&e)
@@ -387,7 +410,7 @@ impl Runtime {
             }
         }
         json!({"jobs_cancelled": jobs, "agents_closed": agents, "sessions_closed": sessions,
-            "forwards_closed": forwards, "hosts_disconnected": hosts, "hosts_kept": kept,
+            "forwards_closed": forwards, "hosts_disconnected": hosts, "hosts_kept": kept, "panes_kept": panes_kept,
             "residual": "sessions, forwards and connections that someone else started are not the grant's and stay; a host connection stays while another caller's forwards are open on it (hosts_kept)"})
     }
 

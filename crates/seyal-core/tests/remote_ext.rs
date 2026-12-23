@@ -1372,11 +1372,16 @@ fn a_remote_pane_row_names_its_host_and_a_local_one_does_not() {
 #[path = "remote_ext/saved_host_panes.rs"]
 mod saved_host_panes;
 
+#[path = "remote_ext/install_key.rs"]
+mod install_key;
+
 #[path = "remote_ext/host_organize.rs"]
 mod host_organize;
 
 #[path = "remote_ext/activity.rs"]
 mod activity;
+#[path = "remote_ext/agent_scopes.rs"]
+mod agent_scopes;
 #[path = "remote_ext/environments.rs"]
 mod environments;
 #[path = "remote_ext/forward_rules.rs"]

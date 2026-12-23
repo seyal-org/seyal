@@ -39,6 +39,8 @@ A pane opened from a saved profile shows the saved name as its location; the sep
 3. **Recent**: the last five hosts you opened a pane from.
 4. One section per group, in name order.
 5. **Saved**: every other host.
+6. **Kubernetes**: the contexts in your kubeconfig, when you have any. See [Kubernetes contexts](#kubernetes-contexts).
+7. **Recent activity**: the last five remote calls on record. See [See what ran](#see-what-ran).
 
 Each host appears once, in the first of these that fits.
 
@@ -49,7 +51,7 @@ Type to search. Hosts that match the label rank first, then those matching `user
 | Up, Down | Move the selection |
 | Left, Right | Choose an action of the row |
 | Enter | Run the chosen action |
-| Cmd+Enter (Ctrl+Enter on Linux) | Open the selected saved host in a new tab |
+| Cmd+Enter (Ctrl+Enter on Linux) | Open the selected saved host or Kubernetes context in a new tab |
 | The palette favorite key, `palette.favorite_key` (default Ctrl+D) | Mark or unmark the selected host as a favorite |
 | Esc | Close the popover |
 
@@ -149,6 +151,19 @@ Use `host.connect` to reconnect after a drop. When you finish, `seyal --ctl host
 
 `remote.exec` takes an SSH destination, not a saved host ID. It does not use the saved port or key, so it reaches the default port 22 of whatever name you give. Use a saved host for `host.connect` and the forwards below, and test `remote.exec` against a host that SSH can reach with plain settings.
 
+## Upload and download files
+
+Seyal moves a file between this Mac and a saved host without a file manager. Both directions use `host.copy_to` and `host.copy_from`: the copy is checked with a sha256 checksum, goes through a temporary `.seyal-part` file and is renamed only when the checksum matches, and a file that already exists is never replaced. Names with spaces and non-English letters work. (**Not in release 2026.12.16**)
+
+- **Upload.** Drop one or more files on a pane that was opened from a saved host. A card names the host, the folder on it and each file, and nothing is sent until you choose **Upload**. The folder is the host's `upload_dir` (set it with `host.edit '{"host_id":"h1","upload_dir":"/srv/inbox"}'`, absolute or starting with `~/`), or your home folder there when it is not set. Seyal never asks the host for its current directory, because that would run a command you did not ask for. A drop on a local pane, or on a pane whose place Seyal does not know, still types the file's path, as before. A folder is refused.
+- **Download.** Choose **Download from Host…** in the pane's context menu in the sidebar, or search for "Download from" in the command palette. Type the file's path on the host (`~/` means your home folder there) and the folder to save it in; the folder starts as your Downloads folder, or your home folder when there is none. The file keeps its name from the host.
+- **Progress and cancel.** While a copy runs the palette shows **Cancel Upload** or **Cancel Download** with the percentage. Cancelling stops after the chunk in flight. The partial file stays, named `<name>.seyal-part` next to the target (on the host for an upload, here for a download), so it is never mistaken for the finished file, and repeating the copy continues from it.
+- **Size limit.** The setting `remote.transfer_max_bytes` (default and maximum 4 GB) refuses a larger file before anything is sent.
+- **Sign-in.** A copy uses the host's own connection, so a host that asks you to sign in again, for example with a second factor, asks again. Copying is not tied to the managed connection feature.
+- **Record.** Every copy is in the local record of remote activity (see "See what ran"), with its paths, size and outcome. The commands a copy runs on the host are in the table under "What Seyal runs on the remote machine".
+
+From a script, `host.copy_from` takes `local_path`, or `folder` to keep the host's file name. Outside the window, the local side must be inside a folder allowed by `files.roots`. The window's own confirmation counts as the permission for that one file's folder, and a token, a grant or an approved call never gets it.
+
 ## What Seyal runs on the remote machine
 
 Seyal runs a command on a remote machine only when you, or an agent you granted that host, ask for it. That means `host.check`, `host.exec`, `host.api`, `host.ports`, a copy or one of the `remote.*` command actions, or an action that you point at a saved host and that calls one of those, such as `files.list` with a `host_id`. Connecting, checking status, listing hosts, opening or closing a forward and opening the Connections popover run no remote command. A saved-host pane opens only your login shell. The remote shell history holds only what you type there. On a host saved with `"managed_control":false`, `host.connect` first checks whether your own connection sharing (see below) is already up for the host. If it isn't, it signs in and closes the connection again. That proves the key and host trust work, without running a command. The full list of commands is on [What Seyal protects](/configure/security/#what-seyal-runs-on-your-machines). (**Not in release 2026.12.16**)
@@ -161,6 +176,8 @@ Seyal keeps a record of each remote action call on this computer: when it ran, w
 seyal --ctl activity.remote_list '{"host_id":"HOST_ID","limit":20}'
 seyal --ctl activity.remote_export '{"since":1796083200000}'
 ```
+
+The Connections popover shows the last five entries under **Recent activity**: the command, then the host, the action, who asked (`you`, or `agent` and the grant), how it ended and how long ago. A dot's colour repeats the outcome that the words give. The rows are read-only. Type a host's name in the search field to see the last five entries for that host, listed under it. The popover looks through at most the newest 200 entries; use `activity.remote_list` with `host_id` for older ones. The popover reads the record when it opens and does not update while it is open. If the record has unreadable lines, the section title says how many were skipped.
 
 `activity.remote_list` shows the newest entries first. Filter by `host_id` (saved hosts; `remote.*` calls to an ssh destination carry `host` instead), by `caller` (`"person"`, `"agent"` or a grant id, which also matches calls you approved for that grant) and by `since` (milliseconds). If Seyal could not write an entry, the reply says so in `write_error`. `activity.remote_export` returns JSON Lines a page at a time: pass the reply's `next` as `after` until it is `null`. An agent grant limited to some hosts or panes cannot read the record. The record stays on this computer in `remote-activity.jsonl` in Seyal's app data, readable only by you. It is kept to `remote.activity_max_bytes` and `remote.activity_max_days`, and the oldest entries go first. If a crash cuts the last line, the readable entries still show and the reply counts the unreadable lines as `damaged`. (**Not in release 2026.12.16**)
 
@@ -233,6 +250,25 @@ Listing keys runs only programs on this computer, and nothing in the background.
 
 The agent is the one in `SSH_AUTH_SOCK`, plus any `IdentityAgent` socket your SSH config names for a saved host (an external agent). Seyal lists keys from `~/.ssh` unless you set `remote.ssh_key_dir` to another absolute path or one starting with `~/`. Set `remote.ssh_keygen_path` and `remote.ssh_add_path` to use other programs. (**Not in release 2026.12.16**)
 
+## Install a public key on a saved host
+
+`host.install_key` adds one of your public keys to `~/.ssh/authorized_keys` on a saved host. That changes a file on the other machine, so Seyal shows you the command first and runs nothing until you confirm. (**Not in release 2026.12.16**)
+
+```sh
+# 1. Preview: the exact command, the host and the key's fingerprint. Nothing runs, no connection is made.
+seyal --ctl host.install_key '{"host_id":"HOST_ID","public_key_file":"~/.ssh/id_ed25519.pub"}'
+# 2. Confirm: opens a pane that runs that command.
+seyal --ctl host.install_key '{"host_id":"HOST_ID","public_key_file":"~/.ssh/id_ed25519.pub","confirm":true,"fingerprint":"SHA256:...","pane":"PANE_ID","placement":"split"}'
+```
+
+- The pane runs your own `ssh-copy-id` (set `remote.ssh_copy_id_path` for another program). For a host imported from an ssh config file other than your default one, the command carries `-F <file>`, which needs an `ssh-copy-id` from a recent OpenSSH. If it is not found, the pane runs one short `sh` command through `ssh`. The preview says which, and shows the command word for word.
+- You answer the host's password or passphrase prompt in that pane. Seyal never reads, keeps or logs it.
+- The key is added only if its line is not already there, so a second run leaves one line. The `sh` fallback creates `~/.ssh` with mode 700 and sets `authorized_keys` to mode 600.
+- `public_key_file` must be a public key (`.pub`) of one line. `confirm` needs the preview's `fingerprint`, so a key changed in between is refused.
+- A confirmed install is written to the [local record of remote activity](#see-what-ran) with the command and the fingerprint. A preview is not.
+- An agent needs a grant that names the host and the pane, and names `host.install_key` in its `actions`: the ready-made agent profiles do not include it. It cannot be scheduled.
+- Removing keys from a host is not part of this.
+
 ## Preview a service on that machine
 
 If a development server on the remote machine listens on port 3000, you can open a local loopback forward and view it at `http://127.0.0.1:4300`. Use a free local listen port.
@@ -286,7 +322,14 @@ Release 2026.12.16 has no Kubernetes actions, settings or context labels. Run `k
 
 ### Kubernetes contexts
 
-The development branch can list your Kubernetes contexts, open a pane on one, and tell you which context a pane is on. These are actions for the CLI and agents. The Connections section and the pane badge are not built yet. (**Not in release 2026.12.16**)
+The development branch can list your Kubernetes contexts, open a pane on one, and tell you which context a pane is on. (**Not in release 2026.12.16**)
+
+In the window (**Not in release 2026.12.16**):
+
+- **Connections popover.** A **Kubernetes** section lists each context with its cluster, its default namespace and which one is current. **Open Pane** opens a shell on that context beside the focused pane. Cmd+Enter (Ctrl+Enter on Linux) opens it in a new tab. Typing in the search field finds a context by its name, cluster or namespace. Seyal reads the list with your kubectl each time the popover opens. If kubectl is not installed or you have no contexts, there is no section. If kubectl cannot read your kubeconfig, the section says so.
+- **Pane badge.** A pane opened on a context shows the context and namespace after its title, for example `prod · payments`. If you switch context or namespace inside that pane (`kubectl config use-context`, `kubectl config set-context --current`), the badge says `unknown` from then on, because Seyal no longer knows where the pane is. A shell startup file that sets its own `KUBECONFIG` is not noticed: the badge then shows the context the pane was opened on until a Kubernetes tool runs there. While kubectl, k9s or another of your `kube.tools` programs runs in any pane, that pane shows the context the program is using. If Seyal cannot tell, the badge says `unknown`. Other panes have no badge. Two panes on different contexts show different badges.
+
+From the CLI and for agents:
 
 | Task | Example | Availability |
 |---|---|---|
@@ -294,6 +337,15 @@ The development branch can list your Kubernetes contexts, open a pane on one, an
 | Open a pane on a context | `seyal --ctl kube.open_pane '{"context":"staging"}'` | **Not in release 2026.12.16** |
 | Choose the namespace too, in a new tab | `seyal --ctl kube.open_pane '{"context":"staging","namespace":"payments","tab":true}'` | **Not in release 2026.12.16** |
 | Ask which context a pane is on | `seyal --ctl kube.pane_context '{"pane":"PANE_ID"}'` | **Not in release 2026.12.16** |
+
+### Pods
+
+Choose **Pods…** on a context row in the Connections popover to see the pods of one namespace. (**Not in release 2026.12.16**)
+
+- **What it shows.** The context and namespace at the top, then one row per pod with its name, status, ready containers, restarts, age and node. The status is always written out; the dot only adds colour (green for Running and Completed, amber for Pending and ContainerCreating, red for anything else). The namespace starts as the context's own, or `default`. Choose **Namespace…** to type another one.
+- **When it asks the cluster.** Only when you open the view, change the namespace or choose **Refresh**. There is no timer and nothing refreshes by itself. A failure shows one line with the reason and no rows. If the namespace has more pods than are listed, a line says how many more.
+- **Actions on a pod.** **Shell** opens a pane running `kubectl exec -it` in the pod. **Logs** opens a pane that follows the pod's log. **Forward…** asks for ports (`8080:80`, or one port for both) and opens a pane running `kubectl port-forward`. Each names the context and namespace shown, never your current one. A pod with several containers uses kubectl's default container. Enter runs the highlighted action beside the focused pane, and Cmd+Enter (Ctrl+Enter on Linux) opens it in a new tab.
+- **A forward ends with its pane.** Close the pane and the forward is gone. It listens on this machine only (`127.0.0.1`) and shows in `forward.list` as a `kube` forward.
 
 What Seyal does and does not do:
 
@@ -305,4 +357,5 @@ Known limits:
 
 - A shell startup file that sets `KUBECONFIG` replaces the pane's own setting. While a Kubernetes tool runs, `kube.pane_context` reports what that tool actually uses.
 - Flags on a single command, such as `--context`, are not read.
+- The badge follows the program in front of the shell. A plain shell that was not opened with `kube.open_pane` has no badge, even after you run `kubectl` in it, because the next command may use another context.
 - Seyal cannot read the environment of another user's programs. On macOS it also cannot read the environment of Apple's own programs. In those cases a pane reports `unknown`, or the context it was opened on.

@@ -222,13 +222,16 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
         let sessions = rt.sessions.locked();
         let meta = rt.st.meta.locked();
         sessions.iter().any(|(id, session)| {
-            !session.snapshot().exited && meta.get(id).is_some_and(|m| m.kube.is_some())
+            !session.snapshot().exited
+                && meta
+                    .get(id)
+                    .is_some_and(|m| m.kube.is_some() || m.kube_job.is_some())
         })
     };
     if has_kube_pane {
         return Err(err(
             "busy",
-            "live handoff is unavailable while a Kubernetes context pane is live; use a cold restart",
+            "live handoff is unavailable while a Kubernetes pane is live; use a cold restart",
         ));
     }
     if rt.state_lock_status() != "held" {

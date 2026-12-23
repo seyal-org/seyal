@@ -381,6 +381,7 @@ impl App {
         self.refresh_navigator();
         self.panels.refreshed = Some(Instant::now());
         self.probe_focused_host();
+        self.kube_rows_changed();
         self.mark_focused_seen();
         let focus = self.panels.focused_row().cloned();
         let repo = focus
@@ -1044,6 +1045,7 @@ impl App {
         for host in &self.conn.hosts {
             out.push(palette_rows::open_ssh_row(host, &self.focused));
         }
+        out.extend(self.transfer_rows());
         out.push(palette_rows::settings_row());
         out.push(palette_rows::shortcuts_row());
         out.push(palette_rows::local_row(

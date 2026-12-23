@@ -689,7 +689,9 @@ pub(in crate::app) fn draw_workspace_menu(
             | SidebarMenuAction::RenameTab
             | SidebarMenuAction::CustomColor
             | SidebarMenuAction::RenamePane => Leading::Glyph(Glyph::Pen),
-            SidebarMenuAction::RevealDirectory => Leading::Glyph(Glyph::Folder),
+            SidebarMenuAction::RevealDirectory | SidebarMenuAction::DownloadFromHost => {
+                Leading::Glyph(Glyph::Folder)
+            }
             SidebarMenuAction::CopyWorkspaceId => Leading::Glyph(Glyph::Copy),
             SidebarMenuAction::CloseWorkspace => Leading::Glyph(Glyph::Trash),
             SidebarMenuAction::MoveTabsToTitleBar => Leading::Glyph(Glyph::TitleBar),

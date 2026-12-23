@@ -31,7 +31,7 @@ impl Runtime {
     /// The host, token, port and copy actions; a remote action writes its one record of remote
     /// activity (`remote::audit`) when it finishes.
     pub(crate) fn remote_ext_call(self: &Arc<Self>, m: &str, p: Value) -> CallResult {
-        if !super::audit::recorded(m) {
+        if !super::audit::recorded_call(m, &p) {
             return self.remote_ext_dispatch(m, p);
         }
         let host = self.audit_host(m, &p);
@@ -47,6 +47,7 @@ impl Runtime {
             "remote.open_session" => self.remote_open_session(p),
             "host.import_ssh_config" => self.host_import_ssh_config(p),
             "host.export_ssh_config" => self.host_export_ssh_config(p),
+            "host.install_key" => self.host_install_key(p),
             m if m.starts_with("sshkey.") => self.sshkey_call(m, p),
             "host.add" => {
                 let mut prof = Profile {
@@ -253,6 +254,11 @@ impl Runtime {
                         v
                     })
                     .collect();
+                // CONN-009: a forward pane of `kube.port_forward` is listed beside the ssh ones,
+                // from its pane's launch record, when no host is asked for.
+                if want.is_none() {
+                    out.extend(self.kube_forward_views());
+                }
                 // CONN-005: what ended or failed lately, newest first, only when asked.
                 if p["include_ended"].as_bool().unwrap_or(false) {
                     out.extend(
@@ -267,6 +273,9 @@ impl Runtime {
             }
             "forward.close" => {
                 let id = need(&p, "forward_id")?;
+                if id.starts_with("kube:") {
+                    return self.kube_forward_close(id);
+                }
                 let x = {
                     let mut f = self.rx.fwd.locked();
                     let i = f
@@ -286,12 +295,103 @@ impl Runtime {
                 let to = dur(&p, 120_000);
                 // census: host.copy_to, host.copy_from
                 let t = self.transport(&prof, 20)?;
+                if m == "host.copy_from" && p["local_path"].is_null() && p["folder"].is_null() {
+                    return Err(err("invalid_params", "give local_path or folder"));
+                }
+                let tid = p["transfer_id"].as_str().map(str::to_owned);
+                if let Some(t) = &tid
+                    && (t.is_empty()
+                        || t.len() > 64
+                        || !t
+                            .chars()
+                            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+                {
+                    return Err(err(
+                        "invalid_params",
+                        "transfer_id is 1..64 letters, digits, - or _",
+                    ));
+                }
+                let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                if let Some(t) = &tid {
+                    let mut all = self.rx.transfers.lock().unwrap_or_else(|e| e.into_inner());
+                    if all.len() >= 16 || all.contains_key(t) {
+                        return Err(err(
+                            "busy",
+                            "that transfer id is in use, or too many transfers run",
+                        ));
+                    }
+                    all.insert(t.clone(), (prof.id.clone(), stop.clone()));
+                }
+                let _end = TransferEnd(self, tid.clone());
+                let host_id = prof.id.clone();
+                let last = std::sync::Mutex::new(std::time::Instant::now());
+                let report = |done: u64, total: u64| {
+                    let Some(t) = &tid else { return };
+                    let mut at = last.lock().unwrap_or_else(|e| e.into_inner());
+                    if done < total && at.elapsed() < Duration::from_millis(250) {
+                        return;
+                    }
+                    *at = std::time::Instant::now();
+                    self.emit(
+                        "host.transfer",
+                        json!({"transfer_id": t, "host_id": host_id, "action": m, "bytes": done, "total": total}),
+                    );
+                };
                 let o = copy::Opts {
                     overwrite: p["overwrite"].as_bool().unwrap_or(false),
+                    limit: self.setting_u64("remote.transfer_max_bytes", copy::MAX_FILE),
+                    cancel: Some(&*stop),
+                    progress: Some(&report),
                     max_bytes: p["max_bytes"].as_u64(),
                     timeout: to,
                 };
-                let local = need(&p, "local_path")?;
+                let folder_target;
+                let local = match p["local_path"].as_str() {
+                    Some(l) => l,
+                    None if m == "host.copy_from" && p["folder"].as_str().is_some() => {
+                        // A folder to save into: the file keeps the name it has on the host.
+                        let name = need(&p, "remote_path")?
+                            .rsplit('/')
+                            .next()
+                            .filter(|n| {
+                                !n.is_empty()
+                                    && !matches!(*n, "~" | "." | "..")
+                                    && !n.contains(char::is_control)
+                            })
+                            .ok_or_else(|| err("invalid_params", "remote_path must name a file"))?;
+                        folder_target = Path::new(need(&p, "folder")?).join(name);
+                        folder_target
+                            .to_str()
+                            .ok_or_else(|| err("invalid_params", "folder is not valid text"))?
+                    }
+                    None => need(&p, "local_path")?,
+                };
+                // A person's own confirmation (the app's transfer card) authorizes the folder of
+                // exactly this file; a grant, an approved call or a limited caller never gets it.
+                let _confirmed = if p["local_confirmed"].as_bool().unwrap_or(false) {
+                    let c = crate::access::current();
+                    let plain = c.token.is_none()
+                        && c.approved_for.is_none()
+                        && !c.remote_grant
+                        && c.sessions.is_none()
+                        && c.panes.is_none()
+                        && c.hosts.is_none()
+                        && c.actions.is_none();
+                    if !plain {
+                        return Err(err(
+                            "denied",
+                            "local_confirmed is for the person's own app only",
+                        ));
+                    }
+                    let dir = Path::new(local)
+                        .parent()
+                        .ok_or_else(|| err("invalid_params", "local_path must name a file"))?;
+                    Some(crate::roots::ConfirmedDir::open(dir).ok_or_else(|| {
+                        err("not_found", "the folder of local_path does not exist")
+                    })?)
+                } else {
+                    None
+                };
                 // Local side confined to authorized roots: an upload reads, a download writes.
                 // Opened below the root without following links, so a swap after the check cannot
                 // lead outside; the transfer then works on that open file.
@@ -346,6 +446,9 @@ impl Runtime {
                         .map_err(|e| e.to_string())
                 };
                 r.map_err(|e| {
+                    if e.starts_with("too_large:") {
+                        return err("too_large", e.trim_start_matches("too_large: "));
+                    }
                     let f = ssh::classify(&e);
                     if matches!(f, Fail::Auth | Fail::HostKey) {
                         self.note_fail(&prof.id, f, &e);
@@ -354,6 +457,22 @@ impl Runtime {
                         err("copy_failed", e)
                     }
                 })
+            }
+            "host.copy_cancel" => {
+                // Local only: sets the flag the running copy checks between chunks.
+                let host = need(&p, "host_id")?;
+                let id = need(&p, "transfer_id")?;
+                let all = self.rx.transfers.lock().unwrap_or_else(|e| e.into_inner());
+                match all.get(id) {
+                    Some((h, flag)) if h == host => {
+                        flag.store(true, std::sync::atomic::Ordering::SeqCst);
+                        Ok(json!({"cancelling": true}))
+                    }
+                    _ => Err(err(
+                        "not_found",
+                        "no running transfer with that id on that host",
+                    )),
+                }
             }
             "core.hello" => {
                 // Typed and strict: a missing or ill-typed field is `invalid_params`, never a default.
@@ -385,10 +504,31 @@ impl Runtime {
                 if !p["protected"].is_null() && !p["protected"].is_boolean() {
                     return Err(err("invalid_params", "protected is true or false"));
                 }
+                // CONN-012: Kubernetes contexts and the action families allowed on host and context
+                // targets. `protected` among the families is the CONN-004 permission.
+                let families = strs("families");
+                if let Some(f) = &families
+                    && let Some(bad) = f
+                        .iter()
+                        .find(|x| !crate::policy::FAMILY_NAMES.contains(&x.as_str()))
+                {
+                    return Err(err(
+                        "invalid_params",
+                        format!(
+                            "unknown family {bad}; families are {:?}",
+                            crate::policy::FAMILY_NAMES
+                        ),
+                    ));
+                }
                 let mut extras = token::Extras {
                     single_use: p["single_use"].as_bool().unwrap_or(false),
                     // CONN-004: reaching protected targets is an explicit, reviewed choice.
-                    protected: p["protected"] == true,
+                    protected: p["protected"] == true
+                        || families
+                            .as_ref()
+                            .is_some_and(|f| f.iter().any(|x| x == "protected")),
+                    kube_contexts: strs("kube_contexts"),
+                    families,
                     ..Default::default()
                 };
                 if let Some(name) = p["profile"].as_str() {
@@ -409,7 +549,8 @@ impl Runtime {
                             format!("ttl_secs over the {name} profile's {} s", prof.max_ttl_secs),
                         ));
                     }
-                    let named_hosts = strs("hosts").is_some_and(|h| !h.is_empty());
+                    let named_hosts = strs("hosts").is_some_and(|h| !h.is_empty())
+                        || strs("kube_contexts").is_some_and(|h| !h.is_empty());
                     if named_hosts && name != "mcp" {
                         return Err(err(
                             "invalid_params",
@@ -474,7 +615,9 @@ impl Runtime {
                             p["kind"],
                             p["label"],
                             &clipboard,
-                            p["protected"] == true
+                            p["protected"] == true,
+                            p["kube_contexts"],
+                            p["families"]
                         ]);
                         token::hash(&basis.to_string())
                     };
@@ -484,6 +627,7 @@ impl Runtime {
                             "actions": actions, "ttl_secs": ttl, "digest": digest,
                             "single_use": p["single_use"], "kind": p["kind"], "label": p["label"], "subject": p["subject"],
                             "sessions": p["sessions"], "panes": p["panes"], "hosts": p["hosts"], "protected": p["protected"] == true,
+                            "kube_contexts": p["kube_contexts"], "families": p["families"],
                             "dynamic": "@dynamic admits actions plugins or extensions register later (by scope)",
                             "note": "nothing was issued; repeat with confirm:true and this digest to grant exactly this"}),
                         );
@@ -535,7 +679,9 @@ impl Runtime {
                             p["kind"],
                             p["label"],
                             [],
-                            p["protected"] == true
+                            p["protected"] == true,
+                            p["kube_contexts"],
+                            p["families"]
                         ])
                         .to_string(),
                     );
@@ -544,6 +690,7 @@ impl Runtime {
                             "actions": actions, "ttl_secs": ttl, "digest": digest,
                             "single_use": p["single_use"], "kind": p["kind"], "label": p["label"], "subject": p["subject"],
                             "sessions": p["sessions"], "panes": p["panes"], "hosts": p["hosts"], "protected": p["protected"] == true,
+                            "kube_contexts": p["kube_contexts"], "families": p["families"],
                             "note": "nothing was issued; repeat with confirm:true and this digest to grant exactly this"}));
                     }
                     if p["digest"].as_str() != Some(digest.as_str()) {
@@ -759,6 +906,22 @@ impl Runtime {
                 json!({"supported": false, "ports": [], "reason": "neither ss nor lsof is installed"}),
             ),
             None => Err(err("remote_failed", "unrecognised port listing")),
+        }
+    }
+}
+
+/// Forgets a transfer from the registry when its copy call ends, however it ends.
+struct TransferEnd<'a>(&'a Runtime, Option<String>);
+
+impl Drop for TransferEnd<'_> {
+    fn drop(&mut self) {
+        if let Some(t) = &self.1 {
+            self.0
+                .rx
+                .transfers
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(t);
         }
     }
 }

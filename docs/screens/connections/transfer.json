@@ -1,0 +1,15 @@
+[
+  {"action":"host.add","params":{"label":"build box","host":"build.example","user":"deploy","upload_dir":"/srv/inbox"}},
+  {"action":"remote.open_session","params":{"host_id":"h1","placement":"new_tab"}},
+  {"wait_ms":500},
+  {"assert_views":1},
+  {"drop":"docs/screens/ssh-import.config","x":700,"y":360},
+  {"snapshot":"docs/screens/connections/upload-confirm.png"},
+  {"key":"Escape"},
+  {"key":"Cmd+Shift+P"},
+  {"type":"text","session":"focused","text":"Download from"},
+  {"snapshot":"docs/screens/connections/download-palette.png"},
+  {"key":"Enter"},
+  {"type":"text","session":"focused","text":"/var/log/app.log"},
+  {"snapshot":"docs/screens/connections/download-form.png"}
+]

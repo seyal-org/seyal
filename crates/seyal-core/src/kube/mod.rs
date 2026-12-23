@@ -21,7 +21,11 @@
 //! is `unknown`, never a guess.
 
 mod front;
+mod jobs;
 mod pane;
+
+pub(crate) use jobs::audit_command;
+pub(crate) use jobs::{JobKind, PaneJob};
 
 use std::{
     ffi::OsString,
@@ -59,6 +63,30 @@ pub(crate) const SPECS: &[ActionSpec] = &[
         scope: "read",
         params: "{pane}",
     },
+    ActionSpec {
+        name: "kube.pods",
+        description: "List the pods of a namespace on a Kubernetes context, with status, ready containers, restarts, age and node. Runs your kubectl (`get pods`) once, when called: this reaches the cluster, and the call is recorded in the remote activity record. Output is bounded; narrow it with a label selector",
+        scope: "read",
+        params: "{context, namespace?, selector?}",
+    },
+    ActionSpec {
+        name: "kube.exec_pane",
+        description: "Open a pane running `kubectl exec -it` in a pod, with an explicit --context and --namespace. The default command is your kube.exec_shell setting; pass command to run another. Splits the focused pane (dir right|down) or opens a tab. Recorded in the remote activity record; a protected context needs a grant that includes protected targets",
+        scope: "control",
+        params: "{context, namespace?, pod, container?, command?:[string], dir?:right|down, tab?:bool}",
+    },
+    ActionSpec {
+        name: "kube.logs_pane",
+        description: "Open a pane running `kubectl logs` for a pod or a label selector, with an explicit --context and --namespace, following the log when follow is true. Shows the last tail lines first (default 200). Recorded in the remote activity record; a protected context needs a grant that includes protected targets",
+        scope: "control",
+        params: "{context, namespace?, pod?, selector?, container?, follow?:bool, tail?:int, dir?:right|down, tab?:bool}",
+    },
+    ActionSpec {
+        name: "kube.port_forward",
+        description: "Open a pane running `kubectl port-forward` to a pod, service or deployment (target `pod/<name>`, `service/<name>` or `deployment/<name>`; a bare name is a pod), on this machine's loopback only. ports are `local:remote` or `port`. The forward lives exactly as long as its pane: closing the pane, forward.close or revoking the grant that opened it ends it. It is listed in forward.list next to ssh forwards. Recorded in the remote activity record; a protected context needs a grant that includes protected targets",
+        scope: "control",
+        params: "{context, namespace?, target, ports:[string|int], dir?:right|down, tab?:bool}",
+    },
 ];
 
 pub(crate) fn handles(m: &str) -> bool {
@@ -72,6 +100,61 @@ pub struct PaneKube {
     pub namespace: Option<String>,
     /// The pane's front kubeconfig, removed when the session ends.
     pub file: PathBuf,
+    /// What Seyal wrote there. Once the file differs (kubectl changed the pane's context or
+    /// namespace in it), the record no longer says where the pane is.
+    pub written: Vec<u8>,
+}
+
+impl PaneKube {
+    /// Whether the pane's front file is still as written, so the record still holds.
+    pub(crate) fn intact(&self) -> bool {
+        front::intact(&self.file, &self.written)
+    }
+}
+
+/// What `panel.state` says about Kubernetes for each pane row, read once per reply: the launch
+/// records (each checked against its front file) and the `kube.tools` list. Nothing here runs
+/// kubectl.
+pub(crate) struct PanelView {
+    /// `None`: the pane's front file was changed since, so its context is not known.
+    launched: std::collections::HashMap<String, Option<(String, Option<String>)>>,
+    /// Panes of the pod actions: what each does, on which context and namespace.
+    jobs: std::collections::HashMap<String, (JobKind, String, String)>,
+    tools: Vec<String>,
+}
+
+impl PanelView {
+    /// Adds `kube` (the context and namespace `kube.open_pane` started the pane on) and
+    /// `kube_tool` (a `kube.tools` program holds the pane's terminal: `front` is its process
+    /// group when that is not the pane's own command) to a row. The program is found as
+    /// `kube.pane_context` finds it, so a client that asks for a row with `kube_tool` is asking
+    /// about the same program.
+    pub(crate) fn mark(&self, row: &mut Value, session: &str, front: Option<u32>) {
+        if let Some((kind, context, namespace)) = self.jobs.get(session) {
+            row["kube"] = json!({"context": context, "namespace": namespace});
+            row["kube_job"] = json!(kind.word());
+        }
+        match self.launched.get(session) {
+            Some(Some((context, namespace))) => {
+                row["kube"] = json!({"context": context, "namespace": namespace});
+            }
+            Some(None) => row["kube"] = json!({"changed": true}),
+            None => {}
+        }
+        if self.tools.is_empty() {
+            return;
+        }
+        if front
+            .and_then(|g| crate::platform::process::foreground_executable(g, g))
+            .is_some_and(|name| {
+                self.tools
+                    .iter()
+                    .any(|t| pane::base(t) == pane::base(&name))
+            })
+        {
+            row["kube_tool"] = json!(true);
+        }
+    }
 }
 
 /// Removes the front file of a session that ended (see `Runtime::end_session`).
@@ -270,7 +353,53 @@ impl Runtime {
             }
             "kube.open_pane" => self.kube_open_pane(p),
             "kube.pane_context" => pane::pane_context(self, p),
+            "kube.pods" | "kube.exec_pane" | "kube.logs_pane" | "kube.port_forward" => {
+                // One record per call (#451), whether it ran or was refused.
+                let r = match m {
+                    "kube.pods" => self.kube_pods(p.clone()),
+                    "kube.exec_pane" => self.kube_job_pane(JobKind::Exec, p.clone()),
+                    "kube.logs_pane" => self.kube_job_pane(JobKind::Logs, p.clone()),
+                    _ => self.kube_job_pane(JobKind::Forward, p.clone()),
+                };
+                let command = audit_command(self, m, &p, &r);
+                self.audit_remote_command(m, &p, None, &r, Some(command));
+                r
+            }
             other => Err(err("unknown_method", format!("no action {other}"))),
+        }
+    }
+
+    /// The Kubernetes part of `panel.state` (see [`PanelView`]).
+    pub(crate) fn kube_panel_view(&self) -> PanelView {
+        let records: Vec<(String, PaneKube)> = self
+            .st
+            .meta
+            .locked()
+            .iter()
+            .filter_map(|(session, m)| Some((session.clone(), m.kube.clone()?)))
+            .collect();
+        // Read outside the lock: one small private file per pane opened on a context.
+        let launched = records
+            .into_iter()
+            .map(|(session, k)| {
+                let place = k.intact().then_some((k.context, k.namespace));
+                (session, place)
+            })
+            .collect();
+        let jobs = self
+            .st
+            .meta
+            .locked()
+            .iter()
+            .filter_map(|(s, m)| {
+                let j = m.kube_job.as_ref()?;
+                Some((s.clone(), (j.kind, j.context.clone(), j.namespace.clone())))
+            })
+            .collect();
+        PanelView {
+            jobs,
+            launched,
+            tools: list_setting(&self.setting_str("kube.tools")),
         }
     }
 
@@ -301,12 +430,7 @@ impl Runtime {
         home: Option<&str>,
         limit: usize,
     ) -> Result<View, ErrorBody> {
-        let tool = self.setting_str("kube.kubectl_path");
-        let tool = if tool.trim().is_empty() {
-            "kubectl".to_owned()
-        } else {
-            tool.trim().to_owned()
-        };
+        let tool = self.kubectl_tool();
         let mut c = crate::childenv::command(&tool);
         c.args(["config", "view", "-o", "json"])
             .env("KUBECONFIG", kubeconfig)
@@ -420,7 +544,7 @@ impl Runtime {
             .filter_map(|m| m.kube.as_ref().map(|k| k.file.clone()))
             .collect();
         front::sweep(&dir_path, &live);
-        let file = front::write(&dir_path, &ctx, a.namespace.as_deref())
+        let (file, written) = front::write(&dir_path, &ctx, a.namespace.as_deref())
             .map_err(|e| err("io", format!("could not write the pane's kubeconfig: {e}")))?;
         let kubeconfig = join_paths(
             &std::iter::once(file.clone())
@@ -431,7 +555,7 @@ impl Runtime {
             front::remove(&file);
             return Err(err("invalid_params", "kubeconfig paths must be UTF-8"));
         };
-        let made = match self.kube_spawn(dir, a.tab, &kubeconfig) {
+        let made = match self.kube_spawn(dir, a.tab, &kubeconfig, None) {
             Ok(made) => made,
             Err(e) => {
                 front::remove(&file);
@@ -445,23 +569,15 @@ impl Runtime {
             // The namespace the pane uses: the chosen one, else the context's own default.
             namespace: a.namespace.clone().or_else(|| ctx.namespace.clone()),
             file: file.clone(),
+            written,
         };
         // Record first, then check the session is still there, with no lock held across both
         // (`end_session` takes the sessions lock before this one). A session that ended
         // meanwhile either took the record and the file with it, or ended before the record was
         // made: then both are dropped here.
-        // CONN-004: the label of the context, on the session and its pane (kept for restore).
-        let environment = crate::remote::environments::for_context(&self.labels(), &ctx.name);
-        if let Some(m) = self.st.meta.locked().get_mut(&session) {
+        let environment = self.kube_note_pane(&session, &pane, &ctx.name, |m| {
             m.kube = Some(record);
-            m.environment.clone_from(&environment);
-        }
-        if environment.is_some() {
-            if let Some(r) = self.model.locked().panes.iter_mut().find(|r| r.id == pane) {
-                r.environment.clone_from(&environment);
-            }
-            self.save_layout();
-        }
+        });
         if self.session(&session).is_none() {
             if let Some(m) = self.st.meta.locked().get_mut(&session) {
                 m.kube = None;
@@ -477,9 +593,38 @@ impl Runtime {
         )
     }
 
+    /// Sets a Kubernetes pane's launch record (`set`) on its session and, CONN-004, the label of
+    /// its context on the session and the pane (kept for restore). Returns the label.
+    fn kube_note_pane(
+        &self,
+        session: &str,
+        pane: &str,
+        context: &str,
+        set: impl FnOnce(&mut crate::runtime::state::SessMeta),
+    ) -> Option<String> {
+        let environment = crate::remote::environments::for_context(&self.labels(), context);
+        if let Some(m) = self.st.meta.locked().get_mut(session) {
+            set(m);
+            m.environment.clone_from(&environment);
+        }
+        if environment.is_some() {
+            if let Some(r) = self.model.locked().panes.iter_mut().find(|r| r.id == pane) {
+                r.environment.clone_from(&environment);
+            }
+            self.save_layout();
+        }
+        environment
+    }
+
     /// Splits the focused pane of the active tab, or opens a tab (also when there is no pane),
     /// with the pane's KUBECONFIG.
-    fn kube_spawn(self: &Arc<Self>, dir: &str, tab: bool, kubeconfig: &str) -> CallResult {
+    fn kube_spawn(
+        self: &Arc<Self>,
+        dir: &str,
+        tab: bool,
+        kubeconfig: &str,
+        argv: Option<&[String]>,
+    ) -> CallResult {
         let env = json!({"KUBECONFIG": kubeconfig});
         let (workspace, focus) = {
             let m = self.model.locked();
@@ -491,7 +636,11 @@ impl Runtime {
         };
         match (focus, tab) {
             (Some(pane), false) => {
-                self.call("pane.split", json!({"pane": pane, "dir": dir, "env": env}))
+                let mut a = json!({"pane": pane, "dir": dir, "env": env});
+                if let Some(argv) = argv {
+                    a["argv"] = json!(argv);
+                }
+                self.call("pane.split", a)
             }
             _ => {
                 let workspace = match workspace {
@@ -501,7 +650,11 @@ impl Runtime {
                         .unwrap_or_default()
                         .to_owned(),
                 };
-                self.call("tab.create", json!({"workspace": workspace, "env": env}))
+                let mut a = json!({"workspace": workspace, "env": env});
+                if let Some(argv) = argv {
+                    a["argv"] = json!(argv);
+                }
+                self.call("tab.create", a)
             }
         }
     }

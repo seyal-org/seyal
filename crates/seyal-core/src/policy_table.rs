@@ -219,6 +219,7 @@ pub(super) const EFFECTS: &[(Effect, &[&str])] = &[
             "browser.pick",
             "kube.contexts",
             "kube.pane_context",
+            "kube.pods",
         ],
     ),
     (
@@ -294,6 +295,7 @@ pub(super) const EFFECTS: &[(Effect, &[&str])] = &[
             "history.restore",
             "history.save",
             "host.add",
+            "host.copy_cancel",
             "host.disconnect",
             "host.edit",
             "inbox.dismiss",
@@ -492,6 +494,7 @@ pub(super) const EFFECTS: &[(Effect, &[&str])] = &[
             "remote.exec",
             "remote.fetch_open",
             "remote.open_url",
+            "host.install_key",
             "remote.open_session",
             "sshkey.add_to_agent",
             "sshkey.generate",
@@ -517,7 +520,10 @@ pub(super) const EFFECTS: &[(Effect, &[&str])] = &[
             "worktree.create",
             "browser.open",
             "browser.eval",
+            "kube.exec_pane",
+            "kube.logs_pane",
             "kube.open_pane",
+            "kube.port_forward",
         ],
     ),
     (
@@ -714,4 +720,57 @@ pub(super) const SENSITIVITY: &[(Sensitivity, &[&str])] = &[
             "token.revoke_subject",
         ],
     ),
+];
+
+/// CONN-012: the action families a grant's `families` list names. An action in a family is only
+/// callable on a host or Kubernetes context by a grant whose list has it (or has no list).
+/// `kube.read` lists pods and reads their logs; `kube.exec` opens a shell in a pod or forwards a
+/// pod's port.
+pub(super) const FAMILIES: &[(&str, &[&str])] = &[
+    (
+        "exec",
+        &[
+            "host.api",
+            "host.exec",
+            "remote.exec",
+            "remote.read_file",
+            "remote.write_file",
+        ],
+    ),
+    (
+        "open_pane",
+        &["kube.open_pane", "remote.open_session", "remote.session"],
+    ),
+    ("forward", &["forward.open", "forward.socket", "host.ports"]),
+    (
+        "copy",
+        &[
+            "host.copy_cancel",
+            "host.copy_from",
+            "host.copy_to",
+            "remote.fetch_open",
+        ],
+    ),
+    ("kube.read", &["kube.logs_pane", "kube.pods"]),
+    ("kube.exec", &["kube.exec_pane", "kube.port_forward"]),
+];
+
+/// Actions that only look at a target or its connection: allowed to a grant that holds any family.
+pub(super) const FAMILY_STATUS: &[&str] = &[
+    "forward.list",
+    "host.check",
+    "host.connect",
+    "host.disconnect",
+    "host.status",
+];
+
+/// Every name a `families` list may hold: the table's families and `protected` (CONN-004).
+pub(super) const FAMILY_NAMES: &[&str] = &[
+    "exec",
+    "open_pane",
+    "forward",
+    "copy",
+    "kube.read",
+    "kube.exec",
+    "protected",
 ];

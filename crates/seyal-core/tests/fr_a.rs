@@ -858,6 +858,8 @@ fn every_targeted_action_requires_its_targets_and_every_other_mutating_action_is
         sessions: Some(sessions.iter().map(|s| s.to_string()).collect()),
         panes: Some(panes.iter().map(|s| s.to_string()).collect()),
         hosts: Some(hosts.iter().map(|s| s.to_string()).collect()),
+        kube_contexts: Some(vec!["k1".to_string()]),
+        families: None,
         actions: None,
         token: None,
         approved_for: None,
@@ -867,6 +869,7 @@ fn every_targeted_action_requires_its_targets_and_every_other_mutating_action_is
     let good = |kind: &str| match kind {
         "session" => "s1",
         "pane" => "p1",
+        "kube_context" => "k1",
         _ => "h1",
     };
     let (mut targeted, mut other_mutating) = (0, 0);

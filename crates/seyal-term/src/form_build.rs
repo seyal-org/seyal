@@ -199,6 +199,10 @@ pub(super) fn generic(row: &Value, ctx: &Context) -> Form {
         }
         let mut field = field_for(arg, ctx);
         field.optional = !required;
+        // A starting value the row chose (the folder downloads go to), not the pane's folder.
+        if let Some(text) = row["defaults"][name].as_str() {
+            field.text = text.to_owned();
+        }
         fields.push(field);
     }
     // Required ones first, in the order Core declares them.

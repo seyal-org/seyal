@@ -221,6 +221,9 @@ impl App {
                 // Palette, CLI, MCP and the config file can change a value while the sheet is open.
                 self.settings_reload();
             }
+            if e["kind"] == "host.transfer" {
+                self.transfer_event(e);
+            }
             if e["kind"] == "config.reloaded" {
                 self.config_note();
             }

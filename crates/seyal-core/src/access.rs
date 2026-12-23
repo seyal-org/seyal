@@ -52,9 +52,11 @@ enum Kind {
     Session,
     Pane,
     Host,
+    /// A Kubernetes context name (CONN-012).
+    Kube,
 }
 
-use Kind::{Host, Pane, Session};
+use Kind::{Host, Kube, Pane, Session};
 
 /// Per action: the parameters that name a target, each required and checked against the
 /// caller's list of that kind. Anything not listed here is not a target for that action.
@@ -67,6 +69,7 @@ fn schema(method: &str) -> Option<&'static [(&'static str, Kind)]> {
     const PT: &[(&str, Kind)] = &[("pane", Pane), ("target", Pane)];
     const H: &[(&str, Kind)] = &[("host_id", Host)];
     const HH: &[(&str, Kind)] = &[("host", Host)];
+    const K: &[(&str, Kind)] = &[("context", Kube)];
     Some(match method {
         "session.close"
         | "session.rename"
@@ -165,7 +168,7 @@ fn schema(method: &str) -> Option<&'static [(&'static str, Kind)]> {
         | "sshkey.add_to_agent" => P,
         "pane.swap" => PP,
         "pane.attach" => SP,
-        "remote.open_session" => HP,
+        "remote.open_session" | "host.install_key" => HP,
         "pane.retile" => PT,
         "host.status"
         | "host.check"
@@ -184,9 +187,12 @@ fn schema(method: &str) -> Option<&'static [(&'static str, Kind)]> {
         | "host.remove"
         | "host.copy_to"
         | "host.copy_from"
+        | "host.copy_cancel"
         | "forward.socket"
         | "remote.fetch_open"
         | "remote.open_url" => H,
+        "kube.open_pane" | "kube.pods" | "kube.exec_pane" | "kube.logs_pane"
+        | "kube.port_forward" => K,
         "remote.exec" | "remote.read_file" | "remote.write_file" | "remote.session"
         | "compose.attach" => HH,
         _ => return None,
@@ -280,6 +286,12 @@ pub struct Caller {
     pub sessions: Option<Vec<String>>,
     pub panes: Option<Vec<String>>,
     pub hosts: Option<Vec<String>>,
+    /// When set, only these Kubernetes contexts may be targeted (CONN-012).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kube_contexts: Option<Vec<String>>,
+    /// When set, the only action families allowed on host and context targets (CONN-012).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub families: Option<Vec<String>>,
     /// When set, the only actions (besides `OPEN` ones) this caller may call: a grant's allowlist.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub actions: Option<Vec<String>>,
@@ -315,6 +327,8 @@ impl Caller {
             sessions: None,
             panes: None,
             hosts: None,
+            kube_contexts: None,
+            families: None,
             actions: None,
             token: None,
             approved_for: None,
@@ -349,7 +363,10 @@ impl Caller {
     }
 
     pub fn restricted(&self) -> bool {
-        self.sessions.is_some() || self.panes.is_some() || self.hosts.is_some()
+        self.sessions.is_some()
+            || self.panes.is_some()
+            || self.hosts.is_some()
+            || self.kube_contexts.is_some()
     }
 
     /// Whether this caller's grant allows calling `method` at all (the open actions always). An
@@ -381,6 +398,54 @@ impl Caller {
         )
     }
 
+    /// CONN-012: the grant does not name this host or context. Typed so a client can ask a person
+    /// for exactly that target (`approval.request` with the same action and params).
+    fn missing_target(&self, method: &str, kind: Kind, target: Option<&str>) -> ErrorBody {
+        let (what, list) = match kind {
+            Kube => ("kube context", &self.kube_contexts),
+            _ => ("host", &self.hosts),
+        };
+        err(
+            "missing_scope",
+            format!(
+                "{method}: this grant does not include {what} {}; it reaches {:?}. A person can approve this one call (approval.request) or issue a grant that names it",
+                target.unwrap_or("(none given)"),
+                list.as_deref().unwrap_or(&[])
+            ),
+        )
+    }
+
+    /// CONN-012: a grant with a family list may only run the actions of those families on a host
+    /// or Kubernetes context. One with no list is every family (older grants).
+    fn family_check(&self, method: &str) -> Result<(), ErrorBody> {
+        let Some(families) = &self.families else {
+            return Ok(());
+        };
+        let targets_remote =
+            schema(method).is_some_and(|d| d.iter().any(|(_, k)| matches!(k, Host | Kube)));
+        if !targets_remote || OPEN.contains(&method) {
+            return Ok(());
+        }
+        let held = |f: &str| families.iter().any(|x| x == f);
+        let ok = match crate::policy::family_of(method) {
+            Some(f) => held(f),
+            None => {
+                crate::policy::is_family_status(method) && families.iter().any(|f| f != "protected")
+            }
+        };
+        if ok {
+            return Ok(());
+        }
+        let needs = crate::policy::family_of(method)
+            .unwrap_or("a grant with no family list (it is not a family action)");
+        Err(err(
+            "missing_scope",
+            format!(
+                "{method}: this grant's families are {families:?}; it needs {needs}. A person can approve this one call (approval.request) or issue a grant with that family"
+            ),
+        ))
+    }
+
     /// Scope and target check for `method` with `params` (already known to exist as `scope`).
     pub fn authorize(&self, method: &str, scope: &str, params: &Value) -> Result<(), ErrorBody> {
         if !self.allows_action(method) {
@@ -392,6 +457,7 @@ impl Caller {
         if !self.has(scope) {
             return Err(err("denied", format!("{method} needs scope {scope}")));
         }
+        self.family_check(method)?;
         if !self.restricted() || OPEN.contains(&method) {
             return Ok(());
         }
@@ -406,9 +472,13 @@ impl Caller {
                 Session => &self.sessions,
                 Pane => &self.panes,
                 Host => &self.hosts,
+                Kube => &self.kube_contexts,
             };
             let ok = matches!((list, params[*key].as_str()), (Some(l), Some(v)) if l.iter().any(|a| a == v));
             if !ok {
+                if matches!(kind, Host | Kube) {
+                    return Err(self.missing_target(method, *kind, params[*key].as_str()));
+                }
                 return Err(self.denied(method));
             }
         }
@@ -461,7 +531,7 @@ impl Caller {
         scope: &str,
         params: &Value,
     ) -> Caller {
-        let (mut sessions, mut panes, mut hosts) = (None, None, None);
+        let (mut sessions, mut panes, mut hosts, mut kube_contexts) = (None, None, None, None);
         for (param, kind) in target_params(action) {
             let v = params[param]
                 .as_str()
@@ -470,6 +540,7 @@ impl Caller {
             let slot = match kind {
                 "session" => &mut sessions,
                 "pane" => &mut panes,
+                "kube_context" => &mut kube_contexts,
                 _ => &mut hosts,
             };
             slot.get_or_insert_with(Vec::new).extend(v);
@@ -480,6 +551,8 @@ impl Caller {
             sessions,
             panes,
             hosts,
+            kube_contexts,
+            families: None,
             actions: None,
             token: None,
             approved_for: requester.grant().map(String::from),
@@ -595,6 +668,7 @@ pub fn target_params(method: &str) -> Vec<(&'static str, &'static str)> {
                     Session => "session",
                     Pane => "pane",
                     Host => "host",
+                    Kube => "kube_context",
                 },
             )
         })

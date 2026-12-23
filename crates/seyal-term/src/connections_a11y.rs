@@ -3,12 +3,15 @@
 use super::{
     A11Y_CONNECTIONS, A11Y_CONNECTIONS_ADD, A11Y_CONNECTIONS_IMPORT, A11Y_CONNECTIONS_IMPORT_VIEW,
     A11Y_CONNECTIONS_KEYS, A11Y_CONNECTIONS_SEARCH, A11Y_CONNECTIONS_SSH, A11Y_HOST_CHIP,
-    A11Y_STRIDE, App, FAVORITE_SLOT, Overlay, Target, items,
+    A11Y_STRIDE, App, FAVORITE_SLOT, Kind, Overlay, Target, items,
 };
 
 impl App {
     /// The accessibility rows: each row, then each of its actions, then Add Host.
     pub(in crate::app) fn accessible_connections(&self) -> crate::app::panels::AccessiblePanel {
+        if let Some(view) = &self.conn.agents {
+            return self.accessible_agents(view);
+        }
         if let Some(view) = &self.conn.import {
             return crate::app::panels::AccessiblePanel {
                 id: A11Y_CONNECTIONS,
@@ -22,6 +25,9 @@ impl App {
         if let Some(view) = &self.conn.forwards {
             return self.accessible_forwards(view);
         }
+        if let Some(view) = &self.conn.pods {
+            return self.accessible_pods(view);
+        }
         let all = items(self);
         let mut rows = Vec::new();
         for (index, item) in all.iter().enumerate() {
@@ -30,7 +36,14 @@ impl App {
                 1 => ", 1 pane".to_owned(),
                 n => format!(", {n} panes"),
             };
-            let mut name = if item.id.is_none() {
+            let mut name = if item.kind != Kind::Host {
+                // A context or a record: its words say what it is.
+                let what = match item.kind {
+                    Kind::Context => "Kubernetes context ",
+                    _ => "",
+                };
+                format!("{what}{}, {}", item.label, item.subtitle)
+            } else if item.id.is_none() {
                 format!("{}, local, {}{place}", item.label, item.link.word())
             } else {
                 format!(
@@ -61,7 +74,7 @@ impl App {
             }
             // The last slot of a saved host's row is its favorite toggle (rows offer at most
             // three actions).
-            if item.id.is_some() {
+            if item.id.is_some() && item.kind == Kind::Host {
                 let verb = if item.favorite {
                     "Remove from Favorites"
                 } else {
@@ -143,6 +156,11 @@ impl App {
         if self.overlay != Overlay::Connections {
             return false;
         }
+        if self.conn.agents.is_some() {
+            let took = self.accessible_agents_click(node);
+            self.sync();
+            return took;
+        }
         if self.conn.keys.open {
             return self.accessible_keys_click(node);
         }
@@ -171,6 +189,11 @@ impl App {
         }
         if self.conn.forwards.is_some() {
             let took = self.accessible_forwards_click(node);
+            self.sync();
+            return took;
+        }
+        if self.conn.pods.is_some() {
+            let took = self.accessible_pods_click(node);
             self.sync();
             return took;
         }
