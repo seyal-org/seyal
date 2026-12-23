@@ -13,7 +13,7 @@ pub(crate) const SPECS: &[ActionSpec] = &[ActionSpec {
 }];
 
 impl DevicePolicy {
-    pub(crate) fn status(&self) -> Value {
+    pub(crate) fn report(&self) -> Value {
         let sources: Vec<Value> = self
             .reports
             .iter()
@@ -63,6 +63,6 @@ impl DevicePolicy {
 
 impl Runtime {
     pub(crate) fn policy_status(&self) -> CallResult {
-        Ok(self.device_policy.status())
+        Ok(self.device_policy.report())
     }
 }

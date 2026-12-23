@@ -473,7 +473,7 @@ impl State {
         }
         for f in self.files() {
             let why = f
-                .status()
+                .store_status()
                 .locked()
                 .frozen
                 .clone()
@@ -495,7 +495,7 @@ impl State {
         out.extend(
             self.files()
                 .iter()
-                .filter_map(|f| f.status().locked().write_error.clone()),
+                .filter_map(|f| f.store_status().locked().write_error.clone()),
         );
         out
     }
@@ -504,7 +504,7 @@ impl State {
     pub(crate) fn take_drop_reports(&self) -> Vec<String> {
         self.files()
             .iter()
-            .filter_map(|f| f.status().locked().take_drop_report())
+            .filter_map(|f| f.store_status().locked().take_drop_report())
             .collect()
     }
 
@@ -515,7 +515,7 @@ impl State {
         let mut top = serde_json::to_value(&m).unwrap_or_default();
         let mut files = serde_json::Map::new();
         for f in self.files() {
-            let s = f.status().locked().clone();
+            let s = f.store_status().locked().clone();
             for k in ["frozen", "quarantined", "write_error"] {
                 if top[k].is_null()
                     && let Ok(v) = serde_json::to_value(&s)
@@ -566,13 +566,18 @@ impl State {
         let mut prev = vec![];
         for f in self.files() {
             let _writes = f.write_lock().locked();
-            prev.push(f.status().locked().frozen.replace("rolled back".into()));
+            prev.push(
+                f.store_status()
+                    .locked()
+                    .frozen
+                    .replace("rolled back".into()),
+            );
         }
         let paths: Vec<&std::path::Path> = self.files().iter().filter_map(|f| f.path()).collect();
         more_store::restore_pre_split(dir, &paths)
             .inspect_err(|_| {
                 for (f, p) in self.files().iter().zip(prev) {
-                    f.status().locked().frozen = p;
+                    f.store_status().locked().frozen = p;
                 }
             })
             .map_err(|e| match e.kind() {
