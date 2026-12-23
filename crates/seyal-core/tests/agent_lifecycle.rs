@@ -232,6 +232,15 @@ fn an_agent_opens_a_tab_hands_over_work_and_the_result_returns() {
     let row = ok(&rt, "agent.handovers", json!({"task": task}));
     assert_eq!(row["status"], "result_ready");
     assert_eq!(row["result"]["text"], "all done");
+
+    // From inside the panes: the sender awaits its own task; the receiver may not await it.
+    let await_args = json!({"tasks": [task], "timeout_ms": 2000}).to_string();
+    let (done, v, log) = pane_ctl(&sock, &pa, &ta, &["agent.await", &await_args]);
+    assert!(done, "{log}");
+    assert_eq!(v["done"][0]["status"], "done");
+    assert_eq!(v["done"][0]["result"]["text"], "all done");
+    let (done, _, _) = pane_ctl(&sock, &pb, &tb, &["agent.await", &await_args]);
+    assert!(!done, "the receiver must not await the sender's task");
     let mail = ok(&rt, "agent.mail_read", json!({"agent": "a"}));
     assert!(mail.to_string().contains("all done"), "{mail}");
 

@@ -29,6 +29,8 @@ EMBEDDED = {
     "daemon::run",
     "integrations::Outcome::Failed",
     "integrations::Outcome::Registered",
+    # The app registers its own launch command; Core resolves it to an absolute path (#512).
+    "integrations::app_launch",
     "integrations::ensure_registered",
     "integrations::mcp_stdio",
     # `seyal-term --service` caps the allocator's arenas first in main, as `seyald` does.

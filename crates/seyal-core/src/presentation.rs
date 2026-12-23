@@ -137,6 +137,8 @@ pub(crate) struct Fields {
     consequence: Option<String>,
     labels: Option<serde_json::Map<String, Value>>,
     hints: Option<serde_json::Map<String, Value>>,
+    rows: Vec<RowEntry>,
+    settings_home: Option<String>,
 }
 
 /// A second palette row for the same action with some parameters decided ("Split Pane Down").
@@ -146,6 +148,21 @@ pub struct Variant {
     pub description: String,
     pub preset: serde_json::Map<String, Value>,
 }
+
+/// What a row of one kind can do with this action: an entry of the ⌘K row menu. The row's own
+/// identity fills the action's parameter that refers to `kind`; `preset` decides others.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RowEntry {
+    pub kind: String,
+    /// Place in the menu, lowest first.
+    pub rank: i64,
+    pub title: String,
+    pub description: String,
+    pub preset: serde_json::Map<String, Value>,
+}
+
+/// What a palette or sidebar row can stand for; each is also a reference `kind` of a parameter.
+pub(crate) const ROW_KINDS: [&str; 5] = ["layout", "agent", "tab", "pane", "workspace"];
 
 /// A fully resolved presentation.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -175,6 +192,11 @@ pub struct Presentation {
     /// Form labels and placeholders by parameter name, where the generated ones read poorly.
     pub labels: Option<serde_json::Map<String, Value>>,
     pub hints: Option<serde_json::Map<String, Value>>,
+    /// The entries of the ⌘K menu of a row of some kind, in menu order. Shipped words only.
+    pub rows: Vec<RowEntry>,
+    /// Where the Settings window now offers this command: `section:Card title` (the section id
+    /// and the heading of the card that holds it). Absent: the command has no home there.
+    pub settings_home: Option<String>,
     /// Position in the catalogue (unlisted actions sort after every listed one).
     pub order: usize,
     /// False when the action came from the generated fallback.
@@ -247,6 +269,46 @@ fn entries_of(table: &DeTable<'_>) -> Vec<(String, Fields)> {
             consequence: get("consequence").and_then(|v| text(v, 240)),
             labels: get("labels").and_then(preset_of),
             hints: get("hints").and_then(preset_of),
+            rows: match get("row") {
+                Some(DeValue::Array(a)) => a
+                    .iter()
+                    .filter_map(|v| match v.get_ref() {
+                        DeValue::Table(t) => {
+                            let word = |k: &str, max: usize| match t.get(k)?.get_ref() {
+                                DeValue::String(s) if !s.trim().is_empty() && s.len() <= max => {
+                                    Some(s.trim().to_owned())
+                                }
+                                _ => None,
+                            };
+                            let kind =
+                                word("kind", 16).filter(|k| ROW_KINDS.contains(&k.as_str()))?;
+                            Some(RowEntry {
+                                kind,
+                                rank: match t.get("rank").map(|r| r.get_ref()) {
+                                    Some(DeValue::Integer(i)) => {
+                                        i.to_string().parse().unwrap_or(i64::MAX)
+                                    }
+                                    _ => i64::MAX,
+                                },
+                                title: word("title", 40)?,
+                                description: word("description", MAX_DESCRIPTION)
+                                    .unwrap_or_default(),
+                                preset: match t.get("preset") {
+                                    Some(p) => preset_of(p.get_ref())?,
+                                    None => serde_json::Map::new(),
+                                },
+                            })
+                        }
+                        _ => None,
+                    })
+                    .take(4)
+                    .collect(),
+                _ => Vec::new(),
+            },
+            settings_home: get("settings_home").and_then(|v| text(v, 64)).filter(|v| {
+                v.split_once(':')
+                    .is_some_and(|(a, b)| !a.is_empty() && !b.is_empty())
+            }),
             variants: match get("variants") {
                 Some(DeValue::Array(a)) => a
                     .iter()
@@ -450,6 +512,8 @@ pub(crate) fn resolve(spec: &ActionSpec, user: &BTreeMap<String, Fields>) -> Pre
         consequence: base.and_then(|f| f.consequence.clone()),
         labels: base.and_then(|f| f.labels.clone()),
         hints: base.and_then(|f| f.hints.clone()),
+        rows: base.map(|f| f.rows.clone()).unwrap_or_default(),
+        settings_home: base.and_then(|f| f.settings_home.clone()),
         order,
         listed: base.is_some(),
     };
@@ -479,6 +543,8 @@ pub fn for_plugin(name: &str, description: &str) -> Presentation {
         consequence: None,
         labels: None,
         hints: None,
+        rows: Vec::new(),
+        settings_home: None,
         order: usize::MAX,
         listed: false,
     }
@@ -587,6 +653,9 @@ impl Presentation {
         }
         if let Some(consequence) = &self.consequence {
             v["consequence"] = json!(consequence);
+        }
+        if let Some(home) = &self.settings_home {
+            v["settings_home"] = json!(home);
         }
         if !self.variants.is_empty() {
             v["variants"] = json!(

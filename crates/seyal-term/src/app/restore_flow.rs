@@ -43,6 +43,16 @@ impl App {
         }
     }
 
+    /// The area the banner line sits at the bottom of: the workspace, or, when restored panes at
+    /// its bottom edge carry strips, only the part above them, so neither covers the other.
+    pub(super) fn banner_area(&self, geometry: &scene::Geometry) -> scene::Rect {
+        let strips = self.views.iter().filter_map(|view| {
+            self.restore_notices.kind(&view.session)?;
+            restore_notice::strip_rect(geometry.view(view).content)
+        });
+        restore_notice::area_above(geometry.workspace, strips)
+    }
+
     /// The strips of restored panes, over each pane's bottom edge.
     pub(super) fn draw_restore_strips(
         &self,
@@ -60,7 +70,8 @@ impl App {
     }
 
     /// The banner line after the service ran again under an open window. It says what ended and,
-    /// only when panes really came back, that the layout did.
+    /// only when panes really came back, that the layout did. It goes first, until the
+    /// next key or click: what `core.health` says stays up, so it is still there afterwards.
     pub(super) fn restart_banner(&self) -> Option<&'static str> {
         self.service_restarted
             .then_some(if self.restore_notices.any_shown() {

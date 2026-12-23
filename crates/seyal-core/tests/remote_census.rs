@@ -89,14 +89,26 @@ const TERM_CALLS: &[(&str, &str, usize, &str)] = &[
     (
         "transfer.rs",
         "host.copy_to",
-        4,
-        "Upload pressed on the drop card (one call per file), or a copy form the person submitted: never implicit",
+        5,
+        "Upload pressed on the drop card (one call per file), or a copy form the person submitted: never implicit; one more names the action in an upload failure",
     ),
     (
         "transfer.rs",
         "host.copy_from",
-        3,
-        "a Download form the person submitted (palette or pane menu): never implicit",
+        4,
+        "a Download form the person submitted (palette or pane menu): never implicit; one more names the action in a download failure",
+    ),
+    (
+        "connections_agents.rs",
+        "token.revoke",
+        1,
+        "Revoke pressed on a grant row in the Agents view",
+    ),
+    (
+        "app/events.rs",
+        "token.revoke",
+        1,
+        "handling the answer to a revoke (calls nothing)",
     ),
     (
         "app/commands.rs",
@@ -157,6 +169,12 @@ const TERM_CALLS: &[(&str, &str, usize, &str)] = &[
         "remote.session",
         1,
         "handling the answer to a submitted form",
+    ),
+    (
+        "app/palette_pick.rs",
+        "remote.open_session",
+        1,
+        "palette row list: the row opens the Connections popover and calls nothing",
     ),
     (
         "app/palette_input.rs",
@@ -222,10 +240,10 @@ const CORE_LITERALS: &[(&str, usize, &str)] = &[
     ("src/policy.rs", 2, "dispatch rule for remote.open_session"),
     (
         "src/policy_retry.rs",
-        41,
+        43,
         "idempotency and cancellation tables",
     ),
-    ("src/policy_table.rs", 38, "effect and sensitivity tables"),
+    ("src/policy_table.rs", 40, "effect and sensitivity tables"),
     ("src/presentation.rs", 1, "action description"),
     ("src/profiles.rs", 4, "grant profile data"),
     (
@@ -234,11 +252,16 @@ const CORE_LITERALS: &[(&str, usize, &str)] = &[
         "protected-target gate lists (refuse or ask; nothing is sent)",
     ),
     (
+        "src/remote/grants.rs",
+        1,
+        "delegate: telling a host that a grant ended",
+    ),
+    (
         "src/remote/modes.rs",
         3,
         "delegates: remote.open_url, remote.fetch_open, compose.call",
     ),
-    ("src/remote/specs.rs", 17, "action specs"),
+    ("src/remote/specs.rs", 18, "action specs"),
     (
         "src/remote/sshkeys.rs",
         1,
@@ -246,7 +269,7 @@ const CORE_LITERALS: &[(&str, usize, &str)] = &[
     ),
     ("src/runtime/sessions.rs", 1, "event payload"),
     ("src/runtime/specs/tools.rs", 4, "action specs"),
-    ("src/untargeted.rs", 4, "untargeted action list"),
+    ("src/untargeted.rs", 5, "untargeted action list"),
     ("src/work/flow.rs", 1, "delegates: files.* with host_id"),
     (
         "src/work_review.rs",

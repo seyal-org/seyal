@@ -344,7 +344,7 @@ impl crate::runtime::Runtime {
         if !caller.is_grant() {
             return true;
         }
-        if caller.remote_grant {
+        if caller.remote_grant.is_some() {
             return false;
         }
         let Some(id) = caller.token.as_deref() else {

@@ -232,6 +232,7 @@ impl Runtime {
         let mut ended: Vec<String> = self.rx.tokens.locked().owned.keys().cloned().collect();
         ended.retain(|id| is_opt_in(id) && !self.grant_alive(id));
         self.stop_work_of(&ended);
+        self.sweep_grants_there();
     }
 
     /// Called first by `job.start` and `agent.start`: refuses the start when the calling grant
@@ -339,6 +340,7 @@ impl Runtime {
                 })
                 .collect()
         };
+        let there = self.end_grants_there(tokens);
         let (mut jobs, mut agents) = (vec![], vec![]);
         let (mut sessions, mut forwards, mut hosts) = (vec![], vec![], vec![]);
         let mut kept: Vec<String> = vec![];
@@ -409,8 +411,12 @@ impl Runtime {
                 .push(e.1);
             }
         }
+        // Only now: ending the grant's own connections would cut the notice short.
+        self.tell_due();
         json!({"jobs_cancelled": jobs, "agents_closed": agents, "sessions_closed": sessions,
-            "forwards_closed": forwards, "hosts_disconnected": hosts, "hosts_kept": kept, "panes_kept": panes_kept,
+            "forwards_closed": forwards, "hosts_disconnected": hosts, "hosts_kept": kept,
+            "ending_on_hosts": there,
+            "panes_kept": panes_kept,
             "residual": "sessions, forwards and connections that someone else started are not the grant's and stay; a host connection stays while another caller's forwards are open on it (hosts_kept)"})
     }
 
@@ -427,6 +433,7 @@ impl Runtime {
             self.prune_grant_work(&t);
         }
         self.rx.tokens.locked().owned.retain(|_, v| !v.is_empty());
+        self.sweep_grants_there();
     }
 }
 

@@ -116,7 +116,7 @@ fn the_palette_lists_titles_descriptions_chips_and_the_footer() {
 }
 
 #[test]
-fn an_empty_palette_says_nothing_matches_and_offers_advanced() {
+fn an_empty_palette_says_nothing_matches() {
     let mut app = bare_app();
     app.overlay = Overlay::Palette;
     app.query = "zzz".into();
@@ -125,12 +125,7 @@ fn an_empty_palette_says_nothing_matches_and_offers_advanced() {
         has(&texts, "No commands match \u{201c}zzz\u{201d}"),
         "{texts:?}"
     );
-    assert!(has(&texts, "Include advanced commands"));
-    app.palette_advanced = true;
-    assert!(!has(
-        &drawn(&app, 900.0, 600.0),
-        "Include advanced commands"
-    ));
+    assert!(!texts.iter().any(|t| t.contains("advanced")), "{texts:?}");
 }
 
 #[test]
@@ -704,7 +699,7 @@ fn a_hint_on_the_lens_row_is_plain_text_at_94_percent_white_with_no_cap() {
 
 #[test]
 fn the_footer_and_header_use_plain_keycaps_and_a_caption_replaces_the_advanced_switch() {
-    let mut app = palette_with(actions(&["a"]));
+    let app = palette_with(actions(&["a"]));
     let colors = app.chrome_colors();
     let scene = palette_scene(&app);
     let all_texts = scene.texts();
@@ -739,16 +734,6 @@ fn the_footer_and_header_use_plain_keycaps_and_a_caption_replaces_the_advanced_s
             .all(|s| s.fill_end != Some(colors.accent)),
         "no switch"
     );
-    // Advanced commands stay one key away (Tab) and in the accessibility tree.
-    app.palette_advanced = true;
-    assert!(!has(
-        &palette_scene(&app)
-            .texts()
-            .iter()
-            .map(|t| t.text.clone())
-            .collect::<Vec<_>>(),
-        "Show advanced"
-    ));
 }
 
 #[test]

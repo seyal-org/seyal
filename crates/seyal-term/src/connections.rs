@@ -1170,7 +1170,7 @@ impl App {
                     json!({"session": session, "pane": pane, "dir": "right"}),
                 );
             }
-            Err(error) => self.fail(&error.code, &error.message),
+            Err(error) => self.fail("pane.attach", &error.code, &error.message),
         }
     }
 

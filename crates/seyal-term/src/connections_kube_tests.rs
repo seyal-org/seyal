@@ -204,7 +204,7 @@ fn opening_the_popover_reads_the_contexts_through_core_and_enter_dispatches_open
         app.notices
             .latest()
             .and_then(|notice| notice.detail.as_deref()),
-        Some("Error code: not_found")
+        Some("kube.open_pane failed with code not_found")
     );
     // The list follows the kubeconfig at the next open.
     app.toggle_connections();

@@ -193,7 +193,7 @@ fn caller_of() -> Value {
     }
     match crate::access::ambient() {
         Some(c) if c.token.is_some() => json!({"kind": "agent", "grant": c.token}),
-        Some(c) if c.remote_grant => json!({"kind": "remote_grant"}),
+        Some(c) if c.remote_grant.is_some() => json!({"kind": "remote_grant"}),
         Some(c) if c.approved_for.is_some() => {
             json!({"kind": "person", "approved_for": c.approved_for})
         }

@@ -689,6 +689,7 @@ pub(in crate::app) fn draw_workspace_menu(
             | SidebarMenuAction::RenameTab
             | SidebarMenuAction::CustomColor
             | SidebarMenuAction::RenamePane => Leading::Glyph(Glyph::Pen),
+            SidebarMenuAction::ShowAgentChanges => Leading::Glyph(Glyph::Lines),
             SidebarMenuAction::RevealDirectory | SidebarMenuAction::DownloadFromHost => {
                 Leading::Glyph(Glyph::Folder)
             }

@@ -163,6 +163,7 @@ pub struct Tokens {
     pub store: crate::store_schema::StoreStatus,
     /// Jobs and agents started under each token id (not persisted: work does not survive a restart).
     pub owned: std::collections::HashMap<String, Vec<Owned>>,
+    pub(crate) remote: super::held::Held,
     /// Fault seam for the table's writes (tests only; `None` writes normally).
     pub inject: Option<std::sync::Arc<dyn crate::private::Inject + Send + Sync>>,
 }
@@ -212,8 +213,7 @@ impl Tokens {
             next,
             file,
             store,
-            owned: Default::default(),
-            inject: None,
+            ..Default::default()
         }
     }
 

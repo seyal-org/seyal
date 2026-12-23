@@ -338,7 +338,7 @@ fn command_enter_opens_the_selected_saved_host_in_a_new_tab() {
         app.notices
             .latest()
             .and_then(|notice| notice.detail.as_deref()),
-        Some("Error code: not_found"),
+        Some("remote.open_session failed with code not_found"),
         "Core received remote.open_session and refused the missing anchor"
     );
     // This Mac has no saved profile: the chord does nothing there.

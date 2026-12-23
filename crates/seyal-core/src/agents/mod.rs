@@ -35,6 +35,7 @@ pub mod manifest;
 mod meta;
 mod ops;
 mod orch;
+pub(crate) mod places;
 mod ship;
 pub(crate) mod spawn;
 pub(crate) mod transcript;
@@ -55,6 +56,7 @@ pub(crate) const NAMES: &[&str] = &[
     "agent.close_impact",
     "agent.handover",
     "agent.handovers",
+    "agent.await",
     "agent.result",
     // new
     "agent.label",
@@ -236,6 +238,8 @@ pub(crate) struct Per {
     pub wake_budget: u32,
     pub last_wake: Option<Instant>,
     pub grants: HashSet<String>,
+    /// Where the agent works: its fixed home and the repositories its process entered.
+    pub places: places::Places,
 }
 
 impl Per {
@@ -278,6 +282,7 @@ impl Per {
             wake_budget: 5,
             last_wake: None,
             grants: HashSet::new(),
+            places: places::Places::default(),
         }
     }
 }
@@ -859,6 +864,19 @@ impl Runtime {
 
     fn ext_start(self: &Arc<Self>, mut p: Value) -> CallResult {
         self.start_defaults(&mut p)?;
+        let made = p["worktree_created"].clone();
+        let started = self.ext_start_made(p);
+        // A worktree made for a start that then failed goes again (it is new and clean; its
+        // branch stays), so the same request can be retried as it is.
+        if started.is_err()
+            && let (Some(repo), Some(name)) = (made["repo"].as_str(), made["name"].as_str())
+        {
+            let _ = self.call("worktree.remove", json!({"repo": repo, "name": name}));
+        }
+        started
+    }
+
+    fn ext_start_made(self: &Arc<Self>, mut p: Value) -> CallResult {
         let prompt = p["prompt"].as_str().map(String::from);
         let name = p["agent_name"]
             .as_str()
@@ -935,6 +953,7 @@ impl Runtime {
             per.control_path = Some(control);
             per.child_pid = child;
         });
+        self.note_agent_home(&name, &sid, &p);
         if ready_wait {
             r["ready"] = self.wait_ready(&name, &sid, ready_ms);
         }

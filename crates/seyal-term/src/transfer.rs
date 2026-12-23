@@ -90,7 +90,10 @@ impl App {
         if let Some(pending) = &mut self.pending_upload {
             if pending.session != session {
                 // One card at a time: a drop elsewhere waits until this one is answered.
-                self.toast("Answer the upload card before dropping files on another pane");
+                self.failed(
+                    "Couldn't upload",
+                    "Answer the upload card before dropping files on another pane",
+                );
                 return true;
             }
             if path.is_file() && !pending.files.iter().any(|f| f == path) {
@@ -108,7 +111,7 @@ impl App {
         };
         let (host_id, label) = (saved.id.clone(), saved.label.clone());
         if !path.is_file() {
-            self.toast("Only files can be uploaded, not folders");
+            self.failed("Couldn't upload", "Only files can be uploaded, not folders");
             return true;
         }
         let hosts = self.call("host.list", json!({}));
@@ -171,7 +174,10 @@ impl App {
             })
             .collect::<Vec<_>>();
         if jobs.len() != p.files.len() {
-            self.toast("A file name is not valid text, so it was not uploaded");
+            self.failed(
+                "Couldn't upload",
+                "A file name is not valid text, so it was not uploaded",
+            );
             return;
         }
         self.run_transfers("Uploading", p.label, jobs);
@@ -181,7 +187,7 @@ impl App {
     /// person asked, and it can be cancelled.
     pub(super) fn run_one_transfer(&mut self, name: &str, params: Value) {
         let Some(host_id) = params["host_id"].as_str() else {
-            return self.fail("invalid_params", "host_id is missing");
+            return self.fail(name, "invalid_params", "host_id is missing");
         };
         let label = self
             .conn
@@ -217,7 +223,10 @@ impl App {
 
     fn run_transfers(&mut self, verb: &'static str, host: String, jobs: Vec<Job>) {
         if self.transfer.is_some() {
-            self.toast("A transfer is already running. Cancel it from the command palette first");
+            self.failed(
+                "Couldn't start the transfer",
+                "A transfer is already running. Cancel it from the command palette first",
+            );
             return;
         }
         let host_label = host.clone();
@@ -285,7 +294,7 @@ impl App {
             return;
         };
         if !started {
-            return self.toast("The transfer queue is full");
+            return self.failed("Couldn't start the transfer", "The transfer queue is full");
         }
         self.transfer = Some(Live {
             host_id: String::new(),
@@ -333,7 +342,12 @@ impl App {
                     "Downloaded"
                 };
                 if let Some((name, code, message)) = &report.failed {
-                    self.fail(code, &format!("{name}: {message}"));
+                    let action = if report.verb == "Uploading" {
+                        "host.copy_to"
+                    } else {
+                        "host.copy_from"
+                    };
+                    self.fail(action, code, &format!("{name}: {message}"));
                 } else if let Some(name) = &report.cancelled {
                     self.confirm(format!(
                         "Stopped {name}. The partial file stays; run it again to resume"

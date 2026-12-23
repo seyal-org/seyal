@@ -924,13 +924,12 @@ impl App {
             } else {
                 self.layout_notice
                     .as_deref()
-                    .or_else(|| self.restart_banner())
-                    .or_else(|| self.health.text())
+                    .or_else(|| self.lasting_condition())
                     .or(self.update_notice.as_deref())
             }
         });
         if let Some(message) = banner {
-            chrome::banner(&mut chrome, geometry.workspace, colors, message);
+            chrome::banner(&mut chrome, self.banner_area(&geometry), colors, message);
         }
         self.draw_restore_strips(&mut chrome, &geometry, colors);
         popover::draw_pane_close(self, &mut chrome, &geometry);
@@ -1285,7 +1284,7 @@ impl App {
                     query: &self.query,
                     actions: &self.filtered,
                     selected: self.selected,
-                    advanced: self.palette_advanced,
+                    choosing: self.pick.as_ref().map(|p| p.announcement()),
                 },
                 Overlay::Attention => AccessibleOverlay::Attention {
                     approval_text: if approval_text.is_empty() {

@@ -108,7 +108,10 @@ impl App {
                 json!({"session":session,"path":path}),
             );
         } else {
-            self.toast("Dropped path is not valid UTF-8");
+            self.failed(
+                "Couldn\u{2019}t drop the file",
+                "The path is not valid UTF-8",
+            );
         }
         self.force_dirty = true;
         self.sync();

@@ -221,9 +221,22 @@ pub fn serve_with(rt: Arc<Runtime>, path: &Path, others: &[PathBuf]) -> Result<(
 }
 
 /// Serve as the successor of a live handoff: the predecessor still answers on `path`, so take
-/// the path over instead of refusing. `bound` runs once the new socket exists.
-pub fn serve_takeover(rt: Arc<Runtime>, path: &Path, bound: impl FnOnce()) -> Result<()> {
-    serve_inner(rt, path, &[], Some(bound), None)
+/// the path over instead of refusing. `bound` runs once the new socket exists, then `after_bind`
+/// (clients that connect meanwhile wait in the listen queue, as at an ordinary start).
+pub fn serve_takeover(
+    rt: Arc<Runtime>,
+    path: &Path,
+    bound: impl FnOnce(),
+    after_bind: impl FnOnce(&Arc<Runtime>) + 'static,
+) -> Result<()> {
+    let rt2 = rt.clone();
+    serve_inner(
+        rt,
+        path,
+        &[],
+        Some(bound),
+        Some(Box::new(move || after_bind(&rt2))),
+    )
 }
 
 /// Bind a new, independent socket and signal readiness. Existing paths are
@@ -240,7 +253,7 @@ pub fn serve_new_with(
     bound: impl FnOnce(),
 ) -> Result<()> {
     check_dir(path)?;
-    let listener = bind_private(path)?;
+    let listener = bind_private(path, false)?;
     bound();
     serve_listener_with(rt, listener, gauges)
 }
@@ -249,9 +262,13 @@ pub fn serve_new_with(
 /// temporary name, restricted to 0600, then renamed into place. A client that finds the path can
 /// always connect (no window between bind and listen) and never sees a socket with looser
 /// permissions. A path too long for the temporary name falls back to binding in place.
-fn bind_private(path: &Path) -> Result<UnixListener> {
-    // Like bind(2): an existing path (even a stale socket) is never replaced silently.
-    if fs::symlink_metadata(path).is_ok() {
+///
+/// With `replace` (a live handoff successor) the rename swaps the new socket over the
+/// predecessor's, so the path always names a listener and a failed bind leaves the old one alone;
+/// a path too long for the temporary name is refused rather than bound in place.
+/// Without it, an existing path (even a stale socket) is never replaced silently.
+fn bind_private(path: &Path, replace: bool) -> Result<UnixListener> {
+    if !replace && fs::symlink_metadata(path).is_ok() {
         return Err(std::io::Error::from(std::io::ErrorKind::AddrInUse).into());
     }
     let mut name = path.file_name().unwrap_or_default().to_os_string();
@@ -261,6 +278,13 @@ fn bind_private(path: &Path) -> Result<UnixListener> {
     let listener = match UnixListener::bind(&tmp) {
         Ok(l) => l,
         Err(e) if e.kind() == std::io::ErrorKind::InvalidInput => {
+            if replace {
+                // Binding in place would first have to remove the predecessor's socket.
+                bail!(
+                    "{} is too long to take over beside the running daemon",
+                    path.display()
+                );
+            }
             let l = UnixListener::bind(path)?;
             fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
             return Ok(l);
@@ -298,9 +322,8 @@ fn serve_inner(
         None
     };
     migrate_legacy(path, others)?;
-    if takeover.is_some() {
-        let _ = fs::remove_file(path);
-    } else if path.exists() {
+    // A takeover leaves the predecessor's socket in place until `bind_private` swaps it.
+    if takeover.is_none() && path.exists() {
         // A live daemon answers; a stale socket file does not.
         if UnixStream::connect(path).is_ok() {
             bail!(
@@ -310,7 +333,7 @@ fn serve_inner(
         }
         fs::remove_file(path)?;
     }
-    let listener = bind_private(path)?;
+    let listener = bind_private(path, takeover.is_some())?;
     if let Some(bound) = takeover {
         bound();
     }
@@ -595,7 +618,7 @@ fn handle_inner(
         // that changes something (remote and host calls, scripts) runs on regardless.
         let waited = slot.is_some() && limits::ends_with_caller(&req.method);
         let probe = waited
-            .then(|| gone_probe(rt, conn, acc.caller.token.clone()))
+            .then(|| gone_probe(rt, conn, acc.caller.grant().map(String::from)))
             .flatten();
         let resp = if let Some((grant, why)) = ended {
             rt.stop_work_of(&[grant]);
@@ -635,10 +658,12 @@ fn handle_inner(
             let opt_in = rt.mcp_opt_in();
             if let Some(name) = profile {
                 match crate::profiles::find(name) {
-                    None => refused = Some(("invalid_params", format!("no profile {name}"))),
+                    None => {
+                        refused = Some(("invalid_params".to_string(), format!("no profile {name}")))
+                    }
                     Some(_) if name == "mcp" && acc.token.is_none() && opt_in.is_none() => {
                         refused = Some((
-                            "denied",
+                            "denied".to_string(),
                             "the mcp profile is off (mcp.grant false): nothing is granted until a person turns it on (Settings > Agents, or seyalctl) or issues a token with profile mcp; the adapter re-checks on its next call, no restart needed".to_string(),
                         ));
                     }
@@ -659,6 +684,14 @@ fn handle_inner(
                     None => l,
                 });
             }
+            // Only ever set: what a person alone may do is given up, not taken back.
+            if refused.is_none()
+                && !req.params["grant"].is_null()
+                && let Err(e) =
+                    crate::remote::grants::mark(rt, &mut acc.caller, &req.params["grant"])
+            {
+                refused = Some((e.code, e.message));
+            }
             if refused.is_some() {
                 // Fail closed: a refused grant leaves the connection with no scope at all.
                 acc.caller.scopes.clear();
@@ -670,8 +703,6 @@ fn handle_inner(
                 let want = want.unwrap_or_default();
                 acc.caller.scopes.retain(|s| want.contains(s));
             }
-            // Only ever set: what a person alone may do is given up, not taken back.
-            acc.caller.remote_grant |= req.params["grant"] == true;
             let target = &req.params["target"];
             if let Some(l) = strings(&target["sessions"]) {
                 Caller::narrow(&mut acc.caller.sessions, l);
@@ -686,11 +717,11 @@ fn handle_inner(
                 Caller::narrow(&mut acc.caller.kube_contexts, l);
             }
             match refused {
-                Some((code, message)) => failure(req.id, code, message),
+                Some((code, message)) => failure(req.id, &code, message),
                 None => Response {
                     id: req.id,
                     ok: true,
-                    result: json!({"scopes": acc.caller.scopes, "actions": acc.caller.actions, "target": {"sessions": acc.caller.sessions, "panes": acc.caller.panes, "hosts": acc.caller.hosts}, "grant": acc.caller.is_grant()}),
+                    result: json!({"scopes": acc.caller.scopes, "actions": acc.caller.actions, "target": {"sessions": acc.caller.sessions, "panes": acc.caller.panes, "hosts": acc.caller.hosts}, "grant": crate::remote::grants::marked(&acc.caller)}),
                     error: None,
                 },
             }
@@ -860,7 +891,11 @@ pub(crate) fn opt_in_ended(e: &crate::proto::ErrorBody) -> bool {
 /// when it has ended, and what to tell the client. An opt-in turned off and on again is a new one,
 /// which this connection has not asked for.
 fn ended_grant(rt: &Runtime, acc: &Access) -> Option<(String, &'static str)> {
-    let grant = acc.caller.token.clone().filter(|t| !rt.grant_alive(t))?;
+    let grant = acc
+        .caller
+        .grant()
+        .filter(|t| !rt.grant_alive(t))?
+        .to_string();
     let why = if !acc.mcp_opt_in {
         "token expired or revoked; this connection is closed to further requests"
     } else if rt.mcp_grant_enabled() {

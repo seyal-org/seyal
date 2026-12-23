@@ -66,6 +66,10 @@ pub(crate) fn require_consent(key: &str) -> Result<(), crate::proto::ErrorBody> 
 mod defs;
 pub use defs::DEFS;
 
+/// Settings an older build had, that no longer exist. A config file or store that still sets one
+/// loads without a problem; the value is dropped.
+pub const RETIRED: &[&str] = &["palette.keep_advanced"];
+
 /// Whether a setting is about how one client looks and feels (it may differ per client) or
 /// about the shared session (it is the same for everyone).
 pub fn scope_of(key: &str) -> &'static str {
@@ -130,21 +134,24 @@ pub(crate) fn validate(d: &Def, v: &Value) -> Result<(), String> {
             return Err(format!("palette.favorites: {bad:?} is not an action id"));
         }
     }
-    if d.key == "palette.favorite_key"
-        && let Some(text) = v.as_str()
+    if matches!(d.key, "palette.favorite_key" | "palette.actions_key")
+        && let Some(text) = v
+            .as_str()
+            .filter(|t| !(d.key == "palette.actions_key" && t.is_empty()))
     {
+        let key = d.key;
         let modified = |c: &str| ["ctrl+", "alt+", "cmd+"].iter().any(|m| c.contains(m));
         match crate::workspace::keys::normalize_in("global", text) {
             // A plain key (Enter, Esc, an arrow) would take over the palette's own keys.
             Ok(chord) if !chord.contains(' ') && !modified(&chord) => {
-                return Err("palette.favorite_key: the chord needs ctrl, alt or cmd".into());
+                return Err(format!("{key}: the chord needs ctrl, alt or cmd"));
             }
             Ok(chord) if chord == text && !chord.contains(' ') => {}
             Ok(chord) if !chord.contains(' ') => {
-                return Err(format!("palette.favorite_key: write it as {chord}"));
+                return Err(format!("{key}: write it as {chord}"));
             }
-            Ok(_) => return Err("palette.favorite_key: one chord, not a sequence".into()),
-            Err(e) => return Err(format!("palette.favorite_key: {e}")),
+            Ok(_) => return Err(format!("{key}: one chord, not a sequence")),
+            Err(e) => return Err(format!("{key}: {e}")),
         }
     }
     match d.kind {

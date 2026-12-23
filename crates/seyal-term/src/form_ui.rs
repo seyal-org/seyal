@@ -9,7 +9,7 @@ use crate::app::kit::ButtonKind;
 use crate::app::tokens;
 use crate::app::{
     App,
-    form::{Control, Field, Form},
+    form::{Control, Field, Form, Kind},
 };
 
 const WIDTH: f32 = 600.0;
@@ -786,22 +786,24 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
                 false,
             );
         } else if let Some(detail) = option_note(field) {
-            text(scene, f.note, detail, colors.primary, 12.0, true);
+            text(scene, f.note, detail, colors.muted, 12.0, false);
         } else if let Some(help) = &field.help {
             text(scene, f.note, help.as_str(), colors.muted, 12.0, false);
         }
     }
     // Tab and Esc are conventional (and Back and Cancel are buttons), so only a reason the form
-    // cannot run yet is worth the footer.
+    // cannot run yet, or a key nobody can guess, is worth the footer.
+    let foot = [l.panel[0] + 20.0, l.cancel[1] + 6.0, 300.0, 22.0];
     if let Some(reason) = &form.blocked {
-        text(
-            scene,
-            [l.panel[0] + 20.0, l.cancel[1] + 6.0, 300.0, 22.0],
-            reason,
-            colors.chrome.danger,
-            12.0,
-            false,
-        );
+        text(scene, foot, reason, colors.chrome.danger, 12.0, false);
+    } else if matches!(form.kind, Kind::StartAgent { .. }) {
+        let alt = if cfg!(target_os = "macos") {
+            "\u{2325}\u{21b5}"
+        } else {
+            "Alt+Enter"
+        };
+        let hint = format!("{alt}  Start in a split instead");
+        text(scene, foot, &hint, colors.muted, 12.0, false);
     }
     shape(
         scene,
@@ -831,18 +833,10 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
     );
 }
 
-/// "Start claude" style: the submit word plus the chosen agent, when the form picks one.
+/// The submit word. The agent a task runs is named in the form's "What runs" line, not here.
 fn run_label(form: &Form) -> String {
     if form.busy {
         return "Working\u{2026}".into();
     }
-    match form.kind {
-        crate::app::form::Kind::StartAgent { .. } => {
-            form.fields.first().and_then(Field::picked).map_or_else(
-                || form.submit.clone(),
-                |c| format!("{} {}", form.submit, c.label),
-            )
-        }
-        _ => form.submit.clone(),
-    }
+    form.submit.clone()
 }

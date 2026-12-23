@@ -11,7 +11,7 @@ impl App {
             Err(e) => {
                 // The window keeps running: the failure is logged and shown as a notice.
                 eprintln!("seyal-term: action {n} failed: {}: {}", e.code, e.message);
-                self.fail(&e.code, &e.message);
+                self.fail(n, &e.code, &e.message);
             }
         }
         self.refresh_layout();

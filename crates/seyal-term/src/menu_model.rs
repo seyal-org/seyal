@@ -204,6 +204,7 @@ pub(crate) fn model(state: &MenuState) -> Vec<Menu> {
             entries: vec![
                 cmd("New Workspace", Command::NewWorkspace, true),
                 cmd("New Tab", Command::NewTab, true),
+                cmd("New Agent Task\u{2026}", Command::NewAgentTask, true),
                 Separator,
                 cmd("Split Pane Right", Command::SplitRight, pane),
                 cmd("Split Pane Down", Command::SplitDown, pane),

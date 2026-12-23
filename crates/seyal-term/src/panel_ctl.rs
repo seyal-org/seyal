@@ -46,6 +46,8 @@ pub(super) struct SidebarDrag {
     moved: bool,
 }
 
+#[path = "panel_ctl/agent_changes.rs"]
+mod agent_changes;
 #[path = "panel_ctl/outcomes.rs"]
 mod outcomes;
 #[path = "panel_ctl/preferences.rs"]
@@ -171,7 +173,7 @@ impl App {
             Ok(_) => {
                 self.read_panel_settings();
             }
-            Err(error) => self.toast(error.message),
+            Err(error) => self.failed("Couldn\u{2019}t save the setting", error.message),
         }
     }
 
@@ -183,7 +185,7 @@ impl App {
         );
         match self.rt.call("settings.set", params) {
             Ok(_) => self.panels.sidebar_width = sidebar_width(cells as f32),
-            Err(error) => self.toast(error.message),
+            Err(error) => self.failed("Couldn\u{2019}t save the sidebar width", error.message),
         }
     }
 
@@ -384,6 +386,11 @@ impl App {
         self.kube_rows_changed();
         self.mark_focused_seen();
         let focus = self.panels.focused_row().cloned();
+        if self.refresh_agent_changes() {
+            self.panels_resized(before);
+            self.clamp_panel_scroll();
+            return;
+        }
         let repo = focus
             .as_ref()
             .and_then(|r| r.repo.clone())
@@ -587,7 +594,11 @@ impl App {
 
     fn request_changes(&mut self, repo: String) {
         self.panels.loading = Some(repo.clone());
-        let params = json!({"path":repo});
+        self.request_changes_with(repo.clone(), json!({"path":repo}));
+    }
+
+    /// Asks Core for changes (`params`); the answer comes back under `repo`.
+    fn request_changes_with(&mut self, repo: String, params: Value) {
         if let Some(proxy) = self.proxy.clone() {
             let rt = self.rt.clone();
             std::thread::spawn(move || {
@@ -605,6 +616,10 @@ impl App {
     /// A reading of the repository's changes arrived.
     pub(super) fn apply_changes(&mut self, repo: String, value: Value) {
         self.panels.loading = None;
+        if self.panels.agent_changes.is_some() {
+            self.apply_agent_changes(&repo, &value);
+            return;
+        }
         let current = self.panels.focused_row().and_then(|r| r.repo.as_deref());
         if current != Some(repo.as_str()) {
             return;
@@ -718,8 +733,8 @@ impl App {
         let layout = right_layout(rect, self.panels.mode, self.panels.list_len());
         let rows = layout.list_rows();
         let p = &mut self.panels;
-        p.selected = p.selected.min(p.changes.files.len().saturating_sub(1));
-        p.first = keep_visible(p.first, p.selected, rows, p.changes.files.len());
+        p.selected = p.selected.min(p.changes_rows().saturating_sub(1));
+        p.first = keep_visible(p.first, p.selected, rows, p.changes_rows());
         p.act_sel = p
             .act_sel
             .min((p.act_agents.len() + p.activity.background.len()).saturating_sub(1));
@@ -785,7 +800,7 @@ impl App {
             self.panels.right_first = which != "sidebar" && which != "compact";
         }
         if let Err(e) = self.rt.call("panel.toggle", json!({"panel":which,"on":on})) {
-            self.fail(&e.code, &e.message);
+            self.fail("panel.toggle", &e.code, &e.message);
             return;
         }
         self.read_panel_settings();
@@ -904,7 +919,7 @@ impl App {
         let params =
             appearance_setting_params(key, value, self.saves_portable_preferences("settings.set"));
         if let Err(error) = self.rt.call("settings.set", params) {
-            self.toast(error.message);
+            self.failed("Couldn\u{2019}t save the setting", error.message);
         }
     }
 
@@ -1085,10 +1100,11 @@ impl App {
     /// Opens the palette: the form and query are cleared and the list is asked for.
     pub(super) fn reset_palette_items(&mut self) {
         self.form = None;
+        self.pick = None;
+        self.probing = false;
         self.pending_action = None;
         self.param_fields.clear();
         self.palette_presets = self.preset_rows();
-        // Whether to keep "Show advanced" comes back with the search, off the UI thread.
         self.refilter();
     }
 

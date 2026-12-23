@@ -145,6 +145,7 @@ impl Runtime {
                 let to = dur(&p, 20_000);
                 if prof.managed_control && self.master_alive(&prof) {
                     self.set_conn(&prof.id, Conn::Up(Instant::now()));
+                    self.tell_host(&prof.id);
                     let mut v = self.host_view(&prof);
                     v["forwards"] = json!(self.auto_start_forwards(&prof));
                     return Ok(v);
@@ -165,6 +166,7 @@ impl Runtime {
                 match r {
                     Ok(()) => {
                         self.set_conn(&prof.id, Conn::Up(Instant::now()));
+                        self.tell_host(&prof.id);
                         self.emit(
                             "host.state",
                             json!({"host_id": prof.id, "state": "connected"}),
@@ -372,7 +374,7 @@ impl Runtime {
                     let c = crate::access::current();
                     let plain = c.token.is_none()
                         && c.approved_for.is_none()
-                        && !c.remote_grant
+                        && c.remote_grant.is_none()
                         && c.sessions.is_none()
                         && c.panes.is_none()
                         && c.hosts.is_none()
@@ -718,22 +720,27 @@ impl Runtime {
                     json!({"saved": true, "token_id": id, "token": secret, "note": "shown once; only its hash is stored"}),
                 )
             }
-            "token.list" => Ok(json!(
-                self.tokens()
-                    .items
-                    .iter()
-                    .map(|g| g.view())
-                    .collect::<Vec<_>>()
-            )),
+            "token.list" => {
+                let mut list: Vec<Value> = self.tokens().items.iter().map(|g| g.view()).collect();
+                for v in &mut list {
+                    let id = v["token_id"].as_str().unwrap_or_default();
+                    v["ending_on_hosts"] = json!(self.hosts_ending(id));
+                }
+                Ok(json!(list))
+            }
             "token.revoke" => {
                 let id = need(&p, "token_id")?;
                 let again = {
                     let mut t = self.tokens();
-                    let again = t.is_revoked(id);
-                    if !t.revoke(id) {
-                        return Err(err("not_found", format!("no token {id}")));
+                    if crate::security::held::is_remote(id) {
+                        !t.remote.end(id)
+                    } else {
+                        let again = t.is_revoked(id);
+                        if !t.revoke(id) {
+                            return Err(err("not_found", format!("no token {id}")));
+                        }
+                        again
                     }
-                    again
                 };
                 let stopped = self.stop_work_of(&[id.to_string()]);
                 let persisted = self.tokens().durable();
@@ -881,10 +888,11 @@ impl Runtime {
     /// `token_active` for a caller that keeps the token store locked while it acts on the answer.
     pub(crate) fn token_stands(tokens: &token::Tokens, id: &str) -> bool {
         let at = token::now();
-        tokens
-            .items
-            .iter()
-            .any(|g| g.id == id && g.authenticatable(at))
+        tokens.remote.stands(id, at)
+            || tokens
+                .items
+                .iter()
+                .any(|g| g.id == id && g.authenticatable(at))
     }
 
     pub(crate) fn ports_result(o: &Output) -> CallResult {

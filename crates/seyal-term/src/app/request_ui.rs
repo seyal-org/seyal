@@ -98,13 +98,10 @@ impl App {
         }
     }
 
-    /// A request is first in line and nothing is open: show it, unless toasts are off (then it
-    /// waits as the needs-you mark and in the notification centre until the person asks).
+    /// A request is first in line and nothing is open: show it. With toasts off it still shows,
+    /// but never takes the keyboard (`takes_focus`): something you must decide is not hidden.
     pub(super) fn open_attention_if_allowed(&mut self) {
-        if self.overlay != Overlay::None
-            || self.toast_mode == notices::Mode::Off
-            || self.eligible_request().is_none()
-        {
+        if self.overlay != Overlay::None || self.eligible_request().is_none() {
             return;
         }
         let focus = takes_focus(
@@ -164,7 +161,8 @@ impl App {
             }
             Err(error) => {
                 let (text, detail) = notices::failure(method, &error.code, &error.message);
-                self.notify_error(&text, detail);
+                let title = self.failure_title(method);
+                self.notify_error(&title, &text, detail);
                 // Another client may have answered it, or it expired: read the list again.
                 self.reload_pending(false);
             }

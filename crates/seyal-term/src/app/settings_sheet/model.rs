@@ -4,8 +4,8 @@
 
 use serde_json::Value;
 
-/// The widest a row of segments may be before it becomes a popup.
-const SEGMENTED_MAX_W: f32 = 250.0;
+/// The most choices shown as chips; more are a pick list.
+const CHIPS_MAX: usize = 5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::app) enum Ctl {
@@ -62,6 +62,10 @@ pub(in crate::app) struct Setting {
     /// What turning a consent setting on means, in plain words (may be empty).
     pub consequence: String,
     pub ctl: Ctl,
+    /// The control Core declared; `ctl` is what the window draws for it (see `normalize`).
+    pub declared: Ctl,
+    /// The choices come from this machine (Core's `choices_from`), so they are not a fixed set.
+    pub discovered: bool,
     pub options: Vec<(Value, String)>,
     pub unit: String,
     pub section: String,
@@ -102,11 +106,12 @@ impl Setting {
     /// other boolean, and a choice of more than three options or of long labels is a compact
     /// popup rather than a wide row of segments.
     fn normalize(&mut self) {
-        if self.ctl != Ctl::Segmented {
-            return;
-        }
+        // Always from what Core declared, so a value that later leaves the options (a config
+        // file edit) turns the chips into a pick list that shows it as Custom.
+        self.ctl = self.declared;
         let word = |v: &Value| v.as_str().map(str::to_owned);
-        if self.options.len() == 2
+        if self.ctl == Ctl::Segmented
+            && self.options.len() == 2
             && self
                 .options
                 .iter()
@@ -119,13 +124,20 @@ impl Setting {
             self.ctl = Ctl::Toggle;
             return;
         }
-        let wide: f32 = self
-            .options
-            .iter()
-            .map(|(_, l)| super::measure::tw(l, 12.0) + 20.0)
-            .sum();
-        if self.options.len() > 3 || wide > SEGMENTED_MAX_W {
-            self.ctl = Ctl::Select;
+        // Two to five fixed choices are chips; more are a pick list. A list the machine supplies
+        // (shells, sounds, browsers) and a value outside the options (set in the config file,
+        // shown as Custom) stay a pick list.
+        if matches!(self.ctl, Ctl::Segmented | Ctl::Select)
+            && self.options.len() > 1
+            && !self.discovered
+        {
+            let fixed_value =
+                self.ctl == Ctl::Segmented || self.options.iter().any(|(v, _)| *v == self.value);
+            self.ctl = if self.options.len() <= CHIPS_MAX && fixed_value {
+                Ctl::Segmented
+            } else {
+                Ctl::Select
+            };
         }
     }
 
@@ -307,6 +319,7 @@ pub(super) struct PageData<'a> {
     pub loading: bool,
     /// Why the terminal colours do not follow the theme (a deliberate override), if they do not.
     pub theme_override: Option<&'a str>,
+    pub homes: Option<&'a Homes>,
 }
 
 /// A button of the "Configuration file" card.
@@ -320,6 +333,81 @@ pub(in crate::app) enum ConfigAction {
     UseThemeColours,
     /// Ends an interface-font override (the window row for it is gone): the system font again.
     UseSystemFont,
+    /// `keys.reset`: every key back to Seyal's default, with Undo.
+    ResetShortcuts,
+    /// `privacy.export`: settings, layout and history to a file in a folder the person picks.
+    ExportData,
+    /// `history.clear`, through the same confirmation the palette asks.
+    ClearHistory,
+    /// `privacy.delete`: the palette's form of the kinds of data, then its typed confirmation.
+    DeleteData,
+}
+
+impl ConfigAction {
+    /// A button that destroys something: drawn in the danger role.
+    pub(super) fn danger(self) -> bool {
+        matches!(self, Self::ClearHistory | Self::DeleteData)
+    }
+}
+
+/// A row of chips that runs one typed action when a chip is chosen: the homes of commands that
+/// used to be typed into the palette.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::app) enum Pick {
+    /// `keys.preset`
+    ShortcutStyle,
+    /// `layout.scheme.set` for the open tab.
+    SplitStyle,
+}
+
+impl Pick {
+    pub(super) fn action(self) -> &'static str {
+        match self {
+            Self::ShortcutStyle => "keys.preset",
+            Self::SplitStyle => "layout.scheme.set",
+        }
+    }
+}
+
+/// The chips of one `Pick` row: the values Core declares for the action's parameter.
+#[derive(Clone, Debug, PartialEq)]
+pub(in crate::app) struct Choice {
+    pub pick: Pick,
+    pub title: String,
+    pub help: String,
+    /// (value Core takes, words shown)
+    pub options: Vec<(String, String)>,
+    pub current: Option<String>,
+}
+
+/// A command that moved into Settings, listed among search results.
+#[derive(Clone, Debug, PartialEq)]
+pub(in crate::app) struct Found {
+    pub title: String,
+    /// "Privacy › Your data · what it does"
+    pub help: String,
+    pub target: super::Target,
+    pub section: String,
+}
+
+/// An agent program with Seyal's status hook, as `hooks.install` reports it (a dry run).
+#[derive(Clone, Debug, PartialEq)]
+pub(in crate::app) struct HookState {
+    pub kind: String,
+    pub connected: bool,
+}
+
+/// What the homes of moved commands need beyond the registry's settings.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(in crate::app) struct Homes {
+    /// The values `keys.preset` declares, and the one in force ("standard" when none).
+    pub presets: Vec<String>,
+    pub preset: String,
+    /// The values `layout.scheme.set` declares, and the open tab's.
+    pub schemes: Vec<String>,
+    pub scheme: Option<String>,
+    /// Agents found that take a status hook.
+    pub hooks: Vec<HookState>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -349,6 +437,11 @@ pub(super) enum Item {
     Preview(Preview),
     /// A line of plain text under the cards.
     Note(String),
+    Choice(Choice),
+    /// The one Agent status switch with a chip for each agent found, and whether the list is
+    /// still loading.
+    AgentStatus(Vec<HookState>, bool),
+    Found(Found),
 }
 
 /// Live previews that sit in a page.
@@ -444,6 +537,7 @@ impl Model {
             };
             s.value = row["value"].clone();
             s.raw = s.value.clone();
+            s.normalize();
             s.changed = row["changed"] == true;
             s.portable = row["portable"] == true;
             seen += 1;
@@ -521,6 +615,9 @@ impl Model {
             }
         }
         let mut items: Vec<Item> = Vec::new();
+        if section == "shortcuts" {
+            self.shortcut_style_items(data, &mut items);
+        }
         for (title, rows) in cards {
             // A card of one row named as the card needs no second heading over it.
             let heading = if rows.len() == 1 && rows[0].title == title {
@@ -573,6 +670,7 @@ impl Model {
                     _ => {}
                 }
             }
+            self.card_homes(section, &title, data, &mut items);
             if section == "themes" && title == "Theme" {
                 if let Some(why) = data.theme_override {
                     items.push(Item::Action {
@@ -631,6 +729,36 @@ impl Model {
                 }
             }
         }
+        if section == "privacy" {
+            items.push(Item::Card("Your data".to_owned()));
+            for (action, title, help, button) in [
+                (
+                    ConfigAction::ExportData,
+                    "Export my data",
+                    "Settings, layout and history to a file. Secrets are left out.",
+                    "Export\u{2026}",
+                ),
+                (
+                    ConfigAction::ClearHistory,
+                    "Clear command history",
+                    "Deletes recorded command history only.",
+                    "Clear\u{2026}",
+                ),
+                (
+                    ConfigAction::DeleteData,
+                    "Delete stored data",
+                    "Choose the kinds, then confirm. This cannot be undone.",
+                    "Delete\u{2026}",
+                ),
+            ] {
+                items.push(Item::Action {
+                    action,
+                    title: title.to_owned(),
+                    help: help.to_owned(),
+                    button: button.to_owned(),
+                });
+            }
+        }
         if section == "shortcuts" {
             items.push(Item::Card("Bindings".to_owned()));
             if let Some(first) = data.key_problems.first() {
@@ -670,13 +798,73 @@ impl Model {
         items
     }
 
+    /// The chips and the reset row of the Shortcuts page's first card.
+    fn shortcut_style_items(&self, data: &PageData, items: &mut Vec<Item>) {
+        // The row below carries the name; a second heading over it would repeat it.
+        items.push(Item::Card(String::new()));
+        if let Some(h) = data.homes.filter(|h| !h.presets.is_empty()) {
+            items.push(Item::Choice(Choice {
+                pick: Pick::ShortcutStyle,
+                title: "Shortcut style".to_owned(),
+                help: "One choice sets every key. Your own changes stay.".to_owned(),
+                options: labelled(&h.presets),
+                current: Some(h.preset.clone()),
+            }));
+        }
+        items.push(Item::Action {
+            action: ConfigAction::ResetShortcuts,
+            title: "Reset shortcuts".to_owned(),
+            help: "Back to Seyal's default keys. Undo is offered.".to_owned(),
+            button: "Reset".to_owned(),
+        });
+    }
+
+    /// Rows that follow a card of the registry on its page: the homes of commands that left the
+    /// palette.
+    fn card_homes(&self, section: &str, card: &str, data: &PageData, items: &mut Vec<Item>) {
+        match (section, card) {
+            ("workspaces", "Splits") => {
+                if let Some(h) = data.homes.filter(|h| !h.schemes.is_empty()) {
+                    items.push(Item::Choice(Choice {
+                        pick: Pick::SplitStyle,
+                        title: "Split style".to_owned(),
+                        help: "How new panes are placed when you split this tab.".to_owned(),
+                        options: labelled(&h.schemes),
+                        current: h.scheme.clone(),
+                    }));
+                }
+            }
+            ("agents", _) if self.get("mcp.grant").is_some_and(|s| s.card == card) => {
+                items.push(Item::Card("Agent status".to_owned()));
+                items.push(Item::AgentStatus(
+                    data.homes.map(|h| h.hooks.clone()).unwrap_or_default(),
+                    data.loading,
+                ));
+            }
+            _ => {}
+        }
+    }
+
     /// Rows for search results given in rank order; a grouped row appears once, at its best match.
     pub(super) fn result_rows(&self, keys: &[String]) -> Vec<Row> {
         let members: Vec<usize> = keys
             .iter()
             .filter_map(|k| self.settings.iter().position(|s| &s.key == k))
             .collect();
+        // Each result says where the setting lives, ahead of its help.
         self.rows_of(&members)
+            .into_iter()
+            .map(|mut row| {
+                let s = &self.settings[row.members[0]];
+                let path = format!("{} \u{203a} {}", s.section_label, s.card);
+                row.help = if row.help.is_empty() {
+                    path
+                } else {
+                    format!("{path} \u{b7} {}", row.help)
+                };
+                row
+            })
+            .collect()
     }
 
     /// Whether the setting matters now: the setting it depends on has one of the values it needs.
@@ -736,6 +924,14 @@ impl Model {
     }
 }
 
+/// A value Core declares, in the words a form shows for it.
+fn labelled(values: &[String]) -> Vec<(String, String)> {
+    values
+        .iter()
+        .map(|v| (v.clone(), crate::app::form_build::humanize(v)))
+        .collect()
+}
+
 fn pairs(v: &Value) -> Vec<(String, Value)> {
     v.as_array()
         .into_iter()
@@ -788,6 +984,8 @@ fn parse_setting(row: &Value) -> Option<Setting> {
         help: p["help"].as_str().unwrap_or("").to_owned(),
         consequence: p["consequence"].as_str().unwrap_or("").to_owned(),
         ctl: Ctl::parse(p["control"].as_str()?),
+        declared: Ctl::parse(p["control"].as_str()?),
+        discovered: p["choices_from"].as_str().is_some_and(|v| !v.is_empty()),
         options,
         unit: p["unit"].as_str().unwrap_or("").to_owned(),
         section: p["section"].as_str()?.to_owned(),

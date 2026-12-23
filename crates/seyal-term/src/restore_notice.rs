@@ -19,6 +19,10 @@ use super::{
     tokens,
 };
 
+/// How far up from the bottom of its area the banner line reaches (`chrome::banner`).
+const BANNER_BAND: f32 = 42.0;
+/// The banner keeps 12 points under it; half of that is enough above a strip.
+const BANNER_GAP: f32 = 6.0;
 /// Strip height and the gap to the pane's edges, in logical pixels.
 pub(crate) const HEIGHT: f32 = 26.0;
 const MARGIN: f32 = 8.0;
@@ -132,6 +136,22 @@ pub(crate) fn strip_rect(content: Rect) -> Option<Rect> {
     ])
 }
 
+/// `workspace` with its bottom raised so that the banner line drawn there clears every one of
+/// `strips` that lies across it.
+pub(crate) fn area_above(workspace: Rect, strips: impl Iterator<Item = Rect>) -> Rect {
+    let [x, y, w, h] = workspace;
+    let bottom = y + h;
+    let top = strips
+        .filter(|s| s[1] + s[3] > bottom - BANNER_BAND)
+        .map(|s| s[1])
+        .fold(bottom, f32::min);
+    if top < bottom {
+        [x, y, w, top + BANNER_GAP - y]
+    } else {
+        workspace
+    }
+}
+
 /// The Dismiss target inside a strip.
 pub(crate) fn dismiss_rect(strip: Rect) -> Rect {
     [
@@ -181,6 +201,19 @@ pub(crate) fn draw(scene: &mut UiScene, strip: Rect, kind: Kind, colors: chrome:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_banner_moves_above_a_strip_across_it_and_stays_put_otherwise() {
+        let ws = [100.0, 50.0, 600.0, 500.0];
+        assert_eq!(area_above(ws, std::iter::empty()), ws);
+        let low = strip_rect(ws).unwrap();
+        // A strip of a pane higher up is out of the way.
+        let high = strip_rect([100.0, 50.0, 600.0, 250.0]).unwrap();
+        assert_eq!(area_above(ws, [high].into_iter()), ws);
+        let area = area_above(ws, [high, low].into_iter());
+        let banner_bottom = area[1] + area[3] - BANNER_BAND + 30.0;
+        assert!(banner_bottom < low[1], "{area:?} {low:?}");
+    }
     use serde_json::json;
 
     fn list() -> Value {

@@ -105,7 +105,7 @@ impl App {
         );
         match self.rt.call("settings.set", params) {
             Ok(_) => self.panels.right_width = width,
-            Err(error) => self.toast(error.message),
+            Err(error) => self.failed("Couldn\u{2019}t save the panel width", error.message),
         }
         self.panels_resized(before);
         self.sync();

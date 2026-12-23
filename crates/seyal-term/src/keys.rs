@@ -70,6 +70,8 @@ pub(crate) enum Command {
     Activity,
     /// The Settings window (Command+, on macOS, Ctrl+, elsewhere).
     OpenSettings,
+    /// New Agent Task (Option+Command+N on macOS).
+    NewAgentTask,
 }
 
 /// The base key for a typed character: shifted symbols map back to the key that makes them.
@@ -124,6 +126,7 @@ pub(crate) fn command(mac: bool, mods: Mods, key: Key) -> Option<Command> {
             (false, false, Key::Char('t')) => Some(NewTab),
             (false, true, Key::Char('t')) => Some(ReopenClosed),
             (false, true, Key::Char('n')) => Some(NewWorkspace),
+            (true, false, Key::Char('n')) => Some(NewAgentTask),
             (false, false, Key::Char(c @ '1'..='9')) => digit(c).map(TabAt),
             (false, true, Key::Char(']')) => Some(NextTab),
             (false, true, Key::Char('[')) => Some(PreviousTab),
@@ -215,6 +218,7 @@ fn command_action(
     Some(match command {
         NewTab => ("tab.create", None),
         NewWorkspace => ("workspace.create", None),
+        NewAgentTask => ("agent.start", None),
         SplitRight => ("pane.split", Some(("dir", "right"))),
         SplitDown => ("pane.split", Some(("dir", "down"))),
         ClosePane => ("pane.close", None),
@@ -403,6 +407,7 @@ mod tests {
         let mac = |m, k| command(true, m, k);
         assert_eq!(mac(CMD, c('t')), Some(NewTab));
         assert_eq!(mac(CMD_SHIFT, c('n')), Some(NewWorkspace));
+        assert_eq!(mac(CMD_ALT, c('n')), Some(NewAgentTask));
         assert_eq!(mac(CMD, c('1')), Some(TabAt(1)));
         assert_eq!(mac(CMD, c('9')), Some(TabAt(9)));
         assert_eq!(mac(CMD, c('0')), Some(FontReset));
@@ -456,6 +461,11 @@ mod tests {
         let other = |m, k| command(false, m, k);
         assert_eq!(other(CTRL_SHIFT, c('t')), Some(NewTab));
         assert_eq!(other(CTRL_SHIFT, c('n')), Some(NewWorkspace));
+        assert_eq!(
+            other(CTRL_ALT, c('n')),
+            None,
+            "no default for New Agent Task"
+        );
         assert_eq!(other(CTRL_SHIFT, c('4')), Some(TabAt(4)));
         assert_eq!(other(CTRL, Key::PageDown), Some(NextTab));
         assert_eq!(other(CTRL, Key::PageUp), Some(PreviousTab));

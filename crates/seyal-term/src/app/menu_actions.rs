@@ -138,7 +138,7 @@ impl App {
                 let want = self.keep_awake != Some(true);
                 match self.rt.call("power.keep_awake", json!({"on": want})) {
                     Ok(v) => self.keep_awake = v["on"].as_bool(),
-                    Err(e) => self.fail(&e.code, &e.message),
+                    Err(e) => self.fail("power.keep_awake", &e.code, &e.message),
                 }
                 // A checkmark flips when it is clicked, whatever came of the click: draw what is true.
                 macos_menu::invalidate();

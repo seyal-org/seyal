@@ -1,4 +1,4 @@
-//! The window's side of closing a pane: idle closes at once with a toast, a running program asks
+//! The window's side of closing a pane: idle closes at once and says nothing, a running program asks
 //! in one strip that swallows keys, Keep leaves the pane, Close closes it and Undo brings it back.
 
 use super::keyboard::KeyInput;
@@ -69,16 +69,41 @@ fn pane_count(app: &mut App) -> usize {
 }
 
 #[test]
-fn an_idle_pane_closes_at_once_and_offers_undo_which_brings_it_back() {
+fn an_idle_pane_closes_at_once_in_silence_and_reopen_brings_it_back() {
     let (mut app, _busy, idle) = app_with_panes();
     let before = pane_count(&mut app);
     app.request_pane_close(&idle);
     assert!(app.strip.is_none(), "an idle pane never asks");
     assert_eq!(pane_count(&mut app), before - 1);
-    let toast = app.undo_toast.as_ref().expect("an undo toast");
-    assert!(toast.toast.can_undo);
+    assert!(
+        app.undo_toast.is_none(),
+        "nothing to say about an idle shell"
+    );
     app.action("pane.reopen", json!({}));
     assert_eq!(pane_count(&mut app), before);
+}
+
+/// Closing a pane that runs a program without asking (`confirm.pane` off) raises one toast that
+/// names what keeps running, with Undo.
+fn close_busy_without_asking(app: &mut App, busy: &str) {
+    app.call("settings.set", json!({"key":"confirm.pane","value":false}));
+    app.request_pane_close(busy);
+}
+
+#[test]
+fn closing_a_running_pane_without_asking_raises_one_undo_toast_naming_the_program() {
+    let (mut app, busy, _idle) = app_with_panes();
+    close_busy_without_asking(&mut app, &busy);
+    let toast = app.undo_toast.as_ref().expect("an undo toast");
+    assert!(toast.toast.can_undo);
+    assert!(
+        toast
+            .toast
+            .body
+            .contains("keeps running for 10 s, then ends"),
+        "{}",
+        toast.toast.body
+    );
 }
 
 #[test]
@@ -138,6 +163,7 @@ fn closing_an_idle_pane_while_a_strip_is_open_just_closes_it_and_the_strip_stays
 #[test]
 fn undo_says_so_when_a_different_pane_came_back_and_when_the_window_has_passed() {
     let (mut app, busy, idle) = app_with_panes();
+    app.call("settings.set", json!({"key":"confirm.pane","value":false}));
     let other = app
         .views
         .iter()
@@ -153,7 +179,7 @@ fn undo_says_so_when_a_different_pane_came_back_and_when_the_window_has_passed()
                 })
         })
         .expect("another pane");
-    app.request_pane_close(&idle);
+    app.request_pane_close(&busy);
     let first = app.undo_toast.clone().expect("toast for the first close");
     app.request_pane_close(&other);
     // The first toast is still on screen (say, from a slow frame) but Core's newest is `other`.
@@ -178,23 +204,23 @@ fn undo_says_so_when_a_different_pane_came_back_and_when_the_window_has_passed()
 #[test]
 fn undo_off_means_no_undo_toast() {
     // `mux.undo_close_secs` 0 turns undo off, so there is nothing to offer.
-    let (mut app, _busy, idle) = app_with_panes();
+    let (mut app, busy, _idle) = app_with_panes();
     app.call(
         "settings.set",
         json!({"key":"mux.undo_close_secs","value":0}),
     );
-    app.request_pane_close(&idle);
+    close_busy_without_asking(&mut app, &busy);
     assert!(app.undo_toast.is_none());
 }
 
 #[test]
-fn with_toasts_off_closing_an_idle_pane_shows_no_undo_toast_and_leader_p_still_reopens() {
-    let (mut app, _busy, idle) = app_with_panes();
+fn with_toasts_off_closing_a_running_pane_shows_no_undo_toast_and_leader_p_still_reopens() {
+    let (mut app, busy, _idle) = app_with_panes();
     app.toast_mode = notices::Mode::Off;
     let before = app.call("layout.get", json!({}))["model"]["panes"]
         .as_array()
         .map_or(0, Vec::len);
-    app.request_pane_close(&idle);
+    close_busy_without_asking(&mut app, &busy);
     assert!(app.undo_toast.is_none(), "no undo toast with ui.toasts off");
     let closed = app.call("layout.get", json!({}))["model"]["panes"]
         .as_array()
@@ -217,7 +243,7 @@ fn session_of(app: &mut App, pane: &str) -> String {
 }
 
 /// A pane running `cat` echoes what reaches it, so the screen says what the program received.
-fn app_with_cat() -> (App, String, String) {
+pub(super) fn app_with_cat() -> (App, String, String) {
     let mut app = App::with_runtime(None, Runtime::new());
     app.viewport_size = (1300, 820);
     let ws = app.call("workspace.create", json!({"name":"W"}))["workspace"]
@@ -240,7 +266,7 @@ fn app_with_cat() -> (App, String, String) {
     (app, pane, session)
 }
 
-fn screen_has(app: &mut App, session: &str, needle: &str) -> bool {
+pub(super) fn screen_has(app: &mut App, session: &str, needle: &str) -> bool {
     app.call("session.read", json!({"session":session}))
         .to_string()
         .contains(needle)

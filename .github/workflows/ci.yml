@@ -7,8 +7,10 @@ on:
   merge_group:
 
 concurrency:
-  group: ci-quick-${{ github.ref }}
-  cancel-in-progress: true
+  # Pull request runs share a group per ref, so a newer commit cancels the superseded run. Each
+  # push to main gets its own group: a shared one would drop the waiting run when a third arrives.
+  group: ci-quick-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
