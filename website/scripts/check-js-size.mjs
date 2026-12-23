@@ -37,7 +37,7 @@ function scriptsOf(htmlFile) {
   const external = [];
   const legacy = [];
   let inline = 0;
-  for (const m of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)) {
+  for (const m of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)) {
     const attrs = m[1] ?? '';
     const src = /\ssrc="([^"]+)"/.exec(attrs)?.[1];
     const path = src ? decodeURIComponent(src.replace(/^https?:\/\/[^/]+/, '').slice(base.length).split('?')[0] ?? '') : '';

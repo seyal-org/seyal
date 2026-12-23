@@ -35,7 +35,7 @@ export function parseEnv(raw: Record<string, string | undefined>, production: bo
     throw new Error('SITE_URL is required for a production build (an origin such as https://example.org; use BASE_PATH for a path prefix)');
   }
   const result = schema.safeParse({
-    SITE_URL: (siteUrl ?? LOCAL_SITE_URL).replace(/\/$/, '/'),
+    SITE_URL: siteUrl ?? LOCAL_SITE_URL,
     BASE_PATH: raw.BASE_PATH ?? '',
     HOST_TARGET: blank(raw.HOST_TARGET) ?? 'generic',
     GOOGLE_SITE_VERIFICATION: blank(raw.GOOGLE_SITE_VERIFICATION),

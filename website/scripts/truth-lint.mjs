@@ -91,7 +91,7 @@ export function lintText(name, text, { docs, state, deny }) {
   return problems;
 }
 
-const unescape = (s) => s.replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#x27;|&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>');
+const unescape = (s) => s.replace(/&quot;/g, '"').replace(/&#x27;|&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&'); // &amp; last, so &amp;lt; stays &lt;
 
 /** Strings a reader never sees on the page but a search result, a social card or an agent does: <title>, meta text, og alt and JSON-LD values. */
 export function metaStrings(html) {

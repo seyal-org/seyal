@@ -35,7 +35,7 @@ const DATA_TYPES = /\btype\s*=\s*["']?(application\/(ld\+)?json|importmap|specul
 /** Hashes of every inline script that the browser would execute. External and data-block scripts need none. */
 export function inlineScriptHashes(html: string): string[] {
   const out: string[] = [];
-  for (const m of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)) {
+  for (const m of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)) {
     const attrs = m[1] ?? '';
     const body = m[2] ?? '';
     if (/\bsrc\s*=/i.test(attrs) || body.trim() === '' || DATA_TYPES.test(attrs)) continue;

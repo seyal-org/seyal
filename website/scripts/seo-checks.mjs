@@ -12,12 +12,12 @@ import { OG_HEIGHT, OG_WIDTH } from '../site/og.ts';
 import { DESCRIPTION_MAX, DESCRIPTION_MIN, TITLE_MAX } from '../site/seo.ts';
 
 const walk = (dir) => readdirSync(dir).flatMap((n) => (statSync(join(dir, n)).isDirectory() ? walk(join(dir, n)) : [join(dir, n)]));
-const unescape = (s) => s.replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#x27;|&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>');
+const unescape = (s) => s.replace(/&quot;/g, '"').replace(/&#x27;|&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&'); // &amp; last, so &amp;lt; stays &lt;
 const EMAIL = /[\w.+-]+@[\w-]+\.[\w.-]+/;
 const PRIVATE = /\/Users\/|\/home\/[a-z]|BEGIN [A-Z ]*PRIVATE KEY|ghp_[A-Za-z0-9]|AKIA[0-9A-Z]{12}/;
 
 function meta(html, key) {
-  const m = new RegExp(`<meta\\s+(?:name|property)="${key.replace(/[:.]/g, '\\$&')}"\\s+content="([^"]*)"`).exec(html);
+  const m = new RegExp(`<meta\\s+(?:name|property)="${key.replace(/[\\:.]/g, '\\$&')}"\\s+content="([^"]*)"`).exec(html);
   return m ? unescape(m[1] ?? '') : undefined;
 }
 const linkHref = (html, rel, type) => {
