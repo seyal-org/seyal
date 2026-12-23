@@ -1,0 +1,211 @@
+//! The Teamwork pack: delegation, handover, results, mail, fan-out, dispatch, tasks, threads,
+//! context and the usage ledger. With the pack on, its actions behave as they did before packs
+//! existed.
+//!
+//! What it owns now: the routing of its actions, the automatic-dispatch timer (the supervisor
+//! no longer names it), its live objects, its store report and the thaw after a handoff that did
+//! not happen. What stays in core for now (it is shared with core agent state in one lock, so
+//! moving it is not contained): `Runtime::ext` (`agents::Inner`: `tasks`, `fans`, `mail`, `orch`
+//! and the approval routes), the usage ledger field and the teamwork data of the shared `more`
+//! store (`more.teamwork`).
+//!
+//! Turning the pack off stops coordination, not agents: the agents a task started are core
+//! agents and keep running; no timer of this pack runs while it is off and its actions refuse.
+
+use std::{
+    sync::{Arc, OnceLock, Weak},
+    time::Duration,
+};
+
+use serde_json::{Value, json};
+
+use super::{
+    Owner,
+    hooks::{PackHooks, StoreStatus},
+    owner_of,
+};
+use crate::{
+    agents::task::is_terminal,
+    runtime::{CallResult, HANDED_OFF, Runtime},
+};
+
+/// How often automatic dispatch is considered (the supervisor ticks every 100 ms).
+const DISPATCH_EVERY: Duration = Duration::from_secs(5);
+
+#[derive(Default)]
+pub(crate) struct TeamworkPack {
+    /// The runtime, noted at boot: hooks without a runtime argument (live objects, store report,
+    /// thaw) reach the shared agent state through it. Weak: the runtime owns the pack.
+    rt: OnceLock<Weak<Runtime>>,
+}
+
+impl TeamworkPack {
+    fn runtime(&self) -> Option<Arc<Runtime>> {
+        self.rt.get().and_then(Weak::upgrade)
+    }
+}
+
+/// Whether the pack's own routes serve `action`. The `task.*` work-item actions that Teamwork
+/// owns but the work store serves (`work_api`) are not routed here: they stay with the dispatch
+/// arm that always served them, and the owner gate still refuses them when the pack is off.
+fn routed(action: &str) -> bool {
+    crate::usage::handles(action)
+        || crate::runtime::families::handles(action)
+        || ((crate::agents::handles(action) || action.starts_with("agent."))
+            && !crate::work_api::handles(action))
+}
+
+impl PackHooks for TeamworkPack {
+    fn id(&self) -> &'static str {
+        "teamwork"
+    }
+
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
+    fn boot(&self, rt: &Arc<Runtime>) {
+        let _ = self.rt.set(Arc::downgrade(rt));
+    }
+
+    fn handles(&self, action: &str) -> bool {
+        owner_of(action) == Some(Owner::Pack("teamwork")) && routed(action)
+    }
+
+    fn call(&self, rt: &Arc<Runtime>, action: &str, params: Value) -> CallResult {
+        // The order the actions were served in before: the ledger, the shared-store families
+        // (dispatch, tasks, context), the agent extension table, then the rest of `agent.*`.
+        if crate::usage::handles(action) {
+            rt.usage_call(action, params)
+        } else if crate::runtime::families::handles(action) {
+            rt.more_call(action, params)
+        } else if crate::agents::handles(action) {
+            rt.ext_call(action, params)
+        } else {
+            rt.agent_call(action, params)
+        }
+    }
+
+    fn tick_interval(&self) -> Option<Duration> {
+        Some(DISPATCH_EVERY)
+    }
+
+    /// The one place automatic dispatch is driven from. It runs under admission like every other
+    /// background pass, so a runtime that is shutting down starts nothing.
+    fn tick(&self, rt: &Arc<Runtime>) {
+        if let Ok(admission) = rt.life.admit() {
+            let _scope = admission.enter();
+            crate::agents::dispatch::auto_tick(rt);
+        }
+    }
+
+    fn health(&self) -> Option<Value> {
+        let rt = self.runtime()?;
+        Some(json!(if rt.ext.inner.is_poisoned() {
+            "poisoned"
+        } else {
+            "ok"
+        }))
+    }
+
+    fn store_status(&self) -> StoreStatus {
+        // The agent-state lock (tasks, fans, mail, approval routes). The teamwork data file in
+        // the shared `more` store is still reported by core under `more`.
+        let poisoned = self.runtime().is_some_and(|rt| rt.ext.inner.is_poisoned());
+        StoreStatus {
+            poisoned: if poisoned { vec!["ext"] } else { vec![] },
+            ..Default::default()
+        }
+    }
+
+    /// Records are written when they change (`runs/tasks.jsonl`, bounded, one whole line each) and
+    /// only by the runtime that owns the state directory, so a freeze needs no action here: a
+    /// runtime that handed its directory over writes nothing (`owns_state_dir`).
+    fn freeze(&self, _reason: &str) {}
+
+    /// A handoff that did not happen: what changed while the directory was not ours was not
+    /// written, so every task record and the approval log are written again.
+    fn thaw(&self, reason: &str) {
+        if reason != HANDED_OFF {
+            return;
+        }
+        if let Some(rt) = self.runtime() {
+            rt.persist_all_tasks();
+            rt.persist_all_approvals();
+        }
+    }
+
+    fn live_objects(&self) -> Vec<Value> {
+        let Some(rt) = self.runtime() else {
+            return Vec::new();
+        };
+        rt.x_inner(|i| {
+            let mut out: Vec<Value> = i
+                .tasks
+                .iter()
+                .filter(|(_, t)| !is_terminal(&t.status))
+                .map(|(id, t)| {
+                    let kind = match (&t.ext, t.kind) {
+                        (Some(_), _) => "task",
+                        (None, "handover") => "handover",
+                        (None, _) => "delegation",
+                    };
+                    json!({"kind": kind, "id": id, "status": t.status})
+                })
+                .collect();
+            out.extend(
+                i.fans
+                    .iter()
+                    .filter(|(_, f)| {
+                        f.attempts
+                            .iter()
+                            .any(|a| matches!(a.status.as_str(), "pending" | "started"))
+                    })
+                    .map(|(id, _)| json!({"kind": "fan", "id": id})),
+            );
+            out.sort_by_key(|v| v["id"].as_str().map(str::to_owned));
+            out
+        })
+    }
+
+    /// A task in flight is carried by an agent session that survives a handoff, and its record is
+    /// on disk: nothing here blocks one.
+    fn handoff_blockers(&self) -> Vec<String> {
+        Vec::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A pack-routed action is never one an arm after the pack's would have served first, and
+    /// everything the pack owns is served by the pack or by the work-item arm.
+    #[test]
+    fn every_owned_action_has_exactly_the_route_it_had() {
+        for a in crate::runtime::ACTIONS.iter() {
+            let m = a.name;
+            if owner_of(m) != Some(Owner::Pack("teamwork")) || !routed(m) {
+                assert!(
+                    owner_of(m) != Some(Owner::Pack("teamwork")) || crate::work_api::handles(m),
+                    "{m} is owned by Teamwork but neither the pack nor the work arm serves it"
+                );
+                continue;
+            }
+            let between = crate::keyactions::handles(m)
+                || crate::running::handles(m)
+                || crate::screen_sync::handles(m)
+                || crate::bulk::handles(m)
+                || m.starts_with("request.")
+                || crate::approvals::handles(m)
+                || crate::remote::hosts::handles(m)
+                || crate::runtime::scripting::handles(m)
+                || m.starts_with("plugin.")
+                || m.starts_with("settings.");
+            assert!(
+                !between,
+                "{m} was served by an arm between the pack and the agent arms"
+            );
+        }
+    }
+}

@@ -34,7 +34,7 @@ An `unknown` record carries no numbers, and a `reported` or `estimated` record n
 
 Settings `budget.run_tokens`, `budget.team_tokens`, `budget.day_tokens` (0 is no budget, the default) and `budget.<level>_enforce` (`warn` default, `ask`, `stop`). A limit counts input plus output tokens of reported and estimated records for that run, team or UTC day. Unknown records and records without token figures are not counted: the check lists them under `not_enforceable` ("usage the agent does not report cannot be enforced").
 
-At a limit: `warn` reports it, `ask` tells the caller to ask first, `stop` says the next start is refused (`refuses_next_start`). A stop never kills or cancels running work. Crossing a limit raises the `usage.budget` event once (`level`, `id`, `limit`, `used`, `enforce`).
+At a limit: `warn` reports it, `ask` tells the caller to ask first, `stop` says the next start is refused (`refuses_next_start`). A stop never kills or cancels running work. `agent.task`, `agent.handover` and `agent.delegate` consult the check before they start new work: warn adds a `budget` note to the reply, ask raises an approval request and waits for a person's yes on the same call, stop refuses with the reason (team is the sender's root agent, run is the thread a follow-up continues). Crossing a limit raises the `usage.budget` event once (`level`, `id`, `limit`, `used`, `enforce`).
 
 ## Not done in this slice
 

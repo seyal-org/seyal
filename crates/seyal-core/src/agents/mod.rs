@@ -41,7 +41,9 @@ pub mod profile;
 mod profile_store;
 mod ship;
 pub(crate) mod spawn;
-mod task;
+pub(crate) mod task;
+mod task_budget;
+mod task_limits;
 mod task_store;
 mod task_table;
 pub(crate) mod transcript;
@@ -339,6 +341,8 @@ pub(crate) struct Attempt {
 }
 
 pub(crate) struct Fan {
+    /// When it was made: the oldest finished fan is the first to go when the table is full.
+    pub created_ms: u64,
     pub prompt: String,
     pub max_parallel: usize,
     pub attempts: Vec<Attempt>,

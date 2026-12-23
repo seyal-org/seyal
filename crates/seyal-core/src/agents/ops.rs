@@ -341,9 +341,15 @@ impl Runtime {
         let sid = self.x_session(name)?;
         let takeover = p["takeover"].as_bool().unwrap_or(false);
         let r = self.x_per(name, &sid, |per| match &per.holder {
+            Some(_) if takeover && !crate::access::current().has("approve") => Err(err(
+                "denied",
+                "taking over from another holder needs approval",
+            )),
             Some(h) if h != holder && !takeover => Err(err(
                 "conflict",
-                format!("{name} is already controlled by {h}; pass takeover to replace it"),
+                format!(
+                    "{name} is already controlled by another holder; pass takeover to replace it"
+                ),
             )),
             _ => {
                 let prev = per.holder.replace(holder.to_string());
@@ -362,8 +368,15 @@ impl Runtime {
         let name = req_str(p, "agent")?;
         let sid = self.x_session(name)?;
         let holder = p["holder"].as_str();
+        // Releasing someone else's hold, or one with no holder named, is a person's call (HNB-06).
+        let person = crate::access::current().has("approve");
         let freed = self.x_per(name, &sid, |per| match (&per.holder, holder) {
-            (Some(h), Some(x)) if h != x => Err(err("denied", format!("held by {h}"))),
+            (Some(h), Some(x)) if h == x => Ok(per.holder.take()),
+            (Some(_), Some(_)) => Err(err("denied", "held by another holder")),
+            (Some(_), None) if !person => Err(err(
+                "denied",
+                "this agent is held by another holder; releasing it needs approval",
+            )),
             _ => Ok(per.holder.take()),
         })?;
         if freed.is_some() {

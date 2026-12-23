@@ -13,7 +13,7 @@ use std::{sync::Arc, time::Duration};
 
 use serde_json::{Value, json};
 
-use super::{Task, manifest::redact, now_ms, req_str, sanitize};
+use super::{manifest::redact, now_ms, req_str, sanitize};
 use crate::runtime::{CallResult, Runtime, err};
 
 /// Statuses after which a task never changes again.
@@ -88,151 +88,6 @@ impl Runtime {
             "agent.task_cancel" => self.x_task_cancel(p),
             _ => return None,
         })
-    }
-
-    // ------------------------------------------------------------------ budgets
-
-    fn root_of(&self, name: &str) -> String {
-        let a = self.agents.locked();
-        let mut cur = name.to_string();
-        for _ in 0..32 {
-            match a.get(&cur).and_then(|x| x.parent.clone()) {
-                Some(p) => cur = p,
-                None => break,
-            }
-        }
-        cur
-    }
-
-    /// Takes a place under the limits of the caller's root (AGT-070: depth, children and parallel
-    /// turns, all per root) by inserting a placeholder record in the same step as the count, so
-    /// two calls cannot both pass on the last free place. Waiting tasks count. Over a limit the
-    /// answer is `approval_required` naming the request, unless a person's earlier yes for exactly
-    /// this call is spent now. Returns the task id and the request whose yes was spent, if any.
-    fn reserve_task(
-        self: &Arc<Self>,
-        from: &str,
-        from_session: &str,
-        enforce: bool,
-        creates: bool,
-        depth: usize,
-        p: &Value,
-    ) -> Result<(String, Option<String>), crate::proto::ErrorBody> {
-        let max_depth = self.setting_u64("agents.spawn_max_depth", 2) as usize;
-        let max_children = self.setting_u64("agents.spawn_max_children", 4) as usize;
-        let max_parallel = self.setting_u64("agents.max_parallel_turns", 4) as usize;
-        let root = self.root_of(from);
-        // A tool in a pane is already held to children and depth (and asked about them once) by
-        // the pane-spawn gate that wraps its call; asking again would spend one yes twice.
-        let creates_limits = creates && crate::pane_spawn::origin().is_none();
-        let place = |rt: &Runtime,
-                     check: Option<(usize, usize, usize)>|
-         -> Result<String, String> {
-            let agents = rt.agents.locked();
-            rt.x_inner(|i| {
-                if i.tasks.len() >= super::orch::MAX_TASKS {
-                    super::task_table::evict_finished(i);
-                }
-                if i.tasks.len() >= super::orch::MAX_TASKS {
-                    return Err("busy: too many live tasks".to_string());
-                }
-                if let Some((max_depth, max_children, max_parallel)) = check {
-                    let in_root = |t: &Task| t.ext.as_ref().is_some_and(|e| e.root == root);
-                    let parallel = i
-                        .tasks
-                        .values()
-                        .filter(|t| {
-                            in_root(t)
-                                && matches!(
-                                    t.status.as_str(),
-                                    "reserving" | "waiting" | "queued" | "running" | "blocked" | "cancel_requested"
-                                )
-                        })
-                        .count();
-                    // Agents below the root (any depth), plus places reserved for ones being started.
-                    let below = agents
-                        .values()
-                        .filter(|a| {
-                            let mut cur = a.parent.clone();
-                            for _ in 0..32 {
-                                match cur {
-                                    Some(c) if c == root => return true,
-                                    Some(c) => cur = agents.get(&c).and_then(|x| x.parent.clone()),
-                                    None => return false,
-                                }
-                            }
-                            false
-                        })
-                        .count()
-                        + i.tasks
-                            .values()
-                            .filter(|t| t.status == "reserving" && in_root(t) && t.ext.as_ref().is_some_and(|e| e.created))
-                            .count();
-                    if creates_limits && depth > max_depth {
-                        return Err(format!("depth {depth} exceeds agents.spawn_max_depth ({max_depth})"));
-                    }
-                    if creates_limits && below >= max_children {
-                        return Err(format!(
-                            "{root} already has {below} agents below it (agents.spawn_max_children is {max_children})"
-                        ));
-                    }
-                    if parallel >= max_parallel {
-                        return Err(format!(
-                            "{parallel} turns already run under {root} (agents.max_parallel_turns is {max_parallel})"
-                        ));
-                    }
-                }
-                i.next_task += 1;
-                let id = format!("t{}", i.next_task);
-                i.tasks.insert(
-                    id.clone(),
-                    Task {
-                        parent: from.into(),
-                        child: String::new(),
-                        parent_session: from_session.into(),
-                        child_session: String::new(),
-                        depth,
-                        status: "reserving".into(),
-                        result: None,
-                        created_ms: now_ms(),
-                        summary: String::new(),
-                        delivery: "reserving".into(),
-                        kind: "task",
-                        ext: Some(Box::new(TaskExt {
-                            root: root.clone(),
-                            created: creates,
-                            ..Default::default()
-                        })),
-                    },
-                );
-                Ok(id)
-            })
-        };
-        // Inside a call a person's yes already covered (the pane-spawn gate asked and spent it), the
-        // limits are not asked about a second time.
-        let covered = crate::pane_spawn::call_was_approved();
-        let limits = (enforce && !covered).then_some((max_depth, max_children, max_parallel));
-        match place(self, limits) {
-            // A yes the pane-spawn gate spent is given back by the gate itself.
-            Ok(id) => Ok((id, None)),
-            Err(why) if why.starts_with("busy:") => Err(err("busy", why)),
-            Err(why) => match self.pane_spawn_approval_id("agent.task", p)? {
-                crate::approvals::SpawnApproval::Spent(yes) => match place(self, None) {
-                    Ok(id) => Ok((id, Some(yes))),
-                    Err(w) => {
-                        // Nothing was taken: the yes is still the person's.
-                        self.pane_spawn_refund(&yes);
-                        Err(err("busy", w))
-                    }
-                },
-                crate::approvals::SpawnApproval::Pending(request) => Err(err(
-                    "approval_required",
-                    format!(
-                        "agent.task: {why}; ask the person to approve request {request}, then repeat the same call (it is not queued)"
-                    ),
-                )),
-            },
-        }
     }
 
     // ------------------------------------------------------------------ agent.task
@@ -336,6 +191,9 @@ impl Runtime {
                 .map(|c| c.name.clone())
                 .unwrap_or_else(|| "client".to_string()),
         };
+        if p["from"].is_string() {
+            self.check_sender(&from)?;
+        }
         let person_or_client = from == "client";
         let unrecorded = me.filter(|c| c.name == from && !self.agents.locked().contains_key(&from));
         let from_session = match &unrecorded {
@@ -378,14 +236,24 @@ impl Runtime {
                 format!("this task would wait in a cycle: {}", cycle.join(" -> ")),
             ));
         }
-        let (id, spent) = self.reserve_task(
+        // The usage ledger's budget, before anything is taken or started.
+        let budget = self.task_budget_gate("agent.task", &from, thread_task, p)?;
+        let (id, spent) = match self.reserve_task(
             &from,
             &from_session,
             !person_or_client || creates,
             creates,
             depth,
             p,
-        )?;
+        ) {
+            Ok(r) => r,
+            Err(e) => {
+                if let Some(yes) = &budget.spent {
+                    self.pane_spawn_refund(yes);
+                }
+                return Err(e);
+            }
+        };
         let started = std::cell::Cell::new(false);
         crate::pane_spawn::clear_started();
         let res = (|| -> CallResult {
@@ -616,11 +484,23 @@ impl Runtime {
             "next": "agent.await {tasks:[task]} (short calls, loop) returns the result; agent.task {thread: task} follows up on the same agent"}),
             )
         })();
+        let res = res.map(|mut v| {
+            if let Some(b) = &budget.reply {
+                v["budget"] = b.clone();
+            }
+            v
+        });
         if res.is_err() {
             // Nothing was sent: give the place back, and a person's yes that was spent for it.
             self.x_inner(|i| {
                 i.tasks.remove(&id);
             });
+            if let Some(yes) = &budget.spent
+                && !started.get()
+                && !crate::pane_spawn::started()
+            {
+                self.pane_spawn_refund(yes);
+            }
             // The yes comes back only if nothing ran; a program that started used it.
             if let Some(yes) = spent
                 && !started.get()

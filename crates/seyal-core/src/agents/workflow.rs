@@ -47,6 +47,29 @@ const MAIL_BODY: usize = 8192;
 const QUEUE_CAP: usize = 16;
 const MAX_ATTEMPTS: usize = 8;
 const MAX_FANS: usize = 32;
+
+/// Makes room: when the table is full, forgets the oldest fans that have nothing pending or
+/// running: no attempt is pending and none is started with its agent still there. Live fans are
+/// never dropped.
+fn evict_finished_fans(i: &mut super::Inner, agents: &std::collections::HashSet<String>) {
+    if i.fans.len() < MAX_FANS {
+        return;
+    }
+    let mut ended: Vec<(u64, String)> = i
+        .fans
+        .iter()
+        .filter(|(_, f)| {
+            !f.attempts.iter().any(|a| {
+                a.status == "pending" || (a.status == "started" && agents.contains(&a.agent))
+            })
+        })
+        .map(|(k, f)| (f.created_ms, k.clone()))
+        .collect();
+    ended.sort();
+    for (_, k) in ended.into_iter().take(i.fans.len() - MAX_FANS * 3 / 4) {
+        i.fans.remove(&k);
+    }
+}
 const WAKE_GAP: Duration = Duration::from_secs(5);
 
 impl Runtime {
@@ -297,6 +320,15 @@ impl Runtime {
     fn x_mail_ack(self: &Arc<Self>, p: &Value) -> CallResult {
         let name = req_str(p, "agent")?;
         let sid = self.x_session(name)?;
+        // Acknowledging resets the agent's wake budget: only the agent itself (or a person) may.
+        if self.caller_agent().is_none_or(|c| c.name != name)
+            && !crate::access::current().has("approve")
+        {
+            return Err(err(
+                "denied",
+                "only the agent itself, or a person, acknowledges its mail",
+            ));
+        }
         let ids: Vec<u64> = p["ids"]
             .as_array()
             .and_then(|l| l.iter().map(Value::as_u64).collect())
@@ -607,7 +639,14 @@ impl Runtime {
         }
         let max_parallel = (p["max_parallel"].as_u64().unwrap_or(2) as usize).clamp(1, 4);
         let base = p["base"].as_str();
-        if self.x_inner(|i| i.fans.contains_key(id) || i.fans.len() >= MAX_FANS) {
+        // Only fans that still run count against the cap: finished ones are forgotten oldest
+        // first (CNC-02).
+        let present: std::collections::HashSet<String> =
+            self.agents.locked().keys().cloned().collect();
+        if self.x_inner(|i| {
+            evict_finished_fans(i, &present);
+            i.fans.contains_key(id) || i.fans.len() >= MAX_FANS
+        }) {
             return Err(err("conflict", "fan id exists or too many fans"));
         }
         let mut attempts = vec![];
@@ -691,6 +730,7 @@ impl Runtime {
             i.fans.insert(
                 id.to_string(),
                 Fan {
+                    created_ms: now_ms(),
                     prompt,
                     max_parallel,
                     attempts: made,
@@ -736,6 +776,11 @@ impl Runtime {
                 break;
             };
             if occupied >= max {
+                break;
+            }
+            // Starting an agent is control, whatever the scope of the call that looks (HNC-03):
+            // a read caller sees the fan as it is and launches nothing.
+            if !crate::access::current().has("control") {
                 break;
             }
             let idx = *idx;
@@ -952,6 +997,52 @@ impl Runtime {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn fan(created_ms: u64, status: &str, agent: &str) -> Fan {
+        Fan {
+            created_ms,
+            prompt: String::new(),
+            max_parallel: 1,
+            attempts: vec![Attempt {
+                idx: 0,
+                agent: agent.into(),
+                kind: "k".into(),
+                argv: None,
+                worktree: Default::default(),
+                branch: String::new(),
+                baseline: String::new(),
+                status: status.into(),
+                error: None,
+                verify: None,
+                options: vec![],
+            }],
+            selected: None,
+        }
+    }
+
+    /// CNC-02: a full table forgets its oldest finished fans, and a running or pending one stays.
+    #[test]
+    fn a_full_fan_table_forgets_the_oldest_finished_fans_and_keeps_live_ones() {
+        let mut i = super::super::Inner::default();
+        for n in 0..MAX_FANS as u64 {
+            i.fans.insert(format!("old{n}"), fan(n, "failed", ""));
+        }
+        i.fans.insert("pending".into(), fan(0, "pending", ""));
+        i.fans.insert("running".into(), fan(0, "started", "alive"));
+        i.fans
+            .insert("gone".into(), fan(0, "started", "closed-agent"));
+        let present = std::iter::once("alive".to_string()).collect();
+        evict_finished_fans(&mut i, &present);
+        assert!(i.fans.len() < MAX_FANS, "{}", i.fans.len());
+        assert!(i.fans.contains_key("pending") && i.fans.contains_key("running"));
+        assert!(
+            !i.fans.contains_key("gone"),
+            "a started attempt whose agent is gone is finished"
+        );
+        assert!(
+            !i.fans.contains_key("old0") && i.fans.contains_key(&format!("old{}", MAX_FANS - 1))
+        );
+    }
 
     /// The agent is closed and its name taken between an acknowledgement's check and its mark.
     #[test]

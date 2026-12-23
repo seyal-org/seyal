@@ -26,7 +26,14 @@ const DEFAULT_DELIVERY_SECS: u64 = 600;
 impl Runtime {
     pub(crate) fn handover_call(self: &Arc<Self>, m: &str, p: &Value) -> Option<CallResult> {
         Some(match m {
-            "agent.handover" => self.x_handover(p),
+            "agent.handover" => {
+                let from = p["from"]
+                    .as_str()
+                    .map(String::from)
+                    .or_else(|| self.caller_agent().map(|c| c.name))
+                    .unwrap_or_else(|| "client".into());
+                self.with_task_budget("agent.handover", &from, p, || self.x_handover(p))
+            }
             "agent.handovers" => self.x_handovers(p),
             "agent.result" => self.x_result(p),
             _ => return None,
@@ -81,6 +88,7 @@ impl Runtime {
                 )
             })?,
         };
+        self.check_sender(&from)?;
         // The agent in the caller's own pane may have no record yet; it gets one once everything
         // that can refuse the handover has passed.
         let unrecorded = me.filter(|c| c.name == from && !self.agents.locked().contains_key(&from));
@@ -439,7 +447,7 @@ impl Runtime {
                         json!({"task": id, "from": t.parent, "to": t.child, "summary": t.summary,
                             "status": t.status, "delivery": t.delivery, "depth": t.depth,
                             "age_ms": now_ms().saturating_sub(t.created_ms),
-                            "result": t.result.as_ref().map(|(r, at)| json!({"text": r, "at_ms": at, "source": "claimed"}))}),
+                            "result": t.result.as_ref().map(|(r, at)| json!({"text": r, "at_ms": at, "source": "claimed", "untrusted": true}))}),
                     )
                 })
                 .collect()

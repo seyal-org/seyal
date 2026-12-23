@@ -43,7 +43,10 @@ fn counts(states: &[String]) -> Value {
 impl Runtime {
     pub(crate) fn orch_call(self: &Arc<Self>, m: &str, p: &Value) -> Option<CallResult> {
         Some(match m {
-            "agent.delegate" => self.x_delegate(p),
+            "agent.delegate" => {
+                let from = p["parent"].as_str().unwrap_or("client");
+                self.with_task_budget("agent.delegate", from, p, || self.x_delegate(p))
+            }
             "agent.delegation" => self.x_delegation(p),
             "agent.delegation_result" => self.x_delegation_result(p),
             "agent.children" => self.x_children(p),
@@ -69,12 +72,9 @@ impl Runtime {
         d
     }
 
-    fn x_delegate(self: &Arc<Self>, p: &Value) -> CallResult {
-        let parent = req_str(p, "parent")?;
-        let name = req_str(p, "name")?;
-        let (_, parent_session) = self.x_guard(parent, p["holder"].as_str())?;
-        let depth = self.depth_of(parent) + 1;
-        if depth > MAX_DEPTH {
+    /// Refuses a new child under `parent` past the depth or fan-out limit.
+    pub(super) fn check_spawn_limits(&self, parent: &str) -> Result<(), crate::proto::ErrorBody> {
+        if self.depth_of(parent) + 1 > MAX_DEPTH {
             return Err(err(
                 "limit_depth",
                 format!("delegation depth is limited to {MAX_DEPTH}"),
@@ -92,6 +92,15 @@ impl Runtime {
                 format!("an agent may have at most {MAX_FANOUT} children"),
             ));
         }
+        Ok(())
+    }
+
+    fn x_delegate(self: &Arc<Self>, p: &Value) -> CallResult {
+        let parent = req_str(p, "parent")?;
+        let name = req_str(p, "name")?;
+        let (_, parent_session) = self.x_guard(parent, p["holder"].as_str())?;
+        let depth = self.depth_of(parent) + 1;
+        self.check_spawn_limits(parent)?;
         if self.x_inner(|i| {
             super::task_table::evict_finished(i);
             i.tasks.len()
@@ -236,10 +245,10 @@ impl Runtime {
             })
         });
         Ok(
-            json!({"task": id, "parent": parent, "child": child, "depth": depth, "status": status, "age_ms": now_ms() - created,
+            json!({"task": id, "parent": parent, "child": child, "depth": depth, "status": status, "age_ms": now_ms().saturating_sub(created),
             "child_state": child_state.as_ref().map(|(v, _)| json!({"state": v["state"], "source": v["source"]})),
             "parent_state": parent_state.as_ref().map(|(v, _)| json!({"state": v["state"], "source": v["source"]})),
-            "result": result.map(|(r, at)| json!({"text": r, "source": "claimed", "verified_sender": true, "at_ms": at})),
+            "result": result.map(|(r, at)| json!({"text": r, "source": "claimed", "verified_sender": true, "untrusted": true, "at_ms": at})),
             "observed_evidence": {"screen_tail": evidence, "source": "observed"},
             "note": "the child finishing never marks the parent or the objective done"}),
         )

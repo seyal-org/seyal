@@ -196,6 +196,7 @@ pub(crate) fn builtin(state_dir: Option<&Path>, ext_dir: Option<PathBuf>) -> Pac
             Arc::new(super::remote::RemotePack::new(ext_dir.clone())),
             Arc::new(super::plugins::PluginsPack::new(ext_dir)),
             Arc::new(super::automation::AutomationPack::default()),
+            Arc::new(super::teamwork::TeamworkPack::default()),
         ],
         review,
     )

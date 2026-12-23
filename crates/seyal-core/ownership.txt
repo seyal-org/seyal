@@ -169,6 +169,7 @@ debt activity.rs session
 debt agent.rs session
 debt agents/lifecycle.rs pane_spawn
 debt agents/task.rs pane_spawn
+debt agents/task_limits.rs pane_spawn
 debt agents/meta.rs engine
 debt agents/meta.rs terminal
 debt agents/ops.rs engine

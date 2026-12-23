@@ -747,6 +747,13 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                     "source: reported|observed|typed; role: prompt|reply|edit|command",
                 ));
             }
+            // Only a person may record what was observed or typed; any other caller reports (HNB-11).
+            if source != "reported" && !crate::access::current().has("approve") {
+                return Err(err(
+                    "denied",
+                    "thread.append from this caller records source reported only",
+                ));
+            }
             let text = str_arg(&p, "text")?;
             let occupant = rt
                 .reachable_occupant(agent)?

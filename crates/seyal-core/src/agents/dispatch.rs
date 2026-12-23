@@ -81,7 +81,7 @@ pub const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "publish.confirm",
-        description: "Confirm one step bound to the exact state: commit {dir,step}, or push {dir,step,revision,remote,branch}. Expires in 10 minutes, single use",
+        description: "Bind one step to the exact state: commit {dir,step}, or push {dir,step,revision,remote,branch}. Expires in 10 minutes, single use. This is a state binding made by the same control caller that publishes, not a person's approval; use ship.* (approve scope) or request.create when a person must approve",
         scope: "control",
         params: "{dir, step:'commit'|'push', revision?, remote?, branch?}",
     },
@@ -354,7 +354,15 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             let tripped = {
                 let mut g = rt.more.teamwork.d.locked();
                 let pol = &mut g.dispatch.policy;
-                pol.consecutive_failures = if ok { 0 } else { pol.consecutive_failures + 1 };
+                // A success report cannot zero the count unless a person makes it; only
+                // `dispatch.resume` (approve) clears failures otherwise (HNB-10).
+                pol.consecutive_failures = if ok && crate::access::current().has("approve") {
+                    0
+                } else if ok {
+                    pol.consecutive_failures
+                } else {
+                    pol.consecutive_failures.saturating_add(1)
+                };
                 if pol.consecutive_failures >= pol.failure_cutoff && pol.paused.is_none() {
                     pol.paused = Some(format!(
                         "failure cutoff: {} in a row",
