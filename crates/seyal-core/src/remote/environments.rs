@@ -306,6 +306,7 @@ const SESSION_INPUT: &[&str] = &[
     "resume.run",
     "session.mouse",
     "session.click_cursor",
+    "session.wheel",
 ];
 
 /// Actions that send input to an agent's session, with the parameter that names the agent:
@@ -315,6 +316,7 @@ const AGENT_INPUT: &[(&str, &str)] = &[
     ("agent.keys", "agent"),
     ("agent.answer", "agent"),
     ("agent.interrupt", "agent"),
+    ("agent.cancel", "agent"),
     ("agent.queue_reply", "agent"),
     ("review.send", "agent"),
     ("agent.handover", "to"),
@@ -530,9 +532,11 @@ mod tests {
             ("agent.prompt", json!({"agent": "ops", "text": "x"})),
             ("agent.keys", json!({"agent": "ops", "keys": ["Enter"]})),
             ("agent.interrupt", json!({"agent": "ops"})),
+            ("agent.cancel", json!({"agent": "ops"})),
             ("agent.queue_reply", json!({"agent": "ops", "text": "x"})),
             ("agent.handover", json!({"to": "ops", "task": "x"})),
             ("session.mouse", json!({"session": prod})),
+            ("session.wheel", json!({"session": prod})),
         ] {
             let e = rt.protected_gate(&grant, m, &p).unwrap_err();
             assert_eq!(e.code, "protected_target", "{m}");
