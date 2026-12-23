@@ -1918,17 +1918,15 @@ fn fan_holds_a_live_slot_after_an_uncorrelated_done() {
     let agent = fan["attempts"][0]["agent"].clone();
     let stamp = ok(&r, "agent.get", json!({"agent":agent}))["submission"].clone();
     assert!(!stamp.is_null());
-    ok(
+    common::report_ok(
         &r,
-        "agent.report",
         json!({"agent":agent,"state":"working","submission":stamp}),
     );
-    ok(&r, "agent.report", json!({"agent":agent,"state":"done"}));
+    common::report_ok(&r, json!({"agent":agent,"state":"done"}));
     let status = || ok(&r, "fan.compare", json!({"id":"stamps"}))["attempts"][1]["status"].clone();
     assert_eq!(status(), "pending");
-    ok(
+    common::report_ok(
         &r,
-        "agent.report",
         json!({"agent":agent,"state":"idle","submission":stamp,"seq":1}),
     );
     assert_eq!(status(), "started");

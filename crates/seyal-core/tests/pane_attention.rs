@@ -87,11 +87,7 @@ fn an_agent_is_running_asks_or_succeeds_only_as_it_reports() {
         ("done", "success"),
         ("failed", "failed"),
     ] {
-        rt.call(
-            "agent.report",
-            json!({"agent": "worker", "state": reported}),
-        )
-        .unwrap();
+        common::report_as(&rt, json!({"agent": "worker", "state": reported})).unwrap();
         let a = row_when(&rt, pane, is(class));
         assert_eq!(a["inferred"], false, "{reported}: {a}");
         assert_eq!(a["source"], "agent_report");
@@ -121,11 +117,9 @@ fn asking_again_after_a_reconnect_gives_the_present_state_not_an_old_success() {
         )
         .unwrap();
     let pane = agent["pane"].as_str().unwrap();
-    rt.call("agent.report", json!({"agent": "w2", "state": "done"}))
-        .unwrap();
+    common::report_as(&rt, json!({"agent": "w2", "state": "done"})).unwrap();
     row_when(&rt, pane, is("success"));
-    rt.call("agent.report", json!({"agent": "w2", "state": "working"}))
-        .unwrap();
+    common::report_as(&rt, json!({"agent": "w2", "state": "working"})).unwrap();
     // A client that comes back asks for the snapshot: it sees working, not the earlier done.
     for _ in 0..3 {
         let state = rt.call("panel.state", json!({})).unwrap();
@@ -305,15 +299,13 @@ fn an_agent_success_is_keyed_by_its_report_and_questions_cannot_be_cleared() {
         )
         .unwrap();
     let pane = agent["pane"].as_str().unwrap();
-    rt.call("agent.report", json!({"agent": "w3", "state": "blocked"}))
-        .unwrap();
+    common::report_as(&rt, json!({"agent": "w3", "state": "blocked"})).unwrap();
     let asking = row_when(&rt, pane, is("needs_input"));
     assert!(
         asking["key"].is_null(),
         "needs-you is never clearable: {asking}"
     );
-    rt.call("agent.report", json!({"agent": "w3", "state": "done"}))
-        .unwrap();
+    common::report_as(&rt, json!({"agent": "w3", "state": "done"})).unwrap();
     let done = row_when(&rt, pane, is("success"));
     let key = done["key"].clone();
     let item = listed(&rt, &key).unwrap_or_else(|| {
@@ -327,18 +319,15 @@ fn an_agent_success_is_keyed_by_its_report_and_questions_cannot_be_cleared() {
     row_when(&rt, pane, |a| !a["hidden"].is_null());
     // The same state reported again (a hook that fires twice, or a report kept alive) is not
     // new evidence: the key is unchanged, so what the person cleared stays cleared.
-    rt.call("agent.report", json!({"agent": "w3", "state": "done"}))
-        .unwrap();
+    common::report_as(&rt, json!({"agent": "w3", "state": "done"})).unwrap();
     let repeated = row_when(&rt, pane, is("success"));
     assert_eq!(repeated["key"], key, "{repeated}");
     assert!(!repeated["hidden"].is_null(), "{repeated}");
     assert!(listed(&rt, &key).is_none());
     // Another turn that ends is: a new key, shown again.
-    rt.call("agent.report", json!({"agent": "w3", "state": "working"}))
-        .unwrap();
+    common::report_as(&rt, json!({"agent": "w3", "state": "working"})).unwrap();
     row_when(&rt, pane, is("running"));
-    rt.call("agent.report", json!({"agent": "w3", "state": "done"}))
-        .unwrap();
+    common::report_as(&rt, json!({"agent": "w3", "state": "done"})).unwrap();
     let next = row_when(&rt, pane, |a| a["class"] == "success" && a["key"] != key);
     assert!(next["hidden"].is_null());
     assert!(listed(&rt, &next["key"]).is_some());

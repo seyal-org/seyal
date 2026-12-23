@@ -457,11 +457,7 @@ fn a_made_up_kind_works_end_to_end_from_a_profile_file_alone() {
     assert_eq!(found["classification"], "process_name_only");
 
     // State arrives through the report channel and is labelled as a claim.
-    ok(
-        &r,
-        "agent.report",
-        json!({"agent": "z1", "state": "working"}),
-    );
+    common::report_ok(&r, json!({"agent": "z1", "state": "working"}));
     let got = ok(&r, "agent.get", json!({"agent": "z1"}));
     assert_eq!(got["kind"], "zeta");
     assert_eq!(got["state"], "working", "{got}");

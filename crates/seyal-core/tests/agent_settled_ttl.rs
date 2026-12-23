@@ -64,9 +64,8 @@ fn complete(r: &Arc<Runtime>, agent: &str) {
 fn stamp_end(r: &Arc<Runtime>, agent: &str, seq: u64) {
     let stamp = ok(r, "agent.get", json!({"agent": agent}))["submission"].clone();
     assert!(!stamp.is_null());
-    let applied = ok(
+    let applied = common::report_ok(
         r,
-        "agent.report",
         json!({"agent": agent, "state": "idle", "submission": stamp, "seq": seq}),
     );
     assert_eq!(applied["applied"], true, "{applied}");
@@ -271,16 +270,11 @@ fn a_stamped_end_after_a_reported_turn_outlives_its_report() {
         complete(&r, "child");
         // The agent reports new work on its own: a new generation with its own stamp.
         let managed = get()["submission"].clone();
-        ok(
-            &r,
-            "agent.report",
-            json!({"agent": "child", "state": "working"}),
-        );
+        common::report_ok(&r, json!({"agent": "child", "state": "working"}));
         let reported = get()["submission"].clone();
         assert!(!reported.is_null() && reported != managed, "{reported}");
-        let applied = ok(
+        let applied = common::report_ok(
             &r,
-            "agent.report",
             json!({"agent": "child", "state": end, "submission": reported, "seq": 1}),
         );
         assert_eq!(applied["applied"], true, "{end}: {applied}");

@@ -101,8 +101,9 @@ struct Rep {
     provider_session: Option<String>,
     /// What the agent said ended its turn; only with idle, done or failed.
     reply: Option<String>,
-    /// The agent's own report token (`SEYAL_AGENT_TOKEN`): vouches for the report and lifts the
-    /// bound on how far `seq` may jump. A wrong one is refused.
+    /// The agent's own report token (`SEYAL_AGENT_TOKEN`): vouches for the report (a caller that
+    /// is neither the agent's own pane nor a person needs it) and lifts the bound on how far
+    /// `seq` may jump. A wrong one is refused.
     agent_token: Option<String>,
 }
 
@@ -876,10 +877,9 @@ impl Runtime {
         // Who vouches for this report. The agent's own pane (a pane token whose session this
         // is) and its report token are the agent speaking; any other caller is `control`, whose
         // `seq` may not jump far ahead: a counter pushed to the top would lock the agent out.
-        let own_pane = occupant.is_some()
-            && crate::access::ambient()
-                .and_then(|c| c.sessions)
-                .is_some_and(|s| s.contains(&x.session));
+        let own_pane = crate::access::ambient()
+            .and_then(|c| c.sessions)
+            .is_some_and(|s| s.contains(&x.session));
         let token_ok = match &a.agent_token {
             Some(t) => {
                 let stored = self.x_inner(|i| {
@@ -903,6 +903,19 @@ impl Runtime {
         } else {
             "control"
         };
+        // FXR-06: a state is accepted from the agent itself (its token or its own pane) or from
+        // a person at the window. Any other caller, whatever its scopes, is refused, and with it
+        // `seq` 0 (the "no ordering" report that nothing could supersede).
+        if via == "control" && !crate::access::acts_for_person(&crate::access::current()) {
+            return Err(err(
+                "denied",
+                format!(
+                    "agent {} state is accepted only with the agent's own agent_token \
+                     (SEYAL_AGENT_TOKEN) or from the agent's own pane",
+                    a.agent
+                ),
+            ));
+        }
         if via == "control"
             && !crate::agents::seq_in_bounds(previous.as_ref().map_or(0, |r| r.seq), a.seq)
         {

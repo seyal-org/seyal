@@ -125,9 +125,8 @@ fn an_idle_prompt_in_scrollback_cannot_establish_automated_readiness() {
         (view["state"] == "idle").then_some(view)
     });
     assert_eq!(historical["lifecycle_state"], "working");
-    ok(
+    common::report_ok(
         &r,
-        "agent.report",
         json!({
             "agent":"history", "state":"idle", "seq":1, "submission":submission,
         }),
@@ -163,11 +162,7 @@ fn an_unstamped_idle_hint_cannot_make_a_static_prompt_ready_after_reported_work(
     });
     let report_unstamped_work = || {
         for reported in ["working", "idle"] {
-            ok(
-                &r,
-                "agent.report",
-                json!({"agent":"static","state":reported}),
-            );
+            common::report_ok(&r, json!({"agent":"static","state":reported}));
         }
         // The display still recognizes the same prompt. Automation needs evidence of this turn.
         assert_eq!(state(&r, "static"), "idle");
@@ -193,9 +188,8 @@ fn an_unstamped_idle_hint_cannot_make_a_static_prompt_ready_after_reported_work(
     report_unstamped_work();
     assert_eq!(wait()["satisfied"], false, "after a managed submission");
     assert_eq!(
-        ok(
+        common::report_ok(
             &r,
-            "agent.report",
             json!({
                 "agent":"static", "state":"idle", "submission":stamp, "seq":1,
             })
@@ -537,11 +531,7 @@ fn a_working_report_after_seen_work_needs_its_own_fresh_output() {
         (!v["text"].as_str().unwrap().contains("esc")).then_some(())
     });
     for reported in ["working", "idle"] {
-        ok(
-            &r,
-            "agent.report",
-            json!({"agent": "rearm", "state": reported}),
-        );
+        common::report_ok(&r, json!({"agent": "rearm", "state": reported}));
     }
     let wait = ok(
         &r,

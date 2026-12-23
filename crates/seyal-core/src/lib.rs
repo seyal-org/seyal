@@ -28,6 +28,9 @@ pub mod proto;
 pub mod screen_client;
 pub mod socket;
 pub mod sync;
+// Lets `tests/common` name this crate the way the integration tests do, when unit tests include it.
+#[cfg(test)]
+extern crate self as seyal_core;
 /// Private roots and exact-path cleanup for unit tests (the same code as `tests/common`).
 #[cfg(all(test, feature = "runtime"))]
 #[path = "../tests/common/mod.rs"]
