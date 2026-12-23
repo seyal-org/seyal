@@ -25,7 +25,8 @@ snapshot, so a change to it bumps `POLICY_REVISION`. First mapping:
 | `open_pane` | `remote.open_session`, `remote.session`, `kube.open_pane` |
 | `forward` | `forward.open`, `forward.socket`, `host.ports` |
 | `copy` | `host.copy_to`, `host.copy_from`, `remote.fetch_open` |
-| `kube.read`, `kube.exec` | none yet; the Kubernetes actions of #454 register here |
+| `kube.read` | `kube.pods`, `kube.logs_pane` |
+| `kube.exec` | `kube.exec_pane`, `kube.port_forward` |
 
 Status-like actions (`host.status`, `host.check`, `host.connect`, `host.disconnect`,
 `forward.list`) need any family on the target. Actions that change saved data (`host.edit`,

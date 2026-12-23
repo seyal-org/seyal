@@ -191,7 +191,7 @@ fn schema(method: &str) -> Option<&'static [(&'static str, Kind)]> {
         | "forward.socket"
         | "remote.fetch_open"
         | "remote.open_url" => H,
-        "kube.open_pane" => K,
+        "kube.open_pane" | "kube.pods" | "kube.exec_pane" | "kube.logs_pane" | "kube.port_forward" => K,
         "remote.exec" | "remote.read_file" | "remote.write_file" | "remote.session"
         | "compose.attach" => HH,
         _ => return None,

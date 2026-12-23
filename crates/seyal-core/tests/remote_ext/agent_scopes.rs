@@ -20,7 +20,8 @@ fn params(method: &str, host: &str) -> Value {
             json!({"host": host})
         }
         "remote.open_session" => json!({"host_id": host, "pane": "p1"}),
-        "kube.open_pane" => json!({"context": host}),
+        "kube.open_pane" | "kube.pods" | "kube.exec_pane" | "kube.logs_pane"
+        | "kube.port_forward" => json!({"context": host}),
         _ => json!({"host_id": host}),
     }
 }
@@ -99,6 +100,50 @@ fn a_kubernetes_context_needs_a_named_context_and_the_open_pane_family() {
         .authorize("kube.open_pane", "control", &json!({"context": "prod"}))
         .unwrap_err();
     assert!(e.message.contains("kube context prod"), "{}", e.message);
+}
+
+/// The pod actions of #454 are context targets in the families `kube.read` and `kube.exec`.
+#[test]
+fn pod_actions_need_their_context_and_their_kube_family() {
+    let read = grant(&[], &["dev"], &["kube.read"]);
+    for m in ["kube.pods", "kube.logs_pane"] {
+        assert_eq!(verdict(&read, m, "dev"), "allowed", "{m}");
+        assert_eq!(
+            verdict(&read, m, "prod"),
+            "missing_scope",
+            "{m} on another context"
+        );
+    }
+    for m in ["kube.exec_pane", "kube.port_forward"] {
+        assert_eq!(
+            verdict(&read, m, "dev"),
+            "missing_scope",
+            "{m} needs kube.exec"
+        );
+    }
+    let exec = grant(&[], &["dev"], &["kube.exec"]);
+    for m in ["kube.exec_pane", "kube.port_forward"] {
+        assert_eq!(verdict(&exec, m, "dev"), "allowed", "{m}");
+    }
+    assert_eq!(verdict(&exec, "kube.pods", "dev"), "missing_scope");
+    // A grant that names only hosts never reaches a context, and no list keeps every family.
+    for m in [
+        "kube.pods",
+        "kube.exec_pane",
+        "kube.logs_pane",
+        "kube.port_forward",
+    ] {
+        assert_eq!(
+            verdict(&grant(&["h1"], &[], &[]), m, "dev"),
+            "missing_scope",
+            "{m}"
+        );
+        assert_eq!(
+            verdict(&grant(&[], &["dev"], &[]), m, "dev"),
+            "allowed",
+            "{m}"
+        );
+    }
 }
 
 #[test]
