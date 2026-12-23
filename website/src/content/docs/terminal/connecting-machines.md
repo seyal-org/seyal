@@ -153,6 +153,17 @@ Use `host.connect` to reconnect after a drop. When you finish, `seyal --ctl host
 
 Seyal runs a command on a remote machine only when you, or an agent you granted that host, ask for it. That means `host.check`, `host.exec`, `host.api`, `host.ports`, a copy or one of the `remote.*` command actions, or an action that you point at a saved host and that calls one of those, such as `files.list` with a `host_id`. Connecting, checking status, listing hosts, opening or closing a forward and opening the Connections popover run no remote command. A saved-host pane opens only your login shell. The remote shell history holds only what you type there. On a host saved with `"managed_control":false`, `host.connect` first checks whether your own connection sharing (see below) is already up for the host. If it isn't, it signs in and closes the connection again. That proves the key and host trust work, without running a command. The full list of commands is on [What Seyal protects](/configure/security/#what-seyal-runs-on-your-machines). (**Not in release 2026.12.16**)
 
+### See what ran
+
+Seyal keeps a record of each remote action call on this computer: when it ran, who asked (you, or the agent grant that asked), the host, the exact command, API method or copied paths, and how it ended. It never records command output or what you type in a pane. It masks text shaped like a credential (`password=…`, `token: …`, common API key formats). A secret passed another way, such as a bare command-line argument, is not recognised, so keep secrets out of remote commands. Opening a saved-host pane and opening or closing a forward (`forward.open`, `forward.socket`, `forward.close`) are recorded too. When Seyal closes a forward because the agent grant that opened it ended, the entry names the grant and the reason (`"kind":"system","reason":"grant_ended"`). Connecting, checking status and disconnecting are not recorded. A call that fails, for example for an unknown host, is still recorded with its error. A call that Seyal refused before it ran (missing permission) is not.
+
+```sh
+seyal --ctl activity.remote_list '{"host_id":"HOST_ID","limit":20}'
+seyal --ctl activity.remote_export '{"since":1796083200000}'
+```
+
+`activity.remote_list` shows the newest entries first. Filter by `host_id` (saved hosts; `remote.*` calls to an ssh destination carry `host` instead), by `caller` (`"person"`, `"agent"` or a grant id, which also matches calls you approved for that grant) and by `since` (milliseconds). If Seyal could not write an entry, the reply says so in `write_error`. `activity.remote_export` returns JSON Lines a page at a time: pass the reply's `next` as `after` until it is `null`. An agent grant limited to some hosts or panes cannot read the record. The record stays on this computer in `remote-activity.jsonl` in Seyal's app data, readable only by you. It is kept to `remote.activity_max_bytes` and `remote.activity_max_days`, and the oldest entries go first. If a crash cuts the last line, the readable entries still show and the reply counts the unreadable lines as `damaged`. (**Not in release 2026.12.16**)
+
 ### Share one sign-in across panes
 
 Seyal does not hold a connection for saved-host panes. Each pane runs your `ssh`, so your own SSH config decides whether panes share a connection. To sign in once (for example, one MFA prompt) and reuse it for later panes to the same host, turn on connection sharing for that host in `~/.ssh/config`:

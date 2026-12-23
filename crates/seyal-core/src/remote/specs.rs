@@ -162,6 +162,17 @@ pub const SPECS: &[ActionSpec] = &[
         "Write saved hosts as an OpenSSH config snippet; an imported host's settings come from the local ssh -G for its alias (no SSH connection). Returned as text, or, for a person only, written to a new file (never overwritten, never ~/.ssh/config)",
         "control",
         "{host_ids?:[id], path?}",
+    spec(
+        "activity.remote_list",
+        "The local record of remote activity, newest first: who asked (person or agent grant), host, the exact command, API method or transfer paths (credentials masked), outcome, bytes and idempotency key. Never output or pane input. Reports unreadable lines as damaged",
+        "read",
+        "{host_id?, caller?:'person'|'agent'|<grant id>, since?:ms, limit?=100}",
+    ),
+    spec(
+        "activity.remote_export",
+        "The local record of remote activity as JSON Lines, oldest first, one page per call: pass the reply's next as after for the next page (null when done)",
+        "read",
+        "{host_id?, caller?:'person'|'agent'|<grant id>, since?:ms, after?:seq}",
     ),
     spec("token.revoke", "Revoke a token", "approve", "{token_id}"),
 ];

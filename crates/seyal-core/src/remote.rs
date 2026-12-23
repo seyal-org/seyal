@@ -2,6 +2,7 @@
 //! Hosts and paths are untrusted input: hosts are validated, remote arguments are quoted, and
 //! `ssh` runs non-interactively (BatchMode) so a missing key fails instead of prompting.
 
+pub(crate) mod audit;
 mod calls;
 pub mod census;
 mod conn;

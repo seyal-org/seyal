@@ -988,3 +988,17 @@ description = "Show which context a pane is on, when that is known."
 group = "Connections"
 visibility = "automation"
 keywords = ["kubectl", "cluster", "namespace"]
+# CONN-006 (#451): the local record of remote activity.
+["activity.remote_list"]
+title = "Show Remote Activity"
+description = "What Seyal and your agents ran on other machines."
+group = "Connections"
+visibility = "advanced"
+keywords = ["audit", "ssh", "remote", "history", "log"]
+
+["activity.remote_export"]
+title = "Export Remote Activity"
+description = "The record of remote activity as JSON Lines."
+group = "Connections"
+visibility = "automation"
+keywords = ["audit", "export", "ssh", "remote"]

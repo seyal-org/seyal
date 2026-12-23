@@ -100,6 +100,8 @@ The first table lists each action that can touch a remote machine and exactly wh
 | `<sha256>` | `{ sha256sum 2>/dev/null \|\| shasum -a 256 2>/dev/null; } \| cut -d' ' -f1` |
 <!-- remote-commands:end -->
 
+Each call of an action in the first table is kept in a local record you can read back with `activity.remote_list` or export with `activity.remote_export`. It never holds output or what you type, and stays on this computer. See [See what ran](/terminal/connecting-machines/#see-what-ran). (**Not in release 2026.12.16**)
+
 ## Where these checks apply
 
 - Release 2026.12.16 checks the `approve` scope on direct `settings.set` calls for the three keys above. Reload applies valid configuration values for those keys without an approval request.

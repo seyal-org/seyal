@@ -482,6 +482,8 @@ const META: &[Meta] = &[
     m("timeline.pane_bytes", "advanced", "Timeline limits", "History memory per pane", "The most memory one pane's history may use. The oldest saved screens go first. Typical: 4 MB.").c(Control::Select).o(BYTES_PANE),
     m("timeline.total_bytes", "advanced", "Timeline limits", "History memory, all panes", "The most memory all saved history may use. The oldest goes first. Typical: 32 MB.").c(Control::Select).o(BYTES_TOTAL),
     // advanced: Remote and jobs
+    m("remote.activity_max_bytes", "advanced", "Remote and jobs", "Keep remote activity up to", "Largest size of the local record of what ran on other machines; the oldest entries go first. Typical: 4 MB.").u("bytes").hidden(),
+    m("remote.activity_max_days", "advanced", "Remote and jobs", "Keep remote activity for", "Days the local record of what ran on other machines keeps an entry. Typical: 90 days.").u("days").hidden(),
     m("remote.stale_secs", "advanced", "Remote and jobs", "Mark a remote host stale after", "A remote host not heard from for this long is shown as stale. Typical: 1 minute.").u("s").hidden(),
     m("remote.ssh_config_path", "advanced", "Configuration file only", "SSH config to import from", "The OpenSSH config file that Import from SSH config reads. Empty uses ~/.ssh/config.").f(),
     m("kube.kubectl_path", "advanced", "Kubernetes", "kubectl program", "The kubectl Seyal runs to list Kubernetes contexts. It reads local files only and never calls a cluster.").hidden(),
