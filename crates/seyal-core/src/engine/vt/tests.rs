@@ -983,3 +983,37 @@ fn a_text_selector_over_a_wide_cell_under_the_cursor_is_ignored() {
         assert_eq!(plain.screen().unwrap().rows, with.screen().unwrap().rows);
     }
 }
+
+#[test]
+fn a_graphics_command_with_a_stray_byte_in_a_value_never_reaches_the_engine() {
+    // Found by `fuzz_terminal` under ReleaseSafe: `r=` followed by a non-ASCII byte and digits made
+    // the engine spin and then abort with an integer overflow.
+    for (cols, rows, cell) in [
+        (80, 24, (0, 0)),
+        (150, 40, (0, 0)),
+        (150, 40, (10, 20)),
+        (200, 60, (7, 13)),
+    ] {
+        for value in ["\u{98}4294967294", "\u{ff}4294967295", "\u{98}1"] {
+            let mut e = VtEngine::new(cols, rows).unwrap();
+            if cell.0 > 0 {
+                e.set_cell_size(cell.0, cell.1).unwrap();
+            }
+            e.feed(b"\x1b_Ga=t,f=24,s=1,v=1,i=9;/wAA\x1b\\");
+            let mut cmd = b"\x1b_Ga=p,i=9,r=".to_vec();
+            cmd.extend_from_slice(value.as_bytes());
+            cmd.extend_from_slice(b",c=154,w=40100,h=4294967295,X=168\x1b\\");
+            // The same bytes with the stray byte as a lone invalid byte, as the fuzzer sent them.
+            let raw: Vec<u8> = cmd
+                .iter()
+                .copied()
+                .filter(|b| *b != 0xc2 && *b != 0xc3)
+                .collect();
+            e.feed(&cmd);
+            e.feed(&raw);
+            e.feed(b"\r\nalive");
+            let s = e.screen().unwrap();
+            assert!((0..usize::from(rows)).any(|y| text(&s, y).contains("alive")));
+        }
+    }
+}

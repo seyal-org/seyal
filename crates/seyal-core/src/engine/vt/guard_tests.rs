@@ -349,3 +349,48 @@ fn a_transfer_split_into_any_reads_gives_the_same_bytes() {
         assert_eq!(through(&reads), whole, "reads of {read}");
     }
 }
+
+#[test]
+fn a_malformed_graphics_command_is_not_passed_on() {
+    // Found by the fuzzer under ReleaseSafe: `r=` with a stray non-ASCII byte before the digits
+    // made the engine spin and then overflow.
+    for control in [
+        "a=p,i=9,r=\u{98}4294967294",
+        "a=p,i=9,r=\u{ff}1",
+        "a=p,i=9,r=12x",
+        "a=p,i=9,,r=1",
+        "a=p,i=9,r=",
+        "a=p,i=9,rr=1",
+        "a=p,i=9,r=-1",
+        "a=p,i=9,=1",
+        "a=p,i=9,1=1",
+        "a=p,i=9;x=1",
+    ] {
+        let mut guard = Guard::default();
+        let cmd = format!("a\x1b_G{control};AAAA\x1b\\b");
+        let out = guard.filter(cmd.as_bytes(), GRID).to_vec();
+        let kept = without_st(&out);
+        assert!(
+            kept == b"ab" || control == "a=p,i=9;x=1",
+            "{control:?} gave {:?}",
+            String::from_utf8_lossy(&out)
+        );
+    }
+    // A header with no keys and the signed keys are fine.
+    let ok = "\x1b_G;AAAA\x1b\\\x1b_Gz=-2,H=-1,i=3,C=1,a=T\x1b\\";
+    let mut guard = Guard::default();
+    assert_eq!(guard.filter(ok.as_bytes(), GRID), ok.as_bytes());
+}
+
+#[test]
+fn a_malformed_chunk_ends_the_load_it_may_belong_to() {
+    let mut guard = Guard::default();
+    let mut all = Vec::new();
+    all.extend(guard.filter(&load_chunk("a=t,f=24,s=1,v=1,i=9,m=1", 8), GRID));
+    all.extend(guard.filter(&load_chunk("m=1,r=\u{ff}1", 8), GRID));
+    all.extend(guard.filter(&load_chunk("m=1", 8), GRID));
+    all.extend(guard.filter(&load_chunk("m=0", 8), GRID));
+    // The engine held the first chunk: it is cancelled once, and the later chunks are refused.
+    assert_eq!(count(&all, CANCEL), 1);
+    assert_eq!(count(&all, b"m=1;"), 1);
+}
