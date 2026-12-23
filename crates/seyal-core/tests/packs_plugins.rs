@@ -348,3 +348,93 @@ fn hooks_actions_and_pane_programs_receive_the_same_bounded_redacted_context() {
     ok(&r, "plugin.pane", json!({"plugin": "cx", "entry": "tab", "pane": base, "placement": "tab"}));
     want(&env_lines(&tab_out, 4));
 }
+
+fn count(r: &Arc<Runtime>, kind: &str) -> usize {
+    r.events_after(0, Duration::ZERO)
+        .iter()
+        .filter(|e| e.kind == kind)
+        .count()
+}
+
+fn counts(r: &Arc<Runtime>) -> [usize; 6] {
+    [
+        "plugin.installed",
+        "plugin.activated",
+        "plugin.deactivated",
+        "plugin.removed",
+        "plugin.updated",
+        "plugin.approval_needed",
+    ]
+    .map(|k| count(r, k))
+}
+
+#[test]
+fn every_lifecycle_event_fires_exactly_once_with_its_fields() {
+    let (r, d) = runtime("lifecycle");
+    let act = script(&d, "a.sh", "#!/bin/sh\necho '{}'\n");
+    let src = d.join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    let write = |extra: &str| {
+        std::fs::write(
+            src.join("plugin.json"),
+            json!({"name": "lc", "version": "1", "actions": [{"name": "x", "description": extra, "argv": [act], "scope": "read"}]}).to_string(),
+        )
+        .unwrap()
+    };
+    let approve = |req: &Value| ok(&r, "request.answer", json!({"id": req, "approve": true}));
+    // [installed, activated, deactivated, removed, updated, approval_needed]
+    assert_eq!(counts(&r), [0; 6]);
+
+    write("one");
+    let first = ok(&r, "plugin.install", json!({"dir": src}));
+    assert_eq!(counts(&r), [1, 0, 0, 0, 0, 1], "install announces itself and the approval it needs");
+    let ev = r.events_after(0, Duration::ZERO);
+    let installed = ev.iter().find(|e| e.kind == "plugin.installed").unwrap();
+    assert_eq!((installed.data["name"].as_str(), installed.data["version"].as_str(), installed.data["copied"].as_bool()), (Some("lc"), Some("1"), Some(true)));
+    let need = ev.iter().find(|e| e.kind == "plugin.approval_needed").unwrap();
+    assert_eq!(need.data["request"], first["request"]);
+
+    approve(&first["request"]);
+    ok(&r, "plugin.activate", json!({"name": "lc"}));
+    ok(&r, "plugin.activate", json!({"name": "lc"}));
+    assert_eq!(counts(&r), [1, 1, 0, 0, 0, 1], "asking again while active is not a new activation");
+
+    ok(&r, "plugin.disable", json!({"name": "lc"}));
+    ok(&r, "plugin.disable", json!({"name": "lc"}));
+    assert_eq!(counts(&r), [1, 1, 1, 0, 0, 1]);
+    assert_eq!(count(&r, "plugin.disabled"), 1);
+    ok(&r, "plugin.activate", json!({"name": "lc"}));
+    assert_eq!(counts(&r), [1, 2, 1, 0, 0, 1]);
+
+    // A changed revision of an active plugin: updated, deactivated, approval needed again, not installed again.
+    write("two");
+    let second = ok(&r, "plugin.install", json!({"dir": src}));
+    assert_eq!(counts(&r), [1, 2, 2, 0, 1, 2]);
+    let upd = r.events_after(0, Duration::ZERO).into_iter().find(|e| e.kind == "plugin.updated").unwrap();
+    assert_eq!(upd.data["from"], first["content_digest"]);
+    assert_eq!(upd.data["to"], second["content_digest"]);
+    approve(&second["request"]);
+    ok(&r, "plugin.activate", json!({"name": "lc"}));
+    assert_eq!(counts(&r), [1, 3, 2, 0, 1, 2]);
+
+    // Unlinking an active plugin: deactivated, then removed, once each.
+    ok(&r, "plugin.unlink", json!({"name": "lc"}));
+    assert_eq!(counts(&r), [1, 3, 3, 1, 1, 2]);
+    assert_eq!(count(&r, "plugin.unlinked"), 1);
+    assert!(r.call("plugin.unlink", json!({"name": "lc"})).is_err());
+    assert_eq!(counts(&r), [1, 3, 3, 1, 1, 2], "a refused unlink announces nothing");
+
+    // A staged plugin removed before it was ever active: removed only.
+    let m = json!({"name": "rm", "version": "1", "actions": [{"name": "x", "description": "d", "argv": [act], "scope": "read"}]});
+    ok(&r, "plugin.stage", json!({"manifest": m}));
+    assert_eq!(counts(&r), [1, 3, 3, 1, 1, 3]);
+    ok(&r, "plugin.remove", json!({"name": "rm"}));
+    assert_eq!(counts(&r), [1, 3, 3, 2, 1, 3]);
+    // An active one removed: deactivated and removed.
+    activate(&r, m);
+    assert_eq!(counts(&r), [1, 4, 3, 2, 1, 4]);
+    ok(&r, "plugin.remove", json!({"name": "rm"}));
+    assert_eq!(counts(&r), [1, 4, 4, 3, 1, 4]);
+    assert!(r.call("plugin.remove", json!({"name": "rm"})).is_err());
+    assert_eq!(counts(&r), [1, 4, 4, 3, 1, 4]);
+}

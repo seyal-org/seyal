@@ -897,6 +897,7 @@ impl Runtime {
                         return Err(e);
                     }
                 };
+                let mut announce: Option<(&str, Value)> = None;
                 {
                     // An update is an explicit, recorded revision change: staging above made the
                     // plugin inactive again, and it runs nothing until a person approves it.
@@ -920,11 +921,21 @@ impl Runtime {
                                 "plugin.revision_changed",
                                 json!({"name": manifest.name, "from": c0, "to": content}),
                             );
+                            announce = Some((
+                                "plugin.updated",
+                                json!({"name": manifest.name, "version": manifest.version, "from": c0, "to": content}),
+                            ));
                         }
-                        None => push_history(
-                            &mut history,
-                            json!({"kind": "linked", "at_ms": now, "revision": revision, "content": content, "source": dir}),
-                        ),
+                        None => {
+                            push_history(
+                                &mut history,
+                                json!({"kind": "linked", "at_ms": now, "revision": revision, "content": content, "source": dir}),
+                            );
+                            announce = Some((
+                                "plugin.installed",
+                                json!({"name": manifest.name, "version": manifest.version, "copied": installed, "content": content}),
+                            ));
+                        }
                         _ => {}
                     }
                     links.insert(
@@ -937,6 +948,9 @@ impl Runtime {
                             history,
                         },
                     );
+                }
+                if let Some((kind, data)) = announce {
+                    self.emit(kind, data);
                 }
                 let state = host
                     .state_dir(&manifest.name)
@@ -954,11 +968,12 @@ impl Runtime {
             "plugin.unlink" => {
                 let name = need(&p, "name")?;
                 let link = host.links.locked().remove(name);
-                let n = {
+                let (n, was_active) = {
                     let mut pl = self.px().table.locked();
+                    let was_active = pl.items.iter().any(|s| s.active && s.manifest.name == name);
                     let n = pl.items.len();
                     pl.items.retain(|s| s.manifest.name != name);
-                    n - pl.items.len()
+                    (n - pl.items.len(), was_active)
                 };
                 if link.is_none() && n == 0 {
                     return Err(err("not_found", format!("no plugin {name}")));
@@ -969,7 +984,11 @@ impl Runtime {
                 if p["purge_state"].as_bool().unwrap_or(false) {
                     let _ = std::fs::remove_dir_all(host.root().join(name));
                 }
+                if was_active {
+                    self.emit("plugin.deactivated", json!({"name": name, "reason": "unlinked"}));
+                }
                 self.emit("plugin.unlinked", json!({"name": name}));
+                self.emit("plugin.removed", json!({"name": name, "via": "unlink"}));
                 Ok(Value::Null)
             }
             "plugin.cleanup" => {
@@ -1023,6 +1042,7 @@ impl Runtime {
                 drop(pl);
                 if was {
                     self.emit("plugin.disabled", json!({"name": name}));
+                    self.emit("plugin.deactivated", json!({"name": name, "reason": "disabled"}));
                 }
                 Ok(Value::Null)
             }

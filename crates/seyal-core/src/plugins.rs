@@ -560,8 +560,14 @@ impl Runtime {
                     return Err(refused());
                 }
                 // A new revision replaces any earlier staged one and starts inactive.
+                let was_active = pl.items.iter().any(|s| s.active && s.manifest.name == a.manifest.name);
                 pl.items.retain(|s| s.manifest.name != a.manifest.name);
                 pl.items.push(Staged { manifest: a.manifest.clone(), request: request.clone(), active: false });
+                drop(pl);
+                if was_active {
+                    self.emit("plugin.deactivated", json!({"name": a.manifest.name, "reason": "restaged"}));
+                }
+                self.emit("plugin.approval_needed", json!({"name": a.manifest.name, "version": a.manifest.version, "request": request}));
                 Ok(json!({"name": a.manifest.name, "request": request, "active": false}))
             }
             "plugin.activate" => {
@@ -605,11 +611,17 @@ impl Runtime {
             "plugin.remove" => {
                 let a: Name = params(p)?;
                 let mut pl = self.px().table.locked();
+                let was_active = pl.items.iter().any(|s| s.active && s.manifest.name == a.name);
                 let n = pl.items.len();
                 pl.items.retain(|s| s.manifest.name != a.name);
                 if pl.items.len() == n {
                     return Err(err("not_found", format!("no plugin {}", a.name)));
                 }
+                drop(pl);
+                if was_active {
+                    self.emit("plugin.deactivated", json!({"name": a.name, "reason": "removed"}));
+                }
+                self.emit("plugin.removed", json!({"name": a.name, "via": "remove"}));
                 Ok(Value::Null)
             }
             other => Err(err("unknown_method", format!("no action {other}"))),
