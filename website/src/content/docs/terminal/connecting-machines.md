@@ -306,6 +306,15 @@ From the CLI and for agents:
 | Choose the namespace too, in a new tab | `seyal --ctl kube.open_pane '{"context":"staging","namespace":"payments","tab":true}'` | **Not in release 2026.12.16** |
 | Ask which context a pane is on | `seyal --ctl kube.pane_context '{"pane":"PANE_ID"}'` | **Not in release 2026.12.16** |
 
+### Pods
+
+Choose **Pods…** on a context row in the Connections popover to see the pods of one namespace. (**Not in release 2026.12.16**)
+
+- **What it shows.** The context and namespace at the top, then one row per pod with its name, status, ready containers, restarts, age and node. The status is always written out; the dot only adds colour (green for Running and Completed, amber for Pending and ContainerCreating, red for anything else). The namespace starts as the context's own, or `default`. Choose **Namespace…** to type another one.
+- **When it asks the cluster.** Only when you open the view, change the namespace or choose **Refresh**. There is no timer and nothing refreshes by itself. A failure shows one line with the reason and no rows. If the namespace has more pods than are listed, a line says how many more.
+- **Actions on a pod.** **Shell** opens a pane running `kubectl exec -it` in the pod. **Logs** opens a pane that follows the pod's log. **Forward…** asks for ports (`8080:80`, or one port for both) and opens a pane running `kubectl port-forward`. Each names the context and namespace shown, never your current one. A pod with several containers uses kubectl's default container. Enter runs the highlighted action beside the focused pane, and Cmd+Enter (Ctrl+Enter on Linux) opens it in a new tab.
+- **A forward ends with its pane.** Close the pane and the forward is gone. It listens on this machine only (`127.0.0.1`) and shows in `forward.list` as a `kube` forward.
+
 What Seyal does and does not do:
 
 - **Reads only names, locally.** Seyal runs your own `kubectl config view`. That command merges your kubeconfig files, reads only local files, runs no login plugin and never contacts a cluster. Seyal keeps the context, cluster, user and namespace names. It never reads, shows or stores tokens, certificates or login settings. Set the kubectl program and the files in the [Kubernetes settings](/configure/config-reference/#kubernetes).

@@ -123,8 +123,12 @@ Forwards view (CONN-005), made by `connections/capture-forwards.sh` with an `ssh
 | Kubernetes section: three contexts with cluster, namespace and current | [kubernetes](connections/kubernetes.png) |
 | Recent activity section: three recorded calls, one that exited 3, one with a masked secret | [activity](connections/activity.png) |
 | Pane context badges: two panes opened on different contexts, and a tool whose context is unknown | [kubernetes-panes](connections/kubernetes-panes.png) |
+| Pods view (CONN-009): five synthetic pods (Running, ContainerCreating, CrashLoopBackOff, Completed, a long name), status colour plus word, age and node | [pods](connections/pods.png) |
+| Pods view with a row's actions (Shell, Logs, Forward…) on the lens | [pods-actions](connections/pods-actions.png) |
+| Forward… form: ports for one pod | [pods-forward](connections/pods-forward.png) |
+| Namespace… form | [pods-namespace](connections/pods-namespace.png) |
 
-Offscreen captures of synthetic `.example` hosts. The Kubernetes scenes use a `kubectl` stand-in that prints three synthetic contexts and a copy of `sleep` named `k9s`; the activity scene makes its records through the `ssh` stub. No kubeconfig of the capturing machine is read, and no cluster or host is contacted. (**Not in release 2026.12.16**)
+Offscreen captures of synthetic `.example` hosts. The Kubernetes scenes use a `kubectl` stand-in that prints three synthetic contexts (and five synthetic pods for `get pods`, with ages relative to the capture time) and a copy of `sleep` named `k9s`; the activity scene makes its records through the `ssh` stub. No kubeconfig of the capturing machine is read, and no cluster or host is contacted. (**Not in release 2026.12.16**)
 
 ## Visual findings
 
