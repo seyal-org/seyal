@@ -130,6 +130,11 @@ pub struct Runtime {
     pub(crate) session_start_checkpoint: Mutex<Option<SessionStartHook>>,
     #[cfg(test)]
     pub(crate) session_end_checkpoint: Mutex<Option<SessionEndHook>>,
+    /// Test hook: the name of a supervisor pass that panics, and the passes that ran.
+    #[cfg(test)]
+    pub(crate) supervisor_panic: Mutex<Option<String>>,
+    #[cfg(test)]
+    pub(crate) supervisor_ran: Mutex<Vec<String>>,
     #[cfg(test)]
     pub(crate) test_session_quota: std::sync::atomic::AtomicUsize,
     #[cfg(test)]
@@ -497,6 +502,10 @@ impl Runtime {
             #[cfg(test)]
             session_end_checkpoint: Mutex::new(None),
             #[cfg(test)]
+            supervisor_panic: Mutex::new(None),
+            #[cfg(test)]
+            supervisor_ran: Mutex::new(Vec::new()),
+            #[cfg(test)]
             test_session_quota: std::sync::atomic::AtomicUsize::new(0),
             #[cfg(test)]
             test_rejected_cleanup_saturated: std::sync::atomic::AtomicBool::new(false),
@@ -586,40 +595,64 @@ impl Runtime {
             while life.sleep(Duration::from_millis(100)) {
                 let Some(runtime) = weak.upgrade() else { break };
                 tick = tick.wrapping_add(1);
-                if tick.is_multiple_of(5) {
-                    runtime.track_agent_states();
-                    crate::events::alerts::release_due(&runtime);
-                    crate::runtime::state::contain(&runtime, "pane timeline", || {
-                        runtime.track_timeline()
-                    });
-                }
-                // Probed here, with no lock held, so session creation never starts the process.
-                if tick.is_multiple_of(100) {
-                    crate::system_theme::refresh_system_is_dark();
-                }
-                runtime.expire_closed();
-                runtime.sweep_closing_sessions();
-                runtime.sweep_requests();
-                runtime.sweep_auto_detect();
-                runtime.packs.tick(&runtime, tick);
-                // Every 5 s, core's own sweep of the work a grant started, then the one place
-                // Teamwork's automatic dispatch is driven from. Both once ran inside the
-                // scheduler's thread (Automation); they are core and Teamwork's now.
-                if tick.is_multiple_of(50)
-                    && let Ok(admission) = runtime.life.admit()
-                {
+                runtime.supervisor_tick(tick);
+            }
+        });
+        rt
+    }
+
+    /// One supervisor tick. Every pass runs under its own panic guard: a panic in one is
+    /// recorded as a fault (`core.health`) and the others still run, now and on later ticks.
+    pub(crate) fn supervisor_tick(self: &Arc<Self>, tick: u32) {
+        let runtime = self;
+        if tick.is_multiple_of(5) {
+            runtime.supervisor_pass("agent states", || runtime.track_agent_states());
+            runtime.supervisor_pass("alert release", || {
+                crate::events::alerts::release_due(runtime)
+            });
+            runtime.supervisor_pass("pane timeline", || runtime.track_timeline());
+        }
+        // Probed here, with no lock held, so session creation never starts the process.
+        if tick.is_multiple_of(100) {
+            runtime.supervisor_pass("system theme", || {
+                crate::system_theme::refresh_system_is_dark();
+            });
+        }
+        runtime.supervisor_pass("expire closed", || runtime.expire_closed());
+        runtime.supervisor_pass("sweep closing sessions", || {
+            runtime.sweep_closing_sessions()
+        });
+        runtime.supervisor_pass("sweep requests", || runtime.sweep_requests());
+        runtime.supervisor_pass("sweep auto-detect", || runtime.sweep_auto_detect());
+        runtime.supervisor_pass("pack tick", || runtime.packs.tick(runtime, tick));
+        // Every 5 s, core's own sweep of the work a grant started, then the one place
+        // Teamwork's automatic dispatch is driven from. Both once ran inside the
+        // scheduler's thread (Automation); they are core and Teamwork's now.
+        if tick.is_multiple_of(50) {
+            runtime.supervisor_pass("grant work and dispatch", || {
+                if let Ok(admission) = runtime.life.admit() {
                     let _scope = admission.enter();
                     runtime.sweep_grant_work();
                     // TEAMWORK HOOK POINT: becomes the Teamwork pack's `tick` when that pack is
                     // converted.
-                    crate::agents::dispatch::auto_tick(&runtime);
+                    crate::agents::dispatch::auto_tick(runtime);
                 }
-                if tick.is_multiple_of(50) {
-                    runtime.retry_failed_saves();
-                }
+            });
+            runtime.supervisor_pass("retry failed saves", || runtime.retry_failed_saves());
+        }
+    }
+
+    fn supervisor_pass(&self, place: &str, f: impl FnOnce()) {
+        #[cfg(test)]
+        self.supervisor_ran.locked().push(place.to_string());
+        let guarded = || {
+            #[cfg(test)]
+            if self.supervisor_panic.locked().as_deref() == Some(place) {
+                panic!("injected supervisor panic");
             }
-        });
-        rt
+            f()
+        };
+        crate::runtime::state::contain(self, place, guarded);
     }
 
     pub fn emit(&self, kind: &str, data: Value) {
