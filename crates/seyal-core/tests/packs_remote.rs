@@ -266,7 +266,14 @@ fn the_hosts_store_gets_unique_ids_a_version_marker_and_keeps_unknown_fields() {
         .map(|p| p["uid"].as_str().unwrap())
         .collect();
     assert_eq!(uids.len(), 2);
-    assert!(uids[0].len() >= 16 && uids[0] != uids[1], "{uids:?}");
+    // The ids themselves stay out of the failure text: only their length and equality matter.
+    assert!(
+        uids[0].len() >= 16 && uids[1].len() >= 16 && uids[0] != uids[1],
+        "host uids must be at least 16 long and differ (lengths {} and {}, equal: {})",
+        uids[0].len(),
+        uids[1].len(),
+        uids[0] == uids[1]
+    );
     // The legacy file stays an array of full profiles (older builds read it); the marker and the
     // syncable/machine-local split sit beside it.
     assert!(s[0]["id"].is_string() && s[0].get("managed_control").is_some());
