@@ -1,7 +1,7 @@
 #!/bin/sh
 # Connections scenes: the popover (CONN-003: empty, many hosts, search, groups; CONN-010: keys;
-# CONN-008 and CONN-006: Kubernetes contexts and recent activity) and pane context badges
-# (CONN-008), at 1280x720 logical pixels and scale 3. Run from anywhere after
+# CONN-008, CONN-006 and CONN-009: Kubernetes contexts, recent activity and the pods view) and pane
+# context badges (CONN-008), at 1280x720 logical pixels and scale 3. Run from anywhere after
 # `cargo build --release -p seyal-term`.
 # A private HOME, and an `ssh` stub for the panes the "many" scene opens to fill Recent: the
 # fixture hosts are never contacted.
@@ -34,9 +34,10 @@ ssh-keygen -q -t rsa -b 3072 -N "" -C "" -f "$HOME/.ssh/legacy_rsa"
 eval "$(ssh-agent -s -a "$work/agent.sock")" >/dev/null
 trap 'kill "$SSH_AGENT_PID" 2>/dev/null; rm -rf "$work"' EXIT
 ssh-add -q "$HOME/.ssh/id_ed25519" 2>/dev/null
-# The kubectl stand-in prints three synthetic contexts (names only). The current context is the
-# one a pane's front file selects, else dev. No kubeconfig of the capturing machine is read, and
-# no cluster exists. `k9s` is a copy of sleep: a program with a Kubernetes tool's name to stand
+# The kubectl stand-in prints three synthetic contexts (names only), and for `get pods` five
+# synthetic pods whose ages are fixed offsets from now (5d, 3h, 12m, ...). The current context is
+# the one a pane's front file selects, else dev. No kubeconfig of the capturing machine is read,
+# and no cluster exists. `k9s` is a copy of sleep: a program with a Kubernetes tool's name to stand
 # in front of a pane.
 mkdir -p "$work/bin"
 cat > "$work/bin/kubectl" <<'STUB'
@@ -46,8 +47,24 @@ current=dev
 case "$first" in
   */pane-*.json) current=$(sed -n 's/.*"current-context" *: *"\([^"]*\)".*/\1/p' "$first") ;;
 esac
+ago() { t=$(( $(date +%s) - $1 )); date -u -r "$t" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d "@$t" +%Y-%m-%dT%H:%M:%SZ; }
 case "$*" in
   "config current-context") echo "$current (scene stub)"; exit 0 ;;
+  *" get pods "*)
+    cat <<JSON
+{"items":[
+ {"metadata":{"name":"api-7d9f8b6c5d-x7k2p","creationTimestamp":"$(ago 433000)"},"spec":{"nodeName":"node-pool-a-1","containers":[{"name":"api"},{"name":"proxy"}]},
+  "status":{"phase":"Running","containerStatuses":[{"ready":true,"restartCount":0,"state":{"running":{}}},{"ready":true,"restartCount":0,"state":{"running":{}}}]}},
+ {"metadata":{"name":"worker-5c8d6f7b9-m2qzt","creationTimestamp":"$(ago 740)"},"spec":{"nodeName":"node-pool-a-2","containers":[{"name":"worker"}]},
+  "status":{"phase":"Pending","containerStatuses":[{"ready":false,"restartCount":0,"state":{"waiting":{"reason":"ContainerCreating"}}}]}},
+ {"metadata":{"name":"cache-0","creationTimestamp":"$(ago 11000)"},"spec":{"nodeName":"node-pool-b-1","containers":[{"name":"cache"}]},
+  "status":{"phase":"Running","containerStatuses":[{"ready":false,"restartCount":14,"state":{"waiting":{"reason":"CrashLoopBackOff"}}}]}},
+ {"metadata":{"name":"migrate-20261220-abcde","creationTimestamp":"$(ago 190000)"},"spec":{"nodeName":"node-pool-a-1","containers":[{"name":"migrate"}]},
+  "status":{"phase":"Succeeded","containerStatuses":[{"ready":false,"restartCount":0,"state":{"terminated":{"reason":"Completed"}}}]}},
+ {"metadata":{"name":"payments-reconciliation-batch-processor-6b7c9d8f5-wq4zk","creationTimestamp":"$(ago 90000)"},"spec":{"nodeName":"node-pool-b-2","containers":[{"name":"processor"}]},
+  "status":{"phase":"Running","containerStatuses":[{"ready":true,"restartCount":1,"state":{"running":{}}}]}}]}
+JSON
+    exit 0 ;;
 esac
 cat <<JSON
 {"kind":"Config","current-context":"$current","contexts":[
@@ -70,12 +87,12 @@ done
 # The Kubernetes scenes get the stand-ins on PATH, and they and the activity scene a private
 # state directory each: a pane's kubeconfig front file and the record of remote activity are
 # kept on disk.
-for scene in kubernetes kubernetes-panes activity; do
+for scene in kubernetes kubernetes-panes activity pods pods-actions pods-forward pods-namespace; do
   echo "== $scene"
   mkdir -p "$work/state-$scene"
   (
     case "$scene" in
-      kubernetes*)
+      kubernetes*|pods*)
         export PATH="$work/bin:$PATH" KUBECONFIG="$work/kube/config"
         # A pane's login shell rebuilds PATH from the system's list, which would put an installed
         # kubectl or k9s first: its startup file puts the stand-ins back in front.
