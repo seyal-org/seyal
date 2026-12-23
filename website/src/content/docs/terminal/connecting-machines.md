@@ -261,7 +261,7 @@ seyal --ctl host.install_key '{"host_id":"HOST_ID","public_key_file":"~/.ssh/id_
 seyal --ctl host.install_key '{"host_id":"HOST_ID","public_key_file":"~/.ssh/id_ed25519.pub","confirm":true,"fingerprint":"SHA256:...","pane":"PANE_ID","placement":"split"}'
 ```
 
-- The pane runs your own `ssh-copy-id` (set `remote.ssh_copy_id_path` for another program). If it is not found, the pane runs one short `sh` command through `ssh`. The preview says which, and shows the command word for word.
+- The pane runs your own `ssh-copy-id` (set `remote.ssh_copy_id_path` for another program). For a host imported from an ssh config file other than your default one, the command carries `-F <file>`, which needs an `ssh-copy-id` from a recent OpenSSH. If it is not found, the pane runs one short `sh` command through `ssh`. The preview says which, and shows the command word for word.
 - You answer the host's password or passphrase prompt in that pane. Seyal never reads, keeps or logs it.
 - The key is added only if its line is not already there, so a second run leaves one line. The `sh` fallback creates `~/.ssh` with mode 700 and sets `authorized_keys` to mode 600.
 - `public_key_file` must be a public key (`.pub`) of one line. `confirm` needs the preview's `fingerprint`, so a key changed in between is refused.

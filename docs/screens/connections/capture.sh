@@ -1,7 +1,7 @@
 #!/bin/sh
 # Connections scenes: the popover (CONN-003: empty, many hosts, search, groups; CONN-010: keys;
-# CONN-008, CONN-006 and CONN-009: Kubernetes contexts, recent activity and the pods view) and pane
-# context badges (CONN-008), at 1280x720 logical pixels and scale 3. Run from anywhere after
+# CONN-008, CONN-006 and CONN-009: Kubernetes contexts, recent activity and the pods view;
+# CONN-012: agents; CONN-013: upload and download) and pane context badges (CONN-008), at 1280x720 logical pixels and scale 3. Run from anywhere after
 # `cargo build --release -p seyal-term`.
 # A private HOME, and an `ssh` stub for the panes the "many" scene opens to fill Recent: the
 # fixture hosts are never contacted.

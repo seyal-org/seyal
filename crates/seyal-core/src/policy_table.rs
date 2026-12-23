@@ -744,7 +744,12 @@ pub(super) const FAMILIES: &[(&str, &[&str])] = &[
     ("forward", &["forward.open", "forward.socket", "host.ports"]),
     (
         "copy",
-        &["host.copy_from", "host.copy_to", "remote.fetch_open"],
+        &[
+            "host.copy_cancel",
+            "host.copy_from",
+            "host.copy_to",
+            "remote.fetch_open",
+        ],
     ),
     ("kube.read", &["kube.logs_pane", "kube.pods"]),
     ("kube.exec", &["kube.exec_pane", "kube.port_forward"]),

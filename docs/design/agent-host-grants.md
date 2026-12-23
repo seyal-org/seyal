@@ -24,7 +24,7 @@ snapshot, so a change to it bumps `POLICY_REVISION`. First mapping:
 | `exec` | `host.exec`, `host.api`, `remote.exec`, `remote.read_file`, `remote.write_file` |
 | `open_pane` | `remote.open_session`, `remote.session`, `kube.open_pane` |
 | `forward` | `forward.open`, `forward.socket`, `host.ports` |
-| `copy` | `host.copy_to`, `host.copy_from`, `remote.fetch_open` |
+| `copy` | `host.copy_to`, `host.copy_from`, `host.copy_cancel`, `remote.fetch_open` |
 | `kube.read` | `kube.pods`, `kube.logs_pane` |
 | `kube.exec` | `kube.exec_pane`, `kube.port_forward` |
 

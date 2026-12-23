@@ -228,7 +228,7 @@ const OBSERVE_REVIEWED: Reviewed = &[
         ],
     ),
     (
-        "kube.pods: one `kubectl get pods` for a context the caller names, only when called, bounded and names only; it touches no saved host (it is untargeted, so a target-limited grant is denied it) and a protected context needs a protected grant",
+        "kube.pods: one `kubectl get pods` for a context the caller names, only when called, bounded and names only; it touches no saved host (it targets its context, so a grant needs that context and the `kube.read` family) and a protected context needs a protected grant",
         &["kube.pods"],
     ),
     (
