@@ -68,7 +68,20 @@ fn a_switch_moves_only_when_core_confirms_and_turning_on_asks_first() {
         Some(Popup::Consent { stop: None, .. })
     ));
     assert_eq!(value(&app, &key), "off", "not on before the answer");
-    assert!(texts(&app).iter().any(|t| t.contains("Nothing is deleted")));
+    // The card only asks (the row under the switch says what it means); Core's text is kept.
+    assert!(
+        texts(&app)
+            .iter()
+            .any(|t| t.contains("What it means is written under the setting"))
+    );
+    assert!(
+        sheet(&app)
+            .model
+            .get(&key)
+            .unwrap()
+            .consequence
+            .contains("Nothing is deleted")
+    );
     app.settings_activate(Target::ConsentCancel);
     assert_eq!(value(&app, &key), "off");
     app.settings_activate(Target::Toggle(key.clone()));

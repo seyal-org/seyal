@@ -99,12 +99,21 @@ fn add(r: &Arc<Runtime>, label: &str, host: &str) -> String {
         .to_string()
 }
 
+/// A port nothing listens on now, so a parallel test run on the same machine cannot collide.
+fn free_port() -> u16 {
+    std::net::TcpListener::bind(("127.0.0.1", 0))
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+}
+
 fn connect_and_forward(r: &Arc<Runtime>, id: &str) {
     ok(r, "host.connect", json!({"host_id": id}));
     ok(
         r,
         "forward.open",
-        json!({"host_id": id, "direction": "local", "listen_port": 38_411, "target_port": 3000}),
+        json!({"host_id": id, "direction": "local", "listen_port": free_port(), "target_port": 3000}),
     );
 }
 
