@@ -108,8 +108,24 @@ fn graphics(rng: &mut Rng) -> Vec<u8> {
     format!("\x1b_G{keys};{payload}\x1b\\").into_bytes()
 }
 
+/// An OSC whose capture the engine would keep growing: OSC 52, 66, 72 or 5522, many MiB, usually
+/// never terminated (ENG-06).
+fn long_osc(rng: &mut Rng) -> Vec<u8> {
+    let mut s = format!("\x1b]{};", rng.pick(&["52", "66", "72", "5522"])).into_bytes();
+    s.extend(std::iter::repeat_n(
+        *rng.pick(b"aA=;:/"),
+        rng.range(1 << 16, 6 << 20),
+    ));
+    if rng.chance(1, 4) {
+        s.extend_from_slice(rng.pick(&[b"\x07".as_slice(), b"\x1b\\".as_slice()]));
+    }
+    s
+}
+
 fn segment(rng: &mut Rng) -> Vec<u8> {
-    match rng.below(14) {
+    match rng.below(15) {
+        14 if rng.chance(1, 40) => long_osc(rng),
+        14 => b"\x1b]66;n=2;x\x07\x1b]5522;type=read\x07\x1b]72;a\x1b\\".to_vec(),
         0 => rng.bytes_upto(300),
         1 => csi(rng),
         2 => csi(rng),
@@ -244,6 +260,34 @@ fn hostile_output_never_panics_and_keeps_the_screen_consistent() {
         grew >> 20,
         RSS_GROWTH_BUDGET >> 20
     );
+}
+
+/// ENG-06: an OSC that never ends may not make the engine hold what it is sent.
+#[test]
+fn an_open_osc_capture_stays_bounded() {
+    let chunk = vec![b'a'; 1 << 20];
+    for number in ["52", "66", "72", "5522"] {
+        let mut e = VtEngine::with_scrollback(80, 24, 1 << 20).expect("engine");
+        let before = rss_bytes();
+        e.feed(format!("\x1b]{number};").as_bytes());
+        for _ in 0..96 {
+            e.feed(&chunk);
+        }
+        let grew = rss_bytes().saturating_sub(before);
+        assert!(grew < 48 << 20, "OSC {number}: grew {} MiB", grew >> 20);
+        // The real terminator ends it, and the pane works.
+        e.feed(b"\x07\r\nstill alive\r\n");
+        let screen = e.screen().unwrap();
+        assert!(
+            screen.rows.iter().any(|r| r
+                .iter()
+                .map(|c| c.text.as_str())
+                .collect::<String>()
+                .starts_with("still alive")),
+            "OSC {number}: the text after the terminator is missing"
+        );
+        let _ = e.take_clipboard();
+    }
 }
 
 #[test]
