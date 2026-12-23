@@ -487,3 +487,85 @@ fn a_made_up_kind_works_end_to_end_from_a_profile_file_alone() {
     }
     let _ = std::fs::remove_file(agents.join("zeta.toml"));
 }
+
+// ------------------------------------------------------------------ audit: names in Rust
+
+/// Non-test lines of `text` that name a built-in agent kind (a case-insensitive word, comments
+/// and the bundled profile list excluded): the audit of ADR-0006's "no kind name in Rust".
+fn kind_name_lines(text: &str) -> usize {
+    const NAMES: [&str; 6] = ["claude", "codex", "gemini", "opencode", "droid", "copilot"];
+    let lines: Vec<&str> = text.lines().collect();
+    let cut = (0..lines.len())
+        .find(|&i| {
+            lines[i].starts_with("#[cfg(")
+                && lines[i].contains("test")
+                && lines.get(i + 1).is_some_and(|n| n.starts_with("mod "))
+        })
+        .unwrap_or(lines.len());
+    lines[..cut]
+        .iter()
+        .filter(|l| {
+            let t = l.trim_start();
+            if t.starts_with("//") || l.contains("include_str!") {
+                return false;
+            }
+            let low = l.to_lowercase();
+            let word = |n: &str| {
+                low.match_indices(n).any(|(i, _)| {
+                    let before = low[..i].chars().next_back();
+                    let after = low[i + n.len()..].chars().next();
+                    ![before, after]
+                        .into_iter()
+                        .flatten()
+                        .any(|c| c.is_alphanumeric() || c == '_')
+                })
+            };
+            NAMES.iter().any(|n| word(n)) || l.contains("\"amp\"") || l.contains("\"pi\"")
+        })
+        .count()
+}
+
+fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    for e in std::fs::read_dir(dir).unwrap().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            rust_files(&p, out);
+        } else if p.extension().is_some_and(|x| x == "rs") {
+            out.push(p);
+        }
+    }
+}
+
+/// The number of lines naming an agent kind in shipped Rust may not grow. Today's lines are
+/// user-facing descriptions and one installer message (see the audit in agent-profiles.md); each
+/// is removed by a later slice, and the baseline then drops.
+#[test]
+fn agent_kind_names_in_shipped_rust_do_not_grow() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let baseline: std::collections::HashMap<String, usize> =
+        include_str!("fixtures/agents/kind-name-baseline.txt")
+            .lines()
+            .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
+            .map(|l| {
+                let (path, n) = l.rsplit_once(' ').unwrap();
+                (path.to_string(), n.parse().unwrap())
+            })
+            .collect();
+    let mut files = vec![];
+    rust_files(&src, &mut files);
+    for f in files {
+        let rel = f.strip_prefix(&src).unwrap().to_string_lossy().into_owned();
+        if rel.ends_with("tests.rs") {
+            continue;
+        }
+        let n = kind_name_lines(&std::fs::read_to_string(&f).unwrap());
+        let allowed = baseline.get(&rel).copied().unwrap_or(0);
+        assert!(
+            n <= allowed,
+            "{rel} names a built-in agent kind on {n} lines (baseline {allowed}); kind data \
+             belongs in a profile, not in Rust"
+        );
+    }
+    assert!(kind_name_lines("let a = \"Claude\";\n") == 1);
+    assert!(kind_name_lines("// claude\nlet claudette = 1;\n") == 0);
+}
