@@ -271,6 +271,21 @@ fn clamp_trust<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Trust, D::Error
     Trust::deserialize(d).map(|_| Trust::Managed)
 }
 
+/// Builds between two releases stored only that another machine's grant was calling, not which:
+/// such a caller names none that stands, so what it left behind does not run.
+fn remote_grant<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Stored {
+        Unnamed(bool),
+        Id(Option<String>),
+    }
+    Ok(match Stored::deserialize(d)? {
+        Stored::Unnamed(was) => was.then(|| "remote:unnamed".to_string()),
+        Stored::Id(id) => id,
+    })
+}
+
 /// A connection's grant.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Caller {
@@ -292,10 +307,14 @@ pub struct Caller {
     /// starts or leaves waiting is the grant's and ends with it: see [`Caller::grant`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approved_for: Option<String>,
-    /// Acts for a grant of another machine, which sent it here (`host.api`, `core.restrict
-    /// {grant:true}`). That grant's id means nothing on this one, so `token` stays empty.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub remote_grant: bool,
+    /// The grant of another machine this caller acts for, by the id that machine gave it
+    /// (`host.api`, `core.restrict {grant}`; see `remote::grants`).
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "remote_grant"
+    )]
+    pub remote_grant: Option<String>,
 }
 
 impl Caller {
@@ -318,20 +337,23 @@ impl Caller {
             actions: None,
             token: None,
             approved_for: None,
-            remote_grant: false,
+            remote_grant: None,
         }
     }
 
     /// The grant this caller's work lives and ends with: its own token, or the one an approved
     /// call was made for. `None` for a person and for the embedding application.
     pub fn grant(&self) -> Option<&str> {
-        self.token.as_deref().or(self.approved_for.as_deref())
+        self.token
+            .as_deref()
+            .or(self.approved_for.as_deref())
+            .or(self.remote_grant.as_deref())
     }
 
     /// Whether a grant is calling, of this machine or another, and not a person: what only a
     /// person may do is refused to it whatever its scopes.
     pub fn is_grant(&self) -> bool {
-        self.token.is_some() || self.remote_grant
+        self.token.is_some() || self.remote_grant.is_some()
     }
 
     /// Every scope, no limit on targets or actions and no grant: what a fresh connection holds.
@@ -483,7 +505,7 @@ impl Caller {
             actions: None,
             token: None,
             approved_for: requester.grant().map(String::from),
-            remote_grant: false,
+            remote_grant: None,
         }
     }
 }
@@ -674,5 +696,24 @@ mod tests {
         let free = Caller::approved(&Caller::full(), "work.create", "control", &json!({}));
         assert_eq!(free.grant(), None);
         assert!(!free.restricted());
+    }
+
+    /// Unreleased builds stored `true` for "another machine's grant": one such row must not make
+    /// the file it is in unreadable, and what it left behind must not run.
+    #[test]
+    fn a_stored_caller_that_names_no_grant_loads_and_never_stands() {
+        let mut stored = serde_json::to_value(Caller::full()).unwrap();
+        assert!(stored.get("remote_grant").is_none());
+        let load = |v: &Value| serde_json::from_value::<Caller>(v.clone());
+        stored["remote_grant"] = serde_json::json!(true);
+        let c = load(&stored).unwrap();
+        assert!(c.is_grant());
+        assert!(!crate::runtime::Runtime::new().grant_alive(c.grant().unwrap()));
+        stored["remote_grant"] = serde_json::json!(false);
+        assert_eq!(load(&stored).unwrap(), Caller::full());
+        stored["remote_grant"] = serde_json::json!("remote:x");
+        assert_eq!(load(&stored).unwrap().grant(), Some("remote:x"));
+        stored["remote_grant"] = serde_json::json!(7);
+        assert!(load(&stored).is_err());
     }
 }

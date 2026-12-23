@@ -468,6 +468,7 @@ impl Runtime {
                 let layout_frozen = self.st.persist.locked().frozen.clone();
                 let settings_frozen = self.settings.locked().store.frozen.clone();
                 let tokens_frozen = self.tokens().store.frozen.clone();
+                let there_frozen = self.rx.reached.locked().store.frozen.clone();
                 let work_frozen = self.work.locked().store.frozen.clone();
                 let more_frozen = self.more.store.locked().frozen.clone();
                 let keys_frozen = self.st.keys.locked().frozen.clone();
@@ -479,6 +480,7 @@ impl Runtime {
                     ),
                     ("settings", settings_frozen),
                     ("tokens", tokens_frozen),
+                    ("grants_there", there_frozen),
                     ("work", or_poisoned(self.work.is_poisoned(), work_frozen)),
                     ("more", or_poisoned(self.more.d.is_poisoned(), more_frozen)),
                     (

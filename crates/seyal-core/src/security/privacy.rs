@@ -378,7 +378,10 @@ impl Runtime {
                 let a: A = params(p)?;
                 let (ids, persisted) = {
                     let mut t = self.tokens();
-                    let ids = t.revoke_subject_ids(&a.subject);
+                    let mut ids = t.revoke_subject_ids(&a.subject);
+                    if a.subject == "*" {
+                        ids.extend(t.remote.end_all());
+                    }
                     (ids, t.durable())
                 };
                 let stopped = self.stop_work_of(&ids);

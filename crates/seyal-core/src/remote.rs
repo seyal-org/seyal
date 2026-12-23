@@ -12,6 +12,7 @@ pub mod environments;
 pub mod forward;
 pub mod forward_rules;
 mod forwards;
+pub(crate) mod grants;
 pub(crate) mod host_calls;
 pub(crate) use host_calls::{KeyedErr, op_digest, settle_ssh};
 pub mod hosts;
