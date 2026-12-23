@@ -165,7 +165,7 @@ fn schema(method: &str) -> Option<&'static [(&'static str, Kind)]> {
         | "sshkey.add_to_agent" => P,
         "pane.swap" => PP,
         "pane.attach" => SP,
-        "remote.open_session" => HP,
+        "remote.open_session" | "host.install_key" => HP,
         "pane.retile" => PT,
         "host.status"
         | "host.check"

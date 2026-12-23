@@ -68,6 +68,12 @@ pub(crate) fn recorded(m: &str) -> bool {
     )
 }
 
+/// Whether this call is recorded: the listed actions always, and `host.install_key` only when it
+/// is confirmed (the preview contacts nothing).
+pub(crate) fn recorded_call(m: &str, p: &Value) -> bool {
+    recorded(m) || (m == "host.install_key" && p["confirm"] == true)
+}
+
 fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -354,17 +360,20 @@ impl Runtime {
     /// Writes the one record of a finished call of a recorded action. A failure to write is kept
     /// and reported by `activity.remote_list`; it never changes the call's own answer.
     pub(crate) fn audit_remote(&self, m: &str, p: &Value, host: Option<String>, r: &CallResult) {
-        if !recorded(m) {
+        if !recorded_call(m, p) || (m == "host.install_key" && r.is_err()) {
+            // A refused install_key opened no pane and touched no host: nothing to record.
             return;
         }
         let Some(path) = self.activity_path() else {
             return;
         };
         let prof = host.as_deref().and_then(|h| self.host(h).ok());
-        let command = cut(
-            &self.scrub_text(&command_of(m, p, prof.as_ref())),
-            MAX_COMMAND,
-        );
+        let text = match (m, r) {
+            // The command was built (and shown) by the action itself, with the key's fingerprint.
+            ("host.install_key", Ok(v)) => v["command"].as_str().unwrap_or_default().to_string(),
+            _ => command_of(m, p, prof.as_ref()),
+        };
+        let command = cut(&self.scrub_text(&text), MAX_COMMAND);
         let mut rec = json!({
             "time_ms": now_ms(),
             "action": m,
@@ -381,6 +390,11 @@ impl Runtime {
         }
         if let Some(t) = p["host"].as_str().filter(|_| m.starts_with("remote.")) {
             rec["host"] = json!(cut(&self.scrub_text(t), MAX_FIELD));
+        }
+        if let (true, Ok(v)) = (m == "host.install_key", r)
+            && let Some(fp) = v["fingerprint"].as_str()
+        {
+            rec["fingerprint"] = json!(cut(fp, MAX_FIELD));
         }
         if let Some(b) = bytes_of(m, p, r) {
             rec["bytes"] = json!(b);

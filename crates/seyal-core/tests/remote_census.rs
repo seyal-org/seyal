@@ -183,7 +183,7 @@ fn is_signature(code: &str) -> bool {
 /// calls one of them for another action is listed in `census::DELEGATES`; the rest name them as
 /// registry data. A new literal fails until it is listed here.
 const CORE_LITERALS: &[(&str, usize, &str)] = &[
-    ("src/access.rs", 16, "target and scope tables"),
+    ("src/access.rs", 17, "target and scope tables"),
     (
         "src/agents/mod.rs",
         2,

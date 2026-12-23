@@ -1059,3 +1059,12 @@ description = "Open a pane running ssh-add for a key; you type its passphrase th
 group = "Connections"
 visibility = "automation"
 keywords = ["ssh", "key", "agent", "ssh-add", "keychain"]
+
+# ---- Install a public key (CONN-011): the command is shown first; nothing runs without confirm.
+["host.install_key"]
+title = "Install SSH Key on Host"
+description = "Add a public key to a saved host. You see the exact command and the key's fingerprint first; the password prompt appears in a pane."
+group = "Connections"
+visibility = "automation"
+keywords = ["ssh", "key", "ssh-copy-id", "authorized_keys", "install"]
+consequence = "Opens a pane that connects to the host and adds the key to ~/.ssh/authorized_keys there."

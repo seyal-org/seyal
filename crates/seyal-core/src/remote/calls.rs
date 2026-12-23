@@ -31,7 +31,7 @@ impl Runtime {
     /// The host, token, port and copy actions; a remote action writes its one record of remote
     /// activity (`remote::audit`) when it finishes.
     pub(crate) fn remote_ext_call(self: &Arc<Self>, m: &str, p: Value) -> CallResult {
-        if !super::audit::recorded(m) {
+        if !super::audit::recorded_call(m, &p) {
             return self.remote_ext_dispatch(m, p);
         }
         let host = self.audit_host(m, &p);
@@ -47,6 +47,7 @@ impl Runtime {
             "remote.open_session" => self.remote_open_session(p),
             "host.import_ssh_config" => self.host_import_ssh_config(p),
             "host.export_ssh_config" => self.host_export_ssh_config(p),
+            "host.install_key" => self.host_install_key(p),
             m if m.starts_with("sshkey.") => self.sshkey_call(m, p),
             "host.add" => {
                 let mut prof = Profile {

@@ -494,6 +494,7 @@ const META: &[Meta] = &[
     m("kube.context_env", "advanced", "Kubernetes", "Context variables", "Environment variables that name the context in your setup, separated by commas.").hidden(),
     m("remote.ssh_key_dir", "advanced", "Remote and jobs", "SSH key folder", "The folder Seyal lists SSH keys from. Seyal never opens a private key.").hidden(),
     m("remote.ssh_keygen_path", "advanced", "Remote and jobs", "ssh-keygen program", "The ssh-keygen Seyal runs to describe keys and to create one in a pane.").hidden(),
+    m("remote.ssh_copy_id_path", "advanced", "Remote and jobs", "ssh-copy-id program", "The ssh-copy-id Seyal runs in a pane to install a public key on a saved host, after showing the command. Without it, a short sh command through ssh is used.").hidden(),
     m("remote.ssh_add_path", "advanced", "Remote and jobs", "ssh-add program", "The ssh-add Seyal runs to list agent keys and to add one in a pane.").hidden(),
     m("jobs.retention_secs", "advanced", "Remote and jobs", "Keep finished jobs for", "How long a finished job and its log are kept. A job can set its own time. Typical: 1 hour.").u("s").hidden(),
     // advanced: Configuration file only
