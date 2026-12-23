@@ -437,7 +437,10 @@ pub fn render_export(hosts: &[ExportHost]) -> (String, Vec<(String, &'static str
         ];
         fields.extend(identities.into_iter().map(|i| ("IdentityFile", Some(i))));
         // A saved host that offers only its own keys (#455) is exported the same way.
-        fields.push(("IdentitiesOnly", p.identities_only.then(|| "yes".to_owned())));
+        fields.push((
+            "IdentitiesOnly",
+            p.identities_only.then(|| "yes".to_owned()),
+        ));
         fields.extend([
             ("ProxyJump", p.proxy_jump.clone()),
             (
@@ -499,6 +502,7 @@ mod tests {
             render_export(&[ExportHost {
                 profile: p.clone(),
                 identities: Vec::new(),
+                unresolved: None,
             }])
             .0
         };
