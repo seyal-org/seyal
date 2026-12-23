@@ -46,6 +46,37 @@ pub(crate) struct Remote {
     follower: ScreenFollower,
 }
 
+/// The majors this window speaks. The service picks the highest it shares; with none in common
+/// the window refuses the connection and says which side to upgrade.
+fn window_hello() -> seyal_protocol::Hello {
+    seyal_protocol::Hello::new(1, seyal_protocol::version::VERSION)
+}
+
+/// Connects and negotiates (`core.hello`); a connection that did not agree is never returned.
+fn connect_window(path: &std::path::Path) -> Result<Client, ClientError> {
+    Client::connect_negotiated(path, &window_hello())
+}
+
+/// Why a window could not use the service. A version or feature mismatch keeps its typed code
+/// (`incompatible_protocol`, `missing_feature`) and the upgrade advice; the rest is `unavailable`.
+fn connect_refusal(error: ClientError) -> ErrorBody {
+    match error {
+        ClientError::Negotiation(e) => ErrorBody::new(
+            e.code.as_str(),
+            format!("this window cannot use the running service: {}", e.message),
+        ),
+        ClientError::Service(e)
+            if matches!(e.code.as_str(), "incompatible_protocol" | "missing_feature") =>
+        {
+            ErrorBody::new(
+                e.code,
+                format!("this window cannot use the running service: {}", e.message),
+            )
+        }
+        other => unavailable(other),
+    }
+}
+
 fn unavailable(message: impl std::fmt::Display) -> ErrorBody {
     ErrorBody {
         code: "unavailable".into(),
@@ -70,9 +101,9 @@ impl Remote {
             changing_authority: AtomicBool::new(false),
             follower: ScreenFollower::start(
                 move || {
-                    Client::connect(&path).or_else(|_| {
+                    connect_window(&path).or_else(|_| {
                         revive();
-                        Client::connect(&path)
+                        connect_window(&path)
                     })
                 },
                 wake,
@@ -131,14 +162,26 @@ impl Remote {
                         "restricted connection closed; reopen the window",
                     ));
                 }
-                match Client::connect(&self.socket) {
+                match connect_window(&self.socket) {
                     Ok(c) => *conn = Some(c),
-                    Err(e) => return Err(unavailable(e)),
+                    Err(e) => return Err(connect_refusal(e)),
                 }
             }
             let Some(client) = conn.as_mut() else {
                 return Err(unavailable("no connection"));
             };
+            // The first request on a connection is `core.hello`; one that does not agree is
+            // dropped and never used (the typed refusal tells the person which side to upgrade).
+            if let Err(e) = client.ensure_negotiated(&window_hello()) {
+                *conn = None;
+                if matches!(e, ClientError::Negotiation(_) | ClientError::Service(_)) {
+                    return Err(connect_refusal(e));
+                }
+                if !reconnect || !matches!(e, ClientError::Link(_)) || attempt == 1 {
+                    return Err(unavailable(e));
+                }
+                continue;
+            }
             match client.call_checked(method, params.clone()) {
                 Ok(answer) => return answer,
                 // Refused before it was sent (over the control frame): nothing reached the service
@@ -486,7 +529,7 @@ impl EventSource {
                 ),
             EventSource::Remote(path, conn, boot) => {
                 if conn.is_none() {
-                    *conn = Client::connect(path).ok();
+                    *conn = connect_window(path).ok();
                     *after = 0;
                 }
                 let params = json!({"after": *after, "timeout_ms": 30000, "limit": 128});
@@ -604,6 +647,93 @@ mod lost_reply_tests {
     use std::io::Write;
     use std::sync::atomic::{AtomicU64, Ordering};
 
+    /// Answers the `core.hello` every window connection opens with.
+    fn answer_hello(conn: &mut std::os::unix::net::UnixStream) {
+        let Some(Frame::Request(q)) = read_frame(conn).unwrap() else {
+            panic!("expected core.hello first");
+        };
+        assert_eq!(q.method, "core.hello");
+        write_frame(conn, &Response::success(q.id, json!({"negotiated": 1}))).unwrap();
+    }
+
+    /// A stand-in service speaking majors `min..=max`: it answers `core.hello` as the real one
+    /// does, and counts every other request.
+    fn stand_in(min: u32, max: u32, other: Arc<AtomicU64>) -> (PathBuf, PathBuf) {
+        let dir =
+            crate::test_support::root().join(format!("hello-{min}-{max}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))
+            .unwrap();
+        let path = dir.join("svc.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        std::thread::spawn(move || {
+            let offer = seyal_protocol::version::Offer {
+                min,
+                max,
+                features: &[],
+            };
+            for conn in listener.incoming() {
+                let Ok(mut conn) = conn else { continue };
+                let other = other.clone();
+                std::thread::spawn(move || {
+                    while let Ok(Some(Frame::Request(q))) = read_frame(&mut conn) {
+                        let reply = if q.method == "core.hello" {
+                            seyal_protocol::Hello::from_params(&q.params)
+                                .and_then(|h| {
+                                    seyal_protocol::version::negotiate(&offer, &h)
+                                        .map_err(ErrorBody::from)
+                                })
+                                .map(|v| json!({"negotiated": v}))
+                        } else {
+                            other.fetch_add(1, Ordering::SeqCst);
+                            Ok(json!({"ok": true}))
+                        };
+                        let r = match reply {
+                            Ok(v) => Response::success(q.id, v),
+                            Err(e) => Response::failure(q.id, e),
+                        };
+                        if write_frame(&mut conn, &r).is_err() {
+                            return;
+                        }
+                    }
+                });
+            }
+        });
+        (dir, path)
+    }
+
+    /// A service that speaks only a newer major, or only an older one, is refused with its typed
+    /// code and the upgrade advice, and no request other than `core.hello` reaches it. One that
+    /// shares a major is used.
+    #[test]
+    fn the_window_refuses_a_service_it_shares_no_protocol_major_with() {
+        let this = seyal_protocol::version::VERSION;
+        for (min, max, advice) in [
+            (this + 1, this + 2, "upgrade the client"),
+            (0, 0, "upgrade seyald"),
+        ] {
+            let other = Arc::new(AtomicU64::new(0));
+            let (dir, path) = stand_in(min, max, other.clone());
+            let remote = Remote::connect(path.clone(), || {}, || {});
+            let e = remote.call("core.info", json!({})).unwrap_err();
+            assert_eq!(e.code, "incompatible_protocol", "{e}");
+            assert!(e.message.contains(advice), "{e}");
+            assert_eq!(
+                other.load(Ordering::SeqCst),
+                0,
+                "a request reached the service"
+            );
+            let _ = std::fs::remove_file(&path);
+            let _ = std::fs::remove_dir(&dir);
+        }
+        let other = Arc::new(AtomicU64::new(0));
+        let (dir, path) = stand_in(1, this + 3, other.clone());
+        let remote = Remote::connect(path.clone(), || {}, || {});
+        assert_eq!(remote.call("core.info", json!({})).unwrap()["ok"], true);
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir(&dir);
+    }
+
     /// How the fake service answers `pane.new` after running it.
     #[derive(Clone, Copy)]
     enum Bad {
@@ -634,7 +764,11 @@ mod lost_reply_tests {
                 std::thread::spawn(move || {
                     while let Ok(Some(Frame::Request(q))) = read_frame(&mut conn) {
                         if q.method != "pane.new" {
-                            let _ = write_frame(&mut conn, &Response::success(q.id, json!({})));
+                            // Answers `core.hello` (the window negotiates first) and everything else.
+                            let _ = write_frame(
+                                &mut conn,
+                                &Response::success(q.id, json!({"negotiated": 1})),
+                            );
                             continue;
                         }
                         r.fetch_add(1, Ordering::SeqCst);
@@ -688,10 +822,12 @@ mod lost_reply_tests {
                 let counted = counted.clone();
                 std::thread::spawn(move || {
                     while let Ok(Some(Frame::Request(q))) = read_frame(&mut conn) {
-                        counted.fetch_add(1, Ordering::SeqCst);
+                        if q.method != "core.hello" {
+                            counted.fetch_add(1, Ordering::SeqCst);
+                        }
                         let _ = write_frame(
                             &mut conn,
-                            &Response::success(q.id, json!({"protocol": 1})),
+                            &Response::success(q.id, json!({"protocol": 1, "negotiated": 1})),
                         );
                     }
                 });
@@ -737,14 +873,14 @@ mod lost_reply_tests {
                 let first = counted.fetch_add(1, Ordering::SeqCst) == 0;
                 std::thread::spawn(move || {
                     while let Ok(Some(Frame::Request(q))) = read_frame(&mut conn) {
-                        if first {
+                        if first && q.method != "core.hello" {
                             let _ =
                                 conn.write_all(&((CONTROL_FRAME_BYTES as u32) + 1).to_be_bytes());
                             return;
                         }
                         let _ = write_frame(
                             &mut conn,
-                            &Response::success(q.id, json!({"protocol": 1})),
+                            &Response::success(q.id, json!({"protocol": 1, "negotiated": 1})),
                         );
                     }
                 });
@@ -798,6 +934,7 @@ mod lost_reply_tests {
                 // systems (macOS); the read below must wait for the request.
                 panels.set_nonblocking(false).unwrap();
                 panels.set_read_timeout(Some(deadline)).unwrap();
+                answer_hello(&mut panels);
                 let Some(Frame::Request(request)) = read_frame(&mut panels).unwrap() else {
                     panic!("expected a panel request");
                 };
@@ -808,6 +945,7 @@ mod lost_reply_tests {
             });
             scope.spawn(move || {
                 input.set_read_timeout(Some(deadline)).unwrap();
+                answer_hello(&mut input);
                 let Some(Frame::Request(request)) = read_frame(&mut input).unwrap() else {
                     panic!("expected an input request");
                 };
@@ -853,6 +991,7 @@ mod lost_reply_tests {
         );
         std::thread::scope(|scope| {
             scope.spawn(move || {
+                answer_hello(&mut peer);
                 let Some(Frame::Request(request)) = read_frame(&mut peer).unwrap() else {
                     panic!("expected the restriction request");
                 };
