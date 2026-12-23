@@ -8,7 +8,9 @@ import { TAG_PATTERN, parseReleases, type Release, type ReleasesData } from './r
 // The table and Git must agree. A listed tag that Git lacks usually means a shallow clone (tags not
 // fetched), which would silently drop releases from the page; a Git tag the table lacks would be shown
 // without anyone having stated whether it is public. Both stop the build. `allowShallow` skips the first
-// check for local scratch builds (RELEASES_ALLOW_SHALLOW=1) and never the second.
+// check for local scratch builds (RELEASES_ALLOW_SHALLOW=1). `allowUnlisted` lets the second pass with a warning and
+// leaves the tag out; the script sets it outside CI, because a developer's clone can hold local-only tags that were
+// never pushed. CI checks out the remote's tags only, so there the second check stays strict.
 
 export type GitReader = {
   /** Every tag name, any order. Empty when Git or the tags are missing. */
@@ -22,12 +24,14 @@ export type GitReader = {
 export function buildReleasesData(
   git: GitReader,
   rawTable: StateTable = RELEASE_TABLE,
-  options: { allowShallow?: boolean } = {},
+  options: { allowShallow?: boolean; allowUnlisted?: boolean } = {},
 ): ReleasesData {
   const table = parseStateTable(rawTable);
   const gitTags = new Set(git.tags().filter((t) => TAG_PATTERN.test(t)));
   const unlisted = [...gitTags].filter((t) => !(t in table));
-  if (unlisted.length > 0) {
+  if (unlisted.length > 0 && options.allowUnlisted) {
+    console.warn(`make-releases: ignoring local tag(s) not in site/release-states.ts: ${unlisted.sort().join(', ')}`);
+  } else if (unlisted.length > 0) {
     throw new Error(`release tag(s) not in site/release-states.ts: ${unlisted.sort().join(', ')}. State whether each is public.`);
   }
   const missing = Object.keys(table).filter((t) => !gitTags.has(t));

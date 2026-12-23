@@ -94,6 +94,11 @@ describe('buildReleasesData', () => {
   it('fails when a Git tag is missing from the table, even with allowShallow', () => {
     expect(() => buildReleasesData(fakeGit({ 'v2026.12.30': info }), {}, { allowShallow: true })).toThrow(/not in site\/release-states/);
   });
+  it('allowUnlisted leaves a local-only tag out instead of failing (a developer clone, never CI)', () => {
+    const table = { 'v2026.12.22': entry('draft') };
+    const d = buildReleasesData(fakeGit({ 'v2026.12.22': info, 'v2026.12.30': info }), table, { allowUnlisted: true });
+    expect(d.releases.map((x) => x.tag)).toEqual(['v2026.12.22']);
+  });
   it('sorts newest first and ignores non-release tags', () => {
     const d = buildReleasesData(
       fakeGit({ 'v2026.12.16': info, 'v2026.12.22': info, latest: info, v1: info, 'v2026.12.30': info }),

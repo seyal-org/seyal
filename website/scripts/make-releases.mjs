@@ -34,7 +34,7 @@ try {
     const h = git('rev-parse', '--short=9', 'HEAD');
     return h && /^[0-9a-f]{7,40}$/.test(h) ? h : null;
   },
-  }, undefined, { allowShallow });
+  }, undefined, { allowShallow, allowUnlisted: !process.env.CI });
 } catch (e) {
   console.error(`make-releases: ${e.message}`);
   process.exit(1);
