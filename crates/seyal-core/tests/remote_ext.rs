@@ -1375,3 +1375,5 @@ mod host_organize;
 mod environments;
 #[path = "remote_ext/forward_rules.rs"]
 mod forward_rules;
+#[path = "remote_ext/agent_scopes.rs"]
+mod agent_scopes;

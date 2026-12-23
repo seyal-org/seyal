@@ -909,4 +909,11 @@ pub const DEFS: &[Def] = &[
         default: || json!(true),
         description: "Protect panes opened on a protected label (shipped: only `prod`; labels are the `[environments.<name>]` tables of the config file): a multi-line paste or broadcast into one asks first, and an agent's input or commands there need a grant that includes protected targets (`token.issue {protected:true}`). Ordinary typing is never intercepted. Off turns every protection off; labels still show",
     },
+    // ---- agent access scoped to hosts and contexts (CONN-012)
+    Def {
+        key: "connections.revoke_close_panes",
+        kind: Kind::Bool,
+        default: || json!(false),
+        description: "When a grant is revoked or ends, also close the saved-host, ssh and Kubernetes panes it opened. Off keeps them, because a person may be working in one; the forwards and port forwards the grant opened are always closed",
+    },
 ];

@@ -366,10 +366,31 @@ impl Runtime {
                 if !p["protected"].is_null() && !p["protected"].is_boolean() {
                     return Err(err("invalid_params", "protected is true or false"));
                 }
+                // CONN-012: Kubernetes contexts and the action families allowed on host and context
+                // targets. `protected` among the families is the CONN-004 permission.
+                let families = strs("families");
+                if let Some(f) = &families
+                    && let Some(bad) = f
+                        .iter()
+                        .find(|x| !crate::policy::FAMILY_NAMES.contains(&x.as_str()))
+                {
+                    return Err(err(
+                        "invalid_params",
+                        format!(
+                            "unknown family {bad}; families are {:?}",
+                            crate::policy::FAMILY_NAMES
+                        ),
+                    ));
+                }
                 let mut extras = token::Extras {
                     single_use: p["single_use"].as_bool().unwrap_or(false),
                     // CONN-004: reaching protected targets is an explicit, reviewed choice.
-                    protected: p["protected"] == true,
+                    protected: p["protected"] == true
+                        || families
+                            .as_ref()
+                            .is_some_and(|f| f.iter().any(|x| x == "protected")),
+                    kube_contexts: strs("kube_contexts"),
+                    families,
                     ..Default::default()
                 };
                 if let Some(name) = p["profile"].as_str() {
@@ -390,7 +411,8 @@ impl Runtime {
                             format!("ttl_secs over the {name} profile's {} s", prof.max_ttl_secs),
                         ));
                     }
-                    let named_hosts = strs("hosts").is_some_and(|h| !h.is_empty());
+                    let named_hosts = strs("hosts").is_some_and(|h| !h.is_empty())
+                        || strs("kube_contexts").is_some_and(|h| !h.is_empty());
                     if named_hosts && name != "mcp" {
                         return Err(err(
                             "invalid_params",
@@ -455,7 +477,9 @@ impl Runtime {
                             p["kind"],
                             p["label"],
                             &clipboard,
-                            p["protected"] == true
+                            p["protected"] == true,
+                            p["kube_contexts"],
+                            p["families"]
                         ]);
                         token::hash(&basis.to_string())
                     };
@@ -465,6 +489,7 @@ impl Runtime {
                             "actions": actions, "ttl_secs": ttl, "digest": digest,
                             "single_use": p["single_use"], "kind": p["kind"], "label": p["label"], "subject": p["subject"],
                             "sessions": p["sessions"], "panes": p["panes"], "hosts": p["hosts"], "protected": p["protected"] == true,
+                            "kube_contexts": p["kube_contexts"], "families": p["families"],
                             "dynamic": "@dynamic admits actions plugins or extensions register later (by scope)",
                             "note": "nothing was issued; repeat with confirm:true and this digest to grant exactly this"}),
                         );
@@ -516,7 +541,9 @@ impl Runtime {
                             p["kind"],
                             p["label"],
                             [],
-                            p["protected"] == true
+                            p["protected"] == true,
+                            p["kube_contexts"],
+                            p["families"]
                         ])
                         .to_string(),
                     );
@@ -525,6 +552,7 @@ impl Runtime {
                             "actions": actions, "ttl_secs": ttl, "digest": digest,
                             "single_use": p["single_use"], "kind": p["kind"], "label": p["label"], "subject": p["subject"],
                             "sessions": p["sessions"], "panes": p["panes"], "hosts": p["hosts"], "protected": p["protected"] == true,
+                            "kube_contexts": p["kube_contexts"], "families": p["families"],
                             "note": "nothing was issued; repeat with confirm:true and this digest to grant exactly this"}));
                     }
                     if p["digest"].as_str() != Some(digest.as_str()) {

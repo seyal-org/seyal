@@ -89,6 +89,13 @@ pub struct Grant {
     /// CONN-004: may reach protected targets; set only by `token.issue {protected:true}`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub protected: bool,
+    /// CONN-012: when set, only these Kubernetes contexts may be targeted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kube_contexts: Option<Vec<String>>,
+    /// CONN-012: when set, the only action families (`crate::policy_table::FAMILIES`) allowed on
+    /// host and context targets; `None` is every family (what a grant that predates this meant).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub families: Option<Vec<String>>,
 }
 
 /// What a grant is limited to beyond scopes and targets.
@@ -98,6 +105,8 @@ pub struct Extras {
     pub actions: Option<Vec<String>>,
     pub single_use: bool,
     pub protected: bool,
+    pub kube_contexts: Option<Vec<String>>,
+    pub families: Option<Vec<String>>,
 }
 
 impl Grant {
@@ -106,6 +115,7 @@ impl Grant {
             "scopes": self.scopes, "sessions": self.sessions, "panes": self.panes, "hosts": self.hosts, "expires": self.expires,
             "profile": self.profile, "actions": self.actions, "single_use": self.single_use, "used": self.used,
             "policy_revision": self.policy_revision, "protected": self.protected,
+            "kube_contexts": self.kube_contexts, "families": self.families,
             "isolation": crate::access::isolation_status()["managed_callers"],
             "revoked": self.revoked, "active": self.authenticatable(now()),
             "usable": self.authenticatable(now()),
@@ -157,8 +167,10 @@ pub struct Tokens {
     pub inject: Option<std::sync::Arc<dyn crate::private::Inject + Send + Sync>>,
 }
 
-/// On-disk schema of tokens.json (0 was the bare array).
-pub const STORE_SCHEMA: u32 = 2;
+/// On-disk schema of tokens.json (0 was the bare array; 3 added `kube_contexts` and `families`,
+/// which default to "no limit", so migrating 2 to 3 changes nothing; a build that only knows 2
+/// opens a 3 empty and read-only and never overwrites it).
+pub const STORE_SCHEMA: u32 = 3;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) struct StoredTokens {
@@ -416,6 +428,8 @@ impl Tokens {
             ("sessions", &sessions),
             ("panes", &panes),
             ("hosts", &hosts),
+            ("kube_contexts", &extras.kube_contexts),
+            ("families", &extras.families),
         ] {
             if l.as_ref().is_some_and(|s| {
                 s.is_empty() || s.len() > 64 || s.iter().any(|x| x.is_empty() || x.len() > 128)
@@ -460,6 +474,8 @@ impl Tokens {
             policy_revision: Some(crate::policy::POLICY_REVISION),
             origin,
             protected: extras.protected,
+            kube_contexts: extras.kube_contexts,
+            families: extras.families,
         });
         // A grant that cannot be stored would vanish at restart: refuse it instead of issuing a
         // secret the caller believes is durable.
@@ -701,6 +717,8 @@ fn legacy_pane_shape(g: &Grant) -> bool {
         && g.sessions.as_ref() == Some(&singleton)
         && g.scopes == scopes
         && g.hosts.is_none()
+        && g.kube_contexts.is_none()
+        && g.families.is_none()
         && g.profile.is_none()
         && g.actions.is_none()
         && !g.single_use
@@ -917,6 +935,8 @@ mod tests {
             policy_revision: Some(crate::policy::POLICY_REVISION),
             origin: None,
             protected: false,
+            kube_contexts: None,
+            families: None,
         };
         assert!(!legacy_pane_shape(&arbitrary_session));
 
@@ -957,6 +977,8 @@ mod tests {
             policy_revision: Some(crate::policy::POLICY_REVISION),
             origin: None,
             protected: false,
+            kube_contexts: None,
+            families: None,
         };
         tokens.items.push(legacy.clone());
         for i in 2..=MAX_TOKENS {
@@ -1151,6 +1173,8 @@ mod tests {
                 policy_revision: Some(crate::policy::POLICY_REVISION),
                 origin: None,
                 protected: false,
+                kube_contexts: None,
+                families: None,
             });
         }
         std::fs::write(

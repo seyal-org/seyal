@@ -81,7 +81,7 @@ pub fn find(name: &str) -> Option<&'static Profile> {
 fn has_host_target(action: &str) -> bool {
     access::target_params(action)
         .iter()
-        .any(|(_, kind)| *kind == "host")
+        .any(|(_, kind)| matches!(*kind, "host" | "kube_context"))
 }
 
 /// Families a granted caller may only observe, never change: its own consent and configuration
@@ -172,7 +172,8 @@ impl Profile {
         caller
             .scopes
             .retain(|s| self.covers(s) || s == access::SPAWN_SCOPE);
-        let named = caller.hosts.as_ref().is_some_and(|h| !h.is_empty());
+        let named = caller.hosts.as_ref().is_some_and(|h| !h.is_empty())
+            || caller.kube_contexts.as_ref().is_some_and(|h| !h.is_empty());
         let mine = self.actions_for(named);
         caller.actions = Some(match caller.actions.take() {
             Some(prev) => prev.into_iter().filter(|a| mine.contains(a)).collect(),

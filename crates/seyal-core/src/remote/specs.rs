@@ -175,9 +175,9 @@ pub const SPECS: &[ActionSpec] = &[
     ),
     spec(
         "token.issue",
-        "Issue a scoped, expiring device/agent token (secret shown once, stored hashed). With profile (mcp|agent_hook|plugin) the grant is limited to the profile's resolved actions, and without confirm:true only previews them. protected:true lets it send input to and run commands on protected targets (CONN-004); without it those are refused with protected_target",
+        "Issue a scoped, expiring device/agent token (secret shown once, stored hashed). With profile (mcp|agent_hook|plugin) the grant is limited to the profile's resolved actions, and without confirm:true only previews them. protected:true lets it send input to and run commands on protected targets (CONN-004); without it those are refused with protected_target. kube_contexts names Kubernetes contexts the grant may reach; families limits which action families it may run on hosts and contexts (none given: all). An action outside them is refused with missing_scope",
         "approve",
-        "{label, kind:'device'|'agent', subject, scopes?:[read|input|task|control], sessions?:[id], panes?:[id], hosts?:[id], ttl_secs, profile?:mcp|agent_hook|plugin, actions?:[remote.open_session], single_use?:bool, confirm?:bool, digest?, clipboard?:[read|write], protected?:bool}",
+        "{label, kind:'device'|'agent', subject, scopes?:[read|input|task|control], sessions?:[id], panes?:[id], hosts?:[id], ttl_secs, profile?:mcp|agent_hook|plugin, actions?:[remote.open_session], single_use?:bool, confirm?:bool, digest?, clipboard?:[read|write], protected?:bool, kube_contexts?:[name], families?:[exec|open_pane|forward|copy|kube.read|kube.exec|protected]}",
     ),
     spec("token.list", "Tokens (no secrets)", "approve", "{}"),
     spec("token.revoke", "Revoke a token", "approve", "{token_id}"),

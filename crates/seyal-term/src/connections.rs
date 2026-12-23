@@ -240,6 +240,7 @@ impl App {
                 label: UNKNOWN_LOCATION.to_owned(),
                 link: None,
                 historical: false,
+                forwards: 0,
             });
         }
         row.saved_host.as_ref().map(|saved| Chip {

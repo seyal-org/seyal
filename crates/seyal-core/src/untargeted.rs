@@ -329,7 +329,6 @@ pub const UNTARGETED: &[&str] = &[
     "settings.list",
     "font.resolve",
     "kube.contexts",
-    "kube.open_pane",
     "settings.reset",
     "settings.set",
     "ship.commit",
