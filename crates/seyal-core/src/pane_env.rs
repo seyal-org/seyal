@@ -326,10 +326,23 @@ impl Runtime {
                 .unwrap_or(true)
     }
 
-    /// The session whose pane token the current caller authenticated with. A token a person
-    /// issued, even one limited to that session, carries another subject and is not one.
+    /// The session the current caller speaks for as its own pane: a pane token's subject, or a
+    /// connection the server placed inside that pane by process ancestry (no token, capped to
+    /// that one session, read and input only; see `server::capped_caller`). A token a person
+    /// issued, even one limited to that session, is neither.
     pub(crate) fn caller_pane_token_session(&self) -> Option<String> {
-        let id = crate::access::ambient()?.token?;
+        let c = crate::access::ambient()?;
+        let Some(id) = c.token.as_deref() else {
+            let one = c.sessions.as_deref()?;
+            let ancestry = c.approved_for.is_none()
+                && !c.remote_grant
+                && c.actions.is_none()
+                && !c.scopes.iter().any(|s| s != "read" && s != "input");
+            return match one {
+                [s] if ancestry => Some(s.clone()),
+                _ => None,
+            };
+        };
         let tokens = self.tokens();
         let grant = tokens.items.iter().find(|g| g.id == id)?;
         grant.subject.strip_prefix(SUBJECT).map(String::from)

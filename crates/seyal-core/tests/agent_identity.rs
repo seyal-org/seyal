@@ -207,6 +207,35 @@ fn a_session_limited_token_a_person_issued_is_not_the_agents_pane() {
 }
 
 #[test]
+fn a_caller_placed_in_the_pane_by_ancestry_reports_but_a_wider_one_does_not() {
+    let rt = Runtime::new();
+    let a = start(&rt, "an", "sleep 120");
+    let session = rt.call("agent.describe", json!({"agent": "an"})).unwrap()["session"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let report = |c: seyal_core::access::Caller| {
+        seyal_core::access::with_caller(Some(c), || {
+            rt.call(
+                "pane.report",
+                json!({"pane": a["pane"], "state": "working", "seq": 5000000}),
+            )
+        })
+    };
+    // What the server builds for a program inside the pane: no token, read and input, one session.
+    let mut inside = seyal_core::access::Caller::full();
+    inside.scopes = ["read", "input"].map(String::from).to_vec();
+    inside.sessions = Some(vec![session.clone()]);
+    inside.panes = Some(vec![a["pane"].as_str().unwrap().to_string()]);
+    inside.hosts = Some(vec![]);
+    assert!(report(inside.clone()).is_ok());
+    // The same session list with control is not the pane.
+    let mut wider = inside.clone();
+    wider.scopes.push("control".into());
+    assert_eq!(report(wider).unwrap_err().code, "denied");
+}
+
+#[test]
 fn agent_meta_seq_cannot_be_pushed_to_the_top() {
     let rt = Runtime::new();
     start(&rt, "meta", "sleep 120");
