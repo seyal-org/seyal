@@ -768,3 +768,72 @@ fn a_refused_more_write_is_reported_and_retried() {
     );
     assert!(set("allow").get("persisted").is_none());
 }
+
+/// A change to the key bindings, the redaction patterns or an attachment that the disk refuses
+/// (a full disk is simulated by a directory where the file must go) is reported as not saved, and
+/// a good write afterwards clears the report.
+#[test]
+fn a_refused_write_of_keys_privacy_or_an_attachment_is_not_acknowledged() {
+    let d = dir("f19-unsaved");
+    let rt = Runtime::with_state(Some(d.join("layout.json")));
+    // Key bindings: the reply says so and `core.health` shows it.
+    std::fs::create_dir_all(d.join("keybindings.json")).unwrap();
+    let r = rt
+        .call(
+            "keys.bind",
+            json!({"chord": "ctrl+alt+9", "action": "pane.zoom"}),
+        )
+        .unwrap();
+    assert_eq!(r["persisted"], false, "{r}");
+    assert!(health(&rt)["write_failures"].to_string().contains("keys"));
+    std::fs::remove_dir(d.join("keybindings.json")).unwrap();
+    let r = rt
+        .call(
+            "keys.bind",
+            json!({"chord": "ctrl+alt+8", "action": "pane.zoom"}),
+        )
+        .unwrap();
+    assert!(r.get("persisted").is_none(), "{r}");
+    assert!(!health(&rt)["write_failures"].to_string().contains("keys"));
+    // Redaction patterns: refused, nothing applied, shown in the health report.
+    std::fs::create_dir_all(d.join("privacy.json")).unwrap();
+    let e = rt
+        .call("privacy.config", json!({"redact": ["hunter2-secret"]}))
+        .unwrap_err();
+    assert_eq!(e.code, "internal", "{}", e.message);
+    assert!(
+        health(&rt)["write_failures"]
+            .to_string()
+            .contains("privacy")
+    );
+    std::fs::remove_dir(d.join("privacy.json")).unwrap();
+    rt.call("privacy.config", json!({"redact": ["hunter2-secret"]}))
+        .unwrap();
+    assert!(
+        !health(&rt)["write_failures"]
+            .to_string()
+            .contains("privacy")
+    );
+    assert!(
+        std::fs::read_to_string(d.join("privacy.json"))
+            .unwrap()
+            .contains("hunter2-secret")
+    );
+    // An attachment blob: refused, no record.
+    let hash = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"; // "hello"
+    let blobs = d.join("work").join("blobs");
+    std::fs::create_dir_all(blobs.join(hash)).unwrap();
+    let e = rt
+        .call(
+            "attachment.put",
+            json!({"name": "n.txt", "media_type": "text/plain", "data": "aGVsbG8="}),
+        )
+        .unwrap_err();
+    assert_eq!(e.code, "io_failed", "{}", e.message);
+    assert!(
+        !rt.call("attachment.list", json!({}))
+            .unwrap()
+            .to_string()
+            .contains(hash)
+    );
+}
