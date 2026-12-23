@@ -345,7 +345,11 @@ impl Runtime {
                         let name = need(&p, "remote_path")?
                             .rsplit('/')
                             .next()
-                            .filter(|n| !n.is_empty() && *n != "~" && !n.contains(char::is_control))
+                            .filter(|n| {
+                                !n.is_empty()
+                                    && !matches!(*n, "~" | "." | "..")
+                                    && !n.contains(char::is_control)
+                            })
                             .ok_or_else(|| err("invalid_params", "remote_path must name a file"))?;
                         folder_target = Path::new(need(&p, "folder")?).join(name);
                         folder_target
