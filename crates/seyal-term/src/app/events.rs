@@ -386,6 +386,10 @@ impl ApplicationHandler<UserEvent> for App {
                 self.force_dirty = true;
                 self.sync();
             }
+            UserEvent::Transfer(step) => {
+                self.transfer_step(step);
+                self.force_dirty = true;
+            }
             UserEvent::ServiceStopped => el.exit(),
             UserEvent::PanelChanges(repo, value) => {
                 self.apply_changes(repo, value);

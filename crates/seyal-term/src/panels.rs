@@ -836,6 +836,8 @@ pub(super) enum SidebarMenuAction {
     RevealDirectory,
     RenameTab,
     RenamePane,
+    /// Copies a file from the pane's saved host (`host.copy_from`, CONN-013).
+    DownloadFromHost,
     /// Clears the pane's failed, exited or finished status (`inbox.dismiss`).
     ClearStatus,
     /// Hides it for `ui.attention_snooze_minutes` (`inbox.snooze`).
@@ -883,6 +885,7 @@ impl SidebarMenuAction {
             Self::RevealDirectory => "Show in File Manager",
             Self::RenameTab => "Rename Tab…",
             Self::RenamePane => "Rename Pane…",
+            Self::DownloadFromHost => "Download from Host…",
             Self::ClearStatus => "Clear Status",
             Self::SnoozeStatus => "Snooze Status",
             Self::RestoreStatus => "Show Status Again",
@@ -900,7 +903,7 @@ impl SidebarMenuAction {
             Self::RenameWorkspace | Self::RevealDirectory | Self::CopyWorkspaceId => 0,
             Self::Color(_) | Self::CustomColor => 1,
             Self::CloseWorkspace => 2,
-            Self::RenameTab | Self::RenamePane | Self::NewTab => 0,
+            Self::RenameTab | Self::RenamePane | Self::DownloadFromHost | Self::NewTab => 0,
             Self::ClearStatus | Self::SnoozeStatus | Self::RestoreStatus => 2,
             Self::MoveTabsToTitleBar
             | Self::MoveTabsToSidebar

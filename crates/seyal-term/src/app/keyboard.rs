@@ -197,7 +197,14 @@ impl App {
     pub(super) fn paste_finish(&mut self, accept: bool) {
         self.paste_summary = None;
         let pending = self.pending_paste.take();
+        let upload = self.pending_upload.take();
         self.set_overlay(Overlay::None);
+        if let Some(upload) = upload {
+            if accept {
+                self.start_upload(upload);
+            }
+            return;
+        }
         if let Some((session, text)) = pending
             && accept
         {
