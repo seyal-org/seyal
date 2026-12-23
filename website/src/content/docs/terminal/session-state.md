@@ -52,13 +52,25 @@ Restored panes say so. Each pane whose original process ended shows a strip at i
 
 A pane that was an SSH location says "the SSH connection ended · this is a local shell · connecting again starts a new session". A pane whose program can be resumed says "the agent is not running · resuming is your choice". (**Not in release 2026.12.16**)
 
-If the service ran again while the window was open, the banner line says "Service restarted · shells ended · layout restored" until your next key or click. It says "layout restored" only when panes really came back. (**Not in release 2026.12.16**)
+If the service ran again while the window was open, the banner line says "Service restarted · shells ended · layout restored" until your next key or click. A line about [something that could not be restored](#when-something-could-not-be-restored) follows it. It says "layout restored" only when panes really came back. (**Not in release 2026.12.16**)
 
 When a program that ended can be resumed, each window asks once while it is open, on one card per program (typing in the pane ends the offer in every window): "Restored 4 tabs. 2 programs can be resumed." **Resume** starts exactly that program, in its folder, and replaces the shell now in that pane, so anything running there ends. **Cancel** starts nothing and ends the questions. A program can be resumed only if it reported how, through an allowlisted executable (`resume.allow`, `resume.report`) and the record has not expired. Turn the card off with `core.restore_card = false` in the config file. (**Not in release 2026.12.16**)
 
 A pane where a new process now runs after the original ended (a fresh shell, or a program you chose to resume) shows "Restarted here · a new process, not the original one". (**Not in release 2026.12.16**)
 
-Each pane's state is on `session.list` as `continuity`: `live`, `restored_layout`, `restarted_shell` or `agent_unavailable`. `restore.summary` counts them. Both are read only. (**Not in release 2026.12.16**)
+Each pane's state is on `session.list` as `continuity`: `live`, `restored_layout`, `restarted_shell` or `agent_unavailable`. `restore.summary` counts them, counts panes with no shell in `failed_panes`, and says in `layout.outcome` what became of the saved layout. Both are read only. (**Not in release 2026.12.16**)
+
+## When something could not be restored
+
+A line at the bottom of the window says what was lost and what to do next. It stays until the problem is fixed. When Seyal kept a damaged file, it stays until you move that file out of the [state directory](/help/troubleshooting/). After the next service restart the line for a kept file reads "A damaged state file was set aside · see Troubleshooting". (**Not in release 2026.12.16**)
+
+| Line in the window | What happened | What to do |
+| --- | --- | --- |
+| "Saved layout was damaged · older copy restored · check your tabs" | Seyal used the last good copy of the layout. The newest layout changes may be missing. (**Not in release 2026.12.16**) | Check your tabs and panes, and add what is missing. |
+| "Saved layout damaged, no good copy · open new tabs · file kept" | Seyal started with an empty layout. (**Not in release 2026.12.16**) | Open the tabs you need. The damaged file is kept if you want to examine it. |
+| "Layout is from a newer Seyal · update to use it · not saving now" | An older Seyal does not change a newer layout file. Layout changes you make now are not saved. (**Not in release 2026.12.16**) | Update Seyal, then restart the service. |
+| "Can't open saved layout · see Troubleshooting · not saving now" | The layout file exists but could not be read, so Seyal left it alone. Layout changes you make now are not saved. (**Not in release 2026.12.16**) | See [troubleshooting](/help/troubleshooting/). |
+| "1 pane could not start a shell · close it, open a new one" | The pane came back but its shell did not start, for example because the system had no free terminals. Nothing runs in it. (**Not in release 2026.12.16**) | To keep the pane where it is in the layout, close programs you do not need, then close and reopen the window: Seyal tries to start the shell again, in your home folder. Or close the pane and open a new one. |
 
 ## Recover after a crash
 

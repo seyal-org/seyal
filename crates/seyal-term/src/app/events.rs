@@ -718,7 +718,7 @@ impl ApplicationHandler<UserEvent> for App {
             self.health_pending = true;
             let rt = self.rt.clone();
             std::thread::spawn(move || {
-                let health = rt.call_background("core.health", json!({})).ok();
+                let health = health_banner::read(|m| rt.call_background(m, json!({})).ok());
                 let _ = proxy.send_event(UserEvent::Continuity(restore_poll(&rt)));
                 let _ = proxy.send_event(UserEvent::Health(health));
             });

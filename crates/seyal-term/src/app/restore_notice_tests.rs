@@ -233,8 +233,13 @@ fn a_service_restart_says_shells_ended_and_claims_the_layout_only_when_panes_cam
         app.restart_banner(),
         Some("Service restarted · shells ended · layout restored")
     );
+    // It goes before a loss, which is still there once this one is dismissed.
+    let health = json!({"status": "degraded", "restore_failed_panes": 1});
+    app.health.update(Instant::now(), Some(&health));
+    assert!(app.restart_banner().is_some());
     app.dismiss_restart_banner();
     assert_eq!(app.restart_banner(), None);
+    assert!(app.health.text().unwrap().starts_with("1 pane could not"));
 }
 
 #[test]

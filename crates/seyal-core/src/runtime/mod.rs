@@ -38,6 +38,8 @@ mod layout_call;
 mod layout_id_tests;
 mod layout_ids;
 pub(crate) mod lifecycle;
+#[cfg(test)]
+mod restore_no_shell_tests;
 pub mod scripting;
 mod scripting_specs;
 mod sessions;

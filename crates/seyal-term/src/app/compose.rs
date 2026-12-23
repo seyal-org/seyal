@@ -942,7 +942,7 @@ impl App {
             }
         });
         if let Some(message) = banner {
-            chrome::banner(&mut chrome, geometry.workspace, colors, message);
+            chrome::banner(&mut chrome, self.banner_area(&geometry), colors, message);
         }
         self.draw_restore_strips(&mut chrome, &geometry, colors);
         popover::draw_pane_close(self, &mut chrome, &geometry);

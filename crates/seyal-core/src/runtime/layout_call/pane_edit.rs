@@ -332,7 +332,22 @@ impl Runtime {
                     None,
                     &[],
                     PaneRef::Existing(&a.pane),
-                )?;
+                );
+                let session = match session {
+                    Ok(session) => session,
+                    Err(error) => {
+                        // Reported by `restore.summary` while the pane has no process at all. Only
+                        // a plain shell for a pane without one: a refused program, or a pane whose
+                        // process is still there, lost nothing.
+                        if a.argv.is_empty()
+                            && let Some(old) = old_session
+                            && !self.sessions.locked().contains_key(&old)
+                        {
+                            self.st.restore_failed.locked().insert(old);
+                        }
+                        return Err(error);
+                    }
+                };
                 // A new shell where a program ended: say so, so a window can tell it from the
                 // original process (#147). Never claims the old program is running.
                 if let Some(m) = self.st.meta.locked().get_mut(&session) {
