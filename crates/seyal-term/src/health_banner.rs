@@ -10,6 +10,9 @@ use serde_json::Value;
 
 /// How often `core.health` is read.
 const EVERY: Duration = Duration::from_secs(5);
+/// The two lines that ask for no prompt action.
+const SET_ASIDE: &str = "A damaged state file was set aside · see Troubleshooting";
+const GENERAL: &str = "Seyal is degraded · see core.health";
 /// Stores named in the text before it says "and others".
 const NAMED: usize = 3;
 
@@ -116,9 +119,9 @@ pub(super) fn message(health: &Value) -> Option<String> {
         && is_empty(&health["faults"])
         && is_empty(&health["poisoned_locks"])
     {
-        return Some("A damaged state file was set aside · see Troubleshooting".into());
+        return Some(SET_ASIDE.into());
     }
-    Some("Seyal is degraded · see core.health".to_owned())
+    Some(GENERAL.to_owned())
 }
 
 /// What the window currently shows and when to ask again.
@@ -150,6 +153,12 @@ impl Watch {
 
     pub(super) fn text(&self) -> Option<&str> {
         self.text.as_deref()
+    }
+
+    /// Whether the line tells of something lost, or being lost: it goes before the news that the
+    /// service restarted.
+    pub(super) fn is_loss(&self) -> bool {
+        self.text().is_some_and(|t| t != SET_ASIDE && t != GENERAL)
     }
 }
 

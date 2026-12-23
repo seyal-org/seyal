@@ -233,6 +233,16 @@ fn a_service_restart_says_shells_ended_and_claims_the_layout_only_when_panes_cam
         app.restart_banner(),
         Some("Service restarted · shells ended · layout restored")
     );
+    // A loss is said first; a general notice is not.
+    let mut health = json!({"status": "degraded"});
+    app.health.update(Instant::now(), Some(&health));
+    assert!(app.restart_banner().is_some());
+    health["restore_failed_panes"] = json!(1);
+    app.health.update(Instant::now(), Some(&health));
+    assert_eq!(app.restart_banner(), None);
+    app.health
+        .update(Instant::now(), Some(&json!({"status": "ok"})));
+    assert!(app.restart_banner().is_some());
     app.dismiss_restart_banner();
     assert_eq!(app.restart_banner(), None);
 }
