@@ -35,6 +35,7 @@ pub(crate) mod lifecycle;
 pub mod manifest;
 mod meta;
 mod ops;
+pub(crate) use ops::key_edits_input;
 mod orch;
 mod ship;
 pub(crate) mod spawn;

@@ -28,7 +28,7 @@ pub const GENERIC: &str = "generic";
 mod generic_rules;
 mod input;
 mod kind_rules;
-pub use input::{Draft, InputProfile, cursor_line, input_line, read_draft};
+pub use input::{Draft, InputProfile, cursor_line, input_line, is_same_row, read_draft};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rule {

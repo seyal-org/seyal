@@ -529,3 +529,144 @@ fn the_approval_gate_and_the_draft_guard_refuse_for_their_own_reasons() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_key_chord_is_judged_by_what_it_sends_not_by_its_name() {
+    let r = Runtime::new();
+    start(&r, "w", "claude", "printf '> '");
+    person_types(&r, "w", "half");
+    past_grace();
+    let sid = session(&r, "w");
+    let auto = Caller {
+        token: Some("t".into()),
+        ..Caller::full()
+    };
+    // Spellings of Enter, Ctrl-M (a carriage return), a shifted letter and Alt-prefixed text.
+    for key in [
+        "C-m",
+        "ctrl+m",
+        "ctrl+Enter",
+        "shift+a",
+        "alt+x",
+        "Enter",
+        "ctrl+j",
+        "Backspace",
+        "ctrl+u",
+    ] {
+        let e = with_caller(Some(auto.clone()), || {
+            r.call("agent.keys", json!({"agent": "w", "keys": [key]}))
+        })
+        .unwrap_err();
+        assert_eq!(e.code, "person_draft", "{key}: {}", e.message);
+    }
+    for (key, ctrl, alt, shift) in [
+        ("m", true, false, false),
+        ("x", false, true, false),
+        ("a", false, false, true),
+        ("Enter", false, false, true),
+    ] {
+        let e = with_caller(Some(auto.clone()), || {
+            r.call(
+                "session.send_key",
+                json!({"session": sid, "key": key, "ctrl": ctrl, "alt": alt, "shift": shift}),
+            )
+        })
+        .unwrap_err();
+        assert_eq!(
+            e.code, "person_draft",
+            "{key} {ctrl} {alt} {shift}: {}",
+            e.message
+        );
+    }
+    // Keys that only move or cancel go through.
+    for key in ["Up", "Left", "PageUp", "Escape", "F5"] {
+        with_caller(Some(auto.clone()), || {
+            r.call("agent.keys", json!({"agent": "w", "keys": [key]}))
+        })
+        .unwrap_or_else(|e| panic!("{key}: {}", e.message));
+    }
+    let s = screen(&r, "w");
+    assert!(s.contains("half") && !s.contains("got:"), "{s}");
+}
+
+#[test]
+fn quoted_output_and_menu_rows_are_not_a_draft() {
+    let r = Runtime::new();
+    // A quoted line above a prompt that has no mark, with the cursor visible on that prompt.
+    start(&r, "quote", "claude", "printf '> quoted note\\n%% '");
+    assert_eq!(
+        ok(&r, "agent.get", json!({"agent": "quote"}))["person_draft"],
+        false
+    );
+    prompt(&r, "quote", "AUTOMATED").expect("a quote in the output is not a draft");
+    until("delivered", || {
+        screen(&r, "quote").contains("got: AUTOMATED").then_some(())
+    });
+    // A hidden cursor over a dialog's numbered choice.
+    start(
+        &r,
+        "menu",
+        "claude",
+        "printf '\\033[?25l\\342\\235\\257 1. Yes\\n%% '",
+    );
+    assert_eq!(
+        ok(&r, "agent.get", json!({"agent": "menu"}))["person_draft"],
+        false
+    );
+    prompt(&r, "menu", "AUTOMATED").expect("a menu choice is not a draft");
+}
+
+#[test]
+fn a_key_that_answers_a_dialog_is_not_left_as_a_draft() {
+    let r = Runtime::new();
+    ok(
+        &r,
+        "agent.start",
+        json!({"name": "dlg", "kind": "claude", "argv": ["/bin/sh", "-c",
+            "printf 'Do you want to proceed? (y/n)\\n'; stty raw -echo; dd bs=1 count=1 >/dev/null 2>&1; stty sane; printf '\\033[2J\\033[H%% '; while IFS= read -r l; do echo \"got: $l\"; printf '%% '; done"]}),
+    );
+    until("blocked", || {
+        (ok(&r, "agent.get", json!({"agent": "dlg"}))["state"] == "blocked").then_some(())
+    });
+    let sid = session(&r, "dlg");
+    ok(&r, "session.send_key", json!({"session": sid, "key": "y"}));
+    until("answered", || {
+        (ok(&r, "agent.get", json!({"agent": "dlg"}))["state"] != "blocked").then_some(())
+    });
+    until("prompt", || {
+        screen(&r, "dlg").trim_end().ends_with('%').then_some(())
+    });
+    past_grace();
+    assert_eq!(
+        ok(&r, "agent.get", json!({"agent": "dlg"}))["person_draft"],
+        false
+    );
+    prompt(&r, "dlg", "AUTOMATED").expect("the answering key was not a draft");
+}
+
+#[test]
+fn a_short_draft_is_not_taken_for_part_of_the_dialog() {
+    let r = Runtime::new();
+    start(
+        &r,
+        "short",
+        "claude",
+        "printf 'Do you want to proceed? (y/n)\\n> '",
+    );
+    until("blocked", || {
+        (ok(&r, "agent.get", json!({"agent": "short"}))["state"] == "blocked").then_some(())
+    });
+    person_types(&r, "short", "y");
+    past_grace();
+    let fp = ok(&r, "agent.blocked", json!({"agent": "short"}))["fingerprint"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let e = r
+        .call(
+            "agent.answer",
+            json!({"agent": "short", "fingerprint": fp, "choice": "approve"}),
+        )
+        .unwrap_err();
+    assert_eq!(e.code, "person_draft", "{}", e.message);
+}

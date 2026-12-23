@@ -18,7 +18,7 @@ use crate::runtime::Runtime;
 const MAX_FILE: u64 = 1 << 20;
 /// Record numbers a file may claim to have reached.
 const MAX_NEXT: u64 = 1 << 40;
-const OUTCOMES: [&str; 18] = [
+const OUTCOMES: [&str; 19] = [
     "answer_unused",
     "prompt_settled",
     "sent",
@@ -30,6 +30,7 @@ const OUTCOMES: [&str; 18] = [
     "no_keys",
     "send_failed",
     "person_typing",
+    "person_draft",
     "grant_gone",
     "rule_gone",
     "grant_revoked",

@@ -82,25 +82,34 @@ pub fn read_draft(screen: &Screen, profile: &InputProfile) -> Draft {
 
 /// The verdict and the text on the input line (the draft, or the hint, without the mark).
 ///
-/// The line is the row the cursor is on, followed upwards over soft-wrapped rows. When the cursor
-/// is hidden, or is not on a row that starts with a mark, the newest row in view that starts
-/// with one is the input line.
+/// With a visible cursor the line is the row it is on (followed upwards over soft-wrapped rows),
+/// and a cursor anywhere else means the screen shows no input line: a quoted `> note` in the
+/// output must not read as a draft. With a hidden cursor the newest row in view that starts with
+/// a mark is the input line, unless it is a numbered menu choice (`❯ 1. Yes`).
 pub fn input_line(screen: &Screen, profile: &InputProfile) -> (Draft, String) {
     if screen.scroll.offset != 0 {
         return (Draft::Unknown, String::new());
     }
-    if let Some(cursor) = screen.cursor
-        && let Some(found) = from_row(screen, profile, cursor.y as usize, Some(cursor.x as usize))
-    {
-        return found;
+    if let Some(cursor) = screen.cursor {
+        return from_row(screen, profile, cursor.y as usize, Some(cursor.x as usize))
+            .unwrap_or((Draft::Unknown, String::new()));
     }
     let last = screen.rows.len();
     for row in (last.saturating_sub(SCAN_ROWS)..last).rev() {
-        if let Some(found) = from_row(screen, profile, row, None) {
-            return found;
+        if let Some((draft, text)) = from_row(screen, profile, row, None) {
+            if is_menu_choice(&text) {
+                return (Draft::Unknown, String::new());
+            }
+            return (draft, text);
         }
     }
     (Draft::Unknown, String::new())
+}
+
+/// `1. Yes`, `2) No`: a selector row of a dialog, not text typed into the input.
+fn is_menu_choice(text: &str) -> bool {
+    let digits = text.chars().take_while(char::is_ascii_digit).count();
+    digits > 0 && text[digits..].starts_with(['.', ')'])
 }
 
 /// The input line only when the cursor itself is on it (a visible cursor on a row that starts
@@ -190,4 +199,17 @@ fn trim_borders<'a>(line: &'a str, borders: &[String]) -> &'a str {
             return s;
         }
     }
+}
+
+/// Whether the evidence row a dialog matched on is this input line: both without borders and
+/// marks, compared whole (a draft `y` is not inside `(y/n)`).
+pub fn is_same_row(evidence: &str, text: &str, profile: &InputProfile) -> bool {
+    let bare = |t: &str| {
+        let mut s = trim_borders(t.trim(), &profile.borders).trim();
+        if let Some(r) = profile.marks.iter().find_map(|m| s.strip_prefix(m.as_str())) {
+            s = r.trim();
+        }
+        s.to_lowercase()
+    };
+    bare(evidence) == bare(text)
 }

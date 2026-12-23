@@ -404,14 +404,6 @@ impl Runtime {
             }
             "session.send_key" => {
                 let a: KeyArgs = params(p)?;
-                if !(a.ctrl || a.alt || a.logo)
-                    && (a.key.eq_ignore_ascii_case("enter")
-                        || a.key.eq_ignore_ascii_case("return")
-                        || a.key.eq_ignore_ascii_case("space")
-                        || a.key.chars().count() == 1)
-                {
-                    self.guard_session_input(&a.session)?;
-                }
                 let key = parse_key(&a.key)
                     .ok_or_else(|| err("invalid_params", format!("unknown key {}", a.key)))?;
                 // A plain letter or digit types its character, as a keyboard would report it.
@@ -441,8 +433,12 @@ impl Runtime {
                     },
                     text,
                 };
-                let automated =
-                    automated_caller();
+                let automated = automated_caller();
+                // The parsed key decides, not its name: a carriage return by Ctrl-M, an uppercase
+                // letter by Shift, or an Alt-prefixed character all edit the line.
+                if crate::agents::key_edits_input(&press) {
+                    self.guard_session_input(&a.session)?;
+                }
                 let session = self.get(&a.session)?;
                 if automated {
                     session.key_automated(press);

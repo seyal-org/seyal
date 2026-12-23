@@ -73,6 +73,31 @@ pub(crate) fn parse_chord(s: &str) -> Option<KeyPress> {
     Some(KeyPress { key, mods, text })
 }
 
+/// Whether a key can type into or edit an input line, or send it: decided on the parsed key, not
+/// its spelling (`C-m`, `ctrl+m`, `ctrl+Enter` send a carriage return; `shift+a` types `A`; Alt
+/// adds an Escape before its character). Only keys that move, scroll, cancel or are function keys
+/// are known not to, plus Ctrl-C and Ctrl-D; everything else counts as editing.
+pub(crate) fn key_edits_input(press: &KeyPress) -> bool {
+    let plain = !press.mods.ctrl && !press.mods.logo;
+    match press.key {
+        Key::Up
+        | Key::Down
+        | Key::Left
+        | Key::Right
+        | Key::Home
+        | Key::End
+        | Key::PageUp
+        | Key::PageDown
+        | Key::Escape
+        | Key::Function(_) => false,
+        Key::Char(c) if press.mods.ctrl && !press.mods.alt => !matches!(c.to_ascii_lowercase(), 'c' | 'd'),
+        _ => {
+            let _ = plain;
+            true
+        }
+    }
+}
+
 impl Runtime {
     pub(crate) fn ops_call(self: &Arc<Self>, m: &str, p: &Value) -> Option<CallResult> {
         Some(match m {
@@ -191,18 +216,6 @@ impl Runtime {
         if keys.is_empty() || keys.len() > MAX_KEYS {
             return Err(err("invalid_params", format!("1..={MAX_KEYS} keys")));
         }
-        // Keys that type or submit would merge with, or send, a person's unsent draft. Keys that
-        // answer a dialog (the agent is blocked) or only move are not held.
-        let types = keys.iter().filter_map(|k| k.as_str()).any(|k| {
-            let k = k.to_lowercase();
-            k == "enter" || k == "return" || k == "space" || k.chars().count() == 1
-        });
-        if types && !force && v["state"] != "blocked" && self.draft_present(name, &sid, true)? {
-            return Err(err(
-                "person_draft",
-                "a person has an unsent draft in this agent's input; no key was sent",
-            ));
-        }
         let mut chords = vec![];
         for k in keys {
             let s = k
@@ -211,6 +224,18 @@ impl Runtime {
             chords.push(
                 parse_chord(s).ok_or_else(|| err("invalid_params", format!("unknown key {s}")))?,
             );
+        }
+        // Keys that type, edit or send the line would merge with, or send, a person's unsent
+        // draft. Keys that answer a dialog (the agent is blocked) or only move are not held.
+        if chords.iter().any(key_edits_input)
+            && !force
+            && v["state"] != "blocked"
+            && self.draft_present(name, &sid, true)?
+        {
+            return Err(err(
+                "person_draft",
+                "a person has an unsent draft in this agent's input; no key was sent",
+            ));
         }
         let changed = self.send_chords(&sid, &chords)?;
         Ok(
@@ -280,11 +305,7 @@ impl Runtime {
         // The screen, not the keystroke fallback: with the cursor showing, an input line with text
         // that the prompt on screen is not itself showing is a person's draft, and Enter would
         // send it. (A hidden cursor leaves menu rows that start with a mark indistinguishable.)
-        if !force
-            && let Ok(Some((crate::agents::manifest::Draft::Present, row))) =
-                self.input_line_text(name, &sid)
-            && !det.evidence.iter().any(|e| e.contains(row.as_str()))
-        {
+        if !force && self.draft_beside_dialog(name, &sid, &det.evidence) {
             return Err(err(
                 "person_draft",
                 "a person has an unsent draft in this agent's input; no key was sent",

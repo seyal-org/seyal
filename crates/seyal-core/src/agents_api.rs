@@ -272,26 +272,30 @@ impl Runtime {
         })
     }
 
-    /// The verdict of the agent's screen alone, with the text on its input line, when the cursor
-    /// is on that line.
-    pub(crate) fn input_line_text(
+    /// Whether the agent's screen shows a person's draft on the input line under the cursor that
+    /// is not the dialog's own row (`evidence`): answering would then send the draft with Enter.
+    /// The screen alone decides, not the keystroke fallback.
+    pub(crate) fn draft_beside_dialog(
         &self,
         name: &str,
         session: &str,
-    ) -> Result<Option<(crate::agents::manifest::Draft, String)>, crate::proto::ErrorBody> {
-        let kind = self
-            .agents
-            .locked()
-            .get(name)
-            .map(|a| a.kind.clone())
-            .ok_or_else(|| err("not_found", format!("no agent {name}")))?;
-        let screen = self.get(session)?.snapshot().screen;
-        Ok(self.x_inner(|i| {
-            crate::agents::manifest::cursor_line(
-                &screen,
-                &i.manifest.active.manifest.input_for(&kind),
+        evidence: &[String],
+    ) -> bool {
+        let Some(kind) = self.agents.locked().get(name).map(|a| a.kind.clone()) else {
+            return false;
+        };
+        let Ok(s) = self.get(session) else {
+            return false;
+        };
+        let screen = s.snapshot().screen;
+        self.x_inner(|i| {
+            let profile = i.manifest.active.manifest.input_for(&kind);
+            matches!(
+                crate::agents::manifest::cursor_line(&screen, &profile),
+                Some((crate::agents::manifest::Draft::Present, row))
+                    if !evidence.iter().any(|e| crate::agents::manifest::is_same_row(e, &row, &profile))
             )
-        }))
+        })
     }
 
     /// What the agent's screen says about a person's draft, and whether the person's own keys
@@ -632,6 +636,9 @@ impl Runtime {
             ag.last_state = action_state;
             ag.state_since = now;
         }
+        // A key the person pressed to answer a dialog is not a draft: while the agent is blocked,
+        // and when it stops being so, what the keys suggested is dropped.
+        let was_blocked = ag.last_display_state == State::Blocked;
         let changed = ag.last_display_state != st || ag.last_wait != kind;
         if changed {
             ag.last_display_state = st;
@@ -640,6 +647,11 @@ impl Runtime {
         }
         let since = now.saturating_duration_since(ag.wait_since);
         drop(a);
+        if (was_blocked || st == State::Blocked)
+            && let Ok(session) = self.get(&sid)
+        {
+            session.clear_person_unsent();
+        }
         let wait = wait.map(|w| w.to_json(since.as_millis() as u64));
         if changed || turn_finished {
             let mut event =
