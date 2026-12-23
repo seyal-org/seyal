@@ -732,4 +732,18 @@ mod tests {
             .is_ok()
         );
     }
+
+    #[test]
+    fn core_health_gives_a_restricted_caller_no_panic_text() {
+        // HND-01
+        let rt = Runtime::new();
+        crate::runtime::state::contain(&rt, "test place", || panic!("private repo text"));
+        let person = rt.call("core.health", json!({})).unwrap();
+        assert!(person.to_string().contains("private repo text"));
+        let mut c = Caller::full();
+        c.sessions = Some(vec![]);
+        let seen = with_caller(Some(c), || rt.call("core.health", json!({}))).unwrap();
+        assert!(!seen.to_string().contains("private repo text"), "{seen}");
+        assert_eq!(seen["faults"].as_array().map(Vec::len), Some(1));
+    }
 }

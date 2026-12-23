@@ -461,6 +461,21 @@ impl Runtime {
                 // state directory and the stores' subdirectories. Nothing bounds how many pile up;
                 // see docs/recovery.md.
                 let aside = self.quarantined_files();
+                // Panic text and store errors can hold another session's or repository's text, so
+                // a caller that is not the person gets counts and places only (HND-01).
+                let (mut faults, mut failing) = (faults, failing);
+                if !crate::access::acts_for_person(&crate::access::current()) {
+                    for f in faults.iter_mut() {
+                        if let Some(o) = f.as_object_mut() {
+                            o.remove("message");
+                        }
+                    }
+                    for f in failing.iter_mut() {
+                        if let Some(o) = f.as_object_mut() {
+                            o.remove("error");
+                        }
+                    }
+                }
                 let degraded = !faults.is_empty()
                     || !poisoned.is_empty()
                     || !frozen.is_empty()
