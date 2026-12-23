@@ -316,6 +316,10 @@ impl Runtime {
                     });
                 }
             };
+            // A person's unsent draft holds delivery (nothing is typed); after `draft_wait` the
+            // task shows `waiting_for_person` until the draft is sent or cleared.
+            let mut draft_since: Option<std::time::Instant> = None;
+            let mut waiting = false;
             loop {
                 let Some(rt) = weak.upgrade() else { return };
                 if !still_wanted(&rt) {
@@ -324,6 +328,29 @@ impl Runtime {
                 if grant.as_ref().is_some_and(|g| !rt.grant_alive(g)) {
                     mark(&rt, "undelivered", "refused");
                     return;
+                }
+                let draft = rt.draft_present(&agent, &session, true).unwrap_or(false);
+                if draft {
+                    let since = *draft_since.get_or_insert_with(std::time::Instant::now);
+                    // Shown before the deadline, so a short deadline still reports the wait.
+                    let limit = Duration::from_secs(
+                        (rt.setting_int("agent.draft_wait_secs").max(1) as u64)
+                            .min((secs / 2).max(1)),
+                    );
+                    if !waiting && since.elapsed() >= limit {
+                        waiting = true;
+                        mark(&rt, "queued", "waiting_for_person");
+                        rt.emit(
+                            "agent.waiting_for_person",
+                            json!({"task": task, "agent": agent, "reason": "person_draft"}),
+                        );
+                    }
+                } else {
+                    draft_since = None;
+                    if waiting {
+                        waiting = false;
+                        mark(&rt, "queued", "queued");
+                    }
                 }
                 let idle = match rt.x_state_in_session(&agent, Some(&session)) {
                     Ok((view, _)) => crate::agents::ready(&view),
@@ -338,7 +365,9 @@ impl Runtime {
                     .ok()
                     .and_then(|s| s.human_idle())
                     .is_some_and(|d| d < HUMAN_GRACE);
-                if idle && !human_busy {
+                // A draft is checked before the claim, so the task never shows `delivering`
+                // while a person's text is in the way.
+                if idle && !human_busy && !draft {
                     if !claim(&rt) {
                         return;
                     }
@@ -361,10 +390,13 @@ impl Runtime {
                             if super::transient_state_error(&e)
                                 || matches!(
                                     e.code.as_str(),
-                                    "human_active" | "blocked" | "not_ready"
+                                    "human_active" | "person_draft" | "blocked" | "not_ready"
                                 ) =>
                         {
-                            unclaim(&rt)
+                            unclaim(&rt);
+                            if waiting {
+                                mark(&rt, "queued", "waiting_for_person");
+                            }
                         }
                         Err(e) if matches!(e.code.as_str(), "agent_replaced" | "not_found") => {
                             mark(&rt, "undelivered", "agent_gone");
@@ -377,10 +409,13 @@ impl Runtime {
                     }
                 }
                 if std::time::Instant::now() >= end {
-                    mark(&rt, "undelivered", "timed_out");
+                    // The text was never typed. A person's draft is the reason when one was in
+                    // the way, so the orchestrator and the person are told the true cause.
+                    let why = if draft { "person_draft" } else { "timed_out" };
+                    mark(&rt, "undelivered", why);
                     rt.emit(
                         "agent.handover_undelivered",
-                        json!({"task": task, "agent": agent}),
+                        json!({"task": task, "agent": agent, "reason": why}),
                     );
                     return;
                 }

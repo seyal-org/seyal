@@ -28,7 +28,7 @@ pub(crate) mod project;
 pub(crate) const SPECS: &[ActionSpec] = &[
     ActionSpec {
         name: "panel.state",
-        description: "Rows for panes in workspace and tab order, the focused pane, and activity. Each row may have a foreground process label and a separate lifecycle status with a source. processes:false skips process-table inspection; by default background processes are included while the sidebar is shown",
+        description: "Rows for panes in workspace and tab order, the focused pane, and activity. Each row may have a foreground process label and a separate lifecycle status with a source. A row's title_source says where its title came from: manual (set by a person), program (set by the running program) or none (no title was set; title is then the pane id). An agent on a row carries its kind. processes:false skips process-table inspection; by default background processes are included while the sidebar is shown",
         scope: "read",
         params: "{processes?}",
     },
@@ -318,12 +318,12 @@ impl Runtime {
                 .map(|n| n.to_string_lossy().into_owned());
             let pane_agent = agents_by_location.get(&(pane.as_str(), sid)).copied();
             let agent = pane_agent.map(|a| {
-                json!({"agent": a["agent"], "state": a["state"], "source": a["source"],
+                json!({"agent": a["agent"], "kind": a["kind"], "state": a["state"], "source": a["source"],
                     "message": a["reported_message"], "state_secs": a["state_secs"], "wait": a["wait"]})
             });
             let mut row = json!({"pane": pane, "session": t["session"], "workspace": workspace,
                 "tab": tab_id, "tab_name": tab_name,
-                "title": t["title"], "cwd": cwd, "folder": folder,
+                "title": t["title"], "title_source": t["source"], "cwd": cwd, "folder": folder,
                 "repo": repo.as_ref().map(|(r, _)| r.display().to_string()),
                 "project": project.as_ref().map(|p| p.display().to_string()),
                 "branch": repo.as_ref().map(|(_, b)| b), "focused": focus.as_deref() == Some(pane.as_str()),

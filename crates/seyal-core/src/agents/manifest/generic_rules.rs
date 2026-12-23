@@ -2,7 +2,7 @@
 //! them after its own rules unless its entry replaces one (a rule with the same `id`) or drops it
 //! (`drop_rules`); a loaded `generic` entry adds, replaces or drops them for every kind.
 
-use super::{Rule, r};
+use super::{InputProfile, Rule, r};
 
 /// Sign-in, setup and press-a-key screens: blocked, with no keys (`agent.answer` never types a
 /// password or picks a setting; answer them in the pane).
@@ -73,7 +73,24 @@ pub(super) fn rules() -> Vec<Rule> {
             &["Enter"],
             &["Escape"],
         ),
-        r("approve", "blocked", &["approve"], &["Enter"], &["Escape"]),
+        // Not the bare word: output that talks about approving (a review, a changelog) is not a
+        // pending approval (#374). The id stays: a manifest may name it in `drop_rules`.
+        r("approve", "blocked", &["approve?"], &["Enter"], &["Escape"]),
+        // Prompts the bare word used to catch; not from a recorded screen of a current release.
+        r(
+            "approve-exact-command",
+            "blocked",
+            &["approve this exact command"],
+            &["Enter"],
+            &["Escape"],
+        ),
+        r(
+            "allow-command",
+            "blocked",
+            &["allow command?"],
+            &["Enter"],
+            &["Escape"],
+        ),
         r(
             "confirm",
             "blocked",
@@ -132,4 +149,15 @@ pub(super) fn rules() -> Vec<Rule> {
         ..r("prompt-mark", "idle", &[], &[], &[])
     });
     rules
+}
+
+/// The shared input profile: the prompt marks the rules above read, the box borders full-screen
+/// agents draw, and the placeholder some of them show in an empty box.
+pub(super) fn input() -> InputProfile {
+    let own = |l: &[&str]| l.iter().map(|s| s.to_string()).collect();
+    InputProfile {
+        marks: PROMPT_MARKS.map(String::from).to_vec(),
+        borders: own(&["│", "┃", "|"]),
+        placeholders: own(&["try \""]),
+    }
 }

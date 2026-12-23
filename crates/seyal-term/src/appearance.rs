@@ -46,6 +46,16 @@ impl Status {
         }
     }
 
+    /// The short word a state tag shows on a row or a tab: what needs the person says so, and
+    /// background work is one word, so no tag is ever wider than the row can give it.
+    pub(super) fn tag(self) -> String {
+        match self {
+            Self::Approval => "Needs you".to_owned(),
+            Self::Background(_) => "Background".to_owned(),
+            other => other.word().to_owned(),
+        }
+    }
+
     pub(super) fn word(self) -> &'static str {
         match self {
             Self::Working => "Working",

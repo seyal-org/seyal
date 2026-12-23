@@ -62,7 +62,8 @@ pub(crate) struct TaskExt {
     pub results: Vec<String>,
 }
 
-/// Who awaits what, for the deadlock refusal, plus the approval grants and decisions.
+/// Who awaits what, for the deadlock refusal. Approval grants, routes and decisions (AGT-069)
+/// live in `Inner.approvals` (`agents/approval.rs`), not here.
 #[derive(Default)]
 pub(crate) struct OrchState {
     /// (await id, who awaits, which tasks).

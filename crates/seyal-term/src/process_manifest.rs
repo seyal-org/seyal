@@ -360,7 +360,7 @@ mod tests {
         assert_eq!(manifest.lookup("cargo").unwrap().glyph, "build");
         assert_eq!(manifest.lookup("tail").unwrap().glyph, "logs");
         assert_eq!(manifest.lookup("hyperfine").unwrap().glyph, "bench");
-        assert_eq!(manifest.lookup("claude").unwrap().glyph, "agent");
+        assert_eq!(manifest.lookup("claude").unwrap().glyph, "arch");
         assert!(manifest.lookup("no-such-tool").is_none());
     }
 

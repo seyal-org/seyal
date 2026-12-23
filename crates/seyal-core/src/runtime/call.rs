@@ -343,12 +343,24 @@ impl Runtime {
             }
             "session.send_text" => {
                 let a: Text = params(p)?;
+                self.guard_session_input(&a.session)?;
                 self.get(&a.session)?.write_raw(a.text.into_bytes());
                 Ok(Value::Null)
             }
             "session.type_text" => {
                 let a: Text = params(p)?;
-                self.get(&a.session)?.type_text(a.text);
+                self.guard_session_input(&a.session)?;
+                let s = self.get(&a.session)?;
+                // A token or grant is automation: its text is not a person typing.
+                if automated_caller() {
+                    s.write_raw(a.text.into_bytes());
+                } else {
+                    s.type_text(a.text);
+                    // After the write: the key never waits for this.
+                    if self.session_shows_dialog(&a.session) {
+                        s.clear_person_unsent();
+                    }
+                }
                 Ok(Value::Null)
             }
             "session.insert_path" => {
@@ -369,7 +381,13 @@ impl Runtime {
             }
             "session.paste" => {
                 let a: Text = params(p)?;
-                self.get(&a.session)?.paste(a.text);
+                self.guard_session_input(&a.session)?;
+                let s = self.get(&a.session)?;
+                if automated_caller() {
+                    s.paste_automated(a.text);
+                } else {
+                    s.paste(a.text);
+                }
                 Ok(Value::Null)
             }
             "session.paste_image" => {
@@ -409,7 +427,7 @@ impl Runtime {
                     },
                     _ => None,
                 };
-                self.get(&a.session)?.key(KeyPress {
+                let press = KeyPress {
                     key,
                     mods: Mods {
                         shift: a.shift,
@@ -418,7 +436,22 @@ impl Runtime {
                         logo: a.logo,
                     },
                     text,
-                });
+                };
+                let automated = automated_caller();
+                // The parsed key decides, not its name: a carriage return by Ctrl-M, an uppercase
+                // letter by Shift, or an Alt-prefixed character all edit the line.
+                if crate::agents::key_edits_input(&press) {
+                    self.guard_session_input(&a.session)?;
+                }
+                let session = self.get(&a.session)?;
+                if automated {
+                    session.key_automated(press);
+                } else {
+                    session.key(press);
+                    if self.session_shows_dialog(&a.session) {
+                        session.clear_person_unsent();
+                    }
+                }
                 Ok(Value::Null)
             }
             "session.select" => {
@@ -658,4 +691,11 @@ pub(crate) fn call_low(
         ));
     }
     rt.call(action, params)
+}
+
+/// Whether the ambient caller is automation (a token, a grant, a pane's token or anything
+/// without `approve`), whose input is not a person typing.
+fn automated_caller() -> bool {
+    let c = crate::access::current();
+    c.is_grant() || c.restricted() || !c.has("approve")
 }

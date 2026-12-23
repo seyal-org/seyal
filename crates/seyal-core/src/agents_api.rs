@@ -179,6 +179,7 @@ struct AgentReports {
     turn: TurnRecord,
 }
 
+mod draft_guard; // input guard and submit_agent_input
 mod state_evidence;
 pub(crate) use state_evidence::turn_ended;
 use state_evidence::{
@@ -203,53 +204,6 @@ impl Runtime {
             ttl: report_ttl(),
             wait_max: Duration::from_secs(secs),
         }
-    }
-
-    /// Publish the submission record and enqueue input under the occupant lock. Report
-    /// producers can read the stamp once the input has been queued.
-    pub(crate) fn submit_agent_input<T>(
-        &self,
-        name: &str,
-        session: &str,
-        evidence: StateEvidence,
-        typed: Option<&str>,
-        send: impl FnOnce() -> Result<T, crate::proto::ErrorBody>,
-    ) -> Result<(crate::agent::Submission, T), crate::proto::ErrorBody> {
-        let mut agents = self.agents.locked();
-        let agent = agents
-            .get_mut(name)
-            .ok_or_else(|| err("not_found", "agent disappeared"))?;
-        self.check_agent_session(name, &agent.session, Some(session))?;
-        evidence
-            .check_agent(agent)
-            .map_err(|e| err("not_ready", e.message))?;
-        let generation = crate::agent::next_submission_generation()
-            .ok_or_else(|| err("limit", "submission generation exhausted"))?;
-        let screen = self.get(session)?.snapshot().screen;
-        let pending = ReportedWork::new(Instant::now(), live_screen_fingerprint(&screen));
-        let turn = TurnRecord::submitted(&screen_text(&screen), typed);
-        if crate::runtime::lifecycle::cancelled() {
-            return Err(err("not_ready", "caller cancelled before input was sent"));
-        }
-        let result = send()?;
-        self.x_per(name, session, |per| per.report_done = false);
-        agent.submission_generation = generation;
-        agent.submission_report = None;
-        agent.submission_seq = 0;
-        agent.awaiting_reported_idle = false;
-        agent.reported_work = Some(pending);
-        agent.turn_record = turn;
-        agent.completion_emitted = false;
-        if let Some(report) = agent.report.as_mut() {
-            report.set_aside = true;
-        }
-        Ok((
-            crate::agent::Submission {
-                session: session.into(),
-                generation,
-            },
-            result,
-        ))
     }
 
     fn agent_reports(
@@ -519,6 +473,9 @@ impl Runtime {
             ag.last_state = action_state;
             ag.state_since = now;
         }
+        // A key the person pressed to answer a dialog is not a draft: while the agent is blocked,
+        // and when it stops being so, what the keys suggested is dropped.
+        let was_blocked = ag.last_display_state == State::Blocked;
         let changed = ag.last_display_state != st || ag.last_wait != kind;
         if changed {
             ag.last_display_state = st;
@@ -527,6 +484,11 @@ impl Runtime {
         }
         let since = now.saturating_duration_since(ag.wait_since);
         drop(a);
+        if (was_blocked || st == State::Blocked)
+            && let Ok(session) = self.get(&sid)
+        {
+            session.clear_person_unsent();
+        }
         let wait = wait.map(|w| w.to_json(since.as_millis() as u64));
         if changed || turn_finished {
             let mut event =
@@ -609,6 +571,10 @@ impl Runtime {
             evidence,
             submission_settled,
         } = self.sample_agent_state(name, expected)?;
+        // Whether a person has an unsent draft: automated text waits while one is there.
+        let person_draft = with_text
+            .then(|| self.draft_present(name, &sid, false).ok())
+            .flatten();
         let a = self.agents.locked();
         let ag = a
             .get(name)
@@ -616,6 +582,7 @@ impl Runtime {
         self.check_agent_session(name, &ag.session, Some(&sid))?;
         evidence.check_agent(ag)?;
         let mut v = self.agent_view_identity(ag);
+        v["person_draft"] = json!(person_draft);
         v["state"] = json!(st);
         v["source"] = json!(src);
         if let Some(rule) = rule.filter(|_| !exited) {
@@ -745,7 +712,8 @@ impl Runtime {
         if require_ready && state != State::Idle {
             return Err(err("not_ready", "agent has no settled idle prompt"));
         }
-        if !a.force && s.human_idle().is_some_and(|d| d < HUMAN_GRACE) {
+        let force = Self::force_allowed(a.force)?;
+        if !force && s.human_idle().is_some_and(|d| d < HUMAN_GRACE) {
             return Err(err(
                 "human_active",
                 "a person is typing in this session; retry later or pass force",
@@ -777,7 +745,7 @@ impl Runtime {
                     "return to the live screen before submitting",
                 ));
             }
-            let result = self.submit_agent_input(&a.agent, &sid, evidence, Some(&a.text), || {
+            let result = self.submit_agent_input(&a.agent, &sid, evidence, Some(&a.text), force, || {
                 self.x_inner(|inner| {
                     let holder = inner.per.get(&a.agent).filter(|per| per.session == sid)
                         .and_then(|per| per.holder.as_deref());
@@ -787,7 +755,7 @@ impl Runtime {
                         )));
                     }
                     self.while_granted(grant, || {
-                        s.try_submit_prompt(a.text.clone(), evidence.screen_generation, !a.force)
+                        s.try_submit_prompt(a.text.clone(), evidence.screen_generation, !force)
                     })
                     .unwrap_or_else(|| Err(err(
                         "denied",

@@ -24,6 +24,7 @@ use crate::{
     runtime::{CallResult, Runtime, err},
 };
 
+pub(crate) mod approval;
 pub mod attrib;
 pub mod discover;
 pub mod dispatch;
@@ -34,6 +35,7 @@ pub(crate) mod lifecycle;
 pub mod manifest;
 mod meta;
 mod ops;
+pub(crate) use ops::key_edits_input;
 mod orch;
 mod ship;
 pub(crate) mod spawn;
@@ -72,6 +74,8 @@ pub(crate) const NAMES: &[&str] = &[
     "agent.keys",
     "agent.blocked",
     "agent.answer",
+    "agent.grant",
+    "agent.approvals",
     "agent.attach",
     "agent.release",
     "agent.focus",
@@ -390,6 +394,8 @@ pub(crate) struct Inner {
     pub subagents: crate::activity::Subs,
     /// What the supervisor tick last looked at per agent; unchanged agents are not sampled again.
     pub observed: HashMap<String, crate::activity::Obs>,
+    /// Approval routing of child agents' prompts: grants, open routes, decisions (AGT-069).
+    pub approvals: approval::Routes,
 }
 
 #[derive(Default)]
@@ -430,6 +436,7 @@ impl Runtime {
     pub(crate) fn x_view(self: &Arc<Self>, name: &str) -> CallResult {
         let mut view = self.agent_json(name, true, None)?;
         self.add_reported_turn(name, &mut view);
+        self.add_blocked_request(&mut view);
         Ok(view)
     }
 
@@ -447,6 +454,7 @@ impl Runtime {
     ) -> Result<(Value, StateEvidence), ErrorBody> {
         let (mut v, evidence) = self.agent_json_with_evidence(name, true, expected)?;
         self.add_reported_turn(name, &mut v);
+        self.add_blocked_request(&mut v);
         Ok((v, evidence))
     }
 
@@ -760,8 +768,22 @@ impl Runtime {
         Ok(())
     }
 
+    /// Whether `force` (accept merging into a person's text) is honoured: only for a person. A
+    /// token, an MCP grant or a pane's own token is automation and gets `denied`.
+    pub(crate) fn force_allowed(force: bool) -> Result<bool, ErrorBody> {
+        let caller = crate::access::current();
+        if force && (caller.is_grant() || caller.restricted() || !caller.has("approve")) {
+            return Err(err(
+                "denied",
+                "force merges text into a person's draft and is only for a person (it needs the approve scope)",
+            ));
+        }
+        Ok(force)
+    }
+
     /// Refuses to type over a person's draft unless forced.
     pub(crate) fn x_human_check(&self, sid: &str, force: bool) -> Result<(), ErrorBody> {
+        let force = Self::force_allowed(force)?;
         let s = self.get(sid)?;
         if !force && s.human_idle().is_some_and(|d| d < HUMAN_GRACE) {
             return Err(err(
@@ -847,6 +869,9 @@ impl Runtime {
             return r;
         }
         if let Some(r) = self.meta_call(m, &p) {
+            return r;
+        }
+        if let Some(r) = self.route_call(m, &p) {
             return r;
         }
         if let Some(r) = self.ops_call(m, &p) {

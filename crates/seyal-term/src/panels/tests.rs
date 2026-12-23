@@ -726,7 +726,7 @@ fn busy(agents: usize, bg: usize) -> PanelsState {
         .collect();
     let background: Vec<Value> = (0..bg)
         .map(|i| {
-            json!({"kind": "process", "label": format!("job{i}"), "secs": 5, "pane": "p0",
+            json!({"kind": "process", "label": format!("job{i}"), "secs": 5, "pane": "p0", "agent": "a0",
             "tab": "t1", "workspace": "w1"})
         })
         .collect();
@@ -741,6 +741,7 @@ fn busy(agents: usize, bg: usize) -> PanelsState {
             tab: "t1".into(),
             workspace: "w1".into(),
             title: "t".into(),
+            titled: true,
             folder: "f".into(),
             cwd: None,
             repo: None,
@@ -763,6 +764,8 @@ fn busy(agents: usize, bg: usize) -> PanelsState {
     state
 }
 
+#[path = "tests/sidebar_agent_tests.rs"]
+mod sidebar_agent_tests;
 #[path = "tests/sidebar_tests.rs"]
 mod sidebar_tests;
 

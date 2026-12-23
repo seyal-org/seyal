@@ -222,6 +222,9 @@ pub struct Session {
     pty: Mutex<Pty>,
     /// When a human last typed or pasted (automated `write_raw` does not count).
     human: Mutex<Option<std::time::Instant>>,
+    /// A person typed here and has not sent or cleared it since (seen from their keys). Only a
+    /// fallback for a screen the input profile cannot read; the screen decides where it can.
+    person_unsent: std::sync::atomic::AtomicBool,
     child: Arc<Mutex<Box<dyn Child + Send + Sync>>>,
     /// Termination is owned once under `child`; ChildKiller may signal a cached PID after wait.
     child_termination_owned: std::sync::atomic::AtomicBool,
@@ -461,6 +464,7 @@ impl Session {
             shared,
             pty: Mutex::new(spawned.pty),
             human: Mutex::new(None),
+            person_unsent: std::sync::atomic::AtomicBool::new(false),
             child,
             child_termination_owned: std::sync::atomic::AtomicBool::new(false),
             rejected_drop_disarmed: std::sync::atomic::AtomicBool::new(false),
@@ -563,6 +567,24 @@ impl Session {
 
     pub fn key(&self, press: KeyPress) {
         *self.human.locked() = Some(std::time::Instant::now());
+        // Enter sends the line; Ctrl-C, Ctrl-D and Ctrl-U drop it. Only printable text adds to
+        // it: Escape, arrows, Tab, modifiers and deleting leave what was known as it was.
+        use crate::engine::api::Key;
+        let sets = (!press.mods.ctrl && !press.mods.alt && !press.mods.logo)
+            && (press
+                .text
+                .as_ref()
+                .is_some_and(|t| t.chars().any(|c| !c.is_control()))
+                || matches!(press.key, Key::Char(c) if !c.is_control()));
+        let ends = matches!(press.key, Key::Enter)
+            || (press.mods.ctrl && matches!(press.key, Key::Char('c' | 'd' | 'u')));
+        if sets {
+            self.person_unsent
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+        } else if ends {
+            self.person_unsent
+                .store(false, std::sync::atomic::Ordering::Relaxed);
+        }
         self.send(Msg::Key(press));
     }
     /// A key from automation: encoded like `key` but not counted as a person typing.
@@ -573,6 +595,18 @@ impl Session {
     /// writing into a draft the person is composing.
     pub fn human_idle(&self) -> Option<std::time::Duration> {
         self.human.locked().map(|t| t.elapsed())
+    }
+
+    /// Whether a person typed here and has not sent or cleared it (their keys, not the screen).
+    pub(crate) fn person_unsent(&self) -> bool {
+        self.person_unsent
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// The screen shows no draft, so what the keys suggested no longer holds.
+    pub(crate) fn clear_person_unsent(&self) {
+        self.person_unsent
+            .store(false, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// OS process ids: the child we started and the foreground process group, where known.
@@ -664,10 +698,16 @@ impl Session {
     /// Send committed human text while protecting the current draft from automation.
     pub fn type_text(&self, text: String) {
         *self.human.locked() = Some(std::time::Instant::now());
+        self.person_unsent.store(
+            !text.ends_with(['\r', '\n']),
+            std::sync::atomic::Ordering::Relaxed,
+        );
         self.send(Msg::Raw(text.into_bytes()));
     }
     pub fn paste(&self, text: String) {
         *self.human.locked() = Some(std::time::Instant::now());
+        self.person_unsent
+            .store(true, std::sync::atomic::Ordering::Relaxed);
         self.send(Msg::Paste(text));
     }
     /// A paste that comes from automation: does not count as a person typing.
@@ -719,7 +759,8 @@ impl Session {
                 "terminal changed before input was queued",
             ));
         }
-        self.try_send_screen_update(msg, &mut shared)
+        let sent = self
+            .try_send_screen_update(msg, &mut shared)
             .map_err(|e| match e {
                 mpsc::TrySendError::Full(_) => {
                     crate::runtime::err("busy", "terminal input queue is full")
@@ -727,7 +768,12 @@ impl Session {
                 mpsc::TrySendError::Disconnected(_) => {
                     crate::runtime::err("not_found", "terminal session has ended")
                 }
-            })
+            });
+        if sent.is_ok() {
+            // The line was sent (a forced merge included): no draft is left to protect.
+            self.clear_person_unsent();
+        }
+        sent
     }
     pub fn mouse(&self, event: MouseEvent) {
         self.send(Msg::Mouse(event));

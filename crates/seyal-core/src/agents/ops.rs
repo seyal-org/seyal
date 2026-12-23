@@ -73,6 +73,32 @@ pub(crate) fn parse_chord(s: &str) -> Option<KeyPress> {
     Some(KeyPress { key, mods, text })
 }
 
+/// Whether a key can type into or edit an input line, or send it: decided on the parsed key, not
+/// its spelling (`C-m`, `ctrl+m`, `ctrl+Enter` send a carriage return; `shift+a` types `A`; Alt
+/// adds an Escape before its character). Keys that move, scroll, cancel or are function keys,
+/// Shift+Tab, Ctrl-C (interrupt) and Ctrl-L (redraw) are let through; everything else counts as
+/// editing. Even those can clear or replace a draft in some programs (Escape twice, Ctrl-C, Up
+/// for history); that is documented, not prevented, because they are how automation interrupts.
+pub(crate) fn key_edits_input(press: &KeyPress) -> bool {
+    match press.key {
+        Key::Up
+        | Key::Down
+        | Key::Left
+        | Key::Right
+        | Key::Home
+        | Key::End
+        | Key::PageUp
+        | Key::PageDown
+        | Key::Escape
+        | Key::Function(_) => false,
+        Key::Tab => !press.mods.shift,
+        Key::Char(c) if press.mods.ctrl && !press.mods.alt => {
+            !matches!(c.to_ascii_lowercase(), 'c' | 'l')
+        }
+        _ => true,
+    }
+}
+
 impl Runtime {
     pub(crate) fn ops_call(self: &Arc<Self>, m: &str, p: &Value) -> Option<CallResult> {
         Some(match m {
@@ -138,7 +164,25 @@ impl Runtime {
         })
     }
 
-    fn send_chords(&self, sid: &str, chords: &[KeyPress]) -> Result<bool, crate::proto::ErrorBody> {
+    pub(super) fn send_chords(
+        &self,
+        sid: &str,
+        chords: &[KeyPress],
+    ) -> Result<bool, crate::proto::ErrorBody> {
+        let gen_before = self.queue_chords(sid, chords)?;
+        // Queued is not executed: report whether the program visibly reacted.
+        let after = self
+            .get(sid)?
+            .wait_change(gen_before, Duration::from_millis(400));
+        Ok(after > gen_before)
+    }
+
+    /// Queues the keys and returns at once, with the session's generation before them.
+    pub(super) fn queue_chords(
+        &self,
+        sid: &str,
+        chords: &[KeyPress],
+    ) -> Result<u64, crate::proto::ErrorBody> {
         let s = self.get(sid)?;
         let gen_before = s.generation();
         for k in chords {
@@ -158,16 +202,15 @@ impl Runtime {
                 _ => s.key_automated(k.clone()),
             }
         }
-        // Queued is not executed: report whether the program visibly reacted.
-        let after = s.wait_change(gen_before, Duration::from_millis(400));
-        Ok(after > gen_before)
+        Ok(gen_before)
     }
 
     fn x_keys(self: &Arc<Self>, p: &Value) -> CallResult {
         let name = req_str(p, "agent")?;
         let holder = p["holder"].as_str();
-        let (_, sid) = self.x_guard(name, holder)?;
-        self.x_human_check(&sid, p["force"].as_bool().unwrap_or(false))?;
+        let (v, sid) = self.x_guard(name, holder)?;
+        let force = p["force"].as_bool().unwrap_or(false);
+        self.x_human_check(&sid, force)?;
         let keys = p["keys"]
             .as_array()
             .ok_or_else(|| err("invalid_params", "keys must be a list"))?;
@@ -183,6 +226,27 @@ impl Runtime {
                 parse_chord(s).ok_or_else(|| err("invalid_params", format!("unknown key {s}")))?,
             );
         }
+        // Keys that type, edit or send the line would merge with, or send, a person's unsent
+        // draft. Keys that answer a dialog (the agent is blocked) or only move are not held.
+        let edits = chords.iter().any(key_edits_input) && !force;
+        let blocked = v["state"] == "blocked";
+        let evidence = if edits && blocked {
+            self.dialog_evidence(name, &sid)
+        } else {
+            Vec::new()
+        };
+        if edits
+            && if blocked {
+                self.draft_beside_dialog(name, &sid, &evidence)
+            } else {
+                self.draft_present(name, &sid, true)?
+            }
+        {
+            return Err(err(
+                "person_draft",
+                "a person has an unsent draft in this agent's input; no key was sent",
+            ));
+        }
         let changed = self.send_chords(&sid, &chords)?;
         Ok(
             json!({"agent": name, "queued": chords.len(), "executed": false,
@@ -191,7 +255,7 @@ impl Runtime {
         )
     }
 
-    fn blocked_info(
+    pub(super) fn blocked_info(
         self: &Arc<Self>,
         name: &str,
     ) -> Result<(Value, String, super::manifest::Detection), crate::proto::ErrorBody> {
@@ -216,12 +280,15 @@ impl Runtime {
         Ok(
             json!({"agent": name, "blocked": blocked, "prompt_detected": detected,
             "fingerprint": if detected { json!(det.fingerprint) } else { Value::Null },
-            "rule": det.rule.as_ref().map(|r| json!({"id": r.id, "confidence": r.confidence})),
+            "rule": det.rule.as_ref().map(|r| json!({"id": r.id, "confidence": r.confidence,
+                "digest": r.digest(), "auto": r.auto})),
             "evidence": det.evidence,
             "can_approve": det.rule.as_ref().is_some_and(|r| !r.approve_keys.is_empty()),
             "can_deny": det.rule.as_ref().is_some_and(|r| !r.deny_keys.is_empty()),
             "source": "observed", "inferred": true, "native_screen": native,
-            "how_to_answer": "agent.answer {agent, fingerprint, choice:approve|deny}; never answered automatically"}),
+            "prompt_digest": det.rule.as_ref().map(|r| self.prompt_digest_of(r, v["text"].as_str().unwrap_or("")))
+                .map_or(Value::Null, |d| json!(d)),
+            "how_to_answer": "agent.answer {agent, fingerprint, digest?, choice:approve|deny}; never answered automatically"}),
         )
     }
 
@@ -233,7 +300,7 @@ impl Runtime {
             return Err(err("invalid_params", "choice must be approve or deny"));
         }
         let (v, sid) = self.x_guard(name, p["holder"].as_str())?;
-        let (_, _, det) = self.blocked_info(name)?;
+        let (bv, _, det) = self.blocked_info(name)?;
         if v["state"] != "blocked" || det.state != "blocked" {
             return Err(err("not_blocked", "no approval prompt is showing"));
         }
@@ -243,7 +310,17 @@ impl Runtime {
                 "the prompt on screen is not the one you saw; call agent.blocked again",
             ));
         }
-        self.x_human_check(&sid, p["force"].as_bool().unwrap_or(false))?;
+        let force = p["force"].as_bool().unwrap_or(false);
+        self.x_human_check(&sid, force)?;
+        // The screen, not the keystroke fallback: with the cursor showing, an input line with text
+        // that the prompt on screen is not itself showing is a person's draft, and Enter would
+        // send it. (A hidden cursor leaves menu rows that start with a mark indistinguishable.)
+        if !force && self.draft_beside_dialog(name, &sid, &det.evidence) {
+            return Err(err(
+                "person_draft",
+                "a person has an unsent draft in this agent's input; no key was sent",
+            ));
+        }
         let rule = det.rule.ok_or_else(|| err("no_rule", "no rule matched"))?;
         let keys = if choice == "approve" {
             &rule.approve_keys
@@ -257,8 +334,25 @@ impl Runtime {
             ));
         }
         let chords: Vec<_> = keys.iter().filter_map(|k| parse_chord(k)).collect();
+        // Claims a routed prompt (one answer only) and binds the answer to the full shown text.
+        let (digest, lines, request) = self.route_claim_manual(
+            &sid,
+            bv["text"].as_str().unwrap_or(""),
+            &rule,
+            p["digest"].as_str(),
+        )?;
         let changed = self.send_chords(&sid, &chords)?;
-        let by = p["by"].as_str().unwrap_or("client");
+        let by = &super::approval::who(p["by"].as_str());
+        self.route_note_answer(
+            name,
+            &sid,
+            &digest,
+            &rule.id,
+            &lines,
+            request.as_deref(),
+            choice,
+            Some(by),
+        );
         self.emit(
             "agent.answered",
             json!({"agent": name, "choice": choice, "rule": rule.id, "by": by}),
@@ -318,8 +412,12 @@ impl Runtime {
                 json!({"agent": name, "focused": false, "reason": "no_pane", "marked_seen": false}),
             );
         };
-        // The agent was named by an authorized agent.focus; focusing its pane is that action.
-        crate::access::as_embedding(|| self.call("pane.focus", json!({"pane": pane})))?;
+        // The agent was named by an authorized agent.focus; showing its pane is that action. A
+        // pane in a tab or workspace that is not showing is revealed, so the jump is seen (#374);
+        // one that is showing is only focused, which a repeat does not announce again.
+        let shown = self.model.locked().pane_is_shown(pane);
+        let method = if shown { "pane.focus" } else { "pane.reveal" };
+        crate::access::as_embedding(|| self.call(method, json!({"pane": pane})))?;
         let by = p["client"].as_str().unwrap_or("client").to_string();
         let unread = self.x_per(name, &sid, |per| std::mem::take(&mut per.unread));
         if unread {
