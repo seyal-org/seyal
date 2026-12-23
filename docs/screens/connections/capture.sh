@@ -17,7 +17,7 @@ printf '#!/bin/sh\necho "(scene stub: no ssh runs)"\nexec sleep 600\n' > "$work/
 chmod +x "$work/ssh"
 export SEYAL_SSH="$work/ssh"
 cd "$root"
-for scene in empty many search groups; do
+for scene in empty many search groups transfer; do
   echo "== $scene"
   "$term" --snapshot "$work/last.png" --size 1280x720 --scale 3 \
     --script "docs/screens/connections/$scene.json"
