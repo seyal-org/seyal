@@ -221,6 +221,7 @@ impl Runtime {
             };
             // A person's unsent draft holds delivery (nothing is typed); after `draft_wait` the
             // task shows `waiting_for_person` until the draft is sent or cleared.
+            let mut last_state = String::from("unknown");
             let mut draft_since: Option<std::time::Instant> = None;
             let mut waiting = false;
             loop {
@@ -255,8 +256,16 @@ impl Runtime {
                         mark(&rt, "queued", "queued");
                     }
                 }
+                let mut evidence = None;
                 let idle = match rt.x_state_in_session(&agent, Some(&session)) {
-                    Ok((view, _)) => crate::agents::ready(&view),
+                    Ok((view, _)) => {
+                        evidence = rt.readiness_evidence(&view);
+                        last_state = view["lifecycle_state"]
+                            .as_str()
+                            .unwrap_or("unknown")
+                            .to_string();
+                        evidence.is_some()
+                    }
                     Err(ref e) if super::transient_state_error(e) => false,
                     Err(_) => {
                         mark(&rt, "undelivered", "agent_gone");
@@ -287,6 +296,7 @@ impl Runtime {
                                     if let Some(x) = i.tasks.get_mut(t).and_then(|x| x.ext.as_mut())
                                     {
                                         x.submission = generation;
+                                        x.ready_evidence = evidence.clone();
                                     }
                                 });
                             }
@@ -332,6 +342,15 @@ impl Runtime {
                     // The text was never typed. A person's draft is the reason when one was in
                     // the way, so the orchestrator and the person are told the true cause.
                     let why = if draft { "person_draft" } else { "timed_out" };
+                    if let Some(t) = &task {
+                        // The wait ended at its deadline: say what the agent last showed.
+                        let note = format!("deadline: the agent last read {last_state}");
+                        rt.x_inner(|i| {
+                            if let Some(x) = i.tasks.get_mut(t).and_then(|x| x.ext.as_mut()) {
+                                x.ready_evidence = Some(note);
+                            }
+                        });
+                    }
                     mark(&rt, "undelivered", why);
                     rt.emit(
                         "agent.handover_undelivered",
@@ -359,9 +378,10 @@ impl Runtime {
                         json!({"task": id, "from": t.parent, "to": t.child, "summary": t.summary,
                             "status": t.status, "delivery": t.delivery, "depth": t.depth,
                             "timed_out": t.delivery == "timed_out",
+                            "needs_attention": t.ext.as_ref().and_then(|e| e.attention.as_ref()).map(|a| json!({"kind": a.kind, "reason": a.reason, "since_ms": a.since_ms})),
                             "inferred": t.ext.as_ref().and_then(|e| e.inferred.as_ref()).filter(|_| t.result.is_none())
                                 .map(|x| json!({"text": super::task::bounded(&x.text), "inferred": true, "source": x.source, "untrusted": true, "at_ms": x.at_ms})),
-                            "delivered": super::task::delivered_report(&t.delivery, t.ext.as_ref().and_then(|e| e.delivery_note.as_deref())),
+                            "delivered": super::task::delivered_report(&t.delivery, t.ext.as_ref().and_then(|e| e.delivery_note.as_deref()), t.ext.as_ref().and_then(|e| e.ready_evidence.as_deref())),
                             "age_ms": now_ms().saturating_sub(t.created_ms),
                             "result": t.result.as_ref().map(|(r, at)| json!({"text": r, "at_ms": at, "source": "claimed", "untrusted": true}))}),
                     )

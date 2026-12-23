@@ -44,6 +44,7 @@ pub(crate) mod spawn;
 pub(crate) mod task;
 mod task_budget;
 mod task_limits;
+mod task_ready;
 mod task_shape;
 mod task_store;
 mod task_table;
@@ -1056,6 +1057,7 @@ impl Runtime {
         };
         let start = Instant::now();
         let end = start + Duration::from_millis(timeout_ms);
+        let mut ready_evidence = None;
         loop {
             let snap = s.snapshot();
             let sample = self
@@ -1080,7 +1082,8 @@ impl Runtime {
                 (false, "exited")
             } else if view["lifecycle_state"] == "blocked" {
                 (false, "blocked")
-            } else if ready(&view) {
+            } else if let Some(evidence) = self.readiness_evidence(&view) {
+                ready_evidence = Some(evidence);
                 (true, "settled")
             } else if Instant::now() >= end {
                 (false, "timeout")
@@ -1092,7 +1095,7 @@ impl Runtime {
                 );
                 continue;
             };
-            let mut out = json!({"ready": ready, "reason": reason, "waited_ms": start.elapsed().as_millis() as u64, "source": view["lifecycle_source"]});
+            let mut out = json!({"ready": ready, "reason": reason, "waited_ms": start.elapsed().as_millis() as u64, "source": view["lifecycle_source"], "evidence": ready_evidence});
             if reason == "blocked" {
                 out["prompt"] = view["blocked_prompt"].clone();
             }

@@ -63,7 +63,7 @@ impl Runtime {
                             in_root(t)
                                 && matches!(
                                     t.status.as_str(),
-                                    "reserving" | "waiting" | "queued" | "running" | "blocked" | "cancel_requested"
+                                    "reserving" | "waiting" | "queued" | "running" | "blocked" | "needs_attention" | "cancel_requested"
                                 )
                         })
                         .count();

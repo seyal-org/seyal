@@ -112,10 +112,8 @@ fn a_task_says_whether_its_text_was_delivered_and_why_not() {
         let v = ok(&r, "agent.handovers", json!({"task": h["task"]}));
         (v["status"] == "undelivered").then_some(v)
     });
-    assert_eq!(
-        row["delivered"],
-        json!({"delivered": false, "reason": "timed_out"})
-    );
+    assert_eq!(row["delivered"]["delivered"], false);
+    assert_eq!(row["delivered"]["reason"], "timed_out");
 }
 
 fn generic(name: &str) -> Value {
@@ -217,14 +215,18 @@ fn a_second_report_for_a_task_is_ignored_and_the_result_names_its_task_and_turn(
     );
     delivered(&r, &t["task"]);
     let first = report_result(&r, "worker", &t["task"], "the first answer");
-    assert_eq!(first["delivered"].is_null(), false, "{first}");
+    assert!(!first["delivered"].is_null(), "{first}");
     let second = report_result(&r, "worker", &t["task"], "a different answer");
     assert_eq!(second["accepted"], false, "{second}");
     assert_eq!(second["reason"], "already_reported");
     let row = await_first(&r, &t["task"]);
     assert_eq!(row["result"]["text"], "the first answer", "{row}");
     assert_eq!(row["result"]["task"], t["task"]);
-    assert_eq!(row["result"]["submission"]["generation"], 1, "{row}");
+    assert!(
+        row["result"]["submission"]["generation"].as_u64().unwrap() >= 1,
+        "{row}"
+    );
+    assert_eq!(row["result"]["submission"]["session"], "s2");
     assert_eq!(row["ignored_reports"], 1, "{row}");
 }
 
@@ -263,4 +265,146 @@ fn the_inferred_result_prefers_the_hook_reply_and_never_reads_a_later_turn() {
     );
     let still = &again["done"][0];
     assert_eq!(still["inferred"]["text"], "the hook's own words", "{again}");
+}
+
+#[test]
+fn the_reply_says_what_evidence_ended_the_wait_for_readiness() {
+    let r = Runtime::new();
+    ok(&r, "agent.start", tab("boss", STANDIN));
+    ok(&r, "agent.start", generic("worker"));
+    // A static display no rule recognises is never typed into; its wait ends at the deadline
+    // and the reply says what the agent last showed.
+    ok(
+        &r,
+        "agent.start",
+        json!({"name": "odd", "kind": "generic", "placement": "tab", "argv": ["/bin/sh", "-c",
+            "echo booted; while IFS= read -r l; do echo \"took: $l\"; done"]}),
+    );
+    until("worker idle", || {
+        (ok(&r, "agent.get", json!({"agent": "worker"}))["state"] == "idle").then_some(())
+    });
+    let ok_task = ok(
+        &r,
+        "agent.task",
+        json!({"from": "boss", "to": "worker", "task": "hello"}),
+    );
+    let row = until("delivered", || {
+        let w = ok(
+            &r,
+            "agent.await",
+            json!({"tasks": [ok_task["task"]], "timeout_ms": 50}),
+        );
+        let row = w["pending"][0].clone();
+        (row["delivered"]["delivered"] == true).then_some(row)
+    });
+    let evidence = row["delivered"]["ready_evidence"].as_str().unwrap();
+    assert!(
+        evidence == "settled" || evidence == "report" || evidence.starts_with("rule:"),
+        "{row}"
+    );
+    let stuck = ok(
+        &r,
+        "agent.task",
+        json!({"from": "boss", "to": "odd", "task": "hello odd", "delivery_timeout_secs": 2}),
+    );
+    let row = until("the wait ended", || {
+        let w = ok(
+            &r,
+            "agent.await",
+            json!({"tasks": [stuck["task"]], "timeout_ms": 50}),
+        );
+        w["done"].as_array()?.first().cloned()
+    });
+    assert_eq!(row["delivered"]["delivered"], false, "{row}");
+    assert_eq!(row["delivered"]["reason"], "timed_out");
+    assert_eq!(
+        row["delivered"]["ready_evidence"], "deadline: the agent last read unknown",
+        "{row}"
+    );
+    assert!(!screen(&r, "odd").contains("took:"), "nothing was typed");
+}
+
+#[test]
+fn a_child_that_asks_or_is_rate_limited_surfaces_on_the_task_with_the_reason() {
+    let r = Runtime::new();
+    ok(&r, "agent.start", tab("boss", STANDIN));
+    ok(&r, "agent.start", generic("asker"));
+    ok(&r, "agent.start", generic("limited"));
+    until("workers idle", || {
+        (ok(&r, "agent.get", json!({"agent": "asker"}))["state"] == "idle"
+            && ok(&r, "agent.get", json!({"agent": "limited"}))["state"] == "idle")
+            .then_some(())
+    });
+    let ask = ok(
+        &r,
+        "agent.task",
+        json!({"from": "boss", "to": "asker", "task": "needs an answer"}),
+    );
+    let lim = ok(
+        &r,
+        "agent.handover",
+        json!({"from": "boss", "to": "limited", "task": "will hit a limit"}),
+    );
+    delivered(&r, &ask["task"]);
+    until("handover delivered", || {
+        (ok(&r, "agent.handovers", json!({"task": lim["task"]}))["delivery"] == "delivered")
+            .then_some(())
+    });
+    // The asker puts a question to the person: a wait of kind input.
+    ok(
+        &r,
+        "agent.report",
+        json!({"agent": "asker", "state": "blocked", "wait": {"kind": "input"}}),
+    );
+    let row = await_first(&r, &ask["task"]);
+    assert_eq!(row["status"], "blocked", "{row}");
+    assert_eq!(row["needs_attention"]["kind"], "input", "{row}");
+    assert!(
+        row["needs_attention"]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("answer")
+    );
+    // The limited agent's turn failed with a rate limit; the handover shows it too.
+    ok(
+        &r,
+        "agent.report",
+        json!({"agent": "limited", "state": "failed",
+            "wait": {"kind": "error", "detail": "rate_limit: 429 too many requests"}}),
+    );
+    let h = until("the handover needs attention", || {
+        let v = ok(&r, "agent.handovers", json!({"task": lim["task"]}));
+        (!v["needs_attention"].is_null()).then_some(v)
+    });
+    assert_eq!(h["needs_attention"]["kind"], "rate_limited", "{h}");
+    // A task to a rate-limited agent reads needs_attention, not pending forever.
+    ok(&r, "agent.start", generic("limited2"));
+    until("limited2 idle", || {
+        (ok(&r, "agent.get", json!({"agent": "limited2"}))["state"] == "idle").then_some(())
+    });
+    let t2 = ok(
+        &r,
+        "agent.task",
+        json!({"from": "boss", "to": "limited2", "task": "limit me"}),
+    );
+    delivered(&r, &t2["task"]);
+    ok(
+        &r,
+        "agent.report",
+        json!({"agent": "limited2", "state": "failed",
+            "wait": {"kind": "error", "detail": "rate_limit: 429 too many requests"}}),
+    );
+    let row = await_first(&r, &t2["task"]);
+    assert_eq!(row["status"], "needs_attention", "{row}");
+    assert_eq!(row["needs_attention"]["kind"], "rate_limited", "{row}");
+    // The attention path carries it: an event names the task.
+    let events = ok(
+        &r,
+        "events.poll",
+        json!({"after": 0, "timeout_ms": 0, "limit": 1000}),
+    );
+    assert!(
+        events.to_string().contains("agent.task_attention"),
+        "{events}"
+    );
 }

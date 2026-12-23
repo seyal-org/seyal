@@ -62,12 +62,26 @@ pub(crate) struct TaskExt {
     pub results: Vec<String>,
     /// The error code that refused the text, when delivery ended `refused`.
     pub delivery_note: Option<String>,
+    /// What ended the wait for the agent to be ready (`report`, `rule:<id>`, `settled`, or what
+    /// the agent last showed when the deadline ended it).
+    pub ready_evidence: Option<String>,
+    /// Why the child needs a person right now (a question, an approval, a rate limit).
+    pub attention: Option<Attention>,
     /// The submission generation the text went in under: a result belongs to this turn only.
     pub submission: Option<u64>,
     /// Reports for this task that came after its one result and were ignored.
     pub ignored_reports: u32,
     /// What the system saw when the child's turn settled with no report (never a report).
     pub inferred: Option<Inferred>,
+}
+
+/// A child that cannot go on without a person.
+#[derive(Clone)]
+pub(crate) struct Attention {
+    /// `approval`, `input` or `rate_limited`.
+    pub kind: &'static str,
+    pub reason: String,
+    pub since_ms: u64,
 }
 
 /// A result built from observation, kept apart from what the child reported.
@@ -94,10 +108,17 @@ pub(crate) fn is_terminal(status: &str) -> bool {
 
 /// Whether the text reached the agent, and if not why: `{delivered, reason}`. `delivered` means
 /// the text passed the same submission check as `agent.prompt` and was queued to the terminal.
-pub(super) fn delivered_report(delivery: &str, note: Option<&str>) -> Value {
+pub(super) fn delivered_report(
+    delivery: &str,
+    note: Option<&str>,
+    evidence: Option<&str>,
+) -> Value {
     match delivery {
-        "delivered" => json!({"delivered": true, "reason": null}),
+        "delivered" => json!({"delivered": true, "reason": null, "ready_evidence": evidence}),
         "refused" => json!({"delivered": false, "reason": note.unwrap_or("refused")}),
+        "timed_out" | "person_draft" => {
+            json!({"delivered": false, "reason": delivery, "ready_evidence": evidence})
+        }
         other => json!({"delivered": false, "reason": other}),
     }
 }
@@ -806,6 +827,7 @@ impl Runtime {
             );
             return false;
         }
+        self.track_attention(id, &ext, &view, true);
         if state == "blocked" {
             if status != "blocked" {
                 self.set_status(id, "blocked", None);
@@ -1164,10 +1186,12 @@ impl Runtime {
             "task": id, "status": shown, "from": parent, "to": child, "run": child,
             "summary": summary, "depth": depth, "delivery": delivery,
             "timed_out": delivery == "timed_out" || status == "deadline",
-            "delivered": delivered_report(&delivery, ext.delivery_note.as_deref()),
+            "delivered": delivered_report(&delivery, ext.delivery_note.as_deref(), ext.ready_evidence.as_deref()),
             "result": result.map(|(text, at)| json!({"text": bounded(&text), "source": if ext.source.is_empty() { "result" } else { ext.source.as_str() }, "inferred": !matches!(ext.source.as_str(), "" | "result"), "untrusted": true, "at_ms": at,
                 "task": id, "submission": ext.submission.map(|g| json!({"session": child_session, "generation": g}))})),
             "ignored_reports": ext.ignored_reports,
+            "needs_attention": ext.attention.as_ref().map(|a| json!({"kind": a.kind, "reason": a.reason, "since_ms": a.since_ms,
+                "note": "the person decides; an orchestrator cannot answer a child's question or lift its limit"})),
             "inferred": ext.inferred.as_ref().map(|x| json!({"text": bounded(&x.text), "inferred": true, "source": x.source, "untrusted": true, "at_ms": x.at_ms,
                 "note": "built from what Seyal saw when the turn settled; the agent did not report it"})),
             "verify": ext.verified, "verified": ext.verified.as_ref().map(|v| v["passed"] == true),
@@ -1257,7 +1281,7 @@ impl Runtime {
                 };
                 if is_terminal(&s) {
                     done.push(t.clone());
-                } else if s == "blocked" || self.has_inferred(t) {
+                } else if s == "blocked" || s == "needs_attention" || self.has_inferred(t) {
                     early = true;
                     done.push(t.clone());
                 } else {

@@ -7,9 +7,12 @@
 
 use std::sync::Arc;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
-use super::{now_ms, task::Inferred};
+use super::{
+    now_ms,
+    task::{Attention, Inferred},
+};
 use crate::runtime::Runtime;
 use crate::sync::LockExt;
 
@@ -34,12 +37,87 @@ impl Runtime {
             return true;
         }
         if status == "running"
-            && ext.inferred.is_none()
             && let Ok((view, _)) = self.x_state_in_session(&child, Some(&session))
         {
-            self.note_inferred(id, &child, &session, &ext, &view);
+            self.track_attention(id, &ext, &view, false);
+            if ext.inferred.is_none() {
+                self.note_inferred(id, &child, &session, &ext, &view);
+            }
         }
         false
+    }
+
+    /// Records, and raises once, that the child needs a person: a question or approval (a wait of
+    /// kind input or approval) or a rate limit (a failed turn whose error wait names one). The
+    /// task row shows `needs_attention` with the kind and reason; a task of its own kind also
+    /// reads `needs_attention` for a rate limit (a question keeps its `blocked`). It clears when
+    /// the child goes on. The person is told through the events that already carry it
+    /// (`agent.state` blocked or failed raises the notification and the sidebar mark); the
+    /// task adds `agent.task_attention` and, to an idle orchestrating agent, a one-line notice.
+    pub(super) fn track_attention(
+        self: &Arc<Self>,
+        id: &str,
+        ext: &super::task::TaskExt,
+        view: &Value,
+        own_status: bool,
+    ) {
+        let now = attention_of(view);
+        match (&ext.attention, &now) {
+            (None, None) => {}
+            (Some(a), Some((kind, _))) if a.kind == *kind => {}
+            (Some(_), None) => {
+                self.x_inner(|i| {
+                    if let Some(t) = i.tasks.get_mut(id) {
+                        if let Some(e) = t.ext.as_mut() {
+                            e.attention = None;
+                        }
+                        if own_status && t.status == "needs_attention" {
+                            t.status = "running".into();
+                        }
+                    }
+                });
+                self.persist_task(id);
+            }
+            (_, Some((kind, reason))) => {
+                let (child, parent, parent_session, wake) = self.x_inner(|i| {
+                    i.tasks.get_mut(id).map_or_else(Default::default, |t| {
+                        if let Some(e) = t.ext.as_mut() {
+                            e.attention = Some(Attention {
+                                kind,
+                                reason: reason.clone(),
+                                since_ms: now_ms(),
+                            });
+                        }
+                        if own_status && *kind == "rate_limited" && t.status == "running" {
+                            t.status = "needs_attention".into();
+                        }
+                        (
+                            t.child.clone(),
+                            t.parent.clone(),
+                            t.parent_session.clone(),
+                            t.ext.as_ref().is_some_and(|e| e.wake),
+                        )
+                    })
+                });
+                self.persist_task(id);
+                self.emit(
+                    "agent.task_attention",
+                    json!({"task": id, "agent": child, "kind": kind}),
+                );
+                let live = !parent_session.is_empty()
+                    && self
+                        .agents
+                        .locked()
+                        .get(&parent)
+                        .is_some_and(|a| a.session == parent_session);
+                if wake && live {
+                    let line = format!(
+                        "Seyal: task {id} needs a person ({kind}). Read it with agent.await {{\"tasks\":[\"{id}\"]}}. This notice carries no result text."
+                    );
+                    self.deliver_when_ready(&parent, &parent_session, &line, None, 120);
+                }
+            }
+        }
     }
 
     /// True when the task's turn settled without a report and the system inferred a result.
@@ -138,5 +216,37 @@ impl Runtime {
         let text = view["text"].as_str().unwrap_or("");
         let tail: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
         (tail[tail.len().saturating_sub(40)..].join("\n"), "screen")
+    }
+}
+
+/// Why a person is needed, from one state view: the kind and a short reason.
+fn attention_of(view: &Value) -> Option<(&'static str, String)> {
+    let wait = &view["wait"];
+    // A failed turn reads idle in the lifecycle (the agent can take text again) but `state` keeps
+    // the failure and its error wait; a question or approval is blocked in both.
+    let state = match (view["state"].as_str()?, view["lifecycle_state"].as_str()?) {
+        ("failed", _) => "failed",
+        (_, "blocked") | ("blocked", _) => "blocked",
+        (_, other) => other,
+    };
+    match (state, wait["kind"].as_str()) {
+        ("blocked", Some("approval")) => Some(("approval", "waiting for an approval".into())),
+        ("blocked", _) => Some(("input", "waiting for an answer".into())),
+        ("failed", Some("error")) => {
+            let detail = wait["detail"].as_str().unwrap_or("");
+            let lower = detail.to_lowercase();
+            [
+                "rate_limit",
+                "rate limit",
+                "429",
+                "usage limit",
+                "quota",
+                "too many requests",
+            ]
+            .iter()
+            .any(|m| lower.contains(m))
+            .then(|| ("rate_limited", super::sanitize(detail, 120, false)))
+        }
+        _ => None,
     }
 }
