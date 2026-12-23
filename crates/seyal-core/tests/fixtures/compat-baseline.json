@@ -8406,7 +8406,7 @@
     },
     "more": {
       "file": "more.json",
-      "schema": 1
+      "schema": 2
     },
     "settings": {
       "file": "settings.json",
