@@ -563,16 +563,17 @@ mod tests {
         );
         // A saved rule is opened by its id; the record describes the forward the rule makes.
         let mut prof = crate::remote::profile::Profile::default();
-        prof.forward_rules.push(crate::remote::forward_rules::ForwardRule {
-            id: "r1".into(),
-            kind: crate::remote::forward::Kind::Local,
-            listen_port: 8080,
-            target_host: Some("db".into()),
-            target_port: Some(5432),
-            label: None,
-            auto_start: false,
-            expose: false,
-        });
+        prof.forward_rules
+            .push(crate::remote::forward_rules::ForwardRule {
+                id: "r1".into(),
+                kind: crate::remote::forward::Kind::Local,
+                listen_port: 8080,
+                target_host: Some("db".into()),
+                target_port: Some(5432),
+                label: None,
+                auto_start: false,
+                expose: false,
+            });
         assert_eq!(
             command_of("forward.open", &json!({"rule_id": "r1"}), Some(&prof)),
             "-L 8080:db:5432"
