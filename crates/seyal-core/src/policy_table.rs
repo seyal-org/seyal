@@ -723,11 +723,7 @@ pub(super) const FAMILIES: &[(&str, &[&str])] = &[
     ),
     (
         "open_pane",
-        &[
-            "kube.open_pane",
-            "remote.open_session",
-            "remote.session",
-        ],
+        &["kube.open_pane", "remote.open_session", "remote.session"],
     ),
     ("forward", &["forward.open", "forward.socket", "host.ports"]),
     (
