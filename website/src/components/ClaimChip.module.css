@@ -8,7 +8,9 @@
   background: var(--surface-tray);
   color: var(--text-primary);
   font: 600 0.78rem / 1.4 var(--sans);
-  white-space: nowrap;
+  /* On one line when it fits; wraps inside its box on a narrow screen with large text instead of scrolling the page. */
+  max-width: 100%;
+  overflow-wrap: anywhere;
   --i-work: #82a6ff;
   --i-needs: #ffb246;
   --i-done: #5fd07a;
