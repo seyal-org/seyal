@@ -30,13 +30,13 @@ const walk = (dir) => readdirSync(dir).flatMap((n) => (statSync(join(dir, n)).is
 /** Visible text of a page, with block-level boundaries kept as newlines. Scripts, styles and the Pagefind-less shell are dropped. */
 function textOf(html) {
   return html
-    .replace(/<(script|style|noscript|template)\b[\s\S]*?<\/\1>/gi, ' ')
+    .replace(/<(script|style|noscript|template)\b[\s\S]*?<\/\1[^>]*>/gi, ' ')
     .replace(/<\/(p|li|h[1-6]|div|section|td|th|tr|figcaption|dd|dt|pre)>/gi, '\n')
     .replace(/<[^>]+>/g, ' ')
     .replace(/&nbsp;|&#160;/g, ' ')
-    .replace(/&amp;/g, '&')
     .replace(/&#x27;|&#39;/g, "'")
     .replace(/&quot;/g, '"')
+    .replace(/&amp;/g, '&') // last, so "&amp;quot;" stays "&quot;"
     .replace(/[ \t]+/g, ' ');
 }
 
