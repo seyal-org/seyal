@@ -257,17 +257,17 @@ version = 1
 # extra_args = ""
 
 [packs]
-# on or off: the Review (work items, receipts, artifacts, verification, review comments, shipping, worktrees, checkpoints, git helpers) pack; off refuses its actions and keeps its data. Only a person may change it: the file change is held for approval (one of on, off)
+# Review: work items, receipts, artifacts, verification, review comments, shipping, worktrees, checkpoints and git helpers. on (default) or off. Off refuses every action of the pack with code disabled (detail pack_off), keeps its stored data, and is refused while another pack that is on requires it. Only a person may change it: a caller without scope approve is denied, and a change in the config file is held for approval. packs.list shows each pack's state (one of on, off)
 # review = "on"
-# on or off: the Remote (saved hosts, remote execution and files, port forwards, compose, services) pack; off refuses its actions and keeps its data. Only a person may change it: the file change is held for approval (one of on, off)
+# Remote: saved hosts, remote execution and files, port forwards, compose and services. on (default) or off. Off refuses every action of the pack with code disabled (detail pack_off), keeps its stored data, and is refused while another pack that is on requires it. Only a person may change it: a caller without scope approve is denied, and a change in the config file is held for approval. packs.list shows each pack's state (one of on, off)
 # remote = "on"
-# on or off: the Plugins (plugins, marketplace, skills, bridges, compatibility verbs, blocks, views and plugin actions) pack; off refuses its actions and keeps its data. Only a person may change it: the file change is held for approval (one of on, off)
+# Plugins: plugins, the marketplace, skills, bridges, compatibility verbs, blocks and views, and every plugin-registered action. on (default) or off. Off refuses every action of the pack with code disabled (detail pack_off), keeps its stored data, and is refused while another pack that is on requires it. Only a person may change it: a caller without scope approve is denied, and a change in the config file is held for approval. packs.list shows each pack's state (one of on, off)
 # plugins = "on"
-# on or off: the Teamwork (delegation, handover, results, mail, fan-out, dispatch, tasks, threads, context) pack; off refuses its actions and keeps its data. Only a person may change it: the file change is held for approval (one of on, off)
+# Teamwork: agent-to-agent work (delegation, handover, results, mail, fan-out, dispatch, tasks, threads and context). on (default) or off. Off refuses every action of the pack with code disabled (detail pack_off), keeps its stored data, and is refused while another pack that is on requires it. Only a person may change it: a caller without scope approve is denied, and a change in the config file is held for approval. packs.list shows each pack's state (one of on, off)
 # teamwork = "on"
-# on or off: the Automation (jobs, schedules, scripts, tapes, captures, background work, flows, isolation, tools, job secrets) pack; off refuses its actions and keeps its data. Only a person may change it: the file change is held for approval (one of on, off)
+# Automation: jobs, schedules, scripts, tapes, captures, background work, flows, isolation, tools and job secrets. on (default) or off. Off refuses every action of the pack with code disabled (detail pack_off), keeps its stored data, and is refused while another pack that is on requires it. Only a person may change it: a caller without scope approve is denied, and a change in the config file is held for approval. packs.list shows each pack's state (one of on, off)
 # automation = "on"
-# on or off: the Browser (the agent browser) pack; off refuses its actions and keeps its data. Only a person may change it: the file change is held for approval (one of on, off)
+# Browser: the agent browser (browser.* actions). on (default) or off. Off refuses every action of the pack with code disabled (detail pack_off), keeps its stored data, and is refused while another pack that is on requires it. Only a person may change it: a caller without scope approve is denied, and a change in the config file is held for approval. packs.list shows each pack's state (one of on, off)
 # browser = "on"
 
 [mcp]
