@@ -67,8 +67,8 @@ pub const SPECS: &[ActionSpec] = &[
     ),
     spec(
         "host.check",
-        "Host setup check: reachability, authentication, host trust, remote seyald and protocol compatibility. Installs nothing",
-        "read",
+        "Host setup check: reachability, authentication, host trust, remote seyald and protocol compatibility. Installs nothing. Logs in to the host with the person's ssh identity, so it needs control",
+        "control",
         "{host_id, timeout_ms?}",
     ),
     spec(
@@ -85,8 +85,8 @@ pub const SPECS: &[ActionSpec] = &[
     ),
     spec(
         "host.ports",
-        "Listening TCP ports on a host (ss or lsof); says when neither tool exists",
-        "read",
+        "Listening TCP ports on a host (ss or lsof); says when neither tool exists. Logs in to the host with the person's ssh identity, so it needs control",
+        "control",
         "{host_id, timeout_ms?}",
     ),
     spec(

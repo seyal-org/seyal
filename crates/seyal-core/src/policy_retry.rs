@@ -107,10 +107,8 @@ pub(super) const IDEMPOTENCY: &[(Idempotency, &[&str])] = &[
             "handoff.verify",
             "help",
             "history.get",
-            "host.check",
             "host.discover",
             "host.list",
-            "host.ports",
             "host.status",
             "inbox.list",
             "integration.hook_snippet",
@@ -233,6 +231,8 @@ pub(super) const IDEMPOTENCY: &[(Idempotency, &[&str])] = &[
     (
         Idempotency::Repeatable,
         &[
+            "host.check",
+            "host.ports",
             "activity.seen",
             "agent.focus",
             "agent.label",

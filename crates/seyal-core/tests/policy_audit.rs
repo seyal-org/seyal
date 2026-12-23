@@ -214,8 +214,8 @@ const OBSERVE_REVIEWED: Reviewed = &[
         ],
     ),
     (
-        "host.check, host.ports, host.status: probe a saved host over its own ssh connection with a host_id the gate checks as a target; read-only on the remote (host.status also drops the forward records of a connection the OS reports dead: reconciliation with observed state, nothing a caller chose)",
-        &["host.check", "host.ports", "host.status"],
+        "host.status: probe a saved host over its own ssh connection with a host_id the gate checks as a target; read-only on the remote (host.status also drops the forward records of a connection the OS reports dead: reconciliation with observed state, nothing a caller chose)",
+        &["host.status"],
     ),
     (
         "reads inside an authorized root; with host_id (or hosts/forward_id) the read goes through host.api, which the gate checks again as the caller (needs control) and which is untargeted, so a host-restricted caller is denied",

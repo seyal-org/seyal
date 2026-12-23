@@ -290,13 +290,16 @@ fn the_defaults_change_nothing_but_packs_list_and_the_pack_settings() {
             .iter()
             .find(|a| a["name"] == want["name"])
             .unwrap_or_else(|| panic!("{} was removed or renamed", want["name"]));
-        // EXT-01: an arbitrary argv moved from task to control; the baseline keeps the old value.
-        let scope =
-            if seyal_core::profiles::ARBITRARY_PROGRAM.contains(&want["name"].as_str().unwrap()) {
-                json!("control")
-            } else {
-                want["scope"].clone()
-            };
+        // EXT-01 / EXT-06: an arbitrary argv, and a login to a host with the user's keys, moved
+        // to control; the baseline keeps the old value.
+        let name = want["name"].as_str().unwrap();
+        let scope = if seyal_core::profiles::ARBITRARY_PROGRAM.contains(&name)
+            || ["host.check", "host.ports"].contains(&name)
+        {
+            json!("control")
+        } else {
+            want["scope"].clone()
+        };
         assert_eq!(got["scope"], scope, "{}", want["name"]);
         let params = got["params"].as_str().unwrap_or_default().to_owned();
         let expected = want["params"].as_str().unwrap();

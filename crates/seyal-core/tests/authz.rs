@@ -1314,3 +1314,21 @@ fn arbitrary_program_actions_need_control_and_no_profile_reaches_them() {
         assert_eq!(e.code, "denied", "{n}: {e:?}");
     }
 }
+
+#[test]
+fn host_probes_that_log_in_with_the_users_keys_need_control() {
+    // EXT-06: host.check and host.ports open an ssh login; host.status (a local probe) stays read.
+    let scope = |n: &str| ACTIONS.iter().find(|a| a.name == n).unwrap().scope;
+    assert_eq!(scope("host.check"), "control");
+    assert_eq!(scope("host.ports"), "control");
+    assert_eq!(scope("host.status"), "read");
+    let rt = Runtime::new();
+    let mut c = reader(&[]);
+    c.sessions = None;
+    c.hosts = None;
+    for n in ["host.check", "host.ports"] {
+        let e = access::with_caller(Some(c.clone()), || rt.call(n, json!({"host_id": "h"})))
+            .unwrap_err();
+        assert_eq!(e.code, "denied", "{n}: {e:?}");
+    }
+}
