@@ -226,7 +226,7 @@ pub const REMOTE_COMMANDS: &[RemoteCommand] = &[
     row(
         "host.install_key",
         Session,
-        "ssh-copy-id -i <key.pub> [-p <port>] [-o IdentityFile=<identity>] [-o IdentitiesOnly=yes] [-o ProxyJump=<jump>] <dest>",
+        "ssh-copy-id -i <key.pub> [-F <file>] [-p <port>] [-o IdentityFile=<identity>] [-o IdentitiesOnly=yes] [-o ProxyJump=<jump>] <dest>",
         "only with confirm:true, after the preview showed this command; in a pane, so the password prompt reaches you; adds the key to ~/.ssh/authorized_keys unless it is already there",
     ),
     row(

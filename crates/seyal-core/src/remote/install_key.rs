@@ -78,6 +78,8 @@ fn shell_join(argv: &[String]) -> String {
 /// identity options go through `-o`, so the user's ssh config keeps applying.
 pub fn copy_id_argv(tool: &str, file: &str, p: &Profile) -> Vec<String> {
     let mut argv = vec![tool.to_string(), "-i".into(), file.to_string()];
+    // A host imported from a config file other than the default one needs that file again.
+    argv.extend(ssh::config_args(p));
     if let Some(port) = p.port {
         argv.extend(["-p".into(), port.to_string()]);
     }
@@ -279,6 +281,21 @@ mod tests {
         let c = remote_command("ssh-ed25519 AAAA it's");
         assert!(c.starts_with("sh -c '"));
         assert!(c.ends_with(" seyal 'ssh-ed25519 AAAA it'\\''s'"));
+    }
+
+    #[test]
+    fn an_imported_host_passes_its_config_file_to_the_tool() {
+        let p = Profile {
+            id: "h2".into(),
+            label: "imported".into(),
+            host: "example.test".into(),
+            ssh_alias: Some("web".into()),
+            source: Some("/work/ssh_config".into()),
+            ..Profile::default()
+        };
+        let v = copy_id_argv("ssh-copy-id", "/k/id.pub", &p);
+        assert!(v.windows(2).any(|w| w == ["-F", "/work/ssh_config"]));
+        assert_eq!(v.last().unwrap(), "web");
     }
 
     #[test]
