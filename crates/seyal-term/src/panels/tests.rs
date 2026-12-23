@@ -764,6 +764,8 @@ fn busy(agents: usize, bg: usize) -> PanelsState {
     state
 }
 
+#[path = "tests/sidebar_agent_tests.rs"]
+mod sidebar_agent_tests;
 #[path = "tests/sidebar_tests.rs"]
 mod sidebar_tests;
 
