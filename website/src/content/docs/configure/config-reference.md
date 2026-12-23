@@ -223,6 +223,8 @@ Set these limits in the config file. The development Settings window exposes som
 | `agents.detect_interval_ms` | `1000` | How often Seyal checks for newly started agents. 0 turns automatic detection off. Typical: 1000 ms. |
 | `browser.max_instances` | `4` | How many agent browsers may be open together. Typical: 4. |
 | `jobs.retention_secs` | `3600` | How long a finished job and its log are kept. A job can set its own time. Typical: 1 hour. |
+| `state.backup_days` | `90` | Seyal leaves older copies beside its saved files (for example after an upgrade or when a damaged file is set aside). They are removed after this many days, checked at start and every hour. 0 keeps them for ever. Your saved files are never removed, and Delete my data still removes the copies at once. Once a copy is gone, rolling that file back to it is no longer possible. (Not in release 2026.12.16) |
+| `env.refused_names` | `""` | Variable names a workspace or pane may not set, in addition to the names Seyal always refuses (such as `PATH`, `SEYAL_` names and loader variables). Separate names with commas; end a name with `*` to refuse every name starting with it. It can only add to Seyal's list. An entry that is not a variable name is reported by the config check. (Not in release 2026.12.16) |
 | `mux.minimum_pane_cells` | `8` | A pane cannot be resized below this many columns and rows. Typical: 8. |
 | `remote.stale_secs` | `60` | A remote host not heard from for this long is shown as stale. Typical: 60 seconds. |
 | `term.bell_min_interval_ms` | `1000` | A session announces its bell at most this often. Typical: 1000 ms. |

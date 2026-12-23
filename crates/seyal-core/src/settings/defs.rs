@@ -998,4 +998,16 @@ pub const DEFS: &[Def] = &[
         default: || json!("auto"),
         description: "How to paste images: auto -> file path when the clipboard has an image and no text, path -> file path whenever there is an image, ctrl_v -> never paste an image",
     },
+    Def {
+        key: "state.backup_days",
+        kind: Kind::Int(0, 3650),
+        default: || json!(90),
+        description: "Days Seyal keeps the older copies it leaves beside its saved files (.vN.bak, .corrupt-*, .prev and the pre-split copy) before removing them, at start and every hour. 0 keeps them for ever. The saved files themselves are never removed",
+    },
+    Def {
+        key: "env.refused_names",
+        kind: Kind::Text,
+        default: || json!(""),
+        description: "Environment variable names (comma-separated or JSON array; a trailing * means every name starting with it) that a workspace's env and terminal.pane_env may not set, in addition to the fixed list Seyal always refuses (SEYAL_*, LD_*, DYLD_*, PATH, shell and runtime start-up variables)",
+    },
 ];

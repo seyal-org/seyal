@@ -410,6 +410,95 @@ pub fn read_regular(path: &Path, cap: u64) -> Option<Vec<u8>> {
     Some(buf)
 }
 
+/// Whether `rest` (what follows `<file>.`) names a copy Seyal keeps beside a store file:
+/// `v<N>.bak`, `corrupt-*` or `prev`. The one definition both [`remove_copies`] and
+/// [`sweep_expired_copies`] use.
+fn is_copy_suffix(rest: &str) -> bool {
+    let backup = rest
+        .strip_prefix('v')
+        .and_then(|r| r.strip_suffix(".bak"))
+        .is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()));
+    backup || rest.starts_with("corrupt-") || rest == "prev"
+}
+
+/// The name of the kept copy of the single `more.json` before the store was split.
+const PRE_SPLIT_SUFFIX: &str = "pre-split";
+
+/// How far below the state directory [`sweep_expired_copies`] looks (`ext/`, `more/`, `work/`).
+const SWEEP_DEPTH: u32 = 3;
+
+/// Removes, under `dir` (the state directory), the older copies Seyal keeps beside its store files
+/// once they are more than `days` old at `now`: `<store>.json.v<N>.bak`, `.corrupt-*`, `.prev` and
+/// `.pre-split`. The single owner of expiry; `privacy.delete` removes them at once with
+/// [`remove_copies`]. `days` 0 means never. Only regular files named after a `.json` store are
+/// touched, never the store itself and never a copy that is younger. A copy's age is its
+/// modification time, except `.corrupt-<secs>-<n>`, which carries the time it was set aside (the
+/// file keeps the time of its content). Returns how many were removed; a failure to remove one
+/// leaves it for the next sweep.
+pub fn sweep_expired_copies(dir: &Path, days: u64, now: std::time::SystemTime) -> usize {
+    if days == 0 {
+        return 0;
+    }
+    let Some(max_age) = days.checked_mul(86_400).map(std::time::Duration::from_secs) else {
+        return 0;
+    };
+    sweep_level(dir, max_age, now, SWEEP_DEPTH)
+}
+
+fn sweep_level(
+    dir: &Path,
+    max_age: std::time::Duration,
+    now: std::time::SystemTime,
+    depth: u32,
+) -> usize {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    let mut removed = 0;
+    for e in entries.flatten().take(4096) {
+        let Ok(meta) = std::fs::symlink_metadata(e.path()) else {
+            continue;
+        };
+        if meta.is_dir() {
+            if depth > 0 {
+                removed += sweep_level(&e.path(), max_age, now, depth - 1);
+            }
+            continue;
+        }
+        let Some(name) = e.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        if !meta.is_file() || !is_expirable_copy(&name) {
+            continue;
+        }
+        let aside = name
+            .rsplit_once(".corrupt-")
+            .and_then(|(_, r)| r.split('-').next())
+            .and_then(|secs| secs.parse::<u64>().ok())
+            .map(|secs| std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs));
+        let Some(stamp) = aside.or_else(|| meta.modified().ok()) else {
+            continue;
+        };
+        // A stamp in the future (a clock set back) is young, never expired.
+        if now.duration_since(stamp).is_ok_and(|age| age > max_age)
+            && std::fs::remove_file(e.path()).is_ok()
+        {
+            removed += 1;
+        }
+    }
+    removed
+}
+
+/// `<base>.json.<copy suffix>` with a non-empty base.
+fn is_expirable_copy(name: &str) -> bool {
+    name.match_indices('.').any(|(i, _)| {
+        let (base, rest) = (&name[..i], &name[i + 1..]);
+        base.len() > ".json".len()
+            && base.ends_with(".json")
+            && (is_copy_suffix(rest) || rest == PRE_SPLIT_SUFFIX)
+    })
+}
+
 /// Removes the copies Seyal keeps beside a store file: schema backups (`<file>.v<N>.bak`), files
 /// set aside as corrupt (`<file>.corrupt-*`) and the last-good snapshot (`<file>.prev`), for a
 /// deletion that must not leave the old content behind. Returns the first failure, after trying
@@ -431,11 +520,7 @@ pub fn remove_copies(path: &Path) -> std::io::Result<usize> {
         else {
             continue;
         };
-        let backup = rest
-            .strip_prefix('v')
-            .and_then(|r| r.strip_suffix(".bak"))
-            .is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()));
-        if backup || rest.starts_with("corrupt-") || rest == "prev" {
+        if is_copy_suffix(rest) {
             match std::fs::remove_file(e.path()) {
                 Ok(()) => n += 1,
                 Err(err) => first = first.or(Some(err)),
@@ -530,5 +615,155 @@ mod secret_tests {
         assert_eq!(e.code, "internal", "{}", e.message);
         assert!(e.message.contains("randomness"), "{}", e.message);
         let _ = rt.shutdown(std::time::Duration::from_secs(1));
+    }
+}
+
+#[cfg(test)]
+mod expiry_tests {
+    use std::time::{Duration, SystemTime};
+
+    const DAY: u64 = 86_400;
+
+    /// A file whose modification time is `age_days` before `now`.
+    fn aged(dir: &std::path::Path, name: &str, now: SystemTime, age_days: u64) {
+        let f = std::fs::File::create(dir.join(name)).unwrap();
+        f.set_modified(now - Duration::from_secs(age_days * DAY))
+            .unwrap();
+    }
+
+    fn names(dir: &std::path::Path) -> Vec<String> {
+        let mut v: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn expired_copies_go_young_ones_and_the_live_files_stay() {
+        let d = crate::test_support::unique_dir("expiry");
+        let now = SystemTime::now();
+        for (n, age) in [
+            ("layout.json", 400),
+            ("layout.json.v0.bak", 91),
+            ("layout.json.prev", 91),
+            ("more.json.pre-split", 91),
+            ("keybindings.json.v2.bak", 89),
+            ("more.json.pre-split.keep", 400),
+            ("notes.txt.prev", 400),
+            ("settings.json.v1.bak", 10),
+        ] {
+            aged(&d, n, now, age);
+        }
+        // Set aside 100 days ago, content older still; and one set aside just now.
+        let old = now
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            - 100 * DAY;
+        aged(&d, &format!("layout.json.corrupt-{old}-0"), now, 400);
+        let new = now
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        aged(&d, &format!("layout.json.corrupt-{new}-0"), now, 400);
+        let removed = super::sweep_expired_copies(&d, 90, now);
+        assert_eq!(removed, 4, "{:?}", names(&d));
+        let left = names(&d);
+        assert!(
+            left.contains(&"layout.json".to_owned()),
+            "live store: {left:?}"
+        );
+        assert!(
+            left.contains(&"keybindings.json.v2.bak".to_owned()),
+            "{left:?}"
+        );
+        assert!(
+            left.contains(&"settings.json.v1.bak".to_owned()),
+            "{left:?}"
+        );
+        assert!(
+            left.contains(&"notes.txt.prev".to_owned()),
+            "not a store: {left:?}"
+        );
+        assert!(
+            left.contains(&"more.json.pre-split.keep".to_owned()),
+            "{left:?}"
+        );
+        assert!(
+            left.contains(&format!("layout.json.corrupt-{new}-0")),
+            "{left:?}"
+        );
+        assert!(
+            !left.contains(&format!("layout.json.corrupt-{old}-0")),
+            "{left:?}"
+        );
+        assert!(
+            !left.contains(&"more.json.pre-split".to_owned()),
+            "{left:?}"
+        );
+    }
+
+    #[test]
+    fn a_younger_pre_split_copy_is_kept_and_zero_days_keeps_everything() {
+        let d = crate::test_support::unique_dir("expiry");
+        let now = SystemTime::now();
+        aged(&d, "more.json.pre-split", now, 30);
+        aged(&d, "layout.json.v0.bak", now, 3000);
+        assert_eq!(super::sweep_expired_copies(&d, 90, now), 1);
+        assert!(d.join("more.json.pre-split").exists());
+        aged(&d, "layout.json.v0.bak", now, 3000);
+        assert_eq!(super::sweep_expired_copies(&d, 0, now), 0);
+        assert!(d.join("layout.json.v0.bak").exists());
+    }
+
+    #[test]
+    fn subdirectories_are_swept_and_a_symlink_is_never_followed() {
+        let d = crate::test_support::unique_dir("expiry");
+        let now = SystemTime::now();
+        std::fs::create_dir(d.join("ext")).unwrap();
+        aged(&d.join("ext"), "tokens.json.prev", now, 200);
+        let outside = crate::test_support::unique_dir("expiry-outside");
+        aged(&outside, "x.json.prev", now, 200);
+        std::os::unix::fs::symlink(&outside, d.join("link")).unwrap();
+        std::os::unix::fs::symlink(outside.join("x.json.prev"), d.join("y.json.prev")).unwrap();
+        assert_eq!(super::sweep_expired_copies(&d, 90, now), 1);
+        assert!(outside.join("x.json.prev").exists());
+        assert!(d.join("y.json.prev").symlink_metadata().is_ok());
+    }
+
+    #[test]
+    fn the_runtime_sweeps_at_start_by_state_backup_days_and_zero_keeps_all() {
+        let d = crate::test_support::unique_dir("expiry-runtime");
+        let now = SystemTime::now();
+        aged(&d, "layout.json.v0.bak", now, 100);
+        aged(&d, "layout.json.prev", now, 20);
+        aged(&d, "more.json.pre-split", now, 100);
+        let rt = crate::runtime::Runtime::try_with_state(Some(d.join("layout.json"))).unwrap();
+        let left = names(&d);
+        assert!(!left.contains(&"layout.json.v0.bak".to_owned()), "{left:?}");
+        assert!(
+            !left.contains(&"more.json.pre-split".to_owned()),
+            "{left:?}"
+        );
+        assert!(left.contains(&"layout.json.prev".to_owned()), "{left:?}");
+        // 1 day: the 20 day old copy goes. 0: nothing ever goes.
+        aged(&d, "layout.json.v1.bak", now, 3000);
+        rt.call(
+            "settings.set",
+            serde_json::json!({"key": "state.backup_days", "value": 0}),
+        )
+        .unwrap();
+        assert_eq!(rt.sweep_expired_copies(), 0);
+        assert!(d.join("layout.json.v1.bak").exists());
+        rt.call(
+            "settings.set",
+            serde_json::json!({"key": "state.backup_days", "value": 1}),
+        )
+        .unwrap();
+        assert_eq!(rt.sweep_expired_copies(), 2, "{:?}", names(&d));
+        let _ = rt.shutdown(Duration::from_secs(1));
     }
 }

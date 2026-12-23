@@ -118,6 +118,22 @@ pub(crate) fn validate(d: &Def, v: &Value) -> Result<(), String> {
             return Err(format!("keys.prefix: {}", bad.join("; ")));
         }
     }
+    if d.key == "env.refused_names"
+        && let Some(text) = v.as_str()
+    {
+        let (ok, bad) = crate::childenv::parse_refused_extra(text);
+        if let Some(b) = bad.first() {
+            return Err(format!(
+                "env.refused_names: {b:?} is not a variable name (letters, digits and _, not starting with a digit, optionally ending in *)"
+            ));
+        }
+        if ok.len() > crate::childenv::MAX_EXTRA_REFUSED {
+            return Err(format!(
+                "env.refused_names: at most {} entries",
+                crate::childenv::MAX_EXTRA_REFUSED
+            ));
+        }
+    }
     if d.key == "palette.favorites"
         && let Some(text) = v.as_str()
     {

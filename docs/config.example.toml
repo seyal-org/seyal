@@ -401,3 +401,11 @@ version = 1
 [shell]
 # Shell to start (empty: login shell) (text)
 # program = ""
+
+[state]
+# Days Seyal keeps the older copies it leaves beside its saved files (.vN.bak, .corrupt-*, .prev and the pre-split copy) before removing them, at start and every hour. 0 keeps them for ever. The saved files themselves are never removed (whole number 0 to 3650)
+# backup_days = 90
+
+[env]
+# Environment variable names (comma-separated or JSON array; a trailing * means every name starting with it) that a workspace's env and terminal.pane_env may not set, in addition to the fixed list Seyal always refuses (SEYAL_*, LD_*, DYLD_*, PATH, shell and runtime start-up variables) (text)
+# refused_names = ""

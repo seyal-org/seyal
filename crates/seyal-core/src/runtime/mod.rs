@@ -597,6 +597,7 @@ impl Runtime {
             if claimed {
                 crate::agents::sweep_report_dir(d);
             }
+            rt.sweep_expired_copies();
             // Before any task id is handed out, so a new task never reuses a finished one's. Only
             // the owner of the directory reads it back as its own (and later writes it).
             if claimed {
@@ -664,6 +665,12 @@ impl Runtime {
                 }
             });
             runtime.supervisor_pass("retry failed saves", || runtime.retry_failed_saves());
+        }
+        // Hourly: older copies of the store files past `state.backup_days`.
+        if tick.is_multiple_of(36_000) {
+            runtime.supervisor_pass("expire store copies", || {
+                runtime.sweep_expired_copies();
+            });
         }
     }
 
@@ -846,6 +853,17 @@ impl Runtime {
             Some(crate::statelock::Claim::Lost) => false,
             None => false,
         }
+    }
+
+    /// Removes the older store copies past `state.backup_days` (0: never) from the state
+    /// directory, if this runtime owns it. Run at start and hourly; `privacy.delete` removes the
+    /// copies at once instead.
+    pub(crate) fn sweep_expired_copies(&self) -> usize {
+        let Some(dir) = self.st.dir.as_deref().filter(|_| self.owns_state_dir()) else {
+            return 0;
+        };
+        let days = self.setting_u64("state.backup_days", 90);
+        crate::private::sweep_expired_copies(dir, days, std::time::SystemTime::now())
     }
 
     /// For `core.health`: whether this runtime holds its state directory.

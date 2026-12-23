@@ -522,6 +522,8 @@ const META: &[Meta] = &[
     m("ui.remote_programs", "advanced", "Configuration file only", "Programs that open another machine", "Programs that, when running in front of a pane's shell, show the pane as remote. Separate them with commas.").f(),
     m("agents.wrappers", "advanced", "Configuration file only", "Extra programs that start agents", "Launcher programs that start an agent, so Seyal still recognises it. Separate them with commas.").f(),
     m("activity.ignore", "advanced", "Configuration file only", "Programs to leave out of background activity", "Programs the inbox's Working group skips, such as helpers an agent starts. Separate them with commas.").f(),
+    m("state.backup_days", "advanced", "Configuration file only", "Keep old file copies for", "Old copies of saved files are removed after this many days. 0 keeps them. Typical: 90.").u("days").f(),
+    m("env.refused_names", "advanced", "Configuration file only", "Variables panes may not set", "Extra names a pane or workspace may not set, separated by commas. End one with * for a prefix.").f(),
     m("mcp.tools_allow", "advanced", "Configuration file only", "Extra tools to offer", "Actions to add to the short list, separated by commas. Changes the list, not what agents may call.").f(),
     m("mcp.tools_deny", "advanced", "Configuration file only", "Tools to hide", "Tools to hide from the list agents see, separated by commas. Not a block on calling them.").f(),
     m("browser.extra_args", "advanced", "Configuration file only", "Extra browser options", "Extra options for the agent browser, separated by spaces. For example, a proxy or a window size.").f(),
@@ -779,7 +781,9 @@ mod tests {
 
     /// The config-file-only list the owner approved, plus the legacy single fallback font that
     /// `term.font_fallbacks` replaces in the window.
-    const CONFIG_ONLY: [&str; 20] = [
+    const CONFIG_ONLY: [&str; 22] = [
+        "state.backup_days",
+        "env.refused_names",
         "update.release_source",
         "palette.favorites",
         "ui.process_icons",

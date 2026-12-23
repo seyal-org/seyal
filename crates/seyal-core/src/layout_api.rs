@@ -180,9 +180,10 @@ pub(crate) fn env_name_ok(n: &str) -> bool {
 /// A variable name a workspace keeps for every shell started in it afterwards. Stricter than
 /// [`env_name_ok`], which judges one explicit spawn (the caller could as well pass the program):
 /// a saved default is applied to later shells, so it also refuses the safety floor of
-/// `childenv::is_refused_env_name` (`SEYAL_` names, shell and runtime start-up variables).
-pub(crate) fn workspace_env_name_ok(n: &str) -> bool {
-    env_name_ok(n) && !crate::childenv::is_refused_env_name(n)
+/// `childenv::is_refused_env_name` (`SEYAL_` names, shell and runtime start-up variables) and
+/// the names of `env.refused_names` (`extra`).
+pub(crate) fn workspace_env_name_ok(n: &str, extra: &[String]) -> bool {
+    env_name_ok(n) && !crate::childenv::is_refused_env_name_with(n, extra)
 }
 
 /// The directory and variables a new shell in `workspace` starts with.
@@ -190,6 +191,7 @@ pub(crate) fn workspace_start(
     rt: &Runtime,
     workspace: &str,
 ) -> (Option<PathBuf>, Vec<(String, String)>) {
+    let extra = rt.refused_env_extra();
     let m = rt.model.locked();
     match m.workspaces.iter().find(|w| w.id == workspace) {
         Some(w) => (
@@ -197,7 +199,7 @@ pub(crate) fn workspace_start(
             // A saved layout from before the list was longer is kept as it is but not applied.
             w.env
                 .iter()
-                .filter(|(k, _)| workspace_env_name_ok(k))
+                .filter(|(k, _)| workspace_env_name_ok(k, &extra))
                 .map(|(k, v)| (k.clone(), v.clone()))
                 .collect(),
         ),
@@ -544,8 +546,9 @@ impl Runtime {
                             format!("at most {MAX_ENV} variables"),
                         ));
                     }
+                    let extra = self.refused_env_extra();
                     if let Some((k, _)) = env.iter().find(|(k, v)| {
-                        !workspace_env_name_ok(k) || v.len() > 4096 || v.contains('\0')
+                        !workspace_env_name_ok(k, &extra) || v.len() > 4096 || v.contains('\0')
                     }) {
                         return Err(err(
                             "invalid_params",

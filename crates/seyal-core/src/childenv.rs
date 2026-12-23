@@ -59,6 +59,51 @@ pub fn is_refused_env_name(name: &str) -> bool {
         || REFUSED_ENV_NAMES.contains(&upper.as_str())
 }
 
+/// Most entries `env.refused_names` may hold.
+pub const MAX_EXTRA_REFUSED: usize = 64;
+
+/// The entries of `env.refused_names` (comma or newline separated, or a JSON array of strings):
+/// `(valid entries, upper-cased; invalid entries as written)`. An entry is a variable name
+/// (`[A-Za-z_][A-Za-z0-9_]*`) or such a name followed by `*`, which refuses every name starting
+/// with it. They extend the floor ([`is_refused_env_name`]); nothing here can lower it.
+pub fn parse_refused_extra(text: &str) -> (Vec<String>, Vec<String>) {
+    let items: Vec<String> =
+        serde_json::from_str::<Vec<String>>(text.trim()).unwrap_or_else(|_| {
+            text.split([',', '\n'])
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty())
+                .collect()
+        });
+    let (mut ok, mut bad) = (Vec::new(), Vec::new());
+    for item in items {
+        let item = item.trim().to_owned();
+        let stem = item.strip_suffix('*').unwrap_or(&item);
+        let plain = stem
+            .chars()
+            .enumerate()
+            .all(|(i, c)| c == '_' || c.is_ascii_alphabetic() || (i > 0 && c.is_ascii_digit()));
+        if plain && !stem.is_empty() {
+            ok.push(item.to_ascii_uppercase());
+        } else {
+            bad.push(item);
+        }
+    }
+    (ok, bad)
+}
+
+/// [`is_refused_env_name`] plus the user's own additions (`env.refused_names`, already parsed by
+/// [`parse_refused_extra`]): an exact name, or a prefix when the entry ends in `*`.
+pub fn is_refused_env_name_with(name: &str, extra: &[String]) -> bool {
+    if is_refused_env_name(name) {
+        return true;
+    }
+    let upper = name.to_ascii_uppercase();
+    extra.iter().any(|e| match e.strip_suffix('*') {
+        Some(prefix) => upper.starts_with(prefix),
+        None => upper == *e,
+    })
+}
+
 /// Whether an environment variable name carries the socket path.
 pub fn is_socket_var(name: &OsStr) -> bool {
     name.to_str()

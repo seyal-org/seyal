@@ -32,8 +32,9 @@ pub(crate) const DEFAULT_PANE_ENV: &str =
 /// `NAME=value` pairs from the setting, comma or newline separated. A malformed entry, a name
 /// that is not a plain identifier and any name on the safety floor (`childenv::is_refused_env_name`:
 /// `SEYAL_` names, loader and shell or runtime start-up variables, `PATH`) are skipped, so a
-/// setting cannot forge Seyal's context or change what a pane's programs load.
-fn parse_pane_env(text: &str) -> Vec<(String, String)> {
+/// setting cannot forge Seyal's context or change what a pane's programs load. `extra` is the
+/// user's own list (`env.refused_names`), which adds to the floor.
+fn parse_pane_env(text: &str, extra: &[String]) -> Vec<(String, String)> {
     text.split([',', '\n'])
         .filter_map(|entry| {
             let (name, value) = entry.split_once('=')?;
@@ -44,7 +45,7 @@ fn parse_pane_env(text: &str) -> Vec<(String, String)> {
                 .all(|(i, c)| c == '_' || c.is_ascii_alphabetic() || (i > 0 && c.is_ascii_digit()));
             (plain
                 && !name.is_empty()
-                && !crate::childenv::is_refused_env_name(name)
+                && !crate::childenv::is_refused_env_name_with(name, extra)
                 && !value.contains('\0'))
             .then(|| (name.to_string(), value.to_string()))
         })
@@ -283,6 +284,17 @@ impl Runtime {
         Ok(argv)
     }
 
+    /// The valid entries of `env.refused_names`: names refused on top of the code floor.
+    pub(crate) fn refused_env_extra(&self) -> Vec<String> {
+        let text = self
+            .settings
+            .locked()
+            .get("env.refused_names")
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .unwrap_or_default();
+        crate::childenv::parse_refused_extra(&text).0
+    }
+
     /// Adds the variables of `terminal.pane_env` that the pane's own environment does not set.
     fn apply_pane_env(&self, env: &mut Vec<(String, String)>) {
         let setting = self
@@ -291,7 +303,8 @@ impl Runtime {
             .get("terminal.pane_env")
             .and_then(|v| v.as_str().map(str::to_owned))
             .unwrap_or_else(|| DEFAULT_PANE_ENV.into());
-        for (name, value) in parse_pane_env(&setting) {
+        let extra = self.refused_env_extra();
+        for (name, value) in parse_pane_env(&setting, &extra) {
             if !env.iter().any(|(k, _)| *k == name) {
                 env.push((name, value));
             }
@@ -516,5 +529,24 @@ impl Runtime {
                 r["agent"] = json!(name);
                 r
             })
+    }
+}
+
+#[cfg(test)]
+mod refused_names_tests {
+    use super::parse_pane_env;
+
+    #[test]
+    fn pane_env_drops_the_floor_and_the_users_own_refused_names() {
+        let text = "A_OK=1,PATH=/x,SEYAL_Y=1,FOO_KEY=2,myco_tok=3,KEEP=4";
+        let names = |extra: &[String]| -> Vec<String> {
+            parse_pane_env(text, extra)
+                .into_iter()
+                .map(|(k, _)| k)
+                .collect()
+        };
+        assert_eq!(names(&[]), ["A_OK", "FOO_KEY", "myco_tok", "KEEP"]);
+        let extra = vec!["FOO_KEY".to_owned(), "MYCO_*".to_owned()];
+        assert_eq!(names(&extra), ["A_OK", "KEEP"]);
     }
 }
