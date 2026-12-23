@@ -5,7 +5,8 @@ use super::*;
 use seyal_core::access::{self, Caller};
 use std::os::unix::fs::PermissionsExt;
 
-const KEY: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEXAMPLEEXAMPLEEXAMPLEEXAMPLEEXAMPLEEXAMPL install-test";
+const KEY: &str =
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEXAMPLEEXAMPLEEXAMPLEEXAMPLEEXAMPLEEXAMPL install-test";
 
 fn have_keygen() -> bool {
     std::process::Command::new("ssh-keygen")
@@ -31,7 +32,10 @@ fn fake_copy_id(d: &std::path::Path) -> (PathBuf, PathBuf) {
     let tool = d.join("fake-ssh-copy-id");
     std::fs::write(
         &tool,
-        format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\nsleep 30\n", marker.display()),
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\nsleep 30\n",
+            marker.display()
+        ),
     )
     .unwrap();
     std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -43,7 +47,11 @@ fn set(r: &Arc<Runtime>, key: &str, value: &str) {
 }
 
 fn anchor(r: &Arc<Runtime>) -> String {
-    ok(r, "pane.new", json!({"argv": ["/bin/sh", "-c", "sleep 120"]}))["pane"]
+    ok(
+        r,
+        "pane.new",
+        json!({"argv": ["/bin/sh", "-c", "sleep 120"]}),
+    )["pane"]
         .as_str()
         .unwrap()
         .to_string()
@@ -52,7 +60,10 @@ fn anchor(r: &Arc<Runtime>) -> String {
 fn wait_for(what: &str, mut f: impl FnMut() -> bool) {
     let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
     while !f() {
-        assert!(std::time::Instant::now() < end, "timed out waiting for {what}");
+        assert!(
+            std::time::Instant::now() < end,
+            "timed out waiting for {what}"
+        );
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
 }
@@ -81,7 +92,10 @@ fn the_preview_runs_nothing_and_confirm_opens_the_users_tool_in_a_pane() {
     let fp = preview["fingerprint"].as_str().unwrap().to_string();
     assert!(fp.starts_with("SHA256:"), "{fp}");
     let command = preview["command"].as_str().unwrap();
-    assert!(command.contains("-i ") && command.contains("-p 2201"), "{command}");
+    assert!(
+        command.contains("-i ") && command.contains("-p 2201"),
+        "{command}"
+    );
     assert!(command.ends_with("me@ik.example"), "{command}");
     assert!(preview["session"].is_null(), "no pane without confirm");
     assert!(!marker.exists(), "the preview started nothing");
@@ -157,7 +171,11 @@ fn without_ssh_copy_id_the_documented_sh_command_is_used() {
     let (r, d) = rt_in("install-key-sh");
     let h = add(&r, "ikf", "ikf.example", json!({}));
     let key = public_key(&d);
-    set(&r, "remote.ssh_copy_id_path", "/nonexistent/seyal-no-ssh-copy-id");
+    set(
+        &r,
+        "remote.ssh_copy_id_path",
+        "/nonexistent/seyal-no-ssh-copy-id",
+    );
     let v = ok(
         &r,
         "host.install_key",
@@ -169,7 +187,10 @@ fn without_ssh_copy_id_the_documented_sh_command_is_used() {
     let line = line.trim();
     let command = v["command"].as_str().unwrap();
     assert!(command.contains("chmod 700 ~/.ssh"), "{command}");
-    assert!(command.contains("chmod 600 ~/.ssh/authorized_keys"), "{command}");
+    assert!(
+        command.contains("chmod 600 ~/.ssh/authorized_keys"),
+        "{command}"
+    );
     assert!(command.contains("grep -qxF"), "{command}");
     assert!(command.contains(line), "{command}");
     assert!(command.contains("-- me@ikf.example"), "{command}");
@@ -194,16 +215,27 @@ fn only_a_public_key_file_of_one_line_is_accepted() {
         (two.to_string_lossy().to_string(), "invalid_params"),
         (junk.to_string_lossy().to_string(), "invalid_params"),
         ("rel/k.pub".to_string(), "invalid_params"),
-        (d.join("missing.pub").to_string_lossy().to_string(), "not_found"),
+        (
+            d.join("missing.pub").to_string_lossy().to_string(),
+            "not_found",
+        ),
     ] {
         assert_eq!(
-            code(&r, "host.install_key", json!({"host_id": h, "public_key_file": file})),
+            code(
+                &r,
+                "host.install_key",
+                json!({"host_id": h, "public_key_file": file})
+            ),
             want,
             "{file}"
         );
     }
     assert_eq!(
-        code(&r, "host.install_key", json!({"host_id": "h404", "public_key_file": key.to_string_lossy()})),
+        code(
+            &r,
+            "host.install_key",
+            json!({"host_id": "h404", "public_key_file": key.to_string_lossy()})
+        ),
         "not_found"
     );
 }
@@ -233,7 +265,10 @@ fn an_agent_needs_a_grant_for_the_host_and_a_pane() {
     let mut agent = Caller::full();
     agent.hosts = Some(vec![mine.clone()]);
     agent.panes = Some(vec![pane.clone()]);
-    assert_eq!(ask(&other, agent.clone(), false).unwrap_err().code, "denied");
+    assert_eq!(
+        ask(&other, agent.clone(), false).unwrap_err().code,
+        "denied"
+    );
     assert_eq!(ask(&other, agent.clone(), true).unwrap_err().code, "denied");
     assert!(!marker.exists());
     let mut read_only = agent.clone();
