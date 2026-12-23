@@ -305,7 +305,15 @@ impl Runtime {
                             mark(&rt, "undelivered", "agent_gone");
                             return;
                         }
-                        Err(_) => {
+                        Err(e) => {
+                            if let Some(t) = &task {
+                                rt.x_inner(|i| {
+                                    if let Some(x) = i.tasks.get_mut(t).and_then(|x| x.ext.as_mut())
+                                    {
+                                        x.delivery_note = Some(e.code.clone());
+                                    }
+                                });
+                            }
                             mark(&rt, "undelivered", "refused");
                             return;
                         }
@@ -342,6 +350,7 @@ impl Runtime {
                         json!({"task": id, "from": t.parent, "to": t.child, "summary": t.summary,
                             "status": t.status, "delivery": t.delivery, "depth": t.depth,
                             "timed_out": t.delivery == "timed_out",
+                            "delivered": super::task::delivered_report(&t.delivery, t.ext.as_ref().and_then(|e| e.delivery_note.as_deref())),
                             "age_ms": now_ms().saturating_sub(t.created_ms),
                             "result": t.result.as_ref().map(|(r, at)| json!({"text": r, "at_ms": at, "source": "claimed", "untrusted": true}))}),
                     )

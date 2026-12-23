@@ -60,6 +60,8 @@ pub(crate) struct TaskExt {
     pub created: bool,
     /// Tasks whose results this one carries (named by `context.results`).
     pub results: Vec<String>,
+    /// The error code that refused the text, when delivery ended `refused`.
+    pub delivery_note: Option<String>,
 }
 
 /// Who awaits what, for the deadlock refusal. Approval grants, routes and decisions (AGT-069)
@@ -73,6 +75,16 @@ pub(crate) struct OrchState {
 
 pub(crate) fn is_terminal(status: &str) -> bool {
     TERMINAL.contains(&status)
+}
+
+/// Whether the text reached the agent, and if not why: `{delivered, reason}`. `delivered` means
+/// the text passed the same submission check as `agent.prompt` and was queued to the terminal.
+pub(super) fn delivered_report(delivery: &str, note: Option<&str>) -> Value {
+    match delivery {
+        "delivered" => json!({"delivered": true, "reason": null}),
+        "refused" => json!({"delivered": false, "reason": note.unwrap_or("refused")}),
+        other => json!({"delivered": false, "reason": other}),
+    }
 }
 
 pub(super) fn bounded(text: &str) -> String {
@@ -1138,6 +1150,7 @@ impl Runtime {
             "task": id, "status": shown, "from": parent, "to": child, "run": child,
             "summary": summary, "depth": depth, "delivery": delivery,
             "timed_out": delivery == "timed_out" || status == "deadline",
+            "delivered": delivered_report(&delivery, ext.delivery_note.as_deref()),
             "result": result.map(|(text, at)| json!({"text": bounded(&text), "source": if ext.source.is_empty() { "result" } else { ext.source.as_str() }, "untrusted": true, "at_ms": at})),
             "verify": ext.verified, "verified": ext.verified.as_ref().map(|v| v["passed"] == true),
             "now": now, "changes": changes, "blocked": blocked,

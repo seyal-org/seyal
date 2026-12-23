@@ -77,3 +77,43 @@ fn a_handover_to_a_busy_agent_times_out_at_the_setting_and_the_work_is_left_alon
     );
     assert_eq!(w["done"][0]["timed_out"], true, "{w}");
 }
+
+#[test]
+fn a_task_says_whether_its_text_was_delivered_and_why_not() {
+    let r = Runtime::new();
+    ok(&r, "agent.start", tab("boss", STANDIN));
+    ok(&r, "agent.start", tab("worker", STANDIN));
+    ok(&r, "agent.start", tab("busy", BUSY));
+    until("worker idle", || {
+        (ok(&r, "agent.get", json!({"agent": "worker"}))["state"] == "idle").then_some(())
+    });
+    let t = ok(
+        &r,
+        "agent.task",
+        json!({"from": "boss", "to": "worker", "task": "line one\nline two"}),
+    );
+    let view = until("delivered", || {
+        let v = ok(
+            &r,
+            "agent.await",
+            json!({"tasks": [t["task"]], "timeout_ms": 50}),
+        );
+        let row = v["pending"][0].clone();
+        (row["delivered"]["delivered"] == true).then_some(row)
+    });
+    assert_eq!(view["delivered"]["reason"], Value::Null);
+    // A target that never goes idle: not delivered, and the reason is the time running out.
+    let h = ok(
+        &r,
+        "agent.handover",
+        json!({"from": "boss", "to": "busy", "task": "x", "delivery_timeout_secs": 1}),
+    );
+    let row = until("timed out", || {
+        let v = ok(&r, "agent.handovers", json!({"task": h["task"]}));
+        (v["status"] == "undelivered").then_some(v)
+    });
+    assert_eq!(
+        row["delivered"],
+        json!({"delivered": false, "reason": "timed_out"})
+    );
+}
