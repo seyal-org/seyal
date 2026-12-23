@@ -84,6 +84,7 @@ work_review.rs work
 vcs.rs work
 vcs work
 vcs_api.rs work
+worktree_repos.rs work
 gitsafe.rs work
 gitsafe_tests.rs work
 # security: callers, scopes, approvals, secrets

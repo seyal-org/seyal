@@ -110,7 +110,7 @@ impl Runtime {
         });
         // Its repository is known from the start, even if the process has left it by the time
         // anyone looks.
-        let repo = crate::panel_api::repo_of(Path::new(path)).map(|(r, _)| r.display().to_string());
+        let repo = crate::vcs::repo_of(Path::new(path)).map(|(r, _)| r.display().to_string());
         let home = Home {
             path: path.to_owned(),
             repo,
@@ -131,7 +131,7 @@ impl Runtime {
         if unchanged {
             return;
         }
-        let root = crate::panel_api::repo_of(Path::new(dir)).map(|(r, _)| r.display().to_string());
+        let root = crate::vcs::repo_of(Path::new(dir)).map(|(r, _)| r.display().to_string());
         self.x_per_of(name, session, |per| per.places.enter(dir, root.as_deref()));
     }
 

@@ -18,6 +18,7 @@ use crate::{
     activity::process_snapshot,
     proto::ErrorBody,
     runtime::{ActionSpec, CallResult, Runtime, err, params},
+    vcs::repo_of,
 };
 
 mod attention;
@@ -52,44 +53,6 @@ pub(crate) fn handles(m: &str) -> bool {
 
 /// Longest diff text handed to the pager.
 const MAX_VIEW: usize = 1 << 20;
-
-/// The repository a directory belongs to and its checked-out branch, read from `.git` directly:
-/// nothing the repository defines is run. A detached head shows its short commit.
-pub(crate) fn repo_of(dir: &Path) -> Option<(PathBuf, String)> {
-    for ancestor in dir.ancestors().take(64) {
-        let dot = ancestor.join(".git");
-        let Ok(meta) = std::fs::symlink_metadata(&dot) else {
-            continue;
-        };
-        let git_dir = if meta.is_dir() {
-            dot
-        } else if meta.is_file() {
-            let text = std::fs::read_to_string(&dot).ok()?;
-            let target = text.lines().next()?.strip_prefix("gitdir:")?.trim();
-            let target = Path::new(target);
-            if target.is_absolute() {
-                target.to_path_buf()
-            } else {
-                ancestor.join(target)
-            }
-        } else {
-            continue;
-        };
-        let head = std::fs::read_to_string(git_dir.join("HEAD")).ok()?;
-        let head = head.trim();
-        let branch = match head.strip_prefix("ref: ") {
-            Some(r) => r.strip_prefix("refs/heads/").unwrap_or(r).to_string(),
-            None => head.chars().take(8).collect(),
-        };
-        let branch = branch
-            .chars()
-            .filter(|c| !c.is_control())
-            .take(80)
-            .collect();
-        return Some((ancestor.to_path_buf(), branch));
-    }
-    None
-}
 
 /// Colours a unified diff for a pager and removes every other control character: file contents
 /// are untrusted and must not be able to drive the viewing terminal.
