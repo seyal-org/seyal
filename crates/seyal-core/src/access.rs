@@ -167,8 +167,8 @@ fn schema(method: &str) -> Option<&'static [(&'static str, Kind)]> {
         "pane.retile" => PT,
         "host.status" | "host.check" | "host.ports" | "host.connect" | "host.disconnect"
         | "host.exec" | "host.api" | "forward.list" | "forward.open" | "host.edit"
-        | "host.remove" | "host.copy_to" | "host.copy_from" | "host.copy_cancel" | "forward.socket"
-        | "remote.fetch_open" | "remote.open_url" => H,
+        | "host.remove" | "host.copy_to" | "host.copy_from" | "host.copy_cancel"
+        | "forward.socket" | "remote.fetch_open" | "remote.open_url" => H,
         "remote.exec" | "remote.read_file" | "remote.write_file" | "remote.session"
         | "compose.attach" => HH,
         _ => return None,

@@ -178,7 +178,9 @@ impl Profile {
                     && !d.chars().any(char::is_control)
                     && !d.split('/').any(|c| c == ".."));
             if !ok {
-                return Err("upload_dir must be an absolute remote directory (or ~/…), without ..".into());
+                return Err(
+                    "upload_dir must be an absolute remote directory (or ~/…), without ..".into(),
+                );
             }
         }
         if self.tags.len() > MAX_TAGS || !self.tags.iter().all(|t| tag_ok(t)) {

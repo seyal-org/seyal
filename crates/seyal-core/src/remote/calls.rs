@@ -288,15 +288,23 @@ impl Runtime {
                 if let Some(t) = &tid
                     && (t.is_empty()
                         || t.len() > 64
-                        || !t.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+                        || !t
+                            .chars()
+                            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'))
                 {
-                    return Err(err("invalid_params", "transfer_id is 1..64 letters, digits, - or _"));
+                    return Err(err(
+                        "invalid_params",
+                        "transfer_id is 1..64 letters, digits, - or _",
+                    ));
                 }
                 let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
                 if let Some(t) = &tid {
                     let mut all = self.rx.transfers.lock().unwrap_or_else(|e| e.into_inner());
                     if all.len() >= 16 || all.contains_key(t) {
-                        return Err(err("busy", "that transfer id is in use, or too many transfers run"));
+                        return Err(err(
+                            "busy",
+                            "that transfer id is in use, or too many transfers run",
+                        ));
                     }
                     all.insert(t.clone(), (prof.id.clone(), stop.clone()));
                 }
@@ -352,7 +360,10 @@ impl Runtime {
                         && c.hosts.is_none()
                         && c.actions.is_none();
                     if !plain {
-                        return Err(err("denied", "local_confirmed is for the person's own app only"));
+                        return Err(err(
+                            "denied",
+                            "local_confirmed is for the person's own app only",
+                        ));
                     }
                     let dir = Path::new(local)
                         .parent()
@@ -439,7 +450,10 @@ impl Runtime {
                         flag.store(true, std::sync::atomic::Ordering::SeqCst);
                         Ok(json!({"cancelling": true}))
                     }
-                    _ => Err(err("not_found", "no running transfer with that id on that host")),
+                    _ => Err(err(
+                        "not_found",
+                        "no running transfer with that id on that host",
+                    )),
                 }
             }
             "core.hello" => {
@@ -856,7 +870,12 @@ struct TransferEnd<'a>(&'a Runtime, Option<String>);
 impl Drop for TransferEnd<'_> {
     fn drop(&mut self) {
         if let Some(t) = &self.1 {
-            self.0.rx.transfers.lock().unwrap_or_else(|e| e.into_inner()).remove(t);
+            self.0
+                .rx
+                .transfers
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(t);
         }
     }
 }

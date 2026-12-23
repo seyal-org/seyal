@@ -127,7 +127,9 @@ impl Opts<'_> {
 
 fn too_large(size: u64, limit: u64) -> String {
     let limit = limit.min(MAX_FILE);
-    format!("too_large: the file is {size} bytes and a transfer may move at most {limit} (remote.transfer_max_bytes)")
+    format!(
+        "too_large: the file is {size} bytes and a transfer may move at most {limit} (remote.transfer_max_bytes)"
+    )
 }
 
 /// local -> remote.

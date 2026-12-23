@@ -23,6 +23,8 @@ term=target/release/seyal-term
 # Environment labels, a protected pane's paste and broadcast checks (writes docs/screens/connections/).
 # SEYAL_SSH names a stand-in ssh that starts a local shell, so no host is contacted.
 SEYAL_SSH=/path/to/stand-in-ssh "$term" --snapshot /tmp/env.png --size 1280x720 --scale 2 --script docs/screens/environments.json
+# Upload confirmation, the Download form (writes docs/screens/connections/upload-confirm.png, download-palette.png, download-form.png; also run by connections/capture.sh)
+SEYAL_SSH=/path/to/stand-in-ssh "$term" --snapshot /tmp/transfer.png --size 1280x720 --scale 3 --script docs/screens/connections/transfer.json
 ```
 
 Each script uses a fresh in-memory runtime. Pointer coordinates are logical pixels for the 1280×720 window and are scaled with the viewport. The interaction script checks pane counts and visible views through zoom and restore.
