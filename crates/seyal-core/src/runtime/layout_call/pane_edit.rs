@@ -277,51 +277,33 @@ impl Runtime {
                     let meta = self.st.meta.locked();
                     sessions
                         .iter()
-                        .map(|(_, sid)| {
-                            meta.get(sid).map_or_else(
-                                || ("local".to_owned(), ("local".to_owned(), None)),
-                                |m| {
-                                    m.saved_host_route.as_ref().map_or_else(
-                                        || {
-                                            m.host.as_ref().map_or_else(
-                                                || ("local".to_owned(), ("local".to_owned(), None)),
-                                                |destination| {
-                                                    (
-                                                        format!("adhoc|{destination}"),
-                                                        (destination.clone(), None),
-                                                    )
-                                                },
-                                            )
-                                        },
-                                        |route| {
-                                            (
-                                                format!("saved|{route}"),
-                                                (
-                                                    format!(
-                                                        "{} [{}]",
-                                                        m.saved_host_label
-                                                            .as_deref()
-                                                            .unwrap_or("saved host"),
-                                                        m.host.as_deref().unwrap_or("saved route")
-                                                    ),
-                                                    Some(route.clone()),
-                                                ),
-                                            )
-                                        },
-                                    )
-                                },
-                            )
-                        })
+                        .map(|(_, sid)| broadcast_target(meta.get(sid)))
                         .collect()
                 };
                 let mut reasons: Vec<&str> = reasons;
                 if hosts.len() > 1 {
                     reasons.push("multi_host");
                 }
+                if hosts.contains_key("unknown") {
+                    reasons.push("unknown_location");
+                }
+                // CONN-004: an agent without a protected grant is refused; anyone else is asked,
+                // with the protected panes named.
+                let ids: Vec<String> = sessions.iter().map(|(_, sid)| sid.clone()).collect();
+                self.refuse_protected_sessions(
+                    &crate::access::current(),
+                    "pane.broadcast_text",
+                    &ids,
+                )?;
+                let protected = self.protected_panes(&sessions);
+                if !protected.is_empty() {
+                    reasons.push("protected");
+                }
                 if !reasons.is_empty() && !a.confirm {
                     return answer(
                         json!({"sent": [], "needs_confirm": true, "reasons": reasons,
                         "unprotected_panes": plain,
+                        "protected_panes": protected,
                         "hosts": broadcast_confirmation_hosts(&hosts),
                         "next": "repeat with confirm:true to broadcast"}),
                     );
@@ -579,6 +561,29 @@ impl Runtime {
             other => return Err(err("unknown_method", format!("no action {other}"))),
         };
         Ok(Flow::Settled(out))
+    }
+}
+
+/// The machine a broadcast reaches through one session: its grouping key, the name a
+/// confirmation shows and the saved route. A session whose location is not known is its own
+/// target, never this machine (#431), so a broadcast that includes it asks first.
+fn broadcast_target(
+    meta: Option<&crate::runtime::state::SessMeta>,
+) -> (String, (String, Option<String>)) {
+    let Some(m) = meta.filter(|m| !m.endpoint_unknown) else {
+        return ("unknown".to_owned(), ("unknown location".to_owned(), None));
+    };
+    if let Some(route) = &m.saved_host_route {
+        let name = format!(
+            "{} [{}]",
+            m.saved_host_label.as_deref().unwrap_or("saved host"),
+            m.host.as_deref().unwrap_or("saved route")
+        );
+        return (format!("saved|{route}"), (name, Some(route.clone())));
+    }
+    match &m.host {
+        Some(destination) => (format!("adhoc|{destination}"), (destination.clone(), None)),
+        None => ("local".to_owned(), ("local".to_owned(), None)),
     }
 }
 

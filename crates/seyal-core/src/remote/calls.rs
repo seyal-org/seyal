@@ -28,11 +28,26 @@ pub(crate) fn holds_every_scope() -> bool {
 }
 
 impl Runtime {
+    /// The host, token, port and copy actions; a remote action writes its one record of remote
+    /// activity (`remote::audit`) when it finishes.
     pub(crate) fn remote_ext_call(self: &Arc<Self>, m: &str, p: Value) -> CallResult {
+        if !super::audit::recorded(m) {
+            return self.remote_ext_dispatch(m, p);
+        }
+        let host = self.audit_host(m, &p);
+        let r = self.remote_ext_dispatch(m, p.clone());
+        self.audit_remote(m, &p, host, &r);
+        r
+    }
+
+    fn remote_ext_dispatch(self: &Arc<Self>, m: &str, p: Value) -> CallResult {
         match m {
+            "activity.remote_list" => self.activity_remote_list(&p),
+            "activity.remote_export" => self.activity_remote_export(&p),
             "remote.open_session" => self.remote_open_session(p),
             "host.import_ssh_config" => self.host_import_ssh_config(p),
             "host.export_ssh_config" => self.host_export_ssh_config(p),
+            m if m.starts_with("sshkey.") => self.sshkey_call(m, p),
             "host.add" => {
                 let mut prof = Profile {
                     id: String::new(),
@@ -112,6 +127,7 @@ impl Runtime {
                 self.rx.save_hosts(&h);
                 Ok(Value::Null)
             }
+            "connections.environments" => Ok(self.environments_view()),
             "host.list" => {
                 let filter = profile::ListFilter::parse(p)?;
                 let ps = self.rx.hosts.locked().profiles.clone();
@@ -128,7 +144,9 @@ impl Runtime {
                 let to = dur(&p, 20_000);
                 if prof.managed_control && self.master_alive(&prof) {
                     self.set_conn(&prof.id, Conn::Up(Instant::now()));
-                    return Ok(self.host_view(&prof));
+                    let mut v = self.host_view(&prof);
+                    v["forwards"] = json!(self.auto_start_forwards(&prof));
+                    return Ok(v);
                 }
                 self.grant_kind_admit("host")?;
                 let r = if prof.managed_control {
@@ -153,6 +171,11 @@ impl Runtime {
                         let mut v = self.host_view(&prof);
                         if prof.forward_agent {
                             v["warning"] = json!("agent forwarding is on for this host");
+                        }
+                        // CONN-005: the host's auto-start forward rules open with an explicit
+                        // connect only (over the managed connection).
+                        if prof.managed_control {
+                            v["forwards"] = json!(self.auto_start_forwards(&prof));
                         }
                         Ok(v)
                     }
@@ -207,26 +230,40 @@ impl Runtime {
                 Self::ports_result(&o)
             }
             "forward.open" => self.forward_open(&p),
+            "forward.rule_add"
+            | "forward.rule_edit"
+            | "forward.rule_remove"
+            | "forward.rule_list" => self.forward_rules_call(m, p),
             "forward.socket" => self.forward_socket(&p),
             "forward.list" => {
                 let f = self.rx.fwd.locked();
                 let want = p["host_id"].as_str();
-                Ok(json!(
-                    f.items
-                        .iter()
-                        .filter(|x| want.is_none_or(|w| x.host_id == w))
-                        .map(|x| {
-                            let mut v = x.view();
-                            // The path of a socket forward reaches the remote daemon at full scope:
-                            // only a caller that holds every scope sees it (see forward.socket).
-                            if x.socket.is_some() && !holds_every_scope() {
-                                v["socket"] = Value::Null;
-                                v["listen"] = json!("withheld: use host.api with this forward_id");
-                            }
-                            v
-                        })
-                        .collect::<Vec<_>>()
-                ))
+                let mut out: Vec<Value> = f
+                    .items
+                    .iter()
+                    .filter(|x| want.is_none_or(|w| x.host_id == w))
+                    .map(|x| {
+                        let mut v = x.view();
+                        // The path of a socket forward reaches the remote daemon at full scope:
+                        // only a caller that holds every scope sees it (see forward.socket).
+                        if x.socket.is_some() && !holds_every_scope() {
+                            v["socket"] = Value::Null;
+                            v["listen"] = json!("withheld: use host.api with this forward_id");
+                        }
+                        v
+                    })
+                    .collect();
+                // CONN-005: what ended or failed lately, newest first, only when asked.
+                if p["include_ended"].as_bool().unwrap_or(false) {
+                    out.extend(
+                        f.ended
+                            .iter()
+                            .rev()
+                            .filter(|e| want.is_none_or(|w| e.view["host_id"] == w))
+                            .map(|e| e.view.clone()),
+                    );
+                }
+                Ok(json!(out))
             }
             "forward.close" => {
                 let id = need(&p, "forward_id")?;
@@ -240,24 +277,7 @@ impl Runtime {
                     f.items.remove(i)
                 };
                 let prof = self.host(&x.host_id)?;
-                if let Ok(Some(c)) = self.rx.ctl_path(&prof) {
-                    // census: forward.close
-                    let mut cmd = crate::childenv::command(ssh::program());
-                    cmd.args(ssh::argv_forward(
-                        &prof,
-                        Some(&c),
-                        5,
-                        &["-O", "cancel", x.flag(), &x.spec],
-                    ));
-                    let _ = crate::remote::run(cmd, None, Duration::from_secs(8));
-                }
-                if let Some(s) = &x.socket {
-                    let _ = std::fs::remove_file(s);
-                }
-                self.emit(
-                    "forward.closed",
-                    json!({"forward_id": x.id, "host_id": x.host_id, "reason": "closed"}),
-                );
+                self.end_forward(x, Some(&prof), "closed");
                 Ok(Value::Null)
             }
             "host.copy_to" | "host.copy_from" => {
@@ -362,8 +382,13 @@ impl Runtime {
                 };
                 let mut scopes = strs("scopes").unwrap_or_default();
                 let ttl = p["ttl_secs"].as_u64().unwrap_or(0);
+                if !p["protected"].is_null() && !p["protected"].is_boolean() {
+                    return Err(err("invalid_params", "protected is true or false"));
+                }
                 let mut extras = token::Extras {
                     single_use: p["single_use"].as_bool().unwrap_or(false),
+                    // CONN-004: reaching protected targets is an explicit, reviewed choice.
+                    protected: p["protected"] == true,
                     ..Default::default()
                 };
                 if let Some(name) = p["profile"].as_str() {
@@ -448,7 +473,8 @@ impl Runtime {
                             p["single_use"],
                             p["kind"],
                             p["label"],
-                            &clipboard
+                            &clipboard,
+                            p["protected"] == true
                         ]);
                         token::hash(&basis.to_string())
                     };
@@ -457,7 +483,7 @@ impl Runtime {
                             json!({"saved": false, "profile": prof.view(false), "scopes": scopes,
                             "actions": actions, "ttl_secs": ttl, "digest": digest,
                             "single_use": p["single_use"], "kind": p["kind"], "label": p["label"], "subject": p["subject"],
-                            "sessions": p["sessions"], "panes": p["panes"], "hosts": p["hosts"],
+                            "sessions": p["sessions"], "panes": p["panes"], "hosts": p["hosts"], "protected": p["protected"] == true,
                             "dynamic": "@dynamic admits actions plugins or extensions register later (by scope)",
                             "note": "nothing was issued; repeat with confirm:true and this digest to grant exactly this"}),
                         );
@@ -508,7 +534,8 @@ impl Runtime {
                             p["single_use"],
                             p["kind"],
                             p["label"],
-                            []
+                            [],
+                            p["protected"] == true
                         ])
                         .to_string(),
                     );
@@ -516,7 +543,7 @@ impl Runtime {
                         return Ok(json!({"saved": false, "profile": null, "scopes": scopes,
                             "actions": actions, "ttl_secs": ttl, "digest": digest,
                             "single_use": p["single_use"], "kind": p["kind"], "label": p["label"], "subject": p["subject"],
-                            "sessions": p["sessions"], "panes": p["panes"], "hosts": p["hosts"],
+                            "sessions": p["sessions"], "panes": p["panes"], "hosts": p["hosts"], "protected": p["protected"] == true,
                             "note": "nothing was issued; repeat with confirm:true and this digest to grant exactly this"}));
                     }
                     if p["digest"].as_str() != Some(digest.as_str()) {
@@ -668,6 +695,11 @@ impl Runtime {
                     port_route,
                     prof.proxy_jump.as_deref().unwrap_or("")
                 )),
+                environment: super::environments::for_host(
+                    &self.labels(),
+                    prof.environment.as_deref(),
+                    prof.group.as_deref(),
+                ),
                 ..Default::default()
             },
         )?;

@@ -42,12 +42,13 @@ The first table lists each action that can touch a remote machine and exactly wh
 | `host.connect` | no command | `ssh <base> -o ControlMaster=yes -o ControlPersist=900 -N -f -- <dest>` | managed profile |
 | `host.connect` | no command | `ssh <user-base> -O check -- <dest>` | unmanaged profile: is your own ssh connection sharing (ControlMaster) already up for it |
 | `host.connect` | no command | `ssh <base> -o ControlMaster=yes -o ControlPersist=5 -N -f -- <dest>, then ssh <base> -O exit -- <dest>` | unmanaged profile otherwise: a sign-in test on a private, temporary control path |
+| `host.connect` | no command | `ssh -F /dev/null <base> -O forward -L\|-R\|-D <spec> -- <dest>` | managed profile: each saved forward rule marked auto_start that is not open yet; the ssh control connection only |
 | `host.status` | no command | `ssh <base> -O check -- <dest>` | managed profile marked connected |
-| `host.disconnect` | no command | `ssh -F /dev/null <base> -O cancel -L\|-R <spec> -- <dest>` | each open forward; also host.remove, a connection change by host.edit and revoking the grant that owns the connection |
+| `host.disconnect` | no command | `ssh -F /dev/null <base> -O cancel -L\|-R\|-D <spec> -- <dest>` | each open forward; also host.remove, a connection change by host.edit and revoking the grant that owns the connection |
 | `host.disconnect` | no command | `ssh <base> -O exit -- <dest>` | managed profile; also host.remove, a connection change by host.edit, revoking the owning grant and Seyal shutting down |
-| `forward.open` | no command | `ssh -F /dev/null <base> -O forward -L\|-R <spec> -- <dest>` |  |
+| `forward.open` | no command | `ssh -F /dev/null <base> -O forward -L\|-R\|-D <spec> -- <dest>` | also for a saved rule (rule_id); the ssh control connection only |
 | `forward.socket` | no command | `ssh -F /dev/null <base> -O forward -L <local socket>:<remote socket> -- <dest>` |  |
-| `forward.close` | no command | `ssh -F /dev/null <base> -O cancel -L\|-R <spec> -- <dest>` | also when the grant that opened the forward ends |
+| `forward.close` | no command | `ssh -F /dev/null <base> -O cancel -L\|-R\|-D <spec> -- <dest>` | also when the grant that opened the forward ends, and at start for forwards a run that crashed left open (through that run's control socket), and after a forward request that timed out |
 | `host.check` | runs this command | `uname -sm 2>/dev/null; echo @; command -v seyalctl 2>/dev/null; echo @; command -v seyald 2>/dev/null` |  |
 | `host.check` | runs this command | `seyalctl core.info '{}'` | only when the probe found seyalctl and seyald |
 | `host.exec` | runs this command | `<command>` | exactly the command given |
@@ -63,7 +64,8 @@ The first table lists each action that can touch a remote machine and exactly wh
 | `host.copy_from` | runs this command | `if [ -f '<path>' ]; then wc -c < '<path>'; else echo -; fi` |  |
 | `host.copy_from` | runs this command | `head -c <n> '<path>' \| <sha256> and cat '<path>' \| <sha256>` | to resume, and to verify |
 | `host.copy_from` | runs this command | `tail -c +<offset> '<remote_path>' \| head -c <n>` | each chunk |
-| `remote.open_session` | interactive login shell | `ssh -tt [-F <file>] [-p <port>] [-i <identity>] [-J <jump>] -a\|-A [-o ServerAliveInterval=<n>] -- <dest>` |  |
+| `remote.open_session` | interactive login shell | `ssh -tt [-F <file>] [-p <port>] [-i <identity>] [-o IdentitiesOnly=yes] [-J <jump>] -a\|-A [-o ServerAliveInterval=<n>] -- <dest>` |  |
+| `sshkey.list` | no command | `ssh -G [-F <file>] [-p <port>] [-i <identity>] [-o IdentitiesOnly=yes] [-J <jump>] -- <dest>` | once per saved host: prints what your local ssh config gives the host; connects to nothing (any `Match exec` command in your config still runs, as for every ssh run) |
 | `remote.session` | interactive login shell | `ssh -tt -a -x -o ForwardX11=no -o ClearAllForwardings=yes -o ServerAliveInterval=15 -- <host>` |  |
 | `remote.exec` | runs this command | `<command>` | exactly the command given, over `<direct>` |
 | `remote.read_file` | runs this command | `head -c 8388609 -- '<path>'` | over `<direct>` |
@@ -74,6 +76,7 @@ The first table lists each action that can touch a remote machine and exactly wh
 | Action | Reaches the host through | When |
 |---|---|---|
 | `remote.open_url` | `forward.open` | a URL on a saved host: opens a loopback forward |
+| `forward.rule_remove` | `forward.close` | the removed rule's forward, when it is open |
 | `remote.fetch_open` | `host.copy_from` | downloads the file, then opens it here |
 | `compose.call` | `host.api` | an item that lives on another host |
 | `files.list` | `host.api` | with host_id |
@@ -89,7 +92,7 @@ The first table lists each action that can touch a remote machine and exactly wh
 
 | Placeholder | Stands for |
 |---|---|
-| `<base>` | `[-F <file>] -o BatchMode=yes -o ConnectTimeout=<s> [-o ServerAliveInterval=<n> -o ServerAliveCountMax=3] [-p <port>] [-i <identity> -o IdentitiesOnly=yes] [-J <jump>] -a\|-A -x -o ForwardX11=no [-o ClearAllForwardings=yes] [-o ControlPath=<private socket>]` |
+| `<base>` | `[-F <file>] -o BatchMode=yes -o ConnectTimeout=<s> [-o ServerAliveInterval=<n> -o ServerAliveCountMax=3] [-p <port>] [-i <identity>] [-o IdentitiesOnly=yes] [-J <jump>] -a\|-A -x -o ForwardX11=no [-o ClearAllForwardings=yes] [-o ControlPath=<private socket>]` |
 | `<user-base>` | `<base>` without `-o ControlPath`: your ssh config's own ControlPath applies |
 | `<dest>` | `[user@]host` of the saved profile, or `<alias>` for a host imported from an ssh config |
 | `<alias>` | a `Host` name from your ssh config |
@@ -99,6 +102,12 @@ The first table lists each action that can touch a remote machine and exactly wh
 | `<direct>` | `ssh -a -x -o ForwardX11=no -o ClearAllForwardings=yes -o BatchMode=yes -o ConnectTimeout=<s> -o ServerAliveInterval=15 -- <host>` |
 | `<sha256>` | `{ sha256sum 2>/dev/null \|\| shasum -a 256 2>/dev/null; } \| cut -d' ' -f1` |
 <!-- remote-commands:end -->
+
+Each call of an action in the first table is kept in a local record you can read back with `activity.remote_list` or export with `activity.remote_export`. It never holds output or what you type, and stays on this computer. See [See what ran](/terminal/connecting-machines/#see-what-ran). (**Not in release 2026.12.16**)
+
+## Protected targets
+
+On the development branch, panes and hosts with a protected environment label (only `prod` by default) need more than an ordinary grant. A token or agent can send input to them, or run commands on them, only when you issued its grant with `"protected":true`; otherwise the call is refused with `protected_target`. A grant of another machine never can. You are asked before a paste of several lines, broadcast input or a broadcast reaches such a pane. Only labelled panes are protected: running `ssh` yourself in a local shell does not label that pane, so open protected machines from their saved host. One switch, `connections.protection`, turns this off. See [Environment labels](/terminal/connecting-machines/#environment-labels-and-protected-targets). (**Not in release 2026.12.16**)
 
 ## Where these checks apply
 

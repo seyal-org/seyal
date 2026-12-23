@@ -49,6 +49,17 @@ pub struct Profile {
     /// When a pane was last opened from this profile (Unix ms); set by Core only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_opened_ms: Option<u64>,
+    // ---- environment label (CONN-004): overrides the label of the host's group.
+    /// The environment label panes opened from this host carry (`prod`, ...), by name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment: Option<String>,
+    // ---- saved forwards (CONN-005): non-secret; changed only by the forward.rule_* actions.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub forward_rules: Vec<super::forward_rules::ForwardRule>,
+    // ---- keys (CONN-010)
+    /// Offer only the identity files ssh is given (`-o IdentitiesOnly=yes`), not every agent key.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub identities_only: bool,
 }
 
 pub const MAX_TAGS: usize = 8;
@@ -152,11 +163,21 @@ impl Profile {
                 "group must be 1..{MAX_GROUP_CHARS} printable characters"
             ));
         }
+        if self
+            .environment
+            .as_deref()
+            .is_some_and(|e| !super::environments::valid_name(e))
+        {
+            return Err(
+                "environment is a label name: 1..32 lower-case letters, digits, - or _".into(),
+            );
+        }
         if self.tags.len() > MAX_TAGS || !self.tags.iter().all(|t| tag_ok(t)) {
             return Err(format!(
                 "tags: at most {MAX_TAGS}, each 1..{MAX_TAG_CHARS} letters, digits or - _ . : /"
             ));
         }
+        super::forward_rules::validate_all(&self.forward_rules).map_err(|e| e.0)?;
         Ok(())
     }
 }
@@ -233,6 +254,10 @@ pub fn patch(p: &mut Profile, fields: &Value) -> Result<(), String> {
                 p.tags = tags;
             }
             "favorite" => p.favorite = v.as_bool().ok_or("favorite must be bool")?,
+            "environment" => p.environment = opt(v)?.filter(|e| !e.is_empty()),
+            "identities_only" => {
+                p.identities_only = v.as_bool().ok_or("identities_only must be bool")?
+            }
             other => return Err(format!("unknown field {other}")),
         }
     }
@@ -299,6 +324,7 @@ pub fn connection_changed(a: &Profile, b: &Profile) -> bool {
         || a.managed_control != b.managed_control
         || a.keepalive_secs != b.keepalive_secs
         || (&a.ssh_alias, &a.source) != (&b.ssh_alias, &b.source)
+        || a.identities_only != b.identities_only
 }
 
 #[cfg(test)]

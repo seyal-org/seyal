@@ -22,37 +22,117 @@ pub struct Fwd {
     pub created: Instant,
     /// For `socket` forwards: the local socket path.
     pub socket: Option<std::path::PathBuf>,
+    /// The saved rule this forward was opened from (CONN-005).
+    pub rule_id: Option<String>,
+    /// Who opened it: the grant's token id, or `person` (CONN-005: revoking the grant closes it).
+    pub opened_by: String,
 }
 
 impl Fwd {
     pub fn view(&self) -> Value {
         json!({"forward_id": self.id, "host_id": self.host_id, "kind": self.kind, "listen": self.listen,
             "target": self.target, "exposed": self.exposed, "age_ms": self.created.elapsed().as_millis() as u64,
-            "owner": "seyal", "socket": self.socket})
+            "owner": "seyal", "socket": self.socket, "state": "open", "rule_id": self.rule_id,
+            "opened_by": self.opened_by})
     }
     pub fn flag(&self) -> &'static str {
-        if self.kind == "reverse" { "-R" } else { "-L" }
+        flag(self.kind)
     }
+}
+
+/// The ssh option that opens or cancels a forward of `kind`.
+pub fn flag(kind: &str) -> &'static str {
+    match kind {
+        "reverse" => "-R",
+        "dynamic" => "-D",
+        _ => "-L",
+    }
+}
+
+/// A forward that ended or failed to open, kept so `forward.list {include_ended}` can say what
+/// happened to it (bounded: the oldest is dropped first).
+#[derive(Clone, Debug)]
+pub struct Ended {
+    pub view: Value,
 }
 
 #[derive(Default)]
 pub struct Forwards {
     pub items: Vec<Fwd>,
     pub next: u64,
+    /// Most recent last; at most [`MAX_ENDED`].
+    pub ended: std::collections::VecDeque<Ended>,
+    /// The last error of each saved rule that failed to open, by (host id, rule id); cleared when
+    /// the rule opens.
+    pub rule_errors: std::collections::HashMap<(String, String), String>,
+}
+
+impl Forwards {
+    pub fn remember(&mut self, view: Value) {
+        if self.ended.len() >= MAX_ENDED {
+            self.ended.pop_front();
+        }
+        self.ended.push_back(Ended { view });
+    }
 }
 
 pub const MAX_FORWARDS: usize = 64;
+pub const MAX_ENDED: usize = 32;
+
+/// The TCP forward kinds (`socket` forwards have their own action).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    /// `-L`: a local port reaches a target through the host.
+    Local,
+    /// `-R`: a port on the host reaches a target here.
+    Reverse,
+    /// `-D`: a local SOCKS proxy whose connections leave from the host.
+    Dynamic,
+}
+
+impl Kind {
+    pub fn parse(s: &str) -> Option<Kind> {
+        match s {
+            "local" => Some(Kind::Local),
+            "reverse" => Some(Kind::Reverse),
+            "dynamic" => Some(Kind::Dynamic),
+            _ => None,
+        }
+    }
+    pub fn word(self) -> &'static str {
+        match self {
+            Kind::Local => "local",
+            Kind::Reverse => "reverse",
+            Kind::Dynamic => "dynamic",
+        }
+    }
+    /// Whether the forward listens on this machine (so its port can be checked here).
+    pub fn listens_here(self) -> bool {
+        self != Kind::Reverse
+    }
+}
 
 pub struct Req {
-    pub reverse: bool,
+    pub kind: Kind,
     pub listen_port: u16,
     pub target_host: String,
+    /// Ignored for `dynamic`.
     pub target_port: u16,
     pub expose: bool,
 }
 
-/// Builds the ssh forward spec. Loopback unless exposure was explicitly requested.
+/// Builds the ssh forward spec. Loopback unless exposure was explicitly requested. Returns the
+/// spec, the listen address and the target (`socks` for a dynamic forward).
 pub fn spec(r: &Req) -> Result<(String, String, String), String> {
+    let bind = if r.expose { "0.0.0.0" } else { "127.0.0.1" };
+    if r.kind == Kind::Dynamic {
+        if r.listen_port == 0 {
+            return Err("ports must be 1..65535".into());
+        }
+        let listen = format!("{bind}:{}", r.listen_port);
+        return Ok((listen.clone(), listen, "socks".into()));
+    }
     if r.listen_port == 0 || r.target_port == 0 {
         return Err("ports must be 1..65535".into());
     }
@@ -64,7 +144,6 @@ pub fn spec(r: &Req) -> Result<(String, String, String), String> {
     {
         return Err("invalid target_host".into());
     }
-    let bind = if r.expose { "0.0.0.0" } else { "127.0.0.1" };
     let target = format!("{}:{}", r.target_host, r.target_port);
     let spec = format!("{bind}:{}:{target}", r.listen_port);
     Ok((spec, format!("{bind}:{}", r.listen_port), target))
@@ -86,7 +165,7 @@ mod tests {
     #[test]
     fn specs_default_to_loopback_and_reject_junk() {
         let mk = |expose| Req {
-            reverse: false,
+            kind: Kind::Local,
             listen_port: 8080,
             target_host: "127.0.0.1".into(),
             target_port: 3000,
@@ -94,6 +173,22 @@ mod tests {
         };
         assert_eq!(spec(&mk(false)).unwrap().0, "127.0.0.1:8080:127.0.0.1:3000");
         assert!(spec(&mk(true)).unwrap().0.starts_with("0.0.0.0:8080:"));
+        let mut socks = mk(false);
+        socks.kind = Kind::Dynamic;
+        socks.target_port = 0;
+        assert_eq!(
+            spec(&socks).unwrap(),
+            (
+                "127.0.0.1:8080".into(),
+                "127.0.0.1:8080".into(),
+                "socks".into()
+            )
+        );
+        socks.expose = true;
+        assert_eq!(spec(&socks).unwrap().0, "0.0.0.0:8080");
+        assert_eq!(flag("dynamic"), "-D");
+        assert_eq!(flag("reverse"), "-R");
+        assert_eq!(flag("socket"), "-L");
         let mut bad = mk(false);
         bad.target_host = "a:b".into();
         assert!(spec(&bad).is_err());

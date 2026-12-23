@@ -63,6 +63,18 @@ const TERM_CALLS: &[(&str, &str, usize, &str)] = &[
         "Import from SSH Config pressed: local `ssh -G` only, no connection",
     ),
     (
+        "connections_forwards.rs",
+        "forward.open",
+        1,
+        "Open pressed on a saved forward rule in the Forwards view",
+    ),
+    (
+        "connections_forwards.rs",
+        "forward.close",
+        1,
+        "Close pressed on an open forward in the Forwards view",
+    ),
+    (
         "palette_rows.rs",
         "remote.open_session",
         1,
@@ -73,6 +85,30 @@ const TERM_CALLS: &[(&str, &str, usize, &str)] = &[
         "remote.open_session",
         1,
         "the scene runner's own step (a screenshot fixture, never at runtime)",
+    ),
+    (
+        "connections_keys.rs",
+        "sshkey.list",
+        1,
+        "Keys view opened by the person (a refresh opens it again): local tools only, no remote command",
+    ),
+    (
+        "app/events.rs",
+        "sshkey.list",
+        1,
+        "handling the answer to the Keys view's read (calls nothing)",
+    ),
+    (
+        "app/confirm_flow.rs",
+        "sshkey.list",
+        1,
+        "handling the answer to the Keys view's read without an event loop (calls nothing)",
+    ),
+    (
+        "app/commands.rs",
+        "sshkey.list",
+        1,
+        "the Keys view's read could not be queued: shows the reason (calls nothing)",
     ),
     (
         "connections.rs",
@@ -142,7 +178,8 @@ fn is_signature(code: &str) -> bool {
 }
 
 /// Core files that name remote actions as literals, outside the files that dispatch them
-/// (`remote/calls.rs`, `runtime/call.rs`) and the census itself: (file, count, why). A file that
+/// (`remote/calls.rs`, `runtime/call.rs`), the census itself and the record of remote activity
+/// (`remote/audit.rs`, which only describes calls): (file, count, why). A file that
 /// calls one of them for another action is listed in `census::DELEGATES`; the rest name them as
 /// registry data. A new literal fails until it is listed here.
 const CORE_LITERALS: &[(&str, usize, &str)] = &[
@@ -161,21 +198,31 @@ const CORE_LITERALS: &[(&str, usize, &str)] = &[
     ("src/policy.rs", 1, "dispatch rule for remote.open_session"),
     (
         "src/policy_retry.rs",
-        38,
+        39,
         "idempotency and cancellation tables",
     ),
-    ("src/policy_table.rs", 20, "effect and sensitivity tables"),
+    ("src/policy_table.rs", 21, "effect and sensitivity tables"),
     ("src/presentation.rs", 1, "action description"),
     ("src/profiles.rs", 3, "grant profile data"),
+    (
+        "src/remote/environments.rs",
+        5,
+        "protected-target gate lists (refuse or ask; nothing is sent)",
+    ),
     (
         "src/remote/modes.rs",
         3,
         "delegates: remote.open_url, remote.fetch_open, compose.call",
     ),
-    ("src/remote/specs.rs", 15, "action specs"),
+    ("src/remote/specs.rs", 16, "action specs"),
+    (
+        "src/remote/sshkeys.rs",
+        1,
+        "sshkey.list dispatch (its ssh -G runs carry the census marker)",
+    ),
     ("src/runtime/sessions.rs", 1, "event payload"),
     ("src/runtime/specs/tools.rs", 4, "action specs"),
-    ("src/untargeted.rs", 3, "untargeted action list"),
+    ("src/untargeted.rs", 4, "untargeted action list"),
     ("src/work/flow.rs", 1, "delegates: files.* with host_id"),
     (
         "src/work_review.rs",
@@ -218,6 +265,27 @@ fn every_core_remote_command_site_is_listed() {
         let text = std::fs::read_to_string(f).unwrap();
         let lines = live_lines(&text);
         let rel = f.strip_prefix(crate_dir()).unwrap().display().to_string();
+        if rel == "src/remote/audit.rs" {
+            // The record of remote activity describes the command of a call that already ran: it
+            // may build the same strings, but it must start nothing.
+            for (n, l) in lines.iter().enumerate() {
+                for t in [
+                    "Command::new(",
+                    ".spawn(",
+                    ".output(",
+                    "host_run(",
+                    "transport(",
+                    "t.run(",
+                    "remote::exec(",
+                    "write_file_run(",
+                ] {
+                    if l.contains(t) {
+                        unmarked.push(format!("{rel}:{}: starts a process: {}", n + 1, l.trim()));
+                    }
+                }
+            }
+            continue;
+        }
         if rel == "src/remote/census.rs" {
             continue; // the table itself
         }
@@ -285,7 +353,10 @@ fn core_literals_of_remote_actions_are_counted() {
         let rel = f.strip_prefix(crate_dir()).unwrap().display().to_string();
         if matches!(
             rel.as_str(),
-            "src/remote/calls.rs" | "src/runtime/call.rs" | "src/remote/census.rs"
+            "src/remote/calls.rs"
+                | "src/runtime/call.rs"
+                | "src/remote/census.rs"
+                | "src/remote/audit.rs"
         ) {
             continue;
         }

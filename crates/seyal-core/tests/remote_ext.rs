@@ -16,7 +16,11 @@ use seyal_core::{client::Client, runtime::Runtime, server};
 
 const FAKE_SSH: &str = r#"#!/bin/sh
 D="$(dirname "$0")"
-echo "$*" >> "$D/log"
+# A run with a very long command line (the remote activity tests send multi-kilobyte arguments)
+# is not logged: a long line is written in pieces and would interleave with the lines other
+# tests read from this shared log.
+line="$*"
+[ "${#line}" -le 1000 ] && printf '%s\n' "$line" >> "$D/log"
 PATH="$D:$PATH"
 ctl=""; op=""; master=0; fwd=""; interactive=0
 while [ $# -gt 0 ]; do
@@ -26,7 +30,7 @@ while [ $# -gt 0 ]; do
     -O) op="$2"; shift 2;;
     -tt) interactive=1; shift;;
     -p|-i|-J) shift 2;;
-    -L|-R) fwd="$2"; shift 2;;
+    -L|-R|-D) fwd="$2"; shift 2;;
     *) shift;;
   esac
 done
@@ -1370,3 +1374,10 @@ mod saved_host_panes;
 
 #[path = "remote_ext/host_organize.rs"]
 mod host_organize;
+
+#[path = "remote_ext/activity.rs"]
+mod activity;
+#[path = "remote_ext/environments.rs"]
+mod environments;
+#[path = "remote_ext/forward_rules.rs"]
+mod forward_rules;

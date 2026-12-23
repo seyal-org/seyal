@@ -290,6 +290,10 @@ const CONTENT_ACTIONS: &[(&str, &str)] = &[
     ("pane.broadcast_text", "control frame"),
     ("agent.prompt", "32 KiB (MAX_PROMPT_BYTES)"),
     ("agent.queue_reply", "control frame"),
+    (
+        "activity.remote_export",
+        "48 KiB page of JSON Lines measured as escaped in the reply (EXPORT_PAGE, const-checked under the control frame); `next` pages the rest",
+    ),
     ("agent.mail_send", "control frame"),
     ("agent.report", "control frame"),
     ("agent.start", "control frame"),
@@ -333,6 +337,14 @@ const CONTENT_ACTIONS: &[(&str, &str)] = &[
     (
         "host.list",
         "metadata listing: at most MAX_PROFILES bounded profiles; `text` is a filter",
+    ),
+    (
+        "worktree.repositories",
+        "metadata: at most 64 repositories, each with at most 64 worktrees (paths and branch names)",
+    ),
+    (
+        "connections.environments",
+        "metadata: at most 16 labels, each with at most 32 groups (48 chars) and 32 contexts (253 bytes)",
     ),
     ("pane.multi_copy", "control frame"),
     (

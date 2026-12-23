@@ -29,6 +29,9 @@ pub(super) struct HostEntry {
     pub favorite: bool,
     /// When a pane was last opened from the profile (Unix ms).
     pub last_opened: Option<u64>,
+    /// Forwards open on the host now, and its saved forward rules (CONN-005).
+    pub forwards_open: usize,
+    pub forward_rules: usize,
 }
 
 /// The short reason a typed failure code stands for.
@@ -105,6 +108,8 @@ pub(super) fn parse_hosts(list: &Value) -> Vec<HostEntry> {
                     .collect(),
                 favorite: host["favorite"].as_bool().unwrap_or(false),
                 last_opened: host["last_opened_ms"].as_u64(),
+                forwards_open: host["forwards_open"].as_u64().unwrap_or(0).min(999) as usize,
+                forward_rules: host["forward_rules"].as_u64().unwrap_or(0).min(999) as usize,
             })
         })
         .collect()
@@ -124,6 +129,8 @@ pub(super) enum Action {
     Reconnect,
     /// Ask again after a failure or a rejected host key, saying the person asked (`force`).
     Retry,
+    /// Show the host's saved forwards and open ones (`connections_forwards.rs`).
+    Forwards,
 }
 
 impl Action {
@@ -134,6 +141,7 @@ impl Action {
             Action::Connect => "Connect",
             Action::Reconnect => "Reconnect",
             Action::Retry => "Retry",
+            Action::Forwards => "Forwards",
         }
     }
 }
@@ -165,10 +173,24 @@ pub(super) struct Item {
     /// What a search finds the row by besides its label: destination (an OpenSSH alias saved as
     /// the host is found here), group, tags.
     pub keywords: Vec<String>,
+    /// Forwards open on the host, and its saved forward rules.
+    pub forwards_open: usize,
+    pub forward_rules: usize,
 }
 
 impl Item {
     pub(super) fn actions(&self) -> Vec<Action> {
+        let mut out = self.link_actions();
+        // A connected saved host, or one with forwards, offers its Forwards view.
+        if self.id.is_some()
+            && (self.link == Link::Connected || self.forward_rules > 0 || self.forwards_open > 0)
+        {
+            out.push(Action::Forwards);
+        }
+        out
+    }
+
+    fn link_actions(&self) -> Vec<Action> {
         match self.link {
             Link::Local => vec![Action::Focus],
             Link::Connected if self.panes.is_empty() => vec![Action::OpenPane],
@@ -191,7 +213,8 @@ fn panes_on(app: &App, host: Option<&HostEntry>) -> Vec<String> {
             .panels
             .rows
             .iter()
-            .filter(|row| row.host.is_none())
+            // A pane whose location Core does not know is not one of this machine's (#431).
+            .filter(|row| row.host.is_none() && !row.endpoint_unknown)
             .map(|row| row.pane.clone())
             .collect();
     };
@@ -266,6 +289,7 @@ fn pool(app: &App) -> Vec<Item> {
             subtitle = format!("{reason} \u{b7} {subtitle}");
         } else {
             subtitle.push_str(&count_word(panes.len(), "pane", "panes"));
+            subtitle.push_str(&count_word(host.forwards_open, "forward", "forwards"));
         }
         let keywords = [&host.destination]
             .into_iter()
@@ -285,6 +309,8 @@ fn pool(app: &App) -> Vec<Item> {
             last_opened: host.last_opened,
             keywords,
             section: Section::default(),
+            forwards_open: host.forwards_open,
+            forward_rules: host.forward_rules,
         });
     }
     all

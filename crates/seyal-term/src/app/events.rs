@@ -507,6 +507,9 @@ impl ApplicationHandler<UserEvent> for App {
                 if name == "worktree.remove" {
                     self.worktree_removed(&value);
                 }
+                if matches!(name.as_str(), "tab.broadcast" | "pane.multifocus") {
+                    self.ask_protected_broadcast(&name, &value);
+                }
                 if name == "pane.reopen" && value.get("error").is_none() {
                     self.undo_toast = None;
                 }
@@ -515,6 +518,12 @@ impl ApplicationHandler<UserEvent> for App {
                 }
                 if name.starts_with("host.") {
                     self.hosts_answered(&name, &value);
+                }
+                if name.starts_with("forward.") {
+                    self.forwards_answered();
+                }
+                if name == "sshkey.list" {
+                    self.keys_listed(&value);
                 }
                 self.note_action_result(&name, &value);
                 if name.starts_with("pane.")

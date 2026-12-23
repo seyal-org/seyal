@@ -48,6 +48,9 @@ pub fn pane_argv(p: &Profile) -> Vec<String> {
     if let Some(identity) = &p.identity_file {
         argv.extend(["-i".into(), identity.clone()]);
     }
+    if p.identities_only {
+        argv.extend(["-o".into(), "IdentitiesOnly=yes".into()]);
+    }
     if let Some(jump) = &p.proxy_jump {
         argv.extend(["-J".into(), jump.clone()]);
     }
@@ -56,6 +59,28 @@ pub fn pane_argv(p: &Profile) -> Vec<String> {
     argv.push(if p.forward_agent { "-A" } else { "-a" }.into());
     if let Some(keepalive) = p.keepalive_secs {
         argv.extend(["-o".into(), format!("ServerAliveInterval={keepalive}")]);
+    }
+    argv.extend(["--".into(), destination(p)]);
+    argv
+}
+
+/// `ssh -G` arguments (after the program) for a profile: the profile's own authentication and
+/// route options, so the printed configuration is what a pane from this profile would use. `-G`
+/// only evaluates the local ssh config and prints it; it connects to nothing.
+pub fn config_argv(p: &Profile) -> Vec<String> {
+    let mut argv = vec!["-G".to_string()];
+    argv.extend(config_args(p));
+    if let Some(port) = p.port {
+        argv.extend(["-p".into(), port.to_string()]);
+    }
+    if let Some(identity) = &p.identity_file {
+        argv.extend(["-i".into(), identity.clone()]);
+    }
+    if p.identities_only {
+        argv.extend(["-o".into(), "IdentitiesOnly=yes".into()]);
+    }
+    if let Some(jump) = &p.proxy_jump {
+        argv.extend(["-J".into(), jump.clone()]);
     }
     argv.extend(["--".into(), destination(p)]);
     argv
@@ -108,6 +133,8 @@ pub fn base_args_for(
             "-o".into(),
             "IdentitiesOnly=yes".into(),
         ]);
+    } else if p.identities_only {
+        a.extend(["-o".into(), "IdentitiesOnly=yes".into()]);
     }
     if let Some(j) = &p.proxy_jump {
         a.extend(["-J".into(), j.clone()]);
@@ -392,6 +419,27 @@ pub(crate) mod tests {
             assert!(a.windows(2).any(|x| x == ["-p", "2201"]));
             assert_eq!(&a[a.len() - 2..], ["--", "ops@web"]);
         }
+    }
+
+    #[test]
+    fn identities_only_reaches_the_pane_the_connection_and_ssh_g() {
+        let io = |a: &[String]| a.windows(2).any(|x| x == ["-o", "IdentitiesOnly=yes"]);
+        let mut p = prof();
+        p.identity_file = None;
+        assert!(!io(&pane_argv(&p)) && !io(&base_args(&p, None, 5)) && !io(&config_argv(&p)));
+        p.identities_only = true;
+        assert!(io(&pane_argv(&p)) && io(&base_args(&p, None, 5)));
+        let g = config_argv(&p);
+        assert_eq!(g[0], "-G");
+        assert!(io(&g));
+        assert_eq!(&g[g.len() - 2..], ["--", "me@example.com"]);
+        // With an identity file the connection already asks for it once, not twice.
+        p.identity_file = Some("/k".into());
+        let n = base_args(&p, None, 5)
+            .iter()
+            .filter(|x| *x == "IdentitiesOnly=yes")
+            .count();
+        assert_eq!(n, 1);
     }
 
     #[test]

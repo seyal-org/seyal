@@ -2,12 +2,15 @@
 //! Hosts and paths are untrusted input: hosts are validated, remote arguments are quoted, and
 //! `ssh` runs non-interactively (BatchMode) so a missing key fails instead of prompting.
 
+pub(crate) mod audit;
 mod calls;
 pub mod census;
 mod conn;
 pub mod copy;
 pub mod discover;
+pub mod environments;
 pub mod forward;
+pub mod forward_rules;
 mod forwards;
 pub(crate) mod host_calls;
 pub(crate) use host_calls::{KeyedErr, op_digest, settle_ssh};
@@ -19,6 +22,7 @@ mod specs;
 pub mod ssh;
 pub mod ssh_config;
 mod ssh_import;
+pub mod sshkeys;
 pub mod version;
 
 use std::{

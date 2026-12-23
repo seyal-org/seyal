@@ -1,0 +1,18 @@
+[
+  {"action":"host.add","params":{"label":"web stage","host":"web-stage.example","user":"deploy","environment":"staging"}},
+  {"action":"host.add","params":{"label":"orders db","host":"orders-db.example","user":"deploy","environment":"prod"}},
+  {"open_host_pane":"deploy@web-stage.example"},
+  {"wait_ms":300},
+  {"open_host_pane":"deploy@orders-db.example"},
+  {"wait_ms":500},
+  {"assert_views":3},
+  {"snapshot":"docs/screens/connections/environment-labels.png"},
+  {"paste":"systemctl restart orders\njournalctl -u orders -n 20\n"},
+  {"snapshot":"docs/screens/connections/protected-paste.png"},
+  {"key":"Escape"},
+  {"key":"Cmd+Alt+I"},
+  {"snapshot":"docs/screens/connections/protected-broadcast.png"},
+  {"key":"Escape"},
+  {"action":"settings.set","params":{"key":"ui.appearance","value":"light"}},
+  {"snapshot":"docs/screens/connections/environment-labels-light.png"}
+]
