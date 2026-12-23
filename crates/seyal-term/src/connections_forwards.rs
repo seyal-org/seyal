@@ -771,7 +771,7 @@ impl App {
                             && let Err(e) =
                                 super::links::open_web(&format!("http://127.0.0.1:{port}/"))
                         {
-                            self.fail("open_failed", &e);
+                            self.failed("Couldn\u{2019}t open the browser", e);
                         }
                     }
                     Act::Edit => {
