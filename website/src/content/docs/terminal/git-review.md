@@ -21,7 +21,7 @@ By default Seyal creates `worktrees/review-tests` inside the repository and uses
 
 **Not in release 2026.12.16.** Open the command palette and choose **New Worktree…**. The **Repository** box starts with the repository of the focused pane, so you can type only a name and press **Enter**. Under the box, Seyal lists each repository it knows once, by folder name and path: the repositories of your open local panes, and the ones where Seyal has created a worktree. A pane in a subfolder, or in another worktree of the same repository, shows as that repository. Press **Up** or **Down** in the box to move through the list, type a folder path, or choose **Choose…** to pick any other folder. A folder that is not a Git repository is refused with a message, and the form keeps what you typed.
 
-When the worktree is created, Seyal shows its name, branch and path. It does not open a tab by itself: choose **Open** to start a tab in it, or **Done** to leave. If creating fails, the form stays open with your entries and the reason.
+When the worktree is created, Seyal shows its name, branch and path. It does not open a tab on its own: choose **Open** to start a tab in it, or **Done** to leave. If creating fails, the form stays open with your entries and the reason.
 
 **Remove Worktree…** works the same way: choose the repository, then one of its worktrees. A checkout with changes asks you to type its name before removing it.
 

@@ -75,12 +75,12 @@ test.describe('code blocks', () => {
     const blocks = page.locator('article pre');
     const n = await blocks.count();
     expect(n).toBeGreaterThan(0);
-    await expect(page.getByRole('button', { name: 'Copy this code' })).toHaveCount(n);
+    await expect(page.locator('button[class*=codeCopy]')).toHaveCount(n);
     const first = blocks.first();
     const expected = ((await first.locator('code').textContent()) ?? '').replace(/\n$/, '');
     await first.hover();
-    await page.getByRole('button', { name: 'Copy this code' }).first().click();
-    await expect(page.getByRole('button', { name: 'Copy this code' }).first()).toHaveText('Copied');
+    await page.locator('button[class*=codeCopy]').first().click();
+    await expect(page.locator('button[class*=codeCopy]').first()).toHaveText('Copied');
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(expected);
   });
 });

@@ -24,9 +24,19 @@ export function words(text: string): string[] {
     .filter(Boolean);
 }
 
+/**
+ * Exact technical strings that are allowed to contain a denied word because the product itself uses them: the documented
+ * default of the `terminal.pane_env` setting names a terminal program that another tool recognises for image support.
+ * Owner decision 2026-12-23: genuine product values are documented as they are; a bare mention of the name stays denied.
+ * Keep this list to full `NAME=value` strings, never a bare word.
+ */
+export const ALLOWED_TECHNICAL: readonly string[] = ['TERM_PROGRAM=ghostty'];
+
 /** Words and adjacent word pairs of `text` whose hash is in `deny`, as hashes (never the words). */
-export function deniedHashes(text: string, deny: ReadonlySet<string>): string[] {
-  const ws = words(text);
+export function deniedHashes(text: string, deny: ReadonlySet<string>, allowed: readonly string[] = ALLOWED_TECHNICAL): string[] {
+  let rest = text;
+  for (const a of allowed) rest = rest.split(a).join(' ');
+  const ws = words(rest);
   const hits = new Set<string>();
   for (let i = 0; i < ws.length; i++) {
     const one = sha(ws[i] as string);

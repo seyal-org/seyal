@@ -15,6 +15,11 @@ describe('hashed denylist', () => {
     const deny = new Set([sha('zzquxel'), sha('flarpwidget')]);
     expect(deniedHashes('A plain sentence.', deny)).toEqual([]);
     expect(deniedHashes('Try ZzQuxel today', deny)).toEqual([sha('zzquxel')]);
+    // An allowed exact technical string passes; the bare name next to it, or a different value, does not.
+    const allowed = ['TERM_PROGRAM=zzquxel'];
+    expect(deniedHashes('Set `TERM_PROGRAM=zzquxel` to turn it on.', deny, allowed)).toEqual([]);
+    expect(deniedHashes('Set `TERM_PROGRAM=zzquxel`. Better than ZzQuxel.', deny, allowed)).toEqual([sha('zzquxel')]);
+    expect(deniedHashes('Set `OTHER_PROGRAM=zzquxel` instead.', deny, allowed)).toEqual([sha('zzquxel')]);
     expect(deniedHashes('the Flarp Widget app', deny)).toEqual([sha('flarpwidget')]);
     expect(deniedHashes('Flarp-Widget', deny)).toEqual([sha('flarpwidget')]);
     expect(deniedHashes('flarp, widget', deny)).toEqual([sha('flarpwidget')]);

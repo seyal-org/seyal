@@ -20,7 +20,7 @@ export function CodeCopy() {
       btn.type = 'button';
       btn.className = styles.codeCopy ?? '';
       btn.textContent = 'Copy';
-      btn.setAttribute('aria-label', 'Copy this code');
+      btn.setAttribute('aria-live', 'polite');
       let timer = 0;
       btn.addEventListener('click', () => {
         const text = (pre.querySelector('code') ?? pre).textContent ?? '';

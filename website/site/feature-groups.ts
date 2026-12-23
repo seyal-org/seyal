@@ -44,7 +44,7 @@ export const FEATURE_GROUPS: readonly FeatureGroup[] = [
   {
     id: 'trust',
     title: 'You stay in charge.',
-    lead: 'Agents ask before they act. The limits are written down.',
+    lead: 'Seyal asks before protected actions. It does not sandbox programs.',
     features: ['safety', 'accessibility'],
     visual: 'asks',
   },

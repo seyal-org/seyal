@@ -58,6 +58,14 @@ export function SectionSweep() {
 
     const draw = () => {
       raf = 0;
+      // Motion turned off while the page is open: undo everything and stay quiet.
+      if (readMotion() === 'off') {
+        unclip();
+        if (shown) ctx.clearRect(0, 0, W, H);
+        shown = false;
+        lastKey = '';
+        return;
+      }
       // The section whose top is climbing through the screen; p runs 0 (top at the bottom edge) to 1 (a quarter down).
       let p = 0;
       let seed = 0;
@@ -65,6 +73,8 @@ export function SectionSweep() {
       let top = 0;
       let hgt = 0;
       for (let i = 1; i < secs.length; i++) {
+        // A section that holds keyboard focus is never clipped: the focused control must stay visible (WCAG 2.4.11).
+        if (secs[i]!.contains(document.activeElement) && document.activeElement !== document.body) continue;
         const rc = secs[i]!.getBoundingClientRect();
         // The wipe ends a quarter of the way down, or where the section's top rests at the end of the page if that is
         // lower, so the last section always finishes. Too little travel to wipe at all means no wipe.
@@ -150,11 +160,15 @@ export function SectionSweep() {
     if (scrollY > 0) schedule();
     addEventListener('scroll', schedule, { passive: true });
     addEventListener('resize', onResize);
+    addEventListener('focusin', schedule);
+    addEventListener('focusout', schedule);
     return () => {
       cancelAnimationFrame(raf);
       unclip();
       removeEventListener('scroll', schedule);
       removeEventListener('resize', onResize);
+      removeEventListener('focusin', schedule);
+      removeEventListener('focusout', schedule);
       canvas.remove();
     };
   }, []);
