@@ -221,9 +221,22 @@ pub fn serve_with(rt: Arc<Runtime>, path: &Path, others: &[PathBuf]) -> Result<(
 }
 
 /// Serve as the successor of a live handoff: the predecessor still answers on `path`, so take
-/// the path over instead of refusing. `bound` runs once the new socket exists.
-pub fn serve_takeover(rt: Arc<Runtime>, path: &Path, bound: impl FnOnce()) -> Result<()> {
-    serve_inner(rt, path, &[], Some(bound), None)
+/// the path over instead of refusing. `bound` runs once the new socket exists, then `after_bind`
+/// (clients that connect meanwhile wait in the listen queue, as at an ordinary start).
+pub fn serve_takeover(
+    rt: Arc<Runtime>,
+    path: &Path,
+    bound: impl FnOnce(),
+    after_bind: impl FnOnce(&Arc<Runtime>) + 'static,
+) -> Result<()> {
+    let rt2 = rt.clone();
+    serve_inner(
+        rt,
+        path,
+        &[],
+        Some(bound),
+        Some(Box::new(move || after_bind(&rt2))),
+    )
 }
 
 /// Bind a new, independent socket and signal readiness. Existing paths are
@@ -240,7 +253,7 @@ pub fn serve_new_with(
     bound: impl FnOnce(),
 ) -> Result<()> {
     check_dir(path)?;
-    let listener = bind_private(path)?;
+    let listener = bind_private(path, false)?;
     bound();
     serve_listener_with(rt, listener, gauges)
 }
@@ -249,9 +262,13 @@ pub fn serve_new_with(
 /// temporary name, restricted to 0600, then renamed into place. A client that finds the path can
 /// always connect (no window between bind and listen) and never sees a socket with looser
 /// permissions. A path too long for the temporary name falls back to binding in place.
-fn bind_private(path: &Path) -> Result<UnixListener> {
-    // Like bind(2): an existing path (even a stale socket) is never replaced silently.
-    if fs::symlink_metadata(path).is_ok() {
+///
+/// With `replace` (a live handoff successor) the rename swaps the new socket over the
+/// predecessor's, so the path always names a listener and a failed bind leaves the old one alone;
+/// a path too long for the temporary name is refused rather than bound in place.
+/// Without it, an existing path (even a stale socket) is never replaced silently.
+fn bind_private(path: &Path, replace: bool) -> Result<UnixListener> {
+    if !replace && fs::symlink_metadata(path).is_ok() {
         return Err(std::io::Error::from(std::io::ErrorKind::AddrInUse).into());
     }
     let mut name = path.file_name().unwrap_or_default().to_os_string();
@@ -261,6 +278,13 @@ fn bind_private(path: &Path) -> Result<UnixListener> {
     let listener = match UnixListener::bind(&tmp) {
         Ok(l) => l,
         Err(e) if e.kind() == std::io::ErrorKind::InvalidInput => {
+            if replace {
+                // Binding in place would first have to remove the predecessor's socket.
+                bail!(
+                    "{} is too long to take over beside the running daemon",
+                    path.display()
+                );
+            }
             let l = UnixListener::bind(path)?;
             fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
             return Ok(l);
@@ -298,9 +322,8 @@ fn serve_inner(
         None
     };
     migrate_legacy(path, others)?;
-    if takeover.is_some() {
-        let _ = fs::remove_file(path);
-    } else if path.exists() {
+    // A takeover leaves the predecessor's socket in place until `bind_private` swaps it.
+    if takeover.is_none() && path.exists() {
         // A live daemon answers; a stale socket file does not.
         if UnixStream::connect(path).is_ok() {
             bail!(
@@ -310,7 +333,7 @@ fn serve_inner(
         }
         fs::remove_file(path)?;
     }
-    let listener = bind_private(path)?;
+    let listener = bind_private(path, takeover.is_some())?;
     if let Some(bound) = takeover {
         bound();
     }

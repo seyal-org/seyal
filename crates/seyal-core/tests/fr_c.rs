@@ -239,6 +239,100 @@ fn live_handoff_failure_leaves_the_old_daemon_serving_and_jobs_block_it() {
     unsafe { libc::kill(pid as i32, libc::SIGKILL) };
 }
 
+/// A successor launcher (exec keeps the pid, so `$3.$$` is the name the successor binds under
+/// first) that runs `before`, then `seyald`, with its stderr in `log`.
+fn successor_script(dir: &Path, before: &str, log: &Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let wrapper = dir.join("successor.sh");
+    std::fs::write(
+        &wrapper,
+        format!(
+            "#!/bin/sh\n{before}\nexec {} \"$@\" 2>{}\n",
+            env!("CARGO_BIN_EXE_seyald"),
+            log.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o700)).unwrap();
+    wrapper
+}
+
+/// A successor that adopts the sessions and then cannot bind (its temporary socket name is taken
+/// by a directory) must leave the old daemon answering on the public path with its shell intact.
+#[test]
+fn live_handoff_that_fails_after_adoption_leaves_the_old_daemon_reachable() {
+    let dir = tmp("bf");
+    let sock = dir.join("core.sock");
+    let mut old = start_daemon(&sock);
+    let mut c = Client::connect(&sock).unwrap();
+    let s = echo_tab(&mut c);
+    wait_text(&sock, &s, "UP-");
+    let pid = session_pid(&mut c, &s);
+    let log = dir.join("successor.log");
+    let wrapper = successor_script(&dir, "mkdir \"$3.$$\"", &log);
+    let e = c.call("handoff.live", json!({"exe": wrapper})).unwrap_err();
+    assert!(e.to_string().contains("handoff_failed"), "{e}");
+    // The successor got as far as adopting the sessions before it failed to bind.
+    let said = std::fs::read_to_string(&log).unwrap_or_else(|x| format!("no log: {x}; {e}"));
+    assert!(said.contains("handoff adopted"), "{said}");
+    // The public path still names the old daemon, on a fresh connection.
+    let mut again = Client::connect(&sock).unwrap();
+    assert_eq!(session_pid(&mut again, &s), pid);
+    assert!(alive(pid));
+    again
+        .call(
+            "session.send_text",
+            json!({"session": s, "text": "after-failed-handoff\n"}),
+        )
+        .unwrap();
+    wait_text(&sock, &s, "GOT:after-failed-handoff");
+    let _ = again.call("core.stop", json!({}));
+    let _ = old.wait();
+    let _ = Command::new("kill").args(["-9", &pid.to_string()]).status();
+}
+
+/// A public path at the socket-path limit leaves no room for the successor's temporary name, so
+/// the handoff is refused instead of removing the old daemon's socket to bind in place.
+#[test]
+fn live_handoff_for_a_path_at_the_socket_limit_is_refused_and_the_old_daemon_keeps_it() {
+    let limit = if cfg!(target_os = "macos") { 103 } else { 107 };
+    // The service's state directory is the socket's, so it also holds the handoff socket
+    // (`handoff-<pid>.sock`): the file name is what makes the public path long, not the directory.
+    let dir = tmp("ll");
+    // The directory must leave room for `handoff-<pid>.sock` (up to 19 characters with the slash).
+    if dir.as_os_str().len() + 19 > limit {
+        common::skipped("TMPDIR is too long to build a public path at the socket limit");
+        let _ = common::remove_own(&dir);
+        return;
+    }
+    let sock = dir.join("s".repeat(limit - dir.as_os_str().len() - 1));
+    assert_eq!(sock.as_os_str().len(), limit);
+    let mut old = start_daemon(&sock);
+    let mut c = Client::connect(&sock).unwrap();
+    let s = echo_tab(&mut c);
+    wait_text(&sock, &s, "UP-");
+    let pid = session_pid(&mut c, &s);
+    let log = dir.join("successor.log");
+    let wrapper = successor_script(&dir, "", &log);
+    let e = c.call("handoff.live", json!({"exe": wrapper})).unwrap_err();
+    assert!(e.to_string().contains("handoff_failed"), "{e}");
+    let said = std::fs::read_to_string(&log).unwrap_or_else(|x| format!("no log: {x}; {e}"));
+    assert!(said.contains("handoff adopted"), "{said}");
+    let mut again = Client::connect(&sock).unwrap();
+    assert_eq!(session_pid(&mut again, &s), pid);
+    again
+        .call(
+            "session.send_text",
+            json!({"session": s, "text": "after-long-path\n"}),
+        )
+        .unwrap();
+    wait_text(&sock, &s, "GOT:after-long-path");
+    let _ = again.call("core.stop", json!({}));
+    let _ = old.wait();
+    let _ = Command::new("kill").args(["-9", &pid.to_string()]).status();
+    let _ = common::remove_own(&dir);
+}
+
 #[test]
 fn live_handoff_refuses_a_protocol_or_schema_mismatch_so_cold_restart_is_the_fallback() {
     use seyal_core::persistence::live::check_compat;
