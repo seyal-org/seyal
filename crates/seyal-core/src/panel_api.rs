@@ -453,7 +453,7 @@ impl Runtime {
         // A snooze that ran out simply stops hiding: nothing is recorded or announced.
         if rows.iter().any(|r| r["attention"]["key"].is_string()) {
             let now = crate::platform::now_ms();
-            let work = self.work.locked();
+            let work = self.work().locked();
             for row in &mut rows {
                 if let Some(h) = row["attention"]["key"]
                     .as_str()

@@ -3,7 +3,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used)]
 
 use serde_json::json;
-use seyal_core::{client::Client, runtime::Runtime, server};
+use seyal_core::{runtime::Runtime, server};
 
 const HELP: &str = "usage: seyald [socket-path]
        seyald --status [socket-path]    show the running daemon (exit 3 if none)
@@ -80,7 +80,14 @@ fn main() -> anyhow::Result<()> {
             } else {
                 ("core.status", json!({}))
             };
-            return match Client::connect(&path) {
+            return match seyal_core::client::connect_negotiated(&path) {
+                Err(e) if seyal_core::client::incompatible_message("seyald", &e).is_some() => {
+                    eprintln!(
+                        "{}",
+                        seyal_core::client::incompatible_message("seyald", &e).unwrap_or_default()
+                    );
+                    std::process::exit(6)
+                }
                 Err(e) => {
                     eprintln!("seyald is not running at {} ({e})", path.display());
                     std::process::exit(3)

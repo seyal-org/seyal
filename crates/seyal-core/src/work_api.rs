@@ -356,8 +356,8 @@ impl Runtime {
         f: impl FnOnce(&mut Store, u64) -> Result<T, WorkErr>,
     ) -> Result<T, ErrorBody> {
         let (r, seq) = {
-            let mut s = self.work.locked();
-            if self.work.is_poisoned() {
+            let mut s = self.work().locked();
+            if self.work().is_poisoned() {
                 // A panic may have left the store half-changed: it serves from memory but is never
                 // written again (see `runtime::POISONED`).
                 s.store
@@ -373,9 +373,9 @@ impl Runtime {
         self.acknowledge(
             seq,
             |upto| self.flush_work(upto),
-            || self.work_w.covered(),
-            || self.work_w.upto_now(),
-            || self.work.locked().store.frozen.is_some(),
+            || self.work_w().covered(),
+            || self.work_w().upto_now(),
+            || self.work().locked().store.frozen.is_some(),
         )?;
         Ok(r)
     }
@@ -391,7 +391,7 @@ impl Runtime {
     /// Is the verification gate satisfied for this task right now?
     pub(crate) fn verification_ok(&self, id: &str) -> Result<bool, ErrorBody> {
         let (cfg, task) = {
-            let s = self.work.locked();
+            let s = self.work().locked();
             (s.verify.clone(), s.task(id).map_err(we)?.clone())
         };
         if cfg.is_none() {
@@ -503,13 +503,13 @@ impl Runtime {
     }
 
     fn verify_task(self: &Arc<Self>, id: &str) -> CallResult {
-        let cfg = self.work.locked().verify.clone().ok_or_else(|| {
+        let cfg = self.work().locked().verify.clone().ok_or_else(|| {
             err(
                 "not_configured",
                 "no verification command is configured (verify.configure)",
             )
         })?;
-        let dir = self.work.locked().verify_begin(id).map_err(we)?;
+        let dir = self.work().locked().verify_begin(id).map_err(we)?;
         let run = || -> Result<Verification, ErrorBody> {
             let (revision, fingerprint) = tree_state(&dir)?;
             let job = self.call("job.start", json!({"argv": cfg.argv, "cwd": dir}))?["job"]
@@ -548,7 +548,7 @@ impl Runtime {
                 Ok(task_view(&t, now_ms()))
             }
             Err(e) => {
-                self.work.locked().verify_abort(id);
+                self.work().locked().verify_abort(id);
                 Err(e)
             }
         }
@@ -565,7 +565,7 @@ impl Runtime {
             }
             "work.list" => {
                 let a: List = params(p)?;
-                let s = self.work.locked();
+                let s = self.work().locked();
                 crate::paging::listing(
                     s.records
                         .iter()
@@ -577,7 +577,7 @@ impl Runtime {
             }
             "work.get" => {
                 let a: Id = params(p)?;
-                Ok(json!(self.work.locked().work_get(&a.id).map_err(we)?))
+                Ok(json!(self.work().locked().work_get(&a.id).map_err(we)?))
             }
             "work.link" => {
                 let a: WorkLink = params(p)?;
@@ -663,12 +663,12 @@ impl Runtime {
             "receipt.get" => {
                 let a: Id = params(p)?;
                 Ok(receipt_view(
-                    self.work.locked().receipt_get(&a.id).map_err(we)?,
+                    self.work().locked().receipt_get(&a.id).map_err(we)?,
                 ))
             }
             "receipt.list" => {
                 let a: RList = params(p)?;
-                let s = self.work.locked();
+                let s = self.work().locked();
                 crate::paging::listing(
                     s.receipts
                         .iter()
@@ -700,7 +700,7 @@ impl Runtime {
             }
             "artifact.list" => {
                 let a: List = params(p)?;
-                let s = self.work.locked();
+                let s = self.work().locked();
                 crate::paging::listing(
                     s.artifact_live(now_ms())
                         .filter(|x| a.work.is_none() || x.work == a.work)
@@ -711,7 +711,7 @@ impl Runtime {
             }
             "artifact.get" => {
                 let a: Id = params(p)?;
-                let s = self.work.locked();
+                let s = self.work().locked();
                 let art = s
                     .artifacts
                     .iter()
@@ -733,7 +733,7 @@ impl Runtime {
                 // that vanished and a file whose content changed are each reported, not assumed.
                 let a: Id = params(p)?;
                 let art = {
-                    let s = self.work.locked();
+                    let s = self.work().locked();
                     s.artifacts
                         .iter()
                         .find(|x| x.id == a.id)
@@ -802,7 +802,7 @@ impl Runtime {
             "attachment.list" => {
                 let a: PageOnly = params(p)?;
                 crate::paging::listing(
-                    self.work
+                    self.work()
                         .locked()
                         .attachments
                         .iter()
@@ -813,7 +813,7 @@ impl Runtime {
             }
             "attachment.get" => {
                 let a: Hash = params(p)?;
-                let s = self.work.locked();
+                let s = self.work().locked();
                 let m = s.attachment_meta(&a.sha256).map_err(we)?.clone();
                 let bytes = s.attachment_bytes(&a.sha256).map_err(we)?;
                 let mut v = json!(m);
@@ -880,7 +880,7 @@ impl Runtime {
                     work: Option<String>,
                 }
                 let a: B = params(p)?;
-                Ok(self.work.locked().board(a.work.as_deref(), now_ms()))
+                Ok(self.work().locked().board(a.work.as_deref(), now_ms()))
             }
             "task.draft_save" => {
                 #[derive(Deserialize)]
@@ -911,7 +911,7 @@ impl Runtime {
             }
             "task.draft_get" => {
                 let a: Key = params(p)?;
-                let s = self.work.locked();
+                let s = self.work().locked();
                 let d = s
                     .drafts
                     .get(&a.key)
@@ -919,7 +919,7 @@ impl Runtime {
                 Ok(json!({"key": a.key, "draft": d}))
             }
             "task.draft_list" => {
-                let s = self.work.locked();
+                let s = self.work().locked();
                 Ok(json!(s.drafts.iter().map(|(k, d)| json!({"key": k, "title": d.title, "updated_ms": d.updated_ms, "bytes": d.prompt.len()})).collect::<Vec<_>>()))
             }
             "task.draft_discard" => {
@@ -930,7 +930,7 @@ impl Runtime {
             "task.get" => {
                 let a: Id = params(p)?;
                 Ok(task_view(
-                    self.work.locked().task(&a.id).map_err(we)?,
+                    self.work().locked().task(&a.id).map_err(we)?,
                     now_ms(),
                 ))
             }
@@ -943,7 +943,7 @@ impl Runtime {
                     ),
                     None => None,
                 };
-                let s = self.work.locked();
+                let s = self.work().locked();
                 crate::paging::listing(
                     s.tasks
                         .iter()
@@ -959,7 +959,7 @@ impl Runtime {
             "task.claim" => {
                 let a: TClaim = params(p)?;
                 let o = self.with_work(|s, now| s.task_claim(&a.id, &a.holder, a.ttl_ms, now))?;
-                let t = self.work.locked().task(&a.id).map_err(we)?.clone();
+                let t = self.work().locked().task(&a.id).map_err(we)?.clone();
                 if let Some(old) = &o.released_stale {
                     self.task_event(
                         "task.released",
@@ -983,7 +983,7 @@ impl Runtime {
                 let a: THolder = params(p)?;
                 let released = self.with_work(|s, now| s.task_release(&a.id, &a.holder, now))?;
                 if released {
-                    let t = self.work.locked().task(&a.id).map_err(we)?.clone();
+                    let t = self.work().locked().task(&a.id).map_err(we)?.clone();
                     self.task_event("task.released", &t, json!({"holder": a.holder}));
                 }
                 Ok(json!({"released": released}))
@@ -991,7 +991,7 @@ impl Runtime {
             "task.reap" => {
                 let reaped = self.with_work(|s, now| Ok(s.task_reap(now)))?;
                 for (id, c) in &reaped {
-                    if let Ok(t) = self.work.locked().task(id).cloned() {
+                    if let Ok(t) = self.work().locked().task(id).cloned() {
                         self.task_event(
                             "task.released",
                             &t,
@@ -1053,7 +1053,7 @@ impl Runtime {
                 {
                     return Ok(json!({"task": null, "reason": "agent is blocked"}));
                 }
-                let s = self.work.locked();
+                let s = self.work().locked();
                 Ok(json!({"task": s.task_next(now_ms()).map(|t| task_view(t, now_ms()))}))
             }
             "task.verify" => {
@@ -1069,7 +1069,7 @@ impl Runtime {
                         self.emit("task.policy", json!({}));
                     }
                 }
-                Ok(json!(self.work.locked().policy))
+                Ok(json!(self.work().locked().policy))
             }
             // ---- review (a person's decision on an exact tree; never a merge)
             "review.decide" => {
@@ -1126,9 +1126,9 @@ impl Runtime {
                 if changed {
                     self.emit("verify.configured", json!({}));
                 }
-                Ok(json!(self.work.locked().verify))
+                Ok(json!(self.work().locked().verify))
             }
-            "verify.get" => Ok(json!(self.work.locked().verify)),
+            "verify.get" => Ok(json!(self.work().locked().verify)),
             // ---- inbox
             "inbox.list" => {
                 let a: IList = params(p)?;
@@ -1141,7 +1141,7 @@ impl Runtime {
                     ));
                 }
                 let extras = self.inbox_extras(false);
-                let items = self.work.locked().inbox(
+                let items = self.work().locked().inbox(
                     extras,
                     now_ms(),
                     a.group.as_deref(),

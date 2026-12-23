@@ -82,10 +82,17 @@ impl Runtime {
     pub(crate) fn pack_gate(&self, method: &str) -> Result<(), ErrorBody> {
         match super::owner_of(method) {
             Some(super::Owner::Pack(id)) if self.pack_state(id) == PackState::Off => {
-                Err(refusal(id))
+                Err(self.pack_lock_refusal(id).unwrap_or_else(|| refusal(id)))
             }
             _ => Ok(()),
         }
+    }
+
+    /// The `locked` refusal when device policy forces pack `id` off.
+    pub(crate) fn pack_lock_refusal(&self, id: &str) -> Option<ErrorBody> {
+        let title = super::pack(id).map_or(id, |p| p.title);
+        self.device_policy
+            .refusal(&setting_key(id), &format!("the {title} pack"))
     }
 
     /// Whether `key` may become `new` now: a pack is not turned off while an enabled pack

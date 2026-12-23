@@ -95,6 +95,7 @@ pub(super) const PREFIXES: &[(&str, Owner)] = &[
     ("integration", Core),
     ("adapter", Core),
     ("packs", Core),
+    ("policy", Core),
     // Review
     ("work", Pack("review")),
     ("receipt", Pack("review")),

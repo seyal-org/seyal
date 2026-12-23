@@ -707,6 +707,12 @@ description = "List the feature packs and whether each is on, idle or off."
 group = "Settings"
 visibility = "automation"
 
+["policy.status"]
+title = "Show Device Policy"
+description = "Show the administrator's device policy: its sources, what it locks and why."
+group = "Settings"
+visibility = "automation"
+
 ["power.status"]
 title = "Show Keep Mac Awake"
 description = "Show whether the Mac is being kept awake."

@@ -66,6 +66,7 @@ runtime_modules! {
     pub mod mcp;
     mod mcp_tools;
     mod consent;
+    pub mod device_policy;
     mod pane_env;
     mod pane_peer;
     mod pane_new;

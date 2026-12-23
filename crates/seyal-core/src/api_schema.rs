@@ -64,6 +64,7 @@ pub const ERROR_CODES: &[&str] = &[
     "hash_mismatch",
     "internal",
     "incompatible",
+    "locked",
     "incompatible_protocol",
     "missing_feature",
     "policy",

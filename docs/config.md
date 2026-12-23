@@ -351,6 +351,8 @@ See [consent hardening](design/consent-hardening.md), [security](security.md) an
 | `packs.automation` | `"on"` | app data | `on` or `off`: the Automation (jobs, schedules, scripts, tapes, captures, background work, flows, isolation, tools, job secrets) pack. Off refuses every action of the pack with code `disabled` (detail `pack_off`), keeps its data, and is refused while another pack that is on requires it (needs consent: a person must change it; a config-file change is held for approval). `packs.list` shows the state. (**Not in release 2026.12.16**) |
 | `packs.browser` | `"on"` | app data | `on` or `off`: the Browser (the agent browser) pack. Off refuses every action of the pack with code `disabled` (detail `pack_off`), keeps its data, and is refused while another pack that is on requires it (needs consent: a person must change it; a config-file change is held for approval). `packs.list` shows the state. (**Not in release 2026.12.16**) |
 
+An administrator can lock a pack off, `mcp.grant` off or `update.auto_check` off with a root-owned device policy file; a locked key reads as its locked value, `settings.set` refuses with code `locked`, and `policy.status` shows why. See [device policy](design/device-policy.md). (**Not in release 2026.12.16**)
+
 ### Privacy & recording
 
 | Key | Default | Saved by the Settings window to | What it does |

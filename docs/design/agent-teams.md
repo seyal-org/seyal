@@ -1,6 +1,6 @@
 # Workflows and Team Packs — functional definition
 
-**Status:** proposal for owner review; **not built**; **not a prerequisite for the first public beta**. The owner decided the concept below on 2026-12-23. This file is the product's functional definition of it. It adds no Foundation or beta scope, no new ADR and no new crate. ADR-0005 to ADR-0008 and the qualification gates stay authoritative. Requirement owners: #164 (design), #170 (portable configuration), #89 (local interoperability journey). Status words: **built on `main`** (checked at `1603c5005`), **built on an unmerged integration branch, stand-in tested only** (the `feat/agent-orchestration` stack, pull request #526 merged into it on 2026-12-22, not into `main`), and **designed only**. Everything else is **planned**.
+**Status:** proposal for owner review; **not built**; **not a prerequisite for the first public beta**. The owner decided the concept below on 2026-12-23. This file is the product's functional definition of it. It adds no Foundation or beta scope, no new ADR and no new crate. ADR-0005 to ADR-0008 and the qualification gates stay authoritative. Requirement owners: #164 (design), #170 (portable configuration), #89 (local interoperability journey). Status words: **built on `main`** (checked at `1603c5005`), **built on an unmerged integration branch, stand-in tested only** (the `feat/agent-orchestration` stack, pull request #526 merged into it on 2026-12-22, not into `main`; the same stack merged with the packs work is on `core/packs-orch`, not yet in `core/packs`), and **designed only**. The Teamwork pack id and its delegation and mail ownership are on `core/packs`; no team, Team Pack or usage-ledger code exists on any branch read here (the ledger is in progress and not claimed). Everything else is **planned**.
 
 ## 1. Purpose and positioning
 
@@ -19,6 +19,8 @@ Seyal stays a general-purpose terminal, not an AI dashboard and not another assi
 Example roles are a coordinator (plans, delegates), specialists (execute) and a reviewer (verifies). This is a vocabulary, not a fixed three-agent architecture: one agent, five agents, or membership that changes during the work are all valid.
 
 ### Today (main versus the unmerged orchestration stack, 2026-12-23)
+
+Labels: **main**; **`core/packs-orch`** (orchestration stack plus packs work, unreleased, not yet in `core/packs`); **designed only**.
 
 | Area | Built on `main` | Planned or on the unmerged stack |
 |---|---|---|

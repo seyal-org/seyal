@@ -50,6 +50,7 @@ settings workspace
 layout workspace
 layout_api.rs workspace
 consent.rs workspace
+device_policy workspace
 pane_env.rs workspace
 pane_peer.rs workspace
 pane_new.rs workspace

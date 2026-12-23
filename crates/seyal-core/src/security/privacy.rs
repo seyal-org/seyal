@@ -178,7 +178,7 @@ impl Runtime {
                 let tokens = self.call("token.list", json!({})).unwrap_or(Value::Null);
                 let out = json!({"schema": 1, "telemetry": false,
                     "settings": settings, "layout": *self.model.locked(),
-                    "jobs": jobs, "tokens": tokens, "work": self.work.locked().export(),
+                    "jobs": jobs, "tokens": tokens, "work": self.work().locked().export(),
                     "keybindings": self.st.keys.lock().unwrap_or_else(|e| e.into_inner()).export(&self.key_prefixes())});
                 Ok(self.redact_value(&out))
             }
@@ -247,17 +247,6 @@ impl Runtime {
                                 ));
                             }
                         }
-                        "work_records" | "receipts" | "tasks" | "artifacts" | "attachments" => {
-                            let mut s = self.work.locked();
-                            s.purge(w).map_err(crate::work_api::we)?;
-                            s.save();
-                            if let Some(why) = &s.store.frozen {
-                                problems.push(format!(
-                                    "{w}: store frozen ({}); the file is unchanged until restart",
-                                    crate::store_schema::frozen_reason_code(why)
-                                ));
-                            }
-                        }
                         other => match self.packs.privacy_delete(self, other) {
                             Some(more) => problems.extend(more),
                             None => {
@@ -276,9 +265,6 @@ impl Runtime {
                     // A write the disk refused leaves the data on disk: the reply says so.
                     let refused = match w.as_str() {
                         "settings" => self.settings.locked().store.write_error.clone(),
-                        "work_records" | "receipts" | "tasks" | "artifacts" | "attachments" => {
-                            self.work.locked().store.write_error.clone()
-                        }
                         _ => None,
                     };
                     if let Some(kind) = refused {
