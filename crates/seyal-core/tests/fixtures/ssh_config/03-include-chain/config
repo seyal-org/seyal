@@ -1,0 +1,3 @@
+Include @DIR@/level1
+Host top
+    HostName top.example

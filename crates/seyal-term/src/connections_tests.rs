@@ -129,6 +129,7 @@ fn saved_pane_focus_uses_profile_identity_and_ad_hoc_matching_is_unambiguous() {
         transport: "ssh".into(),
         link: Link::Connected,
         reason: None,
+        ..HostEntry::default()
     });
     let mut rows = crate::app::panels::pane_rows(&json!({"rows":[
         {"pane":"saved-one","title":"t","host":"me@alpha.example",
@@ -185,6 +186,7 @@ fn open_pane_is_available_independently_of_every_saved_host_transport_state() {
             link,
             subtitle: String::new(),
             panes: vec![],
+            ..Item::default()
         };
         assert!(item.actions().contains(&Action::OpenPane), "{link:?}");
     }
@@ -206,6 +208,7 @@ fn saved_open_uses_the_profile_id_and_explicit_split_anchor_and_direction() {
         link: Link::Saved,
         subtitle: String::new(),
         panes: vec![],
+        ..Item::default()
     };
     assert_eq!(
         open_saved_host_call(&item, "p42"),
@@ -331,7 +334,10 @@ fn the_popover_opens_selects_and_runs_with_the_keyboard() {
     app.conn.hosts = parse_hosts(&fixture());
     assert_eq!(app.overlay, Overlay::Connections);
     let count = app.connection_row_count();
-    assert_eq!(count, 8, "this Mac, five hosts, Add Host and Open SSH Pane");
+    assert_eq!(
+        count, 9,
+        "this Mac, five hosts, Add Host, Open SSH Pane and Import"
+    );
     // Enter keeps the managed recovery action as the default, and Right–Enter opens a pane.
     app.selected = 2;
     assert_eq!(

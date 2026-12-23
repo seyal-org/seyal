@@ -31,6 +31,8 @@ impl Runtime {
     pub(crate) fn remote_ext_call(self: &Arc<Self>, m: &str, p: Value) -> CallResult {
         match m {
             "remote.open_session" => self.remote_open_session(p),
+            "host.import_ssh_config" => self.host_import_ssh_config(p),
+            "host.export_ssh_config" => self.host_export_ssh_config(p),
             "host.add" => {
                 let mut prof = Profile {
                     id: String::new(),
@@ -43,6 +45,9 @@ impl Runtime {
                     forward_agent: false,
                     keepalive_secs: Some(15),
                     managed_control: true,
+                    ssh_alias: None,
+                    source: None,
+                    ..Profile::default()
                 };
                 profile::patch(&mut prof, &p).map_err(|e| err("invalid_params", e))?;
                 let mut h = self.rx.hosts.locked();
@@ -108,9 +113,13 @@ impl Runtime {
                 Ok(Value::Null)
             }
             "host.list" => {
+                let filter = profile::ListFilter::parse(p)?;
                 let ps = self.rx.hosts.locked().profiles.clone();
                 Ok(json!(
-                    ps.iter().map(|x| self.host_view(x)).collect::<Vec<_>>()
+                    ps.iter()
+                        .filter(|x| filter.keeps(x))
+                        .map(|x| self.host_view(x))
+                        .collect::<Vec<_>>()
                 ))
             }
             "host.connect" => {
@@ -130,13 +139,9 @@ impl Runtime {
                     }
                     r
                 } else {
-                    // Unmanaged: no shared connection; this is only a link test.
-                    let t = self.transport(&prof, to.as_secs())?;
-                    match t.run("true", None, to) {
-                        Ok(o) if o.status == Some(0) => Ok(()),
-                        Ok(o) => Err((ssh::classify(&o.stderr), o.stderr)),
-                        Err(e) => Err((Fail::Timeout, e)),
-                    }
+                    // Unmanaged: no shared connection; this is only a sign-in test, and it runs
+                    // no remote command (#446).
+                    self.link_test(&prof, to)
                 };
                 match r {
                     Ok(()) => {
@@ -191,6 +196,7 @@ impl Runtime {
             "host.ports" => {
                 let prof = self.host(need(&p, "host_id")?)?;
                 self.guard_blocked(&prof.id, p["force"].as_bool().unwrap_or(false))?;
+                // census: host.ports
                 let o = self.host_run(&prof, ports::DISCOVER_CMD, None, dur(&p, 15_000))?;
                 Self::ports_result(&o)
             }
@@ -235,6 +241,7 @@ impl Runtime {
                 };
                 let prof = self.host(&x.host_id)?;
                 if let Ok(Some(c)) = self.rx.ctl_path(&prof) {
+                    // census: forward.close
                     let mut cmd = crate::childenv::command(ssh::program());
                     cmd.args(ssh::argv_forward(
                         &prof,
@@ -257,6 +264,7 @@ impl Runtime {
                 let prof = self.host(need(&p, "host_id")?)?;
                 self.guard_blocked(&prof.id, p["force"].as_bool().unwrap_or(false))?;
                 let to = dur(&p, 120_000);
+                // census: host.copy_to, host.copy_from
                 let t = self.transport(&prof, 20)?;
                 let o = copy::Opts {
                     overwrite: p["overwrite"].as_bool().unwrap_or(false),
@@ -644,6 +652,7 @@ impl Runtime {
         let port_route = prof
             .port
             .map_or_else(|| "ssh-config".to_string(), |port| port.to_string());
+        // census: remote.open_session
         let result = self.spawn_saved_host_session(
             &session,
             &ssh::pane_argv(&prof),
@@ -662,6 +671,7 @@ impl Runtime {
                 ..Default::default()
             },
         )?;
+        self.stamp_opened(&prof.id);
         self.emit(
             "remote.session_opened",
             json!({"session": session, "pane": result.pane, "tab": result.tab,
@@ -673,6 +683,15 @@ impl Runtime {
             "host_id": prof.id, "label": prof.label, "endpoint": endpoint,
             "placement": a.placement}),
         )
+    }
+
+    /// Records that a pane was opened from this profile (the Recent section, CONN-003).
+    fn stamp_opened(&self, id: &str) {
+        let mut h = self.rx.hosts.locked();
+        if let Some(x) = h.profiles.iter_mut().find(|x| x.id == id) {
+            x.last_opened_ms = Some(crate::work::util::now_ms());
+            self.rx.save_hosts(&h);
+        }
     }
 
     /// Whether a token is still valid (not revoked, not expired).

@@ -1,0 +1,6 @@
+Host crlf-one
+    HostName one.crlf.example
+    User win
+
+Host crlf-two
+    HostName two.crlf.example

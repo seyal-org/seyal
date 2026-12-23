@@ -1,0 +1,6 @@
+[
+  {"wait_ms": 200},
+  {"key": "Cmd+Shift+K"},
+  {"wait_ms": 200},
+  {"snapshot": "docs/screens/connections/empty.png"}
+]

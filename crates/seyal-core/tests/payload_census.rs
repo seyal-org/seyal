@@ -279,6 +279,14 @@ const CONTENT_ACTIONS: &[(&str, &str)] = &[
         "input message 16 KiB; larger by bulk (1 MiB)",
     ),
     ("pane.new", "text over a message is typed in pieces"),
+    (
+        "kube.contexts",
+        "names only: at most 300 contexts with names of at most 253 bytes, in a metadata frame",
+    ),
+    (
+        "kube.open_pane",
+        "a context name of at most 253 bytes and a namespace of at most 63: control frame",
+    ),
     ("pane.broadcast_text", "control frame"),
     ("agent.prompt", "32 KiB (MAX_PROMPT_BYTES)"),
     ("agent.queue_reply", "control frame"),
@@ -322,6 +330,10 @@ const CONTENT_ACTIONS: &[(&str, &str)] = &[
     ("host.copy_to", "moves files on disk, not through a frame"),
     ("host.copy_from", "moves files on disk, not through a frame"),
     ("host.discover", "control frame"),
+    (
+        "host.list",
+        "metadata listing: at most MAX_PROFILES bounded profiles; `text` is a filter",
+    ),
     ("pane.multi_copy", "control frame"),
     (
         "attachment.put",
@@ -447,6 +459,7 @@ const FITS_CONTROL: &[&str] = &[
     "core.hello",
     "core.auth",
     "core.status",
+    "kube.pane_context",
     "power.status",
     "session.selection",
     "session.hyperlink_at",
@@ -1200,6 +1213,7 @@ fn every_fits_control_action_stays_under_the_control_limit_on_a_large_state() {
         ("tab.get", json!({"tab": tab0})),
         ("pane.split_preview", json!({"pane": pane})),
         ("pane.neighbors", json!({"pane": pane})),
+        ("kube.pane_context", json!({"pane": pane})),
         ("sidebar.rows", json!({})),
         ("activity.state", json!({})),
         ("activity.state", json!({"processes": true})),
