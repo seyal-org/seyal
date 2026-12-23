@@ -321,6 +321,9 @@ const SIDEBAR_STATE: &[(&str, &str)] = &[
 /// Points one stored sidebar width step takes (the sidebar width is stored in cells of this size;
 /// seyal-term's `SIDEBAR_CELL_WIDTH` is the same number, and a test there keeps them equal).
 pub(crate) const SIDEBAR_POINTS_PER_CELL: f32 = 174.0 / 28.0;
+/// What turning a pack back on means (shown before a person confirms it).
+const PACK_ON_MEANS: &str = "Its actions work again, and whatever it kept while it was off (hosts, schedules, plugins, records) takes effect. Nothing is deleted when a pack is turned off.";
+
 const TAB_PLACEMENT: &[(&str, &str)] = &[("sidebar", "Sidebar"), ("titlebar", "Title bar")];
 
 /// Settings with presentation. Order within a section is table order.
@@ -343,12 +346,12 @@ const META: &[Meta] = &[
     m("update.auto_check", "general", "Updates", "Check for updates", "Once a day, ask the release address if a newer Seyal exists. Nothing else is sent.").x("Once a day Seyal contacts the release address to ask whether a newer version exists. It sends nothing else. Turn it off to stop."),
     m("update.last_check_status", "general", "Updates", "Last update check", "Date of the latest automatic update check. A record, not a preference.").c(Control::ReadOnly),
     // general: Packs
-    m("packs.review", "general", "Packs", "Review", "Turn the Review feature group on or off. Off keeps its data and refuses its actions.").o(&[("on", "On"), ("off", "Off")]).c(Control::Select),
-    m("packs.remote", "general", "Packs", "Remote", "Turn the Remote feature group on or off. Off keeps its data and refuses its actions.").o(&[("on", "On"), ("off", "Off")]).c(Control::Select),
-    m("packs.plugins", "general", "Packs", "Plugins", "Turn the Plugins feature group on or off. Off keeps its data and refuses its actions.").o(&[("on", "On"), ("off", "Off")]).c(Control::Select),
-    m("packs.teamwork", "general", "Packs", "Teamwork", "Turn the Teamwork feature group on or off. Off keeps its data and refuses its actions.").o(&[("on", "On"), ("off", "Off")]).c(Control::Select),
-    m("packs.automation", "general", "Packs", "Automation", "Turn the Automation feature group on or off. Off keeps its data and refuses its actions.").o(&[("on", "On"), ("off", "Off")]).c(Control::Select),
-    m("packs.browser", "general", "Packs", "Browser", "Turn the Browser feature group on or off. Off keeps its data and refuses its actions.").o(&[("on", "On"), ("off", "Off")]).c(Control::Select),
+    m("packs.review", "general", "Packs", "Review", "Turn the Review feature group on or off. Off keeps its data and refuses its actions.").o(&[("on", "On"), ("off", "Off")]).c(Control::Select).x(PACK_ON_MEANS),
+    m("packs.remote", "general", "Packs", "Remote", "Turn the Remote feature group on or off. Off keeps its data and refuses its actions.").o(&[("on", "On"), ("off", "Off")]).c(Control::Select).x(PACK_ON_MEANS),
+    m("packs.plugins", "general", "Packs", "Plugins", "Turn the Plugins feature group on or off. Off keeps its data and refuses its actions.").o(&[("on", "On"), ("off", "Off")]).c(Control::Select).x(PACK_ON_MEANS),
+    m("packs.teamwork", "general", "Packs", "Teamwork", "Turn the Teamwork feature group on or off. Off keeps its data and refuses its actions.").o(&[("on", "On"), ("off", "Off")]).c(Control::Select).x(PACK_ON_MEANS),
+    m("packs.automation", "general", "Packs", "Automation", "Turn the Automation feature group on or off. Off keeps its data and refuses its actions.").o(&[("on", "On"), ("off", "Off")]).c(Control::Select).x(PACK_ON_MEANS),
+    m("packs.browser", "general", "Packs", "Browser", "Turn the Browser feature group on or off. Off keeps its data and refuses its actions.").o(&[("on", "On"), ("off", "Off")]).c(Control::Select).x(PACK_ON_MEANS),
     // interface: Sidebar
     m("ui.tabs", "interface", "Tabs", "Tab placement", "Sidebar list, rail, or tabs in the title bar.").o(TAB_PLACEMENT).c(Control::Segmented).place(PLACEMENT),
     m("ui.sidebar", "interface", "Tabs", "Sidebar", "Hidden, a rail, or full rows.").o(SIDEBAR_STATE).hidden(),
@@ -882,6 +885,18 @@ mod tests {
                 _ if !e.options.is_empty() => panic!("{} cannot have options", e.key),
                 _ => {}
             }
+        }
+    }
+
+    #[test]
+    fn every_pack_switch_says_what_turning_it_on_means() {
+        for d in DEFS.iter().filter(|d| d.key.starts_with("packs.")) {
+            let p = presentation(d);
+            assert!(
+                p["consequence"].as_str().is_some_and(|c| c.len() >= 40),
+                "{} needs a consequence in META",
+                d.key
+            );
         }
     }
 

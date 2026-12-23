@@ -43,6 +43,8 @@ const COPY_TOML_W: f32 = 92.0;
 /// A description beside its control wraps to this many lines; stacked full width, to two.
 const HELP_LINES_BESIDE: usize = 4;
 const HELP_LINES_STACKED: usize = 2;
+/// Lines of a switch's status note; a held change names its request, so it is not cut short.
+const STATUS_LINES: usize = 4;
 
 /// The window themes: a tile of each is marked while its appearance is the one in force.
 pub(super) fn is_theme_key(key: &str) -> bool {
@@ -60,6 +62,9 @@ pub(super) struct RowLayout {
     pub title: Vec<String>,
     pub help_y: f32,
     pub help: Vec<String>,
+    /// What Core says about the switch (held for approval, running work), under the help.
+    pub status: Vec<String>,
+    pub status_y: f32,
     pub caption: Vec<String>,
     pub caption_y: f32,
     /// Control rectangles, one per member.
@@ -218,7 +223,13 @@ pub(super) fn row_layout(
         .filter(|l| !l.is_empty())
         .collect::<Vec<_>>();
     let help_y = PAD_Y + title.len() as f32 * TITLE_LINE;
-    let caption_y = help_y + help.len() as f32 * HELP_LINE + 1.0;
+    let status = ms
+        .first()
+        .and_then(|s| sheet.pack_note(&s.key))
+        .map(|note| wrap(note, HELP_PT, text_w, STATUS_LINES))
+        .unwrap_or_default();
+    let status_y = help_y + help.len() as f32 * HELP_LINE + 1.0;
+    let caption_y = status_y + status.len() as f32 * HELP_LINE;
     let text_h = caption_y + caption.len() as f32 * CAPTION_LINE + PAD_Y;
     let mut controls = Vec::new();
     let (height, slots_x, slots_y) = if inline {
@@ -249,7 +260,7 @@ pub(super) fn row_layout(
     };
     let mut height = height;
     let s = ms[0];
-    if !s.consequence.is_empty() && s.ctl == Ctl::Toggle && s.value == false {
+    if !s.consequence.is_empty() && s.ctl == Ctl::Toggle && !s.is_on() {
         height += 14.0 + consequence_lines(&s.consequence, width).len() as f32 * 18.0 + 22.0;
     }
     RowLayout {
@@ -257,6 +268,8 @@ pub(super) fn row_layout(
         title,
         help_y,
         help,
+        status,
+        status_y,
         caption,
         caption_y,
         controls,

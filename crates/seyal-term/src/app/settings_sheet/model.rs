@@ -102,7 +102,9 @@ impl Setting {
     /// other boolean, and a choice of more than three options or of long labels is a compact
     /// popup rather than a wide row of segments.
     fn normalize(&mut self) {
-        if self.ctl != Ctl::Segmented {
+        // A choice of exactly "on" and "off" is a switch whether Core describes it as segments
+        // or as a select (the pack switches); anything else keeps its own control.
+        if !matches!(self.ctl, Ctl::Segmented | Ctl::Select) {
             return;
         }
         let word = |v: &Value| v.as_str().map(str::to_owned);
@@ -117,6 +119,9 @@ impl Setting {
                 .any(|(v, _)| word(v).as_deref() == Some("off"))
         {
             self.ctl = Ctl::Toggle;
+            return;
+        }
+        if self.ctl != Ctl::Segmented {
             return;
         }
         let wide: f32 = self

@@ -303,6 +303,7 @@ impl App {
                         value: written,
                         focus: 0,
                         reset: false,
+                        stop: None,
                     });
                     sheet.focus = Target::ConsentCancel;
                 } else {
@@ -489,7 +490,11 @@ impl App {
             }
             Target::ConsentAccept => {
                 if let Some(Popup::Consent {
-                    key, value, reset, ..
+                    key,
+                    value,
+                    reset,
+                    stop,
+                    ..
                 }) = sheet.popup.take()
                 {
                     sheet.focus = sheet
@@ -498,6 +503,19 @@ impl App {
                         .map_or(Target::Search, Setting::control_target);
                     if reset {
                         self.settings_reset(&key);
+                    } else if stop.is_some() {
+                        // The person saw what it stops: repeat the change with `confirm`. The
+                        // switch moves only if Core says so.
+                        match self.settings_write_with(&key, value, true) {
+                            Ok(()) => self.settings_changed(None),
+                            Err(e) => {
+                                let why = self.settings_plain(&key, &e.message);
+                                let label = self.settings_label(&key);
+                                self.settings_changed(Some(format!(
+                                    "Could not change {label}: {why}"
+                                )));
+                            }
+                        }
                     } else {
                         self.settings_set_confirmed(&key, value);
                     }

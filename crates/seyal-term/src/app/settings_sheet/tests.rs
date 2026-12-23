@@ -1469,3 +1469,5 @@ fn config_file_only_settings_are_listed_in_advanced_found_by_search_and_copyable
 
 #[path = "tests/layout_tests.rs"]
 mod layout_tests;
+#[path = "tests/packs_tests.rs"]
+mod packs_tests;
