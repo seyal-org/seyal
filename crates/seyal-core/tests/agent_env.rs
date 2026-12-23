@@ -1,5 +1,5 @@
 //! A child never inherits an agent identity (`SEYAL_AGENT_*`) from the daemon's environment
-//! (BIN-07). Own binary: it sets a variable in this process before anything starts.
+//! (BIN-07). The check runs in a child copy of this test whose environment holds the variable.
 mod common;
 
 use std::{
@@ -12,10 +12,25 @@ use seyal_core::runtime::Runtime;
 
 #[test]
 fn a_child_does_not_inherit_an_agent_identity_from_the_daemon_environment() {
-    // `SEYAL_AGENT_*` in the daemon's own environment must not reach a child (BIN-07). The
-    // variable is set before the runtime starts a child, in this process only.
-    // SAFETY: this binary has this one test, and it sets the variable before any thread starts.
-    unsafe { std::env::set_var("SEYAL_AGENT_INHERITED_PROBE", "leak") };
+    // The daemon's own environment is set for a child copy of this test, which does the check.
+    if std::env::var_os("SEYAL_AGENT_INHERITED_PROBE").is_none() {
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "a_child_does_not_inherit_an_agent_identity_from_the_daemon_environment",
+                "--nocapture",
+            ])
+            .env("SEYAL_AGENT_INHERITED_PROBE", "leak")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        return;
+    }
     let rt = Runtime::new();
     rt.call(
         "agent.start",

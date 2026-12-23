@@ -191,9 +191,17 @@ fn a_read_caller_never_runs_an_installed_program_and_gets_the_kept_answer() {
         .unwrap();
     let mut reader = Caller::full();
     reader.scopes = vec!["read".to_string()];
-    let as_reader = |method: &str, p: Value| with_caller(Some(reader.clone()), || rt.call(method, p));
+    let as_reader =
+        |method: &str, p: Value| with_caller(Some(reader.clone()), || rt.call(method, p));
     // HND-05: a read caller asking to verify runs nothing and learns nothing it was not kept.
-    let kind_of = |v: &Value| v.as_array().unwrap().iter().find(|k| k["kind"] == "probe").cloned().unwrap();
+    let kind_of = |v: &Value| {
+        v.as_array()
+            .unwrap()
+            .iter()
+            .find(|k| k["kind"] == "probe")
+            .cloned()
+            .unwrap()
+    };
     let cold = kind_of(&as_reader("agent.presets", json!({"verify": true})).unwrap());
     assert!(!marker.exists(), "a read caller ran a manifest program");
     assert_eq!(cold["verified_against"], false, "{cold}");

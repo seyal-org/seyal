@@ -47,9 +47,9 @@ pub(crate) fn mcp_program() -> Option<PathBuf> {
 /// Whether a listing line is the entry named exactly [`NAME`]: the name, then `:` or a space or
 /// the end. Another server whose name only starts with it (`seyal-other`) is not ours (BIN-04).
 fn names_entry(line: &str) -> bool {
-    line.trim_start()
-        .strip_prefix(NAME)
-        .is_some_and(|rest| rest.is_empty() || rest.starts_with(|c: char| c == ':' || c.is_whitespace()))
+    line.trim_start().strip_prefix(NAME).is_some_and(|rest| {
+        rest.is_empty() || rest.starts_with(|c: char| c == ':' || c.is_whitespace())
+    })
 }
 
 /// The program path a registration listing line names when that path no longer exists. A line
