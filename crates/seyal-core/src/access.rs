@@ -444,6 +444,19 @@ pub fn with_caller<T>(caller: Option<Caller>, f: impl FnOnce() -> T) -> T {
         }
     }
     let _reset = Reset(CALLER.with(|c| std::mem::replace(&mut *c.borrow_mut(), caller)));
+    // A lifted step belongs to the caller that asked for it: a nested call as another caller
+    // (or as the embedding application) never inherits it. Restored when `f` returns.
+    with_implied_cleared(f)
+}
+
+fn with_implied_cleared<T>(f: impl FnOnce() -> T) -> T {
+    struct Reset(Option<&'static str>);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            IMPLIED.with(|c| c.set(self.0));
+        }
+    }
+    let _reset = Reset(IMPLIED.with(|c| c.replace(None)));
     f()
 }
 
@@ -672,6 +685,17 @@ pub fn isolation_status() -> Value {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_lifted_step_is_not_inherited_by_a_nested_call_as_another_caller() {
+        with_implied_step("job.start", || {
+            assert!(implied("job.start"));
+            with_caller(None, || assert!(!implied("job.start")));
+            with_caller(Some(Caller::full()), || assert!(!implied("job.start")));
+            assert!(implied("job.start"), "restored for the rest of the step");
+        });
+        assert!(!implied("job.start"));
+    }
 
     #[test]
     fn an_approved_identity_holds_one_scope_and_only_the_approved_targets() {
