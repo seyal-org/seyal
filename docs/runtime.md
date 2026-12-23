@@ -125,6 +125,8 @@ Seyal runs nothing on a remote machine unless a person, or an agent holding a gr
 | `remote.exec` | runs this command | `<command>` | exactly the command given, over `<direct>` |
 | `remote.read_file` | runs this command | `head -c 8388609 -- '<path>'` | over `<direct>` |
 | `remote.write_file` | runs this command | `t=$(mktemp '<path>'.XXXXXX) && cat > "$t" && mv -f "$t" '<path>'` | over `<direct>`; the text is sent on stdin |
+| `host.import_ssh_config` | no command | `ssh -G [-F <file>] -- <alias>` | one local evaluation of your ssh config per listed alias; no connection (ssh runs your own `Match exec` commands and name lookups) |
+| `host.export_ssh_config` | no command | `ssh -G [-F <file>] -- <alias>` | only for hosts imported from an ssh config; a local evaluation, no connection |
 
 | Action | Reaches the host through | When |
 |---|---|---|

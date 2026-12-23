@@ -241,6 +241,18 @@ pub const REMOTE_COMMANDS: &[RemoteCommand] = &[
         "t=$(mktemp '<path>'.XXXXXX) && cat > \"$t\" && mv -f \"$t\" '<path>'",
         "over `<direct>`; the text is sent on stdin",
     ),
+    row(
+        "host.import_ssh_config",
+        NoCommand,
+        "ssh -G [-F <file>] -- <alias>",
+        "one local evaluation of your ssh config per listed alias; no connection (ssh runs your own `Match exec` commands and name lookups)",
+    ),
+    row(
+        "host.export_ssh_config",
+        NoCommand,
+        "ssh -G [-F <file>] -- <alias>",
+        "only for hosts imported from an ssh config; a local evaluation, no connection",
+    ),
 ];
 
 /// What the placeholders in `REMOTE_COMMANDS` stand for. Every value is ssh arguments or a shell

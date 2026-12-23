@@ -241,6 +241,7 @@ impl Runtime {
         // The default config is read by ssh on its own (with the system-wide one); any other file is
         // named with -F, exactly as a launch of the imported host will name it.
         let default = path == ssh_config::default_config_in(&home);
+        // census: host.import_ssh_config
         let prog = super::ssh::program();
         let defaults = probe(&prog).map_err(|e| {
             err(
@@ -391,6 +392,7 @@ impl Runtime {
         }
         // An imported host's settings live in the ssh config: ask ssh for them, as an import
         // would, so the snippet stands on its own.
+        // census: host.export_ssh_config
         let prog = super::ssh::program();
         let defaults = if chosen.iter().any(|x| x.ssh_alias.is_some()) {
             probe(&prog).map_err(|e| e.0)
