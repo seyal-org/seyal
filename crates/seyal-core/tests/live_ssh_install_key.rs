@@ -43,7 +43,10 @@ fn wait_screen(r: &Arc<Runtime>, session: &str, needle: &str) {
 #[test]
 fn the_key_is_installed_once_after_the_command_is_shown_and_confirmed() {
     let Some(l) = live_sshd::start(
-        &["PasswordAuthentication=yes", "KbdInteractiveAuthentication=yes"],
+        &[
+            "PasswordAuthentication=yes",
+            "KbdInteractiveAuthentication=yes",
+        ],
         true,
     ) else {
         common::skipped("docker/sshd unavailable: this live ssh test verified nothing");
@@ -76,7 +79,11 @@ fn the_key_is_installed_once_after_the_command_is_shown_and_confirmed() {
         .expect_err("the key is not installed yet");
     assert_eq!(refused.code, "auth_failed", "{}", refused.message);
 
-    let anchor = ok(&r, "pane.new", json!({"argv": ["/bin/sh", "-c", "sleep 300"]}))["pane"]
+    let anchor = ok(
+        &r,
+        "pane.new",
+        json!({"argv": ["/bin/sh", "-c", "sleep 300"]}),
+    )["pane"]
         .clone();
     let log_before = l.sshd_log().len();
     let sessions_before = l.exec_log().len();
@@ -133,7 +140,11 @@ fn the_key_is_installed_once_after_the_command_is_shown_and_confirmed() {
     // Key-only login now works, with no password.
     let c = ok(&r, "host.connect", json!({"host_id": host, "force": true}));
     assert_eq!(c["state"], "connected");
-    let o = ok(&r, "host.exec", json!({"host_id": host, "command": "id -un"}));
+    let o = ok(
+        &r,
+        "host.exec",
+        json!({"host_id": host, "command": "id -un"}),
+    );
     assert_eq!(o["stdout"].as_str().map(str::trim), Some("tester"), "{o}");
     ok(&r, "host.disconnect", json!({"host_id": host}));
 

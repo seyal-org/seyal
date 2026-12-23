@@ -33,19 +33,21 @@ const MAX_KEY_LINE: usize = 8 * 1024;
 pub const REMOTE_SCRIPT: &str = "umask 077; mkdir -p ~/.ssh && chmod 700 ~/.ssh && touch ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys || exit 1; if grep -qxF -- \"$1\" ~/.ssh/authorized_keys; then echo \"Seyal: the key is already in authorized_keys\"; else [ -z \"$(tail -c 1 ~/.ssh/authorized_keys)\" ] || echo >> ~/.ssh/authorized_keys; printf \"%s\\n\" \"$1\" >> ~/.ssh/authorized_keys && echo \"Seyal: key installed\"; fi";
 
 /// The one line of a public key file, or why it cannot be used.
-fn key_line(text: &str) -> Result<String, String> {
+fn key_line(text: &str) -> Result<String, &'static str> {
     let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
     let line = lines.next().ok_or("the file is empty")?;
     if lines.next().is_some() {
-        return Err("the file holds more than one line; name a file with one public key".into());
+        return Err("the file holds more than one line; name a file with one public key");
     }
     if line.len() > MAX_KEY_LINE || line.chars().any(char::is_control) {
-        return Err("the key line is too long or has control characters".into());
+        return Err("the key line is too long or has control characters");
     }
     let mut parts = line.split(' ').filter(|p| !p.is_empty());
     let kind = parts.next().unwrap_or("");
     let blob = parts.next().unwrap_or("");
-    let known = ["ssh-", "ecdsa-", "sk-"].iter().any(|p| kind.starts_with(p));
+    let known = ["ssh-", "ecdsa-", "sk-"]
+        .iter()
+        .any(|p| kind.starts_with(p));
     let kind_ok = kind
         .chars()
         .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '@' | '.' | '_'));
@@ -54,7 +56,7 @@ fn key_line(text: &str) -> Result<String, String> {
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '='));
     if !(known && kind_ok && blob_ok) {
-        return Err("not a public key line (expected `<type> <base64> [comment]`)".into());
+        return Err("not a public key line (expected `<type> <base64> [comment]`)");
     }
     Ok(line.to_string())
 }
@@ -123,7 +125,10 @@ impl Runtime {
         prof.validate().map_err(|e| err("invalid_params", e))?;
         let destination = ssh::destination(&prof);
         if destination.starts_with('-') {
-            return Err(err("invalid_params", "the host is not a valid ssh destination"));
+            return Err(err(
+                "invalid_params",
+                "the host is not a valid ssh destination",
+            ));
         }
 
         // The public key: a local file of one line, never a private key.
@@ -253,7 +258,7 @@ mod tests {
         );
         assert!(key_line("").is_err());
         assert!(key_line("ssh-ed25519 AAAA a\nssh-ed25519 BBBB b\n").is_err());
-        assert!(key_line("command=\"rm -rf /\" ssh-ed25519 AAAA a").is_err());
+        assert!(key_line("command=\"id\" ssh-ed25519 AAAA a").is_err());
         assert!(key_line("-----BEGIN OPENSSH PRIVATE KEY-----").is_err());
         assert!(key_line("ssh-ed25519 AA'AA a").is_err());
         assert!(key_line("ssh-ed25519 AAAA a\u{7}b").is_err());
