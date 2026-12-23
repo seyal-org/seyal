@@ -3,6 +3,7 @@
 //! manifest). Hooks run without a shell, with a timeout and a concurrency cap.
 
 pub mod compat;
+pub mod context;
 pub(crate) mod directory;
 pub mod links;
 pub mod market;
@@ -469,12 +470,13 @@ pub fn dispatch(rt: &Runtime, ev: &Event) {
             continue;
         }
         let body = serde_json::to_vec(ev).unwrap_or_default();
+        let env = context::from_value(&ev.data);
         let event = ev.kind.clone();
         crate::runtime::lifecycle::spawn_tracked_in(&rt.life, move || {
             let _scope = admission.enter();
             // A panic or failure here ends only this hook run.
             let ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                host.run_hook(&name, "hook", &event, &h.argv, &body, HOOK_TIMEOUT)
+                host.run_hook(&name, "hook", &event, &h.argv, &body, HOOK_TIMEOUT, &env)
             }))
             .unwrap_or(false);
             host.finish_hook(&name, ok);
@@ -513,7 +515,7 @@ fn run_startup(rt: &Runtime, name: &str) {
                 .timeout_ms
                 .map_or(HOOK_TIMEOUT, |ms| Duration::from_millis(ms.min(MAX_STARTUP_TIMEOUT)));
             let ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                host.run_hook(&name, "startup", "plugin.startup", &h.argv, body.as_bytes(), t)
+                host.run_hook(&name, "startup", "plugin.startup", &h.argv, body.as_bytes(), t, &[])
             }))
             .unwrap_or(false);
             host.finish_hook(&name, ok);

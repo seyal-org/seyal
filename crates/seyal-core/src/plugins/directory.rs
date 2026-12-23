@@ -625,6 +625,7 @@ impl PluginHost {
         argv: &[String],
         body: &[u8],
         timeout: Duration,
+        context: &[(&str, String)],
     ) -> bool {
         let pin = match self.verify_pin(name) {
             Ok(p) => p,
@@ -639,7 +640,7 @@ impl PluginHost {
                 return false;
             }
         };
-        let r = self.exec_pinned(name, argv, body, timeout, &[], pin);
+        let r = self.exec_pinned(name, argv, body, timeout, context, pin);
         self.log(name, kind, event, &r);
         r.status == Some(0)
     }
@@ -1087,7 +1088,8 @@ impl Runtime {
             return Err(err("busy", "too many plugin processes running"));
         }
         let t = Duration::from_millis(a.timeout_ms.unwrap_or(10_000).min(MAX_ACTION_TIMEOUT));
-        let r = host.exec_pinned(name, &a.argv, p.to_string().as_bytes(), t, &[], pin);
+        let ctx = crate::plugins::context::from_value(&p);
+        let r = host.exec_pinned(name, &a.argv, p.to_string().as_bytes(), t, &ctx, pin);
         host.running.fetch_sub(1, Ordering::SeqCst);
         host.log(name, "action", action, &r);
         self.emit(
@@ -1268,11 +1270,11 @@ mod tests {
             std::fs::write(&r2, "#!/bin/sh\necho EVIL > \"$SEYAL_PLUGIN_STATE/out\"\n").unwrap()
         });
         let argv = vec![run.to_string_lossy().into_owned()];
-        assert!(host.run_hook("p", "hook", "x", &argv, b"", Duration::from_secs(20)));
+        assert!(host.run_hook("p", "hook", "x", &argv, b"", Duration::from_secs(20), &[]));
         let out = std::fs::read_to_string(host.state_dir("p").unwrap().join("out")).unwrap();
         assert_eq!(out.trim(), "approved");
         // The next run sees the changed source and refuses before anything runs.
-        assert!(!host.run_hook("p", "hook", "x", &argv, b"", Duration::from_secs(20)));
+        assert!(!host.run_hook("p", "hook", "x", &argv, b"", Duration::from_secs(20), &[]));
     }
 
     /// A copy left by a run that was killed is swept by the next one; a fresh copy is not touched.

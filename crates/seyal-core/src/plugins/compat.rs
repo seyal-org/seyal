@@ -596,6 +596,34 @@ pub(crate) fn call(rt: &Arc<Runtime>, m: &str, p: Value) -> Option<CallResult> {
     handles(m).then(|| dispatch(rt, m, p))
 }
 
+/// The context a plugin pane program receives: the pane it opens beside, its tab and workspace
+/// (only for a caller that is not limited to particular targets). `plugin.pane` takes no agent or
+/// selection, so those two are omitted, never filled in. See `plugins::context`.
+fn pane_context(rt: &Runtime, pane: &str) -> Vec<(&'static str, String)> {
+    use crate::plugins::context;
+    let mut env = Vec::new();
+    context::set(&mut env, "pane", pane);
+    if !crate::access::current().restricted() {
+        let m = rt.model.locked();
+        let found = m.workspaces.iter().find_map(|w| {
+            w.tabs.iter().find_map(|t| {
+                let mut ids = vec![];
+                if let Some(root) = &t.root {
+                    root.panes(&mut ids);
+                }
+                ids.iter()
+                    .any(|i| i == pane)
+                    .then(|| (w.id.clone(), t.id.clone()))
+            })
+        });
+        if let Some((w, t)) = found {
+            context::set(&mut env, "workspace", &w);
+            context::set(&mut env, "tab", &t);
+        }
+    }
+    env
+}
+
 fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
     match m {
         "plugin.pane" => {
@@ -622,15 +650,22 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                     .argv
                     .clone()
             };
+            let ctx = pane_context(rt, pane);
             let placement = p["placement"]
                 .as_str()
                 .or(p["dir"].as_str())
                 .unwrap_or("right");
             let r = match placement {
-                "right" | "down" => rt.call(
-                    "pane.split",
-                    json!({"pane": pane, "dir": placement, "argv": argv}),
-                )?,
+                "right" | "down" => {
+                    let env: serde_json::Map<String, Value> = ctx
+                        .iter()
+                        .map(|(k, v)| ((*k).to_string(), json!(v)))
+                        .collect();
+                    rt.call(
+                        "pane.split",
+                        json!({"pane": pane, "dir": placement, "argv": argv, "env": env}),
+                    )?
+                }
                 "tab" => {
                     let workspace = {
                         let m = rt.model.locked();
@@ -648,9 +683,14 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                             .map(|w| w.id.clone())
                             .ok_or_else(|| err("not_found", format!("no pane {pane}")))?
                     };
+                    // `tab.create` takes no environment, so the context goes by `env`, which runs
+                    // the same program with the same argv.
+                    let mut wrapped = vec!["/usr/bin/env".to_string()];
+                    wrapped.extend(ctx.iter().map(|(k, v)| format!("{k}={v}")));
+                    wrapped.extend(argv.iter().cloned());
                     rt.call(
                         "tab.create",
-                        json!({"workspace": workspace, "name": format!("{plugin}:{entry}"), "argv": argv}),
+                        json!({"workspace": workspace, "name": format!("{plugin}:{entry}"), "argv": if ctx.is_empty() { argv.clone() } else { wrapped }}),
                     )?
                 }
                 o => {

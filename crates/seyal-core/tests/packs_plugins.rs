@@ -258,3 +258,93 @@ fn link_handlers_resolve_as_data_under_the_callers_own_scope() {
     set(&r, "off", false).unwrap();
     assert_eq!(r.call("plugin.resolve_link", json!({"url": url})).unwrap_err().code, "disabled");
 }
+
+fn env_lines(f: &Path, n: usize) -> Vec<String> {
+    wait_lines(f, n);
+    std::fs::read_to_string(f)
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_string)
+        .collect()
+}
+
+const CONTEXT: [&str; 5] = [
+    "SEYAL_CONTEXT_WORKSPACE",
+    "SEYAL_CONTEXT_TAB",
+    "SEYAL_CONTEXT_PANE",
+    "SEYAL_CONTEXT_AGENT",
+    "SEYAL_CONTEXT_SELECTION",
+];
+
+#[test]
+fn hooks_actions_and_pane_programs_receive_the_same_bounded_redacted_context() {
+    let (r, d) = runtime("context");
+    // A secret in the daemon's own environment must not reach a plugin either.
+    let dump = |name: &str, out: &Path, tail: &str| {
+        script(
+            &d,
+            name,
+            &format!(
+                "#!/bin/sh\nenv | grep -E '^SEYAL_(CONTEXT|TOKEN|SOCKET)' | sort > {o}.tmp\nmv {o}.tmp {o}\n{tail}",
+                o = out.display()
+            ),
+        )
+    };
+    let (hook_out, act_out, pane_out, tab_out) = (
+        d.join("hook.env"),
+        d.join("act.env"),
+        d.join("pane.env"),
+        d.join("tab.env"),
+    );
+    let hook = dump("h.sh", &hook_out, "");
+    let act = dump("a.sh", &act_out, "echo '{}'\n");
+    let pane = dump("p.sh", &pane_out, "sleep 20\n");
+    let tabp = dump("t.sh", &tab_out, "sleep 20\n");
+    activate(
+        &r,
+        json!({"name": "cx", "version": "1",
+        "hooks": [{"event": "probe.*", "argv": [hook]}],
+        "actions": [{"name": "go", "description": "d", "argv": [act], "scope": "read"}],
+        "panes": [{"name": "split", "description": "d", "argv": [pane]},
+                  {"name": "tab", "description": "d", "argv": [tabp]}]}),
+    );
+    let long = "q".repeat(500);
+    // Hook: from the event's data. Over-long ids, token-like ids and unknown keys are dropped.
+    r.emit(
+        "probe.ctx",
+        json!({"workspace": "w1", "tab": "t1", "pane": long, "agent": "claude",
+        "selection": "token=sekret123 and text", "extra": "x"}),
+    );
+    let lines = env_lines(&hook_out, 3);
+    assert!(lines.contains(&"SEYAL_CONTEXT_WORKSPACE=w1".to_string()), "{lines:?}");
+    assert!(lines.contains(&"SEYAL_CONTEXT_TAB=t1".to_string()));
+    assert!(lines.contains(&"SEYAL_CONTEXT_AGENT=claude".to_string()));
+    assert!(!lines.iter().any(|l| l.starts_with("SEYAL_CONTEXT_PANE")), "too long is omitted");
+    let sel = lines.iter().find(|l| l.starts_with("SEYAL_CONTEXT_SELECTION=")).unwrap();
+    assert!(!sel.contains("sekret123") && sel.contains("text"), "{sel}");
+    assert!(lines.iter().all(|l| CONTEXT.iter().any(|c| l.starts_with(&format!("{c}=")))), "only the documented names: {lines:?}");
+
+    // Action: from the caller's own params; nothing is invented when they carry none.
+    ok(&r, "plugin.cx.go", json!({"pane": "p7", "selection": "hello"}));
+    let lines = env_lines(&act_out, 2);
+    assert_eq!(lines, ["SEYAL_CONTEXT_PANE=p7", "SEYAL_CONTEXT_SELECTION=hello"]);
+    std::fs::remove_file(&act_out).unwrap();
+    ok(&r, "plugin.cx.go", json!({}));
+    assert_eq!(wait_lines(&act_out, 0), 0, "no params, no context");
+
+    // Pane programs: the opener, its tab and workspace.
+    let ws = ok(&r, "workspace.create", json!({"name": "w"}))["workspace"].as_str().unwrap().to_string();
+    let tab = ok(&r, "tab.create", json!({"workspace": ws, "argv": ["/bin/sh", "-c", "sleep 30"]}));
+    let base = tab["pane"].as_str().unwrap().to_string();
+    let want = |lines: &[String]| {
+        assert!(lines.contains(&format!("SEYAL_CONTEXT_PANE={base}")), "{lines:?}");
+        assert!(lines.contains(&format!("SEYAL_CONTEXT_WORKSPACE={ws}")));
+        assert!(lines.iter().any(|l| l.starts_with("SEYAL_CONTEXT_TAB=")));
+        assert!(!lines.iter().any(|l| l.starts_with("SEYAL_CONTEXT_AGENT") || l.starts_with("SEYAL_CONTEXT_SELECTION")), "no agent or selection is invented");
+    };
+    ok(&r, "plugin.pane", json!({"plugin": "cx", "entry": "split", "pane": base, "placement": "right"}));
+    let lines = env_lines(&pane_out, 5);
+    want(&lines);
+    ok(&r, "plugin.pane", json!({"plugin": "cx", "entry": "tab", "pane": base, "placement": "tab"}));
+    want(&env_lines(&tab_out, 4));
+}
