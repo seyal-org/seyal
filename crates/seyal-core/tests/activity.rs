@@ -497,7 +497,7 @@ fn over_the_socket_a_pane_program_cannot_start_a_job_and_an_outside_client_names
     }
     let said = std::fs::read_to_string(dir.join("inside.out")).unwrap_or_default();
     assert_ne!(std::fs::read_to_string(&rc).unwrap().trim(), "0", "{said}");
-    assert!(said.contains("scope task"), "{said}");
+    assert!(said.contains("scope control"), "{said}");
     let outside = std::process::Command::new(ctl)
         .env("SEYAL_SOCKET", &sock)
         .env_remove("SEYAL_PANE_TOKEN")
