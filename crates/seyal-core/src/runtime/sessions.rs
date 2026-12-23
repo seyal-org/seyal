@@ -462,6 +462,7 @@ impl Runtime {
             .map(|(k, v)| (k.as_str(), std::ffi::OsStr::new(v.as_str())))
             .collect();
         let session_cap = self.max_sessions();
+        let scrollback = self.setting_scrollback();
         let wake = self.session_wake.locked().clone();
         let bell = Arc::clone(&self.screens.bell);
         // The shell runs from the fork on: until it is in `sessions` below, a connection from it
@@ -473,7 +474,7 @@ impl Runtime {
             rows.unwrap_or(24),
             cwd,
             &env,
-            theme,
+            (theme, scrollback),
             move || {
                 // Runs on the session's engine thread: never with a runtime lock held.
                 crate::lockrank::assert_none_held("a session output callback");

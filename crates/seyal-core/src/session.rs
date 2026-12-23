@@ -22,7 +22,7 @@ use crate::{
         api::{
             CursorStyle, Engine, KeyPress, MouseEvent, Screen, Scroll, Select, Theme, WheelEvent,
         },
-        vt::VtEngine,
+        vt::{MAX_SCROLLBACK, VtEngine},
     },
     pty::{self, Child, Pty},
 };
@@ -143,6 +143,8 @@ struct Shared {
     exited: bool,
     /// The PTY reached end of file.
     eof: bool,
+    /// The engine thread panicked; what it said (SYS-05). The session counts as ended.
+    fault: Option<String>,
     /// The child's exit code once it was reaped.
     exit: Option<u32>,
     /// The description of the signal that ended the child, when one did (bounded).
@@ -221,7 +223,8 @@ pub struct Session {
     shared: Arc<(Mutex<Shared>, Condvar)>,
     /// Whether a client reads this session: it sets how often the screen is rebuilt.
     interest: Arc<Interest>,
-    pty: Mutex<Pty>,
+    /// Shared with the engine thread, which sets the kernel size after the grid (SYS-03).
+    pty: Arc<Mutex<Pty>>,
     /// When a human last typed or pasted (automated `write_raw` does not count).
     human: Mutex<Option<std::time::Instant>>,
     /// A person typed here and has not sent or cleared it since (seen from their keys). Only a
@@ -239,6 +242,8 @@ pub struct Session {
     threads: Vec<JoinHandle<()>>,
     /// Only rejected cleanup waits for this writer; ordinary session drop detaches it.
     writer_thread: Option<JoinHandle<()>>,
+    /// How full the PTY input queue is and how much input it refused.
+    input_gauge: Arc<crate::pty_input::InputGauge>,
     /// The child is the user's login shell (started with no argv), which sends prompt marks;
     /// any other child may print marks of its own, and that says nothing about a shell.
     login_shell: bool,
@@ -302,10 +307,10 @@ impl Session {
         env: &[(&str, &std::ffi::OsStr)],
         wake: impl Fn() + Send + 'static,
     ) -> Result<Session> {
-        Self::spawn_configured(argv, cols, rows, cwd, env, None, wake)
+        Self::spawn_configured(argv, cols, rows, cwd, env, (None, MAX_SCROLLBACK), wake)
     }
 
-    /// Like `spawn_with_env_cwd`, with the palette the terminal starts with: in place before the
+    /// Like `spawn_with_env_cwd`, with the palette and the scrollback (bytes) the terminal starts with: in place before the
     /// program's first byte is read, so its first colour query already gets the theme's answer.
     pub fn spawn_themed(
         argv: &[String],
@@ -313,10 +318,10 @@ impl Session {
         rows: u16,
         cwd: Option<&std::path::Path>,
         env: &[(&str, &std::ffi::OsStr)],
-        theme: Option<Theme>,
+        start: (Option<Theme>, usize),
         wake: impl Fn() + Send + 'static,
     ) -> Result<Session> {
-        Self::spawn_configured(argv, cols, rows, cwd, env, theme, wake)
+        Self::spawn_configured(argv, cols, rows, cwd, env, start, wake)
     }
 
     /// Like `spawn`, with extra environment variables for the child.
@@ -327,7 +332,7 @@ impl Session {
         env: &[(&str, &std::ffi::OsStr)],
         wake: impl Fn() + Send + 'static,
     ) -> Result<Session> {
-        Self::spawn_configured(argv, cols, rows, None, env, None, wake)
+        Self::spawn_configured(argv, cols, rows, None, env, (None, MAX_SCROLLBACK), wake)
     }
 
     fn spawn_configured(
@@ -336,11 +341,18 @@ impl Session {
         rows: u16,
         cwd: Option<&std::path::Path>,
         env: &[(&str, &std::ffi::OsStr)],
-        theme: Option<Theme>,
+        (theme, scrollback): (Option<Theme>, usize),
         wake: impl Fn() + Send + 'static,
     ) -> Result<Session> {
         let spawned = pty::spawn(argv, cols, rows, cwd, env)?;
-        Self::from_spawned(spawned, argv.is_empty(), cols, rows, &[], theme, wake)
+        Self::from_spawned(
+            spawned,
+            argv.is_empty(),
+            (cols, rows),
+            &[],
+            (theme, scrollback),
+            wake,
+        )
     }
 
     /// Takes over a running child's terminal received from a predecessor daemon. `replay` is VT
@@ -356,10 +368,9 @@ impl Session {
         Self::from_spawned(
             pty::adopt(fd, pid, cols, rows)?,
             false,
-            cols,
-            rows,
+            (cols, rows),
             replay,
-            None,
+            (None, MAX_SCROLLBACK),
             wake,
         )
     }
@@ -375,10 +386,9 @@ impl Session {
     fn from_spawned(
         spawned: pty::Spawned,
         login_shell: bool,
-        cols: u16,
-        rows: u16,
+        (cols, rows): (u16, u16),
         replay: &[u8],
-        theme: Option<Theme>,
+        (theme, scrollback): (Option<Theme>, usize),
         wake: impl Fn() + Send + 'static,
     ) -> Result<Session> {
         let (tx, rx) = mpsc::sync_channel::<Msg>(OUTPUT_QUEUE);
@@ -435,29 +445,55 @@ impl Session {
                     }
                 })?;
 
-        let (mut writer, writer_thread) = crate::pty_input::spawn_input_writer(spawned.writer)?;
+        let (mut writer, writer_thread, input_gauge) =
+            crate::pty_input::spawn_input_writer(spawned.writer)?;
         let state = shared.clone();
+        let pty = Arc::new(Mutex::new(spawned.pty));
+        let engine_pty = pty.clone();
         // The engine is not `Send`: it is created, used and dropped on its own thread.
         let (ready_tx, ready) = mpsc::channel::<Result<(), String>>();
-        let engine_thread = thread::Builder::new().name("seyal-engine".into()).spawn(
-            move || match VtEngine::new(cols, rows) {
-                Ok(mut engine) => {
-                    let _ = ready_tx.send(Ok(()));
-                    engine_loop::run(
-                        &mut engine,
-                        &rx,
-                        &mut writer,
-                        &state,
-                        &wake,
-                        (&engine_stop, &engine_interest),
-                        (cols.max(1), rows.max(1)),
-                    );
-                }
-                Err(e) => {
-                    let _ = ready_tx.send(Err(e.to_string()));
-                }
-            },
-        )?;
+        let engine_thread =
+            thread::Builder::new()
+                .name("seyal-engine".into())
+                .spawn(
+                    move || match VtEngine::with_scrollback(cols, rows, scrollback) {
+                        Ok(mut engine) => {
+                            let _ = ready_tx.send(Ok(()));
+                            // A panic in the loop must not leave a session that looks live and discards
+                            // its input: it ends, and says why (SYS-05).
+                            let ran =
+                                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                    engine_loop::run(
+                                        &mut engine,
+                                        &rx,
+                                        &mut writer,
+                                        &state,
+                                        &wake,
+                                        (&engine_stop, &engine_interest, &engine_pty),
+                                        (cols.max(1), rows.max(1)),
+                                    );
+                                }));
+                            if let Err(payload) = ran {
+                                let what = payload
+                                    .downcast_ref::<&str>()
+                                    .map(|m| (*m).to_owned())
+                                    .or_else(|| payload.downcast_ref::<String>().cloned())
+                                    .unwrap_or_else(|| "panic".into());
+                                let mut s = state.0.locked();
+                                s.fault = Some(what.chars().take(256).collect());
+                                s.eof = true;
+                                s.exited = true;
+                                s.exit.get_or_insert(0);
+                                drop(s);
+                                state.1.notify_all();
+                                wake();
+                            }
+                        }
+                        Err(e) => {
+                            let _ = ready_tx.send(Err(e.to_string()));
+                        }
+                    },
+                )?;
         ready
             .recv()?
             .map_err(|e| anyhow::anyhow!("terminal engine: {e}"))?;
@@ -467,7 +503,7 @@ impl Session {
             tap,
             shared,
             interest,
-            pty: Mutex::new(spawned.pty),
+            pty,
             human: Mutex::new(None),
             person_unsent: std::sync::atomic::AtomicBool::new(false),
             child,
@@ -477,6 +513,7 @@ impl Session {
             stop,
             threads: vec![reader_thread, engine_thread],
             writer_thread: Some(writer_thread),
+            input_gauge,
             login_shell,
             leftovers: std::sync::atomic::AtomicU8::new(0),
         })
@@ -775,6 +812,9 @@ impl Session {
                 "terminal changed before input was queued",
             ));
         }
+        if !self.input_gauge.has_room(1) {
+            return Err(crate::runtime::err("busy", "terminal input queue is full"));
+        }
         let sent = self
             .try_send_screen_update(msg, &mut shared)
             .map_err(|e| match e {
@@ -791,6 +831,16 @@ impl Session {
         }
         sent
     }
+    /// Why the engine thread ended, when it panicked (the session then counts as exited).
+    pub fn engine_fault(&self) -> Option<String> {
+        self.shared.0.locked().fault.clone()
+    }
+
+    /// Chunks of input the PTY queue refused because the program was not reading.
+    pub fn input_dropped(&self) -> u64 {
+        self.input_gauge.dropped()
+    }
+
     pub fn mouse(&self, event: MouseEvent) {
         self.send(Msg::Mouse(event));
     }
@@ -845,11 +895,15 @@ impl Session {
         // A PTY resize can notify the child before the emulator receives its
         // message. Revoke the old screen before either operation starts.
         self.shared.0.locked().pending_screen_updates += 1;
-        let result = self.pty.locked().resize_with_cell_size(cols, rows, cell);
-        if result.is_err() || self.tx.send(Msg::Resize(cols, rows, cell)).is_err() {
+        // The engine thread sets the kernel size right after the grid, so the two never differ for
+        // long and neither overtakes the output queued before this call (SYS-03).
+        let open = self.pty.locked().size().is_some();
+        if !open || self.tx.send(Msg::Resize(cols, rows, cell)).is_err() {
             self.shared.0.locked().retire_screen_updates(1);
         }
-        result?;
+        if !open {
+            anyhow::bail!("PTY master is closed");
+        }
         Ok(())
     }
 
@@ -1101,6 +1155,36 @@ impl Session {
     /// Ends the child and the session's threads without waiting for them: the child is killed
     /// (a second call, or one after exit, does nothing) and the engine is told to stop. The
     /// threads are joined when the last reference is dropped.
+    /// SIGHUP to the child without waiting for it (CNC-03); `terminate` follows for survivors.
+    pub(crate) fn hangup(&self) {
+        if let Some(pid) = self
+            .child
+            .locked()
+            .process_id()
+            .and_then(|pid| i32::try_from(pid).ok())
+        {
+            let _ = crate::platform::sys::signal(pid, rustix::process::Signal::HUP);
+        }
+    }
+
+    /// Whether the child is gone (reaped or never running), without waiting.
+    pub(crate) fn child_gone(&self) -> bool {
+        self.child.locked().try_wait().ok().flatten().is_some()
+    }
+
+    /// SIGKILL to the child's group and the child at once, for survivors of a hangup.
+    pub(crate) fn kill_now(&self) {
+        if let Some(pid) = self
+            .child
+            .locked()
+            .process_id()
+            .and_then(|pid| i32::try_from(pid).ok())
+        {
+            let _ = crate::platform::sys::signal_group(pid, rustix::process::Signal::KILL);
+            let _ = crate::platform::sys::signal(pid, rustix::process::Signal::KILL);
+        }
+    }
+
     pub fn terminate(&self) {
         if !self
             .child_termination_owned
@@ -1186,12 +1270,24 @@ impl Drop for Session {
         } else {
             self.stop_engine();
         }
-        // Closing the PTY ends the reader; the engine thread stops on Stop or channel close.
+        // Closing the PTY ends the reader; the engine thread stops on Stop or channel close. A
+        // reader that a descendant of the child keeps alive is detached after a bound, never
+        // waited for (SYS-06).
+        self.pty.locked().close_master();
+        let deadline = std::time::Instant::now() + TEARDOWN_JOIN;
         for t in self.threads.drain(..) {
-            let _ = t.join();
+            while !t.is_finished() && std::time::Instant::now() < deadline {
+                thread::sleep(std::time::Duration::from_millis(2));
+            }
+            if t.is_finished() {
+                let _ = t.join();
+            }
         }
     }
 }
+
+/// How long dropping a session waits for its reader and engine threads before detaching them.
+const TEARDOWN_JOIN: std::time::Duration = std::time::Duration::from_millis(500);
 
 pub(crate) fn screen_fingerprint(text: &str) -> u64 {
     use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};

@@ -18,6 +18,8 @@ pub fn run(
     adopt: Option<PathBuf>,
     others: &[PathBuf],
 ) -> Result<()> {
+    // Panes and their helpers hold many descriptors: ask for more than the 256 a service starts with.
+    crate::platform::sys::raise_open_files_limit();
     crate::persistence::live::set_socket(&socket);
     let weak = Arc::downgrade(&rt);
     let sock = socket.clone();

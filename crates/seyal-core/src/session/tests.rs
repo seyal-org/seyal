@@ -847,3 +847,47 @@ fn an_unread_flooding_session_rebuilds_its_screen_slowly_and_a_read_one_at_full_
         "watched {watched} vs unwatched {unwatched}"
     );
 }
+
+#[test]
+fn the_kernel_size_follows_the_grid_set_on_the_engine_thread() {
+    // SYS-03: the engine thread sets TIOCSWINSZ after engine.resize, so both end up the same.
+    let argv = ["/bin/sh".into(), "-c".into(), "echo ready; sleep 60".into()];
+    let session = Session::spawn(&argv, 40, 5, || {}).unwrap();
+    assert!(wait_for(&session, "ready"));
+    session.resize(55, 9).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let grid = session.snapshot().screen;
+        let kernel = session.pty.locked().size();
+        if kernel == Some((55, 9)) && grid.cols == 55 && grid.rows.len() == 9 {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "kernel {kernel:?}, grid {}",
+            grid.cols
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn input_a_child_does_not_read_is_counted_when_dropped() {
+    // SYS-02: a full input queue refuses chunks, and the session says how many.
+    let argv = [
+        "/bin/sh".into(),
+        "-c".into(),
+        "stty raw -echo; sleep 60".into(),
+    ];
+    let session = Session::spawn(&argv, 40, 5, || {}).unwrap();
+    thread::sleep(Duration::from_millis(300));
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while session.input_dropped() == 0 && Instant::now() < deadline {
+        session.write_raw(vec![b'x'; 8192]);
+        thread::sleep(Duration::from_millis(1));
+    }
+    assert!(
+        session.input_dropped() > 0,
+        "nothing was counted as dropped"
+    );
+}
