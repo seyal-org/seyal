@@ -1,0 +1,379 @@
+.layout {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  gap: clamp(28px, 5vw, 72px);
+  align-items: center;
+}
+
+.copy {
+  display: grid;
+  gap: 18px;
+  max-width: 32rem;
+}
+
+.copy p {
+  color: var(--text-secondary);
+  max-width: 36ch;
+}
+
+.copy .aside {
+  font-size: 0.95rem;
+}
+
+.copy code {
+  font: 0.88em var(--mono);
+  color: var(--text-primary);
+  background: var(--surface-tray);
+  border-radius: 6px;
+  padding: 1px 6px;
+}
+
+.copy kbd {
+  color: var(--text-primary);
+  background: var(--surface-tray);
+  white-space: nowrap;
+}
+
+.board {
+  --flap-a: #262831;
+  --flap-b: #1a1b21;
+  /* The flaps are a dark physical object in both themes, so their words use the dark-theme status colours. */
+  --flap-working: #82a6ff;
+  --flap-needs: #ffb246;
+  --flap-done: #5fd07a;
+  --needs-line: var(--status-needs);
+  min-width: 0;
+  max-width: 640px;
+  padding: 14px;
+  /* Terminal-panel look of the earlier design: a thin ruled box, small corners, monospace labels. */
+  border-radius: 6px;
+  background: var(--surface-card);
+  border: 1px solid var(--text-secondary);
+  font-family: var(--mono);
+  box-shadow: 0 18px 44px rgb(0 0 0 / 22%);
+}
+
+:global(:root[data-theme='light']) .board {
+  /* Light page: light flaps with dark status words (each at least 4.5:1 on both flap tones), and a pale seam. */
+  --flap-a: #eceef3;
+  --flap-b: #dcdfe7;
+  --flap-seam: #c6c9d4;
+  --flap-working: #1a47b8;
+  --flap-needs: #8a4400;
+  --flap-done: #17692e;
+  --needs-line: #b85f00;
+  box-shadow: 0 18px 44px rgb(20 24 40 / 14%);
+}
+
+.boardHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+  padding: 4px 6px 12px;
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+}
+
+.sample {
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.hint {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.hint kbd {
+  color: var(--text-primary);
+  background: var(--surface-tray);
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 4px;
+  color: var(--accent-text);
+  text-underline-offset: 3px;
+}
+
+.rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: 12px minmax(0, 7.5rem) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 12px 14px;
+  border-radius: 4px;
+  background: var(--surface-tray);
+  outline: 2px solid transparent;
+  outline-offset: -2px;
+  transition:
+    outline-color 0.25s,
+    opacity 0.4s ease-out,
+    transform 0.45s cubic-bezier(0.2, 0.7, 0.2, 1);
+  --tone: var(--status-working);
+  --flap-tone: var(--flap-working);
+}
+
+.row[data-state='needs'] {
+  --tone: var(--status-needs);
+  --flap-tone: var(--flap-needs);
+  outline-color: var(--needs-line);
+}
+
+.row[data-state='done'] {
+  --tone: var(--status-done);
+  --flap-tone: var(--flap-done);
+}
+
+.row[data-state='running'] {
+  --tone: var(--status-idle);
+}
+
+.row[data-pre] {
+  opacity: 0;
+  transform: translate3d(0, 14px, 0);
+}
+
+/* The jump lands on the row: two soft rings leave it. */
+.row[data-focus] {
+  animation: land 1.1s ease-out 2;
+}
+
+@keyframes land {
+  from {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--needs-line) 55%, transparent);
+  }
+  to {
+    box-shadow: 0 0 0 14px transparent;
+  }
+}
+
+.board[data-pressed] .hint kbd {
+  transform: translateY(2px) scale(0.96);
+  box-shadow: none;
+  background: var(--surface-hover);
+}
+
+.hint kbd {
+  transition: transform 0.12s ease-out;
+}
+
+.dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--tone);
+}
+
+.name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.proc {
+  display: grid;
+  gap: 2px;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.proc code {
+  font: 400 0.85rem / 1.3 var(--mono);
+}
+
+.src {
+  font-size: 0.78rem;
+}
+
+.running {
+  font: 600 0.9rem / 1 var(--sans);
+  color: var(--text-secondary);
+}
+
+.state {
+  justify-self: end;
+}
+
+/* The flaps are a physical object: dark in both page themes, words in the status colours. */
+.word {
+  display: inline-flex;
+  font: 650 1rem / 1 var(--mono);
+  color: var(--flap-tone);
+}
+
+.word :global(.fl) {
+  position: relative;
+  display: inline-block;
+  width: 0.62em;
+  height: 1.14em;
+  line-height: 1.14em;
+  margin: 0 0.02em;
+  flex: none;
+  vertical-align: top;
+}
+
+.word :global(.fl .h) {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 50%;
+  overflow: hidden;
+  backface-visibility: hidden;
+}
+
+.word :global(.fl .t),
+.word :global(.fl .ft) {
+  top: 0;
+  border-radius: 0.1em 0.1em 0 0;
+  background: linear-gradient(var(--flap-a), var(--flap-b));
+}
+
+.word :global(.fl .u),
+.word :global(.fl .fb) {
+  top: 50%;
+  border-radius: 0 0 0.1em 0.1em;
+  background: linear-gradient(var(--flap-b), var(--flap-a));
+}
+
+.word :global(.fl .h b) {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 200%;
+  font-weight: inherit;
+  text-align: center;
+  color: var(--flap-tone);
+}
+
+.word :global(.fl .u b),
+.word :global(.fl .fb b) {
+  top: -100%;
+}
+
+.word :global(.fl .ft) {
+  transform-origin: 50% 100%;
+  z-index: 2;
+}
+
+.word :global(.fl .fb) {
+  transform-origin: 50% 0;
+  z-index: 2;
+}
+
+.word :global(.fl .h[hidden]) {
+  display: none;
+}
+
+.word :global(.fl)::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 2px;
+  margin-top: -1px;
+  background: var(--flap-seam, #0a0a0d);
+  z-index: 3;
+}
+
+.word :global(.fl[data-ch=' ']) {
+  width: 0.3em;
+}
+
+.word :global(.fl[data-ch=' ']) :global(.h) {
+  background: none;
+}
+
+.word :global(.fl[data-ch=' '])::after {
+  display: none;
+}
+
+.foot {
+  display: flex;
+  justify-content: flex-end;
+  padding: 12px 4px 0;
+}
+
+.replay {
+  min-height: 44px;
+  padding: 0 18px;
+  font: 600 0.9rem / 1 var(--sans);
+  color: var(--text-primary);
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.replay:hover:not([aria-disabled='true']) {
+  background: var(--surface-hover);
+}
+
+.replay[aria-disabled='true'] {
+  opacity: 0.6;
+  cursor: default;
+}
+
+:global(html[data-motion='off']) .foot {
+  display: none;
+}
+
+:global(html:not([data-ready])) .foot {
+  visibility: hidden;
+}
+
+@media (max-width: 860px) {
+  .layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 520px) {
+  .row {
+    grid-template-columns: 12px minmax(0, 1fr) auto;
+  }
+  .proc {
+    grid-column: 2;
+    grid-row: 2;
+  }
+  .state {
+    grid-column: 3;
+    grid-row: 1 / span 2;
+  }
+}
+
+@media (forced-colors: active) {
+  .row[data-state='needs'] {
+    outline-color: Highlight;
+  }
+  .word {
+    forced-color-adjust: none;
+  }
+}
+
+:global(html[data-motion='off']) .row,
+:global(html[data-motion='off']) .hint kbd {
+  transition: none;
+}
+
+:global(html[data-motion='off']) .row[data-focus] {
+  animation: none;
+}

@@ -29,6 +29,48 @@ jobs:
         with: { persist-credentials: false, fetch-depth: 0 }
       - uses: ./.github/actions/check-hygiene
 
+  site-audit:
+    # Moderate advisories on website production dependencies: reported weekly, not a PR gate
+    # (the required docs job blocks high and critical only, so a new advisory does not turn unrelated PRs red).
+    name: Website moderate advisories
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+      - name: Audit production dependencies at moderate level
+        working-directory: website
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run audit:moderate
+
+  site-security-txt-fresh:
+    # The built security.txt expires 300 days after its build. This weekly job fails when the DEPLOYED file expires within 30 days.
+    # It is skipped until the repository variable SECURITY_TXT_URL names the deployed file (slice 12, when the domain exists).
+    name: Deployed security.txt freshness
+    if: vars.SECURITY_TXT_URL != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+      - run: node website/scripts/check-security-txt-fresh.mjs --self-test
+      - run: node website/scripts/check-security-txt-fresh.mjs "$SECURITY_TXT_URL" --days 30
+        env:
+          SECURITY_TXT_URL: ${{ vars.SECURITY_TXT_URL }}
+
   native:
     uses: ./.github/workflows/ci-native-tests.yml
     permissions:

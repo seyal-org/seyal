@@ -1,0 +1,58 @@
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface-tray);
+  color: var(--text-primary);
+  font: 600 0.78rem / 1.4 var(--sans);
+  /* On one line when it fits; wraps inside its box on a narrow screen with large text instead of scrolling the page. */
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  --i-work: #82a6ff;
+  --i-needs: #ffb246;
+  --i-done: #5fd07a;
+  --i-idle: #a8b1c4;
+}
+
+:global(:root[data-theme='light']) .chip {
+  --i-work: #2a4fc4;
+  --i-needs: #85500a;
+  --i-done: #1d6b2f;
+  --i-idle: #566073;
+}
+
+/* The word is the status; the dot and ink only reinforce it (never colour alone). */
+.chip::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentcolor;
+}
+
+.chip[data-status='shipped'] {
+  color: var(--i-done);
+}
+
+.chip[data-status='development'] {
+  color: var(--i-work);
+}
+
+.chip[data-status='experimental'] {
+  color: var(--i-needs);
+  border-color: color-mix(in srgb, var(--status-needs) 55%, transparent);
+}
+
+.chip[data-status='planned'] {
+  color: var(--i-idle);
+  border-style: dashed;
+}
+
+@media (forced-colors: active) {
+  .chip {
+    border: 1px solid CanvasText;
+  }
+}

@@ -1,0 +1,52 @@
+import { PLAIN_TERMINAL } from '@site/demos.ts';
+import { AppPicture } from '../AppPicture';
+import { CompareSlider } from './CompareSlider';
+import styles from './Compare.module.css';
+import section from '../../home/Section.module.css';
+
+const SHOT = 'activity-sidebar' as const;
+
+/**
+ * "Same work. Different terminal." Both panes are plain server-rendered content: the "before" is a plain
+ * single-pane terminal drawn in HTML, the "after" is the real capture. The slider only changes how much of
+ * each one is visible.
+ */
+export function Compare() {
+  return (
+    <section id="compare" className={section.section} aria-labelledby="compare-title">
+      <header className={section.head}>
+        <h2 id="compare-title">Same work. Different terminal.</h2>
+        <p>Your shells stay open. A status shows which one is waiting for you.</p>
+      </header>
+      <CompareSlider
+        before={
+          <div role="group" aria-label="Before: a plain single-pane terminal" className={styles.plain}>
+            <pre>
+              {PLAIN_TERMINAL.map((l, i) => (
+                <span key={i} className={[styles[l.t], l.extra ? styles.extra : ''].filter(Boolean).join(' ')}>
+                  {l.t === 'prompt' ? <span className={styles.pt}>$ </span> : null}
+                  {l.text}
+                  {'\n'}
+                </span>
+              ))}
+              <span className={styles.pt}>$ </span>
+              <span className={styles.cur} aria-hidden="true" />
+            </pre>
+            <span className={styles.tagB}>Before</span>
+          </div>
+        }
+        after={
+          <div className={styles.shot}>
+            <AppPicture
+              id={SHOT}
+              alt="Seyal on macOS. The sidebar tabs deploy (Needs input), editor (Working) and tests (Succeeded) repeat in the Agents and processes list and the Activity panel."
+              sizes="(min-width: 1280px) 1240px, (min-width: 701px) 94vw, 100vw"
+              className={styles.img}
+            />
+            <span className={styles.tagA}>After, in Seyal</span>
+          </div>
+        }
+      />
+    </section>
+  );
+}

@@ -1,0 +1,333 @@
+/* Rendered Markdown (docs and blog). Content classes come from the pipeline: .callout, .code, .tk-*,
+   .table-scroll, .hanchor, .docs-jump-grid, .docs-hierarchy. */
+.prose {
+  --code-bg: #101114;
+  --tk-fg: #ececf0;
+  --tk-keyword: #9db7ff;
+  --tk-string: #7fd89a;
+  --tk-comment: #a0a1ab;
+  --tk-number: #ffb246;
+  --tk-function: #c9a9ff;
+  --tk-type: #78d3e8;
+  min-width: 0;
+  font-size: 1rem;
+  line-height: 1.7;
+  overflow-wrap: break-word;
+}
+
+:global(:root[data-theme='light']) .prose {
+  --code-bg: #f6f6f8;
+  --tk-fg: #1c1c1f;
+  --tk-keyword: #0a50fb;
+  --tk-string: #1a6e32;
+  --tk-comment: #5e5e66;
+  --tk-number: #8a4b00;
+  --tk-function: #6636bd;
+  --tk-type: #07627a;
+}
+
+.prose > :first-child {
+  margin-top: 0;
+}
+
+.prose h2 {
+  margin: 2.2rem 0 0.6rem;
+  font-size: 1.5rem;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+  scroll-margin-top: 84px;
+}
+
+.prose h3 {
+  margin: 1.8rem 0 0.4rem;
+  font-size: 1.2rem;
+  line-height: 1.3;
+  letter-spacing: -0.015em;
+  scroll-margin-top: 84px;
+}
+
+.prose h4,
+.prose h5,
+.prose h6 {
+  margin: 1.4rem 0 0.3rem;
+  font-size: 1rem;
+  scroll-margin-top: 84px;
+}
+
+.prose p,
+.prose ul,
+.prose ol,
+.prose table,
+.prose pre {
+  margin: 0.85rem 0;
+}
+
+.prose li {
+  margin: 0.25rem 0;
+}
+
+.prose ul,
+.prose ol {
+  padding-inline-start: 1.4rem;
+}
+
+.prose a {
+  text-underline-offset: 0.2em;
+  text-decoration-thickness: 0.07em;
+}
+
+.prose strong {
+  font-weight: 640;
+}
+
+.prose :not(pre) > code {
+  font: 400 0.88em var(--mono);
+  padding: 0.1em 0.38em;
+  border-radius: 6px;
+  background: var(--surface-tray);
+  overflow-wrap: break-word;
+}
+
+/* Settings keys such as ui.light_palette must not break mid-word: the table scrolls instead. */
+.prose td code,
+.prose th code {
+  overflow-wrap: normal;
+  white-space: nowrap;
+}
+
+.prose pre:global(.code) {
+  padding: 14px 16px;
+  background: var(--code-bg);
+  color: var(--tk-fg);
+  border-radius: 12px;
+  box-shadow: 0 0 0 1px var(--line);
+  font: 400 0.84rem/1.6 var(--mono);
+  overflow-x: auto;
+  overflow-wrap: normal;
+  tab-size: 2;
+}
+
+.prose pre:global(.code) code {
+  font: inherit;
+  white-space: pre;
+}
+
+.prose pre:global(.code):focus-visible {
+  outline-offset: 2px;
+}
+
+.prose :global(.tk-keyword) {
+  color: var(--tk-keyword);
+}
+.prose :global(.tk-string) {
+  color: var(--tk-string);
+}
+.prose :global(.tk-comment) {
+  color: var(--tk-comment);
+  font-style: italic;
+}
+.prose :global(.tk-number) {
+  color: var(--tk-number);
+}
+.prose :global(.tk-function) {
+  color: var(--tk-function);
+}
+.prose :global(.tk-type) {
+  color: var(--tk-type);
+}
+
+.prose :global(.table-scroll) {
+  margin: 0.85rem 0;
+  overflow-x: auto;
+  border-radius: 8px;
+}
+
+.prose :global(.table-scroll):focus-visible {
+  outline-offset: 2px;
+}
+
+.prose table {
+  width: 100%;
+  min-width: 34rem;
+  margin: 0;
+  border-collapse: collapse;
+  font-size: 0.94rem;
+  line-height: 1.5;
+}
+
+.prose th,
+.prose td {
+  text-align: left;
+  vertical-align: top;
+  min-width: 7.5rem;
+  padding: 8px 14px 8px 0;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: normal;
+}
+
+.prose th {
+  color: var(--text-secondary);
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.prose img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 1rem 0 0.4rem;
+  border-radius: 12px;
+  box-shadow: 0 0 0 1px var(--line);
+}
+
+.prose img + em {
+  display: block;
+  color: var(--text-secondary);
+  font-size: 0.88rem;
+  line-height: 1.5;
+}
+
+.prose blockquote {
+  margin: 1rem 0;
+  padding-inline-start: 1rem;
+  border-inline-start: 2px solid var(--line);
+  color: var(--text-secondary);
+}
+
+.prose hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 2rem 0;
+}
+
+/* Heading anchors: shown on hover and keyboard focus, always reachable. */
+.prose :global(.hanchor)::after {
+  content: '#';
+}
+
+.prose :global(.hanchor) {
+  display: inline-block;
+  min-width: 1.2em;
+  margin-inline-start: 0.4em;
+  color: var(--text-secondary);
+  text-decoration: none;
+  opacity: 0;
+}
+
+.prose :is(h2, h3, h4, h5, h6):hover :global(.hanchor),
+.prose :global(.hanchor):focus-visible {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .prose :global(.hanchor) {
+    opacity: 0.6;
+  }
+}
+
+.prose :global(.callout) {
+  margin: 1.2rem 0;
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: var(--surface-tray);
+  border: 1px solid var(--line);
+  border-inline-start: 4px solid var(--accent);
+}
+
+.prose :global(.callout-caution) {
+  border-inline-start-color: var(--status-needs);
+}
+.prose :global(.callout-danger) {
+  border-inline-start-color: var(--status-failed);
+}
+.prose :global(.callout-tip) {
+  border-inline-start-color: var(--status-done);
+}
+
+.prose :global(.callout-title) {
+  margin: 0 0 0.3rem;
+  font-weight: 650;
+}
+
+.prose :global(.callout-body) > :first-child {
+  margin-top: 0;
+}
+.prose :global(.callout-body) > :last-child {
+  margin-bottom: 0;
+}
+
+.prose :global(.docs-hierarchy) {
+  padding: 1rem 1.2rem;
+  border-radius: 12px;
+  background: var(--surface-tray);
+  border: 1px solid var(--line);
+}
+
+.prose :global(.docs-hierarchy) ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.prose :global(.docs-hierarchy) ul ul {
+  margin-top: 0.3rem;
+  padding-inline-start: 1.1rem;
+  border-inline-start: 1px solid var(--line);
+}
+
+.prose :global(.docs-jump-grid) > ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: 12px;
+  padding: 0;
+  list-style: none;
+}
+
+.prose :global(.docs-jump-grid) li {
+  position: relative;
+  margin: 0;
+  padding: 16px 18px;
+  border-radius: 14px;
+  background: var(--surface-tray);
+  border: 1px solid var(--line);
+  line-height: 1.5;
+  color: var(--text-secondary);
+  font-size: 0.92rem;
+}
+
+.prose :global(.docs-jump-grid) li:hover {
+  background: var(--surface-hover);
+  border-color: var(--line2, var(--line));
+}
+
+/* The whole card is the link: its title's hit area stretches over it. */
+.prose :global(.docs-jump-grid) li > a:first-child {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 1.02rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  text-decoration: none;
+}
+
+.prose :global(.docs-jump-grid) li > a:first-child::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+
+.prose :global(.docs-jump-grid) li > br {
+  display: none;
+}
+
+.prose :global(.docs-jump-grid) li > a:not(:first-child) {
+  position: relative; /* a second link in the card (report an issue) stays above the stretched one */
+}
+
+@media print {
+  .prose pre:global(.code) {
+    white-space: pre-wrap;
+    overflow: visible;
+  }
+}
