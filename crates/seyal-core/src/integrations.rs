@@ -358,8 +358,13 @@ fn adapter_call(
                 {
                     return Err(e);
                 }
-                let conn = Client::connect(&socket)
-                    .map_err(|e| format!("cannot reach seyald at {}: {e}", socket.display()))?;
+                // `core.hello` is the first request on every connection; a service that does not
+                // agree is refused with a typed message naming which side to upgrade.
+                let conn = crate::client::connect_negotiated(&socket).map_err(|e| {
+                    crate::client::incompatible_message("seyal-mcp", &e).unwrap_or_else(|| {
+                        format!("cannot reach seyald at {}: {e}", socket.display())
+                    })
+                })?;
                 if let Some(cancellation) = &cancellation {
                     cancellation
                         .attach(conn.cancellation_socket().map_err(|e| e.to_string())?)
