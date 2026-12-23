@@ -380,7 +380,19 @@ fn a_profile_grant_is_reviewed_before_it_is_saved_and_lists_what_it_allows() {
     ] {
         assert!(!acts.contains(&banned), "{banned} is in the mcp profile");
     }
-    assert!(acts.contains(&"session.read") && acts.contains(&"pane.new"));
+    assert!(acts.contains(&"session.read") && acts.contains(&"agent.start"));
+    // Owner decision 2026-12-23: no program of the caller's choosing, no closing of a target.
+    for gone in [
+        "pane.new",
+        "session.create",
+        "pane.split",
+        "fan.start",
+        "pane.close",
+        "tab.close",
+        "session.close",
+    ] {
+        assert!(!acts.contains(&gone), "{gone} is in the mcp profile");
+    }
 }
 
 /// Never granted by any profile: authority, secrets, remote hosts, and everything that changes
@@ -811,13 +823,11 @@ fn the_mcp_tool_list_exposes_only_what_the_grant_allows() {
             "{hidden} offered under the mcp profile"
         );
     }
-    for shown in [
-        "seyal_session_read",
-        "seyal_pane_new",
-        "seyal_run_command",
-        "seyal_call",
-        "seyal_actions_search",
-    ] {
+    // Owner decision 2026-12-23: the tools that open or close panes are not offered either.
+    for hidden in ["seyal_pane_new", "seyal_pane_close", "seyal_run_command"] {
+        assert!(!granted.iter().any(|t| t == hidden), "{hidden} offered");
+    }
+    for shown in ["seyal_session_read", "seyal_call", "seyal_actions_search"] {
         assert!(granted.iter().any(|t| t == shown), "{shown} missing");
     }
     // A read-only grant sees no tool that types or closes.

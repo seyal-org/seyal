@@ -600,7 +600,7 @@ impl Runtime {
         if !detach {
             match &ag.pane {
                 Some(p) => {
-                    self.call("pane.terminate", json!({"pane": p, "confirm": true}))?;
+                    self.call_implied("pane.terminate", json!({"pane": p, "confirm": true}))?;
                 }
                 None => self.end_session(&ag.session),
             }
