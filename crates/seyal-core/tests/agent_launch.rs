@@ -113,7 +113,7 @@ fn built_in_launch_commands_and_resume_forms_are_data_with_the_recorded_values()
     assert_eq!(
         kinds,
         [
-            "claude", "codex", "gemini", "opencode", "amp", "pi", "droid", "copilot"
+            "claude", "codex", "gemini", "opencode", "amp", "pi", "droid", "copilot", "bob"
         ]
     );
     let resume: Vec<(&str, bool)> = inv["harnesses"]
