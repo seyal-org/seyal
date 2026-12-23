@@ -125,7 +125,7 @@ pub(super) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "agent.presets",
-        description: "Installed harness presets with models, efforts and permission modes; verify:true checks each option against the installed build's own --help (run by a caller with control; a read caller gets the last answer kept, else supported:null)",
+        description: "Installed harness presets with models, efforts and permission modes; verify:true checks each option against the installed build's own --help (only for a caller with control; others get the answer kept from that check, else supported:null)",
         scope: "read",
         params: "{verify?}",
     },
