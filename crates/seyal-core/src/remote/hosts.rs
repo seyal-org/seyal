@@ -142,7 +142,7 @@ impl State {
             ops: Mutex::new(Default::default()),
             tokens: crate::lockrank::Ranked::new(
                 crate::lockrank::rank::TOKENS,
-                "tokens",
+                "grant store",
                 Tokens::load(dir.as_ref().map(|d| d.join("tokens.json"))),
             ),
             hosts_frozen,
