@@ -903,3 +903,28 @@ fn scrollback_setting_reaches_the_engine() {
     big.feed(text.as_bytes());
     assert!(small.screen().unwrap().scroll.history < big.screen().unwrap().scroll.history);
 }
+
+#[test]
+fn a_text_selector_after_a_wide_character_at_the_margin_changes_nothing() {
+    // ENG-01: the engine mishandles U+FE0E after a wide character at the right margin.
+    for cols in 2..=12u16 {
+        for fill in 0..=cols {
+            for wide in ["\u{65e5}", "\u{1f600}", "\u{2764}"] {
+                let plain = format!("{}{wide}\r\nnext", "a".repeat(fill.into()));
+                let with = plain.replace("\r\n", "\u{fe0e}\u{fe0e}\r\n");
+                let (mut a, mut b) = (
+                    VtEngine::new(cols, 4).unwrap(),
+                    VtEngine::new(cols, 4).unwrap(),
+                );
+                a.feed(plain.as_bytes());
+                // One byte per read, so every split of the selector is tried.
+                with.as_bytes().iter().for_each(|byte| b.feed(&[*byte]));
+                assert_eq!(
+                    a.screen().unwrap().rows,
+                    b.screen().unwrap().rows,
+                    "{cols} {fill} {wide}"
+                );
+            }
+        }
+    }
+}
