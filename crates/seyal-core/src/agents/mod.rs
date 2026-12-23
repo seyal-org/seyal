@@ -44,8 +44,10 @@ pub(crate) mod spawn;
 pub(crate) mod task;
 mod task_budget;
 mod task_limits;
+mod task_shape;
 mod task_store;
 mod task_table;
+mod task_watch;
 pub(crate) mod transcript;
 pub(crate) mod workflow;
 

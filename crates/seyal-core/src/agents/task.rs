@@ -13,7 +13,7 @@ use std::{sync::Arc, time::Duration};
 
 use serde_json::{Value, json};
 
-use super::{manifest::redact, now_ms, req_str, sanitize};
+use super::{manifest::redact, now_ms, req_str, sanitize, task_shape::Shape};
 use crate::runtime::{CallResult, Runtime, err};
 
 /// Statuses after which a task never changes again.
@@ -83,7 +83,7 @@ impl Runtime {
     pub(crate) fn task_call(self: &Arc<Self>, m: &str, p: &Value) -> Option<CallResult> {
         Some(match m {
             "agent.guide" => self.agent_guide(p),
-            "agent.task" => self.x_task(p),
+            "agent.task" => self.start_task(p, Shape::Task),
             "agent.await" => self.x_await(p),
             "agent.task_cancel" => self.x_task_cancel(p),
             _ => return None,
@@ -92,9 +92,15 @@ impl Runtime {
 
     // ------------------------------------------------------------------ agent.task
 
-    fn x_task(self: &Arc<Self>, p: &Value) -> CallResult {
-        let task_text = sanitize(req_str(p, "task")?, 8 * 1024, true);
-        if task_text.trim().is_empty() {
+    /// The one path that starts work on an agent. `agent.task` calls it as is; `agent.handover`
+    /// and `agent.delegate` build a task request and call it with their own shape (their reply,
+    /// limits and result handling stay what they were).
+    pub(super) fn start_task(self: &Arc<Self>, p: &Value, shape: Shape) -> CallResult {
+        let task_text = match (shape, p["task"].as_str()) {
+            (Shape::Delegate, None) => String::new(),
+            _ => sanitize(req_str(p, "task")?, 8 * 1024, true),
+        };
+        if task_text.trim().is_empty() && shape != Shape::Delegate {
             return Err(err("invalid_params", "task must not be empty"));
         }
         let reply = match p["reply"].as_str().unwrap_or("auto") {
@@ -191,7 +197,7 @@ impl Runtime {
                 .map(|c| c.name.clone())
                 .unwrap_or_else(|| "client".to_string()),
         };
-        if p["from"].is_string() {
+        if p["from"].is_string() && shape != Shape::Delegate {
             self.check_sender(&from)?;
         }
         let person_or_client = from == "client";
@@ -237,11 +243,18 @@ impl Runtime {
             ));
         }
         // The usage ledger's budget, before anything is taken or started.
-        let budget = self.task_budget_gate("agent.task", &from, thread_task, p)?;
+        // A handover or delegation passed its own budget check before it got here.
+        let budget = match shape {
+            Shape::Task => self.task_budget_gate("agent.task", &from, thread_task, p)?,
+            _ => super::task_budget::BudgetNote {
+                reply: None,
+                spent: None,
+            },
+        };
         let (id, spent) = match self.reserve_task(
             &from,
             &from_session,
-            !person_or_client || creates,
+            shape == Shape::Task && (!person_or_client || creates),
             creates,
             depth,
             p,
@@ -258,14 +271,11 @@ impl Runtime {
         crate::pane_spawn::clear_started();
         let res = (|| -> CallResult {
             let ctx = &p["context"];
-            let packs_more = ctx["recap"] == true
+            let packs_more = shape != Shape::Delegate && ctx["recap"] == true
                 || ctx["files"].as_array().is_some_and(|f| !f.is_empty())
                 || ctx["files"].as_str().is_some_and(|f| !f.is_empty());
             if packs_more && !crate::access::current().allows_action("context.pack") {
-                return Err(err(
-                    "denied",
-                    "this grant does not allow context.pack, so a task cannot carry files or a recap",
-                ));
+                return Err(err("denied", shape.no_pack_message()));
             }
             let git_dir = match &ctx["git"] {
                 Value::String(d) => Some(d.clone()),
@@ -274,6 +284,8 @@ impl Runtime {
             };
             let git = git_dir.as_deref().map(|d| self.git_state(d)).transpose()?;
             let waiting = !after.is_empty();
+            // A delegation without a prompt only starts the child and records the task.
+            let no_delivery = shape == Shape::Delegate && task_text.trim().is_empty();
             let mut cwd = p["new"]["cwd"].as_str().map(String::from);
             let mut placement = Value::Null;
             let mut thread_created = false;
@@ -339,7 +351,7 @@ impl Runtime {
                         sp["from"] = json!(from);
                     }
                     // A new child never takes the person's focus unless they asked for it.
-                    if sp["focus"].is_null() {
+                    if shape == Shape::Task && sp["focus"].is_null() {
                         sp["focus"] = json!(false);
                     }
                     let r = self.ext_call("agent.start", sp)?;
@@ -366,15 +378,19 @@ impl Runtime {
             if let Some(c) = &unrecorded {
                 self.register_pane_agent(&c.pane, &c.session);
             }
-            let packed = crate::access::as_embedding(|| {
-                self.call(
-                    "context.pack",
-                    json!({"to": to, "from": from, "task": task_text,
+            let packed = if shape == Shape::Delegate {
+                Ok(json!({}))
+            } else {
+                crate::access::as_embedding(|| {
+                    self.call(
+                        "context.pack",
+                        json!({"to": to, "from": from, "task": task_text,
                     "notes": ctx["notes"].as_str().filter(|n| !n.is_empty()).unwrap_or("(none)"),
                     "files": ctx["files"].clone(),
                     "include_recap": ctx["recap"] == true}),
-                )
-            });
+                    )
+                })
+            };
             let pack = match packed {
                 Ok(v) => v,
                 Err(e) => {
@@ -402,11 +418,30 @@ impl Runtime {
                 if let Some(t) = i.tasks.get_mut(&id) {
                     t.child = to.clone();
                     t.child_session = to_session.clone();
-                    t.status = if waiting { "waiting" } else { "queued" }.into();
+                    t.kind = shape.label();
+                    t.status = if waiting {
+                        "waiting"
+                    } else if no_delivery {
+                        "running"
+                    } else {
+                        "queued"
+                    }
+                    .into();
                     t.created_ms = now_ms();
                     t.summary = sanitize(task_text.lines().next().unwrap_or(""), 120, false);
-                    t.delivery = if waiting { "waiting" } else { "queued" }.into();
+                    t.delivery = if waiting {
+                        "waiting"
+                    } else if no_delivery {
+                        "none"
+                    } else {
+                        "queued"
+                    }
+                    .into();
                     let e = t.ext.get_or_insert_with(Default::default);
+                    if shape != Shape::Task {
+                        // Not counted against a tree's parallel turns: these keep their own limits.
+                        e.root = String::new();
+                    }
                     e.thread = thread_task.map(String::from);
                     e.after = after.clone();
                     e.reply = reply.into();
@@ -433,7 +468,7 @@ impl Runtime {
                 ));
             }
             // The receiver may mail its result back even when it is not the sender's child.
-            {
+            if shape != Shape::Delegate {
                 let agents = self.agents.locked();
                 if agents.get(&from).is_some_and(|a| a.session == from_session) {
                     self.x_per(&from, &from_session, |per| {
@@ -442,7 +477,8 @@ impl Runtime {
                 }
             }
             let mut text = format!(
-                "Task {id} from {from}.\n\nTask:\n{task_text}\n\n{}",
+                "{}\n\nTask:\n{task_text}\n\n{}",
+                shape.header(&id, &from),
                 pack["notes"]
                     .as_str()
                     .filter(|n| !n.is_empty() && *n != "(none)")
@@ -462,22 +498,29 @@ impl Runtime {
             text.push_str(&format!(
             "\nWhen finished, report back to {from}: $SEYAL_CLI agent result --task {id} \"<what you did, in a few lines>\"\n"
         ));
+            if shape == Shape::Delegate {
+                // A delegation's prompt goes in as given.
+                text = p["task"].as_str().unwrap_or("").to_string();
+            }
             self.x_inner(|i| {
                 if let Some(e) = i.tasks.get_mut(&id).and_then(|t| t.ext.as_mut()) {
                     e.text = text.clone();
                 }
             });
             self.persist_task(&id);
-            if !waiting {
+            if !waiting && !no_delivery {
                 self.deliver_when_ready(&to, &to_session, &text, Some(id.clone()), secs);
             }
             self.spawn_task_driver(id.clone(), results);
-            self.emit(
-                "agent.task",
-                json!({"task": id, "from": from, "to": to, "created": created}),
-            );
+            if shape == Shape::Task {
+                self.emit(
+                    "agent.task",
+                    json!({"task": id, "from": from, "to": to, "created": created}),
+                );
+            }
             Ok(
-                json!({"task": id, "to": to, "run": to, "from": from, "created": created, "depth": depth,
+                json!({"_pack": {"included": pack["included"], "excluded": pack["excluded"], "redacted": pack["redacted"]},
+                "task": id, "to": to, "run": to, "from": from, "created": created, "depth": depth,
             "driver": "pty", "driver_note": driver_note,
             "status": if waiting { "waiting" } else { "queued" }, "delivery": if waiting { "waiting" } else { "queued" },
             "placement": placement, "thread": thread_task, "after": after,
@@ -485,6 +528,11 @@ impl Runtime {
             )
         })();
         let res = res.map(|mut v| {
+            if shape != Shape::Handover
+                && let Some(o) = v.as_object_mut()
+            {
+                o.remove("_pack");
+            }
             if let Some(b) = &budget.reply {
                 v["budget"] = b.clone();
             }
@@ -532,6 +580,12 @@ impl Runtime {
 
     /// One look at a task. Returns true when the task has ended and its closing steps are done.
     fn tick_task(self: &Arc<Self>, id: &str, results: &[String]) -> bool {
+        if self
+            .x_inner(|i| i.tasks.get(id).map(|t| t.kind))
+            .is_some_and(|k| k != "task")
+        {
+            return self.tick_borrowed(id);
+        }
         let Some((status, delivery, child, child_session, ext, result)) = self.x_inner(|i| {
             i.tasks.get(id).map(|t| {
                 (

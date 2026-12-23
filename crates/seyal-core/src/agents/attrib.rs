@@ -93,7 +93,8 @@ pub struct Data {
 /// [`canon`] for a directory the caller names: it must be a repository the caller may use.
 pub(crate) fn canon_auth(rt: &Arc<Runtime>, dir: &str) -> Result<String, crate::proto::ErrorBody> {
     let c = canon(dir)?;
-    rt.authorize_repo(Path::new(&c)).map(|p| p.display().to_string())
+    rt.authorize_repo(Path::new(&c))
+        .map(|p| p.display().to_string())
 }
 
 fn canon(dir: &str) -> Result<String, crate::proto::ErrorBody> {

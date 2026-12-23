@@ -14,7 +14,7 @@ use std::{
 
 use serde_json::{Value, json};
 
-use super::{Task, manifest::redact, now_ms, req_str, sanitize};
+use super::{manifest::redact, now_ms, req_str, sanitize};
 use crate::runtime::{CallResult, Runtime, err};
 
 pub(super) const MAX_DEPTH: usize = 3;
@@ -95,11 +95,12 @@ impl Runtime {
         Ok(())
     }
 
+    /// `agent.delegate` is an `agent.task` that starts a new child with the prompt as given; this
+    /// builds that request, starts it through `start_task`, and waits for the prompt to be taken.
     fn x_delegate(self: &Arc<Self>, p: &Value) -> CallResult {
         let parent = req_str(p, "parent")?;
         let name = req_str(p, "name")?;
-        let (_, parent_session) = self.x_guard(parent, p["holder"].as_str())?;
-        let depth = self.depth_of(parent) + 1;
+        self.x_guard(parent, p["holder"].as_str())?;
         self.check_spawn_limits(parent)?;
         if self.x_inner(|i| {
             super::task_table::evict_finished(i);
@@ -108,91 +109,62 @@ impl Runtime {
         {
             return Err(err("busy", "too many delegation tasks"));
         }
-        let mut sp = json!({"name": name, "kind": p["kind"], "parent": parent});
+        let mut sp = json!({"name": name, "kind": p["kind"]});
         for k in ["argv", "workspace", "role", "lifetime"] {
             if !p[k].is_null() {
                 sp[k] = p[k].clone();
             }
         }
+        let req = json!({"task": p["prompt"], "from": parent, "holder": p["holder"], "new": sp,
+            "delivery_timeout_secs": super::READY_TIMEOUT_MS / 1000});
         let launch_started = Instant::now();
-        let launched = self.ext_call("agent.start", sp)?;
-        let child_session = req_str(&launched, "session")?;
-        let id = self.x_inner(|i| {
-            i.next_task += 1;
-            let id = format!("t{}", i.next_task);
-            i.tasks.insert(
-                id.clone(),
-                Task {
-                    parent: parent.into(),
-                    child: name.into(),
-                    parent_session,
-                    child_session: child_session.into(),
-                    depth,
-                    status: "running".into(),
-                    result: None,
-                    created_ms: now_ms(),
-                    summary: sanitize(
-                        p["prompt"]
-                            .as_str()
-                            .unwrap_or("")
-                            .lines()
-                            .next()
-                            .unwrap_or(""),
-                        120,
-                        false,
-                    ),
-                    delivery: "none".into(),
-                    kind: "delegate",
-                    ext: None,
-                },
-            );
-            id
-        });
+        let started = self.start_task(&req, super::task_shape::Shape::Delegate)?;
+        let id = req_str(&started, "task")?.to_string();
+        let child_session = self
+            .x_inner(|i| i.tasks.get(&id).map(|t| t.child_session.clone()))
+            .ok_or_else(|| err("not_found", "task vanished"))?;
+        let depth = started["depth"].clone();
         self.emit(
             "agent.delegated",
             json!({"task": id, "parent": parent, "child": name}),
         );
-        let submitted = if let Some(text) = p["prompt"].as_str() {
-            let end = Instant::now() + Duration::from_millis(super::READY_TIMEOUT_MS);
-            let session = self.get(child_session)?;
-            let grant = Self::grant_token();
+        let submitted = if p["prompt"].is_string() {
+            let end = Instant::now() + Duration::from_millis(super::READY_TIMEOUT_MS + 2_000);
+            let session = self.get(&child_session)?;
             loop {
-                let left = end.saturating_duration_since(Instant::now());
-                if left.is_zero() {
-                    break Some(false);
+                let delivery = self
+                    .x_inner(|i| i.tasks.get(&id).map(|t| t.delivery.clone()))
+                    .unwrap_or_default();
+                match delivery.as_str() {
+                    "delivered" => break Some(true),
+                    "undelivered" | "refused" | "agent_gone" | "timed_out" | "person_draft" => {
+                        break Some(false);
+                    }
+                    _ => {}
                 }
-                let ready = self.wait_ready(name, child_session, (left.as_millis() as u64).max(1));
                 if session
                     .human_idle()
                     .is_some_and(|idle| idle <= launch_started.elapsed())
                 {
+                    // Nothing is typed over a person: the delivery is called off.
+                    self.x_inner(|i| {
+                        if let Some(t) = i.tasks.get_mut(&id)
+                            && !super::task::is_terminal(&t.status)
+                            && t.delivery != "delivered"
+                        {
+                            t.status = "running".into();
+                            t.delivery = "refused".into();
+                        }
+                    });
                     return Err(err(
                         "human_active",
                         "a person typed in the child session during startup",
                     ));
                 }
-                if ready["ready"] != true {
+                if Instant::now() >= end {
                     break Some(false);
                 }
-                let generation = session.generation();
-                match self.ext_prompt(
-                    json!({"agent": name, "text": text}),
-                    Some(child_session),
-                    true,
-                    grant.as_deref(),
-                ) {
-                    Err(e) if matches!(e.code.as_str(), "human_active" | "person_draft") => {
-                        return Err(e);
-                    }
-                    Err(e) if e.code == "not_ready" || super::transient_state_error(&e) => {
-                        session.wait_change(
-                            generation,
-                            end.saturating_duration_since(Instant::now())
-                                .min(Duration::from_millis(100)),
-                        );
-                    }
-                    result => break Some(result.is_ok()),
-                }
+                session.wait_change(session.generation(), Duration::from_millis(25));
             }
         } else {
             None

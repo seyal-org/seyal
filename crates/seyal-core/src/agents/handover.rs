@@ -12,16 +12,13 @@ use std::{sync::Arc, time::Duration};
 use serde_json::{Value, json};
 
 use super::{
-    HUMAN_GRACE, Task,
+    HUMAN_GRACE,
     manifest::redact,
     now_ms,
     orch::{MAX_DEPTH, MAX_FANOUT, MAX_TASKS},
     req_str, sanitize,
 };
 use crate::runtime::{CallResult, Runtime, err};
-
-/// How long a queued prompt waits for the target to become idle.
-const DEFAULT_DELIVERY_SECS: u64 = 600;
 
 impl Runtime {
     pub(crate) fn handover_call(self: &Arc<Self>, m: &str, p: &Value) -> Option<CallResult> {
@@ -73,15 +70,16 @@ impl Runtime {
         Ok(redact(&s).0)
     }
 
+    /// `agent.handover` is an `agent.task` with a handover's wording and limits: it builds the
+    /// task request and starts it through the one path that starts work (`start_task`).
     fn x_handover(self: &Arc<Self>, p: &Value) -> CallResult {
         let task_text = sanitize(req_str(p, "task")?, 8 * 1024, true);
         if task_text.trim().is_empty() {
             return Err(err("invalid_params", "task must not be empty"));
         }
-        let me = self.caller_agent();
         let from = match p["from"].as_str() {
             Some(f) => f.to_string(),
-            None => me.as_ref().map(|c| c.name.clone()).ok_or_else(|| {
+            None => self.caller_agent().map(|c| c.name).ok_or_else(|| {
                 err(
                     "invalid_params",
                     "from is required (or call from an agent pane)",
@@ -89,13 +87,6 @@ impl Runtime {
             })?,
         };
         self.check_sender(&from)?;
-        // The agent in the caller's own pane may have no record yet; it gets one once everything
-        // that can refuse the handover has passed.
-        let unrecorded = me.filter(|c| c.name == from && !self.agents.locked().contains_key(&from));
-        let from_session = match &unrecorded {
-            Some(c) => c.session.clone(),
-            None => self.x_guard(&from, p["holder"].as_str())?.1,
-        };
         let depth = self.depth_of(&from) + 1;
         if depth > MAX_DEPTH {
             return Err(err(
@@ -110,31 +101,14 @@ impl Runtime {
         {
             return Err(err("busy", "too many delegation tasks"));
         }
-        let ctx = &p["context"];
-        // The pack below runs as the runtime (the caller's own request implies it), so a grant
-        // that does not list `context.pack` must not get files or a recap through this door.
-        let packs_more = ctx["recap"] == true
-            || ctx["files"].as_array().is_some_and(|f| !f.is_empty())
-            || ctx["files"].as_str().is_some_and(|f| !f.is_empty());
-        if packs_more && !crate::access::current().allows_action("context.pack") {
-            return Err(err(
-                "denied",
-                "this grant does not allow context.pack, so a handover cannot carry files or a recap",
-            ));
-        }
-        // Everything that can fail is checked before anything starts.
-        let git_dir = match &ctx["git"] {
-            Value::String(d) => Some(d.clone()),
-            Value::Bool(true) => p["new"]["cwd"].as_str().map(String::from),
-            _ => None,
-        };
-        let git = git_dir.as_deref().map(|d| self.git_state(d)).transpose()?;
-        let (to, to_session, created) = match (p["to"].as_str(), p["new"].is_object()) {
+        let mut req = json!({"task": p["task"], "from": from, "context": p["context"],
+            "holder": p["holder"], "delivery_timeout_secs": p["delivery_timeout_secs"]});
+        match (p["to"].as_str(), p["new"].is_object()) {
             (Some(to), false) => {
                 if to == from {
                     return Err(err("invalid_params", "cannot hand over to the same agent"));
                 }
-                (to.to_string(), self.x_session(to)?, false)
+                req["to"] = json!(to);
             }
             (None, true) => {
                 let fan = self
@@ -149,15 +123,7 @@ impl Runtime {
                         format!("an agent may have at most {MAX_FANOUT} children"),
                     ));
                 }
-                let mut sp = p["new"].clone();
-                sp["parent"] = json!(from);
-                sp["from"] = json!(from);
-                let r = self.ext_call("agent.start", sp)?;
-                (
-                    req_str(&r, "agent")?.to_string(),
-                    req_str(&r, "session")?.to_string(),
-                    true,
-                )
+                req["new"] = p["new"].clone();
             }
             _ => {
                 return Err(err(
@@ -165,93 +131,16 @@ impl Runtime {
                     "name the target with `to` (an agent) or `new` ({kind|argv, name?, placement?})",
                 ));
             }
-        };
-        if let Some(c) = &unrecorded {
-            self.register_pane_agent(&c.pane, &c.session);
         }
-        // The pack is the handover's own payload (notes the caller supplied, paths under the
-        // authorized roots), assembled for the handover the caller was authorized to make.
-        let packed = crate::access::as_embedding(|| {
-            self.call(
-                "context.pack",
-                json!({"to": to, "from": from, "task": task_text,
-                    "notes": ctx["notes"].as_str().filter(|n| !n.is_empty()).unwrap_or("(none)"),
-                    "files": ctx["files"].clone(),
-                    "include_recap": ctx["recap"] == true}),
-            )
-        });
-        let pack = match packed {
-            Ok(v) => v,
-            Err(e) => {
-                if created {
-                    let _ = self.x_close(&json!({"agent": to, "confirm": true}), Some(&to_session));
-                }
-                return Err(e);
-            }
-        };
-        let id = self.x_inner(|i| {
-            i.next_task += 1;
-            let id = format!("t{}", i.next_task);
-            i.tasks.insert(
-                id.clone(),
-                Task {
-                    parent: from.clone(),
-                    child: to.clone(),
-                    parent_session: from_session.clone(),
-                    child_session: to_session.clone(),
-                    depth,
-                    status: "queued".into(),
-                    result: None,
-                    created_ms: now_ms(),
-                    summary: sanitize(task_text.lines().next().unwrap_or(""), 120, false),
-                    delivery: "queued".into(),
-                    kind: "handover",
-                    ext: None,
-                },
-            );
-            id
-        });
-        // The receiver may mail its result back even when it is not the sender's child.
-        {
-            let agents = self.agents.locked();
-            if agents.get(&from).is_some_and(|a| a.session == from_session) {
-                self.x_per(&from, &from_session, |per| {
-                    per.grants.insert(to.clone());
-                });
-            }
-        }
-        let mut text = format!(
-            "Handover from {from} (task {id}).\n\nTask:\n{task_text}\n\n{}",
-            pack["notes"]
-                .as_str()
-                .filter(|n| !n.is_empty() && *n != "(none)")
-                .map(|n| format!("Notes:\n{n}\n"))
-                .unwrap_or_default()
-        );
-        if let Some(files) = pack["files"].as_array().filter(|f| !f.is_empty()) {
-            let list: Vec<&str> = files.iter().filter_map(|f| f.as_str()).collect();
-            text.push_str(&format!("Files: {}\n", list.join(", ")));
-        }
-        if let Some(r) = pack["recap"]["text"].as_str() {
-            text.push_str(&format!("Recap of {from}'s screen (observed): {r}\n"));
-        }
-        if let Some(g) = &git {
-            text.push_str(g);
-        }
-        text.push_str(&format!(
-            "\nWhen finished, report back to {from}: $SEYAL_CLI agent result --task {id} \"<what you did, in a few lines>\"\n"
-        ));
-        let secs = p["delivery_timeout_secs"]
-            .as_u64()
-            .unwrap_or(DEFAULT_DELIVERY_SECS)
-            .clamp(1, 3600);
-        self.deliver_when_ready(&to, &to_session, &text, Some(id.clone()), secs);
+        let r = self.start_task(&req, super::task_shape::Shape::Handover)?;
+        let (to, created) = (r["to"].clone(), r["created"].clone());
+        let pack = &r["_pack"];
         self.emit(
             "agent.handover",
-            json!({"task": id, "from": from, "to": to, "created": created}),
+            json!({"task": r["task"], "from": from, "to": to, "created": created}),
         );
         Ok(
-            json!({"task": id, "from": from, "to": to, "created": created, "depth": depth,
+            json!({"task": r["task"], "from": from, "to": to, "created": created, "depth": r["depth"],
             "delivery": "queued",
             "included": pack["included"], "excluded": pack["excluded"], "redacted": pack["redacted"],
             "next": "agent.handovers {task} shows delivery; agent.wait {agents:[to]} and agent.read {agent:to} follow the work; the result arrives as mail to the sender"}),
@@ -286,7 +175,13 @@ impl Runtime {
                         if x.status == "queued"
                             || (x.status == "running" && x.delivery == "delivering")
                         {
-                            x.status = status.into();
+                            // A delegation's child runs whether or not its prompt was taken.
+                            x.status = if x.kind == "delegate" {
+                                "running"
+                            } else {
+                                status
+                            }
+                            .into();
                         }
                         x.delivery = delivery.into();
                     });

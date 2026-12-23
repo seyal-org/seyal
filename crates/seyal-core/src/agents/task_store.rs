@@ -48,7 +48,7 @@ impl Runtime {
                         "depth": t.depth, "created_ms": t.created_ms, "summary": bounded(&t.summary),
                         "result": t.result.as_ref().map(|(r, at)| json!({"text": bounded(r), "at_ms": at})),
                         "source": e.source, "thread": e.thread, "after": e.after, "verified": e.verified,
-                        "cwd": e.cwd, "root": e.root})
+                        "cwd": e.cwd, "root": e.root, "kind": t.kind})
                 })
             })
         }) else {
@@ -189,7 +189,7 @@ impl Runtime {
                         created_ms: r["created_ms"].as_u64().unwrap_or(0),
                         summary: r["summary"].as_str().unwrap_or("").into(),
                         delivery: "restored".into(),
-                        kind: "task",
+                        kind: super::task_shape::Shape::from_label(r["kind"].as_str().unwrap_or("task")),
                         ext: Some(Box::new(ext)),
                     },
                 );
