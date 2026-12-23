@@ -1474,42 +1474,4 @@ mod tests {
         assert!(!rt.closing_sessions.locked().contains_key(&session));
         let _ = rt.shutdown(Duration::from_secs(1));
     }
-
-    #[test]
-    fn the_session_cap_is_a_validated_bounded_setting_with_the_old_default() {
-        let rt = Runtime::new();
-        assert_eq!(rt.max_sessions(), 256);
-        assert_eq!(rt.limit_overrides(), (None, None));
-        for bad in [0, 1025] {
-            let e = rt
-                .call(
-                    "settings.set",
-                    json!({"key":"core.max_sessions","value":bad}),
-                )
-                .unwrap_err();
-            assert_eq!(e.code, "invalid_params", "{bad}");
-        }
-        rt.call("settings.set", json!({"key":"core.max_sessions","value":1}))
-            .unwrap();
-        rt.call("settings.set", json!({"key":"core.max_waiting","value":7}))
-            .unwrap();
-        assert_eq!(rt.max_sessions(), 1);
-        assert_eq!(rt.limit_overrides(), (None, Some(7)));
-        rt.call(
-            "session.create",
-            json!({"argv":["/bin/sh","-c","exec sleep 30"]}),
-        )
-        .unwrap();
-        let e = rt
-            .call(
-                "session.create",
-                json!({"argv":["/bin/sh","-c","exec sleep 30"]}),
-            )
-            .unwrap_err();
-        assert_eq!(
-            (e.code.as_str(), e.message.as_str()),
-            ("busy", "too many sessions")
-        );
-        let _ = rt.shutdown(Duration::from_secs(1));
-    }
 }

@@ -646,11 +646,14 @@ impl Runtime {
         #[cfg(test)]
         self.supervisor_ran.locked().push(place.to_string());
         let guarded = || {
-            #[cfg(test)]
-            if self.supervisor_panic.locked().as_deref() == Some(place) {
-                panic!("injected supervisor panic");
-            }
-            f()
+            // The supervisor's own looks at sessions are not a client watching them.
+            crate::session::internal(|| {
+                #[cfg(test)]
+                if self.supervisor_panic.locked().as_deref() == Some(place) {
+                    panic!("injected supervisor panic");
+                }
+                f()
+            })
         };
         crate::runtime::state::contain(self, place, guarded);
     }

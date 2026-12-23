@@ -27,6 +27,8 @@ use crate::{
     pty::{self, Child, Pty},
 };
 
+use interest::Interest;
+pub(crate) use interest::internal;
 pub use reap::REAP_CHECKS;
 use reap::{bounded_signal, reap_after_eof};
 #[cfg(test)]
@@ -51,8 +53,6 @@ impl From<EngineTimeout> for crate::proto::ErrorBody {
         )
     }
 }
-/// Minimum gap between screen publications while output keeps arriving.
-const PUBLISH_GAP: std::time::Duration = std::time::Duration::from_millis(8);
 /// The longest wait between reap checks for a child that outlives its output.
 const REAP_MAX_GAP: std::time::Duration = std::time::Duration::from_millis(200);
 const READ_CHUNK: usize = 64 * 1024;
@@ -219,6 +219,8 @@ pub struct Session {
     tx: SyncSender<Msg>,
     tap: Arc<Mutex<Option<Tap>>>,
     shared: Arc<(Mutex<Shared>, Condvar)>,
+    /// Whether a client reads this session: it sets how often the screen is rebuilt.
+    interest: Arc<Interest>,
     pty: Mutex<Pty>,
     /// When a human last typed or pasted (automated `write_raw` does not count).
     human: Mutex<Option<std::time::Instant>>,
@@ -395,6 +397,8 @@ impl Session {
         let closing = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let engine_stop = stop.clone();
+        let interest = Arc::new(Interest::new());
+        let engine_interest = interest.clone();
         let (reap_child, reap_closing) = (child.clone(), closing.clone());
         let reader_state = shared.clone();
         let reader_thread =
@@ -442,7 +446,7 @@ impl Session {
                         &mut writer,
                         &state,
                         &wake,
-                        &engine_stop,
+                        (&engine_stop, &engine_interest),
                         (cols.max(1), rows.max(1)),
                     );
                 }
@@ -459,6 +463,7 @@ impl Session {
             tx,
             tap,
             shared,
+            interest,
             pty: Mutex::new(spawned.pty),
             human: Mutex::new(None),
             child,
@@ -857,7 +862,15 @@ impl Session {
             .unwrap_or(false))
     }
 
+    /// A client read: the session is watched from now on (see `interest`).
+    fn watch(&self) {
+        if self.interest.touch() {
+            let _ = self.tx.try_send(Msg::Tick);
+        }
+    }
+
     pub fn snapshot(&self) -> Snapshot {
+        self.watch();
         let s = self.shared.0.locked();
         Snapshot {
             screen: Arc::clone(&s.screen),
@@ -874,6 +887,7 @@ impl Session {
     /// Work starting while output is pending must use the first caught-up screen.
     /// Returning no screen reserves that baseline for this work observation.
     pub(crate) fn begin_work_screen(&self) -> (u64, std::time::Instant, Option<Arc<Screen>>) {
+        self.watch();
         let mut shared = self.shared.0.locked();
         let at = std::time::Instant::now();
         let screen = if shared.pending_screen_updates == 0 {
@@ -888,6 +902,8 @@ impl Session {
     /// Blocks until the generation exceeds `after`, the child exits, or `timeout` passes.
     /// Returns the current generation.
     pub fn wait_change(&self, after: u64, timeout: std::time::Duration) -> u64 {
+        self.watch();
+        let _waiting = self.interest.waiting();
         let (lock, cv) = &*self.shared;
         let guard = lock.locked();
         let (g, _) = cv
@@ -908,10 +924,12 @@ impl Session {
     }
 
     pub fn generation(&self) -> u64 {
+        self.watch();
         self.shared.0.locked().generation
     }
 
     pub(crate) fn matches_screen(&self, generation: u64, exited: bool) -> bool {
+        self.watch();
         let shared = self.shared.0.locked();
         shared.generation == generation
             && shared.exited == exited
@@ -1135,7 +1153,7 @@ fn run(
     writer: &mut Box<dyn Write + Send>,
     shared: &(Mutex<Shared>, Condvar),
     wake: &dyn Fn(),
-    stop: &std::sync::atomic::AtomicBool,
+    (stop, interest): (&std::sync::atomic::AtomicBool, &Interest),
     (cols, rows): (u16, u16),
 ) {
     let mut done = false;
@@ -1360,7 +1378,7 @@ fn run(
         // screen for each gap. Publish the first output after input immediately
         // so interactive echo does not depend on the host's timer granularity.
         carried |= dirty;
-        let until_publish = PUBLISH_GAP.saturating_sub(last_publish.elapsed());
+        let until_publish = interest.gap().saturating_sub(last_publish.elapsed());
         if carried
             && !input_echo
             && !eof
@@ -1449,6 +1467,7 @@ pub(crate) fn screen_fingerprint(text: &str) -> u64 {
     BuildHasherDefault::<DefaultHasher>::default().hash_one(text.trim_end())
 }
 
+mod interest;
 mod reap;
 mod rejected;
 mod report_poll;

@@ -53,8 +53,8 @@ Closed (F19, ARCH-F19-03): (a) one writer per state directory. A runtime holds a
 | Path | Route | Constraints seen in code |
 | --- | --- | --- |
 | Input to PTY | `WindowEvent::KeyboardInput` -> `App::key_pressed` -> `Backend::call("session.send_key")` -> `Runtime::call` -> `Session::key` -> `Msg::Key` -> engine thread encodes and `write_all` to the PTY | `Runtime::call` validates schema and authorizes per call; request/reply into the engine thread has no timeout (open, listed in Rust standards) |
-| PTY output to grid | `seyal-pty-read` thread reads 64 KiB -> `sync_channel(32)` -> `seyal-engine` thread feeds the VT engine -> publishes `Arc<Screen>` at most every `PUBLISH_GAP` (8 ms), `wake()` | bounded queue is the back-pressure; the reader copies each chunk (`to_vec`) once; each publish builds a full `Screen` (cost unmeasured: **open**); a synchronized-update hold is bounded (`SYNC_MAX`) |
-| Screen to window | `UserEvent::SessionOutput` -> `App::sync` -> `Backend::screen` (local: `Arc` clone; remote: `ScreenFollower` mirror) -> `App::draw` -> GPU | readers share `Arc<Screen>`, no grid copy; remote is a pull protocol (`screen.sync`), a slow client cannot grow the service; wakes coalesced per `PUBLISH_GAP` |
+| PTY output to grid | `seyal-pty-read` thread reads 64 KiB -> `sync_channel(32)` -> `seyal-engine` thread feeds the VT engine -> publishes `Arc<Screen>` at most every `WATCHED_GAP` (8 ms) while a client reads the session, every `UNWATCHED_GAP` (100 ms) after 2 s with no read and no waiter (`session/interest.rs`; the supervisor's own reads do not count), `wake()` | bounded queue is the back-pressure; the reader copies each chunk (`to_vec`) once; each publish builds a full `Screen` (cost unmeasured: **open**); a synchronized-update hold is bounded (`SYNC_MAX`) |
+| Screen to window | `UserEvent::SessionOutput` -> `App::sync` -> `Backend::screen` (local: `Arc` clone; remote: `ScreenFollower` mirror) -> `App::draw` -> GPU | readers share `Arc<Screen>`, no grid copy; remote is a pull protocol (`screen.sync`), a slow client cannot grow the service; wakes coalesced per `WATCHED_GAP` |
 | UI updates | `Runtime::emit` -> `events.poll` batches (<=128) -> `UserEvent::RuntimeEvents` -> `refresh_layout` | proxy queue is unbounded; stalled UI thread lets batches accumulate (open, Rust standards) |
 
 Entry points (checked by the script):
@@ -71,7 +71,7 @@ Entry points (checked by the script):
 | `crates/seyal-core/src/runtime/mod.rs` | `Runtime` |
 | `crates/seyal-core/src/runtime/mod.rs` | `save_layout` |
 | `crates/seyal-core/src/session.rs` | `spawn` |
-| `crates/seyal-core/src/session.rs` | `PUBLISH_GAP` |
+| `crates/seyal-core/src/session/interest.rs` | `WATCHED_GAP` |
 | `crates/seyal-core/src/pty.rs` | `adopt` |
 | `crates/seyal-core/src/persistence/persist.rs` | `write` |
 | `crates/seyal-core/src/server.rs` | `serve_listener` |
