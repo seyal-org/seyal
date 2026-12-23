@@ -511,6 +511,7 @@ impl Runtime {
             }
             "session.resize" => {
                 let a: Size = params(p)?;
+                check_grid(a.cols, a.rows)?;
                 let session = self.get(&a.session)?;
                 let cell = ((1..=1024).contains(&a.cell_w) && (1..=1024).contains(&a.cell_h))
                     .then_some((a.cell_w, a.cell_h));
