@@ -716,3 +716,54 @@ pub(super) const SENSITIVITY: &[(Sensitivity, &[&str])] = &[
         ],
     ),
 ];
+
+/// CONN-012: the action families a grant's `families` list names. An action in a family is only
+/// callable on a host or Kubernetes context by a grant whose list has it (or has no list).
+/// `kube.read` and `kube.exec` are reserved for the Kubernetes actions of #454.
+pub(super) const FAMILIES: &[(&str, &[&str])] = &[
+    (
+        "exec",
+        &[
+            "host.api",
+            "host.exec",
+            "remote.exec",
+            "remote.read_file",
+            "remote.write_file",
+        ],
+    ),
+    (
+        "open_pane",
+        &[
+            "kube.open_pane",
+            "remote.open_session",
+            "remote.session",
+        ],
+    ),
+    ("forward", &["forward.open", "forward.socket", "host.ports"]),
+    (
+        "copy",
+        &["host.copy_from", "host.copy_to", "remote.fetch_open"],
+    ),
+    ("kube.read", &[]),
+    ("kube.exec", &[]),
+];
+
+/// Actions that only look at a target or its connection: allowed to a grant that holds any family.
+pub(super) const FAMILY_STATUS: &[&str] = &[
+    "forward.list",
+    "host.check",
+    "host.connect",
+    "host.disconnect",
+    "host.status",
+];
+
+/// Every name a `families` list may hold: the table's families and `protected` (CONN-004).
+pub const FAMILY_NAMES: &[&str] = &[
+    "exec",
+    "open_pane",
+    "forward",
+    "copy",
+    "kube.read",
+    "kube.exec",
+    "protected",
+];

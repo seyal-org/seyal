@@ -197,7 +197,7 @@ impl Policy {
             .map(|(p, k)| format!("{p}:{k}"))
             .collect();
         format!(
-            "scope={} effect={} sens={} idem={} cancel={} class={} targets=[{}] approvable={} schedulable={}",
+            "scope={} effect={} sens={} idem={} cancel={} class={} targets=[{}] approvable={} schedulable={} family={}",
             self.scope,
             self.effect.name(),
             self.sensitivity.name(),
@@ -206,7 +206,8 @@ impl Policy {
             self.target_class,
             targets.join(","),
             self.approvable,
-            self.schedulable
+            self.schedulable,
+            family_of(name).unwrap_or(if is_family_status(name) { "status" } else { "-" })
         )
     }
 }
@@ -488,6 +489,22 @@ pub(crate) fn assert_registry_valid() {
         "invalid action registry:\n{}",
         REGISTRY_PROBLEMS.join("\n")
     );
+}
+
+/// The names a grant's `families` list may hold.
+pub const FAMILY_NAMES: &[&str] = policy_table::FAMILY_NAMES;
+
+/// The action family (`exec`, `open_pane`, ...) of an action on a host or context target, if any.
+pub fn family_of(method: &str) -> Option<&'static str> {
+    policy_table::FAMILIES
+        .iter()
+        .find(|(_, actions)| actions.contains(&method))
+        .map(|(family, _)| *family)
+}
+
+/// Whether the action only looks at a target or its connection (any family allows it).
+pub fn is_family_status(method: &str) -> bool {
+    policy_table::FAMILY_STATUS.contains(&method)
 }
 
 /// One line per built-in action: the data a client compares across versions.

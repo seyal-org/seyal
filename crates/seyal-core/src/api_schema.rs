@@ -127,6 +127,7 @@ pub const ERROR_CODES: &[&str] = &[
     "limit_depth",
     "limit_fanout",
     "mailbox_full",
+    "missing_scope",
     "merge_failed",
     "mutated",
     "no_grant",

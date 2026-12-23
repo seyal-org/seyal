@@ -858,6 +858,8 @@ fn every_targeted_action_requires_its_targets_and_every_other_mutating_action_is
         sessions: Some(sessions.iter().map(|s| s.to_string()).collect()),
         panes: Some(panes.iter().map(|s| s.to_string()).collect()),
         hosts: Some(hosts.iter().map(|s| s.to_string()).collect()),
+        kube_contexts: None,
+        families: None,
         actions: None,
         token: None,
         approved_for: None,

@@ -1301,6 +1301,8 @@ mod tests {
                 policy_revision: Some(crate::policy::POLICY_REVISION),
                 origin: None,
                 protected: false,
+                kube_contexts: None,
+                families: None,
             })
             .collect::<Vec<_>>();
         std::fs::write(
