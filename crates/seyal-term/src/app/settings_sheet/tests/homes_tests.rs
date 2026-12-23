@@ -207,6 +207,27 @@ fn clear_history_asks_through_the_shared_confirmation_card() {
 }
 
 #[test]
+fn a_command_that_never_starts_still_brings_settings_back() {
+    let mut app = open();
+    goto(&mut app, "Privacy");
+    app.settings_activate(Target::Config(model::ConfigAction::ClearHistory));
+    // Accepted, but the window's action queue refuses it before it runs.
+    app.settings_action_started("history.clear");
+    app.launch_failed(
+        "history.clear",
+        "queue_full",
+        "Window action queue is full".into(),
+    );
+    assert!(app.overlay == Overlay::Settings, "Settings comes back");
+    let s = sheet(&app);
+    assert_eq!(s.model.sections()[s.section].label, "Privacy");
+    assert_eq!(
+        s.notice.as_deref(),
+        Some("Could not finish: Window action queue is full")
+    );
+}
+
+#[test]
 fn cancelling_the_confirmation_returns_to_the_same_page() {
     let mut app = open();
     goto(&mut app, "Privacy");

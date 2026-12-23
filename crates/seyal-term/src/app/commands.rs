@@ -57,6 +57,8 @@ impl App {
     /// by the action. A close that never ran leaves no undo to offer.
     pub(super) fn launch_failed(&mut self, name: &str, code: &str, message: String) {
         let reply = json!({"error": {"code": code, "message": message}});
+        // A Settings page waiting for this action gets its answer, so it comes back.
+        self.settings_action_done(name, &reply);
         if self.task_answered(name, &reply) || self.worktree_form_complete(name, &reply) {
             return;
         }
