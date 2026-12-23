@@ -750,7 +750,9 @@ mod tests {
             )
             .is_none()
         );
-        assert_eq!(seen.len(), 2);
+        // `tools/list` also asks `packs.list` (to hide a switched-off pack's tools); the two
+        // calls under test are the others.
+        assert_eq!(seen.iter().filter(|(a, _)| a != "packs.list").count(), 2);
     }
 }
 
@@ -798,7 +800,9 @@ mod plugin_tests {
         assert_eq!(r["result"]["isError"], false);
         let r = handle(&json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"plugin_gone_x"}}), &mut call).unwrap();
         assert!(r["error"].is_object());
-        assert_eq!(seen, ["plugin.my-tool.do_it"]);
+        // `tools/list` asks `packs.list` to hide the tools of a switched-off pack; the only other
+        // call is the plugin tool itself.
+        assert_eq!(seen, ["packs.list", "plugin.my-tool.do_it"]);
     }
 }
 
