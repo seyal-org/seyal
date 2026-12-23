@@ -141,7 +141,11 @@ impl Runtime {
         told.extend(layout.map(|w| ("layout", w)));
         let settings = self.settings.locked().store.take_drop_report();
         told.extend(settings.map(|w| ("settings", w)));
-        let work = self.work.locked().store.take_drop_report();
+        let work = self
+            .packs
+            .review()
+            .opened()
+            .and_then(|w| w.store.locked().store.take_drop_report());
         told.extend(work.map(|w| ("work", w)));
         let tokens = self.st.tokens.locked().store.take_drop_report();
         told.extend(tokens.map(|w| ("tokens", w)));
@@ -364,16 +368,18 @@ impl Runtime {
                     .iter()
                     .map(|f| json!({"at": f.at, "where": f.place, "message": f.message, "repaired_locks": f.repaired}))
                     .collect();
-                let packs = self.packs.store_status(self);
+                let mut packs = self.packs.store_status(self);
+                let work = packs.take("work");
                 let mut poisoned: Vec<&str> = [
                     ("sessions", self.sessions.is_poisoned()),
                     ("tokens", self.st.tokens.is_poisoned()),
                     ("model", self.model.is_poisoned()),
                     ("settings", self.settings.is_poisoned()),
-                    ("work", self.work.is_poisoned()),
-                    ("more", self.more.poisoned()),
                 ]
                 .into_iter()
+                // The work store (the Review pack's) sits before `more`, as it did.
+                .chain(work.poisoned.iter().map(|n| (*n, true)))
+                .chain([("more", self.more.poisoned())])
                 // The stores packs own sit between `more` and `keys`, as they did.
                 .chain(packs.poisoned.iter().map(|n| (*n, true)))
                 .chain([
@@ -396,7 +402,6 @@ impl Runtime {
                 let layout_frozen = self.st.persist.locked().frozen.clone();
                 let settings_frozen = self.settings.locked().store.frozen.clone();
                 let tokens_frozen = self.tokens().store.frozen.clone();
-                let work_frozen = self.work.locked().store.frozen.clone();
                 let keys_frozen = self.st.keys.locked().frozen.clone();
                 let frozen: Vec<Value> = [
                     (
@@ -405,9 +410,9 @@ impl Runtime {
                     ),
                     ("settings", settings_frozen),
                     ("tokens", tokens_frozen),
-                    ("work", or_poisoned(self.work.is_poisoned(), work_frozen)),
                 ]
                 .into_iter()
+                .chain(work.frozen.iter().map(|(n, why)| (*n, Some(why.clone()))))
                 .chain(packs.frozen.iter().map(|(n, why)| (*n, Some(why.clone()))))
                 .chain([("keys", or_poisoned(self.st.keys.is_poisoned(), keys_frozen))])
                 .filter_map(|(store, why)| {
@@ -423,14 +428,13 @@ impl Runtime {
                 let layout_error = self.st.persist.locked().write_error.clone();
                 let settings_error = self.settings.locked().store.write_error.clone();
                 let tokens_error = self.tokens().store.write_error.clone();
-                let work_error = self.work.locked().store.write_error.clone();
                 let failing: Vec<Value> = [
                     ("layout", layout_error),
                     ("settings", settings_error),
                     ("tokens", tokens_error),
-                    ("work", work_error),
                 ]
                 .into_iter()
+                .chain(work.failing.iter().map(|(n, e)| (*n, Some(e.clone()))))
                 .filter_map(|(store, e)| e.map(|e| json!({"store": store, "error": e})))
                 .chain(
                     self.more
@@ -481,7 +485,7 @@ impl Runtime {
                 let s = self.st.persist.locked().clone();
                 let settings_store = self.settings.locked().store.clone();
                 let tokens_store = self.tokens().store.clone();
-                let work_store = self.work.locked().store.clone();
+                let work_store = self.work().locked().store.clone();
                 let more_store = self.more.status_json();
                 Ok(
                     json!({"schema": crate::persistence::persist::SCHEMA, "found": s.found,
@@ -524,22 +528,19 @@ impl Runtime {
                         crate::store_schema::rollback(&dir.join("ext").join("tokens.json"))
                             .inspect_err(|_| g.store.frozen = prev)
                     }
-                    "work" => {
-                        let _writes = self.work_w.hold();
-                        let mut g = self.work.locked();
-                        let prev = g.store.frozen.replace(FROZEN.into());
-                        crate::store_schema::rollback(&dir.join("work").join("work.json"))
-                            .inspect_err(|_| g.store.frozen = prev)
-                    }
                     "more" => self.more.rollback(),
-                    other => {
-                        return Err(err(
-                            "invalid_params",
-                            format!(
-                                "unknown store {other}; layout, settings, tokens, work or more"
-                            ),
-                        ));
-                    }
+                    // A pack's store (the Review pack's `work`).
+                    other => match self.packs.rollback(self, other, &dir) {
+                        Some(r) => r,
+                        None => {
+                            return Err(err(
+                                "invalid_params",
+                                format!(
+                                    "unknown store {other}; layout, settings, tokens, work or more"
+                                ),
+                            ));
+                        }
+                    },
                 }
                 .map_err(|e| err("not_found", e))?;
                 Ok(json!({"store": p["store"], "restored_from": bak, "restart_required": true}))
@@ -856,7 +857,7 @@ mod tests {
             .tokens()
             .issue("a", "device", "x", vec!["read".into()], None, 600)
             .unwrap();
-        rt.work.locked().store.frozen = Some("rolled back".into());
+        rt.work().locked().store.frozen = Some("rolled back".into());
         rt.more.core.store.locked().frozen = Some("rolled back".into());
         rt.st.tokens.locked().store.frozen = Some("rolled back".into());
         rt.call("task.create", json!({"title": "a"})).unwrap();
