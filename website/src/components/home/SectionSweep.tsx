@@ -41,6 +41,11 @@ export function SectionSweep() {
     let raf = 0;
     let shown = false;
     let lastKey = '';
+    let clipped: HTMLElement | null = null;
+    const unclip = () => {
+      if (clipped) clipped.style.clipPath = '';
+      clipped = null;
+    };
 
     const size = () => {
       dpr = Math.min(window.devicePixelRatio || 1, 1.5);
@@ -56,18 +61,25 @@ export function SectionSweep() {
       // The section whose top is climbing through the screen; p runs 0 (top at the bottom edge) to 1 (a quarter down).
       let p = 0;
       let seed = 0;
+      let sec: HTMLElement | null = null;
+      let top = 0;
+      let hgt = 0;
       for (let i = 1; i < secs.length; i++) {
-        const top = secs[i]!.getBoundingClientRect().top;
-        const q = (H - top) / (H * 0.75);
+        const rc = secs[i]!.getBoundingClientRect();
+        const q = (H - rc.top) / (H * 0.75);
         if (q > 0 && q < 1) {
           p = q;
           seed = i;
+          sec = secs[i]!;
+          top = rc.top;
+          hgt = rc.height;
         }
       }
       const key = `${seed}|${p.toFixed(3)}|${W}|${H}`;
       if (key === lastKey) return;
       lastKey = key;
-      if (p === 0) {
+      if (p === 0 || !sec) {
+        unclip();
         if (shown) ctx.clearRect(0, 0, W, H);
         shown = false;
         return;
@@ -80,8 +92,18 @@ export function SectionSweep() {
       const band = Math.max(220, reach * 0.16);
       const eased = p * p * (3 - 2 * p);
       const front = eased * (reach + band * 2) - band;
+      // The incoming section is revealed behind the band, on the same diagonal (x + slope * y <= front).
+      if (clipped && clipped !== sec) unclip();
+      const x0 = front - slope * top;
+      const x1 = front - slope * (top + hgt);
+      sec.style.clipPath = `polygon(${-W}px 0, ${x0}px 0, ${x1}px ${hgt}px, ${-W}px ${hgt}px)`;
+      clipped = sec;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, W, H);
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, Math.max(0, top), W, H); // the band lives only inside the incoming section
+      ctx.clip();
       ctx.font = `600 16px ${mono}`;
       ctx.textBaseline = 'middle';
       ctx.textAlign = 'center';
@@ -92,8 +114,8 @@ export function SectionSweep() {
           const y = r * CH;
           const u = x + (H - y) * -slope + H * slope;
           const d = (front - u) / band;
-          if (d < -0.15 || d > 1) continue;
-          const lead = d < 0 ? 1 + d / 0.15 : 1 - d;
+          if (d < 0 || d > 1) continue;
+          const lead = 1 - d;
           if (noise(c, r, 1) > lead * 1.15) continue;
           const a = Math.max(0, Math.min(1, lead));
           ctx.fillStyle = `rgba(88, 124, 224, ${0.5 * a})`;
@@ -103,6 +125,7 @@ export function SectionSweep() {
           ctx.fillText(g, x + CW / 2, y + CH / 2 + 1);
         }
       }
+      ctx.restore();
     };
     const schedule = () => {
       if (!raf) raf = requestAnimationFrame(draw);
@@ -117,6 +140,7 @@ export function SectionSweep() {
     addEventListener('resize', measure);
     return () => {
       cancelAnimationFrame(raf);
+      unclip();
       removeEventListener('scroll', schedule);
       removeEventListener('resize', measure);
       canvas.remove();
