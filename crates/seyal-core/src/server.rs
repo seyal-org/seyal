@@ -703,55 +703,83 @@ fn handle_inner(
             )
         } else if req.method == "core.auth" {
             // Bind this connection to a token's grant. Only ever narrows.
-            match rt.call("core.auth", req.params.clone()) {
-                Ok(v) => {
-                    let g = strings(&v["scopes"]).unwrap_or_default();
-                    // `spawn` is granted by the token, and only to a connection that has not
-                    // already narrowed itself.
-                    // A valid token is the grant, from anywhere: inside a pane it replaces the
-                    // cap that applies to a client with no token, and its scopes are exactly
-                    // what it was issued with (a token never carries `approve`; dropped here
-                    // as well so the cap holds even if one ever did).
-                    if acc.origin.is_some() {
-                        acc.caller = Caller::full();
+            'bind: {
+                match rt.call("core.auth", req.params.clone()) {
+                    Ok(v) => {
+                        let g = strings(&v["scopes"]).unwrap_or_default();
+                        // `spawn` is granted by the token, and only to a connection that has not
+                        // already narrowed itself.
+                        // A valid token is the grant, from anywhere: inside a pane it replaces the
+                        // cap that applies to a client with no token, and its scopes are exactly
+                        // what it was issued with (a token never carries `approve`; dropped here
+                        // as well so the cap holds even if one ever did).
+                        // A pane's own session token, or one of a spawn ancestor, is the only pane
+                        // credential a program in a pane may present (ARC-03): a sibling's or an
+                        // unrelated pane's is refused. Tokens a person issued carry another subject.
+                        if let Some(crate::pane_peer::Origin::Pane { session, .. }) = &acc.origin
+                            && let Some(owner) = v["subject"]
+                                .as_str()
+                                .and_then(|s| s.strip_prefix(crate::pane_env::SUBJECT))
+                            && owner != session
+                            && !rt
+                                .pane_tree
+                                .locked()
+                                .ancestors_of(session)
+                                .iter()
+                                .any(|a| a == owner)
+                        {
+                            break 'bind failure(
+                            req.id,
+                            "denied",
+                            "this token belongs to another pane's session, not this pane or one that started it".into(),
+                        );
+                        }
+                        // The token replaces the pane's cap only on a connection that still holds
+                        // exactly that cap; one that already narrowed itself (`core.restrict`) is
+                        // intersected with the token and never reset to full (SEC-06).
+                        if let Some(o) = &acc.origin
+                            && acc.caller == capped_caller(o)
+                        {
+                            acc.caller = Caller::full();
+                        }
+                        let untouched = crate::access::ALL_SCOPES
+                            .iter()
+                            .all(|s| acc.caller.scopes.iter().any(|c| c == s));
+                        acc.caller.scopes.retain(|s| g.contains(s));
+                        if acc.origin.is_some() {
+                            acc.caller.scopes.retain(|s| s != "approve");
+                        }
+                        if untouched && g.iter().any(|s| s == crate::access::SPAWN_SCOPE) {
+                            acc.caller.scopes.push(crate::access::SPAWN_SCOPE.into());
+                        }
+                        acc.token = v["token_id"].as_str().map(String::from);
+                        // A token is now the grant: the opt-in no longer is.
+                        acc.mcp_opt_in = false;
+                        acc.caller.token = acc.token.clone();
+                        if let Some(l) = strings(&v["actions"]) {
+                            acc.caller.actions = Some(match acc.caller.actions.take() {
+                                Some(prev) => prev.into_iter().filter(|a| l.contains(a)).collect(),
+                                None => l,
+                            });
+                        }
+                        if let Some(list) = strings(&v["sessions"]) {
+                            Caller::narrow(&mut acc.caller.sessions, list);
+                        }
+                        if let Some(list) = strings(&v["panes"]) {
+                            Caller::narrow(&mut acc.caller.panes, list);
+                        }
+                        if let Some(list) = strings(&v["hosts"]) {
+                            Caller::narrow(&mut acc.caller.hosts, list);
+                        }
+                        Response {
+                            id: req.id,
+                            ok: true,
+                            result: json!({"scopes": acc.caller.scopes, "sessions": acc.caller.sessions, "panes": acc.caller.panes, "hosts": acc.caller.hosts, "actions": acc.caller.actions, "profile": v["profile"], "token_id": v["token_id"], "expires": v["expires"]}),
+                            error: None,
+                        }
                     }
-                    let untouched = crate::access::ALL_SCOPES
-                        .iter()
-                        .all(|s| acc.caller.scopes.iter().any(|c| c == s));
-                    acc.caller.scopes.retain(|s| g.contains(s));
-                    if acc.origin.is_some() {
-                        acc.caller.scopes.retain(|s| s != "approve");
-                    }
-                    if untouched && g.iter().any(|s| s == crate::access::SPAWN_SCOPE) {
-                        acc.caller.scopes.push(crate::access::SPAWN_SCOPE.into());
-                    }
-                    acc.token = v["token_id"].as_str().map(String::from);
-                    // A token is now the grant: the opt-in no longer is.
-                    acc.mcp_opt_in = false;
-                    acc.caller.token = acc.token.clone();
-                    if let Some(l) = strings(&v["actions"]) {
-                        acc.caller.actions = Some(match acc.caller.actions.take() {
-                            Some(prev) => prev.into_iter().filter(|a| l.contains(a)).collect(),
-                            None => l,
-                        });
-                    }
-                    if let Some(list) = strings(&v["sessions"]) {
-                        Caller::narrow(&mut acc.caller.sessions, list);
-                    }
-                    if let Some(list) = strings(&v["panes"]) {
-                        Caller::narrow(&mut acc.caller.panes, list);
-                    }
-                    if let Some(list) = strings(&v["hosts"]) {
-                        Caller::narrow(&mut acc.caller.hosts, list);
-                    }
-                    Response {
-                        id: req.id,
-                        ok: true,
-                        result: json!({"scopes": acc.caller.scopes, "sessions": acc.caller.sessions, "panes": acc.caller.panes, "hosts": acc.caller.hosts, "actions": acc.caller.actions, "profile": v["profile"], "token_id": v["token_id"], "expires": v["expires"]}),
-                        error: None,
-                    }
+                    Err(ErrorBody { code, message }) => failure(req.id, &code, message),
                 }
-                Err(ErrorBody { code, message }) => failure(req.id, &code, message),
             }
         } else {
             let ctx = json!({"client": acc.client, "origin": "socket", "token": acc.token});
