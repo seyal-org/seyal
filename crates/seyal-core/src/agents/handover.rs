@@ -26,7 +26,14 @@ const DEFAULT_DELIVERY_SECS: u64 = 600;
 impl Runtime {
     pub(crate) fn handover_call(self: &Arc<Self>, m: &str, p: &Value) -> Option<CallResult> {
         Some(match m {
-            "agent.handover" => self.x_handover(p),
+            "agent.handover" => {
+                let from = p["from"]
+                    .as_str()
+                    .map(String::from)
+                    .or_else(|| self.caller_agent().map(|c| c.name))
+                    .unwrap_or_else(|| "client".into());
+                self.with_task_budget("agent.handover", &from, p, || self.x_handover(p))
+            }
             "agent.handovers" => self.x_handovers(p),
             "agent.result" => self.x_result(p),
             _ => return None,

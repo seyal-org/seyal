@@ -43,7 +43,10 @@ fn counts(states: &[String]) -> Value {
 impl Runtime {
     pub(crate) fn orch_call(self: &Arc<Self>, m: &str, p: &Value) -> Option<CallResult> {
         Some(match m {
-            "agent.delegate" => self.x_delegate(p),
+            "agent.delegate" => {
+                let from = p["parent"].as_str().unwrap_or("client");
+                self.with_task_budget("agent.delegate", from, p, || self.x_delegate(p))
+            }
             "agent.delegation" => self.x_delegation(p),
             "agent.delegation_result" => self.x_delegation_result(p),
             "agent.children" => self.x_children(p),

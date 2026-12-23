@@ -92,7 +92,7 @@ impl Runtime {
 
     // ------------------------------------------------------------------ budgets
 
-    fn root_of(&self, name: &str) -> String {
+    pub(super) fn root_of(&self, name: &str) -> String {
         let a = self.agents.locked();
         let mut cur = name.to_string();
         for _ in 0..32 {
@@ -378,14 +378,24 @@ impl Runtime {
                 format!("this task would wait in a cycle: {}", cycle.join(" -> ")),
             ));
         }
-        let (id, spent) = self.reserve_task(
+        // The usage ledger's budget, before anything is taken or started.
+        let budget = self.task_budget_gate("agent.task", &from, thread_task, p)?;
+        let (id, spent) = match self.reserve_task(
             &from,
             &from_session,
             !person_or_client || creates,
             creates,
             depth,
             p,
-        )?;
+        ) {
+            Ok(r) => r,
+            Err(e) => {
+                if let Some(yes) = &budget.spent {
+                    self.pane_spawn_refund(yes);
+                }
+                return Err(e);
+            }
+        };
         let started = std::cell::Cell::new(false);
         crate::pane_spawn::clear_started();
         let res = (|| -> CallResult {
@@ -616,11 +626,23 @@ impl Runtime {
             "next": "agent.await {tasks:[task]} (short calls, loop) returns the result; agent.task {thread: task} follows up on the same agent"}),
             )
         })();
+        let res = res.map(|mut v| {
+            if let Some(b) = &budget.reply {
+                v["budget"] = b.clone();
+            }
+            v
+        });
         if res.is_err() {
             // Nothing was sent: give the place back, and a person's yes that was spent for it.
             self.x_inner(|i| {
                 i.tasks.remove(&id);
             });
+            if let Some(yes) = &budget.spent
+                && !started.get()
+                && !crate::pane_spawn::started()
+            {
+                self.pane_spawn_refund(yes);
+            }
             // The yes comes back only if nothing ran; a program that started used it.
             if let Some(yes) = spent
                 && !started.get()
