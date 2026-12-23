@@ -7,6 +7,12 @@
 //! three, so a new action must be classified when it is added.
 
 pub const UNTARGETED: &[&str] = &[
+    "usage.record",
+    "usage.summary",
+    "usage.export",
+    "usage.budget.get",
+    "usage.budget.set",
+    "usage.budget.check",
     "browser.open",
     "browser.list",
     "browser.navigate",

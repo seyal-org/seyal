@@ -114,6 +114,7 @@ runtime_modules! {
     pub mod terminal;
     pub mod themes;
     pub mod untargeted;
+    pub(crate) mod usage;
     pub mod userconfig;
     mod userconfig_edit;
     pub mod vcs;

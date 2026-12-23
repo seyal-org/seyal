@@ -215,6 +215,10 @@ pub(super) const EFFECTS: &[(Effect, &[&str])] = &[
             "browser.screenshot",
             "browser.events",
             "browser.pick",
+            "usage.budget.check",
+            "usage.budget.get",
+            "usage.export",
+            "usage.summary",
         ],
     ),
     (
@@ -408,6 +412,8 @@ pub(super) const EFFECTS: &[(Effect, &[&str])] = &[
             "workspace.rename",
             "workspace.slot",
             "browser.navigate",
+            "usage.budget.set",
+            "usage.record",
         ],
     ),
     (

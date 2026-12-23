@@ -112,6 +112,12 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `agents.spawn_max_children` | `4` | Most panes a tool inside a pane may start below it. More needs your approval. |
 | `agents.spawn_max_depth` | `2` | Deepest spawn tree a tool may create. Deeper needs your approval. |
 | `agent.human_grace_secs` | `3` | Automation waits this long after you last typed. |
+| `budget.run_tokens` | `0` | Token budget (input plus output) for one run. 0 is no budget, the default. Usage an agent does not report is not counted. (Not in release 2026.12.16) |
+| `budget.run_enforce` | `"warn"` | When the run budget is reached: `warn`, `ask` before the next start, or `stop` the next start. Running work is never ended. (Not in release 2026.12.16) |
+| `budget.team_tokens` | `0` | Token budget (input plus output) for one team. 0 is no budget, the default. Usage an agent does not report is not counted. (Not in release 2026.12.16) |
+| `budget.team_enforce` | `"warn"` | When the team budget is reached: `warn`, `ask` before the next start, or `stop` the next start. Running work is never ended. (Not in release 2026.12.16) |
+| `budget.day_tokens` | `0` | Token budget (input plus output) for one day. 0 is no budget, the default. Usage an agent does not report is not counted. (Not in release 2026.12.16) |
+| `budget.day_enforce` | `"warn"` | When the day budget is reached: `warn`, `ask` before the next start, or `stop` the next start. Running work is never ended. (Not in release 2026.12.16) |
 | `integrations.auto_register` | `true` | Attempt to register Seyal’s tool server with installed agent tools at startup. The development branch also requires `mcp.grant` to be on. (**Not in release 2026.12.16**) |
 | `integrations.auto_register_status` | `"Not run"` | The outcome Seyal recorded for the latest automatic registration. |
 

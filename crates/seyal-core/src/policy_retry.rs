@@ -210,6 +210,10 @@ pub(super) const IDEMPOTENCY: &[(Idempotency, &[&str])] = &[
             "tool.list",
             "update.check",
             "update.verify",
+            "usage.budget.check",
+            "usage.budget.get",
+            "usage.export",
+            "usage.summary",
             "verify.get",
             "view.from_output",
             "view.kinds",
@@ -320,6 +324,7 @@ pub(super) const IDEMPOTENCY: &[(Idempotency, &[&str])] = &[
             "token.revoke",
             "tool.remove",
             "update.channel",
+            "usage.budget.set",
             "verify.configure",
             "work.close",
             "work.link",
@@ -577,6 +582,7 @@ pub(super) const IDEMPOTENCY: &[(Idempotency, &[&str])] = &[
             "tool.call",
             "tool.discover",
             "tool.register",
+            "usage.record",
             "work.archive",
             "work.create",
             "work.decide",
@@ -979,6 +985,8 @@ pub(super) const RUNS_TO_END: &[&str] = &[
     "workspace.slot",
     "worktree.create",
     "worktree.remove",
+    "usage.record",
+    "usage.budget.set",
 ];
 
 /// Actions whose time limit parameter is a value they store for later runs, not a bound on the call.

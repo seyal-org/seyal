@@ -256,6 +256,20 @@ version = 1
 # Extra command-line flags for the agent browser (space separated), e.g. a proxy or window size (text)
 # extra_args = ""
 
+[budget]
+# Token budget (input plus output, reported or estimated) for one run. 0 is no budget, the default. Usage the agent does not report is not counted and cannot be enforced (whole number 0 to 1000000000000)
+# run_tokens = 0
+# What happens when the run token budget is reached: warn (an event), ask (the next start asks first) or stop (the next start is refused and says why). Running work is never ended (one of warn, ask, stop)
+# run_enforce = "warn"
+# Token budget (input plus output, reported or estimated) for one team. 0 is no budget, the default. Usage the agent does not report is not counted and cannot be enforced (whole number 0 to 1000000000000)
+# team_tokens = 0
+# What happens when the team token budget is reached: warn (an event), ask (the next start asks first) or stop (the next start is refused and says why). Running work is never ended (one of warn, ask, stop)
+# team_enforce = "warn"
+# Token budget (input plus output, reported or estimated) for one day. 0 is no budget, the default. Usage the agent does not report is not counted and cannot be enforced (whole number 0 to 1000000000000)
+# day_tokens = 0
+# What happens when the day token budget is reached: warn (an event), ask (the next start asks first) or stop (the next start is refused and says why). Running work is never ended (one of warn, ask, stop)
+# day_enforce = "warn"
+
 [packs]
 # Review: work items, receipts, artifacts, verification, review comments, shipping, worktrees, checkpoints and git helpers. on (default) or off. Off refuses every action of the pack with code disabled (detail pack_off), keeps its stored data, and is refused while another pack that is on requires it. Only a person may change it: a caller without scope approve is denied, and a change in the config file is held for approval. packs.list shows each pack's state (one of on, off)
 # review = "on"
