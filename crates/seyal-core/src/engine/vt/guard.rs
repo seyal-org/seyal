@@ -333,7 +333,10 @@ impl Seq {
                         self.state = State::ApcHeader(*intro, Vec::new());
                     } else {
                         // Not a graphics command: nothing in Seyal uses another string, and the
-                        // engine would still read a `G` after non-ASCII bytes as one.
+                        // engine would still read a `G` after non-ASCII bytes as one. The
+                        // introducer still goes on, so the engine sees the string, and what ends
+                        // it, as it was sent (it may have been ending an OSC).
+                        out.extend_from_slice(&[ESC, *intro]);
                         self.state = State::ApcPayload(Payload {
                             drop: true,
                             track: false,
@@ -349,6 +352,7 @@ impl Seq {
                         .unwrap_or(rest.len());
                     if header.len() + n > HEADER_MAX {
                         // Not a command anyone sends: nothing of it reaches the engine.
+                        out.extend_from_slice(&[ESC, *intro]);
                         self.state = State::ApcPayload(Payload {
                             drop: true,
                             track: false,
@@ -470,6 +474,7 @@ impl Seq {
                 transfer.dropping = true;
             }
             payload.drop = true;
+            out.extend_from_slice(&[ESC, intro]);
             return payload;
         };
         if matches!(keys.action, b't' | b'T') {
@@ -493,7 +498,9 @@ impl Seq {
                 self.transfer = Some(transfer);
             }
         }
-        if !payload.drop {
+        if payload.drop {
+            out.extend_from_slice(&[ESC, intro]);
+        } else {
             out.extend_from_slice(&[ESC, intro, b'G']);
             out.extend_from_slice(&shown);
             if follows {
