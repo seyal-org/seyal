@@ -653,6 +653,12 @@ fn a_tab_is_spoken_with_its_full_background_wording_and_count() {
         state.tab_spoken_word(&tab(Some(Status::Failed))),
         Some("Failed".to_owned())
     );
+    // An approval is spoken as "Approval", as a workspace is; the pill says "Needs you".
+    assert_eq!(
+        state.tab_spoken_word(&tab(Some(Status::Approval))),
+        Some("Approval".to_owned())
+    );
+    assert_eq!(Status::Approval.tag(), "Needs you");
     // The short tag is for the visible pill only.
     assert_eq!(Status::Background(Some(3)).tag(), "Background");
 }

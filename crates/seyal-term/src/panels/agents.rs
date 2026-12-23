@@ -553,13 +553,14 @@ impl PanelsState {
         Some((status, word))
     }
 
-    /// The word a screen reader gets for a tab: its row's word, but a background wait keeps its
-    /// full wording and count ("Waiting on background (3)"), which the short tag drops.
+    /// The word a screen reader gets for a tab: its row's word, but in the full wording the short
+    /// tag drops, as a workspace is spoken: an approval is "Approval" and a background wait keeps
+    /// its count ("Waiting on background (3)").
     pub(in crate::app) fn tab_spoken_word(&self, tab: &super::navigator::TabRow) -> Option<String> {
         let (status, word) = self.tab_word(tab)?;
         Some(match (status, tab.status) {
             (Status::Background(_), Some(reported @ Status::Background(_))) => reported.label(),
-            (Status::Background(_), _) => status.label(),
+            (Status::Background(_) | Status::Approval, _) => status.label(),
             _ => word,
         })
     }
