@@ -734,13 +734,21 @@ impl Runtime {
                 && self.pack_state(id) == crate::packs::PackState::Off
             {
                 let title = crate::packs::pack(id).map_or(id, |p| p.title);
-                why = Some((
-                    "pack_off",
-                    format!(
-                        "the {title} pack is off; a person can turn it on (setting packs.{id})"
-                    ),
-                    Some(id.to_owned()),
-                ));
+                why = Some(if self.pack_lock_refusal(id).is_some() {
+                    (
+                        "locked",
+                        format!("the {title} pack is locked off by device policy"),
+                        Some(id.to_owned()),
+                    )
+                } else {
+                    (
+                        "pack_off",
+                        format!(
+                            "the {title} pack is off; a person can turn it on (setting packs.{id})"
+                        ),
+                        Some(id.to_owned()),
+                    )
+                });
             }
             if why.is_none()
                 && let Some((code, reason)) = self.state_unavailable(spec.name, &a.context)
